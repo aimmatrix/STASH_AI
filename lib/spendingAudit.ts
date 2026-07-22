@@ -91,6 +91,8 @@ export interface SpendingAudit {
   flags: SpendingFlag[];
   insights: string[];
   hasData: boolean;
+  /** True when the audit was reconstructed from statement category averages. */
+  usesCategoryAverages?: boolean;
 }
 
 export interface SpendingAuditOptions {
@@ -611,7 +613,9 @@ export function buildBudgetFromAudit(
     : audit.confidence === 'medium'
       ? 'growing confidence'
       : 'early estimate';
-  let advice = `Built from ${audit.monthsCovered} month${audit.monthsCovered === 1 ? '' : 's'} and ${audit.transactionCount} purchases (${confidenceLabel})`;
+  let advice = audit.usesCategoryAverages
+    ? `Built from ${audit.monthsCovered} month${audit.monthsCovered === 1 ? '' : 's'} of statement spending (${confidenceLabel})`
+    : `Built from ${audit.monthsCovered} month${audit.monthsCovered === 1 ? '' : 's'} and ${audit.transactionCount} purchases (${confidenceLabel})`;
   advice += income > 0 ? ` (~${fmt(audit.totalMonthlySpend)}/mo). ` : '. ';
   if (income > 0 && needsTotal > income) {
     advice += `Your tracked essentials are about ${fmt(needsTotal - income)} above income, so this needs a manual review before saving.`;
@@ -669,11 +673,94 @@ export function auditFromCategoryAverages(
     .filter((a) => Number(a.monthly_average) > 0)
     .map((a) => ({ amount: -Math.abs(Number(a.monthly_average)), category: a.category, created_at: '2026-01-15' }));
   const audit = auditSpending(txns, { monthlyIncome: opts.income, currencySymbol: opts.currencySymbol });
-  const monthsCovered = Math.max(1, opts.monthsCovered ?? audit.monthsCovered);
+  const monthsCovered = Math.max(1, Math.round(opts.monthsCovered ?? audit.monthsCovered));
+  const confidence: SpendingConfidence = monthsCovered >= 3
+    ? 'high'
+    : monthsCovered >= 2
+      ? 'medium'
+      : 'low';
   return {
     ...audit,
     monthsCovered,
-    confidence: monthsCovered >= 3 ? 'high' : 'medium',
-    hasSufficientData: true,
+    // Aggregated rows represent categories, not individual purchases. Keeping
+    // the synthetic row count would make the review copy claim a fake number
+    // of transactions.
+    transactionCount: 0,
+    confidence,
+    hasSufficientData: confidence !== 'low',
+    usesCategoryAverages: true,
+  };
+}
+
+export interface StatementBudgetSection {
+  total?: number;
+  categories?: Record<string, number>;
+}
+
+export interface StatementSuggestedBudget {
+  needs?: StatementBudgetSection;
+  wants?: StatementBudgetSection;
+  savings?: StatementBudgetSection;
+}
+
+export interface GroundedStatementBudget {
+  budget: StashBudgetResponse;
+  confidence: SpendingConfidence;
+  monthsCovered: number;
+}
+
+/**
+ * Shared statement-import transform used by onboarding and the in-app importer.
+ * The analyzer reports observed spend; this turns it into a realistic plan by
+ * preserving essentials, limiting discretionary spend, and creating a savings
+ * target when income is known.
+ */
+export function groundStatementBudget(
+  suggestedBudget: StatementSuggestedBudget | null | undefined,
+  opts: {
+    income?: number;
+    monthsCovered?: number;
+    currencySymbol?: string;
+    currencyCode?: string;
+  } = {},
+): GroundedStatementBudget | null {
+  if (!suggestedBudget) return null;
+  const currencyCode = opts.currencyCode ?? 'GBP';
+
+  const fallbackCategory: Record<Bucket, string> = {
+    needs: 'Bills',
+    wants: 'Other',
+    savings: 'Savings',
+  };
+  const averages = (['needs', 'wants', 'savings'] as const).flatMap((bucket) => {
+    const section = suggestedBudget[bucket];
+    const categoryRows = Object.entries(section?.categories ?? {})
+      .map(([category, amount]) => ({
+        category,
+        monthly_average: roundMoney(Math.max(0, Number(amount) || 0), currencyCode),
+      }))
+      .filter((row) => row.monthly_average > 0);
+
+    if (categoryRows.length > 0) return categoryRows;
+    const total = roundMoney(Math.max(0, Number(section?.total) || 0), currencyCode);
+    return total > 0
+      ? [{ category: fallbackCategory[bucket], monthly_average: total }]
+      : [];
+  });
+
+  if (averages.length === 0) return null;
+
+  const audit = auditFromCategoryAverages(averages, {
+    income: Math.max(0, Number(opts.income) || 0),
+    monthsCovered: opts.monthsCovered,
+    currencySymbol: opts.currencySymbol,
+  });
+  return {
+    budget: buildBudgetFromAudit(audit, {
+      currencySymbol: opts.currencySymbol,
+      currencyCode,
+    }),
+    confidence: audit.confidence,
+    monthsCovered: audit.monthsCovered,
   };
 }

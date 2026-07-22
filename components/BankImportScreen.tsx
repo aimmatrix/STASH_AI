@@ -20,7 +20,7 @@ import { supabase } from '../lib/supabase';
 import { invokeAuthedFunction } from '../lib/functionAuth';
 import { resolveBillingSchedule } from '../lib/importBillingSchedule';
 import { collectImportDuplicates, type DuplicateSubscriptionGroup } from '../lib/duplicateSubscriptions';
-import { auditFromCategoryAverages, buildBudgetFromAudit } from '../lib/spendingAudit';
+import { groundStatementBudget } from '../lib/spendingAudit';
 import { foldBudgetLinesToCanonical } from '../lib/budgetCategories';
 import type { StashBudgetResponse } from '../lib/aiService';
 import { StatementAccountPicker, type ImportableBankAccount } from './StatementAccountPicker';
@@ -405,29 +405,15 @@ export function BankImportScreen() {
                 // Use the user's set income if available, otherwise use AI estimate
                 const effectiveIncome = userMonthlyIncome > 0 ? userMonthlyIncome : aiIncomeEstimate;
 
-                // Ground the server's per-category figures into a budget that
-                // actually helps instead of mirroring spend: keep essentials,
-                // trim discretionary toward a ~15% savings floor, and fit it to
-                // income (lib/spendingAudit.buildBudgetFromAudit). The raw server
-                // budget == current spend, which leaves every category at ~100%
-                // with no headroom and permanent over-budget warnings. This
-                // grounded budget is BOTH previewed here and persisted on Apply,
-                // so the review sheet and the saved budget always match.
                 const rawBudget = data.analysis.suggested_budget;
                 let budget: BudgetLimits = rawBudget || null;
-                if (rawBudget) {
-                    const averages = (['needs', 'wants', 'savings'] as const).flatMap((bucket) =>
-                        Object.entries(rawBudget[bucket]?.categories || {}).map(([category, amount]) => ({
-                            category,
-                            monthly_average: roundMoney(Number(amount) || 0, currencyCode),
-                        })),
-                    );
-                    const audit = auditFromCategoryAverages(averages, { income: effectiveIncome });
-                    budget = stashBudgetToBuckets(
-                        buildBudgetFromAudit(audit, { currencySymbol, currencyCode }),
-                        currencyCode,
-                    );
-                }
+                const grounded = groundStatementBudget(rawBudget, {
+                    income: effectiveIncome,
+                    monthsCovered: uploadedFiles.length,
+                    currencySymbol,
+                    currencyCode,
+                });
+                if (grounded) budget = stashBudgetToBuckets(grounded.budget, currencyCode);
 
                 setSuggestedBudget(budget);
                 setInsights(data.analysis.insights || []);

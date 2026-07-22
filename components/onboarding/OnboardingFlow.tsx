@@ -4,7 +4,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
-import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, FileText, Lightbulb, Pencil, Sparkles, Trash2 } from 'lucide-react-native';
+import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, FileText, Lightbulb, Sparkles, Trash2 } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, LayoutAnimation, Platform, ScrollView, StyleSheet, Switch, UIManager, View } from 'react-native';
 import { Pressable } from '../Pressable';
@@ -12,7 +12,6 @@ import { TextInput } from '../TextInput';
 import { Text } from '../Text';
 import { BuildingFinancialDNA } from '../animations/BuildingFinancialDNA';
 import { FirstHello } from '../animations/FirstHello';
-import { PlanRevealCascade } from '../animations/PlanRevealCascade';
 import { ReadingTransactions } from '../animations/ReadingTransactions';
 import { YoureInReveal } from '../animations/YoureInReveal';
 import Animated, {
@@ -34,10 +33,11 @@ import { useLanguage } from '../../context/LanguageContext';
 import { LANGUAGES } from '../../constants/i18n/languages';
 import { generateStashBudget, StashBudgetResponse } from '../../lib/aiService';
 import { foldBudgetLinesToCanonical } from '../../lib/budgetCategories';
-import { CURRENCY_LIST, regionCodeForCurrency, roundMoney } from '../../constants/Currencies';
+import { CURRENCY_LIST, regionCodeForCurrency } from '../../constants/Currencies';
 import { detectDefaultCurrency } from '../../lib/regionDetector';
 import { resolveBillingSchedule } from '../../lib/importBillingSchedule';
 import { getSubscriptionStatus } from '../../lib/subscription';
+import { groundStatementBudget, type SpendingConfidence } from '../../lib/spendingAudit';
 import { isOnboardingPaywallDeferred } from '../../lib/featureFlags';
 import { cancelPaydayMidnightNotification, schedulePaydayMidnightNotification } from '../../lib/notificationService';
 import { Analytics, markActivatedOnce } from '../../lib/analytics';
@@ -588,6 +588,10 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     const [importedSubscriptions, setImportedSubscriptions] = useState<ImportedSubscription[]>([]);
     const [importInsights, setImportInsights] = useState<string[]>([]);
     const [importWarnings, setImportWarnings] = useState<string[]>([]);
+    const [isStatementPlan, setIsStatementPlan] = useState(false);
+    const [statementConfidence, setStatementConfidence] = useState<SpendingConfidence | null>(null);
+    const [planIncome, setPlanIncome] = useState(0);
+    const [expandedReviewDetail, setExpandedReviewDetail] = useState<'subscriptions' | 'insights' | 'warnings' | null>(null);
     const [smartImportProRefreshKey, setSmartImportProRefreshKey] = useState(0);
     const SMART_IMPORT_MAX_FILES = 3;
     const [isNavigating, setIsNavigating] = useState(false);
@@ -721,8 +725,10 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         section.breakdown = breakdown;
         section.amount = breakdown.reduce((sum, item) => sum + item.amount, 0);
 
-        // Recalculate percentage based on income
-        const income = parseFloat(formData.monthly_income) || 1;
+        // Keep percentages meaningful even when the statement supplied the
+        // income estimate and the profile field is unavailable.
+        const visibleTotal = updated.needs.amount + updated.wants.amount + updated.savings.amount;
+        const income = planIncome > 0 ? planIncome : (visibleTotal || 1);
         section.percentage = Math.round((section.amount / income) * 100);
 
         updated[bucket] = section;
@@ -778,6 +784,9 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             setImportWarnings([]);
             setEditedBudget(null);
             setExpandedCard(null);
+            setExpandedReviewDetail(null);
+            setIsStatementPlan(false);
+            setStatementConfidence(null);
 
             // Separate text files and PDFs
             const fileTexts: string[] = [];
@@ -856,71 +865,31 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             setImportInsights(Array.isArray(analysis.insights) ? analysis.insights : []);
             setImportWarnings(Array.isArray(analysis.warnings) ? analysis.warnings : []);
 
-            // Convert suggested_budget → StashBudgetResponse format
             const sb = analysis.suggested_budget;
             if (!sb) {
                 Alert.alert('Analysis Failed', 'Atlas could not build a spending breakdown from this statement.');
                 return;
             }
 
-            const toBreakdown = (cats: Record<string, number>) =>
-                Object.entries(cats).map(([category, amount]) => ({ category, amount: Number(amount) }));
-
-            // Use the user's set income first, fall back to AI estimate
             const userIncome = parseFloat(formData.monthly_income) || 0;
-            const aiIncome = analysis.monthly_income_estimate || 0;
-            const income = userIncome > 0 ? userIncome : (aiIncome || 1);
-
-            let needsAmt = sb.needs?.total || 0;
-            let wantsAmt = sb.wants?.total || 0;
-            let savingsAmt = sb.savings?.total || 0;
-
-            // Cap the budget to not exceed monthly income
-            const budgetTotal = needsAmt + wantsAmt + savingsAmt;
-            if (income > 0 && budgetTotal > income) {
-                const scale = income / budgetTotal;
-                needsAmt = roundMoney(needsAmt * scale, formData.currency_code);
-                wantsAmt = roundMoney(wantsAmt * scale, formData.currency_code);
-                savingsAmt = roundMoney(savingsAmt * scale, formData.currency_code);
-
-                // Also scale down categories
-                if (sb.needs?.categories) {
-                    for (const key of Object.keys(sb.needs.categories)) {
-                        sb.needs.categories[key] = roundMoney(sb.needs.categories[key] * scale, formData.currency_code);
-                    }
-                }
-                if (sb.wants?.categories) {
-                    for (const key of Object.keys(sb.wants.categories)) {
-                        sb.wants.categories[key] = roundMoney(sb.wants.categories[key] * scale, formData.currency_code);
-                    }
-                }
-                if (sb.savings?.categories) {
-                    for (const key of Object.keys(sb.savings.categories)) {
-                        sb.savings.categories[key] = roundMoney(sb.savings.categories[key] * scale, formData.currency_code);
-                    }
-                }
+            const aiIncome = Number(analysis.monthly_income_estimate) || 0;
+            const income = userIncome > 0 ? userIncome : aiIncome;
+            const grounded = groundStatementBudget(sb, {
+                income,
+                monthsCovered: smartImportFiles.length,
+                currencySymbol,
+                currencyCode: formData.currency_code,
+            });
+            if (!grounded) {
+                Alert.alert('Analysis Failed', 'Atlas could not build a reliable spending breakdown from this statement.');
+                return;
             }
 
-            const budget: StashBudgetResponse = {
-                needs: {
-                    amount: needsAmt,
-                    percentage: Math.round((needsAmt / income) * 100),
-                    breakdown: toBreakdown(sb.needs?.categories || {}),
-                },
-                wants: {
-                    amount: wantsAmt,
-                    percentage: Math.round((wantsAmt / income) * 100),
-                    breakdown: toBreakdown(sb.wants?.categories || {}),
-                },
-                savings: {
-                    amount: savingsAmt,
-                    percentage: Math.round((savingsAmt / income) * 100),
-                    breakdown: toBreakdown(sb.savings?.categories || {}),
-                },
-                advice: analysis.insights?.[0] || 'Budget generated from your bank statements.',
-            };
             setEditedBudget(null);
-            setAiBudget(budget);
+            setAiBudget(grounded.budget);
+            setPlanIncome(income);
+            setStatementConfidence(grounded.confidence);
+            setIsStatementPlan(true);
 
             Analytics.smartImportCompleted({ source: 'onboarding', subscriptions_detected: detectedSubscriptions.length });
             markActivatedOnce('smart_import').catch(() => {});
@@ -983,6 +952,12 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         Keyboard.dismiss(); // Dismiss keyboard before showing loading/plan
         setAnalyzing(true);
         setStep('plan'); // Switch to plan view (will show loading initially)
+        setIsStatementPlan(false);
+        setStatementConfidence(null);
+        setExpandedReviewDetail(null);
+        setImportedSubscriptions([]);
+        setImportInsights([]);
+        setImportWarnings([]);
 
         try {
             const income = parseFloat(formData.monthly_income) || 0;
@@ -999,6 +974,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             });
 
             setAiBudget(budget);
+            setPlanIncome(income);
         } catch (e) {
             console.error(e);
             // AI failed — skip budget generation and go straight to save
@@ -2056,34 +2032,32 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         const isExpanded = expandedCard === bucket;
 
         return (
-            <View style={[styles.planCard, { borderColor: color }]}>
+            <View style={styles.planCard}>
                 <Pressable
                     style={styles.planCardHeader}
                     onPress={() => toggleCard(bucket)}
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: isExpanded }}
+                    accessibilityLabel={`${label}, ${section.percentage} percent, ${currencySymbol}${section.amount.toFixed(0)}. ${isExpanded ? 'Collapse' : 'Edit categories'}`}
                 >
-                    <View style={{ flex: 1 }}>
-                        <Text style={[styles.planLabel, { color }]}>
-                            {label} ({section.percentage}%)
-                        </Text>
-                        <Text style={styles.planAmount}>
-                            {currencySymbol}{section.amount.toFixed(0)}
-                        </Text>
+                    <View style={styles.planCardIdentity}>
+                        <View style={[styles.planBucketDot, { backgroundColor: color }]} />
+                        <View>
+                            <Text style={styles.planLabel}>{label}</Text>
+                            <Text style={[styles.planPercent, { color }]}>{section.percentage}% of income</Text>
+                        </View>
                     </View>
+                    <Text style={styles.planAmount}>
+                        {currencySymbol}{section.amount.toFixed(0)}
+                    </Text>
                     <View style={styles.editHint}>
-                        <Pencil size={14} color="#666" />
                         <ChevronDown
-                            size={16}
-                            color="#666"
+                            size={18}
+                            color="#9CA3AF"
                             style={isExpanded ? { transform: [{ rotate: '180deg' }] } : undefined}
                         />
                     </View>
                 </Pressable>
-
-                {!isExpanded && (
-                    <Text style={styles.planDetail}>
-                        Tap to edit {section.breakdown.length} categories
-                    </Text>
-                )}
 
                 {isExpanded && (
                     <View style={styles.breakdownList}>
@@ -2137,27 +2111,68 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             );
         }
 
-        const hasSmartImportAnalysis = importedSubscriptions.length > 0 || importInsights.length > 0 || importWarnings.length > 0;
+        const budget = editedBudget || aiBudget;
         const selectedSubscriptionCount = importedSubscriptions.filter(sub => sub.keep !== false).length;
+        const plannedTotal = budget.needs.amount + budget.wants.amount + budget.savings.amount;
+        const flexibleAmount = planIncome > 0 ? Math.max(0, planIncome - plannedTotal) : 0;
+        const confidenceLabel = statementConfidence === 'high'
+            ? 'High confidence'
+            : statementConfidence === 'medium'
+                ? 'Growing confidence'
+                : 'Early estimate';
+        const confidenceDetail = `${confidenceLabel} · ${smartImportFiles.length} statement${smartImportFiles.length === 1 ? '' : 's'} reviewed`;
+        const toggleReviewDetail = (detail: 'subscriptions' | 'insights' | 'warnings') => {
+            LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+            setExpandedReviewDetail(prev => prev === detail ? null : detail);
+        };
 
         const planNickname = (formData.nickname ?? '').trim();
         return (
             <Animated.View entering={FadeIn} style={{ flex: 1 }}>
-                {hasSmartImportAnalysis ? (
-                    <Text style={styles.planTitle}>Review Your Import</Text>
+                {isStatementPlan ? (
+                    <>
+                        <Text style={styles.planTitle} accessibilityRole="header">Your statement, simplified</Text>
+                        <Text style={styles.planIntro}>A realistic monthly plan based on how you already spend.</Text>
+                    </>
                 ) : planNickname ? (
                     // Name passes through untranslated; the static tail stays a
                     // single translatable fragment.
-                    <Text style={styles.planTitle}>{planNickname}{', your plan is ready'}</Text>
+                    <Text style={styles.planTitle} accessibilityRole="header">{planNickname}{', your plan is ready'}</Text>
                 ) : (
-                    <Text style={styles.planTitle}>Your Custom Stash Plan</Text>
+                    <Text style={styles.planTitle} accessibilityRole="header">Your Custom Stash Plan</Text>
                 )}
+
+                <View style={styles.planOverview}>
+                    <View style={styles.planOverviewTop}>
+                        <View>
+                            <Text style={styles.planOverviewLabel}>MONTHLY PLAN</Text>
+                            <Text style={styles.planOverviewAmount}>{currencySymbol}{plannedTotal.toFixed(0)}</Text>
+                        </View>
+                        <View style={styles.savingsTarget}>
+                            <Text style={styles.savingsTargetLabel}>SAVINGS TARGET</Text>
+                            <Text style={styles.savingsTargetValue}>{budget.savings.percentage}%</Text>
+                        </View>
+                    </View>
+                    <View style={styles.planBar} accessibilityLabel={`Needs ${budget.needs.percentage} percent, wants ${budget.wants.percentage} percent, savings ${budget.savings.percentage} percent`}>
+                        {budget.needs.amount > 0 && <View style={[styles.planBarSegment, { flex: budget.needs.amount, backgroundColor: '#10B981' }]} />}
+                        {budget.wants.amount > 0 && <View style={[styles.planBarSegment, { flex: budget.wants.amount, backgroundColor: '#F59E0B' }]} />}
+                        {budget.savings.amount > 0 && <View style={[styles.planBarSegment, { flex: budget.savings.amount, backgroundColor: '#3B82F6' }]} />}
+                        {flexibleAmount > 0 && <View style={[styles.planBarSegment, { flex: flexibleAmount, backgroundColor: '#374151' }]} />}
+                    </View>
+                    {isStatementPlan && <Text style={styles.planOverviewMeta}>{confidenceDetail}</Text>}
+                    {flexibleAmount > 0 && (
+                        <Text style={styles.planOverviewBuffer}>
+                            {currencySymbol}{flexibleAmount.toFixed(0)} left flexible each month
+                        </Text>
+                    )}
+                </View>
+
                 <View style={styles.atlasVerdict}>
                     <View style={styles.atlasVerdictHeader}>
                         <Sparkles size={13} color="#10B981" strokeWidth={2.5} />
-                        <Text style={styles.atlasVerdictLabel}>ATLAS</Text>
+                        <Text style={styles.atlasVerdictLabel}>WHY THIS PLAN</Text>
                     </View>
-                    <Text style={[styles.planSubtitle, { marginBottom: 12 }]}>{aiBudget.advice}</Text>
+                    <Text style={styles.planReasonText}>{budget.advice}</Text>
                     <Pressable
                         style={({ pressed }) => [styles.atlasVerdictCta, pressed && styles.pressed]}
                         onPress={handleAskAtlasAboutPlan}
@@ -2169,92 +2184,120 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     </Pressable>
                 </View>
 
-                {hasSmartImportAnalysis && (
-                    <View style={styles.importSection}>
-                        <Text style={styles.importSectionTitle}>Found {importedSubscriptions.length} Subscriptions</Text>
-                        <Text style={styles.importSectionSubtitle}>
-                            {selectedSubscriptionCount} selected to add to your tracked recurring payments
-                        </Text>
-                        {importedSubscriptions.length === 0 ? (
-                            <Text style={styles.importEmptyText}>No recurring subscriptions were found in this statement.</Text>
-                        ) : (
-                            <View style={styles.importSubsList}>
-                                {importedSubscriptions.map((sub, idx) => (
-                                    <View key={`${sub.name}-${idx}`} style={styles.importSubItem}>
-                                        <View style={styles.importSubInfo}>
-                                            <Text style={styles.importSubName} numberOfLines={1}>{sub.name}</Text>
-                                            <Text style={styles.importSubAmount}>
-                                                {currencySymbol}{Number(sub.amount || 0).toFixed(2)} / {sub.frequency || 'monthly'}
-                                            </Text>
+                <View style={styles.importSection}>
+                    <Text style={styles.importSectionTitle} accessibilityRole="header">Your monthly split</Text>
+                    <Text style={styles.importSectionSubtitle}>Tap a row to review or adjust its categories.</Text>
+                    <View style={styles.planGrid}>
+                        {renderBudgetCard('needs', 'Needs', '#10B981')}
+                        {renderBudgetCard('wants', 'Wants', '#F59E0B')}
+                        {renderBudgetCard('savings', 'Savings', '#3B82F6')}
+                    </View>
+                </View>
+
+                {isStatementPlan && (
+                    <View style={styles.reviewDetails}>
+                        <Text style={styles.importSectionTitle} accessibilityRole="header">Review details</Text>
+                        <Text style={styles.importSectionSubtitle}>Only open what you want to check.</Text>
+
+                        <View style={styles.reviewDetailCard}>
+                            <Pressable
+                                style={styles.reviewDetailHeader}
+                                onPress={() => toggleReviewDetail('subscriptions')}
+                                accessibilityRole="button"
+                                accessibilityState={{ expanded: expandedReviewDetail === 'subscriptions' }}
+                                accessibilityLabel={`${importedSubscriptions.length} subscriptions found`}
+                            >
+                                <View style={styles.reviewDetailTitleWrap}>
+                                    <Text style={styles.reviewDetailTitle}>Subscriptions</Text>
+                                    <Text style={styles.reviewDetailCount}>{importedSubscriptions.length}</Text>
+                                </View>
+                                <ChevronDown size={18} color="#9CA3AF" style={expandedReviewDetail === 'subscriptions' ? { transform: [{ rotate: '180deg' }] } : undefined} />
+                            </Pressable>
+                            {expandedReviewDetail === 'subscriptions' && (
+                                <View style={styles.reviewDetailBody}>
+                                    <Text style={styles.reviewDetailSummary}>{selectedSubscriptionCount} selected to track</Text>
+                                    {importedSubscriptions.length === 0 ? (
+                                        <Text style={styles.importEmptyText}>No recurring subscriptions were found.</Text>
+                                    ) : (
+                                        <View style={styles.importSubsList}>
+                                            {importedSubscriptions.map((sub, idx) => (
+                                                <View key={`${sub.name}-${idx}`} style={styles.importSubItem}>
+                                                    <View style={styles.importSubInfo}>
+                                                        <Text style={styles.importSubName} numberOfLines={1}>{sub.name}</Text>
+                                                        <Text style={styles.importSubAmount}>
+                                                            {currencySymbol}{Number(sub.amount || 0).toFixed(2)} / {sub.frequency || 'monthly'}
+                                                        </Text>
+                                                    </View>
+                                                    <Switch
+                                                        value={sub.keep !== false}
+                                                        onValueChange={() => toggleImportedSubscription(idx)}
+                                                        trackColor={{ false: '#4B5563', true: '#10B981' }}
+                                                        thumbColor="#FFFFFF"
+                                                        accessibilityLabel={`Track ${sub.name}`}
+                                                    />
+                                                </View>
+                                            ))}
                                         </View>
-                                        <Switch
-                                            value={sub.keep !== false}
-                                            onValueChange={() => toggleImportedSubscription(idx)}
-                                            trackColor={{ false: '#333333', true: '#10B981' }}
-                                            thumbColor={sub.keep !== false ? '#FFFFFF' : '#666666'}
-                                        />
+                                    )}
+                                </View>
+                            )}
+                        </View>
+
+                        {importInsights.length > 0 && (
+                            <View style={styles.reviewDetailCard}>
+                                <Pressable
+                                    style={styles.reviewDetailHeader}
+                                    onPress={() => toggleReviewDetail('insights')}
+                                    accessibilityRole="button"
+                                    accessibilityState={{ expanded: expandedReviewDetail === 'insights' }}
+                                >
+                                    <View style={styles.reviewDetailTitleWrap}>
+                                        <Text style={styles.reviewDetailTitle}>Insights</Text>
+                                        <Text style={styles.reviewDetailCount}>{importInsights.length}</Text>
                                     </View>
-                                ))}
+                                    <ChevronDown size={18} color="#9CA3AF" style={expandedReviewDetail === 'insights' ? { transform: [{ rotate: '180deg' }] } : undefined} />
+                                </Pressable>
+                                {expandedReviewDetail === 'insights' && (
+                                    <View style={styles.reviewDetailBody}>
+                                        {importInsights.map((insight, idx) => (
+                                            <View key={idx} style={styles.importInsightItem}>
+                                                <Lightbulb color="#10B981" size={16} style={{ marginTop: 2 }} />
+                                                <Text style={styles.importInsightText}>{insight}</Text>
+                                            </View>
+                                        ))}
+                                    </View>
+                                )}
+                            </View>
+                        )}
+
+                        {importWarnings.length > 0 && (
+                            <View style={styles.reviewDetailCard}>
+                                <Pressable
+                                    style={styles.reviewDetailHeader}
+                                    onPress={() => toggleReviewDetail('warnings')}
+                                    accessibilityRole="button"
+                                    accessibilityState={{ expanded: expandedReviewDetail === 'warnings' }}
+                                >
+                                    <View style={styles.reviewDetailTitleWrap}>
+                                        <Text style={styles.reviewDetailTitle}>Things to review</Text>
+                                        <Text style={[styles.reviewDetailCount, styles.reviewDetailCountWarning]}>{importWarnings.length}</Text>
+                                    </View>
+                                    <ChevronDown size={18} color="#9CA3AF" style={expandedReviewDetail === 'warnings' ? { transform: [{ rotate: '180deg' }] } : undefined} />
+                                </Pressable>
+                                {expandedReviewDetail === 'warnings' && (
+                                    <View style={styles.reviewDetailBody}>
+                                        {importWarnings.map((warning, idx) => (
+                                            <View key={idx} style={[styles.importInsightItem, styles.importWarningItem]}>
+                                                <AlertTriangle color="#FBBF24" size={16} style={{ marginTop: 2 }} />
+                                                <Text style={styles.importWarningText}>{warning}</Text>
+                                            </View>
+                                        ))}
+                                    </View>
+                                )}
                             </View>
                         )}
                     </View>
                 )}
-
-                <View style={styles.importSection}>
-                    <Text style={styles.importSectionTitle}>Spending Breakdown</Text>
-                    <Text style={styles.importSectionSubtitle}>
-                        Budget categories generated from the statement scan
-                    </Text>
-                    {/* "Plan Reveal" — an emerald spark draws each card's rail
-                        as it passes; the final frame is the live, editable
-                        cards. Ported from the Claude Design Piece 2 export. */}
-                    <PlanRevealCascade
-                        items={[
-                            { accent: '#10B981', node: renderBudgetCard('needs', 'Needs', '#10B981') },
-                            { accent: '#F59E0B', node: renderBudgetCard('wants', 'Wants', '#F59E0B') },
-                            { accent: '#3B82F6', node: renderBudgetCard('savings', 'Savings', '#3B82F6') },
-                        ]}
-                    />
-                </View>
-
-                {importInsights.length > 0 && (
-                    <View style={styles.importSection}>
-                        <Text style={styles.importSectionTitle}>Personalised Insights</Text>
-                        <Text style={styles.importSectionSubtitle}>Based on your actual spending patterns</Text>
-                        <View style={styles.importInsightsList}>
-                            {importInsights.map((insight, idx) => (
-                                <View key={idx} style={styles.importInsightItem}>
-                                    <Lightbulb color="#10B981" size={16} style={{ marginTop: 2 }} />
-                                    <Text style={styles.importInsightText}>{insight}</Text>
-                                </View>
-                            ))}
-                        </View>
-                    </View>
-                )}
-
-                {importWarnings.length > 0 && (
-                    <View style={styles.importSection}>
-                        <Text style={styles.importSectionTitle}>Spending Warnings</Text>
-                        <Text style={styles.importSectionSubtitle}>Areas where you could cut back</Text>
-                        <View style={styles.importInsightsList}>
-                            {importWarnings.map((warning, idx) => (
-                                <View key={idx} style={[styles.importInsightItem, styles.importWarningItem]}>
-                                    <AlertTriangle color="#FBBF24" size={16} style={{ marginTop: 2 }} />
-                                    <Text style={styles.importWarningText}>{warning}</Text>
-                                </View>
-                            ))}
-                        </View>
-                    </View>
-                )}
-
-                <View style={styles.aiBadge}>
-                    <Sparkles size={16} color="#000" />
-                    <Text style={styles.aiBadgeText}>Generative AI Analysis</Text>
-                </View>
-
-                <Text style={styles.editDisclaimer}>
-                    Tap any card to adjust the amounts
-                </Text>
             </Animated.View>
         );
     };
@@ -2788,12 +2831,82 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_700Bold',
         marginBottom: 8,
     },
-    planSubtitle: {
-        fontSize: 16,
-        color: '#BBB',
+    planIntro: {
+        fontSize: 15,
+        color: '#9CA3AF',
         fontFamily: 'Inter_400Regular',
-        lineHeight: 24,
-        marginBottom: 32,
+        lineHeight: 22,
+        marginBottom: 20,
+    },
+    planOverview: {
+        backgroundColor: '#1F2937',
+        borderWidth: 1,
+        borderColor: '#374151',
+        borderRadius: 18,
+        padding: 18,
+        marginBottom: 16,
+    },
+    planOverviewTop: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        justifyContent: 'space-between',
+        gap: 16,
+    },
+    planOverviewLabel: {
+        color: '#9CA3AF',
+        fontSize: 10,
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+        letterSpacing: 1.2,
+        marginBottom: 6,
+    },
+    planOverviewAmount: {
+        color: '#FFFFFF',
+        fontSize: 30,
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
+        letterSpacing: -0.8,
+    },
+    savingsTarget: {
+        alignItems: 'flex-end',
+    },
+    savingsTargetLabel: {
+        color: '#9CA3AF',
+        fontSize: 10,
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+        letterSpacing: 1.2,
+        marginBottom: 6,
+    },
+    savingsTargetValue: {
+        color: '#60A5FA',
+        fontSize: 24,
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
+    },
+    planBar: {
+        flexDirection: 'row',
+        height: 8,
+        borderRadius: 4,
+        overflow: 'hidden',
+        marginTop: 18,
+        gap: 2,
+    },
+    planBarSegment: {
+        minWidth: 2,
+        borderRadius: 4,
+    },
+    planOverviewMeta: {
+        color: '#D1D5DB',
+        fontSize: 13,
+        fontFamily: 'Inter_600SemiBold',
+        marginTop: 14,
+    },
+    planOverviewBuffer: {
+        color: '#9CA3AF',
+        fontSize: 13,
+        fontFamily: 'Inter_400Regular',
+        marginTop: 5,
     },
     atlasVerdict: {
         backgroundColor: '#0E1512',
@@ -2801,7 +2914,7 @@ const styles = StyleSheet.create({
         borderColor: 'rgba(16,185,129,0.25)',
         borderRadius: 16,
         padding: 16,
-        marginBottom: 28,
+        marginBottom: 24,
     },
     atlasVerdictHeader: {
         flexDirection: 'row',
@@ -2816,6 +2929,13 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_600SemiBold',
         letterSpacing: 1.5,
     },
+    planReasonText: {
+        color: '#D1D5DB',
+        fontSize: 14,
+        fontFamily: 'Inter_400Regular',
+        lineHeight: 21,
+        marginBottom: 12,
+    },
     atlasVerdictCta: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -2829,7 +2949,7 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_600SemiBold',
     },
     planGrid: {
-        gap: 16,
+        gap: 10,
     },
     importSection: {
         marginBottom: 28,
@@ -2883,9 +3003,6 @@ const styles = StyleSheet.create({
         fontSize: 13,
         fontFamily: 'Inter_400Regular',
     },
-    importInsightsList: {
-        gap: 10,
-    },
     importInsightItem: {
         flexDirection: 'row',
         alignItems: 'flex-start',
@@ -2915,54 +3032,40 @@ const styles = StyleSheet.create({
         lineHeight: 20,
     },
     planCard: {
-        backgroundColor: '#111',
-        borderRadius: 16,
-        padding: 20,
-        borderLeftWidth: 4,
+        backgroundColor: '#1F2937',
+        borderRadius: 14,
+        padding: 16,
+        borderWidth: 1,
+        borderColor: '#374151',
+    },
+    planCardIdentity: {
+        flex: 1,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 11,
+    },
+    planBucketDot: {
+        width: 9,
+        height: 9,
+        borderRadius: 5,
     },
     planLabel: {
-        fontSize: 14,
-        fontWeight: '700',
-        marginBottom: 4,
-        fontFamily: 'Inter_700Bold',
-        textTransform: 'uppercase',
-        letterSpacing: 1,
+        color: '#FFFFFF',
+        fontSize: 15,
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+        marginBottom: 2,
+    },
+    planPercent: {
+        fontSize: 12,
+        fontFamily: 'Inter_400Regular',
     },
     planAmount: {
-        fontSize: 24,
+        fontSize: 18,
         color: '#FFF',
         fontWeight: '700',
         fontFamily: 'Inter_700Bold',
-    },
-    planDetail: {
-        fontSize: 13,
-        color: '#666',
-        marginTop: 4,
-    },
-    aiBadge: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: '#10B981',
-        alignSelf: 'center',
-        paddingHorizontal: 12,
-        paddingVertical: 6,
-        borderRadius: 12,
-        marginTop: 40,
-        gap: 6,
-    },
-    aiBadgeText: {
-        color: '#000',
-        fontWeight: '700',
-        fontSize: 12,
-        fontFamily: 'Inter_700Bold',
-    },
-    editDisclaimer: {
-        textAlign: 'center',
-        color: '#555',
-        fontSize: 13,
-        marginTop: 12,
-        fontFamily: 'Inter_400Regular',
+        marginRight: 8,
     },
     planCardHeader: {
         flexDirection: 'row',
@@ -2973,6 +3076,65 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         gap: 4,
+    },
+    reviewDetails: {
+        marginBottom: 24,
+    },
+    reviewDetailCard: {
+        backgroundColor: '#1F2937',
+        borderWidth: 1,
+        borderColor: '#374151',
+        borderRadius: 14,
+        marginBottom: 10,
+        overflow: 'hidden',
+    },
+    reviewDetailHeader: {
+        minHeight: 52,
+        paddingHorizontal: 16,
+        paddingVertical: 14,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+    },
+    reviewDetailTitleWrap: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 9,
+    },
+    reviewDetailTitle: {
+        color: '#FFFFFF',
+        fontSize: 15,
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    reviewDetailCount: {
+        color: '#10B981',
+        backgroundColor: 'rgba(16,185,129,0.12)',
+        borderRadius: 10,
+        minWidth: 22,
+        paddingHorizontal: 7,
+        paddingVertical: 2,
+        textAlign: 'center',
+        fontSize: 12,
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
+        overflow: 'hidden',
+    },
+    reviewDetailCountWarning: {
+        color: '#FBBF24',
+        backgroundColor: 'rgba(251,191,36,0.12)',
+    },
+    reviewDetailBody: {
+        borderTopWidth: 1,
+        borderTopColor: '#374151',
+        padding: 12,
+        gap: 10,
+    },
+    reviewDetailSummary: {
+        color: '#9CA3AF',
+        fontSize: 13,
+        fontFamily: 'Inter_400Regular',
+        marginBottom: 2,
     },
     breakdownList: {
         marginTop: 16,

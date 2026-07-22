@@ -12,6 +12,7 @@ import {
   buildBudgetFromAudit,
   budgetToCategoryLimits,
   bucketForCategory,
+  groundStatementBudget,
   type AuditTransaction,
 } from '../lib/spendingAudit';
 
@@ -402,5 +403,46 @@ describe('import budget transform (auditFromCategoryAverages → buildBudgetFrom
   it('keeps essentials roughly intact (needs not gutted)', () => {
     // Essentials were 2000/mo and fit under income, so they should be preserved.
     expect(budget.needs.amount).toBeGreaterThanOrEqual(1900);
+  });
+
+  it('uses consistent confidence tiers for statement history', () => {
+    expect(auditFromCategoryAverages(averages, { income, monthsCovered: 1 }).confidence).toBe('low');
+    expect(auditFromCategoryAverages(averages, { income, monthsCovered: 2 }).confidence).toBe('medium');
+    expect(auditFromCategoryAverages(averages, { income, monthsCovered: 3 }).confidence).toBe('high');
+  });
+
+  it('does not describe aggregate category rows as purchases', () => {
+    const grounded = groundStatementBudget({
+      needs: { total: 2000, categories: { Housing: 1500, Food: 500 } },
+      wants: { total: 1000, categories: { Shopping: 1000 } },
+      savings: { total: 0, categories: {} },
+    }, { income, monthsCovered: 3, currencySymbol: '£', currencyCode: 'GBP' });
+
+    expect(grounded?.budget.advice).toMatch(/3 months of statement spending \(high confidence\)/);
+    expect(grounded?.budget.advice).not.toMatch(/purchases/);
+  });
+
+  it('shares one grounded result across statement import surfaces', () => {
+    const grounded = groundStatementBudget({
+      needs: { total: 2000, categories: Object.fromEntries(averages.slice(0, 4).map((x) => [x.category, x.monthly_average])) },
+      wants: { total: 1000, categories: Object.fromEntries(averages.slice(4).map((x) => [x.category, x.monthly_average])) },
+      savings: { total: 0, categories: {} },
+    }, { income, monthsCovered: 3, currencySymbol: '£', currencyCode: 'GBP' });
+
+    expect(grounded?.budget.wants.amount).toBeLessThanOrEqual(income * 0.3);
+    expect(grounded?.budget.savings.percentage).toBeGreaterThanOrEqual(10);
+    expect(grounded?.confidence).toBe('high');
+  });
+
+  it('falls back to section totals when category details are unavailable', () => {
+    const grounded = groundStatementBudget({
+      needs: { total: 1200 },
+      wants: { total: 500 },
+      savings: { total: 100 },
+    }, { income: 2500, monthsCovered: 1, currencyCode: 'GBP' });
+
+    expect(grounded).not.toBeNull();
+    expect(grounded?.budget.needs.amount).toBe(1200);
+    expect(grounded?.confidence).toBe('low');
   });
 });
