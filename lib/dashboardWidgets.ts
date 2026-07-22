@@ -144,9 +144,9 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
   {
     id: 'categoryBudgets',
     title: 'Category budgets',
-    description: 'Per-category spend vs. budget bars for the current month.',
+    description: 'Per-category spend vs. weekly budget limits (Mon–Sun).',
     icon: PieChart,
-    defaultHidden: true,
+    defaultHidden: false,
   },
   {
     id: 'monthlyReview',

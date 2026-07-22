@@ -7,7 +7,7 @@ import { Animated, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
-import { CategoryBudgetStatus } from '../hooks/useDashboardData';
+import { CategoryBudgetStatus, WeeklyBudgetSummary } from '../hooks/useDashboardData';
 import { Goal } from '../hooks/useGoals';
 import { Analytics } from '../lib/analytics';
 import { DEMO_AI_INSIGHT, USE_DEMO_DATA } from '../lib/demoData';
@@ -26,6 +26,9 @@ interface BudgetInsightCardProps {
     currencyCode: string;
     monthlyBudget: number;
     weeklySpending: number;
+    /** When set, drives weekly coaching from the canonical dashboard summary
+     *  instead of monthlyBudget ÷ 4. */
+    weeklyBudget?: WeeklyBudgetSummary;
     categoryBudgets: CategoryBudgetStatus[];
     goals?: Goal[];
     primaryIntent?: string;
@@ -136,6 +139,7 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
     currencyCode,
     monthlyBudget,
     weeklySpending,
+    weeklyBudget,
     categoryBudgets = [],
     goals = [],
     primaryIntent = 'General',
@@ -255,6 +259,9 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
         }, [
             monthlyBudget,
             weeklySpending,
+            weeklyBudget?.limit,
+            weeklyBudget?.spent,
+            weeklyBudget?.totalSpent,
             currencySymbol,
             primaryIntent,
             recentTransactions.length,
@@ -302,8 +309,16 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
             if (hour < 12) timeOfDay = 'Morning';
             else if (hour >= 18) timeOfDay = 'Evening';
 
-            // Calculate Weekly Metrics
-            const weeklyAllowance = monthlyBudget > 0 ? monthlyBudget / 4 : 0;
+            // Weekly metrics — prefer the canonical dashboard summary when present
+            // (sum of category weekly limits) over the legacy monthlyBudget ÷ 4.
+            const weeklyAllowance = weeklyBudget?.limit != null && weeklyBudget.limit > 0
+                ? weeklyBudget.limit
+                : monthlyBudget > 0
+                    ? monthlyBudget / 4
+                    : 0;
+            const budgetedWeekSpent = weeklyBudget?.spent ?? weeklySpending;
+            const totalWeekSpent = weeklyBudget?.totalSpent ?? weeklySpending;
+            const unbudgetedWeekSpent = Math.max(0, totalWeekSpent - budgetedWeekSpent);
 
             const cur = currencyCode || '';
             const cacheKey = isPro
@@ -381,7 +396,9 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                 .join('\n');
 
             // Build context for Gemini
-            const weekProgress = weeklyAllowance > 0 ? (weeklySpending / weeklyAllowance) * 100 : 0;
+            const weekProgress = weeklyAllowance > 0
+                ? (budgetedWeekSpent / weeklyAllowance) * 100
+                : 0;
             const dayOfWeek = new Date().toLocaleDateString('en-US', { weekday: 'long' });
 
             // Build goals context for AI
@@ -430,7 +447,7 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
             // First-impression whisper only for brand-new users with a real onboarding goal
             // and no spending yet. Pro users (and anyone with transactions) get spending insights.
             if (meaningfulIntent && !spendingData && !isPro) {
-                contextToUse = `User joined with the goal "${primaryIntent}" and a weekly allowance of ${formatMoney(weeklyAllowance, currencyCode as CurrencyCode)}.`;
+                contextToUse = `User joined with the goal "${primaryIntent}" and a weekly budget allowance of ${formatMoney(weeklyAllowance, currencyCode as CurrencyCode)} (budgeted categories).`;
                 prompt = `
                             Act as a minimalist financial coach.
                             The user just joined Stash AI.
@@ -449,8 +466,9 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                             Role: Minimalist Auditor & Goal Coach
                             
                             Context:
-                            - Weekly Total Limit: ${formatMoney(weeklyAllowance, currencyCode as CurrencyCode)}
-                            - Total Spent This Week: ${formatMoney(weeklySpending, currencyCode as CurrencyCode)} (${weekProgress.toFixed(0)}% used)
+                            - Weekly budget limit (budgeted categories only): ${formatMoney(weeklyAllowance, currencyCode as CurrencyCode)}
+                            - Spent in budgeted categories this week: ${formatMoney(budgetedWeekSpent, currencyCode as CurrencyCode)} (${weekProgress.toFixed(0)}% of budgeted limit)
+                            - Total spent this week (all categories): ${formatMoney(totalWeekSpent, currencyCode as CurrencyCode)}${unbudgetedWeekSpent > 0 ? `\n                            - Unbudgeted spend (categories without a weekly limit): ${formatMoney(unbudgetedWeekSpent, currencyCode as CurrencyCode)}` : ''}
                             - Current Day: ${dayOfWeek}
                             - Time of Day: ${timeOfDay}
                             

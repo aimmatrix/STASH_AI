@@ -5,6 +5,7 @@ import { ActivityIndicator, Modal, ScrollView, StyleSheet, View } from 'react-na
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { CurrencyCode, formatMoney } from '../constants/Currencies';
+import { translateUiString } from '../lib/i18n/translationStore';
 import { supabase } from '../lib/supabase';
 import { WeeklyRecapData, aggregateWeeklyRecap, startOfWeek } from '../lib/weeklyRecap';
 
@@ -94,7 +95,9 @@ export function WeeklyRecapModal({ visible, onClose, userId, currencyCode }: Pro
                             </Pressable>
                         </View>
                         <Text style={styles.headerSub}>
-                            {loading ? 'Crunching the numbers…' : 'Here\'s how the past 7 days looked.'}
+                            {loading
+                                ? translateUiString('Crunching the numbers…')
+                                : translateUiString("Here's how this week (Mon–Sun) looks so far.")}
                         </Text>
                     </LinearGradient>
 

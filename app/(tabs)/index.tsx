@@ -1894,6 +1894,7 @@ export default function DashboardScreen() {
               currencyCode={currencyCode}
               monthlyBudget={d.monthlyBudget}
               weeklySpending={d.weeklySpending}
+              weeklyBudget={d.weeklyBudget}
               categoryBudgets={d.categoryBudgets}
               goals={goals}
               primaryIntent={d.primaryIntent}

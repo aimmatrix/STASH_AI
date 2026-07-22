@@ -169,7 +169,6 @@ describe('defaultLayout', () => {
     const layout = defaultLayout();
     const expectedHidden: DashboardWidgetId[] = [
       'taxCard',
-      'categoryBudgets',
       'monthlyReview',
       'cashflow',
       'netWorth',
@@ -187,6 +186,7 @@ describe('defaultLayout', () => {
       'reviewTransactions',
       'topGoal',
       'solonFlags',
+      'categoryBudgets',
     ];
     for (const id of shouldBeVisible) {
       expect(layout.hidden).not.toContain(id);
