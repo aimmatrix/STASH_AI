@@ -8,7 +8,7 @@
  *   const { subscribe } = useBiometricUnlock();
  *   useEffect(() => subscribe(() => { /* run after unlock *\/ }), []);
  */
-import React, { createContext, useCallback, useContext, useRef } from 'react';
+import React, { createContext, useCallback, useContext, useMemo, useRef } from 'react';
 
 type Listener = () => void;
 
@@ -35,8 +35,10 @@ export function BiometricUnlockProvider({ children }: { children: React.ReactNod
         listenersRef.current.forEach(fn => fn());
     }, []);
 
+    const value = useMemo(() => ({ subscribe, notifyUnlock }), [subscribe, notifyUnlock]);
+
     return (
-        <BiometricUnlockContext.Provider value={{ subscribe, notifyUnlock }}>
+        <BiometricUnlockContext.Provider value={value}>
             {children}
         </BiometricUnlockContext.Provider>
     );

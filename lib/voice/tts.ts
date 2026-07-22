@@ -20,6 +20,7 @@ import { Audio } from 'expo-av';
 
 import { supabase } from '../supabase';
 import { getFunctionAuthHeaders } from '../functionAuth';
+import { bytesToBase64 } from '../base64';
 
 import { checkVoiceTtsBudget, commitVoiceTtsUsage } from './types';
 import { splitIntoSpeakableChunks } from './ttsChunker';
@@ -97,15 +98,6 @@ function fireChunkEnd(): void {
   }
 }
 
-function arrayBufferToBase64(buffer: ArrayBuffer): string {
-  const bytes = new Uint8Array(buffer);
-  let binary = '';
-  for (let i = 0; i < bytes.byteLength; i++) {
-    binary += String.fromCharCode(bytes[i]!);
-  }
-  return btoa(binary);
-}
-
 /**
  * Fetch one mp3 from the edge proxy and write it to a temp file. Shared by both
  * playback paths so their synthesis is byte-identical. The path is tracked in
@@ -155,7 +147,7 @@ async function synthesizeToFile(
   }
   const path = `${dir}stash-tts-${Date.now()}-${tempCounter++}.mp3`;
   pendingPaths.add(path); // track before the write so an interrupt can clean it
-  const base64 = arrayBufferToBase64(buf);
+  const base64 = bytesToBase64(buf);
   await FileSystem.writeAsStringAsync(path, base64, {
     encoding: FileSystem.EncodingType.Base64,
   });

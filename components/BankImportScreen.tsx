@@ -9,6 +9,7 @@ import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, Switch, Vie
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { formatMoney, roundMoney } from '../constants/Currencies';
+import { bytesToBase64 } from '../lib/base64';
 import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
 import { parseFunctionInvokeError } from '../lib/functionErrors';
@@ -299,13 +300,7 @@ export function BankImportScreen() {
                         try {
                             const response = await fetch(file.uri);
                             const buffer = await response.arrayBuffer();
-                            const bytes = new Uint8Array(buffer);
-                            let binary = '';
-                            for (let i = 0; i < bytes.byteLength; i++) {
-                                binary += String.fromCharCode(bytes[i]);
-                            }
-                            const base64Fallback = btoa(binary);
-                            filePdfs.push(base64Fallback);
+                            filePdfs.push(bytesToBase64(buffer));
                         } catch (fallbackErr) {
                             console.error(`Failed to read PDF ${file.name}:`, fallbackErr);
                             Alert.alert('PDF Error', `Could not read "${file.name}". Please export your statement as a CSV or TXT file instead — these work best.`);

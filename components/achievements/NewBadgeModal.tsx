@@ -12,6 +12,7 @@ import Animated, {
     withTiming
 } from 'react-native-reanimated';
 import { supabase } from '../../lib/supabase';
+import { useAuth } from '../../context/AuthContext';
 
 const { width, height } = Dimensions.get('window');
 
@@ -22,6 +23,8 @@ interface BadgePayload {
 }
 
 export const NewBadgeModal = () => {
+    const { user } = useAuth();
+    const userId = user?.id;
     const [visible, setVisible] = useState(false);
     const [newBadge, setNewBadge] = useState<BadgePayload | null>(null);
     const animationRef = useRef<LottieView>(null);
@@ -32,14 +35,17 @@ export const NewBadgeModal = () => {
     const opacity = useSharedValue(0);
 
     useEffect(() => {
+        if (!userId) return;
+
         const channel = supabase
-            .channel('public:user_badges')
+            .channel(`user_badges:${userId}`)
             .on(
                 'postgres_changes',
                 {
                     event: 'INSERT',
                     schema: 'public',
                     table: 'user_badges',
+                    filter: `user_id=eq.${userId}`,
                 },
                 async (payload) => {
                     if (__DEV__) console.log('New badge earned!', payload);
@@ -67,8 +73,11 @@ export const NewBadgeModal = () => {
         return () => {
             supabase.removeChannel(channel);
         };
+        // playSuccessSequence is stable (defined below, no external deps);
+        // keying on the primitive userId avoids resubscribing on every `user`
+        // object identity change.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    }, [userId]);
 
     const playSuccessSequence = async () => {
         // 1. Haptic Feedback

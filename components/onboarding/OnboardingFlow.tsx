@@ -8,6 +8,7 @@ import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, FileText,
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, LayoutAnimation, Platform, ScrollView, StyleSheet, Switch, UIManager, View } from 'react-native';
 import { Pressable } from '../Pressable';
+import { bytesToBase64 } from '../../lib/base64';
 import { TextInput } from '../TextInput';
 import { Text } from '../Text';
 import { BuildingFinancialDNA } from '../animations/BuildingFinancialDNA';
@@ -801,12 +802,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         try {
                             const response = await fetch(file.uri);
                             const buffer = await response.arrayBuffer();
-                            const bytes = new Uint8Array(buffer);
-                            let binary = '';
-                            for (let i = 0; i < bytes.byteLength; i++) {
-                                binary += String.fromCharCode(bytes[i]);
-                            }
-                            filePdfs.push(btoa(binary));
+                            filePdfs.push(bytesToBase64(buffer));
                         } catch (pdfErr) {
                             console.error(`Failed to read PDF ${file.name}:`, pdfErr);
                             Alert.alert('PDF Error', `Could not read "${file.name}". Please export it as CSV and try again.`);

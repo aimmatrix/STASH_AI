@@ -99,6 +99,31 @@ export const MonthlyReviewCardNew = React.memo(function MonthlyReviewCardNew({
         [auditContext],
     );
 
+    // The audit-fetch effect below consumes `categorySpending` and `goals` in
+    // full (both are serialized whole into the generateMonthlyAudit request),
+    // but both arrive with a fresh identity on every realtime-driven refetch
+    // even when their content is unchanged — re-firing the effect and
+    // repeating an LLM network call during bank-sync bursts. Derive stable
+    // string keys from their actual content and depend on those instead, so
+    // the effect only re-runs when the content genuinely changes. Same
+    // sorted-key pattern as `joinedSharedGoalIdsKey` in hooks/useGoals.tsx.
+    const categorySpendingKey = React.useMemo(
+        () =>
+            Object.entries(categorySpending)
+                .sort(([a], [b]) => a.localeCompare(b))
+                .map(([category, amount]) => `${category}:${amount}`)
+                .join('|'),
+        [categorySpending],
+    );
+    const goalsKey = React.useMemo(
+        () =>
+            goals
+                .map((goal) => `${goal?.id}:${goal?.current_amount}`)
+                .sort()
+                .join('|'),
+        [goals],
+    );
+
     // Keep refs in sync to avoid stale closures in the interval
     slideWidthRef.current = slideWidth;
     currentSlideRef.current = currentSlide;
@@ -199,7 +224,14 @@ export const MonthlyReviewCardNew = React.memo(function MonthlyReviewCardNew({
             }
         };
         fetchAudit();
-    }, [categorySpending, weeklySurplus, goals, currencyCode, conversionVersion, monthlyIncome, totalSpentThisMonth]);
+        // Intentional: depends on the content-derived KEYS
+        // (categorySpendingKey/goalsKey), not `categorySpending`/`goals`
+        // directly, so a refetch that produces an unchanged-content
+        // object/array doesn't re-fire this effect (and its LLM call). The
+        // effect body still reads the live categorySpending and goals values
+        // via closure.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [categorySpendingKey, goalsKey, weeklySurplus, currencyCode, conversionVersion, monthlyIncome, totalSpentThisMonth]);
     // Get current month name
     const monthName = new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
 
