@@ -14,6 +14,7 @@ import {
   poundsToPence,
 } from '../lib/tax/ukTaxCalculator';
 import type { EmploymentType, StudentLoanPlan, TaxRegion } from '../lib/tax/types';
+import { monthlyTakeHomePence } from '../lib/tax/monthlyTakeHome';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 
 const TAX_REGION_OPTIONS: { label: string; value: TaxRegion }[] = [
@@ -99,6 +100,7 @@ export default function UkTaxScreen() {
 
   const taxPence = result.incomeTax?.totalPence ?? 0;
   const takeHomePence = result.takeHomePence ?? 0;
+  const monthlyPence = monthlyTakeHomePence(takeHomePence);
   const statutoryPence = result.statutoryDeductionsPence ?? 0;
 
   const chatContext = useMemo(() => {
@@ -112,7 +114,7 @@ export default function UkTaxScreen() {
       `Pension contribution: ${parsePositiveNumber(pensionInput)}%`,
       `Student loan: ${studentLoanPlan}`,
       `Marriage Allowance: ${marriageAllowance ? 'on' : 'off'}`,
-      `Estimated take-home: ${formatPenceAsPounds(takeHomePence)}`,
+      `Estimated take-home: ${formatPenceAsPounds(takeHomePence)} a year (≈ ${formatPenceAsPounds(monthlyPence)} a month)`,
       `Income Tax: ${formatPenceAsPounds(taxPence)}`,
       `National Insurance: ${formatPenceAsPounds(result.nationalInsurance.totalPence)}`,
     ].join('\n');
@@ -198,9 +200,12 @@ export default function UkTaxScreen() {
 
           <View style={styles.summaryBand}>
             <View>
-              <Text style={styles.summaryLabel}>Take-home</Text>
+              <Text style={styles.summaryLabel}>Take-home (yearly)</Text>
               <Text style={styles.summaryAmount} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.65}>
                 {formatPenceAsPounds(takeHomePence)}
+              </Text>
+              <Text style={styles.summaryMonthly} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.65}>
+                ≈ {formatPenceAsPounds(monthlyPence)}/month
               </Text>
             </View>
             <View style={styles.summaryMeta}>
@@ -435,6 +440,7 @@ export default function UkTaxScreen() {
             <BreakdownRow label="Student loan" value={`-${formatPenceAsPounds(result.studentLoan.totalPence)}`} />
             <BreakdownRow label="Tax + loan" value={`-${formatPenceAsPounds(statutoryPence)}`} strong />
             <BreakdownRow label="Take-home" value={formatPenceAsPounds(takeHomePence)} strong accent />
+            <BreakdownRow label="Monthly take-home" value={formatPenceAsPounds(monthlyPence)} accent />
           </View>
 
           <View style={styles.assumptionsBlock}>
@@ -581,6 +587,13 @@ const styles = StyleSheet.create({
     fontSize: 34,
     fontWeight: '700',
     fontFamily: 'Inter_700Bold',
+  },
+  summaryMonthly: {
+    color: '#6EE7B7',
+    fontSize: 14,
+    fontFamily: 'Inter_600SemiBold',
+    marginTop: 4,
+    fontVariant: ['tabular-nums'],
   },
   summaryMeta: {
     marginLeft: 'auto',

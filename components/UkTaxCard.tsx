@@ -12,6 +12,7 @@ import {
   poundsToPence,
 } from '../lib/tax/ukTaxCalculator';
 import type { EmploymentType } from '../lib/tax/types';
+import { monthlyTakeHomePence } from '../lib/tax/monthlyTakeHome';
 
 type UkTaxCardProps = {
   gross: number;
@@ -39,6 +40,7 @@ export function UkTaxCard({ gross, employmentType }: UkTaxCardProps) {
   const takeHomePence = result.takeHomePence ?? 0;
   const taxPence = result.incomeTax?.totalPence ?? 0;
   const niPence = result.nationalInsurance?.totalPence ?? 0;
+  const monthlyPence = monthlyTakeHomePence(takeHomePence);
 
   const chatContext = useMemo(
     () =>
@@ -46,11 +48,11 @@ export function UkTaxCard({ gross, employmentType }: UkTaxCardProps) {
         'Tax year 2025/26',
         `Gross income: ${formatPenceAsPounds(grossPence)}`,
         `Employment: ${employmentType === 'employed' ? 'Employed' : 'Self-employed'}`,
-        `Estimated take-home: ${formatPenceAsPounds(takeHomePence)}`,
+        `Estimated take-home: ${formatPenceAsPounds(takeHomePence)} a year (≈ ${formatPenceAsPounds(monthlyPence)} a month)`,
         `Income Tax: ${formatPenceAsPounds(taxPence)}`,
         `National Insurance: ${formatPenceAsPounds(niPence)}`,
       ].join('\n'),
-    [employmentType, grossPence, niPence, takeHomePence, taxPence],
+    [employmentType, grossPence, monthlyPence, niPence, takeHomePence, taxPence],
   );
 
   if (!isUk) return null;
@@ -72,7 +74,9 @@ export function UkTaxCard({ gross, employmentType }: UkTaxCardProps) {
         accessibilityRole="button"
         accessibilityLabel={`UK tax estimate. Take-home ${formatPenceAsPounds(
           takeHomePence,
-        )} from ${formatPenceAsPounds(grossPence)} gross. Tap to open calculator.`}
+        )} a year, about ${formatPenceAsPounds(
+          monthlyPence,
+        )} a month, from ${formatPenceAsPounds(grossPence)} gross. Tap to open calculator.`}
       >
         {/* Header — icon on the left, title/subtitle stacked next to it, chevron on the right */}
         <View style={styles.header}>
@@ -99,6 +103,7 @@ export function UkTaxCard({ gross, employmentType }: UkTaxCardProps) {
               {formatPenceAsPounds(takeHomePence)}
             </Text>
           </View>
+          <Text style={styles.heroMonthly}>≈ {formatRound(monthlyPence)}/month</Text>
           <Text style={styles.heroContext}>
             from {formatRound(grossPence)} gross · {effectiveRate} to HMRC
           </Text>
@@ -234,6 +239,14 @@ const styles = StyleSheet.create({
     lineHeight: 36,
     includeFontPadding: false,
     textAlign: 'center',
+  },
+  heroMonthly: {
+    color: '#6EE7B7',
+    fontSize: 13,
+    fontFamily: 'Inter_600SemiBold',
+    marginTop: 2,
+    textAlign: 'center',
+    fontVariant: ['tabular-nums'],
   },
   heroContext: {
     color: '#9CA3AF',

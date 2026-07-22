@@ -7,7 +7,8 @@ import { Text } from './Text';
 import { RegionTaxAiButton } from './RegionTaxAiButton';
 import { useRegionTax } from '../hooks/useRegionTax';
 import { calculateRegionTax, formatRegionMoney } from '../lib/tax/regions/engine';
-import { SUPPORTED_CURRENCIES } from '../constants/Currencies';
+import { SUPPORTED_CURRENCIES, currencyFractionDigits } from '../constants/Currencies';
+import { monthlyTakeHomeMajor } from '../lib/tax/monthlyTakeHome';
 
 type RegionTaxCardProps = {
   /** Gross ANNUAL income in major currency units. */
@@ -35,6 +36,11 @@ export function RegionTaxCard({ gross }: RegionTaxCardProps) {
     [model, locale],
   );
 
+  const monthlyTakeHome =
+    model && result
+      ? monthlyTakeHomeMajor(result.takeHome, currencyFractionDigits(model.currency))
+      : 0;
+
   const chatContext = useMemo(() => {
     if (!model || !result) return undefined;
     const lines = [
@@ -43,14 +49,16 @@ export function RegionTaxCard({ gross }: RegionTaxCardProps) {
       `Gross annual income: ${fmt(result.gross)}`,
     ];
     if (result.hasIncomeTax) {
-      lines.push(`Estimated take-home: ${fmt(result.takeHome)}`);
+      lines.push(
+        `Estimated take-home: ${fmt(result.takeHome)} a year (≈ ${fmt(monthlyTakeHome)} a month)`,
+      );
       lines.push(`Income tax: ${fmt(result.incomeTax)}`);
       lines.push(`Contributions: ${fmt(result.totalContributions)}`);
     } else {
       lines.push('No personal income tax — take-home equals gross.');
     }
     return lines.join('\n');
-  }, [model, result, fmt]);
+  }, [model, result, fmt, monthlyTakeHome]);
 
   if (!model || !result) return null;
 
@@ -95,6 +103,7 @@ export function RegionTaxCard({ gross }: RegionTaxCardProps) {
                   {fmt(result.takeHome)}
                 </Text>
               </View>
+              <Text style={styles.heroMonthly}>≈ {fmt(monthlyTakeHome)}/month</Text>
               <Text style={styles.heroContext}>No personal income tax · take-home = gross</Text>
             </View>
 
@@ -158,6 +167,7 @@ export function RegionTaxCard({ gross }: RegionTaxCardProps) {
                 {fmt(result.takeHome)}
               </Text>
             </View>
+            <Text style={styles.heroMonthly}>≈ {fmt(monthlyTakeHome)}/month</Text>
             <Text style={styles.heroContext}>
               from {fmt(result.gross)} gross · {effectiveRate} deducted
             </Text>
@@ -303,6 +313,14 @@ const styles = StyleSheet.create({
     lineHeight: 36,
     includeFontPadding: false,
     textAlign: 'center',
+  },
+  heroMonthly: {
+    color: '#6EE7B7',
+    fontSize: 13,
+    fontFamily: 'Inter_600SemiBold',
+    marginTop: 2,
+    textAlign: 'center',
+    fontVariant: ['tabular-nums'],
   },
   heroContext: {
     color: '#9CA3AF',

@@ -7,7 +7,7 @@ import { TextInput } from '../components/TextInput';
 import { Text } from '../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { RegionTaxAiButton } from '../components/RegionTaxAiButton';
-import { SUPPORTED_CURRENCIES } from '../constants/Currencies';
+import { SUPPORTED_CURRENCIES, currencyFractionDigits } from '../constants/Currencies';
 import { useRegionTax } from '../hooks/useRegionTax';
 import {
   calculateRegionTax,
@@ -15,6 +15,7 @@ import {
   formatRegionMoney,
 } from '../lib/tax/regions/engine';
 import type { RegionTaxModel } from '../lib/tax/regions/types';
+import { monthlyTakeHomeMajor } from '../lib/tax/monthlyTakeHome';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 
 function openSource(url: string) {
@@ -83,6 +84,9 @@ export default function RegionTaxScreen() {
 
   const locale = model ? localeForCurrency(model.currency) : 'en-US';
   const fmt = (amount: number) => formatRegionMoney(amount, model?.currency ?? 'USD', locale);
+  const monthlyTakeHome = result
+    ? monthlyTakeHomeMajor(result.takeHome, currencyFractionDigits(model?.currency ?? 'USD'))
+    : 0;
 
   const calculatorContext = useMemo(() => {
     if (!model || !result) return '';
@@ -91,7 +95,7 @@ export default function RegionTaxScreen() {
         `${model.name} — ${model.taxYearLabel}`,
         `Gross annual income: ${fmt(result.gross)}`,
         `${model.name} levies no personal income tax — take-home equals gross pay.`,
-        `Estimated take-home: ${fmt(result.takeHome)}`,
+        `Estimated take-home: ${fmt(result.takeHome)} a year (≈ ${fmt(monthlyTakeHome)} a month)`,
       ].join('\n');
     }
     const contributionLines = result.contributions.map(
@@ -106,7 +110,7 @@ export default function RegionTaxScreen() {
       `Income tax: ${fmt(result.incomeTax)}`,
       ...contributionLines,
       `Total deductions: ${fmt(result.totalDeductions)}`,
-      `Estimated take-home: ${fmt(result.takeHome)}`,
+      `Estimated take-home: ${fmt(result.takeHome)} a year (≈ ${fmt(monthlyTakeHome)} a month)`,
       `Effective rate: ${formatRatePercent(result.effectiveRate)}`,
     ]
       .filter(Boolean)
@@ -271,6 +275,17 @@ export default function RegionTaxScreen() {
                     {fmt(result.takeHome)}
                   </Text>
                 </View>
+                <View style={styles.infoTakeHomeRow}>
+                  <Text style={styles.infoTakeHomeLabel}>Monthly take-home</Text>
+                  <Text
+                    style={styles.infoTakeHomeValue}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.7}
+                  >
+                    ≈ {fmt(monthlyTakeHome)}
+                  </Text>
+                </View>
               </View>
             </View>
           ) : (
@@ -278,7 +293,7 @@ export default function RegionTaxScreen() {
               {/* Summary band — take-home + effective rate. */}
               <View style={styles.summaryBand}>
                 <View>
-                  <Text style={styles.summaryLabel}>Take-home</Text>
+                  <Text style={styles.summaryLabel}>Take-home (yearly)</Text>
                   <Text
                     style={styles.summaryAmount}
                     numberOfLines={1}
@@ -286,6 +301,14 @@ export default function RegionTaxScreen() {
                     minimumFontScale={0.65}
                   >
                     {fmt(result.takeHome)}
+                  </Text>
+                  <Text
+                    style={styles.summaryMonthly}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.65}
+                  >
+                    ≈ {fmt(monthlyTakeHome)}/month
                   </Text>
                 </View>
                 <View style={styles.summaryMeta}>
@@ -338,6 +361,7 @@ export default function RegionTaxScreen() {
                   strong
                 />
                 <BreakdownRow label="Take-home" value={fmt(result.takeHome)} strong accent />
+                <BreakdownRow label="Monthly take-home" value={fmt(monthlyTakeHome)} accent />
               </View>
             </>
           )}
@@ -518,6 +542,13 @@ const styles = StyleSheet.create({
     fontSize: 34,
     fontWeight: '700',
     fontFamily: 'Inter_700Bold',
+  },
+  summaryMonthly: {
+    color: '#6EE7B7',
+    fontSize: 14,
+    fontFamily: 'Inter_600SemiBold',
+    marginTop: 4,
+    fontVariant: ['tabular-nums'],
   },
   summaryMeta: {
     marginLeft: 'auto',
