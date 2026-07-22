@@ -2211,6 +2211,23 @@ export default function Profile() {
                     expanded={expandedCard === 'appsettings'}
                     onToggle={() => toggleCard('appsettings')}
                 >
+                    <Pressable
+                        style={[styles.siriShortcutCard, { marginTop: 0 }]}
+                        onPress={() => router.push('/personal-details' as any)}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Personal details"
+                    >
+                        <Text style={styles.siriShortcutEmoji}>👤</Text>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.siriShortcutTitle}>Personal details</Text>
+                            <Text style={styles.siriShortcutHint}>
+                                Name, username, email, password
+                            </Text>
+                        </View>
+                        <ChevronRight size={18} color="#6B7280" strokeWidth={2.5} />
+                    </Pressable>
+
                     <View style={styles.toggleRow}>
                         <View style={{ flex: 1 }}>
                             <Text style={styles.toggleLabel}>Shake to Log Expense</Text>

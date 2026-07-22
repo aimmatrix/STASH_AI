@@ -1,15 +1,6 @@
-import { normalizeAtlasActions } from '../lib/atlasActions';
-
-jest.mock('../lib/supabase', () => ({ supabase: {} }));
-jest.mock('../lib/subscription', () => ({
-    canCreatePot: jest.fn(),
-    canCreateGoal: jest.fn(),
-}));
-jest.mock('../lib/wallet', () => ({
-    getManualWalletBalance: jest.fn(),
-    moveMoneyToPot: jest.fn(),
-}));
-jest.mock('../lib/goals', () => ({ emitGoalsChanged: jest.fn() }));
+// Import from the PURE types module (no supabase/expo chain) — the execution
+// layer (lib/atlasActions.ts) re-exports it but drags native deps into jest.
+import { normalizeAtlasActions } from '../lib/atlasActionTypes';
 
 describe('normalizeAtlasActions', () => {
     it('returns [] for non-arrays and garbage', () => {

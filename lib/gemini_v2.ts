@@ -11,7 +11,7 @@ import { monthlyAmountOf } from './subscriptionMath';
 import { getAtlasPersonalityContext, type AtlasPersonality } from './financialPersonality';
 import type { CategorySpendingHistory } from './categorySpendingHistory';
 import type { NearbyPlacesData } from './nearbyTypes';
-import { normalizeAtlasActions, type AtlasAction } from './atlasActions';
+import { normalizeAtlasActions, type AtlasAction } from './atlasActionTypes';
 import type { MerchantAverage } from './merchantAverages';
 import {
     parseProxyErrorFields,

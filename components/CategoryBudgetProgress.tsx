@@ -167,21 +167,28 @@ export const CategoryBudgetProgress = React.memo(function CategoryBudgetProgress
                                     {budget.category}
                                 </Text>
                             </View>
+                            {isOverspent && (
+                                <Text style={styles.overspentLabel}>Overspent</Text>
+                            )}
                             <View style={styles.track}>
                                 <View style={[styles.fill, { width: `${progress}%`, backgroundColor: color }]} />
                             </View>
-                            <Text style={[styles.amountText, isOverspent && { color: COLORS.over }]} numberOfLines={1}>
-                                {formatMoney(budget.spent, currencyCode as CurrencyCode)}
-                                <Text style={styles.dimmed}> / {formatMoney(budget.limit, currencyCode as CurrencyCode)}</Text>
-                            </Text>
                             {isOverspent ? (
-                                <Text style={styles.overageText}>
-                                    +{formatMoney(overage, currencyCode as CurrencyCode)} over
+                                <Text style={styles.overspentAmountText} numberOfLines={1}>
+                                    {'-'}
+                                    {formatMoney(overage, currencyCode as CurrencyCode)}
+                                    <Text style={styles.overspentAmountText}> of {formatMoney(budget.limit, currencyCode as CurrencyCode)}</Text>
                                 </Text>
                             ) : (
-                                <Text style={styles.leftText}>
-                                    {formatMoney(budget.limit - budget.spent, currencyCode as CurrencyCode)} left
-                                </Text>
+                                <>
+                                    <Text style={styles.amountText} numberOfLines={1}>
+                                        {formatMoney(budget.spent, currencyCode as CurrencyCode)}
+                                        <Text style={styles.dimmed}> / {formatMoney(budget.limit, currencyCode as CurrencyCode)}</Text>
+                                    </Text>
+                                    <Text style={styles.leftText}>
+                                        {formatMoney(budget.limit - budget.spent, currencyCode as CurrencyCode)} left
+                                    </Text>
+                                </>
                             )}
                         </Pressable>
                     );
@@ -410,10 +417,17 @@ const styles = StyleSheet.create({
         fontWeight: '400',
         fontFamily: 'Inter_400Regular',
     },
-    overageText: {
-        fontSize: 10,
-        color: '#F59E0B',
+    overspentLabel: {
+        fontSize: 10.5,
+        color: COLORS.over,
         fontFamily: 'Inter_500Medium',
+        marginTop: -3,
+    },
+    overspentAmountText: {
+        fontSize: 11.5,
+        color: COLORS.over,
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
     },
     leftText: {
         fontSize: 10,

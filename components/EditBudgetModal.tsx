@@ -1,16 +1,16 @@
 import { Sparkles, X } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
-import { CATEGORIES } from '../constants/Categories';
+import { CATEGORIES, CATEGORY_COLORS } from '../constants/Categories';
 import { formatMoney, roundMoney, type CurrencyCode } from '../constants/Currencies';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 import { auditSpending, buildBudgetFromAudit, budgetToCategoryLimits, type AuditTransaction } from '../lib/spendingAudit';
 import { canonicalizeBudgetCategory, isCanonicalBudgetCategory, splitBudgetBySpendable } from '../lib/budgetCategories';
-import { weeklyFromMonthly } from '../lib/budgetPeriod';
+import { fetchCategorySpend30d } from '../lib/categorySpend30d';
 import { computeMonthlyGoalContribution, type GoalLite } from '../lib/budgetRestructure';
 import { convertMajorDebt } from '../lib/splitBillConversion';
 import { isForeignLinkedTxn } from '../lib/transactionFilters';
@@ -34,11 +34,16 @@ interface EditBudgetModalProps {
      *  category budgets (otherwise the saved limits look like they "didn't apply"). */
     onSaved?: () => void;
     goals?: (GoalLite & { is_shared?: boolean; currency_code?: string | null })[];
+    /** Dashboard monthly income (prefers actual-income-from-accounts over the
+     *  raw profile column — see app/(tabs)/index.tsx) for the allocation
+     *  summary card's "{allocated} / {total}" line. When omitted or 0 the
+     *  card falls back to showing "Allocated: {amount}" only. */
+    monthlyIncome?: number;
 }
 
 // Categories imported from constants/Categories.ts
 
-export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbol, currencyCode, onUpdateBudget, proposedCategoryLimits, proposalRationale, onSaved, goals = [] }: EditBudgetModalProps) {
+export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbol, currencyCode, onUpdateBudget, proposedCategoryLimits, proposalRationale, onSaved, goals = [], monthlyIncome }: EditBudgetModalProps) {
     const { user } = useAuth();
     const [categoryLimits, setCategoryLimits] = useState<Record<string, number>>({});
     // Legacy freeform rows (pre-canonicalizer AI budgets, e.g. "Rent/Mortgage")
@@ -48,18 +53,65 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [building, setBuilding] = useState(false);
-    const [monthlyIncome, setMonthlyIncome] = useState(0);
+    // Fetched from profiles.monthly_income — used only as a fallback for the
+    // allocation summary (when the parent doesn't pass `monthlyIncome`) and
+    // for "Build from my spending"'s audit. Distinct from the `monthlyIncome`
+    // PROP (dashboard-derived, preferred) to avoid shadowing it.
+    const [auditMonthlyIncome, setAuditMonthlyIncome] = useState(0);
     const [auditNote, setAuditNote] = useState<string | null>(null);
     const [focusedCategory, setFocusedCategory] = useState<string | null>(null);
     const [keyboardVisible, setKeyboardVisible] = useState(false);
+    // Real per-category spend over the trailing 30 days, for the row hints
+    // ("Last 30 days: £131"). Loaded once per modal open.
+    const [categorySpend30d, setCategorySpend30d] = useState<Record<string, number> | null>(null);
+    const [spend30dLoading, setSpend30dLoading] = useState(true);
+    const [spend30dError, setSpend30dError] = useState(false);
 
     // Initialize or Fetch Data
     useEffect(() => {
         if (visible) {
             loadCategoryBudgets();
+            loadCategorySpend30d();
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [visible]);
+
+    const loadCategorySpend30d = async () => {
+        if (!user) {
+            setSpend30dLoading(false);
+            return;
+        }
+        setSpend30dLoading(true);
+        setSpend30dError(false);
+        try {
+            const spend = await fetchCategorySpend30d(user.id, currencyCode);
+            setCategorySpend30d(spend);
+        } catch (e) {
+            console.error('[EditBudget] category spend (30d) failed', e);
+            setSpend30dError(true);
+        } finally {
+            setSpend30dLoading(false);
+        }
+    };
+
+    const handleResetAll = () => {
+        Alert.alert(
+            'Reset all budgets to zero?',
+            undefined,
+            [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                    text: 'Reset',
+                    style: 'destructive',
+                    onPress: () => {
+                        const zeroed: Record<string, number> = {};
+                        CATEGORIES.forEach((c) => { zeroed[c.name] = 0; });
+                        setCategoryLimits(zeroed);
+                    },
+                },
+            ],
+        );
+    };
 
     // Keyboard Listeners
     useEffect(() => {
@@ -100,7 +152,7 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
                 try {
                     const { data: profile } = await supabase
                         .from('profiles').select('monthly_income').eq('id', user.id).maybeSingle();
-                    setMonthlyIncome(Math.max(0, Number(profile?.monthly_income) || 0));
+                    setAuditMonthlyIncome(Math.max(0, Number(profile?.monthly_income) || 0));
                 } catch { /* income is only used for on-screen ratios */ }
             }
             setLoading(false);
@@ -125,7 +177,7 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
                     .maybeSingle(),
             ]);
 
-            setMonthlyIncome(Math.max(0, Number(profile?.monthly_income) || 0));
+            setAuditMonthlyIncome(Math.max(0, Number(profile?.monthly_income) || 0));
 
             const limits: Record<string, number> = {};
 
@@ -232,7 +284,7 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
             }
 
             const audit = auditSpending(normalizedRows, {
-                monthlyIncome,
+                monthlyIncome: monthlyIncome || auditMonthlyIncome,
                 currencySymbol,
                 currencyCode,
                 analysisStart: windowStart.toISOString(),
@@ -303,11 +355,6 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
         }));
     };
 
-    const calculateWeekly = (amount: number) => {
-        if (!amount) return '0';
-        return weeklyFromMonthly(amount).toFixed(0);
-    };
-
     const handleSaveAll = async () => {
         Keyboard.dismiss();
         if (!user) return;
@@ -369,6 +416,22 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
     // rather than folded in (it was the £2,000-vs-£1,700 mismatch).
     const { spendable: spendableBudget, savings: savingsBudget } = splitBudgetBySpendable(categoryLimits);
 
+    // Allocation summary card — "{pct}% set", "{allocated} / {income}", a
+    // progress bar and "{remaining} left to allocate". `allocated` is the
+    // SPENDABLE total (Savings excluded, same semantics as spendableBudget
+    // above); `income` prefers the dashboard-derived prop, falling back to
+    // the profile value fetched for the audit feature.
+    const incomeForAllocation = monthlyIncome || auditMonthlyIncome;
+    const hasIncomeForAllocation = incomeForAllocation > 0;
+    // Display-clamped at 100 — when allocation exceeds income the red
+    // "over your income" line below carries the real signal; "7500% set"
+    // would just read as broken.
+    const allocationPct = hasIncomeForAllocation
+        ? Math.min(100, Math.round((spendableBudget / incomeForAllocation) * 100))
+        : 0;
+    const allocationRemaining = incomeForAllocation - spendableBudget;
+    const isOverIncome = hasIncomeForAllocation && allocationRemaining < 0;
+
     return (
         <Modal
             visible={visible}
@@ -379,9 +442,20 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
             <View style={styles.container}>
                 <View style={styles.header}>
                     <Text style={styles.title}>Edit Monthly Budget</Text>
-                    <Pressable onPress={onClose} hitSlop={20}>
-                        <X size={24} color="#666" />
-                    </Pressable>
+                    <View style={styles.headerActions}>
+                        <Pressable
+                            onPress={handleResetAll}
+                            hitSlop={12}
+                            style={styles.resetBtn}
+                            accessibilityRole="button"
+                            accessibilityLabel="Reset all budgets to zero"
+                        >
+                            <Text style={styles.resetBtnText}>Reset</Text>
+                        </Pressable>
+                        <Pressable onPress={onClose} hitSlop={20}>
+                            <X size={24} color="#666" />
+                        </Pressable>
+                    </View>
                 </View>
 
                 {loading ? (
@@ -426,6 +500,39 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
                                     </View>
                                 ) : null}
 
+                                <View style={styles.allocationCard}>
+                                    {hasIncomeForAllocation ? (
+                                        <>
+                                            <View style={styles.allocationTopRow}>
+                                                <Text style={styles.allocationPercent}>
+                                                    {allocationPct}
+                                                    <Text style={styles.allocationPercent}>{'% set'}</Text>
+                                                </Text>
+                                                <Text style={styles.allocationFraction}>
+                                                    {formatMoney(spendableBudget, currencyCode as CurrencyCode)}
+                                                    <Text style={styles.allocationFraction}>{' / '}</Text>
+                                                    {formatMoney(incomeForAllocation, currencyCode as CurrencyCode)}
+                                                </Text>
+                                            </View>
+                                            <View style={styles.allocationTrack}>
+                                                <View style={[styles.allocationFill, { width: `${Math.min(Math.max(allocationPct, 0), 100)}%` }]} />
+                                            </View>
+                                            <Text style={[styles.allocationRemainingText, isOverIncome && styles.allocationOverText]}>
+                                                {formatMoney(Math.abs(allocationRemaining), currencyCode as CurrencyCode)}
+                                                <Text style={isOverIncome ? styles.allocationOverText : styles.allocationRemainingText}>
+                                                    {isOverIncome ? ' over your income' : ' left to allocate'}
+                                                </Text>
+                                            </Text>
+                                        </>
+                                    ) : (
+                                        <Text style={styles.allocationAllocatedOnlyText}>
+                                            <Text style={styles.allocationAllocatedOnlyText}>{'Allocated'}</Text>
+                                            {': '}
+                                            {formatMoney(spendableBudget, currencyCode as CurrencyCode)}
+                                        </Text>
+                                    )}
+                                </View>
+
                                 <View style={styles.list}>
                                     {CATEGORIES.map((cat) => (
                                         <View key={cat.name} style={[
@@ -433,11 +540,16 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
                                             focusedCategory === cat.name && styles.rowFocused
                                         ]}>
                                             <View style={styles.categoryInfo}>
-                                                <Text style={styles.emoji}>{cat.emoji}</Text>
+                                                <View style={[styles.emojiCircle, { backgroundColor: `${CATEGORY_COLORS[cat.name] || '#64748B'}26` }]}>
+                                                    <Text style={styles.emoji}>{cat.emoji}</Text>
+                                                </View>
                                                 <View>
                                                     <Text style={styles.categoryName}>{cat.name}</Text>
                                                     <Text style={styles.weeklyText}>
-                                                        ~{formatMoney(Number(calculateWeekly(categoryLimits[cat.name] || 0)), currencyCode as CurrencyCode)}/wk
+                                                        <Text style={styles.weeklyText}>{'Last 30 days: '}</Text>
+                                                        {spend30dLoading || spend30dError
+                                                            ? '—'
+                                                            : formatMoney(categorySpend30d?.[cat.name] || 0, currencyCode as CurrencyCode)}
                                                     </Text>
                                                 </View>
                                             </View>
@@ -532,6 +644,21 @@ const styles = StyleSheet.create({
         color: '#fff',
         fontFamily: 'Inter_700Bold',
     },
+    headerActions: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 16,
+    },
+    resetBtn: {
+        paddingVertical: 4,
+        paddingHorizontal: 2,
+    },
+    resetBtnText: {
+        color: '#9CA3AF',
+        fontSize: 14,
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+    },
     loadingContainer: {
         flex: 1,
         justifyContent: 'center',
@@ -583,6 +710,58 @@ const styles = StyleSheet.create({
         lineHeight: 19,
         fontFamily: 'Inter_400Regular',
     },
+    allocationCard: {
+        backgroundColor: '#111827',
+        borderRadius: 16,
+        padding: 16,
+        marginBottom: 16,
+        borderWidth: 1,
+        borderColor: '#1F2937',
+    },
+    allocationTopRow: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        marginBottom: 10,
+    },
+    allocationPercent: {
+        color: '#fff',
+        fontSize: 15,
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
+    },
+    allocationFraction: {
+        color: '#9CA3AF',
+        fontSize: 14,
+        fontFamily: 'Inter_500Medium',
+    },
+    allocationTrack: {
+        height: 8,
+        backgroundColor: '#1F2937',
+        borderRadius: 4,
+        overflow: 'hidden',
+        marginBottom: 8,
+    },
+    allocationFill: {
+        height: '100%',
+        borderRadius: 4,
+        backgroundColor: '#10B981',
+    },
+    allocationRemainingText: {
+        color: '#9CA3AF',
+        fontSize: 13,
+        fontFamily: 'Inter_500Medium',
+    },
+    allocationOverText: {
+        color: '#EF4444',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    allocationAllocatedOnlyText: {
+        color: '#E5E7EB',
+        fontSize: 14,
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+    },
     list: {
         gap: 12,
     },
@@ -604,6 +783,13 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         gap: 12,
+    },
+    emojiCircle: {
+        width: 40,
+        height: 40,
+        borderRadius: 20,
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     emoji: {
         fontSize: 24,

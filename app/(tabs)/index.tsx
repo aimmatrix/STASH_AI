@@ -2716,6 +2716,11 @@ export default function DashboardScreen() {
             proposedCategoryLimits={budgetProposal?.limits}
             proposalRationale={budgetProposal?.rationale}
             goals={goals}
+            monthlyIncome={
+              data.monthlyIncomeFromAccounts > 0
+                ? data.monthlyIncomeFromAccounts
+                : data.monthlyIncome
+            }
           />
 
           {/* Wallet Balance Edit Modal */}
