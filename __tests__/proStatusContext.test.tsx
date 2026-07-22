@@ -1,3 +1,4 @@
+/* eslint-disable import/first -- imports below must observe the hoisted native-module mocks */
 import React from 'react';
 import { act, renderHook } from '@testing-library/react-native';
 
