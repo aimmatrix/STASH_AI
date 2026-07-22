@@ -21,6 +21,7 @@ import React from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useProStatus } from '../../context/ProStatusContext';
 import { Analytics } from '../../lib/analytics';
+import { setProModalBlocking } from '../../lib/proModalBlocking';
 import { supabase } from '../../lib/supabase';
 import {
     consumeUnseenProWelcome,
@@ -55,6 +56,10 @@ export function ProWelcomeHost({ enabled }: { enabled: boolean }) {
     // One celebration per app session, whatever combination of triggers fires.
     const shownRef = React.useRef(false);
     const backfillCheckedRef = React.useRef(false);
+
+    React.useEffect(() => {
+        return () => setProModalBlocking('pro-welcome', false);
+    }, []);
 
     /* --- live + deferred triggers -------------------------------------- */
 
@@ -138,6 +143,7 @@ export function ProWelcomeHost({ enabled }: { enabled: boolean }) {
         if (!userId) return;
 
         shownRef.current = true;
+        setProModalBlocking('pro-welcome', true);
         setVisible(true);
         Analytics.proWelcomeShown({ trigger: pending.trigger, arm: pending.arm ?? undefined });
     }, [pending, enabled, hasCompletedOnboarding, userId]);
@@ -147,6 +153,7 @@ export function ProWelcomeHost({ enabled }: { enabled: boolean }) {
     const handleDismiss = React.useCallback(
         (action: 'explored' | 'continued') => {
             const trigger = pending?.trigger ?? 'backfill';
+            setProModalBlocking('pro-welcome', false);
             setVisible(false);
             setPending(null);
             Analytics.proWelcomeDismissed({ trigger, action });

@@ -14,8 +14,8 @@ import { DEMO_AI_INSIGHT, USE_DEMO_DATA } from '../lib/demoData';
 import { hasSeenNudge, markNudgeSeen, NUDGE_KEYS } from '../lib/featureNudges';
 import { getFinancialAdvice } from '../lib/gemini_v2';
 import { ensureStashProSync, getSubscriptionStatus } from '../lib/subscription';
-import { ProPaywallModal } from './ProPaywallModal';
 import { useLanguage } from '../context/LanguageContext';
+import { useProStatus } from '../context/ProStatusContext';
 import { translateUiString } from '../lib/i18n/translationStore';
 
 interface BudgetInsightCardProps {
@@ -146,11 +146,11 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
     const [loading, setLoading] = useState(true);
     const [backgroundLoading, setBackgroundLoading] = useState(false);
     const [showUpgradePrompt, setShowUpgradePrompt] = useState(false);
-    const [paywallVisible, setPaywallVisible] = useState(false);
     const [refreshCooldownSec, setRefreshCooldownSec] = useState(0);
     const [isProUser, setIsProUser] = useState(false);
     const [pulseAnim] = useState(new Animated.Value(0.3));
     const { language } = useLanguage();
+    const { openPaywall } = useProStatus();
     const lastForceRefreshRef = useRef(0);
 
     useEffect(() => {
@@ -274,7 +274,10 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                     // swipe to refresh the dashboard. The whisper will simply
                     // keep serving today's cached insight.
                     if (options?.silent) return;
-                    setPaywallVisible(true);
+                    openPaywall('ai_whisper', async () => {
+                        await ensureStashProSync();
+                        fetchInsight(true);
+                    });
                     return;
                 }
             }
@@ -606,15 +609,6 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                     <Text style={styles.askCtaText}>{translateUiString('Get your first money read →')}</Text>
                 </Pressable>
             ) : null}
-            <ProPaywallModal
-                visible={paywallVisible}
-                onClose={() => setPaywallVisible(false)}
-                onSubscribe={async () => {
-                    await ensureStashProSync();
-                    setPaywallVisible(false);
-                    fetchInsight(true);
-                }}
-            />
         </View>
     );
 }));

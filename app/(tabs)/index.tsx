@@ -46,7 +46,6 @@ import { SubscriptionCarousel } from '../../components/SubscriptionCarousel';
 import { UkTaxCard } from '../../components/UkTaxCard';
 import { RegionTaxCard } from '../../components/RegionTaxCard';
 import { SubscriptionConfirmModal } from '../../components/SubscriptionConfirmModal';
-import { ProPaywallModal } from '../../components/ProPaywallModal';
 import { SubscriptionBilledModal } from '../../components/SubscriptionBilledModal';
 import { SubscriptionToast } from '../../components/SubscriptionToast';
 import SwipeQueue from '../../components/SwipeQueue';
@@ -103,7 +102,7 @@ import { shouldShowPmfSurvey, recordPmfResponse, dismissPmfSurvey } from '../../
 import { clearSampleSubscriptionsIfReal } from '../../lib/onboardingSeed';
 import { getShakeEnabled, setShakeEnabled, hasShownShakePrompt, markShakePromptShown } from '../../lib/shakePrefs';
 import { useNetwork } from '../../context/NetworkContext';
-import { useProStatus } from '../../context/ProStatusContext';
+import { useProModalBlocking, useProStatus } from '../../context/ProStatusContext';
 import { posthog } from '../../lib/posthog';
 import { supabase } from '../../lib/supabase';
 import { fetchReviewQueueCount } from '../../lib/reviewQueue';
@@ -430,7 +429,6 @@ export default function DashboardScreen() {
   // two ever shows on a given mount.
   const [whatsNewSlides, setWhatsNewSlides] = useState<TourSlide[] | null>(null);
   const whatsNewVisibleRef = useRef(false);
-  const [paywallVisible, setPaywallVisible] = useState(false);
   // Solon dashboard card — precomputed "1 free call" badge state (one-shot read).
   const [solonFreeAvailable, setSolonFreeAvailable] = useState(false);
   // Sean-Ellis PMF survey — shown once to the activated cohort. The ref mirrors
@@ -443,6 +441,7 @@ export default function DashboardScreen() {
   // lock badge (→ paywall) instead of a "+" add badge for free users, mirroring
   // DashboardCustomizeModal's gating.
   const { viewerIsPro, openPaywall } = useProStatus();
+  const proModalBlocking = useProModalBlocking();
   const firstRunHeroBlocking = !user?.id || firstRunReadyUserId !== user.id;
 
   const [topUpLoading, setTopUpLoading] = useState<number | null>(null);
@@ -585,17 +584,17 @@ export default function DashboardScreen() {
     // the current order); the map self-updates as rows move during a drag.
   }, []);
 
-  // Safety net: if edit mode exits while a drag/settle is mid-flight (e.g. the
-  // GestureDetector unmounts before onFinalize fires), reset all drag state so
-  // the main ScrollView's scrollEnabled can't get stuck false.
+  // Safety net: if edit mode exits or a global Pro modal interrupts a drag,
+  // reset all drag state so the main ScrollView can't stay disabled after the
+  // native modal releases touch ownership.
   useEffect(() => {
-    if (!editMode) {
+    if (!editMode || proModalBlocking) {
       setDraggingIdJS(null);
       setDragOrder(null);
       dragOrderRef.current = null;
       draggingId.value = null;
     }
-  }, [editMode, draggingId]);
+  }, [editMode, proModalBlocking, draggingId]);
   // "Did you know you can edit your dashboard?" one-shot hint (U1). CTA
   // enters editMode directly; dismiss retires it for good.
   const dashboardEditNudge = useFeatureNudge(NUDGE_KEYS.dashboardEditHint, {
@@ -715,7 +714,17 @@ export default function DashboardScreen() {
     whatsNewVisible: whatsNewSlides !== null,
     recapVisible: weeklyRecapVisible,
     pmfVisible,
-    paywallVisible,
+    proModalBlocking,
+    incidentalModalVisible:
+      solonImpulseVisible ||
+      importModalVisible ||
+      activityModalVisible ||
+      addCashVisible ||
+      customizeVisible ||
+      budgetModalVisible ||
+      walletModalVisible ||
+      showSwipeQueue ||
+      debtPaidName !== null,
     notifPromptVisible,
     subToastVisible,
     subModalVisible,
@@ -724,7 +733,16 @@ export default function DashboardScreen() {
     walkthroughActive,
     shakePromptVisible,
   }), [
-    paywallVisible,
+    proModalBlocking,
+    solonImpulseVisible,
+    importModalVisible,
+    activityModalVisible,
+    addCashVisible,
+    customizeVisible,
+    budgetModalVisible,
+    walletModalVisible,
+    showSwipeQueue,
+    debtPaidName,
     notifPromptVisible,
     subToastVisible,
     subModalVisible,
@@ -832,7 +850,7 @@ export default function DashboardScreen() {
     whatsNewSlides,
     weeklyRecapVisible,
     pmfVisible,
-    paywallVisible,
+    proModalBlocking,
     notifPromptVisible,
     subToastVisible,
     subModalVisible,
@@ -953,7 +971,7 @@ export default function DashboardScreen() {
     whatsNewSlides,
     weeklyRecapVisible,
     pmfVisible,
-    paywallVisible,
+    proModalBlocking,
     notifPromptVisible,
     subToastVisible,
     subModalVisible,
@@ -1062,7 +1080,7 @@ export default function DashboardScreen() {
     return () => {
       cancelled = true;
     };
-  }, [user, deferSecondaryPrompts, firstRunHeroBlocking, walkthroughActive, tourMode, whatsNewSlides, pmfVisible, paywallVisible, weeklyRecapVisible, shakePromptVisible]);
+  }, [user, deferSecondaryPrompts, firstRunHeroBlocking, walkthroughActive, tourMode, whatsNewSlides, pmfVisible, proModalBlocking, weeklyRecapVisible, shakePromptVisible]);
 
   // Remove the seeded first-run SAMPLE subscriptions once the user has real
   // activity (a real subscription or a logged expense). Best-effort; the util
@@ -1571,7 +1589,17 @@ export default function DashboardScreen() {
     const access = await canUseSolonCall();
     if (!access.allowed) {
       Analytics.solonCallBlocked({ reason: 'dashboard_gate' });
-      setPaywallVisible(true);
+      openPaywall('solon_gate', async () => {
+        // Keep the dashboard's tracked-subscriptions data in sync with the
+        // RevenueCat entitlement before refreshing visible cards.
+        try {
+          await ensureStashProSync();
+        } catch {
+          // The normal focus refresh will retry if this best-effort sync fails.
+        }
+        setSubRefetchToken(k => k + 1);
+        refetch();
+      });
       return;
     }
     if (access.isFreeCall) {
@@ -1579,8 +1607,7 @@ export default function DashboardScreen() {
     }
     await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     router.push(access.isFreeCall ? '/solon-call?freeCall=1' : '/solon-call');
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [openPaywall, refetch, router]);
 
   const handleOpenImportSheet = () => {
     setImportModalVisible(true);
@@ -2793,28 +2820,6 @@ export default function DashboardScreen() {
             }}
             userId={user?.id}
             currencyCode={currencyCode}
-          />
-
-          {/* Pro Paywall */}
-          <ProPaywallModal
-            visible={paywallVisible}
-            trigger="solon_gate"
-            onClose={() => setPaywallVisible(false)}
-            onSubscribe={async () => {
-              // FIX (BUG-26-6): await the RC→Supabase sync BEFORE re-reading
-              // state. Previously this was fire-and-forget, so the carousel
-              // refetched before the new 'Stash AI Pro' row existed and the
-              // yearly subscription never showed up in the tracked-subs list.
-              try {
-                await ensureStashProSync();
-              } catch {
-                // swallowed — carousel still refreshes, row may appear on next focus
-              }
-              // Bump the carousel's remount key so the freshly-written
-              // subscriptions row is reflected immediately.
-              setSubRefetchToken(k => k + 1);
-              refetch();
-            }}
           />
 
           {/* Sean-Ellis PMF survey — once, to the activated cohort */}

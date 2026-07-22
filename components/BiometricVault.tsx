@@ -9,6 +9,7 @@ import { invokeAuthedFunction } from '../lib/functionAuth';
 import { checkAndProcessPayday, PaydayResult } from '../lib/paydayTrigger';
 import { PaydaySuccessModal } from './PaydaySuccessModal';
 import { getBiometricLockEnabled, onBiometricLockChange } from '../lib/biometricPrefs';
+import { getProModalBlocking, subscribeProModalBlocking } from '../lib/proModalBlocking';
 
 interface BiometricVaultProps {
     children: React.ReactNode;
@@ -25,6 +26,7 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
     const [lockPrefEnabled, setLockPrefEnabled] = useState<boolean>(true);
     const appState = useRef(AppState.currentState);
     const wasBackgrounded = useRef(false);
+    const deferredRelock = useRef(false);
     const paydayChecked = useRef(false);
     // FIX (push-notif-batch U1): guards against re-entrant native FaceID calls.
     // Without this, a hung `authenticateAsync` (backgrounded mid-prompt, double-
@@ -149,8 +151,18 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
                     // resume. Without this the vault re-locks even if the user
                     // turned the pref off during the previous session.
                     if (hasBiometrics && lockPrefEnabled) {
-                        setIsLocked(true);
-                        authenticate();
+                        // StoreKit can background the app while the paywall is
+                        // presented. Re-locking underneath a native Modal makes
+                        // the dashboard look frozen when that Modal closes.
+                        // Defer until the whole Pro modal flow has released.
+                        if (getProModalBlocking()) {
+                            deferredRelock.current = true;
+                        } else {
+                            setIsLocked(true);
+                            authenticate();
+                        }
+                    } else {
+                        deferredRelock.current = false;
                     }
                     wasBackgrounded.current = false;
                 }
@@ -162,6 +174,20 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
         return () => {
             subscription.remove();
         };
+    }, [hasBiometrics, lockPrefEnabled]);
+
+    useEffect(() => {
+        return subscribeProModalBlocking(() => {
+            if (getProModalBlocking() || !deferredRelock.current) return;
+            deferredRelock.current = false;
+            if (AppState.currentState !== 'active' || !hasBiometrics || !lockPrefEnabled) return;
+            setIsLocked(true);
+            authenticate();
+        });
+        // authenticate is intentionally omitted: the listener reads refs/state
+        // from the render that installs it, and this effect refreshes whenever
+        // either eligibility input changes.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [hasBiometrics, lockPrefEnabled]);
 
     // FIX (push-notif-batch U1): re-entrancy guard + 30s timeout race.

@@ -7,7 +7,10 @@ export interface DashboardModalBlockingState {
     whatsNewVisible: boolean;
     recapVisible: boolean;
     pmfVisible: boolean;
-    paywallVisible: boolean;
+    /** Shared paywall, native dismissal grace, or Pro welcome celebration. */
+    proModalBlocking: boolean;
+    /** User-opened dashboard modal not otherwise represented in this state. */
+    incidentalModalVisible: boolean;
     notifPromptVisible: boolean;
     subToastVisible: boolean;
     subModalVisible: boolean;
@@ -26,7 +29,8 @@ export function hasBlockingDashboardModal(state: DashboardModalBlockingState): b
         state.whatsNewVisible ||
         state.recapVisible ||
         state.pmfVisible ||
-        state.paywallVisible ||
+        state.proModalBlocking ||
+        state.incidentalModalVisible ||
         state.notifPromptVisible ||
         state.subToastVisible ||
         state.subModalVisible ||

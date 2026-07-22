@@ -11,7 +11,8 @@ const idle: DashboardModalBlockingState = {
   whatsNewVisible: false,
   recapVisible: false,
   pmfVisible: false,
-  paywallVisible: false,
+  proModalBlocking: false,
+  incidentalModalVisible: false,
   notifPromptVisible: false,
   subToastVisible: false,
   subModalVisible: false,
@@ -49,6 +50,14 @@ describe('hasBlockingDashboardModal', () => {
   it('blocks on PMF survey', () => {
     expect(hasBlockingDashboardModal({ ...idle, pmfVisible: true })).toBe(true);
   });
+
+  it('blocks throughout the shared Pro modal flow', () => {
+    expect(hasBlockingDashboardModal({ ...idle, proModalBlocking: true })).toBe(true);
+  });
+
+  it('blocks on user-opened dashboard modals', () => {
+    expect(hasBlockingDashboardModal({ ...idle, incidentalModalVisible: true })).toBe(true);
+  });
 });
 
 describe('isEssentialFirstRunActive', () => {
@@ -61,7 +70,7 @@ describe('isEssentialFirstRunActive', () => {
 
 describe('shouldDeferSecondaryPrompts', () => {
   it('defers when any blocking modal is up', () => {
-    expect(shouldDeferSecondaryPrompts({ ...idle, paywallVisible: true })).toBe(true);
+    expect(shouldDeferSecondaryPrompts({ ...idle, proModalBlocking: true })).toBe(true);
   });
 
   it('defers during essential first-run even without other modals', () => {
@@ -109,7 +118,7 @@ describe('shouldStartDashboardWalkthrough', () => {
     };
     expect(shouldStartDashboardWalkthrough({
       ...args,
-      modalState: { ...idle, paywallVisible: true },
+      modalState: { ...idle, proModalBlocking: true },
     })).toBe(false);
     expect(shouldStartDashboardWalkthrough({
       ...args,

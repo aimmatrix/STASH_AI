@@ -13,15 +13,9 @@ import { LEGAL_URLS } from '../constants/Legal';
 import { PRO_FEATURES } from '../lib/proFeatures';
 import { CompareCard } from './CompareCard';
 import { emitProWelcome } from '../lib/proWelcome';
+import { PAYWALL_DISMISS_MS } from '../lib/paywallTiming';
 
 // ─── Component ───────────────────────────────────────────────────────────────
-
-/**
- * Long enough for this modal's dismiss animation to finish before the Pro
- * welcome celebration presents. Two RN Modals transitioning at once loses the
- * incoming presentation on iOS.
- */
-const PAYWALL_DISMISS_MS = 420;
 
 interface ProPaywallModalProps {
     visible: boolean;
