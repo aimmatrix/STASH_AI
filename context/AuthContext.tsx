@@ -12,6 +12,7 @@ import { isPasswordRecoveryInProgress, consumeRecoveryPendingMarker } from '../l
 import { initRevenueCat, logOutRevenueCat, resetProSyncState } from '../lib/subscription';
 import { registerPushToken } from '../lib/notificationService';
 import { touchLastActive } from '../lib/lastActive';
+import { maybeDailyCheckin } from '../lib/points';
 import { posthog } from '../lib/posthog';
 import { Analytics, trackSignUpIfNew } from '../lib/analytics';
 import { invalidate as invalidateSWRCache } from '../lib/cache/persistentCache';
@@ -411,13 +412,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     // Mark the user "active" on every foreground (debounced in lib/lastActive),
     // so the server win-back ladder re-arms and dormancy is measured from the
-    // last real app open — not just the last auth event.
+    // last real app open — not just the last auth event. The points daily
+    // check-in piggybacks on the same signal (dormant no-op until the points
+    // migration is applied; throttled to one RPC per UTC day in lib/points).
     useEffect(() => {
         const uid = user?.id;
         if (!uid) return;
         touchLastActive(uid).catch(() => {});
+        maybeDailyCheckin(uid).catch(() => {});
         const sub = AppState.addEventListener('change', (next) => {
-            if (next === 'active') touchLastActive(uid).catch(() => {});
+            if (next === 'active') {
+                touchLastActive(uid).catch(() => {});
+                maybeDailyCheckin(uid).catch(() => {});
+            }
         });
         return () => sub.remove();
     }, [user?.id]);

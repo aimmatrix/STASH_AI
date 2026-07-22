@@ -80,6 +80,7 @@ import { shareInvite } from '../../lib/referral';
 import { ReferralStatusCard } from '../../components/referral/ReferralStatusCard';
 import { ReferralGrantedHost } from '../../components/referral/ReferralGrantedHost';
 import { translateUiString } from '../../lib/i18n/translationStore';
+import { isPointsAvailable } from '../../lib/points';
 import { Analytics } from '../../lib/analytics';
 import { getBiometricLockEnabled, setBiometricLockEnabled } from '../../lib/biometricPrefs';
 import { LEGAL_URLS } from '../../constants/Legal';
@@ -250,6 +251,18 @@ export default function Profile() {
     const { language, setLanguage, t } = useLanguage();
     const { jurisdiction: taxJurisdiction } = useRegionTax();
     const router = useRouter();
+    // Stash Points (2026-07-22 overnight batch): row hidden until the
+    // points migration is confirmed live, so nothing shows pre-migration.
+    const [pointsAvailable, setPointsAvailable] = useState(false);
+    useEffect(() => {
+        let cancelled = false;
+        isPointsAvailable().then((ok) => {
+            if (!cancelled) setPointsAvailable(ok);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, []);
     const [incomeAmount, setIncomeAmount] = useState('');
     // Hourly-pay check-in (2026-07-21): only meaningful for weekly/bi-weekly
     // cadences. hourly_rate/typical_hours_per_week are pre-migration columns —
@@ -2051,6 +2064,24 @@ export default function Profile() {
                             </Text>
                         </View>
                     </Pressable>
+
+                    {pointsAvailable && (
+                        <Pressable
+                            style={styles.siriShortcutCard}
+                            onPress={() => router.push('/rewards' as any)}
+                            accessible={true}
+                            accessibilityRole="button"
+                            accessibilityLabel="Open Stash Points"
+                        >
+                            <Text style={styles.siriShortcutEmoji}>🪙</Text>
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.siriShortcutTitle}>{translateUiString('Stash Points')}</Text>
+                                <Text style={styles.siriShortcutHint}>
+                                    {translateUiString('Earn points, win rewards')}
+                                </Text>
+                            </View>
+                        </Pressable>
+                    )}
 
                     <Pressable
                         style={styles.siriShortcutCard}
