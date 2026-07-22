@@ -1,11 +1,17 @@
 import {
     coerceFinancialPersonality,
+    fetchMoneyFormScorePreview,
     moneyFormBand,
     moneyFormConfidenceLabel,
 } from '../lib/financialPersonality';
+import { supabase } from '../lib/supabase';
 
-jest.mock('../lib/supabase', () => ({ supabase: {} }));
+jest.mock('../lib/supabase', () => ({
+    supabase: { functions: { invoke: jest.fn() } },
+}));
 jest.mock('../lib/functionsErrorInfo', () => ({ isProRequiredError: jest.fn() }));
+
+const invokeMock = supabase.functions.invoke as jest.Mock;
 
 const basePayload = {
     archetype: 'balanced_builder',
@@ -85,5 +91,32 @@ describe('Money Form display metadata', () => {
             months_observed: 0,
             data_points: 12,
         })).toBe('Early read');
+    });
+});
+
+describe('Money Form free score preview', () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+    });
+
+    it('requests only the score-preview mode and clamps the public score', async () => {
+        invokeMock.mockResolvedValue({
+            data: { money_form_score: 101.4 },
+            error: null,
+        });
+
+        await expect(fetchMoneyFormScorePreview()).resolves.toEqual({ score: 100 });
+        expect(invokeMock).toHaveBeenCalledWith('personality-engine', {
+            body: { mode: 'score_preview' },
+        });
+    });
+
+    it('preserves a learning score without exposing profile details', async () => {
+        invokeMock.mockResolvedValue({
+            data: { money_form_score: null },
+            error: null,
+        });
+
+        await expect(fetchMoneyFormScorePreview()).resolves.toEqual({ score: null });
     });
 });

@@ -70,7 +70,7 @@ export const FREE_VS_PRO: { label: string; free: string; pro: string }[] = [
   { label: 'Tax calculator', free: '✓', pro: '✓' },
   { label: 'AI tax assistant + scenarios', free: '—', pro: '✓' },
   { label: 'Net worth & cashflow', free: '—', pro: '✓' },
-  { label: 'Money Profile engine', free: '—', pro: '✓' },
+  { label: 'Money Profile', free: 'Score', pro: 'Score + breakdown' },
   { label: 'Time-travel simulator', free: '—', pro: '✓' },
   { label: 'AI debt planner', free: 'Basic tracking', pro: 'AI strategy' },
   { label: 'Bills & obligations', free: '✓', pro: '✓' },
@@ -97,7 +97,7 @@ export const GATE_COPY: Record<string, { title: string; description: string }> =
   chatHistory: { title: 'Full chat history', description: 'Read your group goal chat beyond the last 50 messages — with Stash Pro.' },
   banking: { title: 'Bank Sync', description: 'Auto-import transactions and link multiple accounts — with Stash Pro.' },
   scanReceipts: { title: 'Screenshot Scan', description: 'Upload screenshots of your bank app and let the AI log every transaction — reviewed by you, deducted from the right account — with Stash Pro.' },
-  moneyPersonality: { title: 'Your Money Profile', description: 'Stash learns how you really spend, what trips up your budget, and how your habits change over time — and Atlas coaches you on it. With Stash Pro.' },
+  moneyPersonality: { title: 'Unlock your Money Profile', description: 'Your score is free. Go Pro to see what shapes it, understand what trips up your budget, track habit changes, and get personalised coaching from Atlas.' },
   nearbyRecommendations: { title: 'Nearby spots in your budget', description: 'Share your location and Atlas finds real places to eat near you — with accurate prices from Google, matched to what you want to spend. With Stash Pro.' },
 };
 

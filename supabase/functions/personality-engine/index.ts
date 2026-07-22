@@ -1,12 +1,14 @@
 // supabase/functions/personality-engine/index.ts
 //
 // Computes + persists each user's financial PERSONALITY (Phase 1: understanding).
-// Two invocation modes:
+// Three invocation modes:
 //   1. Cron (Bearer PERSONALITY_CRON_SECRET, daily) → recompute for every active
 //      Pro user. See 20260622000002_personality_engine_cron.sql.
 //   2. Client (authenticated JWT) → recompute the caller's own profile on demand
 //      (Pro-gated via requireProUser). Used when the user opens the
 //      "Money Personality" card and no/stale row exists.
+//   3. Score preview (authenticated JWT) → return only the headline Money Form
+//      score. The result is cached for a day; all breakdown data stays Pro-only.
 //
 // All heavy lifting lives in the pure, unit-tested _shared/personality.ts. This
 // file is just data plumbing: fetch → buildPersonality → upsert.
@@ -14,6 +16,7 @@
 import {
     AuthError,
     authErrorResponse,
+    requireAuthenticatedUser,
     requireProUser,
 } from '../_shared/auth.ts';
 import { assertCronAuth } from '../_shared/cronAuth.ts';
@@ -39,6 +42,7 @@ const ALLOWED_ORIGINS = [
 const LOOKBACK_DAYS = 130;
 const MAX_TXNS = 6000;
 const MAX_CRON_USERS = 1000;
+const SCORE_PREVIEW_CACHE_MS = 24 * 60 * 60 * 1000;
 
 function getCorsHeaders(req?: Request) {
     const origin = req?.headers.get('Origin') ?? '';
@@ -341,6 +345,37 @@ async function runNightlyBatch(service: SupabaseClient): Promise<{ processed: nu
     return { processed, errors };
 }
 
+async function scorePreviewForUser(
+    service: SupabaseClient,
+    userId: string,
+): Promise<{ money_form_score: number | null }> {
+    const { data: cached, error } = await service
+        .from('financial_personality')
+        .select('money_form_score, computed_at')
+        .eq('user_id', userId)
+        .maybeSingle();
+    if (error) throw new Error(`score preview read failed: ${error.message}`);
+
+    const computedAt = cached?.computed_at ? Date.parse(String(cached.computed_at)) : Number.NaN;
+    const cacheIsFresh = Number.isFinite(computedAt)
+        && Date.now() - computedAt >= 0
+        && Date.now() - computedAt < SCORE_PREVIEW_CACHE_MS;
+
+    if (cached && cacheIsFresh) {
+        return {
+            money_form_score: cached.money_form_score == null
+                ? null
+                : Math.round(Number(cached.money_form_score)),
+        };
+    }
+
+    const refreshed = await refreshForUser(service, userId);
+    const rawScore = refreshed.personality.money_form_score;
+    return {
+        money_form_score: rawScore == null ? null : Math.round(Number(rawScore)),
+    };
+}
+
 Deno.serve(async (req: Request) => {
     const cors = getCorsHeaders(req);
     if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
@@ -351,6 +386,13 @@ Deno.serve(async (req: Request) => {
             const service = createServiceClient();
             const summary = await runNightlyBatch(service);
             return json({ ok: true, ...summary }, 200, req);
+        }
+
+        const body = await req.json().catch(() => ({})) as { mode?: unknown };
+        if (body.mode === 'score_preview') {
+            const ctx = await requireAuthenticatedUser(req);
+            const preview = await scorePreviewForUser(ctx.serviceClient, ctx.user.id);
+            return json(preview, 200, req);
         }
 
         // Client mode — Pro-gated, refresh only the caller.

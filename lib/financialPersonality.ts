@@ -89,6 +89,11 @@ export interface PersonalityBundle {
     baselines: SpendingBaseline[];
 }
 
+export interface MoneyFormScorePreview {
+    /** The headline score is free to preview; the contributing signals remain Pro-only. */
+    score: number | null;
+}
+
 /** Display metadata for each archetype. `label` is a UI string (auto-translated
  *  by the <Text> wrapper when added to the supplemental dictionary). */
 export const ARCHETYPE_META: Record<
@@ -213,6 +218,27 @@ export async function fetchFinancialPersonality(): Promise<PersonalityBundle | n
         const { data, error } = await supabase.rpc('get_financial_personality');
         if (error) return null;
         return parseBundle(data);
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Read (or lazily compute) the headline Money Form score for any signed-in
+ * user. The edge function deliberately returns only this preview; personality
+ * traits, component scores, baselines, and coaching stay behind the Pro RPC.
+ */
+export async function fetchMoneyFormScorePreview(): Promise<MoneyFormScorePreview | null> {
+    try {
+        const { data, error } = await supabase.functions.invoke('personality-engine', {
+            body: { mode: 'score_preview' },
+        });
+        if (error || !data || typeof data !== 'object') return null;
+        const rawScore = (data as Record<string, unknown>).money_form_score;
+        if (rawScore == null) return { score: null };
+        const parsedScore = Number(rawScore);
+        if (!Number.isFinite(parsedScore)) return null;
+        return { score: Math.round(Math.max(0, Math.min(100, parsedScore))) };
     } catch {
         return null;
     }

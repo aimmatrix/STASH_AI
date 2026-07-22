@@ -1,15 +1,22 @@
 import React from 'react';
-import { render, waitFor } from '@testing-library/react-native';
+import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import { MoneyProfileTile } from '../components/MoneyProfileTile';
 import { useProStatus } from '../context/ProStatusContext';
-import { fetchFinancialPersonality } from '../lib/financialPersonality';
+import {
+    fetchFinancialPersonality,
+    fetchMoneyFormScorePreview,
+} from '../lib/financialPersonality';
 
 jest.mock('../lib/supabase', () => ({ supabase: {} }));
 jest.mock('../lib/functionsErrorInfo', () => ({ isProRequiredError: jest.fn() }));
 jest.mock('../context/ProStatusContext', () => ({ useProStatus: jest.fn() }));
 jest.mock('../lib/financialPersonality', () => {
     const actual = jest.requireActual('../lib/financialPersonality');
-    return { ...actual, fetchFinancialPersonality: jest.fn() };
+    return {
+        ...actual,
+        fetchFinancialPersonality: jest.fn(),
+        fetchMoneyFormScorePreview: jest.fn(),
+    };
 });
 jest.mock('@react-navigation/native', () => {
     const ReactModule = jest.requireActual('react');
@@ -23,6 +30,8 @@ jest.mock('../components/Pressable', () => ({
 
 const useProStatusMock = useProStatus as jest.Mock;
 const fetchProfileMock = fetchFinancialPersonality as jest.Mock;
+const fetchScorePreviewMock = fetchMoneyFormScorePreview as jest.Mock;
+const openPaywallMock = jest.fn();
 
 const personality = {
     archetype: 'balanced_builder',
@@ -46,7 +55,7 @@ const personality = {
 describe('MoneyProfileTile', () => {
     beforeEach(() => {
         jest.clearAllMocks();
-        useProStatusMock.mockReturnValue({ viewerIsPro: true });
+        useProStatusMock.mockReturnValue({ viewerIsPro: true, openPaywall: openPaywallMock });
     });
 
     it('renders the score, band, and archetype for a scored Pro profile', async () => {
@@ -69,12 +78,20 @@ describe('MoneyProfileTile', () => {
         expect(screen.getByText('Learning your Money Form')).toBeTruthy();
     });
 
-    it('renders the locked state without fetching for a free viewer', () => {
-        useProStatusMock.mockReturnValue({ viewerIsPro: false });
-        const screen = render(<MoneyProfileTile onPress={jest.fn()} />);
+    it('shows a free score preview but gates the breakdown behind Pro', async () => {
+        const onPress = jest.fn();
+        useProStatusMock.mockReturnValue({ viewerIsPro: false, openPaywall: openPaywallMock });
+        fetchScorePreviewMock.mockResolvedValue({ score: 78 });
+        const screen = render(<MoneyProfileTile onPress={onPress} />);
 
-        expect(screen.getByText('🔒')).toBeTruthy();
-        expect(screen.getByText('Pro feature')).toBeTruthy();
+        await waitFor(() => expect(screen.getByText('78')).toBeTruthy());
+        expect(screen.getByText('Solid')).toBeTruthy();
+        expect(screen.getByText('Money Form score')).toBeTruthy();
+        expect(screen.getByText('Unlock with Pro')).toBeTruthy();
         expect(fetchProfileMock).not.toHaveBeenCalled();
+
+        fireEvent.press(screen.getByRole('button'));
+        expect(openPaywallMock).toHaveBeenCalledWith('moneyPersonality');
+        expect(onPress).not.toHaveBeenCalled();
     });
 });
