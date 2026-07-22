@@ -1840,6 +1840,21 @@ export default function Chat() {
             }
 
             const savedAssistantMsg = await saveMessage('assistant', JSON.stringify(atlasResponse), convId!);
+            if (!savedAssistantMsg && actionResults && actionResults.length > 0 && stillCurrent()) {
+                // Actions already executed but the assistant turn failed to
+                // persist. Surface the reply + per-action outcomes as an
+                // ephemeral bubble anyway — the user must SEE what ran, or
+                // they'll re-ask and a re-consented turn could duplicate the
+                // pot/goal creation.
+                setMessages(prev => [{
+                    id: `local-actions-${Date.now()}`,
+                    role: 'assistant',
+                    content: JSON.stringify(atlasResponse),
+                    created_at: new Date().toISOString(),
+                    conversation_id: convId ?? undefined,
+                    localOnly: true,
+                }, ...prev]);
+            }
             if (savedAssistantMsg) {
                 const responseText = atlasResponse?.text_reply ?? '';
                 let intent = detectPlannerIntent(responseText);

@@ -440,7 +440,7 @@ export default function UkTaxScreen() {
             <BreakdownRow label="Student loan" value={`-${formatPenceAsPounds(result.studentLoan.totalPence)}`} />
             <BreakdownRow label="Tax + loan" value={`-${formatPenceAsPounds(statutoryPence)}`} strong />
             <BreakdownRow label="Take-home" value={formatPenceAsPounds(takeHomePence)} strong accent />
-            <BreakdownRow label="Monthly take-home" value={formatPenceAsPounds(monthlyPence)} accent />
+            <BreakdownRow label="Monthly take-home" value={`≈ ${formatPenceAsPounds(monthlyPence)}`} accent />
           </View>
 
           <View style={styles.assumptionsBlock}>

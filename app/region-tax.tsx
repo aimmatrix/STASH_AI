@@ -361,7 +361,7 @@ export default function RegionTaxScreen() {
                   strong
                 />
                 <BreakdownRow label="Take-home" value={fmt(result.takeHome)} strong accent />
-                <BreakdownRow label="Monthly take-home" value={fmt(monthlyTakeHome)} accent />
+                <BreakdownRow label="Monthly take-home" value={`≈ ${fmt(monthlyTakeHome)}`} accent />
               </View>
             </>
           )}
