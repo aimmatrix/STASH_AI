@@ -1,9 +1,14 @@
 import { StyleSheet } from 'react-native';
 
+// Auth redesign 2026-07-22 (auth-first onboarding): the signup/login screens
+// are now the very first thing a fresh install sees, so they share the
+// onboarding flow's palette (#111827 canvas, gray-800 fields, emerald accent)
+// instead of the old pure-black look — one continuous surface from first
+// launch through the funnel.
 export const authStyles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#000000',
+        backgroundColor: '#111827',
     },
     inner: {
         flex: 1,
@@ -22,19 +27,25 @@ export const authStyles = StyleSheet.create({
         height: 72,
         borderRadius: 16,
     },
+    title: {
+        fontSize: 28,
+        fontWeight: 'bold',
+        color: '#FFFFFF',
+        textAlign: 'center',
+    },
     subtitle: {
         fontSize: 16,
-        color: '#888888',
+        color: '#9CA3AF',
         textAlign: 'center',
     },
     form: {
         gap: 12,
     },
     input: {
-        backgroundColor: '#1A1A1A',
+        backgroundColor: '#1F2937',
         borderWidth: 1,
-        borderColor: '#2A2A2A',
-        borderRadius: 12,
+        borderColor: '#374151',
+        borderRadius: 14,
         paddingHorizontal: 16,
         paddingVertical: 14,
         fontSize: 16,
@@ -43,10 +54,10 @@ export const authStyles = StyleSheet.create({
     inputRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        backgroundColor: '#1A1A1A',
+        backgroundColor: '#1F2937',
         borderWidth: 1,
-        borderColor: '#2A2A2A',
-        borderRadius: 12,
+        borderColor: '#374151',
+        borderRadius: 14,
         paddingLeft: 16,
         paddingRight: 10,
     },
@@ -79,7 +90,7 @@ export const authStyles = StyleSheet.create({
     },
     button: {
         backgroundColor: '#10B981',
-        borderRadius: 12,
+        borderRadius: 14,
         paddingVertical: 16,
         alignItems: 'center',
         marginTop: 4,
@@ -98,7 +109,7 @@ export const authStyles = StyleSheet.create({
         alignItems: 'center',
     },
     footerText: {
-        color: '#888888',
+        color: '#9CA3AF',
         fontSize: 14,
     },
     link: {
@@ -110,10 +121,10 @@ export const authStyles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: '#1A1A1A',
+        backgroundColor: '#1F2937',
         borderWidth: 1,
-        borderColor: '#2A2A2A',
-        borderRadius: 12,
+        borderColor: '#374151',
+        borderRadius: 14,
         paddingVertical: 14,
         gap: 10,
     },
@@ -135,10 +146,26 @@ export const authStyles = StyleSheet.create({
     dividerLine: {
         flex: 1,
         height: 1,
-        backgroundColor: '#2A2A2A',
+        backgroundColor: '#374151',
     },
     dividerText: {
-        color: '#666666',
+        color: '#6B7280',
         fontSize: 14,
+    },
+    // Entry-screen hero (signup) — the brand moment above the fold.
+    heroKicker: {
+        fontSize: 13,
+        fontWeight: '700',
+        letterSpacing: 2,
+        color: '#10B981',
+        textAlign: 'center',
+        textTransform: 'uppercase',
+    },
+    heroValueLine: {
+        fontSize: 15,
+        color: '#9CA3AF',
+        textAlign: 'center',
+        lineHeight: 22,
+        paddingHorizontal: 12,
     },
 });

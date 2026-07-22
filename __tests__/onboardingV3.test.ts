@@ -1,10 +1,8 @@
 import {
     AGE_BANDS,
     DEFAULT_AGE_BAND,
-    STEPS_PRE,
-    STEPS_POST,
+    ONBOARDING_STEPS,
     TOTAL_ONBOARDING_STEPS,
-    SIGNUP_GATE_PROGRESS_PCT,
     scoreGrade,
 } from '../lib/onboardingSteps';
 import { ONBOARDING_BANKS, regionForOnboardingCurrency, getBanksForCurrency } from '../constants/onboardingBanks';
@@ -29,16 +27,26 @@ describe('onboarding v3 — age bands (U2)', () => {
     });
 });
 
-describe('onboarding v3 — signup gate progress (U4/U5)', () => {
-    it('derives from the real step counts, never a hardcoded guess', () => {
-        const expected = Math.round(Math.max(0.12, STEPS_PRE.length / TOTAL_ONBOARDING_STEPS) * 100);
-        expect(SIGNUP_GATE_PROGRESS_PCT).toBe(expected);
-        expect(TOTAL_ONBOARDING_STEPS).toBe(STEPS_PRE.length + STEPS_POST.length + 1);
+describe('onboarding v4 — auth-first step order', () => {
+    it('runs fully authenticated: no signup gate step exists', () => {
+        expect(ONBOARDING_STEPS.some((s) => s.type === 'signup_gate')).toBe(false);
     });
 
-    it('is a sane percentage', () => {
-        expect(SIGNUP_GATE_PROGRESS_PCT).toBeGreaterThan(0);
-        expect(SIGNUP_GATE_PROGRESS_PCT).toBeLessThanOrEqual(100);
+    it('keeps the approved order: prefilled → identity → financials → cards → scan finale', () => {
+        expect(ONBOARDING_STEPS.map((s) => s.id)).toEqual([
+            'welcome_name',
+            'age',
+            'primary_goal',
+            'living_situation',
+            'identity_finish',
+            'income_details',
+            'your_cards',
+            'statement_scan',
+        ]);
+    });
+
+    it('total step count derives from the array, never a hardcoded guess', () => {
+        expect(TOTAL_ONBOARDING_STEPS).toBe(ONBOARDING_STEPS.length);
     });
 });
 

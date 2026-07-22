@@ -38,9 +38,15 @@ interface ProPaywallModalProps {
      * (growth plan #8); 'default' = the standard upsell.
      */
     variant?: 'default' | 'warm';
+    /**
+     * Optional personalised one-liner rendered under the subtitle — e.g. the
+     * onboarding scan's "Pro is £X/month — just N% of what you spend eating
+     * out." Caller owns the copy (and any currency-consistency guards).
+     */
+    contextLine?: string;
 }
 
-export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, variant = 'default' }: ProPaywallModalProps) {
+export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, variant = 'default', contextLine }: ProPaywallModalProps) {
     const insets = useSafeAreaInsets();
     const [isPurchasing, setIsPurchasing] = useState(false);
     const [packages, setPackages] = useState<PurchasesPackage[]>([]);
@@ -303,6 +309,11 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
 
                         <Text style={styles.heading}>{variant === 'warm' ? 'Want this every day?' : 'Unlock Stash Pro'}</Text>
                         <Text style={styles.subtitle}>{variant === 'warm' ? 'Keep your personal AI money team in your pocket.' : 'Your personal AI financial team.'}</Text>
+                        {contextLine ? (
+                            <View style={styles.contextLineWrap}>
+                                <Text style={styles.contextLineText}>{contextLine}</Text>
+                            </View>
+                        ) : null}
 
                         {/* ── First-purchase welcome offer (new customers only) ── */}
                         {showWelcomeOffer && firstPurchaseOffer && (
@@ -526,6 +537,23 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_400Regular',
         textAlign: 'center',
         marginBottom: 40,
+    },
+    contextLineWrap: {
+        marginTop: -28,
+        marginBottom: 28,
+        backgroundColor: 'rgba(16, 185, 129, 0.10)',
+        borderWidth: 1,
+        borderColor: 'rgba(16, 185, 129, 0.35)',
+        borderRadius: 12,
+        paddingVertical: 10,
+        paddingHorizontal: 14,
+    },
+    contextLineText: {
+        color: '#10B981',
+        fontSize: 14,
+        fontFamily: 'Inter_600SemiBold',
+        textAlign: 'center',
+        lineHeight: 20,
     },
 
     // First-purchase welcome offer

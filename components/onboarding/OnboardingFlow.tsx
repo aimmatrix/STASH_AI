@@ -4,7 +4,6 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useRouter } from 'expo-router';
 import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, Lightbulb, Pencil, Sparkles } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, LayoutAnimation, Modal, Platform, ScrollView, StyleSheet, Switch, UIManager, View } from 'react-native';
@@ -40,7 +39,9 @@ import { foldBudgetLinesToCanonical } from '../../lib/budgetCategories';
 import { CURRENCY_LIST, regionCodeForCurrency, roundMoney } from '../../constants/Currencies';
 import { detectDefaultCurrency } from '../../lib/regionDetector';
 import { resolveBillingSchedule } from '../../lib/importBillingSchedule';
-import { getSubscriptionStatus } from '../../lib/subscription';
+import { getCurrentOffering, getSubscriptionStatus } from '../../lib/subscription';
+import { PACKAGE_TYPE } from 'react-native-purchases';
+import { useProStatus } from '../../context/ProStatusContext';
 import { isOnboardingPaywallDeferred } from '../../lib/featureFlags';
 import { cancelPaydayMidnightNotification, schedulePaydayMidnightNotification, schedulePaydayCheckinNotification } from '../../lib/notificationService';
 import { Analytics, markActivatedOnce } from '../../lib/analytics';
@@ -57,11 +58,10 @@ import { stashOnboardingInvite, clearOnboardingInvite } from '../../lib/inviteRe
 import { saveOnboardingCards, MAX_ONBOARDING_CARDS, type OnboardingCard } from '../../lib/onboardingCards';
 import { getBanksForCurrency } from '../../constants/onboardingBanks';
 import { auditFromCategoryAverages } from '../../lib/spendingAudit';
-import { computeStatementScore } from '../../lib/statementScore';
+import { computeStatementScore, type StatementScore } from '../../lib/statementScore';
 import { ScoreRing } from '../ScoreRing';
 import {
-    STEPS_PRE,
-    STEPS_POST,
+    ONBOARDING_STEPS,
     TOTAL_ONBOARDING_STEPS,
     PROGRESS_FLOOR,
     AGE_BANDS,
@@ -103,15 +103,12 @@ if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental
 // signup.tsx (U5) can import SIGNUP_GATE_PROGRESS_PCT without dragging in
 // expo-document-picker and the rest of this component's native dependencies —
 // that cross-import previously broke authScreensKeyboard's jest mocking.
-// ─── Onboarding v3 phase machine ─────────────────────────────────────────────
-// PHASE 'pre'  = anonymous, pre-signup. Answers persist in AsyncStorage only and
-//                carry across the signup/verify boundary. Ends at signup_gate.
-// PHASE 'post' = authenticated, resumes after the session is established.
-// The old single STEPS array (language → identity → age → income → living →
-// goal → smart_import) is split; language is dropped from the funnel (device
-// locale drives i18n until Profile) and smart_import is replaced by
-// statement_scan (a separate unit). See the report for the language deviation.
-type OnboardingPhase = 'pre' | 'post';
+// ─── Onboarding v4 — auth-first ──────────────────────────────────────────────
+// The account is created BEFORE this flow (signup entry screen → email/Apple/
+// Google → session), so every step here runs authenticated. The v3 anonymous
+// pre-phase + signup_gate are gone; ONBOARDING_STEPS is a single ordered array
+// ending on statement_scan, whose success state is the flow's finale (public
+// Spending Score + Pro-gated breakdown).
 
 // Statement-scan (U7) detected-subscription shape — fed by the statement_scan
 // step's analyse handler and consumed by renderPlanStep()'s keep-toggle list.
@@ -134,13 +131,12 @@ interface OnboardingFlowProps {
     initialData?: any;
 }
 
-// v3 bumped 2026-07-22: the flow was split into an anonymous pre-signup phase and
-// an authenticated post-signup phase, and now persists `phase` alongside the step
-// index + formData. Old v2 state maps to a step order that no longer exists, so we
-// invalidate by changing the key AND best-effort clear the v2 blob on restore.
-// v2 users mid-onboarding lose saved progress — acceptable, no migration.
-const ONBOARDING_STATE_KEY = 'onboarding_saved_state_v3';
-const ONBOARDING_STATE_KEY_LEGACY_V2 = 'onboarding_saved_state_v2';
+// v4 bumped 2026-07-22: auth-first restructure — the phase field is gone and the
+// step order changed, so v3 blobs map to steps that no longer exist. Invalidate
+// by changing the key AND best-effort clearing the older blobs on mount. The v3
+// layout never shipped to users, so no real progress is lost.
+const ONBOARDING_STATE_KEY = 'onboarding_saved_state_v4';
+const ONBOARDING_STATE_KEYS_LEGACY = ['onboarding_saved_state_v3', 'onboarding_saved_state_v2'];
 
 const ANALYSIS_ERROR_MESSAGES = {
     401: 'Your session has expired. Please sign out and sign back in.',
@@ -190,15 +186,9 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     const { user, refreshProfile } = useAuth();
     const { refreshCurrency } = useCurrency();
     const { language, setLanguage } = useLanguage();
-    const router = useRouter();
+    // Pro status for the scan finale: the score is public, the breakdown is not.
+    const { viewerIsPro, refreshProStatus } = useProStatus();
     const insets = useSafeAreaInsets();
-    // Initial phase is derived from auth at mount: no session → anonymous 'pre'
-    // funnel; session present (resuming after signup) → 'post'. The restore effect
-    // reconciles saved state against this. A pre→post transition ALSO happens in
-    // place if a session appears while this instance is still mounted (expo-router
-    // may reuse the underlying onboarding screen instead of remounting it after
-    // signup) — see the transition effect below.
-    const [phase, setPhase] = useState<OnboardingPhase>(user ? 'post' : 'pre');
     const [currentStepIndex, setCurrentStepIndex] = useState(0);
     const [loading, setLoading] = useState(false);
     const [analyzing, setAnalyzing] = useState(false);
@@ -242,16 +232,9 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         ...initialData,
     });
 
-    // Steps for the current phase. currentStepIndex is always relative to this
-    // array; the combined progress/counter maths below bridge both phases.
-    const activeSteps = phase === 'pre' ? STEPS_PRE : STEPS_POST;
+    const activeSteps = ONBOARDING_STEPS;
     const currentStep = activeSteps[currentStepIndex] ?? activeSteps[activeSteps.length - 1];
-    // Global step number (1-based) across both phases, crediting the signup event
-    // that sits between them. pre: 1..STEPS_PRE.length; signup is STEPS_PRE.length+1;
-    // post: STEPS_PRE.length+1 + (index+1).
-    const globalStepNumber = phase === 'pre'
-        ? currentStepIndex + 1
-        : STEPS_PRE.length + 1 + currentStepIndex + 1;
+    const globalStepNumber = currentStepIndex + 1;
 
     // Username availability check state — drives the inline hint on the
     // identity step and gates the Continue button. Cooldown / cache uses
@@ -389,113 +372,50 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         setClipboardOffer(null);
     }, [clipboardOffer]);
 
-    // Restore saved progress on mount and reconcile it with the phase derived
-    // from auth. Handles the phase-A → phase-B handoff: a user who answered the
-    // anonymous steps, signed up, and returned resumes at the first post step
-    // with their phase-A answers merged into formData. v2 state is discarded.
+    // Restore saved progress on mount — the account already exists (auth-first),
+    // so this only covers an app kill/relaunch mid-onboarding. Older-layout blobs
+    // are discarded (their step order no longer exists).
     useEffect(() => {
-        // Forget any pre-v3 blob so it can never restore onto a step layout that
-        // no longer exists.
-        AsyncStorage.removeItem(ONBOARDING_STATE_KEY_LEGACY_V2).catch(() => {});
+        for (const legacyKey of ONBOARDING_STATE_KEYS_LEGACY) {
+            AsyncStorage.removeItem(legacyKey).catch(() => {});
+        }
 
         AsyncStorage.getItem(ONBOARDING_STATE_KEY).then(saved => {
             if (!saved) return;
             let parsed: any;
             try { parsed = JSON.parse(saved); } catch { return; }
 
-            const savedPhase: OnboardingPhase = parsed?.phase === 'post' ? 'post' : 'pre';
             const savedFormData = parsed?.savedFormData;
             const savedStepIndex = parsed?.stepIndex;
 
-            const mergeFormData = () => {
-                if (!savedFormData) return;
+            if (savedFormData) {
                 setFormData((prev: typeof formData) => ({
                     ...prev,
                     ...savedFormData,
                     next_payday: savedFormData.next_payday ? new Date(savedFormData.next_payday) : prev.next_payday,
                     cards: Array.isArray(savedFormData.cards) ? savedFormData.cards : prev.cards,
                 }));
-            };
-
-            if (!user) {
-                // Anonymous mount: ALWAYS merge saved answers first — if a saved
-                // 'post' blob is found here (session still resolving), skipping
-                // the merge would hand off to phase B with default formData and
-                // silently lose every answer (latent-loss finding, review
-                // 2026-07-22). Step index only restores for matching pre state.
-                mergeFormData();
-                if (savedPhase === 'pre' && typeof savedStepIndex === 'number' && savedStepIndex > 0) {
-                    setCurrentStepIndex(savedStepIndex);
-                }
-                return;
             }
-
-            // Authenticated 'post' phase (initial phase is already 'post' here).
-            // Carry every saved answer forward regardless of which phase saved it.
-            mergeFormData();
-            if (savedPhase === 'post' && typeof savedStepIndex === 'number' && savedStepIndex > 0) {
-                // Full resume within the authenticated phase.
-                setCurrentStepIndex(savedStepIndex);
-            } else {
-                // Handoff from phase A (or no post index yet): start at the first
-                // post step with the phase-A answers merged in.
-                setCurrentStepIndex(0);
+            if (typeof savedStepIndex === 'number' && savedStepIndex > 0) {
+                setCurrentStepIndex(Math.min(savedStepIndex, ONBOARDING_STEPS.length - 1));
             }
         });
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    // Persist onboarding progress + phase whenever step changes. Debounced 400ms
-    // so a synchronous JSON.stringify + AsyncStorage write doesn't fire on every
+    // Persist onboarding progress whenever step changes. Debounced 400ms so a
+    // synchronous JSON.stringify + AsyncStorage write doesn't fire on every
     // keystroke (formData churns per character) — the first-impression screen.
     useEffect(() => {
         const t = setTimeout(() => {
             AsyncStorage.setItem(ONBOARDING_STATE_KEY, JSON.stringify({
-                version: 3,
-                phase,
+                version: 4,
                 stepIndex: currentStepIndex,
                 savedFormData: { ...formData, next_payday: formData.next_payday.toISOString() },
             })).catch(() => {});
         }, 400);
         return () => clearTimeout(t);
-    }, [phase, currentStepIndex, formData]);
-
-    // In-place handoff guard: if a session appears while we're still in the
-    // anonymous 'pre' phase (the underlying onboarding screen was reused, not
-    // remounted, after signup), switch to 'post' and start at its first step.
-    // formData already holds the phase-A answers in memory, so no restore is
-    // needed. Only ever transitions pre→post, and only once.
-    const handedOffToPost = useRef(false);
-    useEffect(() => {
-        if (user && phase === 'pre' && !handedOffToPost.current) {
-            handedOffToPost.current = true;
-            setPhase('post');
-            setCurrentStepIndex(0);
-        }
-    }, [user, phase]);
-
-    // Force a synchronous save before we hand off to signup — the 400ms debounce
-    // may not fire before this component unmounts on navigation.
-    const saveStateNow = useCallback(async () => {
-        try {
-            await AsyncStorage.setItem(ONBOARDING_STATE_KEY, JSON.stringify({
-                version: 3,
-                phase,
-                stepIndex: currentStepIndex,
-                savedFormData: { ...formData, next_payday: formData.next_payday.toISOString() },
-            }));
-        } catch { /* best-effort */ }
-    }, [phase, currentStepIndex, formData]);
-
-    // signup_gate primary action: persist phase-A answers, then hand off to the
-    // existing signup screen. After verify-email establishes a session,
-    // useProtectedRoute routes back into /(auth)/onboarding, which remounts this
-    // flow in 'post' phase and resumes from the merged phase-A answers.
-    const handleSignupGate = useCallback(async () => {
-        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-        await saveStateNow();
-        router.push('/(auth)/signup?from=onboarding');
-    }, [saveStateNow, router]);
+    }, [currentStepIndex, formData]);
 
     const [showEndPaywall, setShowEndPaywall] = useState(false);
     const [showCelebration, setShowCelebration] = useState(false);
@@ -508,6 +428,13 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     // reveal can't be confused with the plan-review "Smart Import" concept.
     const [scanUiState, setScanUiState] = useState<'initial' | 'analysing' | 'success' | 'pro_required'>('initial');
     const [scanScore, setScanScore] = useState<number | null>(null);
+    // Full score object (doingWell/watchOut/steps) — the finale's Pro-gated
+    // breakdown. scanScore stays separate: the number is public, this is not.
+    const [scanBreakdown, setScanBreakdown] = useState<StatementScore | null>(null);
+    // Statement-observed dining-out spend (pre-scale wants.Food) — feeds the
+    // personalized paywall hook ("Pro is just N% of your eating-out month").
+    const [scanTakeoutMonthly, setScanTakeoutMonthly] = useState(0);
+    const [proMonthlyPrice, setProMonthlyPrice] = useState<{ amount: number; currencyCode: string; priceString: string } | null>(null);
     const [scanSubscriptionCount, setScanSubscriptionCount] = useState(0);
     const [scanMonthlySpendTotal, setScanMonthlySpendTotal] = useState(0);
     const [showScanPaywall, setShowScanPaywall] = useState(false);
@@ -583,26 +510,16 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         return () => { showSub.remove(); hideSub.remove(); };
     }, []);
 
-    // U8 — fire once each time the signup_gate step comes into view.
-    useEffect(() => {
-        if (phase === 'pre' && currentStep?.id === 'signup_gate') {
-            try { Analytics.onboardingSignupGateViewed(); } catch { /* noop */ }
-        }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [currentStepIndex, phase]);
-
-    // Update progress bar — computed across BOTH phases so the bar advances
-    // continuously from the anonymous funnel through signup into the authed steps.
+    // Update progress bar. Floor keeps the very first step visibly "started".
     React.useEffect(() => {
         if (step === 'form') {
             const raw = globalStepNumber / TOTAL_ONBOARDING_STEPS;
-            const target = phase === 'pre' ? Math.max(PROGRESS_FLOOR, raw) : raw;
-            progress.value = withSpring(target, { damping: 18, stiffness: 120, mass: 0.7 });
+            progress.value = withSpring(Math.max(PROGRESS_FLOOR, raw), { damping: 18, stiffness: 120, mass: 0.7 });
         } else {
             progress.value = withTiming(1, { duration: 500 });
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [currentStepIndex, step, phase]);
+    }, [currentStepIndex, step]);
 
     // Live username availability check (180ms debounce, cache hit short-
     // circuits). Mirrors the rules in components/UsernameGate.tsx so users
@@ -697,6 +614,21 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     // module with no i18n dependency.
     const scoreGrade = (score: number): string => translateUiString(scoreGradeKey(score));
 
+    // Personalized paywall hook ("Pro is just N% of what you spend eating out").
+    // Only shown when the store price and the statement are in the SAME currency
+    // (RevenueCat prices arrive in the storefront currency, which can differ),
+    // the statement actually shows dining-out spend, and the ratio lands in a
+    // persuasive range — never "Pro is 400% of your takeout".
+    const scanTakeoutHook = (() => {
+        if (!proMonthlyPrice || scanTakeoutMonthly <= 0) return null;
+        if (proMonthlyPrice.currencyCode !== formData.currency_code) return null;
+        const pct = Math.max(1, Math.round((proMonthlyPrice.amount / scanTakeoutMonthly) * 100));
+        if (pct > 50) return null;
+        return translateUiString('Pro is {price}/month — just {pct}% of what you spend eating out.')
+            .replace('{price}', proMonthlyPrice.priceString)
+            .replace('{pct}', String(pct));
+    })();
+
     const handleStatementScanAnalyse = async (files: { name: string; uri: string }[]) => {
         setScanUiState('analysing');
         try {
@@ -706,6 +638,8 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             setImportWarnings([]);
             setEditedBudget(null);
             setExpandedCard(null);
+            setScanBreakdown(null);
+            setScanTakeoutMonthly(0);
 
             const fileTexts: string[] = [];
             const filePdfs: string[] = []; // base64 encoded
@@ -796,6 +730,13 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             // the legacy smart-import success path (same scaling/income logic).
             const sb = analysis.suggested_budget;
             if (sb) {
+                // Dining-out spend, captured BEFORE the income-scaling loop below
+                // mutates sb in place — the paywall hook compares Pro's price to
+                // what the statement actually shows, not a scaled-down figure.
+                // (wants.Food = the AI's dining-out split; groceries live in
+                // needs.Food — same key, different bucket.)
+                setScanTakeoutMonthly(Number(sb.wants?.categories?.Food) || 0);
+
                 const toBreakdown = (cats: Record<string, number>) =>
                     Object.entries(cats).map(([category, amount]) => ({ category, amount: Number(amount) }));
 
@@ -814,13 +755,16 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         })),
                     );
                     const scoreAudit = auditFromCategoryAverages(scoreAverages, { income });
-                    score = computeStatementScore({
+                    const scoreResult = computeStatementScore({
                         audit: scoreAudit,
                         subscriptionsMonthly: detectedSubscriptions.reduce((s: number, x: any) => s + (Number(x.amount) || 0), 0),
                         subscriptionCount: detectedSubscriptions.length,
                         duplicateGroupCount: 0,
                         currencySymbol: formData.currency_symbol || '£',
-                    }).score;
+                    });
+                    score = scoreResult.score;
+                    // Full object drives the finale's Pro-gated breakdown.
+                    setScanBreakdown(scoreResult);
                 }
 
                 let needsAmt = sb.needs?.total || 0;
@@ -879,6 +823,23 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             markActivatedOnce('smart_import').catch(() => {});
             void redeemPendingReferral({ force: true });
 
+            // Best-effort: the live monthly Pro price for the personalized
+            // paywall hook. Fire-and-forget — the finale renders without it and
+            // the hook line only appears once (and if) this resolves.
+            void (async () => {
+                try {
+                    const offering = await getCurrentOffering();
+                    const monthly = offering?.availablePackages?.find((p) => p.packageType === PACKAGE_TYPE.MONTHLY);
+                    if (monthly) {
+                        setProMonthlyPrice({
+                            amount: monthly.product.price,
+                            currencyCode: monthly.product.currencyCode,
+                            priceString: monthly.product.priceString,
+                        });
+                    }
+                } catch { /* no price → no hook line */ }
+            })();
+
             setScanUiState('success');
         } catch (e: any) {
             if (await isProRequiredError(e)) {
@@ -911,15 +872,15 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         }
     };
 
-    // Continue after a successful scan must NOT go through the normal
-    // handleNext() → handleGeneratePlan() path — that unconditionally
-    // overwrites aiBudget with a fresh AI-generated budget from income/goal,
-    // discarding the real one just built from the statement. Bypass straight
-    // to the plan review, exactly like the legacy smart-import success did.
+    // The scan finale ends onboarding. On success the statement-derived budget
+    // is already in aiBudget, so "Finish setup" saves directly — it must NOT go
+    // through handleNext() → handleGeneratePlan(), which would overwrite the
+    // real statement budget with a fresh AI guess from income/goal. The plan
+    // review step remains only for the skip-scan path.
     const handleScanContinue = async () => {
         if (scanUiState === 'success' && aiBudget) {
             Keyboard.dismiss();
-            setStep('plan');
+            await handleFinalSave();
             return;
         }
         await handleNext();
@@ -933,9 +894,6 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     const handleNext = async () => {
         if (isNavigating) return;
         if (autoAdvanceTimer.current) { clearTimeout(autoAdvanceTimer.current); autoAdvanceTimer.current = null; }
-        // signup_gate is the last pre step; its "Next" hands off to signup rather
-        // than advancing (there is no step after it in the anonymous phase).
-        if (currentStep?.type === 'signup_gate') { await handleSignupGate(); return; }
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
         // Step-level onboarding funnel: record the step the user just completed.
         try { Analytics.onboardingStepCompleted(activeSteps[currentStepIndex]?.id ?? `step_${currentStepIndex}`); } catch {}
@@ -947,8 +905,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         if (currentStepIndex < activeSteps.length - 1) {
             setCurrentStepIndex(prev => prev + 1);
         } else {
-            // End of the authenticated phase → generate the AI plan. (The pre
-            // phase never reaches here — signup_gate intercepts above.)
+            // End of the flow without a successful scan → generate the AI plan.
             await handleGeneratePlan();
         }
     };
@@ -1487,10 +1444,8 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     const isStepValid = () => {
         const val = formData[currentStep.id];
         if (currentStep.type === 'language_select') return true;
-        // v3 placeholder / gate steps — always passable. signup_gate's own button
-        // drives the handoff; your_cards + statement_scan are executor-built UIs
-        // whose real validation lands later.
-        if (currentStep.type === 'signup_gate') return true;
+        // your_cards + statement_scan render their own primary CTAs and are
+        // skippable, so the footer Next is always passable on them.
         if (currentStep.type === 'your_cards') return true;
         if (currentStep.type === 'statement_scan') return true;
 
@@ -1660,23 +1615,6 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 onSubmitEditing={dismissKeyboard}
                                 accessibilityLabel="Display name"
                             />
-                            {/* Directly under the input, NOT at the column bottom:
-                                the opaque footer overlays the last ~138pt of the
-                                screen and swallowed both the paint and the taps of
-                                a bottom-parked link (found in sim verify, review
-                                2026-07-22). Here it is always visible and hittable. */}
-                            <Pressable
-                                style={({ pressed }) => [styles.loginLinkWrap, pressed && { opacity: 0.6 }]}
-                                onPress={() => router.push('/(auth)/login')}
-                                hitSlop={8}
-                                accessibilityRole="button"
-                                accessibilityLabel={translateUiString('Log in to an existing account')}
-                            >
-                                <Text style={styles.loginLinkText}>
-                                    {translateUiString('Already have an account?')}{' '}
-                                    <Text style={styles.loginLinkTextAccent}>{translateUiString('Log in')}</Text>
-                                </Text>
-                            </Pressable>
                         </View>
 
                         {/* U1 — "already done for you" chips: progress starts >0 for a
@@ -1867,94 +1805,6 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             // U4 — the signup handoff, restyled as an endowment-effect summary:
             // show everything the user already built, then make leaving feel like
             // a loss instead of "just another step".
-            case 'signup_gate': {
-                const ageBand = AGE_BANDS.find((b) => String(b.mid) === formData.age)?.label
-                    ?? (formData.age || '—');
-                const goalLabel = formData.primary_goal === 'Other'
-                    ? (formData.other_primary_goal || formData.primary_goal)
-                    : formData.primary_goal;
-                const livingLabel = formData.living_situation === 'Other'
-                    ? (formData.other_living_situation || formData.living_situation)
-                    : formData.living_situation;
-                const langObj = LANGUAGES.find((l) => l.code === language);
-                const name = (formData.nickname ?? '').trim();
-
-                const handleRiskIt = () => {
-                    try { Analytics.onboardingSignupGateRisked(); } catch { /* noop */ }
-                    Alert.alert(
-                        translateUiString('Lose your progress?'),
-                        translateUiString("Your answers and your plan so far won't be saved to an account."),
-                        [
-                            { text: translateUiString('Keep building'), style: 'cancel' },
-                            {
-                                text: translateUiString("I'll risk it"),
-                                style: 'destructive',
-                                onPress: () => router.replace('/(auth)/login'),
-                            },
-                        ],
-                    );
-                };
-
-                return (
-                    <View style={{ gap: 20 }}>
-                        <View style={styles.endowmentCard}>
-                            <View style={styles.endowmentRow}>
-                                <Check size={16} color="#10B981" />
-                                <Text style={styles.endowmentLabel}>{translateUiString('Name')}</Text>
-                                <Text style={styles.endowmentValue} numberOfLines={1}>{name || '—'}</Text>
-                            </View>
-                            <View style={styles.endowmentRow}>
-                                <Check size={16} color="#10B981" />
-                                <Text style={styles.endowmentLabel}>{translateUiString('Age')}</Text>
-                                <Text style={styles.endowmentValue} numberOfLines={1}>{ageBand}</Text>
-                            </View>
-                            <View style={styles.endowmentRow}>
-                                <Check size={16} color="#10B981" />
-                                <Text style={styles.endowmentLabel}>{translateUiString('Goal')}</Text>
-                                <Text style={styles.endowmentValue} numberOfLines={1}>{goalLabel || '—'}</Text>
-                            </View>
-                            <View style={styles.endowmentRow}>
-                                <Check size={16} color="#10B981" />
-                                <Text style={styles.endowmentLabel}>{translateUiString('Living')}</Text>
-                                <Text style={styles.endowmentValue} numberOfLines={1}>{livingLabel || '—'}</Text>
-                            </View>
-                            <View style={[styles.endowmentRow, { borderBottomWidth: 0 }]}>
-                                <Check size={16} color="#10B981" />
-                                <Text style={styles.endowmentLabel}>{translateUiString('Setup')}</Text>
-                                <Text style={styles.endowmentValue} numberOfLines={1} translate={false}>
-                                    {(langObj?.nativeName ?? 'English')} · {formData.currency_symbol}{formData.currency_code}
-                                </Text>
-                            </View>
-                        </View>
-
-                        <Text style={styles.lossAversionText}>
-                            {translateUiString('Leave now and your answers are gone.')}
-                        </Text>
-
-                        <Pressable
-                            style={({ pressed }) => [styles.signupGateButton, pressed && styles.pressed]}
-                            onPress={() => {
-                                try { Analytics.onboardingSignupGateContinue(); } catch { /* noop */ }
-                                void handleSignupGate();
-                            }}
-                            accessibilityRole="button"
-                            accessibilityLabel={translateUiString('Save my progress')}
-                        >
-                            <Text style={styles.signupGateButtonText}>{translateUiString('Save my progress')}</Text>
-                        </Pressable>
-
-                        <Pressable
-                            style={({ pressed }) => [styles.riskItLink, pressed && { opacity: 0.6 }]}
-                            onPress={handleRiskIt}
-                            accessibilityRole="button"
-                            accessibilityLabel={translateUiString("I'll risk it")}
-                        >
-                            <Text style={styles.riskItLinkText}>{translateUiString("I'll risk it")}</Text>
-                        </Pressable>
-                    </View>
-                );
-            }
-
             // U6 — "Your cards": search a curated, currency-region bank list,
             // fill a tiny inline form per card, repeat up to MAX_ONBOARDING_CARDS.
             // formData.cards is the final data contract handleFinalSave already
@@ -2224,8 +2074,15 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
 
                 if (scanUiState === 'success') {
                     const grade = scanScore != null ? scoreGrade(scanScore) : null;
-                    const lockedInsights = importInsights.slice(1);
-                    const lockedCount = lockedInsights.length + importWarnings.length;
+                    // The finale's tease: everything below the public score is
+                    // real, personalised content — blurred until Pro unlocks it.
+                    const lockedRows: { icon: 'good' | 'watch' | 'step'; text: string }[] = [
+                        ...(scanBreakdown?.doingWell ?? []).map((i) => ({ icon: 'good' as const, text: i.text })),
+                        ...(scanBreakdown?.watchOut ?? []).map((i) => ({ icon: 'watch' as const, text: i.text })),
+                        ...(scanBreakdown?.steps ?? []).map((t) => ({ icon: 'step' as const, text: t })),
+                        ...importInsights.slice(1).map((t) => ({ icon: 'good' as const, text: t })),
+                        ...importWarnings.map((t) => ({ icon: 'watch' as const, text: t })),
+                    ];
                     return (
                         <View style={{ gap: 20 }}>
                             {scanScore != null ? (
@@ -2253,35 +2110,64 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 </View>
                             )}
 
-                            {lockedCount > 0 && (
+                            {lockedRows.length > 0 && (
                                 <View>
-                                    <Text style={styles.importSectionTitle}>{translateUiString('Full breakdown')}</Text>
-                                    <View style={{ gap: 8, marginTop: 8 }}>
-                                        {[...lockedInsights, ...importWarnings].map((_, idx) => (
-                                            <View key={idx} style={styles.scanLockedRow}>
-                                                <View style={styles.scanLockedBlur} />
-                                                <Text style={styles.scanLockedIcon}>🔒</Text>
+                                    <Text style={styles.importSectionTitle}>{translateUiString('Your full breakdown')}</Text>
+                                    {viewerIsPro ? (
+                                        <View style={{ gap: 10, marginTop: 8 }}>
+                                            {lockedRows.map((row, idx) => (
+                                                <View key={idx} style={styles.scanBreakdownRow}>
+                                                    {row.icon === 'watch'
+                                                        ? <AlertTriangle size={14} color="#F59E0B" />
+                                                        : row.icon === 'step'
+                                                            ? <Sparkles size={14} color="#10B981" />
+                                                            : <Check size={14} color="#10B981" />}
+                                                    <Text style={styles.scanBreakdownText}>{row.text}</Text>
+                                                </View>
+                                            ))}
+                                        </View>
+                                    ) : (
+                                        <>
+                                            <View style={{ gap: 8, marginTop: 8 }}>
+                                                {lockedRows.slice(0, 5).map((_, idx) => (
+                                                    <View key={idx} style={styles.scanLockedRow}>
+                                                        <View style={styles.scanLockedBlur} />
+                                                        <Text style={styles.scanLockedIcon}>🔒</Text>
+                                                    </View>
+                                                ))}
                                             </View>
-                                        ))}
-                                    </View>
-                                    <Pressable
-                                        style={({ pressed }) => [styles.scanUnlockBtn, pressed && styles.pressed]}
-                                        onPress={() => setShowScanPaywall(true)}
-                                        accessibilityRole="button"
-                                        accessibilityLabel={translateUiString('Unlock every insight with Pro')}
-                                    >
-                                        <Text style={styles.scanUnlockBtnText}>{translateUiString('Unlock every insight with Pro')}</Text>
-                                    </Pressable>
+                                            <Text style={styles.scanLockedCount}>
+                                                {translateUiString('What you do well, what to watch, and your next 3 moves — {n} personalised insights.')
+                                                    .replace('{n}', String(lockedRows.length))}
+                                            </Text>
+                                            {scanTakeoutHook ? (
+                                                <Text style={styles.scanHookText}>{scanTakeoutHook}</Text>
+                                            ) : null}
+                                            <Pressable
+                                                style={({ pressed }) => [styles.scanUnlockBtn, pressed && styles.pressed]}
+                                                onPress={() => setShowScanPaywall(true)}
+                                                accessibilityRole="button"
+                                                accessibilityLabel={translateUiString('Unlock my full breakdown')}
+                                            >
+                                                <Text style={styles.scanUnlockBtnText}>{translateUiString('Unlock my full breakdown')}</Text>
+                                            </Pressable>
+                                        </>
+                                    )}
                                 </View>
                             )}
 
                             <Pressable
-                                style={({ pressed }) => [styles.signupGateButton, pressed && styles.pressed]}
+                                style={({ pressed }) => [styles.signupGateButton, pressed && styles.pressed, loading && { opacity: 0.6 }]}
                                 onPress={() => { void handleScanContinue(); }}
+                                disabled={loading}
                                 accessibilityRole="button"
-                                accessibilityLabel={translateUiString('Continue')}
+                                accessibilityLabel={translateUiString('Finish setup')}
                             >
-                                <Text style={styles.signupGateButtonText}>{translateUiString('Continue')}</Text>
+                                {loading ? (
+                                    <ActivityIndicator color="#000" />
+                                ) : (
+                                    <Text style={styles.signupGateButtonText}>{translateUiString('Finish setup')}</Text>
+                                )}
                             </Pressable>
                         </View>
                     );
@@ -3156,11 +3042,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                     {'Nice to meet you, '}{(formData.nickname as string).trim()}{' 👋'}
                                 </Text>
                             )}
-                            <Text style={styles.question}>
-                                {currentStep.id === 'signup_gate' && (formData.nickname ?? '').trim()
-                                    ? translateUiString('{name}, your plan is taking shape.').replace('{name}', (formData.nickname as string).trim())
-                                    : currentStep.title}
-                            </Text>
+                            <Text style={styles.question}>{currentStep.title}</Text>
                             <Text style={styles.subtitle}>{currentStep.subtitle}</Text>
                             <View style={styles.inputContainer}>
                                 {renderInput()}
@@ -3199,11 +3081,11 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         </Pressable>
                     )}
 
-                    {/* signup_gate and statement_scan build their own primary CTA(s)
-                        inline (endowment card / score reveal + Continue), so the
-                        generic footer Next arrow would just duplicate them. */}
+                    {/* statement_scan builds its own primary CTA(s) inline (score
+                        reveal + Finish setup), so the generic footer Next arrow
+                        would just duplicate them. */}
                     {!analyzing && scanUiState !== 'analysing' && (step === 'form' || aiBudget)
-                        && currentStep?.type !== 'signup_gate' && currentStep?.type !== 'statement_scan' && (
+                        && currentStep?.type !== 'statement_scan' && (
                         <Pressable
                             style={({ pressed }) => [
                                 styles.navButton,
@@ -3296,8 +3178,13 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 <ProPaywallModal
                     visible={showScanPaywall}
                     trigger="onboarding_scan"
+                    contextLine={scanTakeoutHook ?? undefined}
                     onClose={() => setShowScanPaywall(false)}
-                    onSubscribe={() => setShowScanPaywall(false)}
+                    onSubscribe={() => {
+                        setShowScanPaywall(false);
+                        // Unlock the finale breakdown in place.
+                        void refreshProStatus();
+                    }}
                 />
 
             </LinearGradient>
@@ -4435,6 +4322,35 @@ const styles = StyleSheet.create({
         color: '#F59E0B',
         fontSize: 14,
         fontFamily: 'Inter_600SemiBold',
+    },
+    // Finale breakdown — unlocked (Pro) rows.
+    scanBreakdownRow: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        gap: 8,
+        paddingRight: 8,
+    },
+    scanBreakdownText: {
+        flex: 1,
+        color: '#E5E7EB',
+        fontSize: 14,
+        fontFamily: 'Inter_400Regular',
+        lineHeight: 20,
+    },
+    // Finale breakdown — locked tease captions.
+    scanLockedCount: {
+        marginTop: 10,
+        color: '#9CA3AF',
+        fontSize: 13,
+        fontFamily: 'Inter_400Regular',
+        lineHeight: 19,
+    },
+    scanHookText: {
+        marginTop: 6,
+        color: '#10B981',
+        fontSize: 13,
+        fontFamily: 'Inter_600SemiBold',
+        lineHeight: 19,
     },
     scanScoreChip: {
         alignSelf: 'flex-start',

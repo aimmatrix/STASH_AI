@@ -135,9 +135,12 @@ function useProtectedRoute(
             // than flicker to the wrong destination. The read is a single fast
             // AsyncStorage hit, so this can't strand the user.
             if (hasAuthedBefore === null) return;
-            // Fresh install (no prior auth) → anonymous onboarding-first funnel.
+            // Auth-first onboarding (2026-07-22): a fresh install lands on the
+            // signup entry screen (email/Apple/Google) — the account is created
+            // BEFORE the funnel, and the signed-in incomplete-onboarding branch
+            // below routes into /(auth)/onboarding once a session exists.
             // Returning signed-out user → login, exactly as before.
-            router.replace(hasAuthedBefore ? '/(auth)/login' : '/(auth)/onboarding');
+            router.replace(hasAuthedBefore ? '/(auth)/login' : '/(auth)/signup');
         } else if (user) {
             if (hasCompletedOnboarding === false) {
                 // Not completed, force them to onboarding page

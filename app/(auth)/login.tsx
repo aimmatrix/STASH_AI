@@ -49,25 +49,34 @@ export default function LoginScreen() {
         >
             <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
                 <View style={authStyles.inner}>
-                    {/* Logo */}
+                    {/* Hero — same brand moment as the signup entry screen. */}
                     <View style={authStyles.logoContainer}>
                         <Image
                             source={require('../../assets/images/logo-mark.png')}
                             style={authStyles.logo}
                         />
-                        <Text style={styles.title}>Stash AI</Text>
-                        <Text style={authStyles.subtitle}>Welcome back</Text>
+                        <Text style={authStyles.heroKicker}>Stash AI</Text>
+                        <Text style={authStyles.title}>Welcome back</Text>
+                        <Text style={authStyles.heroValueLine}>
+                            Pick up right where you left off.
+                        </Text>
                     </View>
 
                     {/* Social Sign-In */}
                     <SocialAuthButtons onError={setError} />
+
+                    <View style={authStyles.dividerRow}>
+                        <View style={authStyles.dividerLine} />
+                        <Text style={authStyles.dividerText}>or log in with email</Text>
+                        <View style={authStyles.dividerLine} />
+                    </View>
 
                     {/* Form */}
                     <View style={authStyles.form}>
                         <TextInput
                             style={authStyles.input}
                             placeholder="Email"
-                            placeholderTextColor="#666666"
+                            placeholderTextColor="#6B7280"
                             value={email}
                             onChangeText={onEmailChange}
                             autoCapitalize="none"
@@ -84,7 +93,7 @@ export default function LoginScreen() {
                                 ref={passwordRef}
                                 style={authStyles.inputField}
                                 placeholder="Password"
-                                placeholderTextColor="#666666"
+                                placeholderTextColor="#6B7280"
                                 value={password}
                                 onChangeText={onPasswordChange}
                                 secureTextEntry={hidePassword}
@@ -129,7 +138,7 @@ export default function LoginScreen() {
                             {loading ? (
                                 <ActivityIndicator color="#000000" />
                             ) : (
-                                <Text style={authStyles.buttonText}>Sign In</Text>
+                                <Text style={authStyles.buttonText}>Log In</Text>
                             )}
                         </Pressable>
                     </View>
@@ -147,21 +156,18 @@ export default function LoginScreen() {
                         </Link>
                     </View>
 
-                    {/* Footer */}
+                    {/* Footer — auth-first onboarding: new users start at the
+                        signup entry screen, then flow into /(auth)/onboarding
+                        once the session exists. */}
                     <View style={authStyles.footer}>
-                        <Text style={authStyles.footerText}>Don&apos;t have an account? </Text>
-                        {/* New users go through the onboarding funnel (name → plan
-                            → signup gate), NOT straight to the bare signup form —
-                            the form is only reached from the gate's "Save my
-                            progress". Routing here to /signup would skip the whole
-                            v3 funnel and drop them on the old signup screen. */}
-                        <Link href="/(auth)/onboarding" asChild>
+                        <Text style={authStyles.footerText}>New to Stash? </Text>
+                        <Link href="/(auth)/signup" asChild>
                             <Pressable
                                 accessible={true}
                                 accessibilityRole="link"
                                 accessibilityLabel="Create an account"
                             >
-                                <Text style={authStyles.link}>Sign Up</Text>
+                                <Text style={authStyles.link}>Create an account</Text>
                             </Pressable>
                         </Link>
                     </View>
@@ -172,12 +178,6 @@ export default function LoginScreen() {
 }
 
 const styles = StyleSheet.create({
-    title: {
-        fontSize: 28,
-        fontWeight: 'bold',
-        color: '#FFFFFF',
-        textAlign: 'center',
-    },
     forgotRow: {
         alignItems: 'center',
         marginTop: 12,

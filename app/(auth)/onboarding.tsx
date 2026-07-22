@@ -19,8 +19,15 @@ const ASK_ATLAS_FLAG = '@stashai:onboarding_ask_atlas';
 
 const OnboardingScreen = () => {
     const router = useRouter();
-    const { setHasCompletedOnboarding } = useAuth();
+    const { user, setHasCompletedOnboarding } = useAuth();
     const { currencySymbol } = useCurrency();
+
+    // Auth-first onboarding: every step of the flow needs a session (username
+    // claim, income save, statement scan). A signed-out visitor here (stale
+    // deep link, back-swipe after sign-out) goes to the signup entry instead.
+    React.useEffect(() => {
+        if (!user) router.replace('/(auth)/signup');
+    }, [user, router]);
 
     const handleComplete = () => {
         // Arm the welcome variant of the dashboard feature tour. Fire-and-forget:
@@ -120,6 +127,12 @@ const OnboardingScreen = () => {
             router.push(`/assistant/atlas?ask=${encodeURIComponent(seed)}`);
         })();
     };
+
+    if (!user) {
+        // Redirect effect above is in flight — render the canvas, not a flow
+        // that would crash on its authenticated steps.
+        return <View style={styles.container} />;
+    }
 
     return (
         <View style={styles.container}>

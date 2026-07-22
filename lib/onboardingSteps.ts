@@ -1,12 +1,14 @@
-// Onboarding v3 step configuration — pure data, zero RN/expo imports. Lives
-// here (not inside components/onboarding/OnboardingFlow.tsx) for two reasons:
-//  1. signup.tsx (U5) needs SIGNUP_GATE_PROGRESS_PCT for its progress strip,
-//     and importing the full OnboardingFlow component would drag in
-//     expo-document-picker → expo-modules-core, which breaks the
-//     authScreensKeyboard jest suite's native-module mocking.
-//  2. Single source of truth: the progress strip's percentage is DERIVED from
-//     the same STEPS_PRE.length used for the in-flow progress bar, so it can
-//     never drift out of sync with a future step being added/removed.
+// Onboarding v4 step configuration — pure data, zero RN/expo imports. Lives
+// here (not inside components/onboarding/OnboardingFlow.tsx) so screens and
+// tests can import step math without dragging in expo-document-picker →
+// expo-modules-core, which breaks jest native-module mocking.
+//
+// v4 (2026-07-22, auth-first restructure): the account is created BEFORE the
+// funnel — a fresh install lands on the signup entry screen (email / Apple /
+// Google), so the anonymous pre-phase and the mid-flow signup_gate are gone.
+// One authenticated step array, ordered so the flow opens with the prefilled
+// "already done for you" steps and ends on the statement scan → Spending
+// Score reveal (public score, Pro-gated breakdown).
 
 export type OnboardingStep = {
     id: string;
@@ -17,7 +19,7 @@ export type OnboardingStep = {
     placeholder?: string;
 };
 
-export const STEPS_PRE: OnboardingStep[] = [
+export const ONBOARDING_STEPS: OnboardingStep[] = [
     {
         id: 'welcome_name',
         title: "Let's build your money plan",
@@ -61,15 +63,6 @@ export const STEPS_PRE: OnboardingStep[] = [
         ],
     },
     {
-        id: 'signup_gate',
-        title: "You're almost set",
-        subtitle: 'Create your account to save your plan and unlock the rest of setup.',
-        type: 'signup_gate',
-    },
-];
-
-export const STEPS_POST: OnboardingStep[] = [
-    {
         id: 'identity_finish',
         title: 'Claim your username',
         subtitle: 'Pick a username so friends can find you on Stash — and enter an invite code if you have one.',
@@ -95,16 +88,8 @@ export const STEPS_POST: OnboardingStep[] = [
     },
 ];
 
-// +1 credits the signup event that sits between the two phases. Used for the
-// progress bar + "Step X of Y" so a user sees one continuous journey.
-export const TOTAL_ONBOARDING_STEPS = STEPS_PRE.length + STEPS_POST.length + 1;
-export const PROGRESS_FLOOR = 0.12; // never render the pre-phase bar below 12%
-
-// signup_gate is the last STEPS_PRE entry — global step number there is
-// STEPS_PRE.length, out of TOTAL_ONBOARDING_STEPS.
-export const SIGNUP_GATE_PROGRESS_PCT = Math.round(
-    Math.max(PROGRESS_FLOOR, STEPS_PRE.length / TOTAL_ONBOARDING_STEPS) * 100,
-);
+export const TOTAL_ONBOARDING_STEPS = ONBOARDING_STEPS.length;
+export const PROGRESS_FLOOR = 0.12; // never render the bar below 12%
 
 // Age is collected as a band, not a raw number (U2) — formData.age stores the
 // band midpoint as an int so every downstream consumer (handleFinalSave's

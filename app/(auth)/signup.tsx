@@ -1,6 +1,6 @@
-import { Link, useLocalSearchParams, useRouter } from 'expo-router';
+import { Link, useRouter } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
-import { ActivityIndicator, Image, Keyboard, KeyboardAvoidingView, Linking, Platform, StyleSheet, TouchableWithoutFeedback, View } from 'react-native';
+import { ActivityIndicator, Image, Keyboard, KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, TouchableWithoutFeedback, View } from 'react-native';
 import { Pressable } from '../../components/Pressable';
 import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
@@ -10,12 +10,13 @@ import { SocialAuthButtons } from '../../components/SocialAuthButtons';
 import { useAuth } from '../../context/AuthContext';
 import { markSignUpOnce } from '../../lib/analytics';
 import { authStyles } from '../../styles/authStyles';
-import { translateUiString } from '../../lib/i18n/translationStore';
-import { SIGNUP_GATE_PROGRESS_PCT } from '../../lib/onboardingSteps';
 
+// Auth-first onboarding (2026-07-22): this screen is the very first thing a
+// fresh install sees — the account is created BEFORE the onboarding funnel.
+// Apple/Google sign the user in instantly and useProtectedRoute drops them
+// into /(auth)/onboarding; email goes through verify-email first, then lands
+// in the same place. Returning users take the footer link to /login.
 export default function SignupScreen() {
-    const { from } = useLocalSearchParams<{ from?: string }>();
-    const fromOnboarding = from === 'onboarding';
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [confirmPassword, setConfirmPassword] = useState('');
@@ -98,39 +99,39 @@ export default function SignupScreen() {
             style={authStyles.container}
         >
             <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
-                <View style={authStyles.inner}>
-                    {/* U5 — onboarding progress carries over onto signup. Static at
-                        the signup_gate step's own percentage (exported from
-                        OnboardingFlow so it can never drift from the real step math). */}
-                    {fromOnboarding && (
-                        <View style={styles.progressStrip}>
-                            <View style={styles.progressStripBg}>
-                                <View style={[styles.progressStripFill, { width: `${SIGNUP_GATE_PROGRESS_PCT}%` }]} />
-                            </View>
-                            <Text style={styles.progressStripCaption}>
-                                {translateUiString("You're {pct}% of the way there").replace('{pct}', String(SIGNUP_GATE_PROGRESS_PCT))}
-                            </Text>
-                        </View>
-                    )}
-                    {/* Logo */}
+                <ScrollView
+                    contentContainerStyle={styles.scroll}
+                    keyboardShouldPersistTaps="handled"
+                    showsVerticalScrollIndicator={false}
+                >
+                    {/* Hero — the brand moment a fresh install opens on. */}
                     <View style={authStyles.logoContainer}>
                         <Image
                             source={require('../../assets/images/logo-mark.png')}
                             style={authStyles.logo}
                         />
-                        <Text style={styles.title}>Create Account</Text>
-                        <Text style={authStyles.subtitle}>Join Stash AI today</Text>
+                        <Text style={authStyles.heroKicker}>Stash AI</Text>
+                        <Text style={authStyles.title}>Your money, figured out</Text>
+                        <Text style={authStyles.heroValueLine}>
+                            Set up in 3 minutes. Scan a bank statement and get your Spending Score — free.
+                        </Text>
                     </View>
 
-                    {/* Social Sign-In */}
+                    {/* Fastest paths first: one-tap Apple / Google. */}
                     <SocialAuthButtons onError={setError} />
+
+                    <View style={authStyles.dividerRow}>
+                        <View style={authStyles.dividerLine} />
+                        <Text style={authStyles.dividerText}>or sign up with email</Text>
+                        <View style={authStyles.dividerLine} />
+                    </View>
 
                     {/* Form */}
                     <View style={authStyles.form}>
                         <TextInput
                             style={authStyles.input}
                             placeholder="Email"
-                            placeholderTextColor="#666666"
+                            placeholderTextColor="#6B7280"
                             value={email}
                             onChangeText={onEmailChange}
                             autoCapitalize="none"
@@ -147,7 +148,7 @@ export default function SignupScreen() {
                                 ref={passwordRef}
                                 style={authStyles.inputField}
                                 placeholder="Password"
-                                placeholderTextColor="#666666"
+                                placeholderTextColor="#6B7280"
                                 value={password}
                                 onChangeText={onPasswordChange}
                                 secureTextEntry={hidePassword}
@@ -181,7 +182,7 @@ export default function SignupScreen() {
                                 ref={confirmPasswordRef}
                                 style={authStyles.inputField}
                                 placeholder="Confirm Password"
-                                placeholderTextColor="#666666"
+                                placeholderTextColor="#6B7280"
                                 value={confirmPassword}
                                 onChangeText={onConfirmChange}
                                 secureTextEntry={hideConfirmPassword}
@@ -271,43 +272,24 @@ export default function SignupScreen() {
                                 accessibilityRole="link"
                                 accessibilityLabel="Sign in to existing account"
                             >
-                                <Text style={authStyles.link}>Sign In</Text>
+                                <Text style={authStyles.link}>Log In</Text>
                             </Pressable>
                         </Link>
                     </View>
-                </View>
+                </ScrollView>
             </TouchableWithoutFeedback>
         </KeyboardAvoidingView>
     );
 }
 
 const styles = StyleSheet.create({
-    progressStrip: {
-        width: '100%',
-        marginBottom: 20,
-        gap: 8,
-    },
-    progressStripBg: {
-        height: 6,
-        backgroundColor: '#1F2937',
-        borderRadius: 3,
-        overflow: 'hidden',
-        width: '100%',
-    },
-    progressStripFill: {
-        height: '100%',
-        backgroundColor: '#10B981',
-        borderRadius: 3,
-    },
-    progressStripCaption: {
-        fontSize: 12,
-        color: '#9CA3AF',
-        textAlign: 'center',
-    },
-    title: {
-        fontSize: 28,
-        fontWeight: 'bold',
-        color: '#FFFFFF',
+    scroll: {
+        flexGrow: 1,
+        paddingHorizontal: 24,
+        paddingTop: 72,
+        paddingBottom: 40,
+        justifyContent: 'center',
+        gap: 24,
     },
     consentRow: {
         flexDirection: 'row',
@@ -322,7 +304,7 @@ const styles = StyleSheet.create({
         height: 20,
         borderRadius: 4,
         borderWidth: 1.5,
-        borderColor: '#666666',
+        borderColor: '#6B7280',
         alignItems: 'center',
         justifyContent: 'center',
         marginTop: 2,
@@ -334,7 +316,7 @@ const styles = StyleSheet.create({
     consentText: {
         flex: 1,
         fontSize: 13,
-        color: '#AAAAAA',
+        color: '#9CA3AF',
         lineHeight: 18,
     },
     consentLink: {
