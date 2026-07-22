@@ -72,6 +72,7 @@ const FREE_ACTIONS = new Set<string>([
     'categorize_transactions', // Activity feed auto-categorization (cached client-side)
     'product_discovery',       // AI product suggestions for affordability engine (FREE, additive)
     'complaint_draft',         // AI Complaint letter drafter — free tier gets 1 lifetime draft (consume_complaint_draft RPC gates it)
+    'solon_shop_check',        // Solon voice-call shop check — gated below by the same consume_solon_call grant as the call itself
 ]);
 // Free actions that count toward the 5/day Atlas message cap (consumed
 // server-side per request for non-Pro users). 'chat' (AI Whisper) and the utility
@@ -168,7 +169,12 @@ Deno.serve(async (req: Request) => {
         // allowed:false (the free call is spent / the 7-day window elapsed)
         // blocks, as a 402 the client classifies as Pro-required → paywall.
         const isSolonVoiceCall =
-            action === 'atlas_chat' && payload?.persona === 'solon' && payload?.voice_call === true;
+            (action === 'atlas_chat' && payload?.persona === 'solon' && payload?.voice_call === true) ||
+            // The mid-call shop check rides the SAME grant as the call it belongs
+            // to: consume_solon_call is idempotent within a call's grant window,
+            // so this doesn't burn a free user's one call twice, and Pro users
+            // pass through unlimited. There is no non-voice caller of this action.
+            (action === 'solon_shop_check' && payload?.voice_call === true);
 
         if (isSolonVoiceCall) {
             try {
@@ -491,6 +497,23 @@ Use this when the user asks whether they can afford a specific one-off purchase 
 
 ` : '';
                 const affTypeUnion = affEnabled ? ' | "affordability"' : '';
+
+                // Solon shop check (voice) — GATED on a client flag exactly like
+                // affordability/nearby: old clients never send `shop_check`, so
+                // the Solon prompt and output schema stay byte-identical for
+                // them. Only the new voice-call client sends it.
+                const shopCheckEnabled = (payload as { shop_check?: unknown }).shop_check === true && persona === 'solon';
+                const solonShopRuleBlock = shopCheckEnabled ? `SHOP CHECK (this client supports it — use it exactly as specified):
+When BOTH hold — (a) the user is weighing a SPECIFIC purchasable product (trainers, headphones, a jacket, a console — not rent, bills, generic groceries, or experiences) and (b) your verdict is anything short of a clean yes (skip / cap it / not tonight), OR the user explicitly asks for cheaper options or alternatives — populate check_request instead of leaving it null:
+- check_request.item: short product search phrase ("wireless headphones", "white leather trainers"). Include brand/model when the user named one.
+- check_request.category: one-word spend category if obvious, else null.
+- check_request.est_price: the numeric price the user stated, else null.
+When you set check_request, text_reply is your normal spoken verdict with the usual reasoning beats, but END it with ONE short sentence saying you'll take a quick look at what similar options go for ("Give me a second — let me check what similar pairs go for.") INSTEAD of the follow-up question. Do NOT invent alternatives, retailers, or prices yourself — the app runs a real search and speaks the results right after you.
+At most ONE check per item: if you already set check_request for this item earlier in the conversation, leave it null unless the user asks again. If the purchase is clearly fine and they didn't ask for options, leave it null.
+
+` : '';
+                const solonShopSchemaLine = shopCheckEnabled ? `,
+  "check_request": null | { "item": "wireless headphones", "category": "Shopping" | null, "est_price": 199 | null }` : '';
                 const affSchemaBlock = affEnabled ? `,
   "affordability_data": null | {
     "price": 400 | null,
@@ -758,14 +781,14 @@ CURRENCY EXCHANGE: ${exchangeRateNote
     ? `A live exchange rate is available as LIVE_EXCHANGE_RATE in context. Use only that rate if conversion comes up.`
     : `If asked about exchange rates, say you don't have live rate data and to ask Atlas or check XE.com.`}
 
-OUTPUT FORMAT: Respond with ONLY a valid JSON object. No markdown, no code fences. Solon never returns simulations or cascades — those are Atlas-only.
+${solonShopRuleBlock}OUTPUT FORMAT: Respond with ONLY a valid JSON object. No markdown, no code fences. Solon never returns simulations or cascades — those are Atlas-only.
 
 OUTPUT (always this exact shape):
 {
   "type": "chat",
   "text_reply": "<verdict, then 2-4 sentences of reasoning with real numbers, then one next step, then a short follow-up question>",
   "simulation_data": null,
-  "cascade_data": null
+  "cascade_data": null${solonShopSchemaLine}
 }`;
 
                 const systemPrompt = (persona === 'solon' ? solonSystemPrompt : atlasSystemPrompt) + languageDirective(await getProfileLanguage());
@@ -873,6 +896,132 @@ OUTPUT (always this exact shape):
                 const chat = model.startChat({ history });
                 const res = await chat.sendMessage(userMessage);
                 result = res.response.text();
+                break;
+            }
+
+            // ── Solon Shop Check (voice call) — Google-Search-grounded item
+            // suggestions when a purchase busts the user's numbers. Fired by the
+            // client AFTER a solon atlas_chat turn returned check_request (Solon
+            // has already spoken "let me have a quick look"). Same
+            // consume_solon_call grant as the call itself (see isSolonVoiceCall).
+            // Failure is ALWAYS a 200 with a graceful spoken line + empty
+            // suggestions — a flaky search must never error a live call. ──────
+            case 'solon_shop_check': {
+                // Voice-call flag is the gate key (isSolonVoiceCall above only
+                // fires on voice_call === true) — fail closed if it's absent so
+                // this can never become an ungated free search endpoint.
+                if ((payload as { voice_call?: unknown }).voice_call !== true) {
+                    return json({ error: 'solon_shop_check requires voice_call' }, 400, req);
+                }
+                const shopFallback = (line: string) => JSON.stringify({
+                    text_reply: line,
+                    suggestions: [],
+                });
+                const rawItem = (payload as { item?: unknown }).item;
+                const item = typeof rawItem === 'string' ? rawItem.trim().slice(0, 80) : '';
+                if (!item) {
+                    result = shopFallback("I lost track of what we were pricing up — tell me the item again and I'll check.");
+                    break;
+                }
+                const estPriceRaw = (payload as { est_price?: unknown }).est_price;
+                const estPrice = typeof estPriceRaw === 'number' && Number.isFinite(estPriceRaw) && estPriceRaw > 0 ? estPriceRaw : null;
+                const shopCs = typeof (payload as { currencySymbol?: unknown }).currencySymbol === 'string'
+                    ? ((payload as { currencySymbol: string }).currencySymbol || '£').slice(0, 4)
+                    : '£';
+                const budgetRaw = (payload as { budget?: unknown }).budget as { safe_to_spend_today?: unknown; true_safe_to_spend?: unknown } | undefined;
+                const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+                const safeToday = num(budgetRaw?.safe_to_spend_today);
+                const trueSafe = num(budgetRaw?.true_safe_to_spend);
+                const regionRaw = (payload as { region?: unknown }).region;
+                const shopRegion = typeof regionRaw === 'string' && /^[A-Za-z]{2}$/.test(regionRaw) ? regionRaw.toUpperCase() : null;
+
+                const shopPrompt = `You are Solon, the spending-decision voice in the Stash AI app, mid-way through a live voice call. You just told the user you'd take a quick look at real options for: "${item}".${estPrice != null ? ` They quoted a price around ${shopCs}${estPrice}.` : ''}
+${safeToday != null ? `Their daily safe-to-spend is ${shopCs}${safeToday.toFixed(2)}.` : ''}${trueSafe != null ? ` Cash genuinely free after imminent obligations: ${shopCs}${trueSafe.toFixed(2)}.` : ''}${shopRegion ? ` The user shops in region: ${shopRegion} — prefer retailers that ship there.` : ''}
+
+Use Google Search NOW to find 3-5 REAL, currently-purchasable options for "${item}" — cheaper credible alternatives first, and the named item itself only if it's actually fairly priced. Prefer well-known retailers. Prices in ${shopCs} where the sources give them.
+
+Then respond with ONLY a valid JSON object (no markdown, no code fences, nothing outside the JSON):
+{
+  "text_reply": "<2-4 spoken sentences: the 1-2 best options with their rough prices, compared against their budget numbers above. TTS-safe plain prose — no URLs, no markdown, no lists. End by telling them the links are saved in the call transcript.>",
+  "suggestions": [
+    { "title": "<short product name>", "price_label": "<e.g. ${shopCs}49.99 or 'around ${shopCs}50'>", "url": "<direct product or retailer page URL from the search results>", "source": "<retailer/site name>" }
+  ]
+}
+Rules: every suggestion must come from the search results — NEVER invent a product, price, or URL. price_label is a label, not a promise — use "around" when the source is vague. 3-5 suggestions, cheapest-first where sensible.`;
+
+                let shopEnvelope: { text_reply: string; suggestions: Array<{ title: string; price_label: string; url: string; source: string }> } | null = null;
+                let groundingUrls: Array<{ uri: string; title: string }> = [];
+                try {
+                    const shopModel = genAI.getGenerativeModel({
+                        model: DEFAULT_GEMINI_MODEL,
+                        // Tools mode rejects responseMimeType JSON (same constraint
+                        // as the nearby branch) — envelope is prompt-enforced and
+                        // brace-slice repaired below.
+                        tools: [{ googleSearch: {} } as any],
+                        generationConfig: {
+                            temperature: 0.4,
+                            // Generous: 5 suggestions with ~300-char grounding
+                            // redirect URLs + spoken reply can pass 1.5k tokens;
+                            // truncation mid-JSON silently drops all suggestions.
+                            maxOutputTokens: 2048,
+                            ...({ thinkingConfig: { thinkingBudget: 0 } } as any),
+                        },
+                    });
+                    const shopRes = await shopModel.generateContent(shopPrompt);
+                    // Grounding chunks carry the verified source links — used to
+                    // backfill any suggestion whose url the model omitted/mangled.
+                    try {
+                        const cand = (shopRes.response as any)?.candidates?.[0];
+                        const chunks = cand?.groundingMetadata?.groundingChunks ?? [];
+                        groundingUrls = chunks
+                            .map((c: any) => ({ uri: c?.web?.uri, title: c?.web?.title }))
+                            .filter((c: any) => typeof c.uri === 'string' && /^https?:\/\//i.test(c.uri))
+                            .map((c: any) => ({ uri: c.uri as string, title: typeof c.title === 'string' ? c.title : '' }));
+                    } catch { /* grounding metadata is best-effort */ }
+                    let text = shopRes.response.text();
+                    const fb = text.indexOf('{');
+                    const lb = text.lastIndexOf('}');
+                    if (fb !== -1 && lb > fb) text = text.slice(fb, lb + 1);
+                    const parsed = JSON.parse(text);
+                    if (parsed && typeof parsed.text_reply === 'string') {
+                        shopEnvelope = { text_reply: parsed.text_reply, suggestions: Array.isArray(parsed.suggestions) ? parsed.suggestions : [] };
+                    }
+                } catch (e) {
+                    console.error('[gemini-proxy] solon_shop_check search failed', {
+                        message: e instanceof Error ? e.message : String(e),
+                    });
+                }
+
+                if (!shopEnvelope) {
+                    result = shopFallback("I couldn't pull live prices just now, so don't take my word on exact numbers — worth a quick look at a couple of retailers before you decide.");
+                    break;
+                }
+
+                // Sanitize: bounded strings, http(s) URLs only, max 5. Backfill
+                // missing URLs from grounding chunks (order-matched, best-effort).
+                const isHttpUrl = (u: unknown): u is string => typeof u === 'string' && /^https?:\/\//i.test(u) && u.length <= 2048;
+                const unusedGrounding = [...groundingUrls];
+                const suggestions = shopEnvelope.suggestions.slice(0, 5).map((s) => {
+                    const title = typeof s?.title === 'string' ? s.title.trim().slice(0, 120) : '';
+                    if (!title) return null;
+                    let url: string | null = isHttpUrl(s?.url) ? s.url : null;
+                    if (!url && unusedGrounding.length > 0) {
+                        url = unusedGrounding.shift()!.uri;
+                    }
+                    if (!url) return null;
+                    return {
+                        title,
+                        price_label: typeof s?.price_label === 'string' ? s.price_label.trim().slice(0, 40) : '',
+                        url,
+                        source: typeof s?.source === 'string' ? s.source.trim().slice(0, 60) : '',
+                    };
+                }).filter((s): s is { title: string; price_label: string; url: string; source: string } => s !== null);
+
+                const spoken = shopEnvelope.text_reply.trim().slice(0, 1200);
+                result = JSON.stringify({
+                    text_reply: spoken || "Here's what I found — the links are in your call transcript.",
+                    suggestions,
+                });
                 break;
             }
 

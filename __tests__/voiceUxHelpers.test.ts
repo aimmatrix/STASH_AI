@@ -20,6 +20,8 @@ import {
   ENDPOINT_MIN_MS,
   SPEECH_FLOOR_MARGIN_DB,
   SPEECH_LATCH_TICKS,
+  SPEECH_SOFT_LATCH_TICKS,
+  SPEECH_SOFT_MARGIN_DB,
   VOICE_SERVICE_UNAVAILABLE_MESSAGE,
 } from '../lib/voiceTurnLogic';
 
@@ -65,14 +67,20 @@ describe('createSpeechGate — sustained latch + adaptive ambient floor', () => 
   it(`latches after ${SPEECH_LATCH_TICKS} consecutive qualifying ticks, onset fires once`, () => {
     const g = gate();
     g.feed(-60);
-    const t1 = g.feed(-30);
-    expect(t1.onset).toBe(false);
-    const t2 = g.feed(-30);
-    expect(t2.onset).toBe(true);
-    expect(t2.latched).toBe(true);
-    const t3 = g.feed(-30);
-    expect(t3.onset).toBe(false);      // onset fires exactly once
-    expect(t3.latched).toBe(true);
+    // First SPEECH_LATCH_TICKS - 1 qualifying ticks must not yet latch.
+    let last = g.feed(-30);
+    for (let i = 1; i < SPEECH_LATCH_TICKS - 1; i++) {
+      last = g.feed(-30);
+      expect(last.onset).toBe(false);
+    }
+    expect(last.onset).toBe(false);
+    // The SPEECH_LATCH_TICKS'th consecutive tick latches.
+    const latchTick = g.feed(-30);
+    expect(latchTick.onset).toBe(true);
+    expect(latchTick.latched).toBe(true);
+    const after = g.feed(-30);
+    expect(after.onset).toBe(false);   // onset fires exactly once
+    expect(after.latched).toBe(true);
   });
 
   it('ambient noise above the absolute threshold but near the floor is NOT speech', () => {
@@ -85,8 +93,8 @@ describe('createSpeechGate — sustained latch + adaptive ambient floor', () => 
     expect(t.isSpeech).toBe(false);
     expect(t.latched).toBe(false);
     // Real speech still cuts through the same room.
-    g.feed(-30);
-    const speech = g.feed(-30);
+    let speech = g.feed(-30);
+    for (let i = 1; i < SPEECH_LATCH_TICKS; i++) speech = g.feed(-30);
     expect(speech.onset).toBe(true);
   });
 
@@ -114,8 +122,9 @@ describe('createSpeechGate — sustained latch + adaptive ambient floor', () => 
     const g = gate();
     const t1 = g.feed(-30);                        // floor inits at min(-30, -50) = -50
     expect(t1.isSpeech).toBe(true);
-    const t2 = g.feed(-30);
-    expect(t2.onset).toBe(true);
+    let last = t1;
+    for (let i = 1; i < SPEECH_LATCH_TICKS; i++) last = g.feed(-30);
+    expect(last.onset).toBe(true);
   });
 
   it('floor snaps DOWN instantly when the room goes quiet', () => {
@@ -123,6 +132,102 @@ describe('createSpeechGate — sustained latch + adaptive ambient floor', () => 
     for (let i = 0; i < 20; i++) g.feed(-45);      // noisy room
     g.feed(-70);                                   // noise stops
     expect(g.noiseFloorDb()).toBe(-70);
+  });
+});
+
+describe('createSpeechGate — soft latch (quiet talker fallback)', () => {
+  const THRESHOLD = -50;
+  const gate = () => createSpeechGate({ thresholdDb: THRESHOLD });
+
+  it(`latches after ${SPEECH_SOFT_LATCH_TICKS} ticks of near-floor energy that never clears the strict margin, onset fires exactly once`, () => {
+    const g = gate();
+    g.feed(-53); // settle the floor below the absolute threshold (always non-speech)
+    expect(g.noiseFloorDb()).toBe(-53);
+    let onsetCount = 0;
+    let last = g.feed(-45); // clears threshold + soft margin, never the strict margin (10dB)
+    if (last.onset) onsetCount += 1;
+    for (let i = 1; i < SPEECH_SOFT_LATCH_TICKS; i++) {
+      last = g.feed(-45);
+      if (last.onset) onsetCount += 1;
+    }
+    expect(last.onset).toBe(true);
+    expect(last.latched).toBe(true);
+    expect(onsetCount).toBe(1);
+    const extra = g.feed(-45);
+    expect(extra.onset).toBe(false); // onset never fires twice
+  });
+
+  it('after soft latch, near-miss ticks report isSpeech true (keeps the silence clock refreshed)', () => {
+    const g = gate();
+    g.feed(-53);
+    for (let i = 0; i < SPEECH_SOFT_LATCH_TICKS - 1; i++) g.feed(-45);
+    const latchTick = g.feed(-45);
+    expect(latchTick.onset).toBe(true);
+    const next = g.feed(-45);
+    expect(next.isSpeech).toBe(true);
+    expect(next.latched).toBe(true);
+  });
+
+  it('truly quiet ticks below the threshold never latch and sawEnergy stays false', () => {
+    const g = gate();
+    for (let i = 0; i < 50; i++) {
+      const t = g.feed(-55); // below the absolute threshold throughout
+      expect(t.isSpeech).toBe(false);
+      expect(t.latched).toBe(false);
+    }
+    expect(g.sawEnergy()).toBe(false);
+  });
+
+  it('strict latch still wins when speech clearly clears floor+margin for SPEECH_LATCH_TICKS ticks', () => {
+    const g = gate();
+    g.feed(-60);
+    let last = g.feed(-20); // gap ~40dB, way above the strict margin
+    for (let i = 1; i < SPEECH_LATCH_TICKS; i++) last = g.feed(-20);
+    expect(last.onset).toBe(true);
+    expect(last.latched).toBe(true);
+    expect(SPEECH_LATCH_TICKS).toBeLessThan(SPEECH_SOFT_LATCH_TICKS);
+  });
+
+  it('freezes the floor once soft-latched, same as a strict speech run', () => {
+    const g = gate();
+    g.feed(-53);
+    for (let i = 0; i < SPEECH_SOFT_LATCH_TICKS - 1; i++) g.feed(-45);
+    const latchTick = g.feed(-45);
+    expect(latchTick.onset).toBe(true);
+    const floorAtLatch = g.noiseFloorDb();
+    for (let i = 0; i < 10; i++) g.feed(-45);
+    expect(g.noiseFloorDb()).toBe(floorAtLatch);
+  });
+
+  it('soft energy DECAYS in the dips — fluctuating ambient (sparse peaks between quiet dips) never soft-latches', () => {
+    // Room with occasional -45 peaks over a -53 floor: 1 soft-qualifying peak
+    // followed by 2+ dips sheds all accumulated energy, so scattered ambient
+    // spikes across the whole listen window can never add up to a soft latch
+    // (the false-pickup bug the strict gate was built to prevent).
+    const g = gate();
+    g.feed(-53); // settle the floor
+    for (let cycle = 0; cycle < 30; cycle++) {
+      const peak = g.feed(-45); // +1 energy
+      expect(peak.latched).toBe(false);
+      g.feed(-53); // -1 energy
+      g.feed(-53); // clamped at 0
+    }
+    expect(g.sawEnergy()).toBe(false); // fully decayed back to zero
+  });
+
+  it('bursty quiet speech still soft-latches through short word gaps (net energy accumulates)', () => {
+    // 4 voiced ticks then 1 gap tick per cycle (~80% duty, realistic speech at
+    // 100ms granularity): +4 / -1 per cycle → latches on the 2nd burst.
+    const g = gate();
+    g.feed(-53);
+    let latched = false;
+    for (let cycle = 0; cycle < 3 && !latched; cycle++) {
+      for (let i = 0; i < 4; i++) {
+        if (g.feed(-45).latched) latched = true;
+      }
+      if (!latched) g.feed(-53);
+    }
+    expect(latched).toBe(true);
   });
 });
 

@@ -22,9 +22,9 @@
 import * as Haptics from 'expo-haptics';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useNavigation } from '@react-navigation/native';
-import { Mic, MicOff, PhoneOff, Send, Volume2 } from 'lucide-react-native';
+import { Mic, MicOff, PhoneOff, Send, Volume2, ExternalLink } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, AppState, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, AppState, Linking, StyleSheet, View } from 'react-native';
 import { Pressable } from '../components/Pressable';
 import Animated, { FadeIn, FadeInDown, LinearTransition } from 'react-native-reanimated';
 import { Text } from '../components/Text';
@@ -38,12 +38,13 @@ import { hasSeenNudge, markNudgeSeen, NUDGE_KEYS } from '../lib/featureNudges';
 import { redeemPendingReferral } from '../lib/referral';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { buildAtlasContext } from '../lib/atlasContext';
-import type { AtlasFinancialContext } from '../lib/gemini_v2';
+import type { AtlasFinancialContext, ShopSuggestion } from '../lib/gemini_v2';
 import { supabase } from '../lib/supabase';
 import {
     type CallState,
     type ChatTurn,
     type VoiceTurnResult,
+    appendTurn,
     brainTurn,
     cancelListening,
     classifyVoiceError,
@@ -51,10 +52,12 @@ import {
     forceSendListening,
     isBlankTranscript,
     setSpeakingAudioSession,
+    shopCheckTurn,
     startListening,
     transcribeTurn,
     THINKING_FILLER_DELAY_MS,
 } from '../lib/solonCall';
+import { saveCallTranscript, type SolonCallTranscript, type SolonTranscriptTurn } from '../lib/solonTranscript';
 import { resolveLanguage } from '../lib/languageService';
 import { DEFAULT_LANGUAGE, type LanguageCode } from '../constants/i18n/languages';
 import {
@@ -111,6 +114,9 @@ export default function SolonCall() {
     const [speakingEnergy, setSpeakingEnergy] = useState(0.5);
     const [callPrompt, setCallPrompt] = useState<string | null>(null);
     const [reduceMotion, setReduceMotion] = useState(false);
+    // Shop-check suggestions for the CURRENTLY shown transcript card turn
+    // (Unit C2). Cleared whenever a fresh non-check turn is shown.
+    const [checkSuggestions, setCheckSuggestions] = useState<ShopSuggestion[] | null>(null);
 
     const activeRef = useRef(true);                       // false once the user ends the call
     const allowExitRef = useRef(false);                   // true once teardown + paywall handled
@@ -158,6 +164,27 @@ export default function SolonCall() {
     // Once a fatal Pro/budget recovery has offered its upgrade path, this call
     // must never chain into the separate post-call value-moment paywall.
     const recoveryUpgradeOfferedRef = useRef(false);
+
+    // ── Unit C3: persisted call transcript ───────────────────────────────────
+    // Every non-filler/prompt/greeting turn (user utterance, Solon reply, and
+    // any shop-check reply with its suggestions) is accumulated here for the
+    // whole call. Saved once on call end (user hang-up OR fatal error) if
+    // there's at least one turn — never blocks teardown itself; see
+    // buildAndSaveTranscript. transcriptSavedRef guards against a double-save
+    // when multiple exit paths (button, swipe-dismiss → handleEndCall, fatal,
+    // final unmount) all run in sequence.
+    const transcriptTurnsRef = useRef<SolonTranscriptTurn[]>([]);
+    const transcriptSavedRef = useRef(false);
+    // True when the user tap-interrupted the CURRENT playback. Reset before a
+    // shop-check verdict is spoken; if set when the verdict ends, the user cut
+    // in wanting the mic — the check result is attached to the transcript
+    // silently instead of being force-spoken at them (tap-to-interrupt
+    // contract: a tap always yields a clean turn to speak).
+    const tapInterruptRef = useRef(false);
+    // Set by handleEndCall when it has already saved >=1 turn, so the deferred
+    // value-moment paywall's onClose knows whether to route to the transcripts
+    // screen once dismissed (navigation was deferred, not the save itself).
+    const pendingTranscriptNavRef = useRef(false);
 
     // Single-recorder discipline: only ONE listen may be active at a time.
     // `listenGuardRef` prevents double-entry from racing callbacks.
@@ -210,6 +237,31 @@ export default function SolonCall() {
         }, delayMs);
     }, [clearRetryTimer]);
 
+    // Persist the accumulated transcript once, if there's at least one turn.
+    // Idempotent via transcriptSavedRef — safe to call from multiple exit
+    // paths (user hang-up, fatal, final unmount) without double-saving.
+    // Storage write is small (AsyncStorage) so callers that need to know
+    // whether a saved transcript exists before navigating (handleEndCall) can
+    // safely await this; other callers (hangUpFatal, unmount) fire-and-forget.
+    const buildAndSaveTranscript = useCallback(async (): Promise<boolean> => {
+        if (transcriptSavedRef.current) return transcriptTurnsRef.current.length > 0;
+        transcriptSavedRef.current = true;
+        const turns = transcriptTurnsRef.current;
+        if (turns.length === 0) return false;
+        const transcript: SolonCallTranscript = {
+            id: `${callStartRef.current || Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+            startedAt: callStartRef.current || Date.now(),
+            endedAt: Date.now(),
+            turns,
+        };
+        try {
+            await saveCallTranscript(transcript);
+        } catch {
+            // Best-effort — losing a transcript is never worth surfacing an error.
+        }
+        return true;
+    }, []);
+
     // A new TTS chunk started: append its sentence to the caption + kick the orb.
     const onSolonChunkStart = useCallback((_index: number, sentence: string) => {
         setRevealedText((prev) => appendRevealedChunk(prev, sentence));
@@ -250,7 +302,9 @@ export default function SolonCall() {
         clearPlaybackEndSub();
         clearRetryTimer();
         await endCallTeardown().catch(() => {});
-    }, [clearPlaybackEndSub, clearRetryTimer, isFreeCall]);
+        // Fire-and-forget — a fatal ending must never wait on a storage write.
+        void buildAndSaveTranscript();
+    }, [clearPlaybackEndSub, clearRetryTimer, isFreeCall, buildAndSaveTranscript]);
 
     const handleRecoveryClose = useCallback(() => {
         void exitCallAfterRecovery();
@@ -494,17 +548,23 @@ export default function SolonCall() {
     // (b) the barge-in mic detector can run during playback. The previous code
     // flipped the session mid-playback, which interrupted the clip (no
     // didJustFinish → never re-listened) and thrashed the mic (no interrupt).
-    const speakTurn = useCallback(async (turn: VoiceTurnResult, opts?: { isGreeting?: boolean }) => {
+    const speakTurn = useCallback(async (
+        turn: VoiceTurnResult,
+        opts?: { isGreeting?: boolean; resumeListeningOnEnd?: boolean },
+    ) => {
         if (!activeRef.current) return;
 
         const isGreeting = opts?.isGreeting === true;
+        // A pending shop check (Unit C2) keeps the mic closed after the verdict
+        // — the check runs and speaks its own result before re-listening.
+        const resumeListeningOnEnd = opts?.resumeListeningOnEnd !== false;
         historyRef.current = turn.history;
         if (!isGreeting) {
             setLastTurn(turn);
             turnCountRef.current += 1;
             setTurnCount((n) => n + 1);
         }
-        await speakText(turn.transcript_out, { isGreeting, resumeListeningOnEnd: true });
+        await speakText(turn.transcript_out, { isGreeting, resumeListeningOnEnd });
     }, [speakText]);
 
     // Run one turn: STT (once) → context-aware Solon → reply, then speak it. A
@@ -584,6 +644,82 @@ export default function SolonCall() {
                 pendingTranscriptRef.current = null;
                 if (fillerPromiseRef.current) await fillerPromiseRef.current;
                 await waitForPlaybackEnd();
+
+                // Unit C3 — log the committed turn (user utterance + Solon's
+                // reply) into the persisted call transcript. Fillers/prompts/
+                // greetings never reach here, only committed brain turns.
+                transcriptTurnsRef.current.push({ role: 'user', text: cached, at: Date.now() });
+                transcriptTurnsRef.current.push({ role: 'solon', text: turn.transcript_out, at: Date.now() });
+                setCheckSuggestions(null);
+
+                if (turn.checkRequest && ctxRef.current) {
+                    // Unit C2 — a purchase busted the user's numbers (or they
+                    // asked for options). Kick off the search IMMEDIATELY, WHILE
+                    // Solon speaks the verdict (its tail is already "let me have
+                    // a quick look" — see the server's solonShopRuleBlock), then
+                    // speak the check result once the verdict finishes.
+                    const { item, estPrice } = turn.checkRequest;
+                    // Catch attached at CREATION, not at the later await — the
+                    // search runs for the whole verdict playback, and a fast
+                    // rejection (e.g. instant network failure) would otherwise
+                    // sit unhandled for seconds (RN's unhandled-rejection
+                    // warning; the null result is the handled failure path).
+                    const checkPromise: Promise<{ text_reply: string; suggestions: ShopSuggestion[] } | null> =
+                        shopCheckTurn(item, estPrice, ctxRef.current).catch(() => null);
+
+                    tapInterruptRef.current = false;
+                    await speakTurn(turn, { resumeListeningOnEnd: false });
+                    if (!activeRef.current) return; // user hung up mid-verdict — drop silently
+
+                    if (tapInterruptRef.current) {
+                        // User cut the verdict off — they want the mic, not a
+                        // forced result readout. Open the mic now; when the
+                        // search lands, attach it SILENTLY to the history,
+                        // transcript, and suggestion card so nothing is lost.
+                        void checkPromise.then((res) => {
+                            if (!activeRef.current || !res) return;
+                            historyRef.current = appendTurn(historyRef.current, 'model', res.text_reply);
+                            transcriptTurnsRef.current.push({
+                                role: 'solon',
+                                text: res.text_reply,
+                                at: Date.now(),
+                                suggestions: res.suggestions,
+                            });
+                            setCheckSuggestions(res.suggestions.length > 0 ? res.suggestions : null);
+                        });
+                        if (!mutedRef.current) beginListeningRef.current();
+                        else setState('listening');
+                        return;
+                    }
+
+                    // Orb shows "thinking" (not a frozen "Speaking…") while the
+                    // grounded search finishes after the verdict has ended.
+                    setState('processing');
+                    const checkResult = await checkPromise;
+                    if (!activeRef.current) return; // user hung up mid-check — drop silently
+
+                    if (checkResult) {
+                        historyRef.current = appendTurn(historyRef.current, 'model', checkResult.text_reply);
+                        transcriptTurnsRef.current.push({
+                            role: 'solon',
+                            text: checkResult.text_reply,
+                            at: Date.now(),
+                            suggestions: checkResult.suggestions,
+                        });
+                        setLastTurn((prev) => (prev ? { ...prev, transcript_out: checkResult!.text_reply } : prev));
+                        setCheckSuggestions(checkResult.suggestions.length > 0 ? checkResult.suggestions : null);
+                        await speakText(checkResult.text_reply, { resumeListeningOnEnd: true });
+                    } else {
+                        // Timeout/error — a flaky search must never look like a
+                        // call error: no consecutiveErrorsRef bump, just a
+                        // graceful spoken line and resume listening.
+                        const fallback = getVoiceString('shopCheckFail', languageRef.current);
+                        transcriptTurnsRef.current.push({ role: 'solon', text: fallback, at: Date.now() });
+                        await speakText(fallback, { resumeListeningOnEnd: true });
+                    }
+                    return;
+                }
+
                 await speakTurn(turn);
             } catch (err) {
                 clearFillerTimer();
@@ -595,7 +731,7 @@ export default function SolonCall() {
             }
         };
         await runBrain();
-    }, [clearFillerTimer, clearPlaybackEndSub, clearRetryTimer, speakTurn, handleTurnError, waitForPlaybackEnd]);
+    }, [clearFillerTimer, clearPlaybackEndSub, clearRetryTimer, speakTurn, speakText, handleTurnError, waitForPlaybackEnd]);
 
     // Keep the refs pointed at the latest callbacks.
     useEffect(() => { beginListeningRef.current = beginListening; }, [beginListening]);
@@ -677,6 +813,11 @@ export default function SolonCall() {
                 playbackEndUnsubRef.current = null;
             }
             endCallTeardown().catch(() => {});
+            // Unit C3 — defensive catch-all save. handleEndCall / hangUpFatal
+            // already save on their own exit paths; transcriptSavedRef makes
+            // this a no-op then. This only matters for an exit path that skips
+            // both (should not happen, but never blocks unmount — fire-and-forget).
+            void buildAndSaveTranscript();
             // Every exit (hang-up button, fatal error, back-gesture) unmounts the
             // screen, so this []-cleanup is the one place that always runs once.
             Analytics.solonCallEnded({
@@ -689,7 +830,7 @@ export default function SolonCall() {
                 is_free_call: isFreeCall,
             });
         };
-    }, [isFreeCall]);
+    }, [isFreeCall, buildAndSaveTranscript]);
 
     // AppState: cancel in-flight listen while backgrounded; resume on return;
     // end gracefully after 3+ minutes away (with free-call paywall when applicable).
@@ -817,12 +958,18 @@ export default function SolonCall() {
         clearPlaybackEndSub();
         await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
         await endCallTeardown();
+        // Unit C3 — persist the transcript BEFORE navigating (teardown, the
+        // actual audio/mic release, has already completed above — this only
+        // adds a small AsyncStorage write, not a call-ending delay) so a
+        // router.replace to the transcripts screen never races an empty list.
+        pendingTranscriptNavRef.current = await buildAndSaveTranscript();
         // If the warm value-moment paywall is shown, defer navigation until it's
-        // dismissed (its onClose / onSubscribe call router.back()).
+        // dismissed (its onClose / onSubscribe route based on pendingTranscriptNavRef).
         if (await maybeShowSolonValuePaywall()) return;
         allowExitRef.current = true;
-        router.back();
-    }, [clearPlaybackEndSub, clearRetryTimer, maybeShowSolonValuePaywall]);
+        if (pendingTranscriptNavRef.current) router.replace('/solon-transcripts');
+        else router.back();
+    }, [clearPlaybackEndSub, clearRetryTimer, maybeShowSolonValuePaywall, buildAndSaveTranscript]);
 
     useEffect(() => { handleEndCallRef.current = handleEndCall; }, [handleEndCall]);
     useEffect(() => { maybeShowSolonValuePaywallRef.current = maybeShowSolonValuePaywall; }, [maybeShowSolonValuePaywall]);
@@ -893,6 +1040,7 @@ export default function SolonCall() {
     // starts a fresh foreground listen — giving the user a clean turn to speak.
     const handleTapInterrupt = useCallback(async () => {
         if (state !== 'speaking' || mutedRef.current || !activeRef.current) return;
+        tapInterruptRef.current = true;
         await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
         await cancelListening().catch(() => {});
         await stopVoicePlayback().catch(() => {});
@@ -1053,6 +1201,37 @@ export default function SolonCall() {
                     <Text style={styles.transcriptOut} numberOfLines={8}>
                         {revealedText || lastTurn?.transcript_out || '…'}
                     </Text>
+                    {/* Shop-check suggestion rows (Unit C2) — up to 3, tappable,
+                        open the retailer link. Cleared whenever a fresh non-check
+                        turn starts (see setCheckSuggestions(null) in runBrain). */}
+                    {!!checkSuggestions?.length && (
+                        <View style={styles.suggestionsWrap}>
+                            {checkSuggestions.slice(0, 3).map((s, idx) => (
+                                <Pressable
+                                    key={`${s.url}-${idx}`}
+                                    onPress={async () => {
+                                        try {
+                                            const ok = await Linking.canOpenURL(s.url);
+                                            if (ok) await Linking.openURL(s.url);
+                                        } catch {
+                                            // Best-effort — a dead/blocked link must never crash the call.
+                                        }
+                                    }}
+                                    style={styles.suggestionRow}
+                                    accessibilityRole="link"
+                                    accessibilityLabel={`${s.title}, ${s.price_label}`}
+                                >
+                                    <ExternalLink size={13} color="#60A5FA" />
+                                    <View style={{ flex: 1 }}>
+                                        <Text style={styles.suggestionTitle} numberOfLines={1}>{s.title}</Text>
+                                        <Text style={styles.suggestionMeta} numberOfLines={1}>
+                                            {s.price_label}{s.source ? ` · ${s.source}` : ''}
+                                        </Text>
+                                    </View>
+                                </Pressable>
+                            ))}
+                        </View>
+                    )}
                     {!!lastTurn && (
                         <Text style={styles.transcriptMeta}>
                             {turnCount === 1
@@ -1156,7 +1335,12 @@ export default function SolonCall() {
                 visible={valuePaywallVisible}
                 trigger="value_moment"
                 variant="warm"
-                onClose={() => { setValuePaywallVisible(false); allowExitRef.current = true; router.back(); }}
+                onClose={() => {
+                    setValuePaywallVisible(false);
+                    allowExitRef.current = true;
+                    if (pendingTranscriptNavRef.current) router.replace('/solon-transcripts');
+                    else router.back();
+                }}
             />
         </View>
     );
@@ -1185,6 +1369,20 @@ const styles = StyleSheet.create({
     transcriptIn: { color: '#D1D5DB', fontSize: 14, marginTop: 4, fontStyle: 'italic' },
     transcriptOut: { color: '#F9FAFB', fontSize: 14, marginTop: 4 },
     transcriptMeta: { color: '#6B7280', fontSize: 11, marginTop: 10, textAlign: 'right' },
+    suggestionsWrap: { marginTop: 10, gap: 8 },
+    suggestionRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        backgroundColor: 'rgba(96, 165, 250, 0.08)',
+        borderWidth: 1,
+        borderColor: 'rgba(96, 165, 250, 0.25)',
+        borderRadius: 10,
+        paddingHorizontal: 10,
+        paddingVertical: 8,
+    },
+    suggestionTitle: { color: '#60A5FA', fontSize: 13, fontWeight: '600' },
+    suggestionMeta: { color: '#6B7280', fontSize: 11, marginTop: 1 },
     endCallButton: {
         width: 76,
         height: 76,

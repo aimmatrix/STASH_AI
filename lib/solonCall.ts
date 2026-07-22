@@ -9,7 +9,7 @@
 //   idle → connecting → listening → processing → speaking → listening → … → idle
 //
 // Silence detection uses expo-av's metering. We sample the dB level every
-// ~150ms, flag the user as having spoken once the level crosses the speech
+// ~100ms, flag the user as having spoken once the level crosses the speech
 // threshold, then auto-stop after SILENCE_HOLD_MS of below-threshold audio.
 //
 // Pure turn logic (transcript classification, history trimming, error mapping)
@@ -18,7 +18,13 @@
 
 import { Audio } from 'expo-av';
 
-import { getAtlasResponse, isAtlasErrorReply, type AtlasFinancialContext } from './gemini_v2';
+import {
+    getAtlasResponse,
+    getSolonShopCheck,
+    isAtlasErrorReply,
+    type AtlasFinancialContext,
+    type ShopSuggestion,
+} from './gemini_v2';
 import { transcribeAudioWithWhisper } from './voice/whisper';
 import { stopVoicePlayback } from './voice/tts';
 import {
@@ -44,25 +50,32 @@ export type { ChatTurn, VoiceErrorKind } from './voiceTurnLogic';
 // (short utterances keep the full hold; longer ones endpoint sooner).
 const SPEECH_THRESHOLD_DB = -50;       // absolute floor for the speech gate
 const MAX_RECORDING_MS = 12_000;       // hard cap: auto-send after 12s even if mid-speech
-const NO_SPEECH_TIMEOUT_MS = 10_000;   // give up listening after 10s of no detected speech
+const NO_SPEECH_TIMEOUT_MS = 6_500;    // give up listening after 6.5s of no detected speech
 
 // Metering tick cadence (ms). Used both as the recorder's update interval and to
 // translate the "sustained speech" window below into a tick count.
-const METERING_INTERVAL_MS = 150;
+const METERING_INTERVAL_MS = 100;
 
 // Speech detection now runs through createSpeechGate (lib/voiceTurnLogic.ts):
 // a tick counts as speech only when it clears BOTH the absolute threshold and
 // the adaptive ambient floor by SPEECH_FLOOR_MARGIN_DB, and speech only latches
 // (hasSpoken / onSpeechStart) after SPEECH_LATCH_TICKS consecutive qualifying
-// ticks (~300ms). One sustain window serves both the foreground listen (a
-// breath/tap can no longer start a turn) and barge-in onset.
+// ticks (~300ms) — or via the soft latch (~600ms of sustained near-floor
+// energy) for a quiet talker who never clears the strict margin. One sustain
+// window serves both the foreground listen (a breath/tap can no longer start
+// a turn) and barge-in onset.
 const SPEECH_ONSET_HOLD_MS = 300;
 
 // Wall-clock cap on the model turn so a hung request can't freeze the call.
 const ATLAS_TIMEOUT_MS = 20_000;
 
+// Wall-clock cap on the shop-check search (Google-Search-grounded, so slower
+// than a normal turn) so a hung request can't freeze the call. Mirrors the
+// ATLAS_TIMEOUT_MS pattern above.
+const SHOP_CHECK_TIMEOUT_MS = 15_000;
+
 /** Delay before speaking a thinking filler during a slow brain turn. */
-export const THINKING_FILLER_DELAY_MS = 2_500;
+export const THINKING_FILLER_DELAY_MS = 1_800;
 
 const METERED_PRESET: Audio.RecordingOptions = {
     ...Audio.RecordingOptionsPresets.HIGH_QUALITY,
@@ -76,6 +89,13 @@ export interface VoiceTurnResult {
     transcript_in: string;
     transcript_out: string;
     history: ChatTurn[];
+    /**
+     * Present when Solon's reply asked for a shop check (persona solon,
+     * server populated check_request). app/solon-call.tsx kicks off
+     * shopCheckTurn for this item WHILE speaking the verdict, per the plan
+     * ("let me have a quick look" is already the tail of transcript_out).
+     */
+    checkRequest?: { item: string; estPrice: number | null } | null;
 }
 
 // Single shared recorder. The screen guarantees only one listen (foreground or
@@ -380,7 +400,37 @@ export async function brainTurn(
 
     const nextHistory = appendTurn(appendTurn(history, 'user', transcript_in), 'model', reply);
 
-    return { empty: false, transcript_in, transcript_out: reply, history: nextHistory };
+    // Solon shop check — only ever set for a solon turn whose check_request
+    // survived gemini_v2's normalizeCheckRequest (well-formed, non-empty item).
+    const checkRequest = resp.check_request
+        ? { item: resp.check_request.item, estPrice: resp.check_request.est_price }
+        : null;
+
+    return { empty: false, transcript_in, transcript_out: reply, history: nextHistory, checkRequest };
+}
+
+/**
+ * Run the shop-check search Solon promised after a brain turn returned
+ * checkRequest ("let me have a quick look"). Wraps getSolonShopCheck in a
+ * wall-clock cap (mirrors brainTurn's ATLAS_TIMEOUT pattern) so a hung search
+ * can't freeze the call. Throws on timeout/error/malformed response — the
+ * caller (app/solon-call.tsx) speaks a graceful localized fallback line
+ * instead and does NOT count this as a call error.
+ */
+export async function shopCheckTurn(
+    item: string,
+    estPrice: number | null,
+    context: AtlasFinancialContext,
+): Promise<{ text_reply: string; suggestions: ShopSuggestion[] }> {
+    let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+    return Promise.race([
+        getSolonShopCheck({ item, estPrice, context }),
+        new Promise<never>((_, reject) => {
+            timeoutHandle = setTimeout(() => reject(new Error('SHOP_CHECK_TIMEOUT')), SHOP_CHECK_TIMEOUT_MS);
+        }),
+    ]).finally(() => {
+        if (timeoutHandle) clearTimeout(timeoutHandle);
+    });
 }
 
 /**

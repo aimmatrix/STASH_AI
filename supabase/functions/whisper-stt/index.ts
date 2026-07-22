@@ -41,7 +41,12 @@ Deno.serve(async (req: Request) => {
 
   try {
     const apiKey = Deno.env.get('OPENAI_API_KEY');
-    if (!apiKey) return json({ error: 'OPENAI_API_KEY not configured on server' }, 500, req);
+    // Groq whisper-large-v3-turbo is substantially faster than OpenAI whisper-1
+    // for the same audio (the STT leg sits on the voice call's critical path).
+    // Groq is primary when its key is present; OpenAI stays as the fallback, so
+    // a Groq outage degrades to today's exact behavior instead of failing.
+    const groqKey = Deno.env.get('GROQ_API_KEY');
+    if (!apiKey && !groqKey) return json({ error: 'No STT API key configured on server' }, 500, req);
 
     if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405, req);
 
@@ -77,20 +82,47 @@ Deno.serve(async (req: Request) => {
       ? body.mime_type
       : 'audio/mp4';
 
-    const fd = new FormData();
-    fd.append('file', new Blob([bytes], { type: mime }), 'clip.m4a');
-    fd.append('model', 'whisper-1');
+    const buildForm = (model: string) => {
+      const fd = new FormData();
+      fd.append('file', new Blob([bytes], { type: mime }), 'clip.m4a');
+      fd.append('model', model);
+      return fd;
+    };
 
-    const tr = await fetch('https://api.openai.com/v1/audio/transcriptions', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}` },
-      body: fd,
-    });
+    // FormData bodies are single-use — rebuild per attempt.
+    let tr: Response | null = null;
+    let provider = '';
+    if (groqKey) {
+      provider = 'groq';
+      try {
+        tr = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${groqKey}` },
+          body: buildForm('whisper-large-v3-turbo'),
+        });
+      } catch (e) {
+        console.error('[whisper-stt] Groq fetch failed, falling back to OpenAI:', e instanceof Error ? e.message : String(e));
+        tr = null;
+      }
+      if (tr && !tr.ok) {
+        console.error('[whisper-stt] Groq error, falling back to OpenAI:', tr.status, (await tr.text()).slice(0, 300));
+        tr = null;
+      }
+    }
+    if (!tr) {
+      if (!apiKey) return json({ error: 'STT unavailable (Groq failed, no OpenAI fallback key)' }, 502, req);
+      provider = 'openai';
+      tr = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiKey}` },
+        body: buildForm('whisper-1'),
+      });
+    }
 
     const trText = await tr.text();
     if (!tr.ok) {
-      console.error('[whisper-stt] OpenAI error:', tr.status, trText);
-      return json({ error: trText || `OpenAI error ${tr.status}` }, 502, req);
+      console.error(`[whisper-stt] ${provider} error:`, tr.status, trText);
+      return json({ error: trText || `STT error ${tr.status}` }, 502, req);
     }
 
     let text = '';

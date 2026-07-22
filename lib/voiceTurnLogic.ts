@@ -293,7 +293,8 @@ export function shouldEndpoint(args: {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Speech gate — sustained-speech latch + adaptive ambient-noise floor.
+// Speech gate — sustained-speech latch + adaptive ambient-noise floor, with a
+// SOFT LATCH fallback for quiet talkers.
 //
 // The old detector flagged speech on a SINGLE 150ms metering tick above the
 // absolute threshold (-50 dB). Two real-world failures:
@@ -302,22 +303,54 @@ export function shouldEndpoint(args: {
 //      picked up something").
 //   2. EVERY above-threshold tick refreshed the silence clock, so steady
 //      ambient noise kept pushing the endpoint away ("it listened too long").
-// The gate fixes both: a tick only counts as speech when it clears the
-// absolute threshold AND the adaptive ambient floor by a margin, and speech
-// only LATCHES (hasSpoken) after consecutive qualifying ticks.
+// The STRICT gate fixes both: a tick only counts as speech when it clears the
+// absolute threshold AND the adaptive ambient floor by SPEECH_FLOOR_MARGIN_DB,
+// and speech only LATCHES (hasSpoken) after SPEECH_LATCH_TICKS consecutive
+// qualifying ~100ms ticks (~300ms).
+//
+// SOFT LATCH — a third real-world failure the strict gate alone can't fix: a
+// quiet talker in a noisy-ish room clears the absolute threshold but never
+// clears floor+SPEECH_FLOOR_MARGIN_DB (their voice sits only a few dB above
+// the ambient floor), so the gate never latches and the call sits until the
+// no-speech timeout ("I talk and it doesn't send"). The gate tracks a
+// cumulative `energyTicks` counter that increments whenever a tick clears the
+// absolute threshold AND a NARROWER SPEECH_SOFT_MARGIN_DB above the floor.
+// Settled ambient noise sits AT the (adapted) floor — the gap is ~0 and never
+// accumulates; a quiet talker sits consistently several dB above it even
+// after the floor has tracked them, so their ticks keep accumulating. Once
+// energyTicks reaches SPEECH_SOFT_LATCH_TICKS (~600ms) without a strict latch
+// having fired, the gate soft-latches: onset fires once, and from then on
+// isSpeech relaxes to the narrower soft-margin test (not the bare absolute
+// threshold — that would let steady ambient noise masquerade as speech and
+// reopen the "listened too long" bug). The floor still freezes while isSpeech
+// is true (same rule as strict mode) and keeps adapting while it's false, so
+// endpointing in a noisy room still works after a soft latch.
 // ─────────────────────────────────────────────────────────────────────────────
 
 /** A tick must clear the ambient floor by this many dB to count as speech. */
 export const SPEECH_FLOOR_MARGIN_DB = 10;
-/** Consecutive qualifying ~150ms ticks before speech latches (~300ms). */
-export const SPEECH_LATCH_TICKS = 2;
-/** While quiet, the floor creeps up at most this many dB per tick (~3 dB/s). */
-export const FLOOR_CREEP_DB_PER_TICK = 0.5;
+/** Consecutive qualifying ~100ms ticks before speech latches (~300ms). */
+export const SPEECH_LATCH_TICKS = 3;
+/** While quiet, the floor creeps up at most this many dB per tick (~3 dB/s at 100ms ticks). */
+export const FLOOR_CREEP_DB_PER_TICK = 0.3;
+/**
+ * Ticks of sustained near-floor energy (~600ms at 100ms ticks) before the
+ * SOFT LATCH fires, even without SPEECH_LATCH_TICKS consecutive STRICT
+ * ticks. See the header comment above for the full rationale.
+ */
+export const SPEECH_SOFT_LATCH_TICKS = 6;
+/**
+ * Narrower margin used ONLY for soft-latch accounting (and isSpeech once
+ * soft-latched) — deliberately smaller than SPEECH_FLOOR_MARGIN_DB so settled
+ * ambient noise never accumulates soft-latch energy, while a quiet talker
+ * sitting a few dB above the floor does.
+ */
+export const SPEECH_SOFT_MARGIN_DB = 6;
 
 export interface SpeechGateTick {
-    /** This tick qualified as speech (above threshold AND above floor+margin). */
+    /** This tick qualified as speech (strict pre-latch; soft-margin once soft-latched). */
     isSpeech: boolean;
-    /** Fires exactly once, on the tick where speech first latches. */
+    /** Fires exactly once, on the tick where speech first latches (strict or soft). */
     onset: boolean;
     /** Speech has latched at some point during this gate's lifetime. */
     latched: boolean;
@@ -327,6 +360,8 @@ export interface SpeechGate {
     feed(db: number): SpeechGateTick;
     /** Current adaptive ambient floor estimate (for debugging / tests). */
     noiseFloorDb(): number;
+    /** True once at least one tick has cleared the soft-margin test (debugging / tests only). */
+    sawEnergy(): boolean;
 }
 
 /**
@@ -340,30 +375,60 @@ export interface SpeechGate {
  * otherwise a long utterance would drag the floor up under itself and clip
  * the user mid-sentence. Worst case (constant loud ambient that never dips)
  * degrades to the old absolute-threshold behaviour — never worse than before.
+ *
+ * See the module-level comment above for the SOFT LATCH fallback.
  */
 export function createSpeechGate(opts: {
     thresholdDb: number;
     latchTicks?: number;
     floorMarginDb?: number;
+    softLatchTicks?: number;
 }): SpeechGate {
     const latchTicks = opts.latchTicks ?? SPEECH_LATCH_TICKS;
     const margin = opts.floorMarginDb ?? SPEECH_FLOOR_MARGIN_DB;
+    const softLatchTicks = opts.softLatchTicks ?? SPEECH_SOFT_LATCH_TICKS;
+    const softMargin = SPEECH_SOFT_MARGIN_DB;
 
     let floor: number | null = null;
     let run = 0;
     let latched = false;
+    let softLatched = false;
+    let energyTicks = 0;
 
     return {
         feed(db: number): SpeechGateTick {
             if (floor == null) floor = Math.min(db, opts.thresholdDb);
 
-            const isSpeech = db > opts.thresholdDb && db >= floor + margin;
+            const strictQualifies = db > opts.thresholdDb && db >= floor + margin;
+            // Soft-qualifying: clears the absolute threshold AND the narrower
+            // soft margin above the floor. Any strict-qualifying tick also
+            // satisfies this (margin > softMargin), so energyTicks covers both.
+            const softQualifies = db > opts.thresholdDb && db >= floor + softMargin;
+            // Soft energy DECAYS on non-qualifying ticks (never below 0) rather
+            // than accumulating forever: a fluctuating noisy room (occasional
+            // peaks clearing floor+soft-margin between dips) sheds energy in the
+            // dips and never reaches the soft latch, while real speech — voiced
+            // ~70%+ of ticks at 100ms granularity — accumulates through word
+            // gaps easily. Cumulative-without-decay would let 6 scattered
+            // ambient peaks anywhere in the listen window soft-latch from pure
+            // noise, re-opening the false-pickup bug the strict gate fixed.
+            if (softQualifies) energyTicks += 1;
+            else energyTicks = Math.max(0, energyTicks - 1);
 
-            if (isSpeech) {
+            // Pre-soft-latch, isSpeech is the STRICT test (unchanged behaviour).
+            // Once soft-latched, it relaxes to the narrower soft-margin test —
+            // never to the bare absolute threshold, which would let steady
+            // ambient noise masquerade as speech again.
+            const isSpeech = softLatched ? softQualifies : strictQualifies;
+
+            if (strictQualifies) {
                 run += 1;
             } else {
                 run = 0;
-                // Quiet tick: snap down to the current level, creep up slowly.
+            }
+            // Floor freezes while actively speech (either mode) — otherwise a
+            // long/quiet utterance would drag the floor up under itself.
+            if (!isSpeech) {
                 floor = Math.min(db, floor + FLOOR_CREEP_DB_PER_TICK);
             }
 
@@ -371,12 +436,19 @@ export function createSpeechGate(opts: {
             if (!latched && run >= latchTicks) {
                 latched = true;
                 onset = true;
+            } else if (!latched && energyTicks >= softLatchTicks) {
+                latched = true;
+                softLatched = true;
+                onset = true;
             }
 
             return { isSpeech, onset, latched };
         },
         noiseFloorDb(): number {
             return floor ?? -160;
+        },
+        sawEnergy(): boolean {
+            return energyTicks > 0;
         },
     };
 }

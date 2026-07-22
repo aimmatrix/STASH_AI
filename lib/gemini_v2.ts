@@ -621,6 +621,22 @@ export interface AtlasResponse {
      * PlacesCard renders EXCLUSIVELY from this — never from text_reply.
      */
     places_data?: NearbyPlacesData | null;
+    /**
+     * Solon voice-call shop check (see solon_shop_check below). Present only
+     * when this turn's payload set `shop_check: true` (persona 'solon',
+     * voiceCall true) AND the server's Solon system prompt populated it —
+     * i.e. the user is weighing a specific purchase and the verdict wasn't a
+     * clean yes. null otherwise, or when the field is missing/malformed.
+     */
+    check_request?: { item: string; category: string | null; est_price: number | null } | null;
+}
+
+/** One Google-Search-grounded shopping suggestion from solon_shop_check. */
+export interface ShopSuggestion {
+    title: string;
+    price_label: string;
+    url: string;
+    source: string;
 }
 
 export interface AtlasFinancialContext {
@@ -890,6 +906,28 @@ function normalizeNearbyPlacesData(raw: any): NearbyPlacesData | null {
         source: 'google_places',
         fetched_at: typeof raw.fetched_at === 'string' ? raw.fetched_at : new Date().toISOString(),
     };
+}
+
+/**
+ * Validates + narrows the raw `check_request` field from a Solon atlas_chat
+ * reply into a well-formed object, or null when missing/malformed. Defensive
+ * by design (mirrors normalizeNearbyPlacesData above) — a malformed
+ * check_request must NEVER throw and must never kick off a shop check with a
+ * garbage item string.
+ */
+function normalizeCheckRequest(
+    raw: any,
+): { item: string; category: string | null; est_price: number | null } | null {
+    try {
+        if (!raw || typeof raw !== 'object') return null;
+        const item = typeof raw.item === 'string' ? raw.item.trim() : '';
+        if (!item) return null;
+        const category = typeof raw.category === 'string' && raw.category.trim() ? raw.category.trim() : null;
+        const est_price = typeof raw.est_price === 'number' && Number.isFinite(raw.est_price) ? raw.est_price : null;
+        return { item, category, est_price };
+    } catch {
+        return null;
+    }
 }
 
 export const getAtlasResponse = async (
@@ -1212,6 +1250,11 @@ export const getAtlasResponse = async (
             affordability: opts?.voiceCall !== true,
             ...(isAtlasTextTurn ? { nearby_supported: true } : {}),
             ...(isAtlasTextTurn && opts?.nearby ? { nearby: opts.nearby } : {}),
+            // Solon voice-call shop check — opts this client into the server
+            // populating check_request when a purchase busts the user's
+            // numbers (see solon_shop_check below). Only for a live Solon
+            // voice call; text chat never sets this.
+            ...(opts?.voiceCall === true && persona === 'solon' ? { shop_check: true } : {}),
         });
 
         // Robustly extract JSON — handles code fences, leading/trailing text, and nested braces
@@ -1307,6 +1350,10 @@ export const getAtlasResponse = async (
             // ran a Places search this turn. Normalized/validated so a
             // malformed venue never reaches PlacesCard.
             places_data: normalizeNearbyPlacesData(atlasChatData?.places_data),
+            // Solon voice-call shop check — only ever populated for a solon
+            // voice turn that set shop_check:true. Normalized/validated so a
+            // malformed reply never kicks off a bogus search.
+            check_request: normalizeCheckRequest(parsed.check_request),
         };
     } catch (error: any) {
         if (__DEV__) console.warn(`[Atlas] Error: ${error.message}`);
@@ -1341,6 +1388,60 @@ export const getAtlasResponse = async (
         return { kind: 'error', code: 'UNKNOWN', text: "Something went wrong on my end. Try asking again!" };
     }
 };
+
+// ── Solon Shop Check (voice call) ───────────────────────────────────────────
+
+/**
+ * Fired by app/solon-call.tsx AFTER a solon atlas_chat turn returns a
+ * check_request — Solon has already spoken his verdict + "let me have a quick
+ * look" line. Calls the gated `solon_shop_check` action (voice_call: true,
+ * same consume_solon_call grant as the call itself) which runs a
+ * Google-Search-grounded product lookup server-side.
+ *
+ * The SERVER's failure mode is always a 200 with a graceful text_reply and
+ * empty suggestions (never a hard error) — but THIS function still throws on
+ * any transport error or malformed response, so the caller (solonCall.ts's
+ * shopCheckTurn) can speak its own localized fallback line instead of an
+ * unlocalized/raw server string leaking into the call.
+ */
+export async function getSolonShopCheck(args: {
+    item: string;
+    estPrice: number | null;
+    context: AtlasFinancialContext;
+}): Promise<{ text_reply: string; suggestions: ShopSuggestion[] }> {
+    const { item, estPrice, context } = args;
+    const { result } = await invokeGeminiProxyRaw('solon_shop_check', {
+        voice_call: true,
+        item,
+        est_price: estPrice,
+        currencySymbol: context.currency_symbol,
+        region: context.region,
+        budget: {
+            safe_to_spend_today: context.safe_to_spend_today,
+            true_safe_to_spend: context.true_safe_to_spend,
+        },
+    });
+
+    const parsed = JSON.parse(result);
+    const text_reply = typeof parsed?.text_reply === 'string' ? parsed.text_reply.trim() : '';
+    const rawSuggestions = Array.isArray(parsed?.suggestions) ? parsed.suggestions : [];
+    const suggestions: ShopSuggestion[] = rawSuggestions
+        .slice(0, 5)
+        .map((s: any): ShopSuggestion | null => {
+            const title = typeof s?.title === 'string' ? s.title.trim() : '';
+            const url = typeof s?.url === 'string' ? s.url.trim() : '';
+            if (!title || !/^https?:\/\//i.test(url)) return null;
+            return {
+                title,
+                price_label: typeof s?.price_label === 'string' ? s.price_label.trim() : '',
+                url,
+                source: typeof s?.source === 'string' ? s.source.trim() : '',
+            };
+        })
+        .filter((s: ShopSuggestion | null): s is ShopSuggestion => s !== null);
+
+    return { text_reply, suggestions };
+}
 
 // ── Subscription Audit ──────────────────────────────────────────────────────
 
