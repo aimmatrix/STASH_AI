@@ -27,7 +27,10 @@ import type { StashBudgetResponse } from '../lib/aiService';
 import { StatementAccountPicker, type ImportableBankAccount } from './StatementAccountPicker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { computeStatementScore, type StatementScore } from '../lib/statementScore';
-import { ScoreRing } from './ScoreRing';
+import { ScoreBlock } from './score/ScoreBlock';
+import { PillarStack } from './score/PillarStack';
+import { pillarsFromScore } from '../lib/scorePillars';
+import { translateUiString } from '../lib/i18n/translationStore';
 import { claimFirstImportPoints } from '../lib/points';
 
 interface SubscriptionMatch {
@@ -169,6 +172,8 @@ export function BankImportScreen() {
     // breakdown, and the plan below always tell one consistent story.
     const [statementScore, setStatementScore] = useState<StatementScore | null>(null);
     const [isFirstScan, setIsFirstScan] = useState(false);
+    /** Score from this user's first-ever scan, or null when we have no baseline. */
+    const [firstStatementScore, setFirstStatementScore] = useState<number | null>(null);
     const reviewSheetRef = useRef<BottomSheet>(null);
 
     const animationTexts = [
@@ -293,6 +298,7 @@ export function BankImportScreen() {
         // never blocks or fails the analysis if storage is unavailable.
         let firstScan = false;
         const scanCountKey = user ? `@stashai:statement_scans:${user.id}` : null;
+        const firstScoreKey = user ? `@stashai:first_statement_score:${user.id}` : null;
         if (scanCountKey) {
             try {
                 const raw = await AsyncStorage.getItem(scanCountKey);
@@ -302,6 +308,19 @@ export function BankImportScreen() {
             }
         }
         setIsFirstScan(firstScan);
+        // The score from the user's very first scan. This is what licenses the
+        // red ring in Money Scan: a 31 that was amber at signup renders red
+        // here, so the frame has to be able to say "no change since your first
+        // scan" and mean it. Without a baseline we show no chip — and without a
+        // chip we don't render red (see the ScoreBlock call below).
+        setFirstStatementScore(null);
+        if (firstScoreKey && !firstScan) {
+            try {
+                const raw = await AsyncStorage.getItem(firstScoreKey);
+                const parsed = raw != null ? Number(raw) : NaN;
+                if (Number.isFinite(parsed)) setFirstStatementScore(parsed);
+            } catch { /* no baseline — chip and red both stay off */ }
+        }
 
         try {
             // Separate PDFs from text files
@@ -485,6 +504,15 @@ export function BankImportScreen() {
                         await AsyncStorage.setItem(scanCountKey, String(nextCount));
                     } catch {
                         // Non-critical — worst case the "first scan" copy repeats.
+                    }
+                }
+                // Seed the baseline the delta chip compares against, once.
+                if (firstScoreKey && score) {
+                    try {
+                        const existing = await AsyncStorage.getItem(firstScoreKey);
+                        if (existing == null) await AsyncStorage.setItem(firstScoreKey, String(score.score));
+                    } catch {
+                        // Non-critical — no baseline just means no delta chip.
                     }
                 }
             } else {
@@ -889,20 +917,30 @@ export function BankImportScreen() {
     // ("Doing well" vs "Spending responsibly").
     const scoreDoingWellGeneral = statementScore?.doingWell.filter((i) => !i.category) ?? [];
     const scoreDoingWellByCategory = statementScore?.doingWell.filter((i) => !!i.category) ?? [];
-    const scoreColor =
-        statementScore?.band === 'excellent' || statementScore?.band === 'solid'
-            ? '#10B981'
-            : statementScore?.band === 'mixed'
-                ? '#F59E0B'
-                : '#EF4444';
-    const scoreSubtitle =
-        statementScore?.band === 'excellent'
-            ? 'Excellent money form'
-            : statementScore?.band === 'solid'
-                ? 'Solid — a few easy wins'
-                : statementScore?.band === 'mixed'
-                    ? 'Decent, with clear leaks to plug'
-                    : "Let's turn this around together";
+    // Money Scan meta line — the same "{n} subscriptions · ~{amount}/mo" unit
+    // the onboarding reveal shows, so one statement reads identically in both
+    // places. Colour and grade word come from <ScoreBlock> / lib/scoreBands.
+    const scoreMetaLine = statementScore
+        ? `${statementScore.pillars.subscriptions.count} ${statementScore.pillars.subscriptions.count === 1 ? 'subscription' : 'subscriptions'} · ~${currencySymbol}${Math.round(statementScore.pillars.subscriptions.monthly).toLocaleString()}/mo`
+        : null;
+
+    // The delta chip is stated only when we genuinely hold a baseline — never
+    // inferred from "this isn't the first scan". It is also the licence for the
+    // red ring: the same 31 that showed amber during onboarding renders red
+    // here, and without the chip to say "nothing changed" that shift reads as
+    // decline. No baseline → no chip → no red, amber as in onboarding.
+    const scoreDelta =
+        statementScore && firstStatementScore != null
+            ? statementScore.score - firstStatementScore
+            : null;
+    const scoreDeltaLabel =
+        scoreDelta == null
+            ? null
+            : scoreDelta === 0
+                ? translateUiString('No change since your first scan')
+                : scoreDelta > 0
+                    ? translateUiString('Up {n} since your first scan').replace('{n}', String(scoreDelta))
+                    : translateUiString('Down {n} since your first scan').replace('{n}', String(Math.abs(scoreDelta)));
 
     // Total income the budget is distributed across — used to render
     // percentage labels per bucket so the user sees "Needs (52%)" etc.
@@ -1196,22 +1234,25 @@ export function BankImportScreen() {
                         Sits above everything else as the at-a-glance headline. */}
                     {statementScore && (
                         <View style={importStyles.scoreSection}>
-                            <View style={importStyles.scoreHeaderRow}>
-                                <ScoreRing
-                                    score={statementScore.score}
-                                    color={scoreColor}
-                                    size={92}
-                                    strokeWidth={8}
-                                    caption="of 100"
-                                    accessibilityLabel={isFirstScan ? 'Your first Money Scan' : 'Your Money Scan'}
-                                />
-                                <View style={importStyles.scoreHeaderText}>
-                                    <Text style={styles.sectionTitle}>
-                                        {isFirstScan ? 'Your first Money Scan' : 'Your Money Scan'}
-                                    </Text>
-                                    <Text style={importStyles.scoreSubtitle}>{scoreSubtitle}</Text>
-                                </View>
-                            </View>
+                            <Text style={styles.sectionTitle}>
+                                {isFirstScan ? 'Your first Money Scan' : 'Your Money Scan'}
+                            </Text>
+
+                            {/* Frame 1g — the SAME two components as the
+                                onboarding reveal, no funnel chrome. This is the
+                                one surface licensed to render red below 45, and
+                                it pays for that with the delta chip: an
+                                unchanged score that was amber at signup must
+                                never read as a decline here. */}
+                            <ScoreBlock
+                                score={statementScore.score}
+                                allowRed={scoreDeltaLabel != null}
+                                metaLine={scoreMetaLine}
+                                deltaLabel={scoreDeltaLabel}
+                                accessibilityLabel={isFirstScan ? 'Your first Money Scan' : 'Your Money Scan'}
+                            />
+
+                            <PillarStack pillars={pillarsFromScore(statementScore)} />
 
                             {scoreDoingWellGeneral.length > 0 && (
                                 <View style={importStyles.scoreGroup}>
@@ -1971,30 +2012,12 @@ const importStyles = StyleSheet.create({
         marginTop: 8,
         fontStyle: 'italic',
     },
-    // Statement Scan score section (2026-07-22 overnight batch)
+    // Money Scan score section. ScoreBlock and PillarStack bring their own
+    // cards, so this is now just the column that spaces them (14px card gap,
+    // matching the onboarding reveal) — no competing container around them.
     scoreSection: {
-        backgroundColor: '#1A1A1A',
-        borderRadius: 16,
-        padding: 16,
         marginBottom: 20,
-        borderWidth: 1,
-        borderColor: '#2D3748',
         gap: 14,
-    },
-    scoreHeaderRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 16,
-    },
-    scoreHeaderText: {
-        flex: 1,
-    },
-    scoreSubtitle: {
-        fontSize: 13,
-        color: '#9CA3AF',
-        fontFamily: 'Inter_400Regular',
-        marginTop: 2,
-        lineHeight: 18,
     },
     scoreGroup: {
         gap: 6,

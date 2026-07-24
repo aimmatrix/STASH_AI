@@ -103,10 +103,7 @@ export const AGE_BANDS: { label: string; mid: number }[] = [
 ];
 export const DEFAULT_AGE_BAND = AGE_BANDS[1]; // 25–34, preselected on arrival
 
-// U7 — Spending Score grade caption, shared by the component and its tests.
-export function scoreGrade(score: number): string {
-    if (score >= 80) return 'Excellent';
-    if (score >= 60) return 'Solid';
-    if (score >= 40) return 'Needs attention';
-    return 'At risk';
-}
+// U7 — the Spending Score grade caption used to live here on an 80/60/40
+// scale, contradicting the ring colour (75/50) and the statement band
+// (80/65/45). All three are now the one canonical scale in lib/scoreBands.ts —
+// import scoreWord / scoreBandWord from there.

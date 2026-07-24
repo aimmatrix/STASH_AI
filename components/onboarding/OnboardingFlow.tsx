@@ -4,7 +4,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
-import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, Lightbulb, Pencil, Sparkles } from 'lucide-react-native';
+import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, Lightbulb, Pencil, PoundSterling, Sparkles } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, LayoutAnimation, Modal, Platform, ScrollView, StyleSheet, Switch, UIManager, View } from 'react-native';
 import { v4 as uuidv4 } from 'uuid';
@@ -59,14 +59,15 @@ import { saveOnboardingCards, MAX_ONBOARDING_CARDS, type OnboardingCard } from '
 import { getBanksForCurrency } from '../../constants/onboardingBanks';
 import { auditFromCategoryAverages } from '../../lib/spendingAudit';
 import { computeStatementScore, type StatementScore } from '../../lib/statementScore';
-import { ScoreRing } from '../ScoreRing';
+import { ScoreBlock } from '../score/ScoreBlock';
+import { PillarStack } from '../score/PillarStack';
+import { pillarsFromScore } from '../../lib/scorePillars';
 import {
     ONBOARDING_STEPS,
     TOTAL_ONBOARDING_STEPS,
     PROGRESS_FLOOR,
     AGE_BANDS,
     DEFAULT_AGE_BAND,
-    scoreGrade as scoreGradeKey,
 } from '../../lib/onboardingSteps';
 import { parseFunctionInvokeError } from '../../lib/functionErrors';
 import { isProRequiredError } from '../../lib/functionsErrorInfo';
@@ -437,6 +438,17 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     const [proMonthlyPrice, setProMonthlyPrice] = useState<{ amount: number; currencyCode: string; priceString: string } | null>(null);
     const [scanSubscriptionCount, setScanSubscriptionCount] = useState(0);
     const [scanMonthlySpendTotal, setScanMonthlySpendTotal] = useState(0);
+    // Regular deposits the statement showed. Turns the old "no score" dead end
+    // into a one-tap confirmation of a number we already found (frame 1d).
+    const [scanIncomeEstimate, setScanIncomeEstimate] = useState(0);
+    // Scoring inputs kept from the analysis so confirming an income recomputes
+    // the score locally — no second upload, no second edge-function call.
+    const [scanIncomeDraft, setScanIncomeDraft] = useState('');
+    const [scanScoreInputs, setScanScoreInputs] = useState<{
+        averages: { category: string; monthly_average: number }[];
+        subsMonthly: number;
+        subsCount: number;
+    } | null>(null);
     const [showScanPaywall, setShowScanPaywall] = useState(false);
     // U6 — "Your cards" step: which bank the user tapped (opens the inline
     // add-card mini-form) and its draft fields, reset after each add.
@@ -608,10 +620,26 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     // U7 — statement_scan. No client-side Pro pre-check: the server decides
     // (context:'onboarding') and a 402/PRO_REQUIRED response renders the
     // step's own upsell variant, never an error alert.
-    // Classification lives in lib/onboardingSteps.ts (unit-tested there);
-    // translateUiString is applied here since that lib is a pure-data leaf
-    // module with no i18n dependency.
-    const scoreGrade = (score: number): string => translateUiString(scoreGradeKey(score));
+    // The grade word and its colour now come from the canonical band scale
+    // (lib/scoreBands) via <ScoreBlock>, so there is no local grade helper here
+    // any more — one 80/65/45 scale for the whole app.
+
+    // Frame 1d — the user confirms (or types) the monthly income we couldn't
+    // infer, and the score is recomputed from the statement figures we already
+    // hold. No re-upload, no second edge-function call.
+    const applyScanIncome = (amount: number) => {
+        if (!(amount > 0) || !scanScoreInputs) return;
+        setFormData((prev: typeof formData) => ({ ...prev, monthly_income: String(Math.round(amount)) }));
+        const result = computeStatementScore({
+            audit: auditFromCategoryAverages(scanScoreInputs.averages, { income: amount }),
+            subscriptionsMonthly: scanScoreInputs.subsMonthly,
+            subscriptionCount: scanScoreInputs.subsCount,
+            duplicateGroupCount: 0,
+            currencySymbol: formData.currency_symbol || '£',
+        });
+        setScanBreakdown(result);
+        setScanScore(result.score);
+    };
 
     // Personalized paywall hook ("Pro is just N% of what you spend eating out").
     // Only shown when the store price and the statement are in the SAME currency
@@ -639,6 +667,8 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             setExpandedCard(null);
             setScanBreakdown(null);
             setScanTakeoutMonthly(0);
+            setScanIncomeEstimate(0);
+            setScanScoreInputs(null);
 
             const fileTexts: string[] = [];
             const filePdfs: string[] = []; // base64 encoded
@@ -742,27 +772,43 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 const userIncome = parseFloat(formData.monthly_income) || 0;
                 const aiIncome = analysis.monthly_income_estimate || 0;
                 const income = userIncome > 0 ? userIncome : (aiIncome || 1);
+                // Kept for the no-score variant's "Yes — use {amount}" tap.
+                setScanIncomeEstimate(aiIncome > 0 ? aiIncome : 0);
 
                 // Score from the PRE-scale budget categories (the scaling loop
                 // below mutates them in place) + the user's income — matching
                 // BankImportScreen's inputs so the two surfaces agree.
-                if (income > 0) {
-                    const scoreAverages = (['needs', 'wants', 'savings'] as const).flatMap((bucket) =>
-                        Object.entries(sb[bucket]?.categories || {}).map(([category, amount]) => ({
-                            category,
-                            monthly_average: roundMoney(Number(amount) || 0, formData.currency_code),
-                        })),
-                    );
-                    const scoreAudit = auditFromCategoryAverages(scoreAverages, { income });
+                //
+                // `income` above falls back to 1 so the budget still scales when
+                // nothing is known; scoring must NOT use that fallback, or an
+                // unknown income yields a confident-looking score computed
+                // against £1. When we genuinely have no income figure we render
+                // the "one number away from your score" state instead (1d).
+                const scoreAverages = (['needs', 'wants', 'savings'] as const).flatMap((bucket) =>
+                    Object.entries(sb[bucket]?.categories || {}).map(([category, amount]) => ({
+                        category,
+                        monthly_average: roundMoney(Number(amount) || 0, formData.currency_code),
+                    })),
+                );
+                const subsMonthly = detectedSubscriptions.reduce(
+                    (s: number, x: any) => s + (Number(x.amount) || 0),
+                    0,
+                );
+                // Retained so confirming an income later can recompute the score
+                // without re-uploading the statement.
+                setScanScoreInputs({ averages: scoreAverages, subsMonthly, subsCount: detectedSubscriptions.length });
+
+                const scoringIncome = userIncome > 0 ? userIncome : aiIncome;
+                if (scoringIncome > 0) {
                     const scoreResult = computeStatementScore({
-                        audit: scoreAudit,
-                        subscriptionsMonthly: detectedSubscriptions.reduce((s: number, x: any) => s + (Number(x.amount) || 0), 0),
+                        audit: auditFromCategoryAverages(scoreAverages, { income: scoringIncome }),
+                        subscriptionsMonthly: subsMonthly,
                         subscriptionCount: detectedSubscriptions.length,
                         duplicateGroupCount: 0,
                         currencySymbol: formData.currency_symbol || '£',
                     });
                     score = scoreResult.score;
-                    // Full object drives the finale's Pro-gated breakdown.
+                    // Full object drives the finale's pillars + Pro-gated breakdown.
                     setScanBreakdown(scoreResult);
                 }
 
@@ -2139,7 +2185,6 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 }
 
                 if (scanUiState === 'success') {
-                    const grade = scanScore != null ? scoreGrade(scanScore) : null;
                     // The finale's tease: everything below the public score is
                     // real, personalised content — blurred until Pro unlocks it.
                     const lockedRows: { icon: 'good' | 'watch' | 'step'; text: string }[] = [
@@ -2149,34 +2194,140 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         ...importInsights.slice(1).map((t) => ({ icon: 'good' as const, text: t })),
                         ...importWarnings.map((t) => ({ icon: 'watch' as const, text: t })),
                     ];
+                    const metaLine = translateUiString('{n} subscriptions · ~{amount}/mo')
+                        .replace('{n}', String(scanSubscriptionCount))
+                        .replace('{amount}', `${formData.currency_symbol}${Math.round(scanMonthlySpendTotal).toLocaleString()}`);
+                    const lowBand = scanScore != null && scanScore < 45;
+                    // Free give-away row: one genuine, fully readable insight
+                    // about their own money. A user who reads one true sentence
+                    // believes the other eight exist — and at the low band the
+                    // free layer has to finish speaking before we ask for money,
+                    // so the teaser never lands above the reassurance line.
+                    const freeWin = !viewerIsPro ? (scanBreakdown?.doingWell?.[0] ?? null) : null;
+                    const teasedRows = freeWin ? lockedRows.filter((r) => r.text !== freeWin.text) : lockedRows;
+                    const incomeLabel = `${formData.currency_symbol}${Math.round(scanIncomeEstimate).toLocaleString()}`;
+
                     return (
-                        <View style={{ gap: 20 }}>
+                        <View style={{ gap: 14 }}>
                             {scanScore != null ? (
-                                <View style={styles.scanScoreRow}>
-                                    <ScoreRing score={scanScore} accessibilityLabel={translateUiString('Spending Score')} />
-                                    <View style={{ flex: 1, gap: 4 }}>
-                                        <Text style={styles.scanGradeWord}>{grade}</Text>
-                                        <Text style={styles.scanMetaText}>
-                                            {translateUiString('{n} subscriptions · ~{amount}/mo')
-                                                .replace('{n}', String(scanSubscriptionCount))
-                                                .replace('{amount}', `${formData.currency_symbol}${Math.round(scanMonthlySpendTotal).toLocaleString()}`)}
-                                        </Text>
+                                <ScoreBlock
+                                    score={scanScore}
+                                    metaLine={metaLine}
+                                    reassurance={
+                                        lowBand
+                                            ? translateUiString(
+                                                'This is a starting number, not a verdict. Most people move it 15 points in their first month.',
+                                            )
+                                            : null
+                                    }
+                                    accessibilityLabel={translateUiString('Spending Score')}
+                                />
+                            ) : (
+                                /* 1d — no income, so no score. The ring reports
+                                   progress (2 of 3 pillars) instead of absence and
+                                   the way forward is confirming a number we already
+                                   found, not filling in a form. */
+                                <ScoreBlock
+                                    score={null}
+                                    pillarsReady={2}
+                                    pillarsTotal={3}
+                                    title={translateUiString('One number away from your score')}
+                                    subtitle={translateUiString(
+                                        'We read your spending fine. Scoring it needs what comes in each month.',
+                                    )}
+                                />
+                            )}
+
+                            {scanScore == null && scanScoreInputs && (
+                                <View style={styles.scanIncomeCard}>
+                                    {scanIncomeEstimate > 0 ? (
+                                        <>
+                                            <View style={styles.scanIncomeRow}>
+                                                <PoundSterling size={18} color="#34d399" style={{ marginTop: 2 }} />
+                                                <Text style={styles.scanIncomeQuestion}>
+                                                    {translateUiString(
+                                                        'Your statement shows regular deposits of {amount}. Is that your monthly income?',
+                                                    ).replace('{amount}', incomeLabel)}
+                                                </Text>
+                                            </View>
+                                            <Pressable
+                                                style={({ pressed }) => [styles.signupGateButton, { width: '100%' }, pressed && styles.pressed]}
+                                                onPress={() => applyScanIncome(scanIncomeEstimate)}
+                                                accessibilityRole="button"
+                                                accessibilityLabel={translateUiString('Yes — use {amount}').replace('{amount}', incomeLabel)}
+                                            >
+                                                <Text style={styles.signupGateButtonText}>
+                                                    {translateUiString('Yes — use {amount}').replace('{amount}', incomeLabel)}
+                                                </Text>
+                                            </Pressable>
+                                        </>
+                                    ) : (
+                                        <View style={styles.scanIncomeRow}>
+                                            <PoundSterling size={18} color="#34d399" style={{ marginTop: 2 }} />
+                                            <Text style={styles.scanIncomeQuestion}>
+                                                {translateUiString('What usually comes in each month?')}
+                                            </Text>
+                                        </View>
+                                    )}
+                                    <View style={styles.scanIncomeInputRow}>
+                                        <Text style={styles.scanIncomeCurrency}>{formData.currency_symbol}</Text>
+                                        <TextInput
+                                            style={styles.scanIncomeInput}
+                                            value={scanIncomeDraft}
+                                            onChangeText={setScanIncomeDraft}
+                                            keyboardType="numeric"
+                                            placeholder={translateUiString('Enter a different amount')}
+                                            placeholderTextColor="#7c8aa0"
+                                            returnKeyType="done"
+                                            onSubmitEditing={() => applyScanIncome(parseFloat(scanIncomeDraft) || 0)}
+                                            accessibilityLabel={translateUiString('Enter a different amount')}
+                                        />
+                                        <Pressable
+                                            style={({ pressed }) => [
+                                                styles.scanIncomeApply,
+                                                !(parseFloat(scanIncomeDraft) > 0) && { opacity: 0.4 },
+                                                pressed && styles.pressed,
+                                            ]}
+                                            disabled={!(parseFloat(scanIncomeDraft) > 0)}
+                                            onPress={() => applyScanIncome(parseFloat(scanIncomeDraft) || 0)}
+                                            accessibilityRole="button"
+                                            accessibilityLabel={translateUiString('Use this amount')}
+                                        >
+                                            <Check size={18} color="#04140e" />
+                                        </Pressable>
                                     </View>
                                 </View>
-                            ) : (
-                                <Text style={styles.scanNoScoreText}>
-                                    {translateUiString('Add your income to unlock your score')}
-                                </Text>
+                            )}
+
+                            {/* The honest free layer: the three pillars the score
+                                is actually made of. A bare number invites "why?",
+                                and answering it for free is what the Pro
+                                breakdown gets measured against. */}
+                            {scanBreakdown && (
+                                <PillarStack
+                                    pillars={pillarsFromScore(scanBreakdown)}
+                                    showFreeBadge={!viewerIsPro}
+                                />
                             )}
 
                             {importInsights.length > 0 && (
                                 <View style={styles.scanInsightCard}>
-                                    <Lightbulb size={16} color="#10B981" />
+                                    <Lightbulb size={18} color="#34d399" style={{ marginTop: 2 }} />
                                     <Text style={styles.scanInsightText}>{importInsights[0]}</Text>
                                 </View>
                             )}
 
-                            {lockedRows.length > 0 && (
+                            {freeWin && (
+                                <View style={styles.scanFreeWinGroup}>
+                                    <Text style={styles.scanFreeWinHeader}>{translateUiString('DOING WELL')}</Text>
+                                    <View style={styles.scanFreeWinRow}>
+                                        <Check size={17} color="#34d399" style={{ marginTop: 3 }} />
+                                        <Text style={styles.scanFreeWinText}>{freeWin.text}</Text>
+                                    </View>
+                                </View>
+                            )}
+
+                            {teasedRows.length > 0 && (
                                 <View>
                                     <Text style={styles.importSectionTitle}>{translateUiString('Your full breakdown')}</Text>
                                     {viewerIsPro ? (
@@ -2195,7 +2346,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                     ) : (
                                         <>
                                             <View style={{ gap: 8, marginTop: 8 }}>
-                                                {lockedRows.slice(0, 5).map((_, idx) => (
+                                                {teasedRows.slice(0, 5).map((_, idx) => (
                                                     <View key={idx} style={styles.scanLockedRow}>
                                                         <View style={styles.scanLockedBlur} />
                                                         <Text style={styles.scanLockedIcon}>🔒</Text>
@@ -2204,7 +2355,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                             </View>
                                             <Text style={styles.scanLockedCount}>
                                                 {translateUiString('What you do well, what to watch, and your next 3 moves — {n} personalised insights.')
-                                                    .replace('{n}', String(lockedRows.length))}
+                                                    .replace('{n}', String(teasedRows.length))}
                                             </Text>
                                             {scanTakeoutHook ? (
                                                 <Text style={styles.scanHookText}>{scanTakeoutHook}</Text>
@@ -4252,45 +4403,90 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_400Regular',
         textAlign: 'center',
     },
-    scanScoreRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 20,
-        width: '100%',
-    },
-    scanGradeWord: {
-        color: '#FFF',
-        fontSize: 20,
-        fontFamily: 'Inter_700Bold',
-    },
-    scanMetaText: {
-        color: '#9CA3AF',
-        fontSize: 13,
-        fontFamily: 'Inter_400Regular',
-        marginTop: 4,
-    },
-    scanNoScoreText: {
-        color: '#9CA3AF',
-        fontSize: 15,
-        fontFamily: 'Inter_400Regular',
-        textAlign: 'center',
-    },
+    // Hero insight — emerald wash, radius 16, padding 14/16 (Batch 2 spec).
     scanInsightCard: {
         flexDirection: 'row',
         alignItems: 'flex-start',
         gap: 10,
-        backgroundColor: 'rgba(16, 185, 129, 0.08)',
+        backgroundColor: 'rgba(16, 185, 129, 0.07)',
         borderWidth: 1,
-        borderColor: 'rgba(16, 185, 129, 0.3)',
-        borderRadius: 14,
-        padding: 14,
+        borderColor: 'rgba(16, 185, 129, 0.12)',
+        borderRadius: 16,
+        paddingVertical: 14,
+        paddingHorizontal: 16,
     },
     scanInsightText: {
         flex: 1,
-        color: '#E5E7EB',
+        color: '#f2f0ea',
         fontSize: 14,
         fontFamily: 'Inter_400Regular',
         lineHeight: 20,
+    },
+    // The one free breakdown row. Group colour is an 11/1.2px header, not a
+    // container — the row itself sits on the page, unboxed.
+    scanFreeWinGroup: { gap: 10 },
+    scanFreeWinHeader: {
+        color: '#34d399',
+        fontSize: 11,
+        letterSpacing: 1.2,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    scanFreeWinRow: { flexDirection: 'row', gap: 10, alignItems: 'flex-start' },
+    scanFreeWinText: {
+        flex: 1,
+        color: '#f2f0ea',
+        fontSize: 15,
+        lineHeight: 22,
+        fontFamily: 'Inter_400Regular',
+    },
+    // 1d — confirm the income we already found (accent panel #101b2a).
+    scanIncomeCard: {
+        backgroundColor: '#101b2a',
+        borderWidth: 1,
+        borderColor: 'rgba(16,185,129,0.12)',
+        borderRadius: 20,
+        paddingVertical: 16,
+        paddingHorizontal: 18,
+        gap: 12,
+    },
+    scanIncomeRow: { flexDirection: 'row', gap: 10, alignItems: 'flex-start' },
+    scanIncomeQuestion: {
+        flex: 1,
+        color: '#f2f0ea',
+        fontSize: 14,
+        lineHeight: 20,
+        fontFamily: 'Inter_400Regular',
+    },
+    scanIncomeInputRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        backgroundColor: 'rgba(148,163,184,0.07)',
+        borderWidth: 1,
+        borderColor: 'rgba(148,163,184,0.10)',
+        borderRadius: 14,
+        paddingHorizontal: 14,
+        height: 48,
+    },
+    scanIncomeCurrency: {
+        color: '#8493a8',
+        fontSize: 15,
+        fontFamily: 'JetBrainsMono_500Medium',
+    },
+    scanIncomeInput: {
+        flex: 1,
+        color: '#f2f0ea',
+        fontSize: 15,
+        fontFamily: 'JetBrainsMono_500Medium',
+        paddingVertical: 0,
+    },
+    scanIncomeApply: {
+        width: 34,
+        height: 34,
+        borderRadius: 17,
+        backgroundColor: '#10b981',
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     scanLockedRow: {
         height: 40,

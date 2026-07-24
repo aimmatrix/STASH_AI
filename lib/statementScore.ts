@@ -1,4 +1,5 @@
 import type { SpendingAudit } from './spendingAudit';
+import { scoreBand, type ScoreBand } from './scoreBands';
 
 // Statement Scan score (2026-07-22). Deterministic 0–100 score computed from
 // the SAME grounded audit the custom budget is built from
@@ -27,13 +28,37 @@ export interface ScoreItem {
 export interface StatementScore {
     /** 5–98; never a crushing 0 or a complacent 100. */
     score: number;
-    band: 'excellent' | 'solid' | 'mixed' | 'rebuild';
+    band: ScoreBand;
     /** Pillar scores 0–100 (null = not measurable, weight redistributed). */
     components: {
         savings: number | null;
         balance: number;
         subscriptions: number;
     };
+    /**
+     * The same three pillars with the raw figures behind them, so the
+     * "What went into it" card (components/score/PillarStack) can render
+     * "8% kept · target 20%" without re-deriving anything from the audit.
+     * Surfacing these is what makes the score explainable for free — a bare
+     * number invites "why?", and the free answer is what the Pro breakdown
+     * gets measured against.
+     */
+    pillars: {
+        savings: {
+            score: number | null;
+            /** null when income is unknown — the pillar renders as "needs income". */
+            keptPct: number | null;
+            targetPct: number;
+        };
+        balance: { score: number; wantsSharePct: number };
+        subscriptions: { score: number; count: number; duplicateGroups: number; monthly: number };
+    };
+    /**
+     * Effective weight of each pillar as a whole percentage, AFTER a null
+     * pillar's weight has been redistributed. Only rendered when something is
+     * null — otherwise the weight numbers are noise.
+     */
+    weights: { savings: number; balance: number; subscriptions: number };
     doingWell: ScoreItem[];
     watchOut: ScoreItem[];
     steps: string[];
@@ -94,8 +119,12 @@ export function computeStatementScore(input: StatementScoreInput): StatementScor
     const raw = parts.reduce((s, p) => s + p.value * (p.weight / totalWeight), 0);
     const score = Math.min(98, Math.max(5, Math.round(raw)));
 
-    const band: StatementScore['band'] =
-        score >= 80 ? 'excellent' : score >= 65 ? 'solid' : score >= 45 ? 'mixed' : 'rebuild';
+    // Canonical 80/65/45 scale — see lib/scoreBands.ts, the single source of
+    // truth for every threshold, word and colour in the app.
+    const band = scoreBand(score);
+
+    // Effective weights after redistribution, for the null-pillar case.
+    const weightPct = (w: number) => Math.round((w / totalWeight) * 100);
 
     // --- Breakdown items (max 3 per list, most significant first)
     const doingWell: ScoreItem[] = [];
@@ -186,6 +215,25 @@ export function computeStatementScore(input: StatementScoreInput): StatementScor
             savings: savingsComponent,
             balance: balanceComponent,
             subscriptions: subsComponent,
+        },
+        pillars: {
+            savings: {
+                score: savingsComponent,
+                keptPct: income > 0 ? Math.round(audit.savingsRate * 100) : null,
+                targetPct: 20,
+            },
+            balance: { score: balanceComponent, wantsSharePct: Math.round(wantsShare * 100) },
+            subscriptions: {
+                score: subsComponent,
+                count: input.subscriptionCount,
+                duplicateGroups: input.duplicateGroupCount,
+                monthly: input.subscriptionsMonthly,
+            },
+        },
+        weights: {
+            savings: savingsComponent === null ? 0 : weightPct(40),
+            balance: weightPct(35),
+            subscriptions: weightPct(25),
         },
         doingWell: doingWell.slice(0, 3),
         watchOut: watchOut.slice(0, 3),

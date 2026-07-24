@@ -3,8 +3,8 @@ import {
     DEFAULT_AGE_BAND,
     ONBOARDING_STEPS,
     TOTAL_ONBOARDING_STEPS,
-    scoreGrade,
 } from '../lib/onboardingSteps';
+import { scoreBand, scoreBandColor, scoreWord } from '../lib/scoreBands';
 import { ONBOARDING_BANKS, regionForOnboardingCurrency, getBanksForCurrency } from '../constants/onboardingBanks';
 import { isProRequiredError } from '../lib/functionsErrorInfo';
 
@@ -50,16 +50,47 @@ describe('onboarding v4 — auth-first step order', () => {
     });
 });
 
-describe('onboarding v3 — Spending Score grade (U7)', () => {
-    it('maps score bands to the correct grade key', () => {
-        expect(scoreGrade(100)).toBe('Excellent');
-        expect(scoreGrade(80)).toBe('Excellent');
-        expect(scoreGrade(79)).toBe('Solid');
-        expect(scoreGrade(60)).toBe('Solid');
-        expect(scoreGrade(59)).toBe('Needs attention');
-        expect(scoreGrade(40)).toBe('Needs attention');
-        expect(scoreGrade(39)).toBe('At risk');
-        expect(scoreGrade(0)).toBe('At risk');
+describe('Spending Score — canonical band scale (U7 / Batch 2 Part 1)', () => {
+    it('breaks at 80 / 65 / 45 — the one scale, replacing 75/50 and 80/60/40', () => {
+        expect(scoreBand(100)).toBe('excellent');
+        expect(scoreBand(80)).toBe('excellent');
+        expect(scoreBand(79)).toBe('solid');
+        expect(scoreBand(65)).toBe('solid');
+        expect(scoreBand(64)).toBe('mixed');
+        expect(scoreBand(45)).toBe('mixed');
+        expect(scoreBand(44)).toBe('rebuild');
+        expect(scoreBand(0)).toBe('rebuild');
+    });
+
+    it('maps each band to its word', () => {
+        expect(scoreWord(84)).toBe('Excellent');
+        expect(scoreWord(70)).toBe('Solid');
+        // 62 sits in 45–64, so it is "Needs attention" — the Batch 2 mock
+        // labels its 62 frame "Solid", which contradicts the canonical table
+        // in the same document. The table wins.
+        expect(scoreWord(62)).toBe('Needs attention');
+        expect(scoreWord(52)).toBe('Needs attention');
+        // "Under pressure" describes the money, not the person (was "At risk").
+        expect(scoreWord(31)).toBe('Under pressure');
+    });
+
+    it('never renders red in onboarding, and only below 45 in-app', () => {
+        expect(scoreBandColor('rebuild', false)).toBe('#f59e0b');
+        expect(scoreBandColor('rebuild', true)).toBe('#ef4444');
+        // Every other band is colour-identical on both surfaces.
+        for (const band of ['excellent', 'solid', 'mixed'] as const) {
+            expect(scoreBandColor(band, true)).toBe(scoreBandColor(band, false));
+        }
+    });
+
+    it('agrees with the statement score band it is derived from', () => {
+        // 62 used to render an amber ring (75/50), the word "Solid" (80/60/40)
+        // and an internal band of "mixed" (80/65/45) — three scales, one
+        // number. Now the word, the colour and the band all come from `band`.
+        expect(scoreBand(62)).toBe('mixed');
+        expect(scoreBandColor(scoreBand(62), false)).toBe('#fbbf24');
+        expect(scoreBand(70)).toBe('solid');
+        expect(scoreBandColor(scoreBand(70), false)).toBe('#10b981');
     });
 });
 

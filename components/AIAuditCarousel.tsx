@@ -14,7 +14,8 @@ import React, { memo, useCallback, useRef, useState } from 'react';
 import { Dimensions, FlatList, StyleSheet, View } from 'react-native';
 import { Text } from './Text';
 import { Pressable } from './Pressable';
-import { defaultScoreColor, ScoreRing } from './ScoreRing';
+import { ScoreRing } from './ScoreRing';
+import { scoreColor, scoreWord } from '../lib/scoreBands';
 import { resolveInsightAction } from '../lib/insightActions';
 import { useInsightAction } from '../hooks/useInsightAction';
 import { translateUiString } from '../lib/i18n/translationStore';
@@ -32,17 +33,10 @@ const SEV: Record<InsightSeverity, { color: string; label: string }> = {
 };
 const sevOf = (s?: InsightSeverity) => (s ? SEV[s] : SEV.watch);
 
-// Score → emerald/amber/red ramp + word grade fallback.
-function scoreColor(score: number): string {
-    return defaultScoreColor(score);
-}
-function scoreGrade(score: number): string {
-    if (score >= 85) return 'Excellent';
-    if (score >= 70) return 'Strong';
-    if (score >= 50) return 'Steady';
-    if (score >= 30) return 'Fragile';
-    return 'At Risk';
-}
+// Colour + grade-word fallback both come from the canonical band scale
+// (lib/scoreBands). This surface used to carry its own 85/70/50/30 word ramp
+// and its own 75/50 colour ramp — a third and fourth scale for the same
+// 0–100 number. The audit's own `grade` still wins when the model supplies one.
 
 // ── Score ring hero ──────────────────────────────────────────────────────────
 const AuditScoreHero = memo(function AuditScoreHero({
@@ -67,7 +61,9 @@ const AuditScoreHero = memo(function AuditScoreHero({
                 />
 
                 <View style={styles.heroText}>
-                    <Text style={[styles.gradeWord, { color }]}>{grade || scoreGrade(score)}</Text>
+                    <Text style={[styles.gradeWord, { color }]}>
+                        {grade || translateUiString(scoreWord(score))}
+                    </Text>
                     <Text style={styles.heroHeadline}>
                         {headline || 'Your financial health for the last 30 days.'}
                     </Text>
