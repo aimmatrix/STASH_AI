@@ -69,6 +69,17 @@ import {
 const PENDING_KEY = 'pending:referral_code';
 const ACTIVATED_KEY = 'analytics:activated_v1';
 
+/**
+ * redeemPendingReferral (dashboard-freeze fix 1j) chains
+ * `.abortSignal(AbortSignal.timeout(10_000))` onto the rpc() call so a
+ * stalled connection can't hang forever. Shape the mock's return value to
+ * match that chain instead of the bare awaitable a plain `.mockResolvedValue`
+ * would produce — `supabase.rpc` itself is still asserted on directly.
+ */
+function rpcResult(result: { data: any; error: any }) {
+  return { abortSignal: () => Promise.resolve(result) };
+}
+
 /** Mock the signed-in user + their profiles.referral_code (used by getMyReferralCode). */
 function mockMyCode(code: string) {
   supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
@@ -134,7 +145,7 @@ describe('redeemPendingReferral', () => {
     await AsyncStorage.setItem(PENDING_KEY, 'ABCD2345');
     await AsyncStorage.setItem(ACTIVATED_KEY, new Date().toISOString());
     supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
-    supabase.rpc.mockResolvedValue({
+    supabase.rpc.mockReturnValue(rpcResult({
       data: {
         ok: true,
         status: 'granted',
@@ -143,7 +154,7 @@ describe('redeemPendingReferral', () => {
         pro_until: '2026-07-16T12:00:00.000Z',
       },
       error: null,
-    });
+    }));
 
     const grants: Array<{ proUntil: string; rewardDays: number }> = [];
     const unsub = onReferralGranted((p) => grants.push(p));
@@ -165,7 +176,7 @@ describe('redeemPendingReferral', () => {
   it('forced path redeems immediately without the activated flag', async () => {
     await AsyncStorage.setItem(PENDING_KEY, 'ABCD2345');
     supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
-    supabase.rpc.mockResolvedValue({ data: { ok: true, status: 'granted', reward_days: 14, referrer_rewarded: false }, error: null });
+    supabase.rpc.mockReturnValue(rpcResult({ data: { ok: true, status: 'granted', reward_days: 14, referrer_rewarded: false }, error: null }));
 
     await redeemPendingReferral({ force: true });
 
@@ -176,7 +187,7 @@ describe('redeemPendingReferral', () => {
   it('clears the pending code on a terminal "already_redeemed" result', async () => {
     await AsyncStorage.setItem(PENDING_KEY, 'ABCD2345');
     supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
-    supabase.rpc.mockResolvedValue({ data: { ok: true, status: 'already_redeemed' }, error: null });
+    supabase.rpc.mockReturnValue(rpcResult({ data: { ok: true, status: 'already_redeemed' }, error: null }));
 
     await redeemPendingReferral({ force: true });
 
@@ -187,7 +198,7 @@ describe('redeemPendingReferral', () => {
   it('keeps the pending code on a transient RPC error (so it retries)', async () => {
     await AsyncStorage.setItem(PENDING_KEY, 'ABCD2345');
     supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
-    supabase.rpc.mockResolvedValue({ data: null, error: { message: 'network down' } });
+    supabase.rpc.mockReturnValue(rpcResult({ data: null, error: { message: 'network down' } }));
 
     await redeemPendingReferral({ force: true });
 
@@ -207,8 +218,8 @@ describe('redeemPendingReferral', () => {
     await AsyncStorage.setItem(PENDING_KEY, 'ABCD2345');
     supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
     supabase.rpc
-      .mockResolvedValueOnce({ data: { ok: false, status: 'profile_pending' }, error: null })
-      .mockResolvedValueOnce({ data: { ok: true, status: 'granted', reward_days: 14, referrer_rewarded: false }, error: null });
+      .mockReturnValueOnce(rpcResult({ data: { ok: false, status: 'profile_pending' }, error: null }))
+      .mockReturnValueOnce(rpcResult({ data: { ok: true, status: 'granted', reward_days: 14, referrer_rewarded: false }, error: null }));
 
     await redeemPendingReferral({ force: true }); // profile row not ready yet
     expect(await AsyncStorage.getItem(PENDING_KEY)).toBe('ABCD2345'); // not burned
@@ -221,7 +232,7 @@ describe('redeemPendingReferral', () => {
   it('latches after a terminal result (no second RPC the same session)', async () => {
     await AsyncStorage.setItem(PENDING_KEY, 'ABCD2345');
     supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
-    supabase.rpc.mockResolvedValue({ data: { ok: true, status: 'granted', reward_days: 14, referrer_rewarded: false }, error: null });
+    supabase.rpc.mockReturnValue(rpcResult({ data: { ok: true, status: 'granted', reward_days: 14, referrer_rewarded: false }, error: null }));
 
     await redeemPendingReferral({ force: true });
     await redeemPendingReferral({ force: true });
@@ -232,13 +243,50 @@ describe('redeemPendingReferral', () => {
   it('latches after a hard RPC error (anti-hammer; retries next cold start)', async () => {
     await AsyncStorage.setItem(PENDING_KEY, 'ABCD2345');
     supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
-    supabase.rpc.mockResolvedValue({ data: null, error: { message: 'function does not exist' } });
+    supabase.rpc.mockReturnValue(rpcResult({ data: null, error: { message: 'function does not exist' } }));
 
     await redeemPendingReferral({ force: true });
     await redeemPendingReferral({ force: true });
 
     expect(supabase.rpc).toHaveBeenCalledTimes(1); // did not hammer
     expect(await AsyncStorage.getItem(PENDING_KEY)).toBe('ABCD2345'); // persists for next cold start
+  });
+
+  // Dashboard-freeze fix 1j: the RPC call is wrapped with a 10s
+  // AbortSignal.timeout so a stalled connection can't hang the redeem forever.
+  // A timeout is inconclusive (redeem_referral is idempotent server-side, so
+  // the call may have still landed) — unlike the hard-RPC-error test above,
+  // it must NOT latch: the pending code survives and the very next call
+  // (same session) retries instead of waiting for a cold start.
+  it('treats a genuinely timed-out call as inconclusive, not terminal (retries same session)', async () => {
+    await AsyncStorage.setItem(PENDING_KEY, 'ABCD2345');
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
+
+    // AbortSignal.timeout() is real (not mocked) elsewhere in this file — a
+    // signal that has genuinely fired is the only reliable way to prove the
+    // "was this OUR timeout" check, so spy just this one static factory
+    // rather than faking the whole abort/timer machinery.
+    const fakeSignal = { aborted: true } as unknown as AbortSignal;
+    const timeoutSpy = jest.spyOn(AbortSignal, 'timeout').mockReturnValue(fakeSignal);
+    try {
+      supabase.rpc.mockReturnValue(rpcResult({ data: null, error: { message: 'AbortError: The operation was aborted' } }));
+
+      await redeemPendingReferral({ force: true });
+
+      expect(await AsyncStorage.getItem(PENDING_KEY)).toBe('ABCD2345');
+      expect(Analytics.referralRedeemFailed).toHaveBeenCalledWith({ reason: 'timeout' });
+
+      supabase.rpc.mockReturnValue(rpcResult({
+        data: { ok: true, status: 'granted', reward_days: 14, referrer_rewarded: false },
+        error: null,
+      }));
+      await redeemPendingReferral({ force: true });
+
+      expect(supabase.rpc).toHaveBeenCalledTimes(2); // retried, did not latch
+      expect(await AsyncStorage.getItem(PENDING_KEY)).toBeNull();
+    } finally {
+      timeoutSpy.mockRestore();
+    }
   });
 });
 

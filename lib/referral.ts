@@ -323,11 +323,25 @@ export async function redeemPendingReferral(opts?: { force?: boolean }): Promise
   if (!userId) return;
 
   _redeemInFlight = true;
+  // Bounded so a stalled connection can't hang this forever — supabase-js has
+  // no default request timeout, and the frozen session's redeem attempt never
+  // returned. redeem_referral is idempotent server-side, so a genuine timeout
+  // is inconclusive rather than terminal (see the `timedOut` branch below),
+  // unlike a real RPC error which still latches for the session.
+  const redeemTimeoutSignal = AbortSignal.timeout(10_000);
   try {
-    const { data, error } = await supabase.rpc('redeem_referral', { p_code: code });
+    const { data, error } = await supabase
+      .rpc('redeem_referral', { p_code: code })
+      .abortSignal(redeemTimeoutSignal);
     if (error) {
-      Analytics.referralRedeemFailed({ reason: (error.message ?? 'rpc_error').slice(0, 80) });
-      _redeemSettledThisSession = true;
+      const timedOut = redeemTimeoutSignal.aborted;
+      Analytics.referralRedeemFailed({ reason: timedOut ? 'timeout' : (error.message ?? 'rpc_error').slice(0, 80) });
+      // Leave the session guard false on a timeout so the next
+      // activation-moment call (or the next app-open) retries instead of
+      // silently giving up on a code that never got a real answer.
+      if (!timedOut) {
+        _redeemSettledThisSession = true;
+      }
       return;
     }
 
