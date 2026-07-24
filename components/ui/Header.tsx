@@ -1,4 +1,5 @@
-import { usePathname, useRouter } from 'expo-router';
+import { useRoute } from '@react-navigation/native';
+import { useRouter } from 'expo-router';
 import { Calendar } from 'lucide-react-native';
 import { View } from 'react-native';
 import { Pressable } from '../Pressable';
@@ -8,9 +9,15 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 export default function Header() {
     const insets = useSafeAreaInsets();
     const router = useRouter();
-    const pathname = usePathname();
+    // Bound to THIS screen's own route — deliberately not usePathname(), which
+    // subscribes to the app-wide active route. The bottom-tabs navigator keeps
+    // every visited tab mounted (hidden via style, not unmounted), and each one
+    // renders its own Header instance via screenOptions.header; usePathname()
+    // was re-rendering ALL of those mounted headers on every navigation
+    // anywhere in the app, not just the focused one (dashboard-freeze fix 1f).
+    const route = useRoute();
 
-    const isOnCalendar = pathname === '/calendar';
+    const isOnCalendar = route.name === 'calendar';
 
     return (
         <View

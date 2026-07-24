@@ -18,6 +18,21 @@ const screenListeners = {
   },
 };
 
+// Entirely static (no component state feeds any of this) — hoisted to module
+// scope like `screenListeners` above so <Tabs> gets a stable `screenOptions`
+// reference instead of a fresh object literal every TabLayout render
+// (dashboard-freeze fix 1e).
+const screenOptions = {
+  header: renderHeader,
+  headerShown: true,
+  tabBarStyle: {
+    backgroundColor: '#111827',
+    borderTopColor: '#1F2937',
+  },
+  tabBarActiveTintColor: '#10B981', // Emerald
+  tabBarInactiveTintColor: '#666666',
+};
+
 export default function TabLayout() {
   const { count: pendingFriendRequests } = usePendingFriendRequestCount();
   const { count: unreadChatGroups } = useUnreadChatGroupCount();
@@ -25,16 +40,7 @@ export default function TabLayout() {
   return (
     <Tabs
       screenListeners={screenListeners}
-      screenOptions={{
-        header: renderHeader,
-        headerShown: true,
-        tabBarStyle: {
-          backgroundColor: '#111827',
-          borderTopColor: '#1F2937',
-        },
-        tabBarActiveTintColor: '#10B981', // Emerald
-        tabBarInactiveTintColor: '#666666',
-      }}>
+      screenOptions={screenOptions}>
       <Tabs.Screen
         name="index"
         options={{
