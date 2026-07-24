@@ -71,11 +71,22 @@ export function CoachMarks({ userId, steps, active, onClose }: Props) {
         })();
     }, [active, userId, steps.length, onClose]);
 
+    // `steps` read via a ref (kept in sync every render, below) rather than
+    // closed over directly, so `measure`'s identity is keyed ONLY on stepIdx.
+    // A parent that hands down a fresh `steps` array reference on every
+    // render (even with identical content) would otherwise change `measure`
+    // every time too — and the effect below, which depends on `measure`,
+    // would cancel and restart its 70ms settle timer forever, so the
+    // walkthrough could never advance past its first measure while a render
+    // storm was in progress (dashboard-freeze fix 1b).
+    const stepsRef = useRef(steps);
+    stepsRef.current = steps;
+
     // Measure the active step's target (slight delay lets layout settle after a
     // step change / modal mount). w===0 → target not laid out; fall back to a
     // centered tooltip with no spotlight rather than mispainting a hole.
     const measure = useCallback(() => {
-        const node = steps[stepIdx]?.targetRef?.current;
+        const node = stepsRef.current[stepIdx]?.targetRef?.current;
         if (node && typeof node.measureInWindow === 'function') {
             node.measureInWindow((x, y, w, h) => {
                 setRect(w > 0 && h > 0 ? { x, y, w, h } : null);
@@ -83,7 +94,7 @@ export function CoachMarks({ userId, steps, active, onClose }: Props) {
         } else {
             setRect(null);
         }
-    }, [steps, stepIdx]);
+    }, [stepIdx]);
 
     useEffect(() => {
         if (!running) return;

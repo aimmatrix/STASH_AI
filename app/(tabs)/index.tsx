@@ -367,10 +367,20 @@ export default function DashboardScreen() {
   const [walkthroughActive, setWalkthroughActive] = useState(false);
   const walkthroughActiveRef = useRef(false);
   const walkthroughAttemptedUserRef = useRef<string | null>(null);
-  // A user id is recorded only after persisted storage confirms the hero was
-  // already seen, or after FirstRunTutorial completes. Until then the hero is
-  // conservatively treated as blocking so secondary prompts cannot race it.
+  // A user id is recorded once the account's first-run chain is known to be
+  // complete — either FirstRunTutorial just finished it, or the hero reported
+  // that it is replaying a greeting for an account that finished it in an
+  // earlier launch. Until then the hero is conservatively treated as blocking so
+  // secondary prompts cannot race it.
+  //
+  // FIX (2026-07-24): the replay signal used to be missing, so for every user
+  // past their first run this stayed null forever — which pinned
+  // firstRunHeroBlocking true and permanently deferred the coach-mark
+  // walkthrough, feature tour, PMF survey and notification pre-prompt.
   const [firstRunReadyUserId, setFirstRunReadyUserId] = useState<string | null>(null);
+  // Whether the greeting is literally on screen right now. Separate from the
+  // chain state because the greeting replays on every cold start.
+  const [firstRunHeroOnScreen, setFirstRunHeroOnScreen] = useState(false);
   const coachSteps = useMemo<CoachStep[]>(() => [
     {
       targetRef: heroRef,
@@ -445,7 +455,36 @@ export default function DashboardScreen() {
   // lock badge (→ paywall) instead of a "+" add badge for free users, mirroring
   // DashboardCustomizeModal's gating.
   const { viewerIsPro, openPaywall } = useProStatus();
-  const firstRunHeroBlocking = !user?.id || firstRunReadyUserId !== user.id;
+  // "The first-run surface hasn't settled": no user yet, the chain's state is
+  // still unknown, or the greeting is currently up.
+  const firstRunHeroBlocking = !user?.id || firstRunReadyUserId !== user.id || firstRunHeroOnScreen;
+
+  // Coach-mark steps, filtered when AI Whisper is hidden from the dashboard.
+  // Memoized on the WHISPER-HIDDEN BOOLEAN rather than `dashboardLayout`
+  // itself (a fresh object every render — useDashboardLayout returns a new
+  // literal each call) so this can't hand CoachMarks a new `steps` array
+  // identity — and therefore thrash its measure effect — on every unrelated
+  // parent render (dashboard-freeze fix 1b).
+  const aiWhisperHidden = dashboardLayout.isHidden('aiWhisper');
+  const walkthroughSteps = useMemo(
+    () => (aiWhisperHidden ? coachSteps.filter((s) => s.targetRef !== whisperRef) : coachSteps),
+    [aiWhisperHidden, coachSteps],
+  );
+
+  // FirstRunTutorial's onDone fires once the account's genuine first run
+  // completes. Hoisted so parent re-renders can't hand it a fresh function
+  // identity — FirstRunTutorial's own `finish` callback depends on `onDone`,
+  // and ITS visible-phase timer effect depends on `finish`, so a new identity
+  // every render was cancelling and reissuing that timer forever during a
+  // render storm, and the hero could never resolve (dashboard-freeze fix 1d;
+  // analog: startSolonCall's useCallback below).
+  const handleFirstRunDone = useCallback(() => {
+    if (!user?.id) return;
+    setFirstRunReadyUserId(user.id);
+    walkthroughAttemptedUserRef.current = user.id;
+    walkthroughActiveRef.current = true;
+    setWalkthroughActive(true);
+  }, [user?.id]);
 
   const [topUpLoading, setTopUpLoading] = useState<number | null>(null);
   const [activityModalVisible, setActivityModalVisible] = useState(false);
@@ -1553,7 +1592,11 @@ export default function DashboardScreen() {
     refetchFeed();
   };
 
-  const handleOpenBottomSheet = async () => {
+  // Hoisted to useCallback — an inline arrow here defeated FirstWinsCard's
+  // memo on every parent render (dashboard-freeze fix 1c; analog:
+  // startSolonCall below). Every closed-over value is either a ref or a
+  // module-level import, so the empty dep array is exhaustive as-is.
+  const handleOpenBottomSheet = useCallback(async () => {
     bottomSheetRef.current?.expand();
 
     // Show one-time shake-gesture prompt (~30% chance per log) if the user
@@ -1570,7 +1613,7 @@ export default function DashboardScreen() {
     } catch {
       // ignore
     }
-  };
+  }, []);
 
   const handleEditWallet = useCallback(() => setWalletModalVisible(true), []);
   const handleOpenBudgetModal = useCallback(() => setBudgetModalVisible(true), []);
@@ -2403,31 +2446,40 @@ export default function DashboardScreen() {
                   // states). So `widgetEl ?? placeholder` could never fall
                   // through, and every self-hiding hidden widget became an
                   // empty dashed box with a "+" badge and nothing inside.
-                  const meta = isGhost ? getWidgetMeta(id) : undefined;
+                  // Registry placeholder is now built for EVERY row, not just
+                  // ghosts: a visible widget that self-hides on no data used to
+                  // render as a nameless empty dashed box. DashboardEditRow
+                  // measures the body and swaps this in when it paints nothing.
+                  const meta = getWidgetMeta(id);
                   const widgetEl = isGhost ? null : renderDashboardWidget(id);
-                  if (!widgetEl && !meta) return null;
                   const ghostLocked = isGhost && Boolean(meta?.proFeature) && !viewerIsPro;
-                  const GhostIcon = meta?.icon;
-                  const content =
-                    widgetEl ??
-                    (meta && GhostIcon ? (
-                      <View style={styles.ghostPlaceholderCard}>
-                        <View style={styles.ghostPlaceholderIconWrap}>
-                          <GhostIcon size={20} color="#9CA3AF" strokeWidth={1.8} />
-                        </View>
-                        <View style={styles.ghostPlaceholderText}>
-                          <Text style={styles.ghostPlaceholderTitle}>{translateUiString(meta.title)}</Text>
-                          <Text style={styles.ghostPlaceholderDesc} numberOfLines={2}>
-                            {translateUiString(meta.description)}
-                          </Text>
-                        </View>
+                  const PlaceholderIcon = meta?.icon;
+                  const placeholder = meta && PlaceholderIcon ? (
+                    <View style={styles.ghostPlaceholderCard}>
+                      <View style={styles.ghostPlaceholderIconWrap}>
+                        <PlaceholderIcon size={20} color="#9CA3AF" strokeWidth={1.8} />
                       </View>
-                    ) : null);
+                      <View style={styles.ghostPlaceholderText}>
+                        <Text style={styles.ghostPlaceholderTitle}>{translateUiString(meta.title)}</Text>
+                        <Text style={styles.ghostPlaceholderDesc} numberOfLines={2}>
+                          {translateUiString(meta.description)}
+                        </Text>
+                      </View>
+                    </View>
+                  ) : null;
+                  // A visible widget can also return a literal null (topGoal with
+                  // no goal). Showing the placeholder keeps the row reorderable
+                  // and removable instead of making it vanish from edit mode.
+                  const content = widgetEl ?? placeholder;
+                  // Nothing to draw and no registry entry to name it — an
+                  // unnamed row would be exactly the empty box we're removing.
+                  if (!content) return null;
                   return (
                     <DashboardEditRow
                       key={id}
                       id={id}
                       content={content}
+                      fallback={isGhost ? null : placeholder}
                       isGhost={isGhost}
                       ghostLocked={ghostLocked}
                       widgetName={translateUiString(getWidgetMeta(id)?.title ?? id)}
@@ -2991,12 +3043,14 @@ export default function DashboardScreen() {
             <FirstRunTutorial
               userId={user.id}
               name={nickname ?? undefined}
-              onDone={() => {
-                setFirstRunReadyUserId(user.id);
-                walkthroughAttemptedUserRef.current = user.id;
-                walkthroughActiveRef.current = true;
-                setWalkthroughActive(true);
+              onVisibilityChange={(visible, isFirstRun) => {
+                setFirstRunHeroOnScreen(visible);
+                // A replay proves the chain already completed in an earlier
+                // launch. Recording it here is what lets returning users reach
+                // the walkthrough and the other secondary prompts at all.
+                if (!isFirstRun) setFirstRunReadyUserId(user.id);
               }}
+              onDone={handleFirstRunDone}
             />
           )}
 
@@ -3006,11 +3060,7 @@ export default function DashboardScreen() {
           {user && (
             <CoachMarks
               userId={user.id}
-              steps={
-                dashboardLayout.isHidden('aiWhisper')
-                  ? coachSteps.filter((s) => s.targetRef !== whisperRef)
-                  : coachSteps
-              }
+              steps={walkthroughSteps}
               active={walkthroughActive}
               onClose={() => {
                 walkthroughActiveRef.current = false;
