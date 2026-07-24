@@ -106,6 +106,39 @@ describe('isQueuedTxnOnServer / dedup', () => {
             ]),
         ).toBe(false);
     });
+
+    // Regression guard for dashboard-freeze fix 1g: matching moved from an
+    // O(queue × serverTxns) `.some()` scan to a Map keyed on amount+created_at,
+    // built once per call. Two server rows sharing that exact key (a same-
+    // amount, same-instant collision) must still disambiguate by merchant
+    // fingerprint within the bucket instead of the index collapsing them.
+    it('disambiguates by merchant within a same amount+created_at bucket', () => {
+        const sameKeyServerTxns = [
+            { id: 'srv-a', amount: -10, description: 'Bakery', created_at: '2026-07-11T12:00:00.000Z' },
+            { id: 'srv-b', amount: -10, description: 'Lunch', created_at: '2026-07-11T12:00:00.000Z' },
+        ];
+        expect(
+            isQueuedTxnOnServer(
+                queued({ amount: -10, merchant: 'Lunch', created_at: '2026-07-11T12:00:00.000Z' }),
+                sameKeyServerTxns,
+            ),
+        ).toBe(true);
+        expect(
+            isQueuedTxnOnServer(
+                queued({ amount: -10, merchant: 'Cinema', created_at: '2026-07-11T12:00:00.000Z' }),
+                sameKeyServerTxns,
+            ),
+        ).toBe(false);
+    });
+
+    it('matches by localId===server id regardless of amount (id short-circuit)', () => {
+        const q = queued({ localId: 'srv-1', amount: -50, created_at: '2026-07-11T09:00:00.000Z' });
+        expect(
+            isQueuedTxnOnServer(q, [
+                { id: 'srv-1', amount: -10, description: 'unrelated', created_at: '2020-01-01T00:00:00.000Z' },
+            ]),
+        ).toBe(true);
+    });
 });
 
 describe('applyOfflineQueueOverlay', () => {

@@ -60,6 +60,55 @@ function normalizeMerchant(value: string | null | undefined): string {
     return (value ?? '').trim().toLowerCase();
 }
 
+/** Amount+created_at exact-match bucket, keyed once per serverTxns list. */
+interface ServerTxnIndex {
+    idSet: Set<string>;
+    byAmountCreated: Map<string, OfflineOverlayServerTxn[]>;
+}
+
+function amountCreatedKey(amount: number | string, createdAt: string): string {
+    return `${Number(amount)}|${createdAt}`;
+}
+
+/**
+ * Build a lookup index over `serverTxns` ONCE so matching N queued rows
+ * against it is O(N + serverTxns) instead of O(N × serverTxns) (dashboard-
+ * freeze fix 1g — this used to be a `.some()` scan of the full server list
+ * inside a `.filter()` over the queue).
+ */
+function buildServerTxnIndex(serverTxns: OfflineOverlayServerTxn[]): ServerTxnIndex {
+    const idSet = new Set<string>();
+    const byAmountCreated = new Map<string, OfflineOverlayServerTxn[]>();
+    for (const s of serverTxns) {
+        if (s.id) idSet.add(s.id);
+        const key = amountCreatedKey(s.amount, s.created_at);
+        const bucket = byAmountCreated.get(key);
+        if (bucket) bucket.push(s);
+        else byAmountCreated.set(key, [s]);
+    }
+    return { idSet, byAmountCreated };
+}
+
+/** Same matching rules as isQueuedTxnOnServer, against a prebuilt index. */
+function matchesServerIndex(queued: OfflineTransaction, index: ServerTxnIndex): boolean {
+    if (queued.localId && index.idSet.has(queued.localId)) return true;
+
+    const bucket = index.byAmountCreated.get(amountCreatedKey(queued.amount, queued.created_at));
+    if (!bucket) return false;
+
+    const qMerchant = normalizeMerchant(queued.merchant);
+    for (const s of bucket) {
+        const sMerchant = normalizeMerchant(s.merchant);
+        const sDesc = normalizeMerchant(s.description);
+        if (qMerchant && (sMerchant === qMerchant || sDesc.includes(qMerchant) || sDesc.startsWith(qMerchant))) {
+            return true;
+        }
+        // Older server rows may only have description = merchant
+        if (!qMerchant && !sMerchant && !sDesc) return true;
+    }
+    return false;
+}
+
 /**
  * True when a queued row already appears on the server (same amount + created_at
  * + merchant fingerprint, or matching localId as id).
@@ -68,23 +117,7 @@ export function isQueuedTxnOnServer(
     queued: OfflineTransaction,
     serverTxns: OfflineOverlayServerTxn[],
 ): boolean {
-    const qMerchant = normalizeMerchant(queued.merchant);
-    const qAmount = Number(queued.amount);
-    const qCreated = queued.created_at;
-
-    return serverTxns.some((s) => {
-        if (s.id && s.id === queued.localId) return true;
-        if (Number(s.amount) !== qAmount) return false;
-        if (s.created_at !== qCreated) return false;
-        const sMerchant = normalizeMerchant(s.merchant);
-        const sDesc = normalizeMerchant(s.description);
-        if (qMerchant && (sMerchant === qMerchant || sDesc.includes(qMerchant) || sDesc.startsWith(qMerchant))) {
-            return true;
-        }
-        // Older server rows may only have description = merchant
-        if (!qMerchant && !sMerchant && !sDesc) return true;
-        return false;
-    });
+    return matchesServerIndex(queued, buildServerTxnIndex(serverTxns));
 }
 
 /** Queue rows that should still affect the UI (pending, not yet on server). */
@@ -93,9 +126,12 @@ export function getPendingOverlayTxns(
     serverTxns: OfflineOverlayServerTxn[],
     userId: string,
 ): OfflineTransaction[] {
+    // Index built ONCE per call, then reused for every queued row below —
+    // see buildServerTxnIndex.
+    const index = buildServerTxnIndex(serverTxns);
     return queue.filter((t) => {
         if (t.user_id !== userId) return false;
-        return !isQueuedTxnOnServer(t, serverTxns);
+        return !matchesServerIndex(t, index);
     });
 }
 
