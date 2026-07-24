@@ -4,7 +4,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import { useRouter, type Href } from 'expo-router';
 import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Pencil, Plus, ScanLine, SlidersHorizontal, Target, TrendingUp, Upload, Wallet, X, Zap } from 'lucide-react-native';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Profiler, useCallback, useEffect, useMemo, useRef, useState, type ProfilerOnRenderCallback } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Alert, Animated, InteractionManager, Modal, RefreshControl, ScrollView, StyleSheet, View, type GestureResponderEvent } from 'react-native';
 // Aliased to avoid colliding with RN's own `Animated` (already imported above,
 // used for pulseAnim) — reanimated drives the edit-mode widget layout/exit
@@ -119,6 +119,8 @@ import { formatBalance } from '../../lib/banking/trueLayer';
 import { syncAllBankProviders } from '../../lib/banking/enableBanking';
 import { clearImportHistoryOpenRequest, subscribeToImportHistoryRequests, clearBudgetModalOpenRequest, subscribeBudgetModalOpen } from '../../lib/dashboardEvents';
 import { getCachedTile, setCachedTile } from '../../lib/tileCache';
+import { isRenderStormTripwireEnabled } from '../../lib/featureFlags';
+import { reportRenderStormCommit } from '../../lib/renderStorm';
 
 interface CardAlert {
   id: string;
@@ -341,6 +343,13 @@ const asyncTileSkeletonStyles = StyleSheet.create({
     marginBottom: 18,
   },
 });
+
+// Phase 2 dashboard-freeze tripwire — module scope (stable reference, no
+// component state involved) so it never itself causes a re-render. Forwards
+// every commit to lib/renderStorm.ts's rolling-window detector.
+const handleDashboardProfilerRender: ProfilerOnRenderCallback = (id, _phase, actualDuration, _baseDuration, _startTime, commitTime) => {
+  reportRenderStormCommit(id, { id, actualDuration, commitTime });
+};
 
 export default function DashboardScreen() {
   const { data, loading, refreshing, error: dashboardError, refetch, refetchIfStale, updateBudget, lastFetchedAtRef, subscribeTransactionChanges } = useDashboardData();
@@ -2191,7 +2200,7 @@ export default function DashboardScreen() {
     }
   }
 
-  return (
+  const dashboardTree = (
     <BottomSheetModalProvider>
       <View style={styles.container}>
         <ScrollView
@@ -3079,6 +3088,14 @@ export default function DashboardScreen() {
       </View>
     </BottomSheetModalProvider>
   );
+
+  // Phase 2 dashboard-freeze tripwire. Zero overhead when off: no <Profiler>
+  // instrumentation is mounted at all, dashboardTree is returned as-is.
+  return isRenderStormTripwireEnabled() ? (
+    <Profiler id="dashboard" onRender={handleDashboardProfilerRender}>
+      {dashboardTree}
+    </Profiler>
+  ) : dashboardTree;
 }
 
 function NetWorthTile(props: {

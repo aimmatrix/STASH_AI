@@ -30,12 +30,20 @@ interface FeatureFlags {
      *  false via OTA (app.json extra.featureFlags) to instantly restore the old
      *  end-of-onboarding paywall if conversion regresses. */
     deferOnboardingPaywall: boolean;
+    /** Dashboard-freeze tripwire (lib/renderStorm.ts) — dev-gated React
+     *  Profiler on the dashboard screen root + tab layout that detects a
+     *  sustained render storm and reports it. Defaults OFF in production
+     *  (always on in __DEV__ regardless of this flag, same pattern as
+     *  `enableBanking`); flip true via OTA to monitor a specific release
+     *  without a native rebuild. */
+    renderStormTripwire: boolean;
 }
 
 const DEFAULT_FLAGS: FeatureFlags = {
     bankLinking: false,
     enableBanking: false,
     deferOnboardingPaywall: true,
+    renderStormTripwire: false,
 };
 
 function readRaw(): Partial<FeatureFlags> {
@@ -52,6 +60,10 @@ function resolve(): FeatureFlags {
             typeof raw.deferOnboardingPaywall === 'boolean'
                 ? raw.deferOnboardingPaywall
                 : DEFAULT_FLAGS.deferOnboardingPaywall,
+        renderStormTripwire:
+            typeof raw.renderStormTripwire === 'boolean'
+                ? raw.renderStormTripwire
+                : DEFAULT_FLAGS.renderStormTripwire,
     };
 }
 
@@ -72,6 +84,11 @@ export function isEnableBankingEnabled(): boolean {
 
 export function isOnboardingPaywallDeferred(): boolean {
     return FLAGS.deferOnboardingPaywall;
+}
+
+// Enabled in __DEV__ always; honours the OTA flag in production (default OFF).
+export function isRenderStormTripwireEnabled(): boolean {
+    return FLAGS.renderStormTripwire || __DEV__;
 }
 
 export function getAllFlags(): Readonly<FeatureFlags> {

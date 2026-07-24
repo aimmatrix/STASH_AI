@@ -1,11 +1,13 @@
 import * as Haptics from 'expo-haptics';
 import { Tabs } from 'expo-router';
 import { LayoutDashboard, MessageSquare, Target, User, Users } from 'lucide-react-native';
-import React from 'react';
+import React, { Profiler, type ProfilerOnRenderCallback } from 'react';
 import Header from '../../components/ui/Header';
 import { useTranslation } from '../../context/LanguageContext';
 import { usePendingFriendRequestCount } from '../../hooks/usePendingFriendRequestCount';
 import { useUnreadChatGroupCount } from '../../hooks/useUnreadChatGroupCount';
+import { isRenderStormTripwireEnabled } from '../../lib/featureFlags';
+import { reportRenderStormCommit } from '../../lib/renderStorm';
 
 const renderHeader = () => <Header />;
 
@@ -33,11 +35,18 @@ const screenOptions = {
   tabBarInactiveTintColor: '#666666',
 };
 
+// Phase 2 dashboard-freeze tripwire — module scope (stable reference, no
+// component state involved) so it never itself causes a re-render. Forwards
+// every commit to lib/renderStorm.ts's rolling-window detector.
+const handleTabLayoutProfilerRender: ProfilerOnRenderCallback = (id, _phase, actualDuration, _baseDuration, _startTime, commitTime) => {
+  reportRenderStormCommit(id, { id, actualDuration, commitTime });
+};
+
 export default function TabLayout() {
   const { count: pendingFriendRequests } = usePendingFriendRequestCount();
   const { count: unreadChatGroups } = useUnreadChatGroupCount();
   const { t } = useTranslation();
-  return (
+  const tabs = (
     <Tabs
       screenListeners={screenListeners}
       screenOptions={screenOptions}>
@@ -130,4 +139,12 @@ export default function TabLayout() {
       />
     </Tabs>
   );
+
+  // Zero overhead when the tripwire is off: no <Profiler> instrumentation is
+  // mounted at all, `tabs` is returned as-is (dashboard-freeze fix Phase 2).
+  return isRenderStormTripwireEnabled() ? (
+    <Profiler id="tab-layout" onRender={handleTabLayoutProfilerRender}>
+      {tabs}
+    </Profiler>
+  ) : tabs;
 }

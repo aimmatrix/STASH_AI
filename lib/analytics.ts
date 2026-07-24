@@ -529,6 +529,15 @@ export const Analytics = {
   goalWithdrawn: (p: { is_shared: boolean }) =>
     track('goal_withdrawn', p),
 
+  // Dashboard-freeze tripwire (Phase 2, 2026-07-24) — fires when
+  // lib/renderStorm.ts's rolling-window detector sees a SUSTAINED render
+  // storm (more than 25 commits within a rolling 3s window) on a
+  // dev-Profiler-wrapped surface. Rate-limited to once/minute per surface by
+  // the caller; carries the raw counts so a genuinely freezing surface is
+  // visible in the funnel without waiting on a support ticket.
+  renderStormDetected: (p: { surface: string; commits: number; avg_ms: number }) =>
+    track('render_storm_detected', p),
+
   /** Privacy-safe merchant fingerprint for scan-subscription analytics. */
   merchantHash(merchant: string): string | undefined {
     const n = merchant.trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
