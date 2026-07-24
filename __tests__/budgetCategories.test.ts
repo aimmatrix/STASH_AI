@@ -132,6 +132,28 @@ describe('canonicalizeTransactionCategory', () => {
         expect(canonicalizeTransactionCategory('Security Deposit')).toBe('Housing');
         expect(canonicalizeTransactionCategory('Holiday Fund')).toBe('Entertainment');
     });
+
+    // Regression guard for dashboard-freeze fix 1a: the keyword table was
+    // hoisted to module scope (built once) instead of being rebuilt inside
+    // the function on every call. Repeated calls — including interleaved
+    // calls with different inputs, which would surface any accidental
+    // shared-array mutation (sort/push/splice) on the hoisted table — must
+    // keep returning identical, correct results.
+    it('returns identical results across many repeated/interleaved calls (shared table is never mutated)', () => {
+        const cases: Array<[string, string]> = [
+            ['Debt Payment', 'Bills'],
+            ['Groceries', 'Food'],
+            ['Holiday Fund', 'Entertainment'],
+            ['Security Deposit', 'Housing'],
+            ['Utilities', 'Bills'],
+            ['xyzzy-unmatched', 'Other'],
+        ];
+        for (let i = 0; i < 25; i += 1) {
+            for (const [input, expected] of cases) {
+                expect(canonicalizeTransactionCategory(input)).toBe(expected);
+            }
+        }
+    });
 });
 
 describe('foldBudgetLinesToCanonical', () => {

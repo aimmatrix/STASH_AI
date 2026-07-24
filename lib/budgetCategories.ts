@@ -67,6 +67,25 @@ export function canonicalizeBudgetCategory(name: string): string {
 }
 
 /**
+ * Keyword rules for RAW TRANSACTIONS, evaluated in order — first match wins.
+ * Hoisted to module scope exactly like `KEYWORD_RULES` above so this table is
+ * built ONCE, not re-allocated on every `canonicalizeTransactionCategory`
+ * call (previously rebuilt per call × 2 call sites × every transaction in a
+ * dashboard fetch — dashboard-freeze fix 1a).
+ */
+const TRANSACTION_KEYWORD_RULES: [RegExp, string][] = [
+    [/\bdebt payment\b|loan repayment/, 'Bills'],
+    [/subscript|streaming/, 'Subscriptions'],
+    [/health|medical|dental|gym|fitness|wellness|pharmacy|doctor|therapy/, 'Health'],
+    [/\bbills?\b|utilit|insurance|electric|\bgas\b|water|internet|broadband|phone|mobile|energy|council tax|wifi/, 'Bills'],
+    [/security deposit|rent|mortgage|housing|\bhome\b|property|\bboard\b|accommodation/, 'Housing'],
+    [/food|grocer|dining|restaurant|takeaway|takeout|take-out|coffee|cafe|café|eating|meal|supermarket|snack/, 'Food'],
+    [/transport|commut|fuel|petrol|gasoline|\bcar\b|uber|taxi|train|\bbus\b|parking|vehicle|toll/, 'Transport'],
+    [/shop|cloth|grooming|personal care|beauty|apparel|wardrobe|luxury good|cosmetic/, 'Shopping'],
+    [/entertain|hobb|leisure|social|going out|night|cinema|movie|music|sport|recreation|holiday|vacation|travel|experience|event|\bfun\b/, 'Entertainment'],
+];
+
+/**
  * Conservative mapper for RAW TRANSACTIONS. Budget suggestions can safely use
  * broad terms such as "house deposit" or "holiday fund"; transaction rows
  * cannot — a real security deposit is Housing spend, not Savings. Keep this
@@ -79,18 +98,7 @@ export function canonicalizeTransactionCategory(name: string): string {
     if (exact) return exact;
 
     const lower = trimmed.toLowerCase().replace(/[_-]+/g, ' ');
-    const rules: [RegExp, string][] = [
-        [/\bdebt payment\b|loan repayment/, 'Bills'],
-        [/subscript|streaming/, 'Subscriptions'],
-        [/health|medical|dental|gym|fitness|wellness|pharmacy|doctor|therapy/, 'Health'],
-        [/\bbills?\b|utilit|insurance|electric|\bgas\b|water|internet|broadband|phone|mobile|energy|council tax|wifi/, 'Bills'],
-        [/security deposit|rent|mortgage|housing|\bhome\b|property|\bboard\b|accommodation/, 'Housing'],
-        [/food|grocer|dining|restaurant|takeaway|takeout|take-out|coffee|cafe|café|eating|meal|supermarket|snack/, 'Food'],
-        [/transport|commut|fuel|petrol|gasoline|\bcar\b|uber|taxi|train|\bbus\b|parking|vehicle|toll/, 'Transport'],
-        [/shop|cloth|grooming|personal care|beauty|apparel|wardrobe|luxury good|cosmetic/, 'Shopping'],
-        [/entertain|hobb|leisure|social|going out|night|cinema|movie|music|sport|recreation|holiday|vacation|travel|experience|event|\bfun\b/, 'Entertainment'],
-    ];
-    for (const [pattern, canonical] of rules) {
+    for (const [pattern, canonical] of TRANSACTION_KEYWORD_RULES) {
         if (pattern.test(lower)) return canonical;
     }
     return 'Other';
