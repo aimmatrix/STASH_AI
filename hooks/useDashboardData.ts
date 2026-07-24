@@ -195,6 +195,17 @@ export type TransactionChangeHandler = (payload: {
 export { computeBankNetWorth } from '../lib/bankNetWorth';
 export type { BankNetWorthRow, BankNetWorthResult } from '../lib/bankNetWorth';
 
+// One-time wallet-sync (see the `walletBalance === 0` block below) retries on
+// every load until it succeeds, by design — a transient failure must not
+// permanently skip a real sync. But an app session with a persistently
+// failing select/update must not keep re-hitting the DB on every single
+// focus/refetch during that session. Module-level so it survives hook
+// remounts within one JS process but resets on a fresh app launch — the
+// cross-load retry intent survives cold starts; only same-session hammering
+// is capped (dashboard-freeze fix 1h).
+const WALLET_SYNC_MAX_ATTEMPTS_PER_SESSION = 3;
+let walletSyncAttemptsThisSession = 0;
+
 export function useDashboardData() {
     const [data, setData] = useState<DashboardData | null>(IS_DEMO ? DEMO_DASHBOARD_DATA : null);
     const [loading, setLoading] = useState(!IS_DEMO);
@@ -443,9 +454,11 @@ export function useDashboardData() {
             if (walletBalance === 0) {
                 const walletSyncKey = `wallet_synced:${user.id}`;
                 const alreadySynced = await AsyncStorage.getItem(walletSyncKey);
-                if (alreadySynced !== '1') {
+                if (alreadySynced !== '1' && walletSyncAttemptsThisSession < WALLET_SYNC_MAX_ATTEMPTS_PER_SESSION) {
+                    walletSyncAttemptsThisSession += 1;
                     // Only mark the one-time sync done after a confirmed outcome —
-                    // a failed select/update must retry on a later load.
+                    // a failed select/update must retry on a later load, up to
+                    // WALLET_SYNC_MAX_ATTEMPTS_PER_SESSION times this session.
                     let syncSettled = false;
                     // Wallet transactions only — bank-linked rows (bank_account_id
                     // set) track the bank's own balance and must never fold into
@@ -515,7 +528,13 @@ export function useDashboardData() {
                 .select('*, is_one_off')
                 .eq('user_id', user.id)
                 .gte('created_at', transactionStart)
-                .order('created_at', { ascending: false });
+                .order('created_at', { ascending: false })
+                // Defensive cap — the window (transactionStart..now) is already
+                // bounded by month/pay-cycle/week start, so this should never
+                // bind in practice; it exists only to stop a pathological
+                // account (e.g. a stuck import loop) from pulling an unbounded
+                // result set into a single render pass (dashboard-freeze fix 1k).
+                .limit(1500);
 
             // FAIL CLOSED on the safe-to-spend-critical inputs (audit F8): a
             // failed read must not silently become a zero input — zero
@@ -643,8 +662,16 @@ export function useDashboardData() {
             // Exclude internal pot/goal transfers — those are already accounted
             // for via totalLocked / totalGoalContributions, so counting them as
             // "spend" double-deducts the same move (bug: "money moved twice").
-            const totalSpentThisMonth = monthTransactions
-                .filter(t => isCountableSpend(t) && !isForeignLinkedTxn(t, homeCurrency))
+            //
+            // Filtered once and reused below for the category breakdown
+            // (categorySpending) — identical predicate over the same array, so
+            // this collapses two full-array passes into one (dashboard-freeze
+            // fix 1k). Money math is bit-identical: both consumers iterate this
+            // exact filtered list, in the same order, exactly as their own
+            // separate `.filter()` calls did before.
+            const spendableMonthTransactions = monthTransactions
+                .filter(t => isCountableSpend(t) && !isForeignLinkedTxn(t, homeCurrency));
+            const totalSpentThisMonth = spendableMonthTransactions
                 .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
 
             const totalSpentThisPayCycle = sts.cycleSpent;
@@ -886,10 +913,11 @@ export function useDashboardData() {
                 : monthlyIncome;
             const netSavings = reviewIncome - totalSpentThisMonth;
 
-            // Monthly Review: Category Spending Aggregation
+            // Monthly Review: Category Spending Aggregation — reuses
+            // spendableMonthTransactions computed above (identical filter, see
+            // the comment there).
             const categorySpending: Record<string, number> = {};
-            monthTransactions
-                .filter(t => isCountableSpend(t) && !isForeignLinkedTxn(t, homeCurrency))
+            spendableMonthTransactions
                 .forEach(t => {
                     const category = canonicalizeTransactionCategory(t.category || 'Other');
                     categorySpending[category] = (categorySpending[category] || 0) + Math.abs(Number(t.amount));
@@ -906,14 +934,19 @@ export function useDashboardData() {
                 return d >= week.start && d < week.end;
             };
 
-            const weeklySpending = allTransactions
-                .filter(t => inThisWeek(t) && isCountableSpend(t) && !isForeignLinkedTxn(t, homeCurrency))
+            // Filtered once and reused below for the category breakdown
+            // (weeklyCategorySpending) — identical predicate over the same
+            // array, collapsed into one pass (dashboard-freeze fix 1k; same
+            // bit-identical reasoning as spendableMonthTransactions above).
+            const spendableWeekTransactions = allTransactions
+                .filter(t => inThisWeek(t) && isCountableSpend(t) && !isForeignLinkedTxn(t, homeCurrency));
+            const weeklySpending = spendableWeekTransactions
                 .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
 
-            // Calculate Weekly Spending by Category
+            // Calculate Weekly Spending by Category — reuses
+            // spendableWeekTransactions computed above.
             const weeklyCategorySpending: Record<string, number> = {};
-            allTransactions
-                .filter(t => inThisWeek(t) && isCountableSpend(t) && !isForeignLinkedTxn(t, homeCurrency))
+            spendableWeekTransactions
                 .forEach(t => {
                     const category = canonicalizeTransactionCategory(t.category || 'Other');
                     weeklyCategorySpending[category] = (weeklyCategorySpending[category] || 0) + Math.abs(Number(t.amount));
@@ -1223,15 +1256,29 @@ export function useDashboardData() {
     }, [fetchData]);
 
     useEffect(() => {
+        // Re-key the channel whenever the authenticated user actually changes
+        // (sign-out, account switch) instead of resolving the id ONCE via
+        // getUser() at mount. This hook's effects can outlive a single
+        // account, so a one-time-resolved filter would keep listening on the
+        // PREVIOUS user's transactions/bank_accounts rows forever after a
+        // sign-out or account switch (dashboard-freeze fix 1i; analog: the
+        // onAuthStateChange reset pattern in hooks/useGoals.tsx).
         let channel: ReturnType<typeof supabase.channel> | null = null;
+        let trackedUserId: string | null | undefined = undefined;
 
-        supabase.auth.getUser().then(({ data: { user } }) => {
-            if (!user) return;
+        const teardownChannel = () => {
+            if (channel) {
+                supabase.removeChannel(channel);
+                channel = null;
+            }
+        };
+
+        const setupChannelForUser = (userId: string) => {
             channel = supabase
                 .channel('dashboard-transactions')
                 .on(
                     'postgres_changes',
-                    { event: '*', schema: 'public', table: 'transactions', filter: `user_id=eq.${user.id}` },
+                    { event: '*', schema: 'public', table: 'transactions', filter: `user_id=eq.${userId}` },
                     (payload: any) => {
                         // Notify for ANY bank-imported transaction (has bank_account_id).
                         // Previously gated on is_verified=false but bank-imported rows
@@ -1268,13 +1315,24 @@ export function useDashboardData() {
                         event: '*',
                         schema: 'public',
                         table: 'bank_accounts',
-                        filter: `user_id=eq.${user.id}`,
+                        filter: `user_id=eq.${userId}`,
                     },
                     () => {
                         scheduleDebouncedRefetch();
                     },
                 )
                 .subscribe();
+        };
+
+        const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+            const nextUserId = session?.user?.id ?? null;
+            const prevUserId = trackedUserId;
+            trackedUserId = nextUserId;
+
+            if (prevUserId === nextUserId) return;
+
+            teardownChannel();
+            if (nextUserId) setupChannelForUser(nextUserId);
         });
 
         return () => {
@@ -1282,7 +1340,8 @@ export function useDashboardData() {
                 clearTimeout(refetchDebounceRef.current);
                 refetchDebounceRef.current = null;
             }
-            if (channel) supabase.removeChannel(channel);
+            sub.subscription.unsubscribe();
+            teardownChannel();
         };
     }, [scheduleDebouncedRefetch]);
 
