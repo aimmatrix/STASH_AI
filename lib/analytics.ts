@@ -535,7 +535,15 @@ export const Analytics = {
   // dev-Profiler-wrapped surface. Rate-limited to once/minute per surface by
   // the caller; carries the raw counts so a genuinely freezing surface is
   // visible in the funnel without waiting on a support ticket.
-  renderStormDetected: (p: { surface: string; commits: number; avg_ms: number }) =>
+  renderStormDetected: (p: {
+    surface: string;
+    commits: number;
+    avg_ms: number;
+    /** Which trigger fired: many commits vs the window being mostly rendering. */
+    reason?: 'commit_rate' | 'saturation';
+    /** Share of the detection window spent inside React commits, percent. */
+    duty_pct?: number;
+  }) =>
     track('render_storm_detected', p),
 
   /** Privacy-safe merchant fingerprint for scan-subscription analytics. */

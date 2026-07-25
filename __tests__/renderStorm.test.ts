@@ -126,6 +126,10 @@ describe('reportRenderStormCommit (reporting + rate limit + per-surface isolatio
       surface: 'dashboard',
       commits: STORM_COMMIT_THRESHOLD + 1,
       avg_ms: 10,
+      // 26 cheap commits = 260ms of the 3s window, so this is the commit-rate
+      // shape, not saturation.
+      reason: 'commit_rate',
+      duty_pct: 9,
     });
   });
 
@@ -175,5 +179,35 @@ describe('reportRenderStormCommit (reporting + rate limit + per-surface isolatio
   it('never throws even if Analytics.renderStormDetected itself throws', () => {
     Analytics.renderStormDetected.mockImplementation(() => { throw new Error('posthog down'); });
     expect(() => feedStorm('dashboard', 1000)).not.toThrow();
+  });
+
+  // Regression: the shape of the freeze this tripwire exists to catch.
+  // Measured from the 2026-07-24 incident's telemetry — ~170ms per commit,
+  // i.e. ~6 commits/s. That is UNDER the commit-rate threshold (25 per 3s),
+  // so a count-only detector reported nothing while the thread was pinned.
+  it('reports the 2026-07-24 livelock shape: expensive commits UNDER the commit-rate threshold', () => {
+    const COMMIT_MS = 170;
+    let at = 1000;
+    // 3s of the real cadence — deliberately fewer commits than the rate
+    // threshold, to prove the saturation trigger is what catches this.
+    const commits = Math.floor(STORM_WINDOW_MS / COMMIT_MS); // 17
+    expect(commits).toBeLessThanOrEqual(STORM_COMMIT_THRESHOLD);
+
+    for (let i = 0; i < commits; i += 1) {
+      reportRenderStormCommit('dashboard', { id: 'dashboard', actualDuration: COMMIT_MS, commitTime: at });
+      at += COMMIT_MS;
+    }
+
+    expect(Analytics.renderStormDetected).toHaveBeenCalledTimes(1);
+    expect(Analytics.renderStormDetected).toHaveBeenCalledWith(
+      expect.objectContaining({ surface: 'dashboard', reason: 'saturation' }),
+    );
+  });
+
+  it('does not report a single pathological long commit as a storm', () => {
+    // One 2.5s commit owns most of the window but is not a storm — a heavy
+    // first paint or modal mount must not trip the saturation trigger.
+    reportRenderStormCommit('dashboard', { id: 'dashboard', actualDuration: 2_500, commitTime: 1000 });
+    expect(Analytics.renderStormDetected).not.toHaveBeenCalled();
   });
 });

@@ -25,6 +25,24 @@ export const STORM_COMMIT_THRESHOLD = 25;
 export const STORM_WINDOW_MS = 3_000;
 /** Don't re-report the same surface more than once per this interval. */
 export const STORM_REPORT_COOLDOWN_MS = 60_000;
+/**
+ * Second trigger: fraction of the rolling window that must be spent INSIDE
+ * React commits to count as a storm on duration alone.
+ *
+ * Why a count-only detector is not enough — the 2026-07-24 freeze ran at
+ * ~170ms per commit, i.e. ~6 commits/s. That is comfortably UNDER
+ * STORM_COMMIT_THRESHOLD (25 per 3s ≈ 8.3/s), yet the JS thread was ~100%
+ * occupied rendering and no press could ever be recognised. A livelock built
+ * from EXPENSIVE renders has a LOW commit rate and a HIGH duty cycle, which is
+ * the exact inverse of the classic cheap-setState-loop shape, so the tripwire
+ * has to watch both.
+ */
+export const STORM_SATURATION_RATIO = 0.6;
+/**
+ * Floor for the saturation trigger, so one pathological long commit (a big
+ * first paint, a heavy modal mount) can't report a storm on its own.
+ */
+export const STORM_SATURATION_MIN_COMMITS = 5;
 
 /** One React Profiler commit, reduced to the fields the detector needs. */
 export interface RenderStormCommit {
@@ -37,6 +55,16 @@ export interface RenderStormCommit {
 export interface RenderStormSummary {
     commits: number;
     avgMs: number;
+    /** Total ms spent inside commits within the retained window. */
+    totalMs: number;
+    /**
+     * Which trigger fired. `commit_rate` = many commits (classic render loop);
+     * `saturation` = the window is mostly spent rendering (few but expensive
+     * commits — the livelock shape). Reported so the log says which failure
+     * mode this is, since the fix differs: cut re-render triggers vs cut
+     * per-render cost.
+     */
+    reason: 'commit_rate' | 'saturation';
 }
 
 /**
@@ -57,12 +85,26 @@ export class RenderStormTracker {
             this.commits.shift();
         }
 
-        if (this.commits.length <= STORM_COMMIT_THRESHOLD) return null;
-
         const totalMs = this.commits.reduce((sum, c) => sum + c.actualDuration, 0);
+
+        // Trigger A — classic render loop: lots of (usually cheap) commits.
+        const overCommitRate = this.commits.length > STORM_COMMIT_THRESHOLD;
+        // Trigger B — saturation livelock: fewer, expensive commits that own
+        // most of the window. See STORM_SATURATION_RATIO for why A alone misses
+        // the failure this tripwire was built for.
+        const saturated =
+            this.commits.length >= STORM_SATURATION_MIN_COMMITS &&
+            totalMs >= STORM_WINDOW_MS * STORM_SATURATION_RATIO;
+
+        if (!overCommitRate && !saturated) return null;
+
         return {
             commits: this.commits.length,
             avgMs: totalMs / this.commits.length,
+            totalMs,
+            // Saturation is the more actionable label when both hold: it means
+            // per-render COST is the problem, not just trigger frequency.
+            reason: saturated ? 'saturation' : 'commit_rate',
         };
     }
 
@@ -130,12 +172,19 @@ export function reportRenderStormCommit(
         .slice(0, 3)
         .map(([id, count]) => `${id}×${count}`);
 
+    const dutyPct = Math.round((summary.totalMs / STORM_WINDOW_MS) * 100);
     console.error(
-        `[renderStorm] ${surface}: ${summary.commits} commits in ${STORM_WINDOW_MS}ms ` +
-        `(avg ${avg_ms}ms/commit, top: ${topIds.join(', ')})`,
+        `[renderStorm] ${surface} (${summary.reason}): ${summary.commits} commits in ${STORM_WINDOW_MS}ms ` +
+        `(avg ${avg_ms}ms/commit, ${dutyPct}% of the window spent rendering, top: ${topIds.join(', ')})`,
     );
     try {
-        Analytics.renderStormDetected({ surface, commits: summary.commits, avg_ms });
+        Analytics.renderStormDetected({
+            surface,
+            commits: summary.commits,
+            avg_ms,
+            reason: summary.reason,
+            duty_pct: dutyPct,
+        });
     } catch {
         // Analytics must never crash the app.
     }
