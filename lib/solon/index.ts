@@ -13,6 +13,12 @@ export {
     type ReactiveTxnInput,
     type ReactiveRuleHit,
 } from './impulseRules';
+export {
+    buildImpulseSeedMessage,
+    decodeImpulseHandoff,
+    encodeImpulseHandoff,
+    type SolonImpulseHandoff,
+} from './impulseSeed';
 export { loadSolonSpendContext, type SolonSpendContext } from './loadSpendContext';
 export { useSolonPreCheck } from './useSolonPreCheck';
 export type { SolonVerdict, SolonVerdictData } from './verdictTypes';

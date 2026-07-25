@@ -18,7 +18,9 @@ import { Text } from './Text';
 import { useRouter } from 'expo-router';
 import { CATEGORIES } from '../constants/Categories';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
+import { encodeImpulseHandoff } from '../lib/solon/impulseSeed';
 import { useSolonPreCheck } from '../lib/solon/useSolonPreCheck';
+import { Analytics } from '../lib/analytics';
 import type { SolonVerdictData } from '../lib/solon/verdictTypes';
 import { SolonVerdictCard } from './SolonVerdictCard';
 
@@ -94,21 +96,22 @@ export function SolonImpulseModal({ visible, onClose, currencySymbol = '$' }: So
         setShowResult(true);
     };
 
+    // Hand off to Solon's *text* chat, not Atlas — this is Solon's verdict, and
+    // the user asked to keep talking about it. The payload carries the verdict so
+    // the chat can't contradict the card they're looking at (lib/solon/impulseSeed).
     const handleDiscuss = () => {
-        const seed = item
-            ? `I'm thinking of buying ${item} for ${currencySymbol}${amountSafe.toFixed(2)} (${category}). What do you reckon?`
-            : `I'm thinking of an impulse purchase: ${currencySymbol}${amountSafe.toFixed(2)} on ${category.toLowerCase()}. What do you reckon?`;
-        const payload = encodeURIComponent(JSON.stringify({
+        const payload = encodeImpulseHandoff({
             kind: 'pre_spend',
             item,
             amount: amountSafe,
             category,
             verdict: verdict.verdict,
             reason: preCheck.reason || '',
-            seed,
-        }));
+            currencySymbol,
+        });
+        try { Analytics.solonTextTapped({ source: 'verdict_card', seeded: true }); } catch { /* best-effort */ }
         handleClose();
-        router.push(`/assistant/atlas?solonImpulse=${payload}` as never);
+        router.push(`/assistant/solon?solonImpulse=${payload}` as never);
     };
 
     return (

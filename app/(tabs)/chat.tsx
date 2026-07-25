@@ -281,6 +281,42 @@ const ChatRow = memo(function ChatRow({
     );
 });
 
+// The impulse door. Deliberately NOT a third button on the coach card — three
+// co-equal choices is the exact activation-path confusion the card above was
+// built to remove. This is framed as an *intent* ("about to buy something?"),
+// which is the job the user actually arrives with, and it opens Solon's text
+// chat so they can talk it out without having to take a call.
+const ImpulseRow = memo(function ImpulseRow({
+    hasUnread,
+    onPress,
+}: {
+    hasUnread: boolean;
+    onPress: () => void;
+}) {
+    return (
+        <Pressable
+            onPress={onPress}
+            accessibilityRole="button"
+            accessibilityLabel={translateUiString('About to buy something? Talk it through with Solon')}
+            style={styles.impulseRow}
+        >
+            <View style={styles.impulseAvatar}>
+                <Text style={styles.impulseAvatarEmoji}>🦉</Text>
+            </View>
+            <View style={styles.impulseText}>
+                <Text style={styles.impulseTitle} numberOfLines={1}>
+                    {translateUiString('About to buy something?')}
+                </Text>
+                <Text style={styles.impulseSubtitle} numberOfLines={2}>
+                    {translateUiString('Talk it through with Solon — no call needed')}
+                </Text>
+            </View>
+            {hasUnread ? <View style={styles.impulseUnreadDot} /> : null}
+            <ChevronRight size={18} color={COLORS.textMuted} />
+        </Pressable>
+    );
+});
+
 export default function ChatList() {
     const { goals, loading: goalsLoading, refetch: refetchGoals } = useGoals();
     const params = useLocalSearchParams<{ solonImpulse?: string; solonFlag?: string }>();
@@ -290,13 +326,18 @@ export default function ChatList() {
     const freeCallBadgeShownRef = useRef(false);
 
     // Forward legacy deep-links that used to land on the Atlas chat directly.
+    // A pre-spend handoff belongs to Solon, not Atlas — Atlas never read the
+    // payload, so these links used to open an empty chat with the verdict
+    // silently discarded. solonFlag keeps its existing Atlas destination.
     useEffect(() => {
-        const qs: string[] = [];
-        if (params.solonImpulse) qs.push(`solonImpulse=${encodeURIComponent(params.solonImpulse)}`);
-        if (params.solonFlag) qs.push(`solonFlag=${encodeURIComponent(params.solonFlag)}`);
-        if (qs.length > 0) {
-            const url = `/assistant/atlas?${qs.join('&')}`;
-            router.replace(url as never);
+        if (params.solonImpulse) {
+            router.replace(
+                `/assistant/solon?solonImpulse=${encodeURIComponent(params.solonImpulse)}` as never,
+            );
+            return;
+        }
+        if (params.solonFlag) {
+            router.replace(`/assistant/atlas?solonFlag=${encodeURIComponent(params.solonFlag)}` as never);
         }
     }, [params.solonImpulse, params.solonFlag]);
 
@@ -320,10 +361,12 @@ export default function ChatList() {
         }
     }, [refetchGoals, refreshPreviews]);
 
-    // A proactive coach message lands as 'new_message' on either persona's
-    // conversation row; surface it on the single coach card so the nudge isn't lost.
-    const coachHasUnread =
-        assistants.atlas.status === 'new_message' || assistants.solon.status === 'new_message';
+    // Each persona's unread now sits on the door that actually opens it. The
+    // card used to OR both in, but Message hard-routed to Atlas — so a proactive
+    // Solon nudge lit the coach dot and then sent the user to the wrong chat,
+    // leaving the message unread and the dot stuck on.
+    const coachHasUnread = assistants.atlas.status === 'new_message';
+    const solonHasUnread = assistants.solon.status === 'new_message';
 
     // Growth plan #7 — surface the one free Solon call on the Coach card for
     // eligible free users. Re-check on mount so a spent call clears the badge.
@@ -373,6 +416,15 @@ export default function ChatList() {
         await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
         router.push(access.isFreeCall ? '/solon-call?freeCall=1' : '/solon-call');
     }, []);
+
+    // Text door to Solon. No pre-spend payload here — the user hasn't named a
+    // purchase yet, so Solon's own opener does the asking.
+    const openSolonText = useCallback(() => {
+        Haptics.selectionAsync();
+        try { Analytics.solonTextTapped({ source: 'chat_row', seeded: false }); } catch { /* best-effort */ }
+        markOpenedLocal('assistant', 'solon');
+        router.push('/assistant/solon' as never);
+    }, [markOpenedLocal]);
 
     const openSimulator = useCallback(() => {
         Haptics.selectionAsync();
@@ -428,10 +480,11 @@ export default function ChatList() {
                     onMessage={openMessage}
                     onCall={startCall}
                 />
+                <ImpulseRow hasUnread={solonHasUnread} onPress={openSolonText} />
                 <ToolsSection onSimulator={openSimulator} />
             </View>
         ),
-        [coachHasUnread, showFreeCallOffer, openMessage, startCall, openSimulator],
+        [coachHasUnread, solonHasUnread, showFreeCallOffer, openMessage, startCall, openSolonText, openSimulator],
     );
 
     const chatDataLoading = goalsLoading || previewsLoading;
@@ -492,6 +545,59 @@ const styles = StyleSheet.create({
         paddingBottom: 32,
     },
     // ── Coach front door ────────────────────────────────────────────────
+    // Quieter than the coach card by design — a secondary intent, not a rival
+    // front door. Flat surface, no emerald border, smaller avatar.
+    impulseRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        marginHorizontal: ROW_HORIZONTAL_PADDING,
+        marginTop: 8,
+        marginBottom: 4,
+        paddingVertical: 12,
+        paddingHorizontal: 14,
+        borderRadius: 16,
+        backgroundColor: COLORS.surfaceAlt,
+        borderWidth: 1,
+        borderColor: COLORS.border,
+    },
+    impulseAvatar: {
+        width: 40,
+        height: 40,
+        borderRadius: 20,
+        marginRight: 12,
+        backgroundColor: 'rgba(245,158,11,0.12)',
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderWidth: 1,
+        borderColor: 'rgba(245,158,11,0.26)',
+    },
+    impulseAvatarEmoji: {
+        fontSize: 20,
+        lineHeight: 24,
+    },
+    impulseText: {
+        flex: 1,
+        minWidth: 0,
+    },
+    impulseTitle: {
+        color: COLORS.text,
+        fontSize: 15,
+        fontFamily: 'Inter_600SemiBold',
+        marginBottom: 2,
+    },
+    impulseSubtitle: {
+        color: COLORS.textMuted,
+        fontSize: 12.5,
+        lineHeight: 17,
+        fontFamily: 'Inter_400Regular',
+    },
+    impulseUnreadDot: {
+        width: 8,
+        height: 8,
+        borderRadius: 4,
+        backgroundColor: COLORS.emerald,
+        marginRight: 8,
+    },
     coachCard: {
         marginHorizontal: ROW_HORIZONTAL_PADDING,
         marginTop: 12,

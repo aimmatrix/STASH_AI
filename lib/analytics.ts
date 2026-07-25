@@ -211,6 +211,14 @@ export const Analytics = {
   // surface. Added the dashboard surface 2026-06-29.
   coachCallTapped: (props?: { source?: 'dashboard' | 'chat' | 'first_wins' }) =>
     track('coach_call_tapped', props),
+  // The text door to Solon's impulse coaching. Framed as an intent ("about to
+  // buy something?") rather than a third persona, so the one-coach card above it
+  // keeps working. `source` = 'chat_row' (Chat-tab intent row) or
+  // 'verdict_card' (Discuss on an existing pre-spend verdict). `seeded` is true
+  // when a rule-engine verdict rode along and auto-sent the opening message.
+  // Added 2026-07-25.
+  solonTextTapped: (props?: { source?: 'chat_row' | 'verdict_card'; seeded?: boolean }) =>
+    track('solon_text_tapped', props),
 
   // Monetisation
   // `trigger` = what surfaced the paywall (e.g. 'atlas_limit', 'value_moment',

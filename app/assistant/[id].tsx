@@ -28,7 +28,9 @@ import { safeParseGeminiResponse, scrubAtlasReply } from '../../lib/api/geminiWr
 import { NEW_CONVERSATION_INACTIVITY_MS, shouldResumeConversation } from '../../lib/chatSession';
 import { AtlasResponse, getAtlasResponse, isAtlasErrorReply } from '../../lib/gemini_v2';
 import { executeAtlasActions, type AtlasActionResult } from '../../lib/atlasActions';
+import { buildImpulseSeedMessage, decodeImpulseHandoff } from '../../lib/solon/impulseSeed';
 import { canCreateGoal, canCreatePot, canUseAtlas, canUseSolonCall, getSubscriptionStatus, ensureStashProSync, canCreateNewConversation, formatTimeUntilReset } from '../../lib/subscription';
+import { subscribeToSubscriptionChanges } from '../../lib/subscriptionEvents';
 import { Analytics, markActivatedOnce } from '../../lib/analytics';
 import { markFirstReadDone } from '../../lib/firstWins';
 import { hasSeenNudge, markNudgeSeen, NUDGE_KEYS } from '../../lib/featureNudges';
@@ -492,7 +494,7 @@ const ThinkingLabel = memo(function ThinkingLabel({ labels }: { labels: readonly
 
 export default function Chat() {
     const { user } = useAuth();
-    const params = useLocalSearchParams<{ id?: string; ask?: string }>();
+    const params = useLocalSearchParams<{ id?: string; ask?: string; solonImpulse?: string }>();
     const persona: Persona = useMemo(() => resolvePersona(params.id), [params.id]);
     const personaMeta = PERSONA_META[persona];
     const insets = useSafeAreaInsets();
@@ -586,6 +588,13 @@ export default function Chat() {
     // function, not itself reactive) can read the *latest* value instead of
     // whatever was captured in its closure at call time.
     const currentConversationIdRef = useRef<string | null>(null);
+    // Set when executeSend adopts a conversation it just created for this send.
+    // The thread on screen already IS that conversation's thread (optimistic user
+    // bubble + the reply landing into it), so the null → id transition must NOT
+    // run the usual "conversation changed" reset + refetch — that wipe-and-reload
+    // is what made a just-sent message vanish and come back (sent → cancelled →
+    // sent, or an apparent double send). Cleared by loadMessages on the skip.
+    const adoptedConversationIdRef = useRef<string | null>(null);
 
     // Planner state
     const potSheetRef = useRef<BottomSheet>(null);
@@ -1210,6 +1219,34 @@ export default function Chat() {
     // Re-fetch whenever the screen gains focus
     useFocusEffect(useCallback(() => { fetchContext(); }, [fetchContext]));
 
+    // ── Entitlement resolves on its own, immediately ─────────────────────────
+    // fetchContext refreshes Pro too, but only at the *tail* of its ~15 reads, so
+    // on a cold open `isPro` stayed null (= "unresolved") for seconds. Anything
+    // that rendered its locked state while unresolved therefore flashed a lock at
+    // a paying subscriber and then quietly un-locked. Resolve entitlement in its
+    // own effect the moment the screen mounts, and re-read it whenever anything
+    // fires notifySubscriptionsChanged() (purchase, restore, referral grant) so it
+    // flips live instead of waiting for a blur→focus cycle.
+    // Keyed on the id, not the `user` object: this effect owns a subscription, so
+    // re-running it on a mere identity change would churn listeners every render.
+    const authUserId = user?.id;
+    useEffect(() => {
+        if (!authUserId) return;
+        let cancelled = false;
+        // No forceSync: RevenueCat's entitlement read is live either way —
+        // forceSync only re-writes the Supabase mirror, which fetchContext still
+        // forces once per focus.
+        const resolvePro = async () => {
+            try {
+                const { isPro: proStatus } = await getSubscriptionStatus();
+                if (!cancelled) setIsPro(proStatus);
+            } catch { /* leave unresolved — fetchContext's forced read retries */ }
+        };
+        void resolvePro();
+        const unsubscribe = subscribeToSubscriptionChanges(() => { void resolvePro(); });
+        return () => { cancelled = true; unsubscribe(); };
+    }, [authUserId]);
+
     // Affordability AMBER → "Go ahead" / "Add as planned expense": the user has
     // decided to make the purchase, so we log it as a one-off expense (type drives
     // the balance update — see cerebrum transactions.type) and refresh the chat
@@ -1330,6 +1367,17 @@ export default function Chat() {
     // Load chat history for current conversation
     const loadMessages = useCallback(async () => {
         if (!user) return;
+
+        // A send just created this conversation and adopted its id — the thread on
+        // screen is already correct. Skip the reload, and crucially do NOT bump
+        // loadGenRef below: that counter is what the in-flight executeSend's
+        // stillCurrent() compares against, so bumping it here would make the send
+        // treat itself as stale and silently drop the assistant reply.
+        if (adoptedConversationIdRef.current && adoptedConversationIdRef.current === currentConversationId) {
+            adoptedConversationIdRef.current = null;
+            setLoading(false);
+            return;
+        }
 
         // A2 — generation guard. If another loadMessages call starts (a fast
         // conversation switch) before this one's fetch resolves, `gen` goes
@@ -1650,13 +1698,24 @@ export default function Chat() {
         await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
 
         let convId = currentConversationId;
-        let newlyCreatedConvId: string | null = null;
 
         if (!convId) {
             const newConv = await createNewConversation(userMessage);
             if (!newConv) { setSending(false); isSendingRef.current = false; return; }
             convId = newConv.id;
-            newlyCreatedConvId = convId;
+            // Adopt the new conversation NOW rather than after the AI round-trip.
+            // Deferring it (the old `finally`) meant the id flipped null → convId
+            // only once the reply had landed, and that transition ran the
+            // "conversation changed" reset: the thread was cleared and re-fetched,
+            // so the message the user had just sent visibly disappeared and came
+            // back. Pre-arming the three guards below makes the transition inert —
+            // no wipe, no refetch, no auto-resume of a different thread landing on
+            // top of this one.
+            adoptedConversationIdRef.current = convId;
+            prevConversationIdRef.current = convId;
+            currentConversationIdRef.current = convId;
+            explicitConversationRef.current = true;
+            setCurrentConversationId(convId);
         } else {
             if (messages.length === 0) {
                 const title = userMessage.slice(0, 50) + (userMessage.length > 50 ? '...' : '');
@@ -1685,7 +1744,6 @@ export default function Chat() {
             }
             setSending(false);
             isSendingRef.current = false;
-            if (newlyCreatedConvId && stillCurrent()) setCurrentConversationId(newlyCreatedConvId);
             return;
         }
         if (stillCurrent()) setMessages(prev => prev.map(m => (m.id === optimisticId ? savedUserMsg : m)));
@@ -1809,7 +1867,6 @@ export default function Chat() {
                 if (stillCurrent()) setMessages(prev => [localErrMsg, ...prev]);
                 await reconcileAtlasCounter();
                 setSending(false);
-                if (newlyCreatedConvId && stillCurrent()) setCurrentConversationId(newlyCreatedConvId);
                 return;
             }
 
@@ -2087,7 +2144,6 @@ export default function Chat() {
         } finally {
             setSending(false);
             isSendingRef.current = false;
-            if (newlyCreatedConvId && stillCurrent()) setCurrentConversationId(newlyCreatedConvId);
         }
     };
 
@@ -2103,8 +2159,13 @@ export default function Chat() {
         try {
         const userMessage = inputText.trim();
 
-        // Live Pro check — always re-check RevenueCat on every send
-        const { isPro: liveIsPro } = await getSubscriptionStatus({ forceSync: true });
+        // Live Pro check — RevenueCat's getCustomerInfo() runs on every call, so
+        // the entitlement here is just as fresh without forceSync. forceSync only
+        // adds an awaited Supabase mirror write in front of the send, which delayed
+        // the user's own bubble appearing by a network round-trip on every message.
+        // The mirror still syncs on any state change, and fetchContext forces it
+        // once per focus.
+        const { isPro: liveIsPro } = await getSubscriptionStatus();
         setIsPro(liveIsPro);
 
         // Check Atlas message limit for free users
@@ -2151,6 +2212,24 @@ export default function Chat() {
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [inputText, sending, context, user, messages, currentConversationId, createNewConversation, saveMessage]);
+
+    // Impulse handoff. `?solonImpulse=<payload>` arrives from the pre-spend
+    // verdict card (components/SolonImpulseModal) carrying the verdict the user
+    // just saw. Baking it into the seeded message is what stops the chat from
+    // cheerfully contradicting a "don't buy this" card — see lib/solon/impulseSeed.
+    //
+    // Runs before the generic ?ask= effect below so the richer, verdict-grounded
+    // seed wins if both params are somehow present. A malformed payload decodes
+    // to null and simply opens a normal empty Solon chat.
+    useEffect(() => {
+        if (!params.solonImpulse || autoAskRef.current !== null) return;
+        const handoff = decodeImpulseHandoff(params.solonImpulse);
+        try { router.setParams({ solonImpulse: '' } as never); } catch { /* non-fatal */ }
+        if (!handoff) return;
+        const seed = buildImpulseSeedMessage(handoff);
+        autoAskRef.current = seed;
+        setInputText(seed);
+    }, [params.solonImpulse]);
 
     // Deep-link auto-ask. stashai://assistant/<persona>?ask=<question> (from an
     // iOS Shortcut / Siri phrase) pre-fills the composer with the question, then
@@ -2744,7 +2823,11 @@ export default function Chat() {
                         accessibilityLabel={translateUiString(
                             isPro === true
                                 ? (nearbyEnabled ? 'Turn off nearby recommendations' : 'Turn on nearby recommendations')
-                                : 'Nearby recommendations — Pro feature',
+                                : isPro === false
+                                    ? 'Nearby recommendations — Pro feature'
+                                    // Entitlement unresolved — don't announce "Pro
+                                    // feature" to someone who may well be Pro.
+                                    : 'Nearby recommendations',
                         )}
                     >
                         {nearbyRequesting ? (
@@ -2756,8 +2839,13 @@ export default function Chat() {
                                 strokeWidth={2}
                             />
                         )}
+                        {/* `isPro === false`, not `!== true`: while entitlement is
+                            still unresolved (null) a Pro user would otherwise see
+                            the lock badge appear and then vanish. Unresolved renders
+                            the neutral, unlocked pin — and handleNearbyTogglePress
+                            already ignores taps until Pro is known. */}
                         {isPro !== true && !nearbyRequesting && (
-                            <View style={styles.nearbyLockBadge}>
+                            <View style={styles.nearbyLockBadge} testID="atlas-nearby-lock">
                                 <Lock size={9} color="#0B0F14" strokeWidth={3} />
                             </View>
                         )}
@@ -2777,8 +2865,10 @@ export default function Chat() {
                     accessible={true}
                     accessibilityLabel="Type a message to Atlas"
                     onFocus={async () => {
-                        // Live Pro check on input focus
-                        const { isPro: liveIsPro } = await getSubscriptionStatus({ forceSync: true });
+                        // Live Pro check on input focus (no forceSync — see sendMessage:
+                        // the entitlement read is identical, minus a mirror write on
+                        // every single keyboard open).
+                        const { isPro: liveIsPro } = await getSubscriptionStatus();
                         setIsPro(liveIsPro);
                         if (!liveIsPro) {
                             const check = await canUseAtlas();
