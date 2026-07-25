@@ -2844,7 +2844,7 @@ export default function Chat() {
                             the lock badge appear and then vanish. Unresolved renders
                             the neutral, unlocked pin — and handleNearbyTogglePress
                             already ignores taps until Pro is known. */}
-                        {isPro !== true && !nearbyRequesting && (
+                        {isPro === false && !nearbyRequesting && (
                             <View style={styles.nearbyLockBadge} testID="atlas-nearby-lock">
                                 <Lock size={9} color="#0B0F14" strokeWidth={3} />
                             </View>
