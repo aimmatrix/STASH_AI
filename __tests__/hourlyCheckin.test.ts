@@ -307,6 +307,76 @@ describe('submitHourlyCheckin', () => {
     expect(captureInsert.value.amount).toBe(143.0);
   });
 
+  it('credits the amount override instead of hours × rate, and marks the transaction adjusted', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date(2026, 6, 24)); // Fri Jul 24, 2026 — payday
+
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
+
+    const captureCredit = { value: null as any };
+    const captureInsert = { value: null as any };
+
+    supabase.from
+      .mockImplementationOnce(() =>
+        makeProfileSelectChain({
+          ...baseProfile,
+          next_payday: '2026-07-24',
+          hourly_rate: 11.44,
+          last_income_processed_at: null,
+        }),
+      )
+      .mockImplementationOnce(() => makeClaimChain({ value: null }, { claimed: true }))
+      .mockImplementationOnce(() => makeTxInsertChain(captureInsert));
+
+    supabase.rpc.mockImplementation((fn: string, args: any) => {
+      if (fn === 'adjust_wallet_balance') captureCredit.value = args;
+      return Promise.resolve({ data: null, error: null });
+    });
+
+    // 12.5h × 11.44 = 143.00, but the payslip (tips) said 160.
+    const result = await submitHourlyCheckin(12.5, 160);
+
+    expect(result.status).toBe('success');
+    if (result.status === 'success') {
+      expect(result.amount).toBe(160);
+      expect(result.hours).toBe(12.5);
+    }
+    expect(captureCredit.value).toEqual({ p_user_id: 'user-1', p_delta: 160 });
+    expect(captureInsert.value.amount).toBe(160);
+    expect(captureInsert.value.description).toContain('12.5h');
+    expect(captureInsert.value.description).toContain('adjusted');
+  });
+
+  it.each([0, -5, NaN])("rejects an amount override of %p with no writes", async (override) => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date(2026, 6, 24));
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
+    supabase.from.mockImplementationOnce(() =>
+      makeProfileSelectChain({ ...baseProfile, next_payday: '2026-07-24', hourly_rate: 11.44 }),
+    );
+
+    const result = await submitHourlyCheckin(10, override);
+
+    expect(result.status).toBe('invalid_hours');
+    expect(supabase.from).toHaveBeenCalledTimes(1); // profile select only
+    expect(supabase.rpc).not.toHaveBeenCalled();
+  });
+
+  it('rejects an amount override above 2× the straight-time ceiling', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date(2026, 6, 24));
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
+    supabase.from.mockImplementationOnce(() =>
+      makeProfileSelectChain({ ...baseProfile, next_payday: '2026-07-24', hourly_rate: 11.44 }),
+    );
+
+    // weekly, missedCount 1 -> 168h max -> 168 × 11.44 × 2 = 3843.84
+    const result = await submitHourlyCheckin(10, 5000);
+
+    expect(result.status).toBe('invalid_hours');
+    expect(supabase.rpc).not.toHaveBeenCalled();
+  });
+
   it.each([0, -5])("returns 'invalid_hours' and makes no writes for hours=%p", async (hours) => {
     jest.useFakeTimers();
     jest.setSystemTime(new Date(2026, 6, 24));

@@ -66,6 +66,7 @@ import {
     getNormalizedMonthly,
     getOrdinalSuffix,
     isIrregularFrequency,
+    nextDateForWeekday,
     parseLocalDate,
     toAppPayFrequency,
     toDateString,
@@ -75,6 +76,7 @@ import {
 import { getSubscriptionStatus, resetProSyncState } from '../../lib/subscription';
 import { cancelPaydayMidnightNotification, cancelStreakReminder, schedulePaydayMidnightNotification, schedulePaydayCheckinNotification, getNotificationStatus, requestPermissionsInteractively, registerPushToken } from '../../lib/notificationService';
 import { fetchPaydayProfile } from '../../lib/hourlyCheckin';
+import { requestCheckinSheet } from '../../lib/checkinPrompt';
 import { parseMoneyInput } from '../../lib/parseMoneyInput';
 import { getShakeEnabled, setShakeEnabled } from '../../lib/shakePrefs';
 import { shareInvite } from '../../lib/referral';
@@ -96,6 +98,22 @@ const PAY_FREQUENCIES = [
     { label: 'Bi-weekly', value: 'biweekly' },
     { label: 'Monthly', value: 'monthly' },
     { label: 'Irregular', value: 'ondemand' },
+] as const;
+
+// Weekly earners pick a DAY, not a date. `value` is the JS weekday
+// (0=Sun … 6=Sat); Monday-first because that's how a working week reads.
+/** Budgeting fallback when an hourly earner leaves "usual hours" blank —
+ *  their real hours come from the payday check-in, not from this field. */
+const DEFAULT_TYPICAL_HOURS = 20;
+
+const PAYDAY_WEEKDAYS = [
+    { short: 'Mo', label: 'Monday', value: 1 },
+    { short: 'Tu', label: 'Tuesday', value: 2 },
+    { short: 'We', label: 'Wednesday', value: 3 },
+    { short: 'Th', label: 'Thursday', value: 4 },
+    { short: 'Fr', label: 'Friday', value: 5 },
+    { short: 'Sa', label: 'Saturday', value: 6 },
+    { short: 'Su', label: 'Sunday', value: 0 },
 ] as const;
 
 const CARD_LEAD_CHIP_VALUES = [14, 7, 3, 1, 0] as const;
@@ -185,10 +203,7 @@ function CollapsibleCard({
                     : <ChevronDown size={18} color="#6B7280" strokeWidth={2.5} />}
             </Pressable>
             {expanded ? (
-                <View>
-                    <View style={cardStyles.divider} />
-                    {children}
-                </View>
+                <View style={cardStyles.expandedBody}>{children}</View>
             ) : collapsedExtra ?? null}
         </View>
     );
@@ -231,10 +246,11 @@ const cardStyles = StyleSheet.create({
         marginTop: 2,
         fontFamily: 'Inter_400Regular',
     },
-    divider: {
-        height: 1,
-        backgroundColor: '#374151',
-        marginVertical: 16,
+    // Expanded content is separated by space alone — the green card border
+    // already marks the open section, and a hairline rule on top of it just
+    // chopped the card in half.
+    expandedBody: {
+        marginTop: 18,
     },
 });
 
@@ -636,6 +652,9 @@ export default function Profile() {
     // anchor date forward in 7/14-day steps (same rule as utils/payCycle.ts);
     // monthly users derive it from the day-of-month picker.
     const isShortCycle = payFrequency === 'weekly' || payFrequency === 'biweekly';
+    // Hourly earners configure a REMINDER (cadence + day), not a fixed amount:
+    // the pay figure only exists once they've told us the hours they worked.
+    const isHourlySetup = isShortCycle && payBasis === 'hourly';
     const nextPayday = useMemo(() => {
         if (isShortCycle && anchorPayday) {
             const step = payFrequency === 'weekly' ? 7 : 14;
@@ -652,6 +671,10 @@ export default function Profile() {
             while (d < today) d.setDate(d.getDate() + step);
             return d;
         }
+        // Weekly with no anchor stored yet: default to Friday. A day-of-month
+        // payday is meaningless on a weekly cadence, and Friday is the one the
+        // weekday selector should land on before the user touches it.
+        if (payFrequency === 'weekly') return nextDateForWeekday(5);
         return calculateNextPayday(payDay, workingDaysOnly, holidays);
     }, [isShortCycle, anchorPayday, payFrequency, payDay, workingDaysOnly, holidays]);
 
@@ -667,7 +690,11 @@ export default function Profile() {
         const hourlyRateValue = isHourly ? parseMoneyInput(hourlyRate) : NaN;
         // parseMoneyInput, not parseFloat: comma-decimal locales (de/fr/…)
         // type "37,5" — parseFloat would read 37 and a bare strip made it 375.
-        const typicalHoursValue = isHourly ? (parseMoneyInput(typicalHours) || 0) : 0;
+        // Hours vary week to week for these users, so this is only a budgeting
+        // estimate — blank falls back to 20h rather than blocking the save.
+        const typicalHoursValue = isHourly
+            ? ((parseMoneyInput(typicalHours) || 0) > 0 ? parseMoneyInput(typicalHours) : DEFAULT_TYPICAL_HOURS)
+            : 0;
         const rawAmount = isHourly
             ? (Number.isFinite(hourlyRateValue) && hourlyRateValue > 0 && typicalHoursValue > 0
                 ? Math.round(hourlyRateValue * typicalHoursValue * 100) / 100
@@ -675,8 +702,8 @@ export default function Profile() {
             : (parseFloat(incomeAmount) || 0);
 
         if (isHourly) {
-            if (!Number.isFinite(hourlyRateValue) || hourlyRateValue <= 0 || typicalHoursValue <= 0) {
-                Alert.alert('Error', 'Please enter a valid hourly rate and usual hours');
+            if (!Number.isFinite(hourlyRateValue) || hourlyRateValue <= 0) {
+                Alert.alert('Error', 'Please enter a valid hourly rate');
                 return;
             }
         } else if (!isIrregular && rawAmount <= 0) {
@@ -788,10 +815,21 @@ export default function Profile() {
             } else if (isHourly && !hourlyColumnsUnavailable) {
                 // Hourly-pay notification invites the check-in instead of
                 // announcing a fixed figure — the amount isn't known yet.
-                schedulePaydayCheckinNotification(nextPayday).catch(() => {});
+                schedulePaydayCheckinNotification(
+                    nextPayday,
+                    payFrequency === 'biweekly' ? 'biweekly' : 'weekly',
+                ).catch(() => {});
                 Alert.alert(
                     'Income Updated',
-                    `Saved as ${formatMoney(hourlyRateValue, currencyCode as CurrencyCode)}/hr · ${typicalHoursValue}h usual\nNext Payday: ${nextPayday.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}`,
+                    payFrequency === 'biweekly'
+                        ? `${formatMoney(hourlyRateValue, currencyCode as CurrencyCode)}/hr — we'll ask for your hours every 2 weeks, starting ${nextPayday.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' })}.`
+                        : `${formatMoney(hourlyRateValue, currencyCode as CurrencyCode)}/hr — we'll ask for your hours every ${nextPayday.toLocaleDateString('en-GB', { weekday: 'long' })}.`,
+                    // Picking a payday that has already arrived (today, or a
+                    // weekday earlier this week) makes a check-in due right
+                    // now. Ask for it on dismiss rather than making the user
+                    // wait for the next app launch — the sheet host re-derives
+                    // and silently no-ops when nothing is actually pending.
+                    [{ text: 'OK', onPress: () => requestCheckinSheet() }],
                 );
             } else {
                 // Schedule the OS-level midnight notification for the next payday.
@@ -1275,9 +1313,11 @@ export default function Profile() {
                                     <Text style={profileStyles.summaryAccent}>
                                         {formatMoney(normalizedMonthly, currencyCode as CurrencyCode)}/mo
                                     </Text>
-                                    {isShortCycle
-                                        ? ` · paid ${nextPayday.toLocaleDateString('en-GB', { weekday: 'long' })}s`
-                                        : ` · paid ${getOrdinalSuffix(payDay)}`}
+                                    {payFrequency === 'biweekly'
+                                        ? ` · every 2 weeks`
+                                        : payFrequency === 'weekly'
+                                            ? ` · ${isHourlySetup ? 'asked' : 'paid'} ${nextPayday.toLocaleDateString('en-GB', { weekday: 'long' })}s`
+                                            : ` · paid ${getOrdinalSuffix(payDay)}`}
                                 </>
                                 : 'Set how often you get paid'
                     }
@@ -1365,7 +1405,7 @@ export default function Profile() {
 
                     {/* Amount + Pay day side by side (pay day hidden for irregular) */}
                     <View style={profileStyles.incomeFieldRow}>
-                        {isShortCycle && payBasis === 'hourly' ? (
+                        {isHourlySetup ? (
                             <>
                                 <View style={{ flex: 1 }}>
                                     <Text style={styles.label} numberOfLines={1}>Hourly rate</Text>
@@ -1387,7 +1427,7 @@ export default function Profile() {
                                     </View>
                                 </View>
                                 <View style={{ flex: 1 }}>
-                                    <Text style={styles.label} numberOfLines={1}>Usual hours between paydays</Text>
+                                    <Text style={styles.label} numberOfLines={1}>Usual hours (estimate)</Text>
                                     <TextInput
                                         style={styles.input}
                                         placeholder="20"
@@ -1443,7 +1483,11 @@ export default function Profile() {
                                 </Pressable>
                             </View>
                         )}
-                        {isShortCycle && (
+                        {/* Bi-weekly date picker shares the row ONLY when it's a
+                            two-field row. Hourly already fills the row with
+                            rate + hours, and a third column squeezed the date
+                            onto two lines — it gets its own full-width row below. */}
+                        {payFrequency === 'biweekly' && !isHourlySetup && (
                             <View style={{ flex: 1 }}>
                                 <Text style={styles.label}>Next Payday</Text>
                                 <Pressable
@@ -1456,7 +1500,7 @@ export default function Profile() {
                                     accessibilityRole="button"
                                     accessibilityLabel="Select your next payday date"
                                 >
-                                    <Text style={styles.dropdownText}>
+                                    <Text style={styles.dropdownText} numberOfLines={1}>
                                         {nextPayday.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}
                                     </Text>
                                     <ChevronDown size={20} color="#9CA3AF" />
@@ -1465,8 +1509,85 @@ export default function Profile() {
                         )}
                     </View>
 
-                    {/* Inline date picker for the weekly/bi-weekly payday anchor */}
-                    {isShortCycle && anchorPickerVisible && (
+                    {isHourlySetup && (
+                        <Text style={[profileStyles.paydayHint, { marginTop: -12, marginBottom: 16 }]}>
+                            {translateUiString('Work 20 hours one week and 40 the next? Leave the estimate as-is — we ask what you actually worked before every payday.')}
+                        </Text>
+                    )}
+
+                    {/* Bi-weekly + hourly: the reminder date on its own row, so
+                        the full date never wraps, plus the same "we'll ask you"
+                        promise the weekly picker makes. */}
+                    {payFrequency === 'biweekly' && isHourlySetup && (
+                        <View style={styles.inputGroup}>
+                            <Text style={styles.label}>Which day should we ask you?</Text>
+                            <Pressable
+                                style={styles.dropdown}
+                                onPress={() => {
+                                    Keyboard.dismiss();
+                                    setAnchorPickerVisible(v => !v);
+                                }}
+                                accessible={true}
+                                accessibilityRole="button"
+                                accessibilityLabel="Select your next payday date"
+                            >
+                                <Text style={styles.dropdownText} numberOfLines={1}>
+                                    {nextPayday.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}
+                                </Text>
+                                <ChevronDown size={20} color="#9CA3AF" />
+                            </Pressable>
+                            <Text style={profileStyles.paydayHint}>
+                                {translateUiString('We\'ll ask how many hours you worked every 2 weeks, starting {day} — you never have to come back here.')
+                                    .replace('{day}', nextPayday.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' }))}
+                            </Text>
+                        </View>
+                    )}
+
+                    {/* Weekly earners set a payday WEEKDAY, not a date: the
+                        cadence then repeats itself forever without them coming
+                        back here. For hourly pay this is also the day the
+                        "how many hours?" check-in fires. */}
+                    {payFrequency === 'weekly' && (
+                        <View style={styles.inputGroup}>
+                            <Text style={styles.label}>
+                                {isHourlySetup ? 'Which day should we ask you?' : 'Which day do you get paid?'}
+                            </Text>
+                            <View style={styles.frequencyRow}>
+                                {PAYDAY_WEEKDAYS.map((day) => {
+                                    const selected = nextPayday.getDay() === day.value;
+                                    return (
+                                        <Pressable
+                                            key={day.value}
+                                            style={[styles.frequencyBtn, selected && styles.frequencyBtnActive]}
+                                            onPress={() => {
+                                                setAnchorPayday(nextDateForWeekday(day.value));
+                                                Haptics.selectionAsync().catch(() => {});
+                                            }}
+                                            accessible={true}
+                                            accessibilityRole="button"
+                                            accessibilityState={{ selected }}
+                                            accessibilityLabel={`${translateUiString('Paid on')} ${day.label}`}
+                                        >
+                                            <Text style={[styles.frequencyBtnText, selected && styles.frequencyBtnTextActive]}>
+                                                {day.short}
+                                            </Text>
+                                        </Pressable>
+                                    );
+                                })}
+                            </View>
+                            {payBasis === 'hourly' && (
+                                <Text style={profileStyles.paydayHint}>
+                                    {translateUiString('We\'ll ask how many hours you worked every {day} — you never have to come back here.')
+                                        .replace('{day}', nextPayday.toLocaleDateString('en-GB', { weekday: 'long' }))}
+                                </Text>
+                            )}
+                        </View>
+                    )}
+
+                    {/* Inline date picker for the bi-weekly payday anchor —
+                        which of the two weeks matters, so a weekday alone
+                        can't describe it. */}
+                    {payFrequency === 'biweekly' && anchorPickerVisible && (
                         <View style={{ marginTop: 8 }}>
                             <DateTimePicker
                                 value={nextPayday}
@@ -1556,8 +1677,10 @@ export default function Profile() {
                     {!isIrregularFrequency(payFrequency) && (
                         <View style={styles.nextPaydayCard}>
                             <View style={{ flex: 1 }}>
-                                <Text style={styles.nextPaydayLabel}>Next Payday</Text>
-                                <Text style={styles.nextPaydayDate}>
+                                <Text style={styles.nextPaydayLabel} numberOfLines={1}>
+                                    {isHourlySetup ? 'Next check-in' : 'Next Payday'}
+                                </Text>
+                                <Text style={styles.nextPaydayDate} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
                                     {nextPayday.toLocaleDateString('en-GB', {
                                         weekday: 'long',
                                         day: 'numeric',
@@ -2903,6 +3026,14 @@ const profileStyles = StyleSheet.create({
         color: '#FFFFFF',
         fontFamily: 'Inter_700Bold',
         marginTop: 2,
+    },
+    paydayHint: {
+        fontSize: 12,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_400Regular',
+        lineHeight: 17,
+        marginTop: 8,
+        marginLeft: 4,
     },
     anchorPickerDone: {
         alignSelf: 'center',

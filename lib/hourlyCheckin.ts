@@ -269,11 +269,17 @@ async function releaseClaim(userId: string, pending: HourlyCheckinPending): Prom
  * Confirm the check-in: hours worked -> hours x rate credited to the wallet
  * as one income transaction, anchor advanced past today.
  *
+ * `amountOverride` is the "my payslip says something else" escape hatch — tips,
+ * overtime rates, deductions. When present it REPLACES hours x rate as the
+ * credited amount; `hours` is still recorded on the transaction so the next
+ * check-in can prefill from it. Capped at twice the straight-time ceiling so a
+ * fat-fingered extra digit can't credit a fortune.
+ *
  * Refetches the profile at submit time (the sheet may have been open a while /
- * another device may have acted) — the passed-in `hours` is the only trusted
+ * another device may have acted) — the passed-in values are the only trusted
  * input from the UI.
  */
-export async function submitHourlyCheckin(hours: number): Promise<HourlyCheckinResult> {
+export async function submitHourlyCheckin(hours: number, amountOverride?: number): Promise<HourlyCheckinResult> {
     try {
         const { data: { user } } = await supabase.auth.getUser();
         if (!user) return { status: 'error', message: 'Not authenticated' };
@@ -296,7 +302,24 @@ export async function submitHourlyCheckin(hours: number): Promise<HourlyCheckinR
             return { status: 'invalid_hours', message: `That's more than ${maxHours} hours — double-check?` };
         }
 
-        const amount = Math.round(hours * pending.hourlyRate * 100) / 100;
+        const straightPay = Math.round(hours * pending.hourlyRate * 100) / 100;
+        let amount = straightPay;
+        if (amountOverride != null) {
+            const override = Math.round(amountOverride * 100) / 100;
+            if (!Number.isFinite(override) || override <= 0) {
+                return { status: 'invalid_hours', message: 'Enter the amount you were paid' };
+            }
+            // Generous ceiling (2x straight time on the physical max hours) —
+            // room for tips/overtime, none for a stray extra digit.
+            const maxAmount = Math.round(maxHours * pending.hourlyRate * 2 * 100) / 100;
+            if (override > maxAmount) {
+                return {
+                    status: 'invalid_hours',
+                    message: `That's more than ${pending.currencySymbol}${maxAmount.toFixed(2)} — double-check?`,
+                };
+            }
+            amount = override;
+        }
         if (!Number.isFinite(amount) || amount <= 0) {
             return { status: 'invalid_hours', message: 'Enter the hours you worked' };
         }
@@ -325,10 +348,11 @@ export async function submitHourlyCheckin(hours: number): Promise<HourlyCheckinR
         // set explicitly — the column defaults to 'expense' and the balance
         // trigger would otherwise subtract the pay.
         const catchUp = pending.missedCount > 1 ? ` (catch-up ${pending.missedCount} paydays)` : '';
+        const adjusted = amount !== straightPay ? ' · adjusted' : '';
         const { error: txError } = await supabase.from('transactions').insert({
             user_id: user.id,
             amount,
-            description: `Hourly Pay - Payday (${hours}h)${catchUp}`,
+            description: `Hourly Pay - Payday (${hours}h)${adjusted}${catchUp}`,
             merchant: 'Income',
             category: 'Income',
             type: 'income',
@@ -348,7 +372,7 @@ export async function submitHourlyCheckin(hours: number): Promise<HourlyCheckinR
         // 4. Remember the hours for next time's prefill; schedule the next
         // payday's check-in nudge. Both best-effort.
         AsyncStorage.setItem(LAST_HOURS_KEY, String(hours)).catch(() => {});
-        schedulePaydayCheckinNotification(pending.newNextPayday).catch(() => {});
+        schedulePaydayCheckinNotification(pending.newNextPayday, pending.cadence).catch(() => {});
 
         return { status: 'success', amount, currencySymbol: pending.currencySymbol, hours };
     } catch (err: any) {
@@ -382,7 +406,7 @@ export async function skipHourlyCheckin(): Promise<HourlyCheckinResult> {
                 : { status: 'already_processed' };
         }
 
-        schedulePaydayCheckinNotification(pending.newNextPayday).catch(() => {});
+        schedulePaydayCheckinNotification(pending.newNextPayday, pending.cadence).catch(() => {});
         return { status: 'skipped' };
     } catch (err: any) {
         if (__DEV__) console.error('[HourlyCheckin] Unexpected error:', err);

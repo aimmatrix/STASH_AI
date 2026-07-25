@@ -46,6 +46,9 @@ export function PaydayCheckinSheet({ visible, pending, onClose, onSuccess }: Pay
     const [lastHours, setLastHours] = useState<number | null>(null);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    // null = amount follows hours x rate. Non-null = the user typed what they
+    // were actually paid (tips, overtime, deductions) and that wins.
+    const [amountText, setAmountText] = useState<string | null>(null);
 
     // Prefill priority: last confirmed hours -> profile typical hours -> 20.
     useEffect(() => {
@@ -53,6 +56,7 @@ export function PaydayCheckinSheet({ visible, pending, onClose, onSuccess }: Pay
         let cancelled = false;
         setError(null);
         setLoading(false);
+        setAmountText(null);
         (async () => {
             const last = await getLastCheckinHours();
             if (cancelled) return;
@@ -67,10 +71,15 @@ export function PaydayCheckinSheet({ visible, pending, onClose, onSuccess }: Pay
     }, [visible]);
 
     const parsedHours = parseMoneyInput(hoursText);
-    const previewAmount = useMemo(() => {
+    const derivedAmount = useMemo(() => {
         if (!pending || !Number.isFinite(parsedHours) || parsedHours < 0) return 0;
         return Math.round(parsedHours * pending.hourlyRate * 100) / 100;
     }, [parsedHours, pending]);
+
+    const overrideAmount = amountText == null ? null : parseMoneyInput(amountText);
+    const previewAmount = overrideAmount != null && Number.isFinite(overrideAmount) && overrideAmount >= 0
+        ? overrideAmount
+        : derivedAmount;
 
     const adjustHours = (delta: number) => {
         if (loading) return;
@@ -91,7 +100,10 @@ export function PaydayCheckinSheet({ visible, pending, onClose, onSuccess }: Pay
         setLoading(true);
         setError(null);
         try {
-            const result = await submitHourlyCheckin(parsedHours);
+            const result = await submitHourlyCheckin(
+                parsedHours,
+                amountText == null ? undefined : (overrideAmount ?? NaN),
+            );
             if (result.status === 'success') {
                 Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
                 onSuccess({ amount: result.amount, currencySymbol: result.currencySymbol });
@@ -134,7 +146,9 @@ export function PaydayCheckinSheet({ visible, pending, onClose, onSuccess }: Pay
 
     const subtitle = pending.missedCount > 1
         ? translateUiString('This covers your last {n} paydays — how many hours did you work in total?').replace('{n}', String(pending.missedCount))
-        : translateUiString('How many hours did you work?');
+        : pending.cadence === 'biweekly'
+            ? translateUiString('How many hours did you work these 2 weeks?')
+            : translateUiString('How many hours did you work this week?');
 
     const submitLabel = translateUiString('I got paid {amount}').replace(
         '{amount}',
@@ -235,11 +249,66 @@ export function PaydayCheckinSheet({ visible, pending, onClose, onSuccess }: Pay
                     </View>
                 )}
 
-                {/* Live amount preview */}
+                {/* Live amount preview — tap to type what you were actually
+                    paid (tips, overtime, deductions) instead of hours x rate. */}
                 <View style={styles.previewWrap}>
-                    <Text style={styles.previewValue}>
-                        {pending.currencySymbol}{previewAmount.toFixed(2)}
-                    </Text>
+                    {amountText == null ? (
+                        <>
+                            <Text style={styles.previewValue}>
+                                {pending.currencySymbol}{previewAmount.toFixed(2)}
+                            </Text>
+                            <Pressable
+                                onPress={() => {
+                                    if (loading) return;
+                                    setAmountText(derivedAmount.toFixed(2));
+                                    Haptics.selectionAsync().catch(() => {});
+                                }}
+                                disabled={loading}
+                                style={styles.amountLink}
+                                accessibilityRole="button"
+                                accessibilityLabel="Enter a different amount"
+                            >
+                                <Text style={styles.amountLinkText}>{translateUiString('Paid a different amount?')}</Text>
+                            </Pressable>
+                        </>
+                    ) : (
+                        <>
+                            <View style={styles.amountInputRow}>
+                                <Text style={styles.previewValue}>{pending.currencySymbol}</Text>
+                                <TextInput
+                                    style={[styles.previewValue, styles.amountInput]}
+                                    value={amountText}
+                                    onChangeText={setAmountText}
+                                    keyboardType="decimal-pad"
+                                    returnKeyType="done"
+                                    editable={!loading}
+                                    autoFocus
+                                    selectTextOnFocus
+                                    inputAccessoryViewID={Platform.OS === 'ios' ? INPUT_ACCESSORY_ID : undefined}
+                                    onSubmitEditing={() => Keyboard.dismiss()}
+                                    accessibilityLabel="Amount you were paid"
+                                />
+                            </View>
+                            <Pressable
+                                onPress={() => {
+                                    if (loading) return;
+                                    setAmountText(null);
+                                    Keyboard.dismiss();
+                                    Haptics.selectionAsync().catch(() => {});
+                                }}
+                                disabled={loading}
+                                style={styles.amountLink}
+                                accessibilityRole="button"
+                                accessibilityLabel="Go back to hours times rate"
+                            >
+                                <Text style={styles.amountLinkText}>
+                                    {translateUiString('Use {amount} ({h}h × rate)')
+                                        .replace('{amount}', `${pending.currencySymbol}${derivedAmount.toFixed(2)}`)
+                                        .replace('{h}', formatHours(Number.isFinite(parsedHours) ? parsedHours : 0))}
+                                </Text>
+                            </Pressable>
+                        </>
+                    )}
                 </View>
 
                 {error && <Text style={styles.errorText}>{error}</Text>}
@@ -384,6 +453,25 @@ const styles = StyleSheet.create({
         color: '#10B981',
         fontFamily: 'Inter_700Bold',
         letterSpacing: -1,
+    },
+    amountInputRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+    },
+    amountInput: {
+        minWidth: 100,
+        padding: 0,
+        textAlign: 'left',
+    },
+    amountLink: {
+        paddingTop: 6,
+        paddingHorizontal: 8,
+    },
+    amountLinkText: {
+        fontSize: 13,
+        color: '#6B7280',
+        fontFamily: 'Inter_500Medium',
+        textDecorationLine: 'underline',
     },
     errorText: {
         color: '#F87171',
