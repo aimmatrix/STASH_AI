@@ -18,9 +18,14 @@ import { Modal, StyleSheet, useWindowDimensions, View, type View as RNView } fro
 import { Text } from './Text';
 import { Pressable } from './Pressable';
 import { Analytics } from '../lib/analytics';
+import { registerBlockingOverlay, type BlockingOverlayHandle } from '../lib/blockingOverlayWatchdog';
 import { translateUiString } from '../lib/i18n/translationStore';
 
-const SEEN_KEY = 'stash_coach_walkthrough_v1';
+// Exported so the opt-in "Show me around" replay can clear it — CoachMarks
+// bows out immediately when the per-user flag is set, so a deliberate replay
+// has to reset it first. Suffixed with the user id at every use site.
+export const COACH_WALKTHROUGH_SEEN_KEY = 'stash_coach_walkthrough_v1';
+const SEEN_KEY = COACH_WALKTHROUGH_SEEN_KEY;
 const SPOT_PAD = 10; // breathing room around the highlighted element
 const DIM = 'rgba(7,12,20,0.82)';
 const EMERALD = '#10B981';
@@ -111,8 +116,32 @@ export function CoachMarks({ userId, steps, active, onClose }: Props) {
         onClose?.();
     }, [userId, stepIdx, onClose]);
 
+    // Latest `finish`, so the watchdog's dismiss callback never captures a stale
+    // one (finish is keyed on stepIdx) and registration doesn't churn per step.
+    const finishRef = useRef(finish);
+    finishRef.current = finish;
+
+    // While this overlay is up it is a full-screen touch blocker: the dim panels
+    // below swallow every scroll drag and the tab bar is covered, so a user who
+    // doesn't spot the small "Skip" link has no way out. Register with the
+    // watchdog so that state can never persist — see lib/blockingOverlayWatchdog.ts
+    // for the incident this backstops.
+    const watchdogRef = useRef<BlockingOverlayHandle | null>(null);
+    useEffect(() => {
+        if (!running) return;
+        const handle = registerBlockingOverlay('coach_walkthrough', () => {
+            finishRef.current('skipped');
+        });
+        watchdogRef.current = handle;
+        return () => {
+            handle.release();
+            watchdogRef.current = null;
+        };
+    }, [running]);
+
     const next = useCallback(() => {
         Haptics.selectionAsync();
+        watchdogRef.current?.noteProgress();
         if (stepIdx >= steps.length - 1) { finish('completed'); return; }
         setStepIdx((i) => i + 1);
     }, [stepIdx, steps.length, finish]);
@@ -140,7 +169,13 @@ export function CoachMarks({ userId, steps, active, onClose }: Props) {
 
     return (
         <Modal visible transparent statusBarTranslucent animationType="fade" onRequestClose={() => finish('skipped')}>
-            <View style={StyleSheet.absoluteFill}>
+            {/* onTouchStart fires for ANY touch on the overlay, including the
+                scroll drags a trapped user makes (which no onPress would ever
+                see). Control presses bubble through here too, but each one calls
+                noteProgress(), which clears the accumulated dead input — so only
+                touches that never resolve into a real interaction count toward
+                the watchdog's "user is fighting this" verdict. */}
+            <View style={StyleSheet.absoluteFill} onTouchStart={() => watchdogRef.current?.noteDeadTouch()}>
                 {rect ? (
                     <>
                         {/* Four dim panels around the spotlight hole (the hole stays

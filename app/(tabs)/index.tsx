@@ -55,7 +55,8 @@ import { FirstRunTutorial } from '../../components/FirstRunTutorial';
 import { FirstWinsCard } from '../../components/FirstWinsCard';
 import { SolonCallCard } from '../../components/SolonCallCard';
 import { PmfSurveyModal, type PmfSurveyResult } from '../../components/PmfSurveyModal';
-import { CoachMarks, type CoachStep } from '../../components/CoachMarks';
+import { CoachMarks, COACH_WALKTHROUGH_SEEN_KEY, type CoachStep } from '../../components/CoachMarks';
+import { clearDashboardWalkthroughRequest, subscribeToDashboardWalkthroughRequests } from '../../lib/walkthroughEvents';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { buildWhatsNew208Slides, buildWhatsNewSlides, FeatureTourModal, type FeatureTourCloseReason, type TourSlide } from '../../components/FeatureTourModal';
 import { CreditCardDashboardCard } from '../../components/CreditCardDashboardCard';
@@ -76,7 +77,6 @@ import { onCheckinResolved, requestCheckinSheet } from '../../lib/checkinPrompt'
 import {
   hasBlockingDashboardModal as checkBlockingDashboardModal,
   shouldDeferSecondaryPrompts,
-  shouldStartDashboardWalkthrough,
   type DashboardModalBlockingState,
 } from '../../components/dashboard/dashboardModalSequence';
 import { CATEGORY_EMOJIS } from '../../constants/Categories';
@@ -851,32 +851,60 @@ export default function DashboardScreen() {
     [getCurrentDashboardModalState],
   );
 
-  // Existing users (hero already seen) get the walkthrough once — deferred until
-  // no other blocking surface and the essential first-run chain is complete.
-  // The attempted-user ref prevents CoachMarks.onClose from reactivating it.
-  useEffect(() => {
-    const userId = user?.id;
-    const canStart = shouldStartDashboardWalkthrough({
-      userId,
-      firstRunReady: !firstRunHeroBlocking,
-      attemptedUserId: walkthroughAttemptedUserRef.current,
-      modalState: getCurrentDashboardModalState(),
-    });
-    if (!canStart || !userId) return;
+  // REMOVED 2026-07-25 — the returning-user walkthrough auto-start.
+  //
+  // This effect fired ~900ms after an existing user reached the dashboard and
+  // mounted CoachMarks: a full-screen TRANSPARENT modal that dims the screen,
+  // shows the user's REAL Safe-to-Spend ring through its spotlight hole, and
+  // swallows every scroll drag while covering the tab bar. The dashboard looked
+  // completely normal and simply would not move, and the only exit was a 14px
+  // grey "Skip" link. That is the "I logged into my account and then I couldn't
+  // scroll" report — measured, not theorised:
+  //
+  //   12:57:50  Application Opened → dashboard_viewed
+  //   12:57:55  coach_walkthrough_shown
+  //             ...46 seconds, ZERO touch events (autocapture was live)...
+  //   12:58:41  coach_walkthrough_skipped, at_step=0  ← never advanced, just escaped
+  //
+  // It only started happening when the 2026-07-24 fix (see firstRunReadyUserId
+  // above) stopped pinning firstRunHeroBlocking true, un-deferring this for the
+  // entire existing user base at once.
+  //
+  // A guided tour is worth keeping — ambushing someone with an unscrollable
+  // screen on login is not. New accounts still get it in context, chained off
+  // the hero via handleFirstRunDone; everyone else starts it deliberately from
+  // Profile → "Show me around" (startDashboardWalkthrough below). Nothing
+  // interaction-blocking mounts on the dashboard unless the user asked for it.
+  //
+  // shouldStartDashboardWalkthrough() in components/dashboard/dashboardModalSequence.ts
+  // is intentionally left in place and unused by this screen — it is still the
+  // documented gate shape, and deleting it would only invite the auto-start to
+  // be reintroduced from scratch.
 
-    const timer = setTimeout(() => {
-      if (!shouldStartDashboardWalkthrough({
-        userId,
-        firstRunReady: !firstRunHeroBlocking,
-        attemptedUserId: walkthroughAttemptedUserRef.current,
-        modalState: getCurrentDashboardModalState(),
-      })) return;
-      walkthroughAttemptedUserRef.current = userId;
-      walkthroughActiveRef.current = true;
-      setWalkthroughActive(true);
-    }, 900);
-    return () => clearTimeout(timer);
-  }, [user?.id, firstRunHeroBlocking, getCurrentDashboardModalState]);
+  // Opt-in entry point for the guided tour (Profile → "Show me around"). Clears
+  // the per-user seen flag first so a replay actually runs, then arms the same
+  // walkthrough the first-run chain uses.
+  const startDashboardWalkthrough = useCallback(async () => {
+    const userId = user?.id;
+    if (!userId) return;
+    try {
+      await AsyncStorage.removeItem(`${COACH_WALKTHROUGH_SEEN_KEY}_${userId}`);
+    } catch {
+      // A failed clear only means CoachMarks bows out immediately — never block
+      // the user's tap on it.
+    }
+    walkthroughAttemptedUserRef.current = userId;
+    walkthroughActiveRef.current = true;
+    setWalkthroughActive(true);
+  }, [user?.id]);
+
+  // Profile → "Show me around" fires the request and then navigates here.
+  useEffect(() => {
+    return subscribeToDashboardWalkthroughRequests(() => {
+      clearDashboardWalkthroughRequest();
+      void startDashboardWalkthrough();
+    });
+  }, [startDashboardWalkthrough]);
 
   const openWeeklyRecap = useCallback(() => {
     // Ungated (growth plan #4): the weekly "money check-in" is the Day-7 habit

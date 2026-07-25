@@ -554,6 +554,21 @@ export const Analytics = {
   }) =>
     track('render_storm_detected', p),
 
+  // Blocking-overlay watchdog (2026-07-25) — fires when
+  // lib/blockingOverlayWatchdog.ts force-dismisses a full-screen surface that
+  // was swallowing input. `overlay` names the culprit, so the next "the app
+  // froze and I couldn't scroll" report arrives already root-caused instead of
+  // costing another multi-audit investigation. `reason: 'fighting'` = the user
+  // was tapping/dragging at dead pixels; `'abandoned'` = it sat past the
+  // ceiling with no successful interaction.
+  blockingOverlayAutoDismissed: (p: {
+    overlay: string;
+    reason: 'fighting' | 'abandoned';
+    dead_touches: number;
+    ms_visible: number;
+  }) =>
+    track('blocking_overlay_auto_dismissed', p),
+
   /** Privacy-safe merchant fingerprint for scan-subscription analytics. */
   merchantHash(merchant: string): string | undefined {
     const n = merchant.trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();

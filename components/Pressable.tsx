@@ -54,10 +54,20 @@ export const Pressable = forwardRef<View, PressableProps>(
                     : style;
         const resolvedChildren = typeof children === 'function' ? children(state) : children;
 
+        // NO `unstable_pressDelay` here — deliberately. This wrapper exists ONLY
+        // for the Fabric style-painting workaround described at the top of the
+        // file; the press delay was unrelated to that and actively harmful. A
+        // delay means the press is only RECOGNISED 65ms after touch-down, so any
+        // responder re-grant inside that window (which is what a render-heavy
+        // commit stream causes) cancels the press before it ever counts. That is
+        // what turned "the dashboard is slow" into "the app is completely frozen,
+        // nothing I tap does anything" — every press died in the delay window.
+        // Recognising presses immediately means a busy JS thread degrades into
+        // "laggy but responsive" instead of "dead". See CLAUDE.md's render-budget
+        // note and lib/blockingOverlayWatchdog.ts.
         return (
             <RNPressable
                 ref={ref}
-                unstable_pressDelay={65}
                 {...props}
                 accessibilityLabel={trA11y(accessibilityLabel)}
                 style={resolvedStyle}
