@@ -29,6 +29,7 @@ import { Pressable } from './Pressable';
 import { FirstHello } from './animations/FirstHello';
 import { markTourSeen } from '../lib/featureTour';
 import { Analytics } from '../lib/analytics';
+import { registerBlockingOverlay } from '../lib/blockingOverlayWatchdog';
 import { translateUiString } from '../lib/i18n/translationStore';
 
 const TUTORIAL_KEY = 'stash_dashboard_tutorial_v2';
@@ -134,11 +135,35 @@ export function FirstRunTutorial({ userId, name, onDone, onVisibilityChange }: P
     // Auto-resolve at the natural end. If the user backgrounds/unmounts first,
     // neither the seen-key nor onDone fires, so the genuine first run is retried
     // on the next launch — safe.
+    //
+    // Keyed on `visible` ALONE, with finish read through a ref. Depending on
+    // `finish` directly made this timer only as reliable as the parent's
+    // memoisation of `onDone`: a fresh callback identity per render re-ran this
+    // effect, clearing and reissuing the timer, so while the parent re-rendered
+    // faster than HERO_DURATION the hero could never time out. That is a
+    // full-screen opaque modal whose only other exit is knowing to tap it — the
+    // exact shape of a screen that reads as frozen. The hero must not depend on
+    // a caller getting useCallback right to be escapable.
+    const finishRef = useRef(finish);
+    finishRef.current = finish;
     useEffect(() => {
         if (!visible) return;
-        const timer = setTimeout(() => { void finish(); }, HERO_DURATION);
+        const timer = setTimeout(() => { void finishRef.current(); }, HERO_DURATION);
         return () => clearTimeout(timer);
-    }, [visible, finish]);
+    }, [visible]);
+
+    // Backstop for everything above: while this opaque full-screen modal is up
+    // it owns the whole screen, so register it with the watchdog. If the timer
+    // is ever defeated again and the user doesn't realise the screen is
+    // tappable, it self-dismisses and reports which surface did it rather than
+    // becoming another "the app froze on login" ticket.
+    useEffect(() => {
+        if (!visible) return;
+        const handle = registerBlockingOverlay('first_run_hero', () => {
+            void finishRef.current();
+        });
+        return () => handle.release();
+    }, [visible]);
 
     if (!visible) return null;
 
