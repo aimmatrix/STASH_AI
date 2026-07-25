@@ -85,6 +85,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useCurrency } from '../../context/CurrencyContext';
 import { useActivityFeed } from '../../hooks/useActivityFeed';
 import { useDashboardData, DASHBOARD_FRESHNESS_MS } from '../../hooks/useDashboardData';
+import type { CategoryBudgetStatus } from '../../hooks/useDashboardData';
 import { useGoals } from '../../hooks/useGoals';
 import { useUserRegion } from '../../hooks/useUserRegion';
 import { BillingResult, processSubscriptionBilling } from '../../lib/subscriptionBilling';
@@ -113,7 +114,6 @@ import { getFunctionsErrorInfo } from '../../lib/functionsErrorInfo';
 import { Analytics, track } from '../../lib/analytics';
 import { getLoggingStreak } from '../../lib/loggingStreak';
 import { markTourSeen, resolvePendingTour, type FeatureTourMode } from '../../lib/featureTour';
-import { isSolonFreeCallEligible } from '../../lib/solonFreeCall';
 import { currentAppVersion, isWhatsNewDue, markWhatsNewSeen } from '../../lib/whatsNew';
 import { formatBalance } from '../../lib/banking/trueLayer';
 import { syncAllBankProviders } from '../../lib/banking/enableBanking';
@@ -233,6 +233,16 @@ const NET_WORTH_CACHE_TTL_MS = 5 * 60 * 1000;
 const netWorthCache = new Map<string, NetWorthCacheEntry>();
 const cashflowSummaryCache = new Map<string, CashflowSummary>();
 
+// Stable fallback references for the `d.categoryBudgets || []` / `d.categoryLimitsRaw ?? {}`
+// widget props below (dashboard render-cost pass). Both fields are
+// non-optional on DashboardData, so these fallbacks are defensive/theoretical
+// today — but a fresh `[]`/`{}` literal on every render would silently defeat
+// the memo() on CategoryBudgetProgress/BudgetRebalanceCard the moment either
+// ever did read as falsy, so a hoisted, never-mutated constant closes that gap
+// at zero cost.
+const EMPTY_CATEGORY_BUDGETS: CategoryBudgetStatus[] = [];
+const EMPTY_CATEGORY_LIMITS: Record<string, number> = {};
+
 // Cold-start hydration only (see lib/tileCache.ts) — separate from the
 // in-memory TTLs above, which govern same-session refetch suppression.
 // 24h is generous on purpose: this is just "don't show a blank skeleton for
@@ -310,7 +320,11 @@ function daysUntilDue(iso: string): number {
   return Math.round((target.getTime() - today.getTime()) / 86400000);
 }
 
-function AsyncProTileSkeleton({ title }: { title: string }) {
+// Memoized — dashboard-render-cost pass. Rendered from the widget switch
+// while cashflow/net-worth are still loading; the only prop is a hardcoded
+// string literal at each call site, so default shallow compare trivially
+// skips re-rendering this on unrelated dashboard re-renders.
+const AsyncProTileSkeleton = React.memo(function AsyncProTileSkeleton({ title }: { title: string }) {
   return (
     <View style={asyncTileSkeletonStyles.tile}>
       <View style={asyncTileSkeletonStyles.header}>
@@ -322,7 +336,7 @@ function AsyncProTileSkeleton({ title }: { title: string }) {
       <Skeleton width="60%" height={14} dim />
     </View>
   );
-}
+});
 
 const asyncTileSkeletonStyles = StyleSheet.create({
   tile: {
@@ -446,7 +460,7 @@ export default function DashboardScreen() {
   const [tourMode, setTourMode] = useState<FeatureTourMode | null>(null);
   const [tourSlides, setTourSlides] = useState<TourSlide[] | null>(null);
   const tourVisibleRef = useRef(false);
-  // "What's New" — per-release carousel, re-fires on every app version bump
+  // "What Stash can do" — per-release carousel, re-fires on every app version bump
   // (lib/whatsNew.ts). Distinct from the one-time tour above; only one of the
   // two ever shows on a given mount.
   const [whatsNewSlides, setWhatsNewSlides] = useState<TourSlide[] | null>(null);
@@ -933,10 +947,8 @@ export default function DashboardScreen() {
           // per-version deck doesn't immediately stack on top of it (the user
           // is catching up on everything via this deck anyway).
           void markWhatsNewSeen();
-          const includeFreeCall = await isSolonFreeCallEligible().catch(() => false);
-          if (cancelled) return;
           const slides = mode === 'whatsnew'
-            ? buildWhatsNew208Slides({ includeFreeCall })
+            ? buildWhatsNew208Slides()
             : null;
           setTimeout(() => {
             if (cancelled) return;
@@ -948,14 +960,12 @@ export default function DashboardScreen() {
           }, 900);
           return;
         }
-        // No one-time tour due → show the per-release "What's New" carousel if
+        // No one-time tour due → show the "What Stash can do" carousel if
         // the app version has changed since the user last saw it.
         if (whatsNewVisibleRef.current) return; // already up — don't re-fire/re-track
         if (!(await isWhatsNewDue()) || cancelled) return;
         const version = currentAppVersion();
-        const includeFreeCall = await isSolonFreeCallEligible().catch(() => false);
-        if (cancelled) return;
-        const slides = buildWhatsNewSlides(version, { includeFreeCall });
+        const slides = buildWhatsNewSlides(version);
         // A deck with only the intro slide has nothing to show — stamp + skip.
         if (slides.length <= 1) {
           void markWhatsNewSeen();
@@ -1439,6 +1449,17 @@ export default function DashboardScreen() {
   const retryCashflowTile = useCallback(() => { void fetchCashflowSummary(true); }, [fetchCashflowSummary]);
   const retryNetWorthTile = useCallback(() => { void fetchNetWorth(true); }, [fetchNetWorth]);
   const retryCardAlerts = useCallback(() => { void fetchCardAlerts(); }, [fetchCardAlerts]);
+  // Hoisted out of the cashflowTileEl/netWorthTileEl JSX below (dashboard
+  // render-cost pass) — an inline arrow there would be a fresh function
+  // identity every render, defeating the memo() on CashflowTile/NetWorthTile.
+  const handleOpenCashflowHub = useCallback(() => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    router.push('/cashflow' as Href);
+  }, [router]);
+  const handleOpenNetWorthHub = useCallback(() => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    router.push('/net-worth' as Href);
+  }, [router]);
 
   // Overspend Notification — at most once per calendar day.
   //
@@ -1954,7 +1975,7 @@ export default function DashboardScreen() {
       <CashflowTile
         summary={cashflowSummary}
         currency={payCurrency}
-        onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/cashflow' as Href); }}
+        onPress={handleOpenCashflowHub}
       />
     ) : null;
 
@@ -1962,7 +1983,7 @@ export default function DashboardScreen() {
     (netWorth.netWorthMinor !== 0 || netWorth.breakdown.liquid.length > 0 || netWorth.breakdown.debt.length > 0) ? (
       <NetWorthTile
         response={netWorth}
-        onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/net-worth' as Href); }}
+        onPress={handleOpenNetWorthHub}
       />
     ) : null;
 
@@ -2087,7 +2108,7 @@ export default function DashboardScreen() {
       case 'budgetRebalance':
         return (
           <BudgetRebalanceCard
-            currentBudgets={d.categoryLimitsRaw ?? {}}
+            currentBudgets={d.categoryLimitsRaw ?? EMPTY_CATEGORY_LIMITS}
             monthlyIncome={d.monthlyIncome}
             goals={goals}
             currencySymbol={currencySymbol}
@@ -2121,7 +2142,7 @@ export default function DashboardScreen() {
       case 'categoryBudgets':
         return (
           <CategoryBudgetProgress
-            budgets={d.categoryBudgets || []}
+            budgets={d.categoryBudgets || EMPTY_CATEGORY_BUDGETS}
             currencySymbol={currencySymbol}
             currencyCode={currencyCode}
             summary={d.weeklyBudget}
@@ -2961,7 +2982,7 @@ export default function DashboardScreen() {
             />
           )}
 
-          {/* What's New — per-release carousel, re-fires on every app version bump */}
+          {/* What Stash can do — per-release carousel, re-fires on every app version bump */}
           {whatsNewSlides && (
             <FeatureTourModal
               visible
@@ -3098,7 +3119,12 @@ export default function DashboardScreen() {
   ) : dashboardTree;
 }
 
-function NetWorthTile(props: {
+// Memoized — dashboard-render-cost pass. Rendered from the widget switch,
+// which redraws every widget's JSX on any unrelated re-render. `response` is
+// dashboard state (only replaced on refetch) and `onPress` is the hoisted
+// handleOpenNetWorthHub useCallback above, so default shallow compare is
+// enough to skip re-rendering when neither has changed.
+const NetWorthTile = React.memo(function NetWorthTile(props: {
   response: NetWorthResponse;
   onPress: () => void;
 }) {
@@ -3150,9 +3176,12 @@ function NetWorthTile(props: {
       )}
     </Pressable>
   );
-}
+});
 
-function CashflowTile(props: {
+// Memoized for the same reason as NetWorthTile above — `summary` is dashboard
+// state (only replaced on refetch), `currency` is a primitive string, and
+// `onPress` is the hoisted handleOpenCashflowHub useCallback.
+const CashflowTile = React.memo(function CashflowTile(props: {
   summary: CashflowSummary;
   currency: string;
   onPress: () => void;
@@ -3215,7 +3244,7 @@ function CashflowTile(props: {
       ) : null}
     </Pressable>
   );
-}
+});
 
 function cashflowSavingsDeltaPct(summary: CashflowSummary): number | null {
   if (!summary.comparison) return null;
