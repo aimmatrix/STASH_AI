@@ -206,6 +206,15 @@ export type { BankNetWorthRow, BankNetWorthResult } from '../lib/bankNetWorth';
 const WALLET_SYNC_MAX_ATTEMPTS_PER_SESSION = 3;
 let walletSyncAttemptsThisSession = 0;
 
+// Row cap for the main dashboard transaction fetch. The query window is already
+// bounded (min of month start, pay-cycle start and week start), so this is a
+// guard against a pathological account — e.g. a stuck import loop — dragging an
+// unbounded result set through ~10 synchronous aggregate passes in one render.
+// Deliberately far above any plausible real history for a single pay cycle:
+// reaching it means the data is truncated, and truncated spend OVERSTATES
+// safe-to-spend, so the fetch fails closed instead (dashboard-freeze fix 1k).
+const MAX_DASHBOARD_TX_ROWS = 5000;
+
 export function useDashboardData() {
     const [data, setData] = useState<DashboardData | null>(IS_DEMO ? DEMO_DASHBOARD_DATA : null);
     const [loading, setLoading] = useState(!IS_DEMO);
@@ -534,7 +543,11 @@ export function useDashboardData() {
                 // bind in practice; it exists only to stop a pathological
                 // account (e.g. a stuck import loop) from pulling an unbounded
                 // result set into a single render pass (dashboard-freeze fix 1k).
-                .limit(1500);
+                // Sized so no real account reaches it: at this many rows inside a
+                // single pay cycle the account is already the pathology the cap
+                // targets, which is why binding fails closed just below rather
+                // than quietly computing on a truncated history.
+                .limit(MAX_DASHBOARD_TX_ROWS);
 
             // FAIL CLOSED on the safe-to-spend-critical inputs (audit F8): a
             // failed read must not silently become a zero input — zero
@@ -545,6 +558,13 @@ export function useDashboardData() {
             // a second, narrower fetch above; both failing lands here too.)
             if (!profile) throw new Error('profile fetch failed');
             if (txError) throw txError;
+            // A bound cap means the history is TRUNCATED, so every spend
+            // aggregate below would under-count and thus OVERSTATE safe-to-spend
+            // — the exact failure direction this block exists to prevent. Treat
+            // it like a failed read rather than trusting partial data.
+            if (transactions && transactions.length >= MAX_DASHBOARD_TX_ROWS) {
+                throw new Error('transaction fetch hit the row cap — refusing to compute on a truncated history');
+            }
             if (potsError) throw potsError;
             if (subsError) throw subsError;
             if (bankError) throw bankError;
