@@ -1,111 +1,161 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useState } from 'react';
-import { ActivityIndicator, Image, StyleSheet, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState, Linking, Platform, StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Mail } from 'lucide-react-native';
 import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
+import { AuthBackButton, AuthButton, AuthError } from '../../components/auth/AuthUI';
 import { supabase } from '../../lib/supabase';
+import {
+    accent, border, radius, space, surface, text, type as typeScale,
+} from '../../constants/designTokens';
+
+/** Seconds before "Resend" becomes tappable again. */
+const RESEND_COOLDOWN = 60;
 
 export default function VerifyEmailScreen() {
     const { email } = useLocalSearchParams<{ email: string }>();
     const router = useRouter();
+    const insets = useSafeAreaInsets();
     const [resending, setResending] = useState(false);
-    const [resent, setResent] = useState(false);
-    const [checking, setChecking] = useState(false);
+    const [error, setError] = useState('');
+    const [notice, setNotice] = useState('');
+    const [cooldown, setCooldown] = useState(RESEND_COOLDOWN);
+    const checking = useRef(false);
 
-    const handleResend = async () => {
-        if (!email) return;
-        setResending(true);
-        await supabase.auth.resend({ type: 'signup', email });
-        setResending(false);
-        setResent(true);
-        setTimeout(() => setResent(false), 5000);
-    };
+    // Tick the resend cooldown down to zero.
+    useEffect(() => {
+        if (cooldown <= 0) return;
+        const id = setInterval(() => setCooldown((s) => (s > 0 ? s - 1 : 0)), 1000);
+        return () => clearInterval(id);
+    }, [cooldown]);
 
-    const handleContinue = async () => {
-        // Re-fetch session to check if email is confirmed
-        setChecking(true);
-        const { data: { session } } = await supabase.auth.getSession();
-        setChecking(false);
-
-        if (session?.user?.email_confirmed_at) {
-            // Email confirmed — proceed to onboarding
-            router.replace('/(auth)/onboarding');
-        } else {
-            // Still not confirmed — try refreshing
+    /**
+     * The old screen made the user press "Continue" after tapping the link.
+     * Instead we re-check the session whenever the app comes back to the
+     * foreground — returning from Mail is exactly that event — so verification
+     * completes without a second deliberate tap.
+     */
+    const checkVerified = useCallback(async () => {
+        if (checking.current) return;
+        checking.current = true;
+        try {
+            const { data: { session } } = await supabase.auth.getSession();
+            if (session?.user?.email_confirmed_at) {
+                router.replace('/(auth)/onboarding');
+                return;
+            }
             const { data } = await supabase.auth.refreshSession();
             if (data.session?.user?.email_confirmed_at) {
                 router.replace('/(auth)/onboarding');
-            } else {
-                // If Supabase has email confirmation disabled, the user still has a session
-                // In that case, just proceed
-                if (session) {
-                    router.replace('/(auth)/onboarding');
-                }
+            } else if (session) {
+                // Projects with email confirmation switched off still hand back
+                // a session — that user is already through.
+                router.replace('/(auth)/onboarding');
             }
+        } finally {
+            checking.current = false;
+        }
+    }, [router]);
+
+    useEffect(() => {
+        void checkVerified();
+        const sub = AppState.addEventListener('change', (state) => {
+            if (state === 'active') void checkVerified();
+        });
+        return () => sub.remove();
+    }, [checkVerified]);
+
+    const handleOpenMail = async () => {
+        setError('');
+        // message: on iOS opens Mail; Android resolves the default mail client.
+        const url = Platform.OS === 'ios' ? 'message://' : 'mailto:';
+        const supported = await Linking.canOpenURL(url);
+        if (supported) {
+            await Linking.openURL(url);
+        } else {
+            setError('No mail app found on this device. Open your inbox in a browser instead.');
         }
     };
 
+    const handleResend = async () => {
+        if (!email || cooldown > 0) return;
+        setError('');
+        setNotice('');
+        setResending(true);
+        try {
+            const { error: resendError } = await supabase.auth.resend({ type: 'signup', email });
+            if (resendError) {
+                setError(resendError.message);
+                return;
+            }
+            setNotice('Sent again — check your inbox.');
+            setCooldown(RESEND_COOLDOWN);
+        } finally {
+            setResending(false);
+        }
+    };
+
+    const mmss = `0:${String(cooldown).padStart(2, '0')}`;
+
     return (
         <View style={styles.container}>
-            <View style={styles.inner}>
-                <View style={styles.logoContainer}>
-                    <Image
-                        source={require('../../assets/images/logo-mark.png')}
-                        style={styles.logo}
-                    />
+            <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
+                <AuthBackButton onPress={() => router.replace('/(auth)/login')} label="Back to login" />
+            </View>
+
+            <View style={styles.body}>
+                <View style={styles.badge}>
+                    <Mail size={32} color={accent.light} strokeWidth={1.5} />
                 </View>
-
-                <Text style={styles.emoji}>📧</Text>
-                <Text style={styles.title}>Check Your Email</Text>
+                <Text style={styles.title}>Check your email</Text>
                 <Text style={styles.subtitle}>
-                    We've sent a verification link to
+                    We sent a link to <Text style={styles.email} translate={false}>{email}</Text>. Open it on
+                    this device to finish setting up.
                 </Text>
-                <Text style={styles.emailText}>{email}</Text>
-                <Text style={styles.hint}>
-                    Tap the link in the email to verify your account, then come back and tap Continue.
-                </Text>
+            </View>
 
-                <Pressable
-                    style={[styles.button, checking && styles.buttonDisabled]}
-                    onPress={handleContinue}
-                    disabled={checking}
-                    accessible={true}
-                    accessibilityRole="button"
-                    accessibilityLabel="Continue to app"
-                >
-                    {checking ? (
-                        <ActivityIndicator color="#000000" />
-                    ) : (
-                        <Text style={styles.buttonText}>Continue</Text>
-                    )}
-                </Pressable>
+            <View style={[styles.footer, { paddingBottom: insets.bottom + 8 }]}>
+                <AuthError message={error} />
+                {notice ? <Text style={styles.notice}>{notice}</Text> : null}
 
-                <Pressable
-                    style={[styles.secondaryButton, resending && styles.buttonDisabled]}
-                    onPress={handleResend}
-                    disabled={resending}
-                    accessible={true}
-                    accessibilityRole="button"
-                    accessibilityLabel="Resend verification email"
-                >
-                    {resending ? (
-                        <ActivityIndicator color="#10B981" />
-                    ) : (
-                        <Text style={styles.secondaryButtonText}>
-                            {resent ? 'Email Resent!' : 'Resend Email'}
+                <AuthButton
+                    label="Open mail app"
+                    onPress={handleOpenMail}
+                    accessibilityLabel="Open mail app"
+                />
+
+                <View style={styles.secondaryActions}>
+                    {cooldown > 0 ? (
+                        <Text style={styles.cooldown}>
+                            No email yet? Resend in <Text style={styles.mono} translate={false}>{mmss}</Text>
                         </Text>
+                    ) : (
+                        <Pressable
+                            onPress={handleResend}
+                            disabled={resending}
+                            hitSlop={8}
+                            accessible
+                            accessibilityRole="button"
+                            accessibilityLabel="Resend verification email"
+                        >
+                            <Text style={styles.textAction}>
+                                {resending ? 'Sending…' : 'Resend email'}
+                            </Text>
+                        </Pressable>
                     )}
-                </Pressable>
 
-                <Pressable
-                    style={styles.backButton}
-                    onPress={() => router.replace('/(auth)/login')}
-                    accessible={true}
-                    accessibilityRole="link"
-                    accessibilityLabel="Back to login"
-                >
-                    <Text style={styles.backButtonText}>Back to Login</Text>
-                </Pressable>
+                    <Pressable
+                        onPress={() => router.replace('/(auth)/signup')}
+                        hitSlop={8}
+                        accessible
+                        accessibilityRole="link"
+                        accessibilityLabel="Use a different email"
+                    >
+                        <Text style={styles.textAction}>Use a different email</Text>
+                    </Pressable>
+                </View>
             </View>
         </View>
     );
@@ -114,89 +164,65 @@ export default function VerifyEmailScreen() {
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#111827',
+        backgroundColor: surface.screen,
     },
-    inner: {
+    header: {
+        paddingHorizontal: space.screenH,
+    },
+    body: {
         flex: 1,
-        justifyContent: 'center',
         alignItems: 'center',
+        justifyContent: 'center',
         paddingHorizontal: 32,
     },
-    logoContainer: {
-        marginBottom: 24,
-    },
-    logo: {
-        width: 64,
-        height: 64,
-        borderRadius: 16,
-    },
-    emoji: {
-        fontSize: 56,
-        marginBottom: 16,
+    badge: {
+        width: 72,
+        height: 72,
+        borderRadius: radius.panel,
+        backgroundColor: accent.wash,
+        borderWidth: 1,
+        borderColor: border.accent,
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     title: {
-        fontSize: 26,
-        fontWeight: '700',
-        color: '#FFFFFF',
+        ...typeScale.title,
+        color: text.bright,
         textAlign: 'center',
-        marginBottom: 8,
+        marginTop: space.markToTitle,
     },
     subtitle: {
-        fontSize: 15,
-        color: '#9CA3AF',
+        ...typeScale.body,
+        color: text.secondary,
         textAlign: 'center',
-    },
-    emailText: {
-        fontSize: 16,
-        fontWeight: '600',
-        color: '#10B981',
-        textAlign: 'center',
-        marginTop: 4,
-        marginBottom: 16,
-    },
-    hint: {
-        fontSize: 14,
-        color: '#666666',
-        textAlign: 'center',
-        lineHeight: 20,
-        marginBottom: 32,
-    },
-    button: {
-        backgroundColor: '#10B981',
-        borderRadius: 12,
-        paddingVertical: 16,
-        paddingHorizontal: 48,
-        alignItems: 'center',
-        width: '100%',
-    },
-    buttonDisabled: {
-        opacity: 0.7,
-    },
-    buttonText: {
-        color: '#000000',
-        fontSize: 16,
-        fontWeight: '600',
-    },
-    secondaryButton: {
-        borderWidth: 1,
-        borderColor: '#10B981',
-        borderRadius: 12,
-        paddingVertical: 14,
-        paddingHorizontal: 48,
-        alignItems: 'center',
-        width: '100%',
         marginTop: 12,
     },
-    secondaryButtonText: {
-        color: '#10B981',
-        fontSize: 15,
-        fontWeight: '600',
+    email: {
+        color: text.primary,
     },
-    backButton: {
-        marginTop: 24,
+    footer: {
+        paddingHorizontal: space.screenH,
+        gap: 16,
     },
-    backButtonText: {
-        color: '#666666',
+    notice: {
+        ...typeScale.label,
+        color: accent.light,
+        textAlign: 'center',
+    },
+    secondaryActions: {
+        alignItems: 'center',
+        gap: 12,
+    },
+    cooldown: {
         fontSize: 14,
+        color: text.muted,
+    },
+    mono: {
+        fontFamily: 'JetBrainsMono_500Medium',
+    },
+    textAction: {
+        fontSize: 14,
+        fontWeight: '500',
+        color: text.secondary,
     },
 });

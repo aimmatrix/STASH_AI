@@ -69,6 +69,9 @@ import {
     AGE_BANDS,
     DEFAULT_AGE_BAND,
 } from '../../lib/onboardingSteps';
+// Funnel chrome (header, progress, title slot, footer) follows the
+// "Onboarding Batch 1 — Entry & System" specimen sheet.
+import * as dt from '../../constants/designTokens';
 import { parseFunctionInvokeError } from '../../lib/functionErrors';
 import { isProRequiredError } from '../../lib/functionsErrorInfo';
 import { supabase } from '../../lib/supabase';
@@ -3192,10 +3195,20 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         );
     };
 
+    // Back is hidden on the first step (nothing to go back to) and while the
+    // statement is being analysed / the plan generated (the request is already
+    // in flight).
+    const showBack = !analyzing && scanUiState !== 'analysing'
+        && !(step === 'form' && currentStepIndex === 0);
+
     return (
         <View style={styles.container}>
+            {/* Canvas matches the auth screens' navy (#0b1220) so signup →
+                funnel is one continuous surface. The gradient is a flat
+                two-stop fill; it stays for the LinearGradient mount rather
+                than for any colour transition. */}
             <LinearGradient
-                colors={['#111827', '#111827']}
+                colors={[dt.surface.screen, dt.surface.screen]}
                 style={styles.container}
             >
                 {/* Header, scroll, and footer all live inside ONE
@@ -3209,23 +3222,33 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     keyboardVerticalOffset={0}
                     style={{ flex: 1 }}
                 >
-                {/* Header / Progress */}
-                <View style={[styles.header, { paddingTop: insets.top + 20 }]}>
-                    <View style={styles.headerTop}>
-                        {step === 'plan' && !analyzing ? (
-                            <Text style={styles.stepText}>Review</Text>
+                {/* Header — back button and step label share one 40pt row, with
+                    the progress bar full-width underneath. Putting the bar in
+                    the same row as the chevron squeezes it to ~230pt, which
+                    makes the early steps read as no progress at all. */}
+                <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
+                    <View style={styles.headerRow}>
+                        {showBack ? (
+                            <Pressable
+                                style={({ pressed }) => [styles.headerBack, pressed && styles.pressedRow]}
+                                onPress={handleBack}
+                                hitSlop={2}
+                                accessibilityRole="button"
+                                accessibilityLabel="Go back to previous step"
+                            >
+                                <ChevronLeft size={20} color={dt.text.primary} strokeWidth={1.5} />
+                            </Pressable>
                         ) : (
-                            <View style={styles.progressBarBg}>
-                                <Animated.View style={[styles.progressBarFill, progressStyle]} />
-                            </View>
+                            <View style={styles.headerBackPlaceholder} />
                         )}
-                        {step === 'form' && (
-                            <View style={styles.stepCounter}>
-                                <Text style={styles.stepText}>
-                                    Step {globalStepNumber} of {TOTAL_ONBOARDING_STEPS}
-                                </Text>
-                            </View>
-                        )}
+                        <Text style={styles.stepText}>
+                            {step === 'plan' && !analyzing
+                                ? 'Review'
+                                : `Step ${globalStepNumber} of ${TOTAL_ONBOARDING_STEPS}`}
+                        </Text>
+                    </View>
+                    <View style={styles.progressBarBg}>
+                        <Animated.View style={[styles.progressBarFill, progressStyle]} />
                     </View>
                 </View>
 
@@ -3261,8 +3284,20 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                     {'Nice to meet you, '}{(formData.nickname as string).trim()}{' 👋'}
                                 </Text>
                             )}
-                            <Text style={styles.question}>{currentStep.title}</Text>
-                            <Text style={styles.subtitle}>{currentStep.subtitle}</Text>
+                            {/* Fixed-height title slot: sized for a 2-line title
+                                plus a 3-line subtitle at the longest German
+                                copy, so the control below never shifts between
+                                steps. That stillness is what makes the flow
+                                feel calm. It collapses when the keyboard is up,
+                                where there simply isn't room. */}
+                            <View style={keyboardHeight > 0 ? undefined : styles.titleSlot}>
+                                <Text style={[styles.question, keyboardHeight > 0 && styles.questionCompact]}>
+                                    {currentStep.title}
+                                </Text>
+                                {keyboardHeight > 0 ? null : (
+                                    <Text style={styles.subtitle}>{currentStep.subtitle}</Text>
+                                )}
+                            </View>
                             <View style={styles.inputContainer}>
                                 {renderInput()}
                             </View>
@@ -3272,57 +3307,55 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     )}
                 </ScrollView>
 
-                {/* Footer Actions — a flex child below the scroll area. The
-                    KeyboardAvoidingView lifts the whole stack, so the footer sits
-                    just above the keyboard and never overlaps the focused input. */}
-                <View style={[styles.footer, {
-                    paddingBottom: keyboardHeight > 0 ? 14 : insets.bottom + 20,
-                }]}>
-                    {!analyzing && scanUiState !== 'analysing' && ( // Hide back button during analysis
-                        <Pressable
-                            style={({ pressed }) => [
-                                styles.navButton,
-                                styles.backButton,
-                                pressed && styles.pressed,
-                                (currentStepIndex === 0 && step === 'form') && styles.hidden,
-                            ]}
-                            onPress={handleBack}
-                            disabled={currentStepIndex === 0 && step === 'form'}
-                            hitSlop={12}
-                         accessibilityRole="button" accessibilityLabel="Go back to previous step">
-                            <ChevronLeft size={24} color="#10B981" />
-                        </Pressable>
-                    )}
+                {/* Footer — one full-width primary action, separated from the
+                    content by a hairline. Back now lives in the header.
 
-                    {/* statement_scan builds its own primary CTA(s) inline (score
-                        reveal + Finish setup), so the generic footer Next arrow
-                        would just duplicate them. */}
-                    {!analyzing && scanUiState !== 'analysing' && (step === 'form' || aiBudget)
-                        && currentStep?.type !== 'statement_scan' && (
+                    Still a flex child below the scroll area, NOT an absolute
+                    overlay: the KeyboardAvoidingView lifts the whole stack, so
+                    the footer rides just above the keyboard and never covers
+                    the focused input (the mid-screen-float bug). Do not
+                    reintroduce `position: 'absolute' / bottom: keyboardHeight`
+                    here — that double-compensates against the avoider.
+
+                    statement_scan builds its own primary CTAs inline (score
+                    reveal + Finish setup), so the generic Continue would just
+                    duplicate them. */}
+                {!analyzing && scanUiState !== 'analysing' && (step === 'form' || aiBudget)
+                    && currentStep?.type !== 'statement_scan' && (
+                    <View style={[styles.footer, {
+                        paddingBottom: keyboardHeight > 0 ? 16 : insets.bottom + 8,
+                    }]}>
                         <Pressable
                             style={({ pressed }) => [
-                                styles.navButton,
-                                styles.nextButton,
-                                step === 'plan' && styles.finishButton,
-                                (step === 'form' && !isStepValid()) && styles.disabledButton,
-                                pressed && styles.pressed,
+                                styles.primaryButton,
+                                (step === 'form' && !isStepValid()) && styles.primaryButtonDisabled,
+                                pressed && step === 'form' && isStepValid() && styles.primaryButtonPressed,
+                                pressed && step === 'plan' && styles.primaryButtonPressed,
                             ]}
                             onPress={step === 'form' ? handleNext : handleFinalSave}
                             disabled={(step === 'form' && !isStepValid()) || loading || isNavigating}
-                            hitSlop={12}
                             accessibilityRole="button"
                             accessibilityLabel={step === 'plan' ? 'Save plan' : 'Continue to next step'}
+                            accessibilityState={{
+                                disabled: (step === 'form' && !isStepValid()) || loading || isNavigating,
+                                busy: loading,
+                            }}
                         >
                             {loading ? (
-                                <ActivityIndicator color="#000" />
-                            ) : step === 'plan' ? (
-                                <Text style={styles.finishButtonText}>Save Plan</Text>
+                                <ActivityIndicator color={dt.accent.on} />
                             ) : (
-                                <ChevronRight size={24} color={isStepValid() ? '#000' : 'rgba(255,255,255,0.5)'} />
+                                <Text
+                                    style={[
+                                        styles.primaryButtonText,
+                                        (step === 'form' && !isStepValid()) && styles.primaryButtonTextDisabled,
+                                    ]}
+                                >
+                                    {step === 'plan' ? 'Save Plan' : 'Continue'}
+                                </Text>
                             )}
                         </Pressable>
-                    )}
-                </View>
+                    </View>
+                )}
                 </KeyboardAvoidingView>
 
                 <KeyboardDoneBar nativeID="onboardingInput" />
@@ -3409,43 +3442,58 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#111827', // Pure Black
+        backgroundColor: dt.surface.screen,
     },
     header: {
-        paddingHorizontal: 24,
-        marginBottom: 24,
+        paddingHorizontal: dt.space.screenH,
+        gap: 16,
+        marginBottom: 8,
     },
-    headerTop: {
-        flexDirection: 'column',
+    headerRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        height: dt.metric.iconButton,
+    },
+    headerBack: {
+        width: dt.metric.iconButton,
+        height: dt.metric.iconButton,
+        borderRadius: dt.radius.control,
+        backgroundColor: dt.surface.subtle,
+        borderWidth: 1,
+        borderColor: dt.border.hairline,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    // Keeps the step label pinned right on step 1, where there is no back button.
+    headerBackPlaceholder: {
+        width: dt.metric.iconButton,
+        height: dt.metric.iconButton,
     },
     progressBarBg: {
-        height: 6,
-        backgroundColor: '#1F2937',
-        borderRadius: 3,
+        height: dt.metric.bar,
+        backgroundColor: dt.surface.track,
+        borderRadius: dt.radius.bar,
         overflow: 'hidden',
         width: '100%',
     },
     progressBarFill: {
         height: '100%',
         width: '100%',
-        backgroundColor: '#10B981', // Emerald Green
-        borderRadius: 3,
+        backgroundColor: dt.accent.base,
+        borderRadius: dt.radius.bar,
         transformOrigin: 'left',
     },
-    stepCounter: {
-        marginTop: 12,
-        alignItems: 'flex-end',
-    },
     stepText: {
-        color: '#666',
-        fontSize: 12,
-        fontFamily: 'Inter_600SemiBold',
+        ...dt.type.step,
+        color: dt.text.secondary,
+        fontFamily: 'Inter_500Medium',
     },
     scrollContent: {
         flexGrow: 1,
-        paddingHorizontal: 24,
-        paddingTop: 40,
-        paddingBottom: 24, // breathing room above the footer (now a flex sibling)
+        paddingHorizontal: dt.space.screenH,
+        paddingTop: dt.space.markToTitle,
+        paddingBottom: 24, // breathing room above the footer (a flex sibling)
     },
     stepContainer: {
         width: '100%',
@@ -3457,22 +3505,30 @@ const styles = StyleSheet.create({
         fontWeight: '600',
         marginBottom: 10,
     },
+    // Reserved height for title + subtitle, so the control below lands on the
+    // same baseline on every step instead of jumping with the copy length.
+    titleSlot: {
+        minHeight: dt.metric.titleSlot,
+        gap: dt.space.titleToSubtitle,
+    },
     question: {
-        fontSize: 32,
-        color: '#FFF',
-        fontWeight: '700',
+        ...dt.type.title,
+        color: dt.text.bright,
         fontFamily: 'Inter_700Bold',
-        marginBottom: 12,
-        lineHeight: 40,
+    },
+    // With ~291pt of keyboard there isn't room for a 28pt two-line title, the
+    // field and the footer.
+    questionCompact: {
+        fontSize: dt.type.titleCompact.fontSize,
+        lineHeight: dt.type.titleCompact.lineHeight,
     },
     subtitle: {
-        fontSize: 16,
-        color: '#888',
+        ...dt.type.body,
+        color: dt.text.secondary,
         fontFamily: 'Inter_400Regular',
-        marginBottom: 40,
-        lineHeight: 24,
     },
     inputContainer: {
+        marginTop: dt.space.subtitleToControl,
         marginBottom: 20,
     },
     inputWrapper: {
@@ -3617,32 +3673,37 @@ const styles = StyleSheet.create({
         // Flex child of the KeyboardAvoidingView (not an absolute overlay), so
         // it rides above the keyboard with the content. paddingBottom is set
         // inline: safe-area inset when the keyboard is down, tight when it's up.
-        backgroundColor: '#111827',
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        paddingHorizontal: 32,
-        paddingTop: 20,
+        backgroundColor: dt.surface.screen,
+        borderTopWidth: 1,
+        borderTopColor: dt.border.divider,
+        paddingHorizontal: dt.space.screenH,
+        paddingTop: 16,
     },
-    navButton: {
-        width: 64,
-        height: 64,
-        borderRadius: 32,
+    primaryButton: {
+        height: dt.metric.control,
+        borderRadius: dt.radius.control,
+        backgroundColor: dt.accent.base,
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: '#1F2937',
+        flexDirection: 'row',
+    },
+    primaryButtonPressed: {
+        backgroundColor: dt.accent.pressed,
+    },
+    // Disabled drops to the inert grey fill rather than a dimmed green — a
+    // washed-out version of the live colour still reads as tappable.
+    primaryButtonDisabled: {
+        backgroundColor: dt.surface.subtle,
         borderWidth: 1,
-        borderColor: '#374151',
+        borderColor: dt.border.hairline,
     },
-    finishButton: {
-        width: 'auto',
-        paddingHorizontal: 32,
+    primaryButtonText: {
+        ...dt.type.button,
+        color: dt.accent.on,
+        fontFamily: 'Inter_600SemiBold',
     },
-    finishButtonText: {
-        color: '#000',
-        fontSize: 16,
-        fontWeight: '700',
-        fontFamily: 'Inter_700Bold',
+    primaryButtonTextDisabled: {
+        color: dt.text.muted,
     },
     // Primary CTA button styles shared across the authenticated onboarding
     // steps (add card, unlock-with-pro, finish setup, choose statement).
@@ -3671,25 +3732,6 @@ const styles = StyleSheet.create({
         fontSize: 15,
         fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
-    },
-    backButton: {
-        backgroundColor: 'rgba(16, 185, 129, 0.12)',
-        borderColor: 'rgba(16, 185, 129, 0.35)',
-    },
-    nextButton: {
-        backgroundColor: '#10B981',
-        borderColor: '#10B981',
-        shadowColor: '#10B981',
-        shadowOpacity: 0.45,
-        shadowRadius: 12,
-        shadowOffset: { width: 0, height: 4 },
-        elevation: 6,
-    },
-    disabledButton: {
-        backgroundColor: 'rgba(16, 185, 129, 0.25)',
-        borderColor: 'transparent',
-        shadowOpacity: 0,
-        elevation: 0,
     },
     hidden: {
         opacity: 0,

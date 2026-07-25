@@ -21,6 +21,8 @@ export const surface = {
     subtle: 'rgba(148,163,184,0.07)',
     /** Track behind a progress bar. */
     track: 'rgba(148,163,184,0.12)',
+    /** Software-keyboard block (only drawn in design specimens, never shipped). */
+    keyboard: '#131c2b',
 } as const;
 
 export const border = {
@@ -47,6 +49,13 @@ export const accent = {
     washStrong: 'rgba(16,185,129,0.12)',
     /** Fill behind today's date number. */
     todayFill: 'rgba(16,185,129,0.13)',
+    /** Pressed state of a filled emerald button — same ramp as `deep`. */
+    pressed: '#0ea472',
+    /**
+     * Text/icon colour on top of `base`. Near-black rather than pure black:
+     * 8.9:1 against #10b981 and it stops the label looking punched out.
+     */
+    on: '#04140e',
 } as const;
 
 export const text = {
@@ -92,6 +101,101 @@ export const mark = {
  */
 export const moneyFont = 'JetBrainsMono_700Bold';
 
-export const designTokens = { surface, border, accent, text, mark, moneyFont } as const;
+/** Destructive / validation red. The only non-emerald, non-grey hue in the ramp. */
+export const status = {
+    error: '#ef4444',
+} as const;
+
+/**
+ * The type scale, straight off the specimen sheet.
+ *
+ * `size`/`lineHeight`/`letterSpacing` only — colour and family stay at the call
+ * site, because the same step is used in both `text.primary` and `text.secondary`
+ * depending on whether it is a value or a label.
+ */
+export const type = {
+    /** Hero headline — signup, login, "Check your email". */
+    display: { fontSize: 30, lineHeight: 36, letterSpacing: -0.5, fontWeight: '700' },
+    /** Screen title inside the funnel. */
+    title: { fontSize: 28, lineHeight: 34, letterSpacing: -0.5, fontWeight: '700' },
+    /** Title when the keyboard is up and there is no room for 28pt. */
+    titleCompact: { fontSize: 24, lineHeight: 30, letterSpacing: -0.5, fontWeight: '700' },
+    /** Section heading inside a card. */
+    heading: { fontSize: 20, lineHeight: 26, fontWeight: '600' },
+    /** List-row label and typed input value. */
+    row: { fontSize: 16, lineHeight: 22, fontWeight: '500' },
+    /** Body copy and subtitles. */
+    body: { fontSize: 15, lineHeight: 22, fontWeight: '400' },
+    /** Button label. */
+    button: { fontSize: 16, lineHeight: 22, fontWeight: '600' },
+    /** Field label and helper text. */
+    label: { fontSize: 13, lineHeight: 18, fontWeight: '500' },
+    /** "Step 3 of 8" — the only step with positive tracking. */
+    step: { fontSize: 12, lineHeight: 16, letterSpacing: 0.4, fontWeight: '500' },
+    /** Legal lines, counters, eyebrows. */
+    meta: { fontSize: 11, lineHeight: 16, fontWeight: '500' },
+} as const;
+
+/** Corner radii. One value per role — never per-corner. */
+export const radius = {
+    /** Inputs, buttons, cards, icon buttons. */
+    control: 14,
+    /** Hero panels and specimen cards. */
+    panel: 20,
+    /** Chips are pills at the 36pt chip height. */
+    chip: 18,
+    /** Progress bar and the home indicator. */
+    bar: 3,
+} as const;
+
+/**
+ * Vertical rhythm for the auth + funnel screens (8pt scale; 4 appears only
+ * inside a control). Named by the gap they close rather than by size, so a step
+ * that needs "title → subtitle" doesn't have to remember it is 10.
+ */
+export const space = {
+    screenH: 24,
+    markToTitle: 32,
+    titleToSubtitle: 10,
+    subtitleToControl: 32,
+    fieldGap: 14,
+    labelToInput: 8,
+    controlToPrimary: 24,
+    dividerBlock: 20,
+    socialGap: 12,
+} as const;
+
+/**
+ * Fixed control metrics. These are the numbers that make the flow feel still:
+ * every screen's button lands on the same baseline and the title block never
+ * reflows between steps.
+ */
+export const metric = {
+    /** Primary/secondary button and text input height. */
+    control: 52,
+    /** Back / close icon button. 40pt box, 44pt touch target via hitSlop 2. */
+    iconButton: 40,
+    /** Settings-style list row. */
+    listRow: 56,
+    /** Chip height (pairs with radius.chip for a true pill). */
+    chip: 36,
+    /** Progress bar thickness. */
+    bar: 4,
+    /**
+     * Never let the bar read as empty on step 1 — 1/8 of the width is visible
+     * but ambiguous, so the fill floors here.
+     */
+    barMinPercent: 12,
+    /**
+     * Reserved height for title + subtitle in the funnel. Measured against the
+     * longest German subtitle at 15/22 (2-line title + 3-line subtitle), so
+     * shorter steps keep the whitespace instead of pulling the control up.
+     */
+    titleSlot: 142,
+} as const;
+
+export const designTokens = {
+    surface, border, accent, text, mark, status, type, radius, space, metric, moneyFont,
+} as const;
 
 export default designTokens;

@@ -9,6 +9,30 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    // Auth entry — Claude design Batch 1 "Entry & System" (2026-07-25):
+    // signup/login hero copy, the live password-rule helper line, and the
+    // verify-email screen.
+    "A budget that keeps up with you": "ميزانية تواكب حياتك",
+    "Eight questions, about ninety seconds. Stash builds the plan and keeps it current.": "ثمانية أسئلة، نحو تسعين ثانية. ستاش يبني الخطة ويبقيها محدثة.",
+    "Create account": "إنشاء حساب",
+    "New to Stash?": "جديد في ستاش؟",
+    "Log in and your plan picks up where it left off.": "سجّل الدخول وتكمل خطتك من حيث توقفت.",
+    "Forgot password?": "نسيت كلمة المرور؟",
+    "At least 8 characters": "8 أحرف على الأقل",
+    "Your password": "كلمة المرور الخاصة بك",
+    "8+ characters, with a number and a symbol.": "8 أحرف على الأقل، مع رقم ورمز.",
+    "Add an uppercase letter": "أضف حرفًا كبيرًا",
+    "Add a number": "أضف رقمًا",
+    "Add a symbol": "أضف رمزًا",
+    "Terms": "الشروط",
+    "Please enter a valid email address": "يرجى إدخال بريد إلكتروني صالح",
+    "Please fill in all fields": "يرجى تعبئة جميع الحقول",
+    "You must agree to the Terms of Service and Privacy Policy to continue.": "يجب الموافقة على شروط الخدمة وسياسة الخصوصية للمتابعة.",
+    "Check your email": "تحقق من بريدك الإلكتروني",
+    "We sent a link to": "أرسلنا رابطًا إلى",
+    "Open mail app": "فتح تطبيق البريد",
+    "Use a different email": "استخدام بريد إلكتروني آخر",
+    "No mail app found on this device. Open your inbox in a browser instead.": "لم يتم العثور على تطبيق بريد على هذا الجهاز. افتح بريدك في المتصفح بدلًا من ذلك.",
     // Spending Score reveal — Batch 2 Part 1 (2026-07-24): canonical band
     // words, the free "what went into it" pillar layer, the no-income
     // confirmation state, and the Money Scan delta chip.
@@ -1943,6 +1967,30 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Log In": "تسجيل الدخول",
   },
   "de": {
+    // Auth entry — Claude design Batch 1 "Entry & System" (2026-07-25):
+    // signup/login hero copy, the live password-rule helper line, and the
+    // verify-email screen.
+    "A budget that keeps up with you": "Ein Budget, das mit dir Schritt hält",
+    "Eight questions, about ninety seconds. Stash builds the plan and keeps it current.": "Acht Fragen, etwa neunzig Sekunden. Stash erstellt den Plan und hält ihn aktuell.",
+    "Create account": "Konto erstellen",
+    "New to Stash?": "Neu bei Stash?",
+    "Log in and your plan picks up where it left off.": "Melde dich an und dein Plan macht dort weiter, wo du aufgehört hast.",
+    "Forgot password?": "Passwort vergessen?",
+    "At least 8 characters": "Mindestens 8 Zeichen",
+    "Your password": "Dein Passwort",
+    "8+ characters, with a number and a symbol.": "8+ Zeichen, mit einer Zahl und einem Sonderzeichen.",
+    "Add an uppercase letter": "Füge einen Großbuchstaben hinzu",
+    "Add a number": "Füge eine Zahl hinzu",
+    "Add a symbol": "Füge ein Sonderzeichen hinzu",
+    "Terms": "AGB",
+    "Please enter a valid email address": "Bitte gib eine gültige E-Mail-Adresse ein",
+    "Please fill in all fields": "Bitte fülle alle Felder aus",
+    "You must agree to the Terms of Service and Privacy Policy to continue.": "Du musst den Nutzungsbedingungen und der Datenschutzerklärung zustimmen, um fortzufahren.",
+    "Check your email": "Prüfe deine E-Mails",
+    "We sent a link to": "Wir haben einen Link gesendet an",
+    "Open mail app": "Mail-App öffnen",
+    "Use a different email": "Andere E-Mail-Adresse verwenden",
+    "No mail app found on this device. Open your inbox in a browser instead.": "Keine Mail-App auf diesem Gerät gefunden. Öffne dein Postfach stattdessen im Browser.",
     // Spending Score reveal — Batch 2 Part 1 (2026-07-24): canonical band
     // words, the free "what went into it" pillar layer, the no-income
     // confirmation state, and the Money Scan delta chip.
@@ -3882,6 +3930,30 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Log In": "Anmelden",
   },
   "fr": {
+    // Auth entry — Claude design Batch 1 "Entry & System" (2026-07-25):
+    // signup/login hero copy, the live password-rule helper line, and the
+    // verify-email screen.
+    "A budget that keeps up with you": "Un budget qui suit votre rythme",
+    "Eight questions, about ninety seconds. Stash builds the plan and keeps it current.": "Huit questions, environ quatre-vingt-dix secondes. Stash crée le plan et le tient à jour.",
+    "Create account": "Créer un compte",
+    "New to Stash?": "Nouveau sur Stash ?",
+    "Log in and your plan picks up where it left off.": "Connectez-vous et votre plan reprend là où vous l'aviez laissé.",
+    "Forgot password?": "Mot de passe oublié ?",
+    "At least 8 characters": "Au moins 8 caractères",
+    "Your password": "Votre mot de passe",
+    "8+ characters, with a number and a symbol.": "8 caractères minimum, avec un chiffre et un symbole.",
+    "Add an uppercase letter": "Ajoutez une majuscule",
+    "Add a number": "Ajoutez un chiffre",
+    "Add a symbol": "Ajoutez un symbole",
+    "Terms": "Conditions",
+    "Please enter a valid email address": "Veuillez saisir une adresse e-mail valide",
+    "Please fill in all fields": "Veuillez remplir tous les champs",
+    "You must agree to the Terms of Service and Privacy Policy to continue.": "Vous devez accepter les Conditions d'utilisation et la Politique de confidentialité pour continuer.",
+    "Check your email": "Vérifiez vos e-mails",
+    "We sent a link to": "Nous avons envoyé un lien à",
+    "Open mail app": "Ouvrir l'application e-mail",
+    "Use a different email": "Utiliser une autre adresse e-mail",
+    "No mail app found on this device. Open your inbox in a browser instead.": "Aucune application e-mail trouvée sur cet appareil. Ouvrez votre boîte de réception dans un navigateur.",
     // Spending Score reveal — Batch 2 Part 1 (2026-07-24): canonical band
     // words, the free "what went into it" pillar layer, the no-income
     // confirmation state, and the Money Scan delta chip.
@@ -5822,6 +5894,30 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Log In": "Se connecter",
   },
   "es": {
+    // Auth entry — Claude design Batch 1 "Entry & System" (2026-07-25):
+    // signup/login hero copy, the live password-rule helper line, and the
+    // verify-email screen.
+    "A budget that keeps up with you": "Un presupuesto que sigue tu ritmo",
+    "Eight questions, about ninety seconds. Stash builds the plan and keeps it current.": "Ocho preguntas, unos noventa segundos. Stash crea el plan y lo mantiene al día.",
+    "Create account": "Crear cuenta",
+    "New to Stash?": "¿Nuevo en Stash?",
+    "Log in and your plan picks up where it left off.": "Inicia sesión y tu plan sigue donde lo dejaste.",
+    "Forgot password?": "¿Olvidaste tu contraseña?",
+    "At least 8 characters": "Al menos 8 caracteres",
+    "Your password": "Tu contraseña",
+    "8+ characters, with a number and a symbol.": "8 caracteres o más, con un número y un símbolo.",
+    "Add an uppercase letter": "Añade una mayúscula",
+    "Add a number": "Añade un número",
+    "Add a symbol": "Añade un símbolo",
+    "Terms": "Términos",
+    "Please enter a valid email address": "Introduce una dirección de correo válida",
+    "Please fill in all fields": "Completa todos los campos",
+    "You must agree to the Terms of Service and Privacy Policy to continue.": "Debes aceptar los Términos del servicio y la Política de privacidad para continuar.",
+    "Check your email": "Revisa tu correo",
+    "We sent a link to": "Enviamos un enlace a",
+    "Open mail app": "Abrir app de correo",
+    "Use a different email": "Usar otro correo",
+    "No mail app found on this device. Open your inbox in a browser instead.": "No se encontró ninguna app de correo en este dispositivo. Abre tu bandeja de entrada en el navegador.",
     // Spending Score reveal — Batch 2 Part 1 (2026-07-24): canonical band
     // words, the free "what went into it" pillar layer, the no-income
     // confirmation state, and the Money Scan delta chip.
@@ -7762,6 +7858,30 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Log In": "Iniciar sesión",
   },
   "it": {
+    // Auth entry — Claude design Batch 1 "Entry & System" (2026-07-25):
+    // signup/login hero copy, the live password-rule helper line, and the
+    // verify-email screen.
+    "A budget that keeps up with you": "Un budget che sta al tuo passo",
+    "Eight questions, about ninety seconds. Stash builds the plan and keeps it current.": "Otto domande, circa novanta secondi. Stash crea il piano e lo tiene aggiornato.",
+    "Create account": "Crea account",
+    "New to Stash?": "Nuovo su Stash?",
+    "Log in and your plan picks up where it left off.": "Accedi e il tuo piano riprende da dove l'avevi lasciato.",
+    "Forgot password?": "Password dimenticata?",
+    "At least 8 characters": "Almeno 8 caratteri",
+    "Your password": "La tua password",
+    "8+ characters, with a number and a symbol.": "Almeno 8 caratteri, con un numero e un simbolo.",
+    "Add an uppercase letter": "Aggiungi una maiuscola",
+    "Add a number": "Aggiungi un numero",
+    "Add a symbol": "Aggiungi un simbolo",
+    "Terms": "Termini",
+    "Please enter a valid email address": "Inserisci un indirizzo email valido",
+    "Please fill in all fields": "Compila tutti i campi",
+    "You must agree to the Terms of Service and Privacy Policy to continue.": "Devi accettare i Termini di servizio e l'Informativa sulla privacy per continuare.",
+    "Check your email": "Controlla la tua email",
+    "We sent a link to": "Abbiamo inviato un link a",
+    "Open mail app": "Apri app email",
+    "Use a different email": "Usa un'altra email",
+    "No mail app found on this device. Open your inbox in a browser instead.": "Nessuna app email trovata su questo dispositivo. Apri la tua casella in un browser.",
     // Spending Score reveal — Batch 2 Part 1 (2026-07-24): canonical band
     // words, the free "what went into it" pillar layer, the no-income
     // confirmation state, and the Money Scan delta chip.
@@ -9701,6 +9821,30 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Log In": "Accedi",
   },
   "nl": {
+    // Auth entry — Claude design Batch 1 "Entry & System" (2026-07-25):
+    // signup/login hero copy, the live password-rule helper line, and the
+    // verify-email screen.
+    "A budget that keeps up with you": "Een budget dat je bijhoudt",
+    "Eight questions, about ninety seconds. Stash builds the plan and keeps it current.": "Acht vragen, ongeveer negentig seconden. Stash maakt het plan en houdt het actueel.",
+    "Create account": "Account aanmaken",
+    "New to Stash?": "Nieuw bij Stash?",
+    "Log in and your plan picks up where it left off.": "Log in en je plan gaat verder waar je gebleven was.",
+    "Forgot password?": "Wachtwoord vergeten?",
+    "At least 8 characters": "Minimaal 8 tekens",
+    "Your password": "Je wachtwoord",
+    "8+ characters, with a number and a symbol.": "8+ tekens, met een cijfer en een symbool.",
+    "Add an uppercase letter": "Voeg een hoofdletter toe",
+    "Add a number": "Voeg een cijfer toe",
+    "Add a symbol": "Voeg een symbool toe",
+    "Terms": "Voorwaarden",
+    "Please enter a valid email address": "Voer een geldig e-mailadres in",
+    "Please fill in all fields": "Vul alle velden in",
+    "You must agree to the Terms of Service and Privacy Policy to continue.": "Je moet akkoord gaan met de Servicevoorwaarden en het Privacybeleid om door te gaan.",
+    "Check your email": "Check je e-mail",
+    "We sent a link to": "We hebben een link gestuurd naar",
+    "Open mail app": "Mail-app openen",
+    "Use a different email": "Ander e-mailadres gebruiken",
+    "No mail app found on this device. Open your inbox in a browser instead.": "Geen mail-app gevonden op dit apparaat. Open je inbox in een browser.",
     // Spending Score reveal — Batch 2 Part 1 (2026-07-24): canonical band
     // words, the free "what went into it" pillar layer, the no-income
     // confirmation state, and the Money Scan delta chip.
@@ -11641,6 +11785,30 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Log In": "Inloggen",
   },
   "tr": {
+    // Auth entry — Claude design Batch 1 "Entry & System" (2026-07-25):
+    // signup/login hero copy, the live password-rule helper line, and the
+    // verify-email screen.
+    "A budget that keeps up with you": "Sana ayak uyduran bir bütçe",
+    "Eight questions, about ninety seconds. Stash builds the plan and keeps it current.": "Sekiz soru, yaklaşık doksan saniye. Stash planı kurar ve güncel tutar.",
+    "Create account": "Hesap oluştur",
+    "New to Stash?": "Stash'te yeni misin?",
+    "Log in and your plan picks up where it left off.": "Giriş yap, planın kaldığın yerden devam etsin.",
+    "Forgot password?": "Şifreni mi unuttun?",
+    "At least 8 characters": "En az 8 karakter",
+    "Your password": "Şifren",
+    "8+ characters, with a number and a symbol.": "En az 8 karakter, bir rakam ve bir sembol.",
+    "Add an uppercase letter": "Bir büyük harf ekle",
+    "Add a number": "Bir rakam ekle",
+    "Add a symbol": "Bir sembol ekle",
+    "Terms": "Koşullar",
+    "Please enter a valid email address": "Lütfen geçerli bir e-posta adresi gir",
+    "Please fill in all fields": "Lütfen tüm alanları doldur",
+    "You must agree to the Terms of Service and Privacy Policy to continue.": "Devam etmek için Hizmet Koşulları'nı ve Gizlilik Politikası'nı kabul etmelisin.",
+    "Check your email": "E-postanı kontrol et",
+    "We sent a link to": "Şu adrese bir bağlantı gönderdik:",
+    "Open mail app": "Posta uygulamasını aç",
+    "Use a different email": "Farklı bir e-posta kullan",
+    "No mail app found on this device. Open your inbox in a browser instead.": "Bu cihazda posta uygulaması bulunamadı. Gelen kutunu tarayıcıda aç.",
     // Spending Score reveal — Batch 2 Part 1 (2026-07-24): canonical band
     // words, the free "what went into it" pillar layer, the no-income
     // confirmation state, and the Money Scan delta chip.
