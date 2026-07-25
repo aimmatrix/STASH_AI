@@ -68,6 +68,9 @@ import {
 } from '../../lib/username';
 import { ProPaywallModal } from '../ProPaywallModal';
 import { OnboardingLinkCardStep } from './OnboardingLinkCardStep';
+// Funnel chrome (header, progress, title slot, footer) follows the
+// "Onboarding Batch 1 — Entry & System" specimen sheet.
+import * as dt from '../../constants/designTokens';
 
 
 // Enable LayoutAnimation on Android
@@ -328,6 +331,11 @@ interface OnboardingFlowProps {
 // the key. Anything saved under the old key is forgotten — no migration.
 const ONBOARDING_STATE_KEY = 'onboarding_saved_state_v2';
 
+/** Budgeting fallback when an hourly earner leaves "usual hours" blank — their
+ *  real hours come from the payday check-in, not from this field. Mirrors
+ *  DEFAULT_TYPICAL_HOURS in app/(tabs)/profile.tsx. */
+const ONBOARDING_DEFAULT_TYPICAL_HOURS = 20;
+
 const ANALYSIS_ERROR_MESSAGES = {
     401: 'Your session has expired. Please sign out and sign back in.',
     402: 'Bank statement analysis requires a Pro subscription.',
@@ -448,7 +456,8 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             try {
                 const { data: { user } } = await supabase.auth.getUser();
 
-                // 1. Referral code → both get 14 days of Pro on activation.
+                // 1. Referral code → this user gets 14 days of Pro on activation
+                //    (the referrer earns on their own tiered 14/7/7 allowance).
                 const ownerId = await resolveReferralCode(raw);
                 if (!alive) return;
                 if (ownerId && ownerId !== user?.id) {
@@ -653,7 +662,11 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     // Update progress bar
     React.useEffect(() => {
         if (step === 'form') {
-            progress.value = withSpring((currentStepIndex + 1) / STEPS.length, { damping: 18, stiffness: 120, mass: 0.7 });
+            // Floor at 12%: one eighth of the bar is visible but ambiguous, and
+            // a step-1 bar that reads as empty makes the flow feel longer than
+            // it is.
+            const pct = Math.max(0.12, (currentStepIndex + 1) / STEPS.length);
+            progress.value = withSpring(pct, { damping: 18, stiffness: 120, mass: 0.7 });
         } else {
             progress.value = withTiming(1, { duration: 500 });
         }
@@ -1104,7 +1117,13 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 && (onboardingCadence === 'weekly' || onboardingCadence === 'biweekly')
                 && formData.pay_basis === 'hourly';
             const hourlyRateValue = isHourlyOnboarding ? (parseFloat(formData.hourly_rate) || 0) : 0;
-            const hourlyTypicalHoursValue = isHourlyOnboarding ? (parseFloat(formData.typical_hours) || 0) : 0;
+            // Blank/zero usual hours falls back to the default rather than
+            // saving a £0 income estimate (safe-to-spend reads this).
+            const hourlyTypicalHoursValue = isHourlyOnboarding
+                ? ((parseFloat(formData.typical_hours) || 0) > 0
+                    ? parseFloat(formData.typical_hours)
+                    : ONBOARDING_DEFAULT_TYPICAL_HOURS)
+                : 0;
             const hourlyIncomeAmount = isHourlyOnboarding
                 ? Math.round(hourlyRateValue * hourlyTypicalHoursValue * 100) / 100
                 : 0;
@@ -1280,7 +1299,10 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 // lead nowhere (review P2). Scheduling nothing is safe — the
                 // in-app payday check still fires on open.
                 if (hourlyModeSaved) {
-                    schedulePaydayCheckinNotification(formData.next_payday).catch(() => {});
+                    schedulePaydayCheckinNotification(
+                        formData.next_payday,
+                        onboardingCadence === 'biweekly' ? 'biweekly' : 'weekly',
+                    ).catch(() => {});
                 }
             } else if (formData.next_payday instanceof Date && income > 0) {
                 schedulePaydayMidnightNotification(
@@ -1474,6 +1496,9 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     };
 
     const currentStep = STEPS[currentStepIndex];
+    // Back is hidden on the first step (nothing to go back to) and while the
+    // plan is being analysed (the request is already in flight).
+    const showBack = !analyzing && !(step === 'form' && currentStepIndex === 0);
     const isStepValid = () => {
         const val = formData[currentStep.id];
         if (currentStep.type === 'smart_import_upsell') return true;
@@ -1499,7 +1524,10 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             const isHourlyOnboarding = (cadence === 'weekly' || cadence === 'biweekly') && formData.pay_basis === 'hourly';
             const incomeOK = isIrregular
                 || (isHourlyOnboarding
-                    ? (parseFloat(formData.hourly_rate) > 0 && parseFloat(formData.typical_hours) > 0)
+                    // Usual hours is a budgeting estimate only (it defaults to
+                    // ONBOARDING_DEFAULT_TYPICAL_HOURS) — the real hours come from
+                    // the payday check-in, so it must never block Continue.
+                    ? parseFloat(formData.hourly_rate) > 0
                     : parseFloat(formData.monthly_income) > 0);
             const paydayOK = isIrregular || formData.next_payday instanceof Date;
             return incomeOK && parseFloat(formData.current_balance) >= 0 && paydayOK;
@@ -1674,7 +1702,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                     <Text style={{ color: '#9CA3AF', fontSize: 13 }}>{translateUiString('Checking…')}</Text>
                                 )}
                                 {inviteStatus === 'valid' && inviteKind === 'referral' && (
-                                    <Text style={{ color: '#10B981', fontSize: 13 }}>{translateUiString("Code saved — we'll unlock 14 days of Pro for you both once you're set up.")}</Text>
+                                    <Text style={{ color: '#10B981', fontSize: 13 }}>{translateUiString("Code saved — we'll unlock 14 days of Pro for you once you're set up.")}</Text>
                                 )}
                                 {inviteStatus === 'valid' && inviteKind === 'goal' && (
                                     <Text style={{ color: '#10B981', fontSize: 13 }}>You&apos;ll join {inviteGoalName ? `“${inviteGoalName}”` : 'the goal'} right after setup 🎯</Text>
@@ -1859,6 +1887,17 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             case 'custom_income': {
                 const customIncomeCadence = toAppPayFrequency(formData.pay_frequency);
                 const isShortCycleOnboarding = customIncomeCadence === 'weekly' || customIncomeCadence === 'biweekly';
+                const isHourlyStep = isShortCycleOnboarding && formData.pay_basis === 'hourly';
+                const onboardingHourlyRate = parseFloat(formData.hourly_rate) || 0;
+                const onboardingHourlyEstimate = isHourlyStep && onboardingHourlyRate > 0
+                    ? Math.round(
+                        onboardingHourlyRate
+                        * ((parseFloat(formData.typical_hours) || 0) > 0
+                            ? parseFloat(formData.typical_hours)
+                            : ONBOARDING_DEFAULT_TYPICAL_HOURS)
+                        * 100,
+                    ) / 100
+                    : 0;
                 return (
                     <View style={{ gap: 32 }}>
                         <View>
@@ -1950,7 +1989,11 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                     </View>
                                 </View>
                                 <View>
-                                    <Text style={styles.fieldLabel}>Usual hours between paydays</Text>
+                                    <Text style={styles.fieldLabel}>Usual hours (estimate)</Text>
+                                    <Text style={styles.fieldSubLabel}>
+                                        Work 20 hours one week and 40 the next? A rough guess is fine — we ask what you
+                                        actually worked before every payday.
+                                    </Text>
                                     <View style={styles.inputWrapper}>
                                         <TextInput
                                             style={styles.largeInput}
@@ -1965,6 +2008,13 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                             onSubmitEditing={dismissKeyboard}
                                         />
                                     </View>
+                                    {onboardingHourlyEstimate > 0 && (
+                                        <Text style={styles.fieldSubLabel}>
+                                            ≈ {currencySymbol}{onboardingHourlyEstimate.toFixed(2)}
+                                            {customIncomeCadence === 'biweekly' ? ' every 2 weeks' : ' a week'} — just an
+                                            estimate for your budget.
+                                        </Text>
+                                    )}
                                 </View>
                             </>
                         ) : (
@@ -2082,7 +2132,16 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
 
                         {!isIrregularFrequency(formData.pay_frequency) && (
                             <View>
-                                <Text style={styles.fieldLabel}>Next Payday</Text>
+                                <Text style={styles.fieldLabel}>
+                                    {isHourlyStep ? 'Which day should we ask you?' : 'Next Payday'}
+                                </Text>
+                                {isHourlyStep && (
+                                    <Text style={styles.fieldSubLabel}>
+                                        {customIncomeCadence === 'biweekly'
+                                            ? 'Pick your next payday — we\'ll ask how many hours you worked every 2 weeks from then on.'
+                                            : 'Pick your next payday — we\'ll ask how many hours you worked that day every week.'}
+                                    </Text>
+                                )}
                                 <View style={styles.datePickerWrapper}>
                                     <Pressable
                                         style={({ pressed }) => [styles.datePickerButton, pressed && styles.pressed]}
@@ -2095,8 +2154,13 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                             }, 300);
                                         }}
                                     >
-                                        <Text style={styles.datePickerButtonText}>
-                                            {formData.next_payday.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}
+                                        <Text style={styles.datePickerButtonText} numberOfLines={1}>
+                                            {formData.next_payday.toLocaleDateString(
+                                                'en-GB',
+                                                isShortCycleOnboarding
+                                                    ? { weekday: 'short', day: 'numeric', month: 'short' }
+                                                    : { day: 'numeric', month: 'short' },
+                                            )}
                                         </Text>
                                     </Pressable>
                                     {showDatePicker && (
@@ -2401,23 +2465,33 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 colors={['#111827', '#111827']}
                 style={styles.container}
             >
-                {/* Header / Progress */}
-                <View style={[styles.header, { paddingTop: insets.top + 20 }]}>
-                    <View style={styles.headerTop}>
-                        {step === 'plan' && !analyzing ? (
-                            <Text style={styles.stepText}>Review</Text>
+                {/* Header — back button and step label share one 40pt row, with
+                    the progress bar full-width underneath. Putting the bar in
+                    the same row as the chevron squeezes it to ~230pt, which
+                    makes the early steps read as no progress at all. */}
+                <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
+                    <View style={styles.headerRow}>
+                        {showBack ? (
+                            <Pressable
+                                style={({ pressed }) => [styles.headerBack, pressed && styles.pressedRow]}
+                                onPress={handleBack}
+                                hitSlop={2}
+                                accessibilityRole="button"
+                                accessibilityLabel="Go back to previous step"
+                            >
+                                <ChevronLeft size={20} color={dt.text.primary} strokeWidth={1.5} />
+                            </Pressable>
                         ) : (
-                            <View style={styles.progressBarBg}>
-                                <Animated.View style={[styles.progressBarFill, progressStyle]} />
-                            </View>
+                            <View style={styles.headerBackPlaceholder} />
                         )}
-                        {step === 'form' && (
-                            <View style={styles.stepCounter}>
-                                <Text style={styles.stepText}>
-                                    Step {currentStepIndex + 1} of {STEPS.length}
-                                </Text>
-                            </View>
-                        )}
+                        <Text style={styles.stepText}>
+                            {step === 'plan' && !analyzing
+                                ? 'Review'
+                                : `Step ${currentStepIndex + 1} of ${STEPS.length}`}
+                        </Text>
+                    </View>
+                    <View style={styles.progressBarBg}>
+                        <Animated.View style={[styles.progressBarFill, progressStyle]} />
                     </View>
                 </View>
 
@@ -2456,8 +2530,20 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                     {'Nice to meet you, '}{(formData.nickname as string).trim()}{' 👋'}
                                 </Text>
                             )}
-                            <Text style={styles.question}>{currentStep.title}</Text>
-                            <Text style={styles.subtitle}>{currentStep.subtitle}</Text>
+                            {/* Fixed-height title slot: sized for a 2-line title
+                                plus a 3-line subtitle at the longest German
+                                copy, so the control below never shifts between
+                                steps. That stillness is what makes the flow
+                                feel calm. It collapses when the keyboard is up,
+                                where there simply isn't room. */}
+                            <View style={keyboardHeight > 0 ? undefined : styles.titleSlot}>
+                                <Text style={[styles.question, keyboardHeight > 0 && styles.questionCompact]}>
+                                    {currentStep.title}
+                                </Text>
+                                {keyboardHeight > 0 ? null : (
+                                    <Text style={styles.subtitle}>{currentStep.subtitle}</Text>
+                                )}
+                            </View>
                             <View style={styles.inputContainer}>
                                 {renderInput()}
                             </View>
@@ -2468,58 +2554,49 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 </ScrollView>
                 </KeyboardAvoidingView>
 
-                {/* Footer Actions — rides ABOVE the keyboard on text steps so the
-                    Next button is always reachable (was pinned at bottom:0 and got
-                    covered by the keyboard). */}
-                <View style={[styles.footer, {
-                    position: 'absolute',
-                    bottom: keyboardHeight,
-                    left: 0,
-                    right: 0,
-                    paddingBottom: keyboardHeight > 0 ? 14 : insets.bottom + 20,
-                    backgroundColor: '#111827',
-                }]}>
-                    {!analyzing && ( // Hide back button during analysis
+                {/* Footer — one full-width primary action, separated from the
+                    content by a hairline. It rides ABOVE the keyboard on text
+                    steps so it is always reachable (it used to be pinned at
+                    bottom:0 and got covered). Back now lives in the header. */}
+                {!analyzing && (step === 'form' || aiBudget) && (
+                    <View style={[styles.footer, {
+                        position: 'absolute',
+                        bottom: keyboardHeight,
+                        left: 0,
+                        right: 0,
+                        paddingBottom: keyboardHeight > 0 ? 16 : insets.bottom + 8,
+                    }]}>
                         <Pressable
                             style={({ pressed }) => [
-                                styles.navButton,
-                                styles.backButton,
-                                pressed && styles.pressed,
-                                (currentStepIndex === 0 && step === 'form') && styles.hidden,
-                            ]}
-                            onPress={handleBack}
-                            disabled={currentStepIndex === 0 && step === 'form'}
-                            hitSlop={12}
-                         accessibilityRole="button" accessibilityLabel="Go back to previous step">
-                            <ChevronLeft size={24} color="#10B981" />
-                        </Pressable>
-                    )}
-
-                    {!analyzing && (step === 'form' || aiBudget) && (
-                        <Pressable
-                            style={({ pressed }) => [
-                                styles.navButton,
-                                styles.nextButton,
-                                step === 'plan' && styles.finishButton,
-                                (step === 'form' && !isStepValid()) && styles.disabledButton,
-                                pressed && styles.pressed,
+                                styles.primaryButton,
+                                (step === 'form' && !isStepValid()) && styles.primaryButtonDisabled,
+                                pressed && step === 'form' && isStepValid() && styles.primaryButtonPressed,
+                                pressed && step === 'plan' && styles.primaryButtonPressed,
                             ]}
                             onPress={step === 'form' ? handleNext : handleFinalSave}
                             disabled={(step === 'form' && !isStepValid()) || loading || isNavigating}
-                            hitSlop={12}
                             accessibilityRole="button"
                             accessibilityLabel={step === 'plan' ? 'Save plan' : 'Continue to next step'}
+                            accessibilityState={{
+                                disabled: (step === 'form' && !isStepValid()) || loading || isNavigating,
+                                busy: loading,
+                            }}
                         >
                             {loading ? (
-                                <ActivityIndicator color="#000" />
-                            ) : step === 'plan' ? (
-                                <Text style={styles.finishButtonText}>Save Plan</Text>
+                                <ActivityIndicator color={dt.accent.on} />
                             ) : (
-                                <ChevronRight size={24} color={isStepValid() ? '#000' : 'rgba(255,255,255,0.5)'} />
+                                <Text
+                                    style={[
+                                        styles.primaryButtonText,
+                                        (step === 'form' && !isStepValid()) && styles.primaryButtonTextDisabled,
+                                    ]}
+                                >
+                                    {step === 'plan' ? 'Save Plan' : 'Continue'}
+                                </Text>
                             )}
                         </Pressable>
-                    )}
-                </View>
+                    </View>
+                )}
 
                 <KeyboardDoneBar nativeID="onboardingInput" />
 
@@ -2602,43 +2679,62 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#111827', // Pure Black
+        backgroundColor: dt.surface.screen,
     },
     header: {
-        paddingHorizontal: 24,
-        marginBottom: 24,
+        paddingHorizontal: dt.space.screenH,
+        gap: 16,
+        marginBottom: 8,
     },
-    headerTop: {
-        flexDirection: 'column',
+    headerRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        height: dt.metric.iconButton,
+    },
+    headerBack: {
+        width: dt.metric.iconButton,
+        height: dt.metric.iconButton,
+        borderRadius: dt.radius.control,
+        backgroundColor: dt.surface.subtle,
+        borderWidth: 1,
+        borderColor: dt.border.hairline,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    // Keeps the step label pinned right on step 1, where there is no back button.
+    headerBackPlaceholder: {
+        width: dt.metric.iconButton,
+        height: dt.metric.iconButton,
     },
     progressBarBg: {
-        height: 6,
-        backgroundColor: '#1F2937',
-        borderRadius: 3,
+        height: dt.metric.bar,
+        backgroundColor: dt.surface.track,
+        borderRadius: dt.radius.bar,
         overflow: 'hidden',
         width: '100%',
     },
     progressBarFill: {
         height: '100%',
         width: '100%',
-        backgroundColor: '#10B981', // Emerald Green
-        borderRadius: 3,
+        backgroundColor: dt.accent.base,
+        borderRadius: dt.radius.bar,
         transformOrigin: 'left',
     },
-    stepCounter: {
-        marginTop: 12,
-        alignItems: 'flex-end',
-    },
     stepText: {
-        color: '#666',
-        fontSize: 12,
-        fontFamily: 'Inter_600SemiBold',
+        ...dt.type.step,
+        color: dt.text.secondary,
+        fontFamily: 'Inter_500Medium',
     },
     scrollContent: {
         flexGrow: 1,
-        paddingHorizontal: 24,
-        paddingTop: 40,
+        paddingHorizontal: dt.space.screenH,
+        paddingTop: dt.space.markToTitle,
         paddingBottom: 120, // Space for footer
+    },
+    titleSlot: {
+        minHeight: dt.metric.titleSlot,
+        gap: dt.space.titleToSubtitle,
     },
     stepContainer: {
         width: '100%',
@@ -2651,21 +2747,23 @@ const styles = StyleSheet.create({
         marginBottom: 10,
     },
     question: {
-        fontSize: 32,
-        color: '#FFF',
-        fontWeight: '700',
+        ...dt.type.title,
+        color: dt.text.bright,
         fontFamily: 'Inter_700Bold',
-        marginBottom: 12,
-        lineHeight: 40,
+    },
+    // With ~291pt of keyboard there isn't room for a 28pt two-line title, the
+    // field and the footer.
+    questionCompact: {
+        fontSize: dt.type.titleCompact.fontSize,
+        lineHeight: dt.type.titleCompact.lineHeight,
     },
     subtitle: {
-        fontSize: 16,
-        color: '#888',
+        ...dt.type.body,
+        color: dt.text.secondary,
         fontFamily: 'Inter_400Regular',
-        marginBottom: 40,
-        lineHeight: 24,
     },
     inputContainer: {
+        marginTop: dt.space.subtitleToControl,
         marginBottom: 20,
     },
     inputWrapper: {
@@ -2805,61 +2903,39 @@ const styles = StyleSheet.create({
         color: '#10B981',
         fontWeight: '600',
     },
-    // Footer
+    // Footer — hairline-separated tray holding a single full-width action.
     footer: {
-        position: 'absolute',
-        bottom: 0,
-        left: 0,
-        right: 0,
-        backgroundColor: 'rgba(0,0,0,0.9)', // Slight transparency
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        paddingHorizontal: 32,
-        paddingTop: 20,
-        paddingBottom: 40,
+        backgroundColor: dt.surface.screen,
+        borderTopWidth: 1,
+        borderTopColor: dt.border.divider,
+        paddingHorizontal: dt.space.screenH,
+        paddingTop: 16,
     },
-    navButton: {
-        width: 64,
-        height: 64,
-        borderRadius: 32,
+    primaryButton: {
+        height: dt.metric.control,
+        borderRadius: dt.radius.control,
+        backgroundColor: dt.accent.base,
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: '#1F2937',
+        flexDirection: 'row',
+    },
+    primaryButtonPressed: {
+        backgroundColor: dt.accent.pressed,
+    },
+    // Disabled drops to the inert grey fill rather than a dimmed green — a
+    // washed-out version of the live colour still reads as tappable.
+    primaryButtonDisabled: {
+        backgroundColor: dt.surface.subtle,
         borderWidth: 1,
-        borderColor: '#374151',
+        borderColor: dt.border.hairline,
     },
-    finishButton: {
-        width: 'auto',
-        paddingHorizontal: 32,
+    primaryButtonText: {
+        ...dt.type.button,
+        color: dt.accent.on,
+        fontFamily: 'Inter_600SemiBold',
     },
-    finishButtonText: {
-        color: '#000',
-        fontSize: 16,
-        fontWeight: '700',
-        fontFamily: 'Inter_700Bold',
-    },
-    backButton: {
-        backgroundColor: 'rgba(16, 185, 129, 0.12)',
-        borderColor: 'rgba(16, 185, 129, 0.35)',
-    },
-    nextButton: {
-        backgroundColor: '#10B981',
-        borderColor: '#10B981',
-        shadowColor: '#10B981',
-        shadowOpacity: 0.45,
-        shadowRadius: 12,
-        shadowOffset: { width: 0, height: 4 },
-        elevation: 6,
-    },
-    disabledButton: {
-        backgroundColor: 'rgba(16, 185, 129, 0.25)',
-        borderColor: 'transparent',
-        shadowOpacity: 0,
-        elevation: 0,
-    },
-    hidden: {
-        opacity: 0,
+    primaryButtonTextDisabled: {
+        color: dt.text.muted,
     },
     // Touch-down feedback: a subtle sink + dim on every primary touch target.
     pressed: {

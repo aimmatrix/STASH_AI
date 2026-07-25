@@ -678,10 +678,26 @@ export default function Profile() {
         return calculateNextPayday(payDay, workingDaysOnly, holidays);
     }, [isShortCycle, anchorPayday, payFrequency, payDay, workingDaysOnly, holidays]);
 
+    // Hourly earners have no fixed per-period amount — the estimate is
+    // rate x usual hours, recomputed live. Reading the saved income_amount
+    // here showed a stale figure from whatever the user was on BEFORE they
+    // switched to hourly (a £2,000/wk fixed salary read as £8,666/mo next to
+    // a £13/hr rate).
+    const hourlyEstimatePerPeriod = useMemo(() => {
+        if (!isHourlySetup) return 0;
+        const rate = parseMoneyInput(hourlyRate);
+        if (!Number.isFinite(rate) || rate <= 0) return 0;
+        const hours = parseMoneyInput(typicalHours);
+        const usable = Number.isFinite(hours) && hours > 0 ? hours : DEFAULT_TYPICAL_HOURS;
+        return Math.round(rate * usable * 100) / 100;
+    }, [isHourlySetup, hourlyRate, typicalHours]);
+
     // Compute normalized monthly for display
-    const normalizedMonthly = incomeAmount
-        ? getNormalizedMonthly(parseFloat(incomeAmount) || 0, payFrequency)
-        : 0;
+    const normalizedMonthly = isHourlySetup
+        ? getNormalizedMonthly(hourlyEstimatePerPeriod, payFrequency)
+        : incomeAmount
+            ? getNormalizedMonthly(parseFloat(incomeAmount) || 0, payFrequency)
+            : 0;
 
     const handleUpdateIncome = async () => {
         const isIrregular = isIrregularFrequency(payFrequency);
@@ -1647,7 +1663,9 @@ export default function Profile() {
                     {/* Normalized Preview — hidden for irregular */}
                     {!isIrregularFrequency(payFrequency) && normalizedMonthly > 0 && payFrequency !== 'monthly' && (
                         <View style={styles.normalizedPreview}>
-                            <Text style={styles.normalizedLabel}>Monthly equivalent</Text>
+                            <Text style={styles.normalizedLabel}>
+                                {isHourlySetup ? 'Monthly estimate' : 'Monthly equivalent'}
+                            </Text>
                             <Text style={styles.normalizedValue}>
                                 {formatMoney(normalizedMonthly, currencyCode as CurrencyCode)}/mo
                             </Text>
@@ -1693,8 +1711,14 @@ export default function Profile() {
                                     <Text style={profileStyles.nextPaydayFreq}>
                                         {PAY_FREQUENCIES.find((f) => f.value === payFrequency)?.label ?? ''}
                                     </Text>
-                                    <Text style={profileStyles.nextPaydayAmount}>
-                                        ≈ {formatMoney(normalizedMonthly, currencyCode as CurrencyCode)}
+                                    {/* Hourly: the per-period estimate, not the
+                                        monthly one — the row above it is
+                                        labelled "Weekly"/"Bi-Weekly". */}
+                                    <Text style={profileStyles.nextPaydayAmount} numberOfLines={1}>
+                                        ≈ {formatMoney(
+                                            isHourlySetup ? hourlyEstimatePerPeriod : normalizedMonthly,
+                                            currencyCode as CurrencyCode,
+                                        )}
                                     </Text>
                                 </View>
                             ) : null}
