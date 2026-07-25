@@ -1,4 +1,5 @@
 import { AlertCircle, RefreshCw } from 'lucide-react-native';
+import { memo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
@@ -10,8 +11,13 @@ interface Props {
     onRetry: () => void;
 }
 
-/** Compact dark-theme inline error for async Pro dashboard tiles (cashflow / net worth). */
-export function AsyncProTileError({ title, message, onRetry }: Props) {
+/**
+ * Compact dark-theme inline error for async Pro dashboard tiles (cashflow / net
+ * worth). Memoized — dashboard-render-cost pass: rendered from the widget
+ * switch, which redraws every widget's JSX on any unrelated re-render. Props
+ * are primitive strings plus a stable useCallback retry handler.
+ */
+export const AsyncProTileError = memo(function AsyncProTileError({ title, message, onRetry }: Props) {
     const body = message ?? translateUiString("Couldn't load this tile. Check your connection and try again.");
 
     return (
@@ -32,10 +38,15 @@ export function AsyncProTileError({ title, message, onRetry }: Props) {
             </Pressable>
         </View>
     );
-}
+});
 
-/** Thin banner when cached tile data is visible but a refresh failed. */
-export function ProTileRefreshBanner({ onRetry }: { onRetry: () => void }) {
+/**
+ * Thin banner when cached tile data is visible but a refresh failed.
+ * Memoized for the same reason as AsyncProTileError above — its only prop is
+ * a stable useCallback in every call site (cashflow/net-worth/card-alerts
+ * retry handlers).
+ */
+export const ProTileRefreshBanner = memo(function ProTileRefreshBanner({ onRetry }: { onRetry: () => void }) {
     return (
         <View style={styles.banner} accessibilityRole="alert">
             <Text style={styles.bannerText}>
@@ -52,7 +63,7 @@ export function ProTileRefreshBanner({ onRetry }: { onRetry: () => void }) {
             </Pressable>
         </View>
     );
-}
+});
 
 const styles = StyleSheet.create({
     tile: {

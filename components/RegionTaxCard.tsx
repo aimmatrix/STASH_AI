@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import { ChevronRight, ReceiptText } from 'lucide-react-native';
-import React, { useMemo } from 'react';
+import React, { memo, useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
@@ -15,7 +15,11 @@ type RegionTaxCardProps = {
   gross: number;
 };
 
-export function RegionTaxCard({ gross }: RegionTaxCardProps) {
+// Memoized — dashboard-render-cost pass. Rendered from the dashboard's widget
+// switch, which redraws every widget's JSX on any unrelated re-render; the
+// only prop is a primitive number, so default shallow compare is enough to
+// skip re-rendering when it hasn't changed.
+export const RegionTaxCard = memo(function RegionTaxCard({ gross }: RegionTaxCardProps) {
   const router = useRouter();
   const { jurisdiction } = useRegionTax();
 
@@ -214,7 +218,7 @@ export function RegionTaxCard({ gross }: RegionTaxCardProps) {
       <RegionTaxAiButton calculatorContext={chatContext} regionName={model.name} compact />
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   cardStack: {

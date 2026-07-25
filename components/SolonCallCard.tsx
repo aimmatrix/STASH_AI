@@ -10,6 +10,7 @@
 // (app/(tabs)/index.tsx startSolonCall), mirroring chat.tsx's startCall.
 
 import { Phone } from 'lucide-react-native';
+import { memo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Text } from './Text';
 import { Pressable } from './Pressable';
@@ -33,7 +34,11 @@ interface Props {
   freeCallAvailable?: boolean;
 }
 
-export function SolonCallCard({ onCall, freeCallAvailable = false }: Props) {
+// Memoized — rendered from the dashboard's widget switch, which redraws
+// every widget's JSX on any unrelated re-render. Props are a stable
+// useCallback (onCall) + a primitive boolean, so default shallow compare
+// is enough to skip re-rendering this subtree when neither has changed.
+export const SolonCallCard = memo(function SolonCallCard({ onCall, freeCallAvailable = false }: Props) {
   const title = translateUiString('Call Solon before you splurge');
   const subtitle = translateUiString('Talk it through with your money coach before you buy');
   const callLabel = translateUiString('Call');
@@ -68,7 +73,7 @@ export function SolonCallCard({ onCall, freeCallAvailable = false }: Props) {
       </Pressable>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   card: {

@@ -8,7 +8,12 @@ interface ReviewTransactionsBtnProps {
     count: number;
 }
 
-export default function ReviewTransactionsBtn({ onPress, count }: ReviewTransactionsBtnProps) {
+// Memoized — dashboard-render-cost pass. This is rendered from the dashboard's
+// widget switch, which redraws every widget's JSX on any unrelated re-render;
+// props are a primitive count + a stable useCallback from the parent, so
+// default shallow compare is sufficient to skip re-rendering when neither
+// has changed.
+const ReviewTransactionsBtn = React.memo(function ReviewTransactionsBtn({ onPress, count }: ReviewTransactionsBtnProps) {
     const scaleAnim = React.useRef(new Animated.Value(1)).current;
 
     const handlePressIn = () => {
@@ -54,7 +59,9 @@ export default function ReviewTransactionsBtn({ onPress, count }: ReviewTransact
             </Pressable>
         </Animated.View>
     );
-}
+});
+
+export default ReviewTransactionsBtn;
 
 const styles = StyleSheet.create({
     button: {

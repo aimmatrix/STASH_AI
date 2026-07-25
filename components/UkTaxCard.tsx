@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import { ChevronRight, ReceiptText } from 'lucide-react-native';
-import React, { useMemo } from 'react';
+import React, { memo, useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
@@ -24,7 +24,11 @@ function formatRound(pencePence: number): string {
   return formatted.replace(/\.00$/, '');
 }
 
-export function UkTaxCard({ gross, employmentType }: UkTaxCardProps) {
+// Memoized — dashboard-render-cost pass. Rendered from the dashboard's widget
+// switch, which redraws every widget's JSX on any unrelated re-render; both
+// props are primitives (number / string literal) so default shallow compare
+// is enough to skip re-rendering when neither has changed.
+export const UkTaxCard = memo(function UkTaxCard({ gross, employmentType }: UkTaxCardProps) {
   const router = useRouter();
   const { isUk } = useUserRegion();
   const result = useMemo(
@@ -146,7 +150,7 @@ export function UkTaxCard({ gross, employmentType }: UkTaxCardProps) {
       <UkTaxAiButton calculatorContext={chatContext} compact />
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   cardStack: {
