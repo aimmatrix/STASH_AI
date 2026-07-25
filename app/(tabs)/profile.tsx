@@ -46,6 +46,7 @@ import { ProBadge } from '../../components/ProBadge';
 import { VerifiedBadge } from '../../components/VerifiedBadge';
 import { ExitSurveyModal, type ExitSurveyResult } from '../../components/ExitSurveyModal';
 import { resetAllNudges } from '../../lib/featureNudges';
+import { requestDashboardWalkthrough } from '../../lib/walkthroughEvents';
 import { resetWhatsNew } from '../../lib/whatsNew';
 import { PRO_FEATURES } from '../../lib/proFeatures';
 import { ACCOUNT_DELETE_REASONS } from '../../lib/exitSurveyReasons';
@@ -2311,6 +2312,30 @@ export default function Profile() {
                             <Text style={styles.siriShortcutTitle}>Siri Shortcuts</Text>
                             <Text style={styles.siriShortcutHint}>
                                 Set up "Hey Siri, log expense" or "Hey Siri, add subscription" — works even when the app is closed.
+                            </Text>
+                        </View>
+                    </Pressable>
+
+                    {/* The guided tour is opt-in from here and nowhere else. It
+                        used to auto-launch over returning users on login, where
+                        its full-screen overlay read as a frozen, unscrollable
+                        dashboard (2026-07-25). Starting it deliberately is fine;
+                        being ambushed by it is not. */}
+                    <Pressable
+                        style={styles.siriShortcutCard}
+                        onPress={() => {
+                            requestDashboardWalkthrough();
+                            router.push('/(tabs)');
+                        }}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Show me around — replay the guided dashboard tour"
+                    >
+                        <Text style={styles.siriShortcutEmoji}>🧭</Text>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.siriShortcutTitle}>Show me around</Text>
+                            <Text style={styles.siriShortcutHint}>
+                                Replay the guided tour of your dashboard — Safe to Spend, your coach, and where to log a spend.
                             </Text>
                         </View>
                     </Pressable>
