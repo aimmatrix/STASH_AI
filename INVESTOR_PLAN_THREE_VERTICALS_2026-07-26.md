@@ -124,6 +124,11 @@ This is what a buyer (vertical A) or licensee (vertical B) is paying for. All of
 4. **Unblock Android** — one founder action: generate the Play service-account key; the plan's addressable funnel roughly doubles.
 5. Restart the organic TikTok cadence (the June spike → 39 signups/week proves the channel works when fed).
 
+**Step 0.5 — the engagement engine (added 2026-07-27, both £0 cash):**
+- **Founder-led content.** 3–4 posts/week (TikTok + Reels + Shorts): build-in-public, weekly money challenges, Solon call clips. The WAU data shows cadence is the variable — 39 signups/week when posting ran, ~0 when it stopped. Founder-made content removes the £-dependency; the £1.5k UGC budget then *amplifies* proven posts instead of guessing. Targets: cadence held 12 weeks straight · 2–3 breakout videos (>10k views) · ≥39 signups/week restored *before* paid spend · every video's CTA = that week's in-app challenge.
+- **Social challenges v1 (~2–3 weeks founder build).** No-spend weekend (streaks vs friends, reads live transaction data) · savings sprint ("£50 by Friday together" — the shared-goals engine already does invites/chat/contributions) · under-budget week (budgets exist). Friend leaderboards, push-CRM reminders, shareable result cards that double as referral links. Every rail is already deployed (friends system, goals, push, referral) — v1 is assembly, not greenfield. Targets: live by end of month 1 · 20% of WAU in a challenge by month 2, 30% by month 3 · challenge-cohort D7 ≥ 2× non-joiners · W4 ≥ 20%.
+- **Why it matters:** this pair is the named mechanism behind the D7 9.6% → 18–20% gate — content brings users in, challenges bring them *back*, shares feed the referral loop. Measured before credited: challenge cohort vs control in PostHog.
+
 **Then the funded sprint (unchanged gates):** Gate 0 — no scaled spend until D7 ≥ 18–20% and session-1 activation materially improves (activation code is now live, so this becomes measurable immediately). Gate 1 — £600/mo test spend; kill at CPI > £3 or paid-D7 < 15%. Gate 2 (month 3) — blended CAC < £8, LTV:CAC > 3, MRR ≥ £100 → releases tranche 2 (£21k, months 4–12).
 
 **What "self-sustaining + founder pay" means, in numbers (at ~£5.50/payer/mo blended, ~2.7–4% free→paid):**
