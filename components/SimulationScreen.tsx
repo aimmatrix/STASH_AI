@@ -7,8 +7,6 @@ import { TextInput } from './TextInput';
 import { Text } from './Text';
 import { SimulatorForecast } from './animations/SimulatorForecast';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
-
-const SIMULATION_INPUT_ACCESSORY_ID = 'simulationInput';
 import Animated, { FadeIn, FadeInDown, FadeOut } from 'react-native-reanimated';
 import { useAuth } from '../context/AuthContext';
 import { useProStatus } from '../context/ProStatusContext';
@@ -16,6 +14,8 @@ import { ProGate } from './ProGate';
 import { simulatePurchase } from '../lib/simulator';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+const SIMULATION_INPUT_ACCESSORY_ID = 'simulationInput';
 
 // Types for the simulation result
 interface SimulationResult {

@@ -21,7 +21,6 @@ const LOOP = 1320;
 const LIFT = 480;
 const STAGGER = 320;
 
-function clamp(x: number, a: number, b: number) { 'worklet'; return Math.max(a, Math.min(b, x)); }
 function eOut(p: number) { 'worklet'; return 1 - Math.pow(1 - p, 3); }
 function eIn(p: number) { 'worklet'; return p * p * p; }
 

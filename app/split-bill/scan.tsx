@@ -205,7 +205,7 @@ export default function ScanReceiptScreen() {
         } else {
             setStep(activeSteps[idx - 1]);
         }
-    }, [step, activeSteps, router]);
+    }, [step, activeSteps]);
 
     const goNext = useCallback(() => {
         const idx = activeSteps.indexOf(step);

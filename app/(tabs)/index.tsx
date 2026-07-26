@@ -111,7 +111,7 @@ import { posthog } from '../../lib/posthog';
 import { supabase } from '../../lib/supabase';
 import { fetchReviewQueueCount } from '../../lib/reviewQueue';
 import { getFunctionsErrorInfo } from '../../lib/functionsErrorInfo';
-import { Analytics, track } from '../../lib/analytics';
+import { Analytics } from '../../lib/analytics';
 import { getLoggingStreak } from '../../lib/loggingStreak';
 import { markTourSeen, resolvePendingTour, type FeatureTourMode } from '../../lib/featureTour';
 import { currentAppVersion, isWhatsNewDue, markWhatsNewSeen } from '../../lib/whatsNew';

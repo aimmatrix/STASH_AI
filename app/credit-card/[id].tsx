@@ -482,7 +482,7 @@ export default function CreditCardDetailScreen() {
                 },
             ],
         );
-    }, [account, router]);
+    }, [account]);
 
     const util = useMemo(() => {
         if (!account) return { ratio: 0, percent: 0, barColor: COLORS.emerald };

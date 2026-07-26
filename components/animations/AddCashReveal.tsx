@@ -14,7 +14,6 @@ import Animated, {
     useAnimatedStyle,
     useSharedValue,
     withTiming,
-    type SharedValue,
 } from 'react-native-reanimated';
 import { Text } from '../Text';
 

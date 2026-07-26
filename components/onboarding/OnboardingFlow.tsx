@@ -60,7 +60,6 @@ import {
     checkUsernameAvailable,
     getCachedAvailability,
     isReservedUsername,
-    setUsername as setUsernameRpc,
     suggestUsernames,
     validateUsernameFormat,
     type AvailabilityResult,

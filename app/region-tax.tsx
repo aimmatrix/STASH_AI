@@ -115,6 +115,11 @@ export default function RegionTaxScreen() {
     ]
       .filter(Boolean)
       .join('\n');
+    // `fmt` and `monthlyTakeHome` are deliberately omitted: both are derived
+    // purely from model/result/locale, which ARE listed, so this memo cannot go
+    // stale. Listing `fmt` would actively hurt — it is re-created on every
+    // render, so it would invalidate this memo every single time and defeat it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [model, result, locale]);
 
   // ── UK / unsupported: not available for this region ─────────────────────────

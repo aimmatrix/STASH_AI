@@ -31,7 +31,7 @@ const COLORS = {
     rose: '#EF4444',
 };
 
-const ACCOUNT_TYPES: Array<{ value: ManualBankAccountType; label: string }> = [
+const ACCOUNT_TYPES: { value: ManualBankAccountType; label: string }[] = [
     { value: 'TRANSACTION', label: 'Current / checking' },
     { value: 'SAVINGS', label: 'Savings' },
 ];

@@ -7,7 +7,6 @@ import { ScrollView, StyleSheet, View } from 'react-native';
 import { Skeleton, SkeletonCard, SkeletonCircle } from '../Skeleton';
 
 const BG = '#111827';
-const SURFACE = '#1F2937';
 
 export default function GoalDetailSkeleton() {
     return (

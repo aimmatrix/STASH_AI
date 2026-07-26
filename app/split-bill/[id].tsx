@@ -183,7 +183,7 @@ export default function SplitBillDetailScreen() {
             try {
                 await Clipboard.setStringAsync(sharingPayload);
                 Alert.alert('Invite copied', 'Paste it into your group chat.');
-            } catch (e) {
+            } catch {
                 Alert.alert('Could not copy', 'Try the Copy button on the code below.');
             }
             return;
@@ -399,7 +399,11 @@ export default function SplitBillDetailScreen() {
         );
     };
 
-    // dormant: PIS Approach C
+    // dormant: PIS Approach C — kept deliberately, not dead code. The
+    // pay-via-bank entry point is staged behind the PIS work and has no call
+    // site yet; deleting it to satisfy the linter would throw away the wired-up
+    // half of that feature.
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const handlePayViaBank = async (p: SplitBillParticipant) => {
         setActingId(p.id);
         try {

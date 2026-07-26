@@ -33,7 +33,7 @@ const COLORS = {
 
 // Presentation-only country list (label + ISO code). Enable Banking covers 30
 // EEA countries; this is a starter set including the sandbox-friendly ones.
-const CONNECT_COUNTRIES: ReadonlyArray<{ code: string; label: string }> = [
+const CONNECT_COUNTRIES: readonly { code: string; label: string }[] = [
     { code: 'GB', label: 'UK' },
     { code: 'FI', label: 'Finland' },
     { code: 'IE', label: 'Ireland' },

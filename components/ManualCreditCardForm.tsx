@@ -1,5 +1,5 @@
 import { Stack, useRouter, type Href } from 'expo-router';
-import { ArrowLeft, Check, CreditCard } from 'lucide-react-native';
+import { ArrowLeft, Check } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
@@ -34,7 +34,7 @@ const COLORS = {
     rose: '#EF4444',
 };
 
-const NETWORKS: Array<{ value: ManualCardNetwork; label: string }> = [
+const NETWORKS: { value: ManualCardNetwork; label: string }[] = [
     { value: 'visa', label: 'Visa' },
     { value: 'mastercard', label: 'Mastercard' },
     { value: 'amex', label: 'Amex' },

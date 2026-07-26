@@ -23,7 +23,7 @@ import { Pressable } from '../components/Pressable';
 import { Text } from '../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CATEGORY_COLORS, CATEGORY_EMOJIS } from '../constants/Categories';
-import { currencyFractionDigits, currencyMinorUnitFactor } from '../constants/Currencies';
+import { currencyMinorUnitFactor } from '../constants/Currencies';
 import { useBankConnections } from '../hooks/useBankConnections';
 import {
     bucketByCurrency,
@@ -57,7 +57,7 @@ const CARD_SURFACE = '#23303F';
 // supabase/functions/_shared/trueLayerClient.ts. Keep these two lists in
 // sync; this one is presentation-only (label + ISO code), the server owns
 // the actual provider-token mapping.
-const CONNECT_COUNTRIES: ReadonlyArray<{ code: string; label: string }> = [
+const CONNECT_COUNTRIES: readonly { code: string; label: string }[] = [
     { code: 'GB', label: 'UK' },
     { code: 'IE', label: 'Ireland' },
     { code: 'FR', label: 'France' },

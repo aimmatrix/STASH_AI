@@ -45,6 +45,9 @@ TextInput.displayName = 'TextInput';
 
 // Type-position compatibility: `useRef<TextInput>(null)` etc. keep referring to
 // the native instance type (values and types occupy separate namespaces).
+// no-redeclare is a false positive here for exactly that reason — the value
+// above and this type alias live in different namespaces and cannot collide.
+// eslint-disable-next-line @typescript-eslint/no-redeclare
 export type TextInput = RNTextInput;
 
 export default TextInput;

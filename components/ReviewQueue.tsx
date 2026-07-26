@@ -7,8 +7,6 @@ import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
-
-const REVIEW_INPUT_ACCESSORY_ID = 'reviewQueueInput';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
     Extrapolation,
@@ -22,6 +20,8 @@ import Animated, {
 import { useAuth } from '../context/AuthContext';
 import { fetchReviewQueueTransactions } from '../lib/reviewQueue';
 import { supabase } from '../lib/supabase';
+
+const REVIEW_INPUT_ACCESSORY_ID = 'reviewQueueInput';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 const SWIPE_THRESHOLD = SCREEN_WIDTH * 0.25;

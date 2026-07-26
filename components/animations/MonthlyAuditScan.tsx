@@ -16,7 +16,6 @@ import Animated, {
     withTiming,
     type SharedValue,
 } from 'react-native-reanimated';
-import { Text } from '../Text';
 
 const LOOP = 3600;
 const COLS = 5, ROWS = 6, GX = 54, GY = 96, CELL = 38, PAD = 5;

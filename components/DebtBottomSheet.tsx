@@ -28,11 +28,11 @@ const DEBT_INPUT_ACCESSORY_ID = 'debtBottomSheetInputs';
 
 type PayoffStrategy = 'avalanche' | 'snowball';
 
-const PAYOFF_STRATEGIES: Array<{
+const PAYOFF_STRATEGIES: {
     value: PayoffStrategy;
     label: string;
     detail: string;
-}> = [
+}[] = [
     { value: 'avalanche', label: 'Avalanche', detail: 'Highest APR first' },
     { value: 'snowball', label: 'Snowball', detail: 'Smallest balance first' },
 ];

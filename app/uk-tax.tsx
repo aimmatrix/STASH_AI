@@ -126,6 +126,9 @@ export default function UkTaxScreen() {
     result.nationalInsurance.totalPence,
     studentLoanPlan,
     takeHomePence,
+    // Derived from takeHomePence (already listed), so this adds no extra
+    // recomputation — it just makes the dependency explicit.
+    monthlyPence,
     taxPence,
     taxRegion,
   ]);
