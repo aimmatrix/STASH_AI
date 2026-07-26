@@ -95,7 +95,7 @@ export function ManualBankAccountForm({ mode }: ManualBankAccountFormProps) {
         setCurrency(validCurrency(profile?.currency_code));
 
         setLoading(false);
-    }, [router]);
+    }, [goBack]);
 
     useEffect(() => {
         void loadInitial();

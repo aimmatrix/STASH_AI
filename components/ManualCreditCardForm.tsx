@@ -154,7 +154,7 @@ export function ManualCreditCardForm({ mode, cardId }: ManualCreditCardFormProps
         }
 
         setLoading(false);
-    }, [cardId, isEdit, router]);
+    }, [cardId, isEdit, goBack]);
 
     useEffect(() => {
         void loadInitial();

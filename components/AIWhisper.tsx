@@ -530,9 +530,16 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
         }
     }
 
+    // Read through a ref rather than listed as a dependency: fetchInsight is a
+    // plain function re-created on every render, so listing it would give this
+    // callback a new identity every pass — and this component is memo()-wrapped
+    // precisely so dashboard re-renders don't replay its subtree.
+    const fetchInsightRef = useRef(fetchInsight);
+    fetchInsightRef.current = fetchInsight;
+
     const handleManualRefresh = useCallback(() => {
         if (refreshCooldownSec > 0) return;
-        void fetchInsight(true);
+        void fetchInsightRef.current(true);
     }, [refreshCooldownSec]);
 
     const cardInner = (

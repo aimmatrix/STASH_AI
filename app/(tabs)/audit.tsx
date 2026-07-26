@@ -309,9 +309,17 @@ export default function AuditScreen() {
 
     // Refresh both AI insights and subscription audit every time the screen comes into focus.
     // fetchReportData uses smart caching — it only calls the AI if the cache is stale.
+    //
+    // Read through a ref rather than listed as a dependency: fetchReportData is
+    // re-created on every render, and useFocusEffect re-runs its body whenever the
+    // callback identity changes — not only on real focus transitions — so listing
+    // it would fire a report request on every render while this screen is focused.
+    const fetchReportDataRef = useRef(fetchReportData);
+    fetchReportDataRef.current = fetchReportData;
+
     useFocusEffect(
         useCallback(() => {
-            fetchReportData();
+            fetchReportDataRef.current();
             setSubAuditRefreshKey(k => k + 1);
         }, [])
     );

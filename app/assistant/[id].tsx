@@ -1579,7 +1579,9 @@ export default function Chat() {
             conversation_id: currentConversationId,
         };
         setMessages(prev => prev.length === 0 ? [openerMsg] : prev);
-    }, [currentConversationId, loading, messages.length, context]);
+        // persona only selects the opener copy, and the setMessages guard above
+        // keeps this a no-op once a conversation has any messages.
+    }, [currentConversationId, loading, messages.length, context, persona]);
 
     // Create new conversation
     const createNewConversation = useCallback(async (firstMessage?: string) => {

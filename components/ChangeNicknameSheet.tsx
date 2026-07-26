@@ -82,6 +82,25 @@ export function ChangeNicknameSheet({ visible, onClose, currentNickname, cooldow
         [],
     );
 
+    // Declared BEFORE handleSave, which calls it. handleSave listing handleClear
+    // as a dependency is only valid in this order — with the old ordering the
+    // dependency array evaluated handleClear inside its temporal dead zone,
+    // which is why the dependency was missing rather than simply forgotten.
+    const handleClear = useCallback(async () => {
+        if (submitting) return;
+        setSubmitting(true);
+        setErrorMsg(null);
+        const res = await callSetNickname('');
+        setSubmitting(false);
+        if (res.ok) {
+            await refreshProfile();
+            onClose();
+            return;
+        }
+        const msg = (res.code && ERROR_MESSAGES[res.code]) || res.message || 'Could not clear nickname.';
+        setErrorMsg(msg);
+    }, [submitting, callSetNickname, refreshProfile, onClose]);
+
     const handleSave = useCallback(async () => {
         if (submitting) return;
         const trimmed = value.trim();
@@ -101,22 +120,9 @@ export function ChangeNicknameSheet({ visible, onClose, currentNickname, cooldow
         }
         const msg = (res.code && ERROR_MESSAGES[res.code]) || res.message || 'Could not update nickname. Please try again.';
         setErrorMsg(msg);
-    }, [value, submitting, callSetNickname, refreshProfile, onClose]);
-
-    const handleClear = useCallback(async () => {
-        if (submitting) return;
-        setSubmitting(true);
-        setErrorMsg(null);
-        const res = await callSetNickname('');
-        setSubmitting(false);
-        if (res.ok) {
-            await refreshProfile();
-            onClose();
-            return;
-        }
-        const msg = (res.code && ERROR_MESSAGES[res.code]) || res.message || 'Could not clear nickname.';
-        setErrorMsg(msg);
-    }, [submitting, callSetNickname, refreshProfile, onClose]);
+        // handleClear's own deps are a strict subset of these, so listing it adds
+        // no extra invalidation.
+    }, [value, submitting, callSetNickname, refreshProfile, onClose, handleClear]);
 
     return (
         <Modal

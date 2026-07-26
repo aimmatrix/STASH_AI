@@ -1567,7 +1567,11 @@ export default function DashboardScreen() {
       });
 
       return () => task.cancel();
-    }, [refetchIfStale, refetchGoals, refetchFeed, currencySymbol, isDashboardStale])
+      // currencyCode (a primitive) and refetch (a stable useCallback keyed on
+      // fetchData) are both consumed behind once-per-session refs above, so
+      // listing them makes the deps honest without adding refetch churn to the
+      // dashboard's focus path.
+    }, [refetchIfStale, refetchGoals, refetchFeed, currencySymbol, currencyCode, refetch, isDashboardStale])
   );
 
   // Refresh Pro status on every screen focus so import and gated features are always current
