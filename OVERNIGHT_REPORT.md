@@ -1,61 +1,27 @@
-# Overnight Report — 2026-07-14
+# Overnight Report — 2026-07-26
 
-Brief: "audit the app, decide what's next, build it — orchestrate with sonnet executors." No pushes/deploys/store actions taken (all queued below for approval).
+**Handoff:** investor three-vertical plan (sell / white-label / scale) + funding asks + presentation; assess pending product work.
 
-## Task 1 — Verify + commit the in-flight July 12 session ✅ DONE
-The working tree held ~3,100 uncommitted lines from 2026-07-12 (never verified or committed).
-Ran the full gate on it: **tsc 0 errors / lint 0 errors (65 pre-existing warnings) / jest 1741/1741 green**, then committed in 13 atomic, dependency-ordered commits (`0cdcb9c..3b597a5`):
+## Task status
 
-- `0cdcb9c` fix(security): fail-closed quota/auth checks across edge functions
-- `286962f` feat(edge): dedicated per-function cron secrets via shared cronAuth
-- `c2e1f7f` feat(edge): zod request validation + tightened voice endpoint auth
-- `d8cf6d9` fix(money): exclude foreign-currency linked txns from home-currency totals
-- `5407303` feat(offline): event-driven offline queue/banner sync + probe hardening
-- `0c7d73f` feat(errors): user-facing error normalization for fail-closed responses
-- `6d8a295` feat(voice): in-call recovery panel + fail-closed voice UX
-- `b53eaa2` feat(loading): chat/friends skeletons + reduce-motion base primitive
-- `a24522c` feat(calendar): accessible header/day controls + loading skeleton
-- `2180737` fix(upgrade): paywall loading fallback state + accessibility
-- `d1553d8` feat(dashboard): offline-aware dashboard with tile retry + modal sequencing
-- `5d7b5c3` chore(secrets): strip hardcoded keys from eas.json → EAS env secrets
-- `3b597a5` chore(test): jest coverage scaffold (thresholds 0) + lockfile refresh
+1. ✅ **Ground-truth metrics pull** — live queries, all dated in the doc.
+   Headlines: 227 users · 76 MAU / 39 WAU (33% of all-time still active monthly) · **4 signups in 30 days — acquisition flatlined** · D7 retention **9.6%** (n=115) · Atlas 37 msgs/4 users, Solon 10 calls/1 user in 30d (AI features barely discovered) · GB App Store **5.0★ × 3 ratings** · MRR ~£37–44 / 6–7 payers (RevenueCat as recorded 29 Jun–2 Jul — **refresh morning-of-meeting**).
+2. ✅ **Tech-asset + pending-work inventory** — 66 live edge functions (4 open-banking integrations, statement-AI + Spending Score, voice stack, 9-fn split-bill, lifecycle CRM, dual billing rail), 12-tab app, 7-language i18n.
+   **Biggest product finding: live App Store build is 2.0.8 (3 Jul) while the repo is at 2.1.2 — ~7 weeks of finished work (referral fix, activation aha-onboarding, push CRM, PMF survey, settle-up) has never reached users.** The 2.1.0 build submitted 7 Jul never went live — check App Store Connect (in review / rejected / pending developer release?).
+3. ✅ **Plan document** — [INVESTOR_PLAN_THREE_VERTICALS_2026-07-26.md](INVESTOR_PLAN_THREE_VERTICALS_2026-07-26.md) (commit `2031600b`). Verticals: A Sell (£1.5–3k now; £20–80k today → £180–480k+ after traction, per Acquire.com multiples), B White-label/API (£3–6k now, £25–60k long; statement-API first, £5–15k B2B MRR target), C Scale (existing £9k/£30k SEIS plan unchanged + explicit founder-pay milestones). Combined ask: **£12–15k now · £30k year-1 · £60–120k year-2**, path chosen at the month-3/4 gate.
+4. ✅ **Presentation** — [INVESTOR_DECK_THREE_VERTICALS_2026-07-26.pptx](INVESTOR_DECK_THREE_VERTICALS_2026-07-26.pptx) (commit `7850d5ac`). 14 slides, 2 charts (WAU trend, exit-value repricing), 2 tables (founder-pay path, funding map). Visually verified slide-by-slide; archive integrity checked.
+5. ✅ **This report** + runs.log entry.
 
-**Deliberately left uncommitted:** `.claude/launch.json` (contains launch configs for unrelated side projects — batcraft, hero-rumble; decide if that belongs here), `.claude/HANDOFF.md`, `MARKETING_PLAN_ORGANIC_2026-07-06.md`, `WALLET_CUSTODY_ALTERNATIVES_2026-07-06.md`, `STASH_AI_ONE_PAGER_2026-07-06.pdf` (docs/deliverables — commit if wanted).
+## ⏸ Needs your approval / action (queued, not done — per overnight rules)
+- **Push to origin** — commits `2031600b` + `7850d5ac` are local-only (no-push rule overnight; also the push-to-main classifier needs you anyway).
+- **Refresh RevenueCat MRR/payers the morning of the meeting** (2 min) — deck cites late-June/early-July figures.
+- **Check ASC status of the 2.1.0 submission** — it's the blocker on the entire £0 "ship the backlog" sprint (deck slide 4).
+- Founder-only calls the plan flags: approve the £0 sprint list, add-on scope (£12–15k vs £9k), Play service-account key for Android.
 
-## Task 2 — Audit: what's next ✅ DONE
-- Slack bug pipeline (#bugs / #proj-agents / #needs-attention): **empty, nothing queued**.
-- Settle-up push, EAS build, 14 edge-fn redeploys, TestFlight smoke: all outward-facing → approval queue below.
-- Enable Banking (committed 2026-07-14): banking/money = hands-on-only area, not touched unattended.
-- **Chosen build: i18n sweep** — the standing deferred item, mechanical, deploy-free, deterministic done-check.
+## Discovered along the way (follow-ups, not acted on)
+- PMF survey has **0 responses** — expected: the survey UI never shipped (it's in the unreleased train). It'll start collecting after 2.1.x releases.
+- Referral loop on the LIVE build is still the broken pre-2.0.9 one — worth stating to the investor as "fixed, releasing this week", not "fixed".
+- iTunes lookup default (US) storefront shows 0 ratings — GB shows 5.0★×3; always quote GB.
+- LibreOffice isn't installed on this Mac (pptx→pdf validation used the playwright render path instead). `brew install --cask libreoffice` if you want direct pptx thumbnails in future.
 
-## Task 3 — i18n gap-fill sweep ✅ DONE (all 7 languages)
-- **Found + fixed a real bug in the repo's i18n tooling** (`6d932b5`): both gap finders silently dropped any translation table containing `//` comments (swallowed JSON.parse error), inflating the missing count ~4× (604 reported vs 149 real). This also means past "coverage" numbers were understated.
-- True gap after fix: **149 UI + 27 dialog strings**; per-language holes 175–191 across ar/de/fr/es/it/nl/tr (~1,270 translations).
-- `c546b6f` **i18n: gap-fill 321 strings (ar 157, es 164)** — merged into `supplementalStrings.ts`, gate re-run green (tsc 0 / jest 1741/1741 / lint 0 errors). Repo-wide missing now **15**, all deliberate skips (brand names, @handles, `stashai://`, route tokens).
-- First round of de/fr/it/nl/tr translators died at ~04:05 on the Claude session limit; relaunched after reset and completed.
-- `8c39587` **i18n: gap-fill 843 strings (de 167, fr 168, it 174, nl 170, tr 164)** — all 7 languages now full. Final state: **15 UI / 0 dialog missing repo-wide, all deliberate skips**; per-language residuals 12–19 are those same skips + dead raw-entity bulk keys (see below). Gate green (tsc 0 / lint 0 errors / jest 1741/1741).
-- **Second tooling finding:** JSX decodes HTML entities (`&apos;`, `&amp;`) at compile time, so translation-table keys carrying raw entities can never match at runtime — bulkStrings has 63 such legacy lines (their decoded twins are covered, so no user impact; they're dead weight + metric noise). New entries were entity-decoded on merge; 1 dead key pruned.
-- Total sweep: **1,164 translations added** across 7 languages (ar 157, es 164, de 167, fr 168, it 174, nl 170, tr 164), each translator matched the language's established register (du/tu-vous-split/sen/je) and domain terminology from the existing tables.
-
-### Flagged for human review (translated conservatively, worth a native/compliance glance)
-- "Free, independent services if money feels tight. Not financial advice." (financial-advice disclaimer, all languages)
-- "🔒 Read-only access via Enable Banking (PSD2). We never see your bank password." (regulatory framing)
-- "APR:" → ar "الفائدة السنوية:" (finance-literate check)
-- Ordinal suffixes st/nd/rd/th → empty string in es (+ round-2 languages); ar round-1 left them null so Arabic shows "1st"-style in the rare standalone-ordinal spots — unify later if it bothers.
-
-## Morning approval queue (nothing fired overnight)
-1. **Push to origin/main** — local is now well ahead (Enable Banking + tonight's 14+ commits).
-2. **Edge-fn redeploys** — tonight's commits change server code that is NOT live until deployed: `_shared/auth.ts`, `_shared/voiceUsage.ts`, `_shared/cronAuth.ts`, `_shared/validation.ts`, gemini-proxy, whisper-stt, tts-stream, invite-preview, all 7 cron fns. Plus the 14 settle-up redeploys already queued from 2026-07-08. Remember: pull live defs first (drift gotcha).
-3. **Cron secrets rollout** — new per-function secrets per `docs/CRON_SECRETS.md` (falls back to TRUELAYER_CRON_SECRET until set).
-4. **EAS secrets rollout** — `eas.json` no longer carries keys; set EAS env secrets per `docs/EAS_SECRETS.md` **before the next build or it will fail/misconfigure**.
-5. **EAS build** — client changes (offline UX, skeletons, dashboard, i18n) reach users only via a new build.
-6. **TestFlight smoke of v2.1.0/91** — still pending before App Store review submission.
-
-## ⚠️ Foreign WIP found in the worktree (NOT mine, NOT committed)
-`app/(tabs)/index.tsx` (+248/−45) and `lib/featureNudges.ts` (+4) were modified at ~03:58 **by something other than this session** — a coherent, half-shipped feature: live in-place dashboard edit mode (remove badges + Done pill, Customize button repurposed, reanimated transitions, reduce-motion aware) plus a one-shot "edit your dashboard" nudge (`dashboardEditHint`, U1/U2 task labels). Likely a parallel session or one of the scheduled desktop agents (which are supposed to work branch+PR only — worth checking). It typechecks and passes jest as it sits, but I left it **uncommitted**: not my work, provenance unclear, and it may be mid-flight. Decide in the morning: commit it, hand it back to its owner, or stash it.
-
-## Follow-ups discovered (not acted on)
-- `identifyUser()` in lib/analytics.ts still dead code forwarding arbitrary props (pre-existing note).
-- 65 lint warnings repo-wide (pre-existing baseline; a few in new skeleton files, e.g. unused `SURFACE` in GoalDetailSkeleton).
-- Simulator smoke test of the July-12 UI work not run (jest/tsc only) — worth a quick sim pass before the next build.
-- jest coverage thresholds are scaffolded at 0 — raise once a baseline is agreed.
+*All numbers in doc+deck agree with each other; provenance section at the bottom of the plan doc lists every source + date.*
