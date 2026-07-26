@@ -1,10 +1,19 @@
 /**
- * 2.0.8 release-highlight slides — shared by the one-time what's-new tour
+ * "What Stash can do" highlight slides — shared by the one-time tour
  * (featureTourV2 nudge) and the per-version carousel (lib/whatsNew.ts).
  */
 
 import type { ComponentType } from 'react';
-import { PhoneCall, Scale, Sparkles, Users, Zap } from 'lucide-react-native';
+import {
+    Brain,
+    Crown,
+    ReceiptText,
+    ScanLine,
+    ShoppingBag,
+    SlidersHorizontal,
+    Sparkles,
+    Users,
+} from 'lucide-react-native';
 
 export interface WhatsNewSlide {
     id: string;
@@ -18,74 +27,91 @@ export interface WhatsNewSlide {
     ctaLabel?: string;
 }
 
-export function buildWhatsNew208Slides(opts?: { includeFreeCall?: boolean }): WhatsNewSlide[] {
-    const slides: WhatsNewSlide[] = [
+export function buildWhatsNew208Slides(): WhatsNewSlide[] {
+    return [
         {
-            id: 'wn208_solon_language',
-            Icon: PhoneCall,
-            tint: '#10B981',
-            kicker: 'In your language',
-            title: 'Solon speaks your language',
-            body: 'Voice calls now handle money amounts, greetings and replies fully in your app language, with no dead air at the start of a call.',
-            route: '/solon-call',
-            ctaLabel: 'Call Solon',
+            id: 'wn_pro_trial',
+            Icon: Crown,
+            tint: '#FBBF24',
+            kicker: 'On us',
+            title: 'Stash Pro — free for 2 weeks',
+            body: 'Everyone gets full Pro access for two weeks. Try the scans, Money Profile, Atlas and more — then keep what you love.',
+            pro: true,
         },
         {
-            id: 'wn208_referral',
+            id: 'wn_invite',
             Icon: Users,
             tint: '#10B981',
-            kicker: 'Better together',
-            title: 'Invite a friend, both get Pro',
-            body: 'Refreshed referral: paste-a-code on join, a celebration when it lands, and a status card showing friends joined and your Pro-until date.',
+            kicker: 'Coming soon',
+            title: 'Invite friends, get 1 month free',
+            body: 'Share Stash with a friend and you’ll both unlock a free month of Pro. We’re finishing invites now — keep an eye out.',
             route: '/(tabs)/profile',
             ctaLabel: 'Invite friends',
         },
         {
-            id: 'wn208_atlas_shop',
-            Icon: Scale,
+            id: 'wn_dashboard',
+            Icon: SlidersHorizontal,
             tint: '#10B981',
-            kicker: 'Spend with confidence',
-            title: 'Ask what you can buy',
-            body: 'Ask Atlas something like "what watch can I buy?" and get suggestions that fit your budget — real picks with prices, not vague advice.',
+            kicker: 'Make it yours',
+            title: 'Customise your dashboard',
+            body: 'Rearrange cards, pin what you check most and hide the rest. Your home screen, set up your way.',
+        },
+        {
+            id: 'wn_scan',
+            Icon: ScanLine,
+            tint: '#FBBF24',
+            kicker: 'Log expenses fast',
+            title: 'Snap your bank activity',
+            body: 'At the end of the day, photograph your recent transactions. Stash reads them, categorises them and queues them for you to confirm — no typing.',
+            pro: true,
+            route: '/scan-expenses',
+            ctaLabel: 'Try a scan',
+        },
+        {
+            id: 'wn_split',
+            Icon: ReceiptText,
+            tint: '#10B981',
+            kicker: 'Split with friends',
+            title: 'Scan a receipt, settle up easily',
+            body: 'Photograph the bill and Stash splits who owes what. Save your bank or payment details once so friends can pay you back in a tap.',
+            pro: true,
+            route: '/split-bill',
+            ctaLabel: 'Open Split bills',
+        },
+        {
+            id: 'wn_atlas',
+            Icon: ShoppingBag,
+            tint: '#10B981',
+            kicker: 'Spend within budget',
+            title: 'Ask Atlas where to go',
+            body: 'Shopping, food or a treat — ask Atlas for places that fit your budget. Real suggestions with prices, not vague ideas.',
             route: '/assistant/atlas',
             ctaLabel: 'Ask Atlas',
         },
         {
-            id: 'wn208_faster',
-            Icon: Zap,
-            tint: '#FBBF24',
-            kicker: 'Snappier app',
-            title: 'Faster everywhere',
-            body: 'Dashboard and app startup are noticeably quicker.',
+            id: 'wn_money_profile',
+            Icon: Brain,
+            tint: '#FFD700',
+            kicker: 'Know your habits',
+            title: 'Your Money Profile',
+            body: 'See how your spending is performing — what you are good at, where you slip and the habits that matter most right now.',
+            pro: true,
+            route: '/money-personality',
+            ctaLabel: 'See your profile',
         },
     ];
-
-    if (opts?.includeFreeCall) {
-        slides.push({
-            id: 'wn208_free_call',
-            Icon: PhoneCall,
-            tint: '#10B981',
-            kicker: 'Your free call',
-            title: 'Your free Solon call',
-            body: 'You have 1 free voice call with Solon — find it on the Chat tab.',
-            route: '/(tabs)/chat',
-            ctaLabel: 'Go to Chat',
-        });
-    }
-
-    return slides;
 }
 
-export function buildWhatsNewSlides(version: string, opts?: { includeFreeCall?: boolean }): WhatsNewSlide[] {
+export function buildWhatsNewSlides(version: string): WhatsNewSlide[] {
     return [
         {
             id: 'wn_intro',
             Icon: Sparkles,
             tint: '#10B981',
-            kicker: version ? `Version ${version}` : "What's new",
-            title: "What's new in Stash",
-            body: "We've shipped a fresh batch of upgrades. Swipe through to see what changed — and tap in to try each one for yourself.",
+            kicker: version ? `Version ${version}` : 'Quick look',
+            title: 'What Stash can do',
+            body: 'A short tour of the tools that help you track spending, split bills and spend smarter. Swipe through — tap in when something looks useful.',
         },
-        ...buildWhatsNew208Slides(opts),
+        ...buildWhatsNew208Slides(),
     ];
 }

@@ -75,9 +75,9 @@ export function buildTourSlides(mode: FeatureTourMode, taxRoute: string): TourSl
             id: 'intro_whatsnew',
             Icon: Sparkles,
             tint: '#10B981',
-            kicker: 'Quick tour',
-            title: 'Stash just levelled up',
-            body: "A lot is new. Here's a quick tour of the upgrades — starting with the ones that save you the most time.",
+            kicker: 'Quick look',
+            title: 'What Stash can do',
+            body: 'A short tour of the tools that help you track spending, split bills and spend smarter — starting with the ones that save you the most time.',
         };
 
     return [

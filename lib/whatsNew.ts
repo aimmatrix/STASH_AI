@@ -11,9 +11,9 @@
  * we don't burn a DB nudge key per version.
  *
  * The deck CONTENT lives in lib/whatsNew208Slides.ts
- * (`buildWhatsNew208Slides` / `buildWhatsNewSlides`) — edit it before each release to describe what
- * shipped. The gate in this file is purely "has the running app version
- * changed since the user last saw What's New".
+ * (`buildWhatsNew208Slides` / `buildWhatsNewSlides`) — edit it before each release.
+ * The gate in this file is purely "has the running app version changed since the
+ * user last saw the carousel".
  *
  * Brand-new users don't get release notes for features they just onboarded
  * into: onboarding completion stamps the current version seen

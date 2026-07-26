@@ -4,8 +4,16 @@
 // referral_code (?ref=CODE on the add-friend deep link). When the invited friend
 // INSTALLS and then ACTIVATES (the existing markActivatedOnce value moment —
 // first Atlas message / Solon call / logged transaction), redeem_referral()
-// grants BOTH users a 14-day Pro window server-side. The reward is credited on
+// grants both sides a Pro window server-side. The reward is credited on
 // ACTIVATION, not install, and is idempotent (one reward per referred user).
+//
+// The two sides are NOT symmetric (see
+// supabase/migrations/20260724120000_referral_three_friend_tiered_cap.sql):
+//   * the JOINING friend always gets a flat 14 days — the join incentive;
+//   * the REFERRER earns on a descending tier for their first three referrals
+//     only (14 + 7 + 7 = 28 days max), stacking onto their existing window.
+// Past three, the code still works for new friends (they get their 14 days) but
+// the referrer earns nothing more, and the invite UI stops selling the reward.
 //
 // Entitlement columns (is_pro, subscription_*) are written by the redeem_referral
 // SECURITY DEFINER RPC, which runs as `postgres` and so bypasses the
@@ -28,7 +36,18 @@ import { buildAddFriendLinks } from './shareProfile';
 import { notifySubscriptionsChanged } from './subscriptionEvents';
 import { translateUiString } from './i18n/translationStore';
 
+/** Days of Pro the JOINING friend gets. Flat, one-shot, independent of the tier. */
 export const REFERRAL_REWARD_DAYS = 14;
+
+/** How many referrals actually earn the referrer anything. */
+export const REFERRAL_MAX_REWARDED_FRIENDS = 3;
+/** Referrer's reward for their first referral. */
+export const REFERRAL_FIRST_FRIEND_DAYS = 14;
+/** Referrer's reward for referrals 2 and 3. */
+export const REFERRAL_EXTRA_FRIEND_DAYS = 7;
+/** Ceiling on referrer-earned Pro: 14 + 7 + 7. Mirrors the redeem_referral tier. */
+export const REFERRAL_MAX_REWARD_DAYS =
+  REFERRAL_FIRST_FRIEND_DAYS + (REFERRAL_MAX_REWARDED_FRIENDS - 1) * REFERRAL_EXTRA_FRIEND_DAYS;
 
 const PENDING_REFERRAL_CODE_KEY = 'pending:referral_code';
 const PENDING_REFERRAL_SOURCE_KEY = 'pending:referral_source';
@@ -47,6 +66,50 @@ export type ReferralCaptureSource = 'deeplink' | 'clipboard' | 'typed';
 export type ReferralGrantedPayload = { proUntil: string; rewardDays: number };
 export type ReferralFailureReason = 'not_eligible' | 'referrer_capped' | 'invalid';
 export type ReferralFailedPayload = { reason: ReferralFailureReason };
+
+export interface ReferralRewardProgress {
+  /** Friends who joined and counted towards the reward tier (clamped to the cap). */
+  rewardedFriends: number;
+  /** Rewarded invites still available, 0 once the cap is reached. */
+  slotsRemaining: number;
+  /** Days of Pro already earned from referrals. */
+  daysEarned: number;
+  /** Days still claimable from the remaining slots. */
+  daysRemaining: number;
+  maxedOut: boolean;
+}
+
+/**
+ * Days of Pro the REFERRER earns for their Nth (1-based) successful referral.
+ * Mirrors the 14/7/7 tier in redeem_referral — keep the two in step.
+ */
+export function referrerRewardDaysForNthFriend(n: number): number {
+  if (!Number.isFinite(n) || n < 1) return 0;
+  if (n === 1) return REFERRAL_FIRST_FRIEND_DAYS;
+  if (n <= REFERRAL_MAX_REWARDED_FRIENDS) return REFERRAL_EXTRA_FRIEND_DAYS;
+  return 0;
+}
+
+/**
+ * Summarise a referrer's position in the tier from their raw friends-joined
+ * count (count_my_referrals). Display-only: the server is authoritative, but the
+ * arithmetic is the same so the card never contradicts the granted window.
+ * Counts above the cap are clamped, so users who banked referrals under the old
+ * flat 14/50 scheme read as fully used up rather than over-earning.
+ */
+export function referralRewardProgress(friendsJoined: number): ReferralRewardProgress {
+  const joined = Number.isFinite(friendsJoined) ? Math.max(0, Math.floor(friendsJoined)) : 0;
+  const rewardedFriends = Math.min(joined, REFERRAL_MAX_REWARDED_FRIENDS);
+  let daysEarned = 0;
+  for (let n = 1; n <= rewardedFriends; n += 1) daysEarned += referrerRewardDaysForNthFriend(n);
+  return {
+    rewardedFriends,
+    slotsRemaining: REFERRAL_MAX_REWARDED_FRIENDS - rewardedFriends,
+    daysEarned,
+    daysRemaining: REFERRAL_MAX_REWARD_DAYS - daysEarned,
+    maxedOut: rewardedFriends >= REFERRAL_MAX_REWARDED_FRIENDS,
+  };
+}
 
 /** Strict 8-char alphabet matching gen_referral_code (excludes I/O/0/1/L). */
 export const CLIPBOARD_CODE_RE = /\b[A-HJ-NP-Z2-9]{8}\b/;
@@ -387,11 +450,16 @@ export async function redeemPendingReferral(opts?: { force?: boolean }): Promise
 }
 
 /**
- * Share a referral invite. Leads with the "invite a friend to a shared goal"
- * value prop + the mutual 14-day Pro reward, and embeds the link in the message
+ * Share a referral invite. Leads with the "save together on a shared goal" value
+ * prop + the recipient's 14-day Pro reward, and embeds the link in the message
  * body (iOS Share.share can drop the `url` field). Used by the profile invite
  * row, the share-card sheet's link action, the friends invite button, and the
  * goal-completion celebration.
+ *
+ * The pitch promises Pro to the RECIPIENT only. The sender's own reward is tiered
+ * and capped at three friends, so a "you both get 14 days" line would be a lie
+ * from their second invite onwards — their side is shown in ReferralStatusCard,
+ * where the remaining slots are known.
  */
 export async function shareInvite(
   username: string | null | undefined,
@@ -410,7 +478,7 @@ export async function shareInvite(
   const { webLink } = buildAddFriendLinks(username, code);
 
   const lead = translateUiString(
-    'Save money together on Stash AI — invite a friend to a shared goal and you both get 14 days of Pro, free. \u{1F91D}',
+    'Save money together on Stash AI — join me on a shared goal and you get 14 days of Pro, free. \u{1F91D}',
   );
   const title = translateUiString('Invite a friend to Stash AI');
   const codeLine = code

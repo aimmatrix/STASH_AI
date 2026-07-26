@@ -178,6 +178,20 @@ export function parseLocalDate(value: string): Date {
     return new Date(value);
 }
 
+/**
+ * The next occurrence of a JS weekday (0=Sun … 6=Sat) at local midnight.
+ *
+ * TODAY counts as the next occurrence when the weekdays match — the same rule
+ * the weekly/bi-weekly anchor uses everywhere else (a payday you're standing on
+ * must not roll forward a week, or the paycheck is silently skipped).
+ */
+export function nextDateForWeekday(weekday: number, from: Date = new Date()): Date {
+    const base = new Date(from.getFullYear(), from.getMonth(), from.getDate());
+    const delta = (((weekday - base.getDay()) % 7) + 7) % 7;
+    base.setDate(base.getDate() + delta);
+    return base;
+}
+
 /** Format a date as YYYY-MM-DD — the key format for calendar day marks. */
 export function toDateString(date: Date): string {
     const y = date.getFullYear();

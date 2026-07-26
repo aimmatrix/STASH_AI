@@ -15,6 +15,7 @@ import { UsernameForm } from '../components/UsernameGate';
 import { InvitesBanner } from '../components/InvitesBanner';
 import { GoalInviteCard } from '../components/GoalInviteCard';
 import { presentGoalInviteCard } from '../lib/goalInviteStore';
+import { requestCheckinSheet } from '../lib/checkinPrompt';
 import { PENDING_INVITE_KEY } from './join-goal/[code]';
 import { parseInviteUrl } from '../lib/inviteLinks';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -115,6 +116,8 @@ const SPLASH_FALLBACK_MS = SPLASH_TOTAL_MS + 650;
  * - `lifecycle` — sent by the `lifecycle-push` edge function (growth plan §6
  *   D0–D14 drip). Carries a `touch` id (for analytics) and a `target` that
  *   maps to a route (solon/audit/atlas/weekly/dashboard).
+ * - `payday_checkin` — local notification for hourly earners on payday.
+ *   Opens the root-mounted "how many hours did you work?" sheet.
  */
 type CardAlertType = 'utilization' | 'sub_price_increase' | 'overdue_payment';
 
@@ -131,6 +134,7 @@ type NotificationData =
   | { type: 'obligation_due'; obligationId: string; leadDays: number }
   | { type: 'solon_flag'; transactionId: string }
   | { type: 'lifecycle'; touch: string; target: string }
+  | { type: 'payday_checkin' }
   | { type: 'personality_drift'; drift_id: string; aspect: string };
 
 function isNotificationData(value: unknown): value is NotificationData {
@@ -286,6 +290,21 @@ function handleTypedNotificationTap(data: unknown): void {
     } catch {
       try { Linking.openURL('stashai:///obligations').catch(() => {}); } catch {}
     }
+    return;
+  }
+  if (data.type === 'payday_checkin') {
+    // Land on the dashboard, then ask the root-mounted sheet host to present.
+    // The request is deferred so BiometricVault has subscribed by the time it
+    // fires on a cold start; if it's missed entirely, the host's own
+    // post-unlock payday check raises the same sheet anyway. Either way the
+    // host re-derives whether a check-in is actually still pending, so a
+    // stale tap can't open an empty sheet.
+    try {
+      router.push('/(tabs)' as Href);
+    } catch {
+      try { Linking.openURL('stashai:///(tabs)').catch(() => {}); } catch {}
+    }
+    setTimeout(() => requestCheckinSheet(), 400);
     return;
   }
   if (data.type === 'lifecycle') {

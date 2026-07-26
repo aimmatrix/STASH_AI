@@ -339,9 +339,16 @@ export interface AIInsight {
 }
 
 export interface AIAudit {
-    /** 0–100 financial-health score for the period, or null when unavailable. */
+    /**
+     * @deprecated Never render this. The app's one financial-health score is
+     * `money_form_score` (lib/financialPersonality) — deterministic, banded
+     * Peak…Reset, and shared with the Money Profile screen. This field is a
+     * model-invented rival that disagreed with it by up to 40 points and
+     * re-rolled between generations. Kept only so responses from a
+     * not-yet-redeployed gemini-proxy still parse.
+     */
     score: number | null;
-    /** Word grade (Excellent…At Risk) or null. */
+    /** @deprecated Rival Excellent…At Risk ladder. See `score`. */
     grade: string | null;
     /** One-line verdict. */
     headline: string | null;
@@ -629,7 +636,19 @@ export interface AtlasResponse {
      * i.e. the user is weighing a specific purchase and the verdict wasn't a
      * clean yes. null otherwise, or when the field is missing/malformed.
      */
-    check_request?: { item: string; category: string | null; est_price: number | null } | null;
+    check_request?: {
+        item: string;
+        category: string | null;
+        est_price: number | null;
+        /**
+         * True when Solon ENDED his verdict by asking whether the user wants
+         * alternatives ("want me to find cheaper options?"). The caller must
+         * then WAIT for a yes before searching. False when the user had already
+         * asked for options, so Solon promised to look and the search should
+         * run immediately while he speaks.
+         */
+        ask_first: boolean;
+    } | null;
     /**
      * Agentic actions the model asked the app to run (create_pot /
      * create_goal / set_budget). Only populated for Atlas TEXT turns on
@@ -647,6 +666,12 @@ export interface ShopSuggestion {
     price_label: string;
     url: string;
     source: string;
+    /**
+     * True when the server couldn't verify a real product page for this row and
+     * fell back to a shopping search for it. The UI says so rather than letting
+     * the tap look like a broken product link.
+     */
+    is_search?: boolean;
 }
 
 export interface AtlasFinancialContext {
@@ -927,17 +952,37 @@ function normalizeNearbyPlacesData(raw: any): NearbyPlacesData | null {
  */
 function normalizeCheckRequest(
     raw: any,
-): { item: string; category: string | null; est_price: number | null } | null {
+    replyText?: string,
+): { item: string; category: string | null; est_price: number | null; ask_first: boolean } | null {
     try {
         if (!raw || typeof raw !== 'object') return null;
         const item = typeof raw.item === 'string' ? raw.item.trim() : '';
         if (!item) return null;
         const category = typeof raw.category === 'string' && raw.category.trim() ? raw.category.trim() : null;
         const est_price = typeof raw.est_price === 'number' && Number.isFinite(raw.est_price) ? raw.est_price : null;
-        return { item, category, est_price };
+        // ask_first decides whether the caller WAITS for the user to say yes
+        // before searching, or searches immediately. Getting it wrong is
+        // audible in both directions (waiting on a promise Solon already made,
+        // or reading out options nobody asked for), so when the model omits the
+        // field we infer it from the reply instead of guessing a default: a
+        // verdict that ENDS in a question mark was an offer.
+        const ask_first = typeof raw.ask_first === 'boolean'
+            ? raw.ask_first
+            : endsWithQuestion(replyText ?? '');
+        return { item, category, est_price, ask_first };
     } catch {
         return null;
     }
+}
+
+/**
+ * Does this text end with a question? Language-agnostic: covers the Latin '?',
+ * the Arabic question mark '؟' and the fullwidth '？', and tolerates trailing
+ * whitespace or a closing quote/bracket after the mark.
+ */
+function endsWithQuestion(text: string): boolean {
+    const trimmed = text.trim().replace(/["'”’)\]]+$/u, '').trim();
+    return /[?؟？]$/u.test(trimmed);
 }
 
 export const getAtlasResponse = async (
@@ -1367,7 +1412,9 @@ export const getAtlasResponse = async (
             // Solon voice-call shop check — only ever populated for a solon
             // voice turn that set shop_check:true. Normalized/validated so a
             // malformed reply never kicks off a bogus search.
-            check_request: normalizeCheckRequest(parsed.check_request),
+            // cleanReply is passed so ask_first can be inferred from the spoken
+            // verdict when the model omits the field (see normalizeCheckRequest).
+            check_request: normalizeCheckRequest(parsed.check_request, cleanReply),
             // Agentic actions — Atlas text turns only, re-validated here so a
             // malformed/hostile action never reaches the execution layer.
             actions: isAtlasTextTurn ? normalizeAtlasActions(parsed.actions) : [],
@@ -1453,6 +1500,7 @@ export async function getSolonShopCheck(args: {
                 price_label: typeof s?.price_label === 'string' ? s.price_label.trim() : '',
                 url,
                 source: typeof s?.source === 'string' ? s.source.trim() : '',
+                is_search: s?.is_search === true,
             };
         })
         .filter((s: ShopSuggestion | null): s is ShopSuggestion => s !== null);

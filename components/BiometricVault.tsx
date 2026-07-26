@@ -106,7 +106,11 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
         AsyncStorage.setItem(CHECKIN_LAST_PROMPT_KEY, toDateString(new Date())).catch(() => {});
     }, []);
 
-    // Run payday check after vault unlocks
+    // Run payday check after vault unlocks, and again on every resume from
+    // background (the AppState listener clears paydayChecked). Mobile apps sit
+    // in memory for days, so a once-per-process check meant an hourly earner
+    // who never cold-started never got the check-in sheet on payday — the one
+    // moment the whole feature exists for.
     const runPaydayCheck = useCallback(async () => {
         if (paydayChecked.current) return;
         paydayChecked.current = true;
@@ -238,12 +242,20 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
 
             if (nextAppState === 'active') {
                 if (wasBackgrounded.current) {
+                    // A payday may have arrived while we were backgrounded, so
+                    // let the check run again on this resume.
+                    paydayChecked.current = false;
                     // FIX (BUG-26-8): respect the user's biometric preference on
                     // resume. Without this the vault re-locks even if the user
                     // turned the pref off during the previous session.
                     if (hasBiometrics && lockPrefEnabled) {
                         setIsLocked(true);
                         authenticate();
+                        // The post-unlock effect runs the check once isLocked
+                        // flips back to false.
+                    } else {
+                        // Never locks, so nothing else will trigger the check.
+                        void runPaydayCheck();
                     }
                     wasBackgrounded.current = false;
                 }
@@ -255,7 +267,7 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
         return () => {
             subscription.remove();
         };
-    }, [hasBiometrics, lockPrefEnabled]);
+    }, [hasBiometrics, lockPrefEnabled, runPaydayCheck]);
 
     // FIX (push-notif-batch U1): re-entrancy guard + 30s timeout race.
     //

@@ -26,6 +26,7 @@ const ID = {
     TRIAL_ENDING: 'trial_ending',
     RATING_PROMPT: 'rating_prompt',
     STREAK_REMINDER: 'streak_reminder',
+    paydayCheckin: (cycle: number) => `payday_checkin_${cycle}`,
     goal: (id: string) => `goal_reached_${id}`,
     budgetWarning: (cat: string) => `budget_warning_${cat.toLowerCase().replace(/\s+/g, '_')}`,
     bankTx: (txId: string) => `bank_tx_${txId}`,
@@ -176,6 +177,9 @@ export async function schedulePaydayMidnightNotification(
 
         // Cancel any existing payday notification so we always have exactly one
         await Notifications.cancelScheduledNotificationAsync(ID.PAYDAY).catch(() => {});
+        // ...and any hourly check-in nudges, in case the user just switched
+        // from "by the hour" to a fixed amount.
+        await cancelPaydayCheckinNotifications();
 
         // Build the exact trigger instant: 00:00:05 local time on paydayDate
         const trigger = new Date(
@@ -211,43 +215,83 @@ export async function schedulePaydayMidnightNotification(
 }
 
 /**
- * Hourly-pay variant of the payday notification: the amount isn't known until
- * the user logs their hours, so the copy invites the 3-second check-in
- * instead of announcing a figure. Shares ID.PAYDAY with the fixed-pay
- * notification (a user is one mode or the other), so scheduling either
- * cancels and replaces the previous one.
+ * Local hour the hourly-pay check-in nudge fires. Evening, NOT the 00:00:05
+ * used by the fixed-pay announcement: "how many hours did you work?" asked at
+ * midnight is answered by nobody, and by 6pm the last shift of the pay period
+ * is done so the number the user types is the real one.
  */
-export async function schedulePaydayCheckinNotification(paydayDate: Date): Promise<void> {
+const CHECKIN_PUSH_HOUR = 18;
+
+/**
+ * How many future paydays the check-in nudge is pre-scheduled for.
+ *
+ * The nudge has to survive the user NOT opening the app — that's the whole
+ * point of it. A single scheduled occurrence dies the first time a payday is
+ * ignored, because the only code that schedules the next one runs on
+ * submit/skip. Eight cycles buys ~2 months (weekly) / ~4 months (bi-weekly)
+ * of unattended coverage, and every app open re-scheduies from the fresh
+ * anchor, so the window is continuously topped up.
+ */
+const CHECKIN_PRESCHEDULE_CYCLES = 8;
+
+/** Clear every pre-scheduled hourly check-in nudge. */
+export async function cancelPaydayCheckinNotifications(): Promise<void> {
+    if (!supportsLocalNotifications()) return;
+    for (let cycle = 0; cycle < CHECKIN_PRESCHEDULE_CYCLES; cycle++) {
+        await Notifications.cancelScheduledNotificationAsync(ID.paydayCheckin(cycle)).catch(() => {});
+    }
+}
+
+/**
+ * Hourly-pay variant of the payday notification: the amount isn't known until
+ * the user logs their hours, so the copy invites the 3-second check-in instead
+ * of announcing a figure, and the tap carries `type: 'payday_checkin'` so the
+ * root layout can open the sheet directly.
+ *
+ * Pre-schedules CHECKIN_PRESCHEDULE_CYCLES paydays forward from `paydayDate`
+ * at CHECKIN_PUSH_HOUR local, stepping by the cadence. Cancels the whole set
+ * (and the fixed-pay ID.PAYDAY, since a user is one mode or the other) first,
+ * so the freshest anchor always wins and a payday settled earlier today never
+ * leaves a stale "log your hours" push queued for this evening.
+ */
+export async function schedulePaydayCheckinNotification(
+    paydayDate: Date,
+    cadence: 'weekly' | 'biweekly' = 'weekly',
+): Promise<void> {
     try {
         if (!(await hasPermission())) return;
 
         await Notifications.cancelScheduledNotificationAsync(ID.PAYDAY).catch(() => {});
+        await cancelPaydayCheckinNotifications();
 
-        const trigger = new Date(
-            paydayDate.getFullYear(),
-            paydayDate.getMonth(),
-            paydayDate.getDate(),
-            0, 0, 5, 0,
-        );
+        const stepDays = cadence === 'biweekly' ? 14 : 7;
 
-        // Past-dated: in-app detection (getPendingHourlyCheckin) covers today.
-        if (trigger.getTime() <= Date.now()) {
-            return;
+        for (let cycle = 0; cycle < CHECKIN_PRESCHEDULE_CYCLES; cycle++) {
+            const trigger = new Date(
+                paydayDate.getFullYear(),
+                paydayDate.getMonth(),
+                paydayDate.getDate() + cycle * stepDays,
+                CHECKIN_PUSH_HOUR, 0, 0, 0,
+            );
+
+            // Past-dated: in-app detection (getPendingHourlyCheckin) covers it.
+            if (trigger.getTime() <= Date.now()) continue;
+
+            await Notifications.scheduleNotificationAsync({
+                identifier: ID.paydayCheckin(cycle),
+                content: {
+                    title: 'Stash AI',
+                    body: translateUiString('💰 Payday! How many hours did you work? Takes 3 seconds.'),
+                    sound: 'default',
+                    data: { type: 'payday_checkin' },
+                    ...(Platform.OS === 'android' ? { color: '#10B981' } : {}),
+                },
+                trigger: {
+                    type: Notifications.SchedulableTriggerInputTypes.DATE,
+                    date: trigger,
+                },
+            });
         }
-
-        await Notifications.scheduleNotificationAsync({
-            identifier: ID.PAYDAY,
-            content: {
-                title: 'Stash AI',
-                body: '💰 Payday! Log your hours — takes 3 seconds.',
-                sound: 'default',
-                ...(Platform.OS === 'android' ? { color: '#10B981' } : {}),
-            },
-            trigger: {
-                type: Notifications.SchedulableTriggerInputTypes.DATE,
-                date: trigger,
-            },
-        });
     } catch (err) {
         console.warn('[Notifications] Payday check-in notification schedule error:', err);
     }
@@ -282,7 +326,8 @@ export async function schedulePaydayNotification(
 
 /**
  * Cancel any pending payday notification. Use when the user clears their
- * payday settings.
+ * payday settings. Clears the hourly check-in nudges too: switching to fixed
+ * or irregular pay must not leave a "log your hours" push queued.
  */
 export async function cancelPaydayNotification(): Promise<void> {
     try {
@@ -290,6 +335,7 @@ export async function cancelPaydayNotification(): Promise<void> {
     } catch {
         // already cancelled
     }
+    await cancelPaydayCheckinNotifications();
 }
 
 /**

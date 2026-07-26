@@ -63,6 +63,9 @@ import {
   getMyReferralCode,
   onReferralGranted,
   extractReferralCodeFromText,
+  referralRewardProgress,
+  referrerRewardDaysForNthFriend,
+  REFERRAL_MAX_REWARD_DAYS,
   __resetReferralSessionState,
 } from '../lib/referral';
 
@@ -330,6 +333,50 @@ describe('extractReferralCodeFromText', () => {
   it('pulls an 8-char code from messy clipboard text', () => {
     expect(extractReferralCodeFromText('Join me! Code ABCD2345 on Stash')).toBe('ABCD2345');
     expect(extractReferralCodeFromText('no code here')).toBeNull();
+  });
+});
+
+// The referrer's allowance is 3 rewarded invites on a 14/7/7 tier (28 days
+// total). These helpers mirror redeem_referral's arithmetic so the profile card
+// can never promise or report days the server wouldn't grant.
+describe('referrer reward tier', () => {
+  it('pays 14 days for the first friend and 7 for the next two', () => {
+    expect(referrerRewardDaysForNthFriend(1)).toBe(14);
+    expect(referrerRewardDaysForNthFriend(2)).toBe(7);
+    expect(referrerRewardDaysForNthFriend(3)).toBe(7);
+  });
+
+  it('pays nothing past the third friend, or for a nonsense position', () => {
+    expect(referrerRewardDaysForNthFriend(4)).toBe(0);
+    expect(referrerRewardDaysForNthFriend(50)).toBe(0);
+    expect(referrerRewardDaysForNthFriend(0)).toBe(0);
+    expect(referrerRewardDaysForNthFriend(-1)).toBe(0);
+    expect(referrerRewardDaysForNthFriend(NaN)).toBe(0);
+  });
+
+  it('caps the total earnable window at 28 days', () => {
+    expect(REFERRAL_MAX_REWARD_DAYS).toBe(28);
+    expect(referralRewardProgress(3).daysEarned).toBe(28);
+    expect(referralRewardProgress(3).daysRemaining).toBe(0);
+  });
+
+  it('accumulates days as friends join', () => {
+    expect(referralRewardProgress(0)).toMatchObject({ rewardedFriends: 0, daysEarned: 0, slotsRemaining: 3, maxedOut: false });
+    expect(referralRewardProgress(1)).toMatchObject({ rewardedFriends: 1, daysEarned: 14, slotsRemaining: 2, maxedOut: false });
+    expect(referralRewardProgress(2)).toMatchObject({ rewardedFriends: 2, daysEarned: 21, slotsRemaining: 1, maxedOut: false });
+    expect(referralRewardProgress(3)).toMatchObject({ rewardedFriends: 3, daysEarned: 28, slotsRemaining: 0, maxedOut: true });
+  });
+
+  // Accounts that banked referrals under the old flat 14-days/50-referrals
+  // scheme must read as fully used up, not as having over-earned.
+  it('clamps counts above the cap instead of over-reporting', () => {
+    expect(referralRewardProgress(9)).toMatchObject({ rewardedFriends: 3, daysEarned: 28, slotsRemaining: 0, maxedOut: true });
+  });
+
+  it('treats junk counts as zero', () => {
+    expect(referralRewardProgress(-4).daysEarned).toBe(0);
+    expect(referralRewardProgress(NaN).rewardedFriends).toBe(0);
+    expect(referralRewardProgress(1.7).daysEarned).toBe(14);
   });
 });
 

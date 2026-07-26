@@ -51,7 +51,7 @@ export function ReferralGrantedModal({ visible, payload, onDismiss }: Props) {
 
                     <Text style={styles.title}>{title}</Text>
                     <Text style={styles.body}>
-                        {translateUiString('You and your friend both got Pro — enjoy the full experience!')}
+                        {translateUiString('Your invite came through — enjoy the full Pro experience!')}
                     </Text>
 
                     <Pressable

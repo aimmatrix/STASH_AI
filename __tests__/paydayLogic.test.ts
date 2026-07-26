@@ -8,6 +8,7 @@ jest.mock('expo-calendar', () => ({
 import {
     calculateNextPayday,
     getNormalizedMonthly,
+    nextDateForWeekday,
     parseLocalDate,
     toAppPayFrequency,
     toDbPayFrequency,
@@ -96,5 +97,31 @@ describe('parseLocalDate', () => {
     it('falls back to native parsing for full timestamps', () => {
         const iso = '2026-06-15T14:30:00.000Z';
         expect(parseLocalDate(iso).getTime()).toBe(new Date(iso).getTime());
+    });
+});
+
+describe('nextDateForWeekday', () => {
+    // 2026-06-15 is a Monday.
+    const monday = new Date(2026, 5, 15);
+
+    it('finds the next occurrence later in the same week', () => {
+        // Friday = 5
+        expect(toDateString(nextDateForWeekday(5, monday))).toBe('2026-06-19');
+    });
+
+    it('wraps into next week when the weekday has already passed', () => {
+        // Sunday = 0, the day before this Monday
+        expect(toDateString(nextDateForWeekday(0, monday))).toBe('2026-06-21');
+    });
+
+    it('keeps TODAY when the weekdays match — a payday you are standing on must not roll forward', () => {
+        expect(toDateString(nextDateForWeekday(1, monday))).toBe('2026-06-15');
+    });
+
+    it('returns local midnight, so it round-trips through toDateString', () => {
+        const d = nextDateForWeekday(3, new Date(2026, 5, 15, 23, 45));
+        expect(d.getHours()).toBe(0);
+        expect(d.getMinutes()).toBe(0);
+        expect(toDateString(d)).toBe('2026-06-17');
     });
 });

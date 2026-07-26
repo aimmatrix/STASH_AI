@@ -44,6 +44,18 @@ export interface DashboardEditRowProps {
   id: string;
   /** Precomputed widget body (real card, or the ghost placeholder card). */
   content: React.ReactNode;
+  /**
+   * Shown when `content` mounts but paints nothing — a visible widget that
+   * self-hides on no data (FirstWinsCard once every win is done,
+   * ReviewTransactionsBtn at zero, a Pro tile a free viewer can't fetch).
+   *
+   * The parent cannot decide this up front: `renderDashboardWidget` hands back a
+   * mounted ELEMENT, which is truthy even when the component's own render
+   * returns null. So the row measures its body instead and swaps in this
+   * placeholder at height 0, which is what stops edit mode showing a nameless
+   * empty dashed box you can't identify or reorder with confidence.
+   */
+  fallback?: React.ReactNode;
   /** Hidden widget shown as a dimmed ghost preview. */
   isGhost: boolean;
   /** Ghost is Pro-gated and the viewer isn't Pro → badge is a paywall lock. */
@@ -74,6 +86,7 @@ export interface DashboardEditRowProps {
 function DashboardEditRowInner({
   id,
   content,
+  fallback,
   isGhost,
   ghostLocked,
   widgetName,
@@ -95,6 +108,16 @@ function DashboardEditRowInner({
   const height = useSharedValue(0);
   const startY = useSharedValue(0);
   const startAbsY = useSharedValue(0);
+  // Whether the widget body painted nothing. Starts false so the worst case is
+  // today's behaviour rather than a placeholder flashing over a real card.
+  const [bodyEmpty, setBodyEmpty] = React.useState(false);
+
+  function handleBodyLayout(e: LayoutChangeEvent) {
+    // The body stays mounted underneath the placeholder (at its natural zero
+    // height), so this keeps firing and the row recovers on its own the moment
+    // the widget has something to show.
+    setBodyEmpty(e.nativeEvent.layout.height === 0);
+  }
 
   function handleLayout(e: LayoutChangeEvent) {
     const { y, height: h } = e.nativeEvent.layout;
@@ -220,7 +243,8 @@ function DashboardEditRowInner({
 
       {/* Widget body is inert while editing — a tap must never navigate away. */}
       <View pointerEvents="none" style={isGhost ? styles.ghostBody : undefined}>
-        {content}
+        <View onLayout={handleBodyLayout}>{content}</View>
+        {bodyEmpty ? fallback : null}
       </View>
     </Animated.View>
   );

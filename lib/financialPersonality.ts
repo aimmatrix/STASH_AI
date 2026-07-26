@@ -52,16 +52,11 @@ export interface MoneyFormComponents {
     control: number | null;
 }
 
-export type MoneyFormBand = 'peak' | 'solid' | 'building' | 'strained' | 'reset' | 'learning';
-
-export const MONEY_FORM_BAND_META: Record<MoneyFormBand, { label: string; color: string }> = {
-    peak: { label: 'Peak', color: '#10B981' },
-    solid: { label: 'Solid', color: '#10B981' },
-    building: { label: 'Building', color: '#F59E0B' },
-    strained: { label: 'Strained', color: '#F97316' },
-    reset: { label: 'Reset', color: '#EF4444' },
-    learning: { label: 'Learning', color: '#64748B' },
-};
+// Band vocabulary lives in lib/financialHealth (no I/O imports) so a screen can
+// render the shared score without pulling this module's supabase layer with it.
+// Re-exported here for the existing callers.
+export { MONEY_FORM_BAND_META, moneyFormBand } from './financialHealth';
+export type { MoneyFormBand } from './financialHealth';
 
 export interface FinancialPersonality {
     user_id?: string;
@@ -108,15 +103,6 @@ export const ARCHETYPE_META: Record<
 export function archetypeMeta(a: Archetype | string | null | undefined) {
     if (a && a in ARCHETYPE_META) return ARCHETYPE_META[a as Archetype];
     return ARCHETYPE_META.getting_started;
-}
-
-export function moneyFormBand(score: number | null | undefined): MoneyFormBand {
-    if (score == null || !Number.isFinite(score)) return 'learning';
-    if (score >= 85) return 'peak';
-    if (score >= 70) return 'solid';
-    if (score >= 50) return 'building';
-    if (score >= 30) return 'strained';
-    return 'reset';
 }
 
 export function moneyFormConfidenceLabel(

@@ -18,6 +18,7 @@ import { useProStatus } from '../../context/ProStatusContext';
 import { AIAudit, generateAIInsights } from '../../lib/gemini_v2';
 import type { CurrencyCode } from '../../constants/Currencies';
 import { ensureStashProSync, getSubscriptionStatus } from '../../lib/subscription';
+import { fetchFinancialPersonality } from '../../lib/financialPersonality';
 import { LAST_HEALTH_SCORE_KEY } from '../../lib/notificationService';
 import { supabase } from '../../lib/supabase';
 import { parseLocalDate } from '../../utils/paydayLogic';
@@ -73,6 +74,9 @@ export default function AuditScreen() {
     const { section } = useLocalSearchParams<{ section?: string }>();
     const [loading, setLoading] = useState(true);
     const [audit, setAudit] = useState<AIAudit | null>(null);
+    // Money Form — the app's one financial-health score (lib/financialPersonality).
+    const [healthScore, setHealthScore] = useState<number | null>(null);
+    const [healthReady, setHealthReady] = useState(false);
     const [allTransactions, setAllTransactions] = useState<any[]>([]);
     const [subAuditRefreshKey, setSubAuditRefreshKey] = useState(0);
     const [paydayBanner, setPaydayBanner] = useState<PaydayBannerState | null>(null);
@@ -104,13 +108,31 @@ export default function AuditScreen() {
     // Merchant savings nudge (Feature B)
     const { candidate: nudgeCandidate, dismiss: dismissNudge, optOut: optOutNudge } = useMerchantNudge(userId);
 
-    // Persist the latest financial-health score (cache-hit or freshly generated)
-    // so the Day-2 trial-ending push can reference it (growth plan #9).
+    // The financial-health score shown here IS Money Form — the same number the
+    // Money Profile screen shows, from the same deterministic engine. The audit's
+    // own AI-generated score is deliberately ignored (see AIAuditCarousel): two
+    // rival 0–100 health numbers disagreed by up to 40 points on the same day.
+    // Gemini still writes the verdict headline and the insight cards.
     useEffect(() => {
-        if (typeof audit?.score === 'number') {
-            AsyncStorage.setItem(LAST_HEALTH_SCORE_KEY, String(audit.score)).catch(() => {});
+        let cancelled = false;
+        (async () => {
+            const bundle = await fetchFinancialPersonality();
+            if (cancelled) return;
+            // A null bundle means not-Pro or not-yet-computed. Both render the
+            // "still learning" hero rather than an invented number.
+            setHealthScore(bundle?.personality?.money_form_score ?? null);
+            setHealthReady(true);
+        })();
+        return () => { cancelled = true; };
+    }, []);
+
+    // Persist the latest financial-health score so the Day-2 trial-ending push
+    // can reference it (growth plan #9) — now the same figure the user sees.
+    useEffect(() => {
+        if (typeof healthScore === 'number') {
+            AsyncStorage.setItem(LAST_HEALTH_SCORE_KEY, String(healthScore)).catch(() => {});
         }
-    }, [audit?.score]);
+    }, [healthScore]);
 
     const fetchReportData = async (forceRefresh = false) => {
         setLoading(true);
@@ -368,7 +390,13 @@ export default function AuditScreen() {
                         <Text style={styles.auditScanSub}>Finding leaks, scoring your month</Text>
                     </View>
                 ) : (
-                    <AIAuditCarousel audit={audit} />
+                    /* Free viewers get the upgrade card, not a "still learning"
+                       ring — their score isn't unknown, it's unentitled. */
+                    <AIAuditCarousel
+                        audit={audit}
+                        healthScore={healthScore}
+                        healthReady={healthReady && viewerIsPro}
+                    />
                 )}
 
                 {/* AI Subscription Audit */}

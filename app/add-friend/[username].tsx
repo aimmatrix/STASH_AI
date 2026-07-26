@@ -154,7 +154,7 @@ export default function AddFriendScreen() {
                     <Gift size={18} color="#10B981" />
                     <View style={{ flex: 1 }}>
                         <Text style={styles.refBannerTitle}>{translateUiString("You've been invited 🎉")}</Text>
-                        <Text style={styles.refBannerBody}>{translateUiString("Join Stash AI and you'll both get 14 days of Pro, free.")}</Text>
+                        <Text style={styles.refBannerBody}>{translateUiString("Join Stash AI and you'll get 14 days of Pro, free.")}</Text>
                     </View>
                 </View>
             )}

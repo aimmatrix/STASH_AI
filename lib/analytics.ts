@@ -134,6 +134,13 @@ export const Analytics = {
   }) => track('solon_call_ended', props),
   solonCallBlocked: (props: { reason: string }) =>
     track('solon_call_blocked', props),
+  // Shop-check rows: `outcome` distinguishes the product link opening from the
+  // search fallback firing (its own link was dead) from nothing opening at all
+  // — the only way to see, from the outside, whether these links actually work.
+  solonCallSuggestionOpened: (props: {
+    outcome: 'opened' | 'fallback' | 'failed';
+    was_search_link: boolean;
+  }) => track('solon_call_suggestion_opened', props),
 
   // Free Solon call (growth plan #7) — every new user gets ONE Solon voice call
   // in their first 7 days. `offered` fires once when the celebratory banner is

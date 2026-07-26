@@ -14,10 +14,11 @@ import React, { memo, useCallback, useRef, useState } from 'react';
 import { Dimensions, FlatList, StyleSheet, View } from 'react-native';
 import { Text } from './Text';
 import { Pressable } from './Pressable';
-import { defaultScoreColor, ScoreRing } from './ScoreRing';
+import { ScoreRing } from './ScoreRing';
 import { resolveInsightAction } from '../lib/insightActions';
 import { useInsightAction } from '../hooks/useInsightAction';
 import { translateUiString } from '../lib/i18n/translationStore';
+import { MONEY_FORM_BAND_META, moneyFormBand } from '../lib/financialHealth';
 import type { AIAudit, AIInsight, InsightSeverity } from '../lib/gemini_v2';
 
 const { width } = Dimensions.get('window');
@@ -32,44 +33,40 @@ const SEV: Record<InsightSeverity, { color: string; label: string }> = {
 };
 const sevOf = (s?: InsightSeverity) => (s ? SEV[s] : SEV.watch);
 
-// Score → emerald/amber/red ramp + word grade fallback.
-function scoreColor(score: number): string {
-    return defaultScoreColor(score);
-}
-function scoreGrade(score: number): string {
-    if (score >= 85) return 'Excellent';
-    if (score >= 70) return 'Strong';
-    if (score >= 50) return 'Steady';
-    if (score >= 30) return 'Fragile';
-    return 'At Risk';
-}
-
 // ── Score ring hero ──────────────────────────────────────────────────────────
+//
+// The number and the word both come from Money Form (lib/financialHealth),
+// the app's single financial-health score. This hero used to render a separate
+// AI-generated score with its own Excellent…At Risk ladder, which routinely
+// disagreed with the number on the Money Profile screen. Gemini still writes the
+// headline underneath — a verdict is language, a score is arithmetic.
 const AuditScoreHero = memo(function AuditScoreHero({
     score,
-    grade,
     headline,
 }: {
-    score: number;
-    grade: string | null;
+    score: number | null;
     headline: string | null;
 }) {
-    const color = scoreColor(score);
+    const band = moneyFormBand(score);
+    const meta = MONEY_FORM_BAND_META[band];
+    const learning = score == null;
 
     return (
         <View style={styles.hero}>
-            <Text style={styles.eyebrow}>FINANCIAL HEALTH · LAST 30 DAYS</Text>
+            <Text style={styles.eyebrow}>FINANCIAL HEALTH · LAST 3 MONTHS</Text>
             <View style={styles.heroRow}>
                 <ScoreRing
                     score={score}
-                    color={color}
+                    color={learning ? undefined : meta.color}
                     accessibilityLabel={translateUiString('Financial health score')}
                 />
 
                 <View style={styles.heroText}>
-                    <Text style={[styles.gradeWord, { color }]}>{grade || scoreGrade(score)}</Text>
+                    <Text style={[styles.gradeWord, { color: meta.color }]}>{meta.label}</Text>
                     <Text style={styles.heroHeadline}>
-                        {headline || 'Your financial health for the last 30 days.'}
+                        {learning
+                            ? translateUiString('A few more weeks of spending and your score lands here — the moves below still apply.')
+                            : (headline || translateUiString('Your financial health, the same score as your Money Profile.'))}
                     </Text>
                 </View>
             </View>
@@ -127,15 +124,22 @@ const InsightCard = memo(function InsightCard({
 });
 
 export interface AIAuditCarouselProps {
-    /** New scored shape. */
+    /** Insight deck + the AI verdict headline. Its own `score`/`grade` are ignored. */
     audit?: AIAudit | null;
     /** Back-compat: a bare insight array still renders the deck (no hero). */
     audits?: AIInsight[];
+    /**
+     * `money_form_score` — the app's one financial-health number, from the
+     * personality engine. `null` renders the "still learning" hero rather than
+     * hiding it, so the screen never implies a score doesn't exist.
+     */
+    healthScore?: number | null;
+    /** False until the personality read settles, so the hero isn't drawn mid-flight. */
+    healthReady?: boolean;
 }
 
-function AIAuditCarousel({ audit, audits }: AIAuditCarouselProps) {
+function AIAuditCarousel({ audit, audits, healthScore = null, healthReady = false }: AIAuditCarouselProps) {
     const insights = audit?.insights ?? audits ?? [];
-    const score = audit?.score ?? null;
     const [currentIndex, setCurrentIndex] = useState(0);
 
     const dispatch = useInsightAction();
@@ -158,12 +162,12 @@ function AIAuditCarousel({ audit, audits }: AIAuditCarouselProps) {
         [handleAction],
     );
 
-    if (insights.length === 0 && score === null) return null;
+    if (insights.length === 0 && !healthReady) return null;
 
     return (
         <View style={styles.container}>
-            {score !== null && (
-                <AuditScoreHero score={score} grade={audit?.grade ?? null} headline={audit?.headline ?? null} />
+            {healthReady && (
+                <AuditScoreHero score={healthScore} headline={audit?.headline ?? null} />
             )}
 
             {insights.length > 0 && (
