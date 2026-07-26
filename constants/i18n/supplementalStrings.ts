@@ -9,6 +9,9 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    "We couldn't read the spending in this one": "لم نتمكّن من قراءة المصروفات في هذا الكشف",
+    "The statement came through, but not in a shape we could total up. A CSV export usually works first time.": "وصل الكشف، لكن ليس بصيغة يمكننا جمعها. تصدير CSV ينجح عادةً من أول مرة.",
+    "Try another statement": "جرّب كشفًا آخر",
     // Spending Score reveal — Claude design "Part 1 Locked" (2026-07-26):
     // score hero, confidence chip, pillar weights/null slot, the veiled
     // breakdown and its one free row.
@@ -1999,6 +2002,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Log In": "تسجيل الدخول",
   },
   "de": {
+    "We couldn't read the spending in this one": "Die Ausgaben in diesem konnten wir nicht lesen",
+    "The statement came through, but not in a shape we could total up. A CSV export usually works first time.": "Der Kontoauszug kam an, aber nicht in einer Form, die wir zusammenrechnen konnten. Ein CSV-Export klappt meist auf Anhieb.",
+    "Try another statement": "Anderen Kontoauszug versuchen",
     // Spending Score reveal — Claude design "Part 1 Locked" (2026-07-26):
     // score hero, confidence chip, pillar weights/null slot, the veiled
     // breakdown and its one free row.
@@ -3994,6 +4000,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Log In": "Anmelden",
   },
   "fr": {
+    "We couldn't read the spending in this one": "Nous n'avons pas pu lire les dépenses de celui-ci",
+    "The statement came through, but not in a shape we could total up. A CSV export usually works first time.": "Le relevé est bien arrivé, mais pas sous une forme que nous pouvions additionner. Un export CSV fonctionne en général du premier coup.",
+    "Try another statement": "Essayer un autre relevé",
     // Spending Score reveal — Claude design "Part 1 Locked" (2026-07-26):
     // score hero, confidence chip, pillar weights/null slot, the veiled
     // breakdown and its one free row.
@@ -5990,6 +5999,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Log In": "Se connecter",
   },
   "es": {
+    "We couldn't read the spending in this one": "No pudimos leer los gastos de este",
+    "The statement came through, but not in a shape we could total up. A CSV export usually works first time.": "El extracto llegó bien, pero no en un formato que pudiéramos sumar. Una exportación en CSV suele funcionar a la primera.",
+    "Try another statement": "Probar otro extracto",
     // Spending Score reveal — Claude design "Part 1 Locked" (2026-07-26):
     // score hero, confidence chip, pillar weights/null slot, the veiled
     // breakdown and its one free row.
@@ -7986,6 +7998,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Log In": "Iniciar sesión",
   },
   "it": {
+    "We couldn't read the spending in this one": "Non siamo riusciti a leggere le spese in questo",
+    "The statement came through, but not in a shape we could total up. A CSV export usually works first time.": "L'estratto è arrivato, ma non in un formato che potessimo sommare. Un export CSV di solito funziona al primo colpo.",
+    "Try another statement": "Prova un altro estratto",
     // Spending Score reveal — Claude design "Part 1 Locked" (2026-07-26):
     // score hero, confidence chip, pillar weights/null slot, the veiled
     // breakdown and its one free row.
@@ -9981,6 +9996,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Log In": "Accedi",
   },
   "nl": {
+    "We couldn't read the spending in this one": "De uitgaven hierin konden we niet lezen",
+    "The statement came through, but not in a shape we could total up. A CSV export usually works first time.": "Het afschrift kwam binnen, maar niet in een vorm die we konden optellen. Een CSV-export lukt meestal meteen.",
+    "Try another statement": "Probeer een ander afschrift",
     // Spending Score reveal — Claude design "Part 1 Locked" (2026-07-26):
     // score hero, confidence chip, pillar weights/null slot, the veiled
     // breakdown and its one free row.
@@ -11977,6 +11995,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Log In": "Inloggen",
   },
   "tr": {
+    "We couldn't read the spending in this one": "Bunun içindeki harcamaları okuyamadık",
+    "The statement came through, but not in a shape we could total up. A CSV export usually works first time.": "Ekstre ulaştı ama toplayabileceğimiz bir biçimde değildi. CSV dışa aktarımı genelde ilk seferde çalışır.",
+    "Try another statement": "Başka bir ekstre dene",
     // Spending Score reveal — Claude design "Part 1 Locked" (2026-07-26):
     // score hero, confidence chip, pillar weights/null slot, the veiled
     // breakdown and its one free row.

@@ -29,7 +29,7 @@
 import React, { memo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
-import { Clock3 } from 'lucide-react-native';
+import { Clock3, FileQuestion } from 'lucide-react-native';
 import { Text } from '../Text';
 import { ScoreRing } from '../ScoreRing';
 import { scoreBand, scoreBandColor, scoreBandWord, type ScoreBand } from '../../lib/scoreBands';
@@ -91,18 +91,33 @@ export interface ScoreBlockProps {
     /** 1d: how many of the three pillars we could compute. */
     pillarsReady?: number;
     pillarsTotal?: number;
+    /**
+     * Replaces the "n / 3 PILLARS READY" fraction — used when we could not read
+     * the statement's spending at all, where claiming two ready pillars would
+     * be a lie.
+     */
+    ringGlyph?: 'pillars' | 'unreadable';
     /** 1d headline + subtext. */
     title?: string | null;
     subtitle?: string | null;
     accessibilityLabel?: string;
 }
 
-/** Dotted "nothing measured yet" track for the no-score variant (1d). */
+/**
+ * Dotted "nothing measured yet" track for the no-score variant (1d).
+ *
+ * Deliberately ONE even dotted circle. The earlier version drew a second
+ * two-thirds arc over it to suggest progress, and because a round-capped arc
+ * starts and stops mid-dash it read as a misaligned ring rather than as
+ * progress. The fraction in the middle already says "2 of 3".
+ */
 const DottedRing = memo(function DottedRing() {
     const center = RING_SIZE / 2;
+    // Dash pattern divided into the circumference so the ring closes cleanly
+    // instead of leaving a long or clipped final dash at the 12 o'clock seam.
     const circumference = 2 * Math.PI * RING_RADIUS;
-    // 2/3 of the way round at 28% opacity — progress, not absence.
-    const readyDash = circumference * (2 / 3);
+    const dashCount = Math.round(circumference / 12);
+    const unit = circumference / dashCount;
     return (
         <Svg width={RING_SIZE} height={RING_SIZE}>
             <Circle
@@ -112,19 +127,8 @@ const DottedRing = memo(function DottedRing() {
                 fill="none"
                 stroke={SCORE_TRACK}
                 strokeWidth={RING_STROKE}
-                strokeLinecap="round"
-                strokeDasharray="3 9"
-            />
-            <Circle
-                cx={center}
-                cy={center}
-                r={RING_RADIUS}
-                fill="none"
-                stroke={SCORE_TEXT_MUTED}
-                strokeWidth={RING_STROKE}
-                strokeLinecap="round"
-                strokeDasharray={`${readyDash} ${circumference}`}
-                opacity={0.28}
+                strokeLinecap="butt"
+                strokeDasharray={`${(unit * 0.34).toFixed(3)} ${(unit * 0.66).toFixed(3)}`}
                 transform={`rotate(-90 ${center} ${center})`}
             />
         </Svg>
@@ -161,6 +165,7 @@ export const ScoreBlock = memo(function ScoreBlock({
     deltaLabel,
     pillarsReady = 2,
     pillarsTotal = 3,
+    ringGlyph = 'pillars',
     title,
     subtitle,
     accessibilityLabel,
@@ -175,10 +180,16 @@ export const ScoreBlock = memo(function ScoreBlock({
                 <View style={styles.ringBox}>
                     <DottedRing />
                     <View style={styles.ringCenter} pointerEvents="none">
-                        <Text style={styles.pillarsReadyNumeral}>
-                            {`${pillarsReady} / ${pillarsTotal}`}
-                        </Text>
-                        <Text style={styles.ringCaption}>{translateUiString('PILLARS READY')}</Text>
+                        {ringGlyph === 'unreadable' ? (
+                            <FileQuestion size={44} color={SCORE_TEXT_MUTED} strokeWidth={1.25} />
+                        ) : (
+                            <>
+                                <Text style={styles.pillarsReadyNumeral}>
+                                    {`${pillarsReady} / ${pillarsTotal}`}
+                                </Text>
+                                <Text style={styles.ringCaption}>{translateUiString('PILLARS READY')}</Text>
+                            </>
+                        )}
                     </View>
                 </View>
                 {title ? <Text style={styles.noScoreTitle}>{title}</Text> : null}

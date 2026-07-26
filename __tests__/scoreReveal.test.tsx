@@ -39,6 +39,7 @@ import { SCORE_BAND_COLORS } from '../lib/scoreBands';
 import { pillarsFromScore } from '../lib/scorePillars';
 import { buildScoreBreakdown, confidenceLine, isProvisionalScan } from '../lib/scoreBreakdown';
 import { computeStatementScore } from '../lib/statementScore';
+import { observedSpendingFromAnalysis, statementScoreFromAnalysis } from '../lib/statementAnalysis';
 import { auditFromCategoryAverages } from '../lib/spendingAudit';
 
 const flat = (style: any): any =>
@@ -253,6 +254,47 @@ describe('buildScoreBreakdown — grouping and the give-away', () => {
         // the compliment beats the diagnosis.
         expect(view.free?.kind).toBe('well');
         expect(view.free?.text).toMatch(/Transport/);
+    });
+});
+
+describe('a score is never computed from nothing', () => {
+    // The exact payload that came back live on 2026-07-26: bucket totals
+    // against a £2,200 income, every category zero, no observed_spending.
+    const zeroedCategories = {
+        subscriptions: [{ name: 'Streaming Subs', amount: 89.99, frequency: 'monthly' }],
+        suggested_budget: {
+            needs: { total: 1100, categories: { Housing: 0, Bills: 0, Food: 0, Transport: 0 } },
+            wants: { total: 660, categories: { Food: 0, Entertainment: 0, Shopping: 0 } },
+            savings: { total: 440, categories: { Savings: 0 } },
+        },
+        monthly_income_estimate: 2200,
+        monthly_spend_estimate: 2199.96,
+    };
+
+    it('refuses to score a statement whose every category is zero', () => {
+        // Scoring this produced a confident 98 with "100% kept · wants 0% of
+        // spend" — a perfect-looking score built from an empty object.
+        expect(observedSpendingFromAnalysis(zeroedCategories as any, 'GBP')).toEqual([]);
+        expect(
+            statementScoreFromAnalysis(zeroedCategories as any, { income: 2200, currencySymbol: '£', currencyCode: 'GBP' }),
+        ).toBeNull();
+    });
+
+    it('scores it once the server repairs the split', () => {
+        const repaired = {
+            ...zeroedCategories,
+            observed_spending: [
+                { category: 'Housing', monthly_average: 950 },
+                { category: 'Food', monthly_average: 412.3 },
+                { category: 'Entertainment', monthly_average: 300 },
+            ],
+        };
+        const score = statementScoreFromAnalysis(repaired as any, {
+            income: 2200, currencySymbol: '£', currencyCode: 'GBP',
+        });
+        expect(score).not.toBeNull();
+        // And it is no longer the flattering "kept everything" reading.
+        expect(score!.pillars.savings.keptPct).toBeLessThan(100);
     });
 });
 

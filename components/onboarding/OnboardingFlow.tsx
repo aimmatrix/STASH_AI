@@ -2235,6 +2235,14 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     // Hiding a number we computed is worse than qualifying it.
                     const provisional = isProvisionalScan(evidence);
                     const incomeLabel = `${formData.currency_symbol}${Math.round(scanIncomeEstimate).toLocaleString()}`;
+                    // Two very different reasons for "no score", and they must
+                    // not share a screen. If we know an income but still have no
+                    // score, the blocker is the SPENDING — asking for income
+                    // again would be a dead end, and "We read your spending
+                    // fine" would be untrue. (Live 2026-07-26: a statement came
+                    // back with bucket totals but every category at zero.)
+                    const knownIncome = (parseFloat(formData.monthly_income) || 0) > 0 || scanIncomeEstimate > 0;
+                    const spendingUnreadable = scanScore == null && knownIncome;
                     const duplicateGroups = scanBreakdown?.pillars.subscriptions.duplicateGroups ?? 0;
                     // The sentence that does the selling. Names the money where we
                     // can prove it; falls back to the price-anchored takeout hook;
@@ -2270,6 +2278,19 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                     }
                                     accessibilityLabel={translateUiString('Spending Score')}
                                 />
+                            ) : spendingUnreadable ? (
+                                /* We have their income but could not read a
+                                   single category of spend, so there is nothing
+                                   honest to score. Say that, and offer the one
+                                   thing that fixes it. */
+                                <ScoreBlock
+                                    score={null}
+                                    ringGlyph="unreadable"
+                                    title={translateUiString("We couldn't read the spending in this one")}
+                                    subtitle={translateUiString(
+                                        'The statement came through, but not in a shape we could total up. A CSV export usually works first time.',
+                                    )}
+                                />
                             ) : (
                                 /* 1d — no income, so no score. The ring reports
                                    progress (2 of 3 pillars) instead of absence and
@@ -2286,7 +2307,25 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 />
                             )}
 
-                            {scanScore == null && scanAnalysis && (
+                            {/* Retry, not a dead end — and it reuses the same
+                                picker the step opened with. */}
+                            {spendingUnreadable && (
+                                <View style={styles.scanThinDataCard}>
+                                    <Pressable
+                                        style={({ pressed }) => [styles.scanThinDataBtn, pressed && styles.pressed]}
+                                        onPress={() => { void handleChooseStatement(); }}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={translateUiString('Try another statement')}
+                                    >
+                                        <Plus size={15} color="#f2f0ea" />
+                                        <Text style={styles.scanThinDataBtnText}>
+                                            {translateUiString('Try another statement')}
+                                        </Text>
+                                    </Pressable>
+                                </View>
+                            )}
+
+                            {scanScore == null && !spendingUnreadable && scanAnalysis && (
                                 <View style={styles.scanIncomeCard}>
                                     {scanIncomeEstimate > 0 ? (
                                         <>
