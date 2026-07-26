@@ -68,6 +68,7 @@ import {
 } from '../../lib/username';
 import { ProPaywallModal } from '../ProPaywallModal';
 import { OnboardingLinkCardStep } from './OnboardingLinkCardStep';
+import { PaydayCheckinPreview } from './PaydayCheckinPreview';
 // Funnel chrome (header, progress, title slot, footer) follows the
 // "Onboarding Batch 1 — Entry & System" specimen sheet.
 import * as dt from '../../constants/designTokens';
@@ -588,6 +589,8 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     }, [currentStepIndex, formData]);
 
     const [showPaywall, setShowPaywall] = useState(false);
+    // "See what we'll ask you on payday" — inert preview of the check-in sheet.
+    const [showCheckinPreview, setShowCheckinPreview] = useState(false);
     const [showEndPaywall, setShowEndPaywall] = useState(false);
     const [showCelebration, setShowCelebration] = useState(false);
     const [showLinkCardStep, setShowLinkCardStep] = useState(false);
@@ -1446,6 +1449,10 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         setFormData((prev: any) => ({ ...prev, [field]: value }));
     };
 
+    // Stable so the memoized preview doesn't re-render on every keystroke in
+    // the rate/hours fields behind it.
+    const handleCloseCheckinPreview = useCallback(() => setShowCheckinPreview(false), []);
+
     // Discrete selection (chips, cards, segments) with a light haptic so every
     // choice gives instant tactile confirmation.
     const selectOption = (field: string, value: string) => {
@@ -2014,6 +2021,22 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                             {customIncomeCadence === 'biweekly' ? ' every 2 weeks' : ' a week'} — just an
                                             estimate for your budget.
                                         </Text>
+                                    )}
+                                    {onboardingHourlyRate > 0 && (
+                                        <Pressable
+                                            style={({ pressed }) => [styles.checkinPreviewLink, pressed && styles.pressed]}
+                                            onPress={() => {
+                                                Keyboard.dismiss();
+                                                void Haptics.selectionAsync().catch(() => {});
+                                                setShowCheckinPreview(true);
+                                            }}
+                                            accessibilityRole="button"
+                                            accessibilityLabel="See what we'll ask you on payday"
+                                        >
+                                            <Text style={styles.checkinPreviewLinkText}>
+                                                See what we&apos;ll ask you on payday →
+                                            </Text>
+                                        </Pressable>
                                     )}
                                 </View>
                             </>
@@ -2660,6 +2683,20 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     }}
                 />
 
+                {/* Payday check-in preview — inert twin of PaydayCheckinSheet,
+                    so hourly earners see the 3-second flow before they finish
+                    onboarding rather than meeting it cold on their first payday. */}
+                <PaydayCheckinPreview
+                    visible={showCheckinPreview}
+                    onClose={handleCloseCheckinPreview}
+                    currencySymbol={currencySymbol}
+                    hourlyRate={parseFloat(formData.hourly_rate) || 0}
+                    typicalHours={(parseFloat(formData.typical_hours) || 0) > 0
+                        ? parseFloat(formData.typical_hours)
+                        : ONBOARDING_DEFAULT_TYPICAL_HOURS}
+                    cadence={toAppPayFrequency(formData.pay_frequency) === 'biweekly' ? 'biweekly' : 'weekly'}
+                />
+
                 {/* Paywall Modal — Smart Statement Import is a Pro feature */}
                 <ProPaywallModal
                     visible={showPaywall}
@@ -3276,6 +3313,16 @@ const styles = StyleSheet.create({
         color: '#888',
         fontFamily: 'Inter_400Regular',
         marginBottom: 12,
+    },
+    checkinPreviewLink: {
+        alignSelf: 'flex-start',
+        paddingVertical: 6,
+    },
+    checkinPreviewLinkText: {
+        fontSize: 14,
+        color: '#10B981',
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
     },
     usernameMuted: {
         fontSize: 13,
