@@ -29,14 +29,25 @@ export function EditDebtModal({ visible, debt, onClose, onSaved, onDeleted }: Ed
     const [saving, setSaving] = useState(false);
     const [deleting, setDeleting] = useState(false);
 
+    const debtId = debt?.id;
+    const debtName = debt?.name;
+    const debtBalance = debt?.balance ?? 0;
+    const debtRate = debt?.interestRate ?? 0;
+    const debtMinimum = debt?.minimumPayment ?? 0;
+    const debtStrategy = debt?.strategy;
+
+    // Seed the form from the debt's PRIMITIVE fields rather than the object, so
+    // it re-seeds both when the modal is pointed at a different debt and when
+    // the same debt's stored values change — without re-running (and discarding
+    // in-progress edits) every time the parent hands down a new object identity.
     useEffect(() => {
-        if (!debt) return;
-        setName(debt.name);
-        setBalance(String(debt.balance ?? 0));
-        setRate(String(debt.interestRate ?? 0));
-        setMinPayment(String(debt.minimumPayment ?? 0));
-        setStrategy(debt.strategy === 'snowball' ? 'snowball' : 'avalanche');
-    }, [debt?.id]);
+        if (!debtId) return;
+        setName(debtName ?? '');
+        setBalance(String(debtBalance));
+        setRate(String(debtRate));
+        setMinPayment(String(debtMinimum));
+        setStrategy(debtStrategy === 'snowball' ? 'snowball' : 'avalanche');
+    }, [debtId, debtName, debtBalance, debtRate, debtMinimum, debtStrategy]);
 
     const handleSave = async () => {
         if (!debt) return;

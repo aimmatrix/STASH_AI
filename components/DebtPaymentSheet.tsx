@@ -55,18 +55,24 @@ export const DebtPaymentSheet = forwardRef<DebtPaymentSheetRef, DebtPaymentSheet
             [],
         );
 
-        const balanceLabel = formatMoney(debt?.balance ?? 0, currencyCode);
-        const minPaymentLabel = formatMoney(debt?.minimumPayment ?? 0, currencyCode);
+        const potId = debt?.potId;
+        const debtBalance = debt?.balance ?? 0;
+        const debtMinimum = debt?.minimumPayment ?? 0;
 
+        const balanceLabel = formatMoney(debtBalance, currencyCode);
+        const minPaymentLabel = formatMoney(debtMinimum, currencyCode);
+
+        // Seed the form from the debt's PRIMITIVE figures, not the object.
+        // DebtsAllModal builds the `debt` prop as a fresh object literal on
+        // every render, so depending on `debt` itself would re-run this on any
+        // unrelated parent re-render and wipe an amount the user is mid-typing.
+        // Keying on the primitives re-seeds when the sheet is pointed at a
+        // different debt AND when the same debt's figures change underneath it.
         useEffect(() => {
-            if (!debt) return;
-            setAmount(
-                debt.minimumPayment > 0
-                    ? String(Math.min(debt.minimumPayment, debt.balance))
-                    : '',
-            );
+            if (!potId) return;
+            setAmount(debtMinimum > 0 ? String(Math.min(debtMinimum, debtBalance)) : '');
             setSource('wallet');
-        }, [debt?.potId]);
+        }, [potId, debtBalance, debtMinimum]);
 
         useEffect(() => {
             if (!user?.id) return;
