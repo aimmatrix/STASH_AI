@@ -25,7 +25,7 @@ import {
     type AtlasFinancialContext,
     type ShopSuggestion,
 } from './gemini_v2';
-import { transcribeAudioWithWhisper } from './voice/whisper';
+import { transcribeAudioWithWhisperDetailed, type WhisperTranscription } from './voice/whisper';
 import { stopVoicePlayback } from './voice/tts';
 import {
     appendTurn,
@@ -34,13 +34,22 @@ import {
     isBlankTranscript,
     shouldEndpoint,
     type ChatTurn,
+    type SpeechEvidence,
     type VoiceCallState,
 } from './voiceTurnLogic';
 
 // Re-export the pure helpers + types so existing import sites / tests can get
 // them from solonCall without loading the native audio stack themselves.
-export { isBlankTranscript, appendTurn, classifyVoiceError, detectSwallowedBrainError } from './voiceTurnLogic';
-export type { ChatTurn, VoiceErrorKind } from './voiceTurnLogic';
+export {
+    isBlankTranscript,
+    appendTurn,
+    classifyVoiceError,
+    detectSwallowedBrainError,
+    isAffirmativeReply,
+    isNegativeReply,
+    looksLikeSilenceHallucination,
+} from './voiceTurnLogic';
+export type { ChatTurn, SpeechEvidence, VoiceErrorKind } from './voiceTurnLogic';
 
 // Silence-detection tuning. The ABSOLUTE threshold stays loose (-50 dB) because
 // the iOS Simulator mic is quiet; real-world false positives are filtered by
@@ -95,7 +104,16 @@ export interface VoiceTurnResult {
      * shopCheckTurn for this item WHILE speaking the verdict, per the plan
      * ("let me have a quick look" is already the tail of transcript_out).
      */
-    checkRequest?: { item: string; estPrice: number | null } | null;
+    checkRequest?: {
+        item: string;
+        estPrice: number | null;
+        /**
+         * Solon ASKED whether the user wants alternatives rather than promising
+         * them. The screen holds the item as a pending offer and only searches
+         * once the user says yes — see the consent gate in app/solon-call.tsx.
+         */
+        askFirst: boolean;
+    } | null;
 }
 
 // Single shared recorder. The screen guarantees only one listen (foreground or
@@ -114,14 +132,76 @@ export async function ensureMicPermission(): Promise<boolean> {
     return status === 'granted';
 }
 
+/** Edge functions the call's per-turn latency depends on. */
+const VOICE_PIPELINE_FUNCTIONS = ['whisper-stt', 'gemini-proxy', 'tts-stream'] as const;
+
+/**
+ * Boot the three edge functions a call turn depends on, so the FIRST turn
+ * doesn't pay Deno cold-start on top of its own work.
+ *
+ * The reported symptom was "a lot of latency at first, then it got better" —
+ * that shape is cold start: each function's isolate spins up on its first hit
+ * and stays warm for subsequent turns. We warm them with a CORS preflight
+ * (OPTIONS), which every one of these functions answers as its very first
+ * statement — before auth, before quota accounting, before any AI call. So this
+ * costs no tokens, no STT/TTS budget, and cannot fail the call: every error is
+ * swallowed and the call proceeds exactly as before.
+ *
+ * Fire-and-forget from call mount; never awaited on the turn path.
+ */
+export function warmUpVoicePipeline(): void {
+    const baseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
+    if (!baseUrl) return;
+    for (const fn of VOICE_PIPELINE_FUNCTIONS) {
+        void fetch(`${baseUrl}/functions/v1/${fn}`, { method: 'OPTIONS' }).catch(() => {
+            // Warm-up is pure optimisation — a failure just means the first turn
+            // pays cold start, exactly as it did before.
+        });
+    }
+}
+
+// Whether this binary can hold the audio session while backgrounded. iOS only
+// permits staysActiveInBackground when UIBackgroundModes contains "audio"
+// (app.json ios.infoPlist + ios/StashAI/Info.plist); expo-av THROWS otherwise.
+// Because JS can ship over-the-air ahead of a native rebuild, we probe once and
+// remember the answer instead of assuming the capability is present — a binary
+// without it simply keeps the old pause-on-background behaviour.
+let backgroundAudioSupported: boolean | null = null;
+
+/** True once a probe has confirmed this binary can keep audio alive in background. */
+export function isBackgroundAudioSupported(): boolean {
+    return backgroundAudioSupported === true;
+}
+
+/** Test seam — reset the cached capability probe. */
+export function __resetBackgroundAudioProbe(): void {
+    backgroundAudioSupported = null;
+}
+
 export async function prepareCallAudioSession(forRecording: boolean): Promise<void> {
-    await Audio.setAudioModeAsync({
+    const mode = {
         allowsRecordingIOS: forRecording,
         playsInSilentModeIOS: true,
         shouldDuckAndroid: true,
         playThroughEarpieceAndroid: false,
-        staysActiveInBackground: false,
-    });
+    };
+
+    // Solon calls are real calls: the session must survive the user leaving the
+    // app, so Solon keeps talking and keeps hearing them (UIBackgroundModes
+    // "audio"). Probe once; on a binary without the background mode expo-av
+    // rejects, and we fall back to a foreground-only session for the rest of the
+    // process rather than failing the call.
+    if (backgroundAudioSupported !== false) {
+        try {
+            await Audio.setAudioModeAsync({ ...mode, staysActiveInBackground: true });
+            backgroundAudioSupported = true;
+            return;
+        } catch {
+            backgroundAudioSupported = false;
+        }
+    }
+
+    await Audio.setAudioModeAsync({ ...mode, staysActiveInBackground: false });
 }
 
 /**
@@ -141,7 +221,13 @@ export async function prepareCallAudioSession(forRecording: boolean): Promise<vo
  * NOT stop the recorder; only onSilence/onNoSpeech/forceSend finalize it.
  */
 export async function startListening(opts: {
-    onSilence: (uri: string, durationMs: number) => void;
+    /**
+     * A clip was endpointed. `evidence` carries how strongly this clip actually
+     * looked like speech (peak vs ambient floor, speech span, whether only the
+     * soft latch fired) so the caller can reject a Whisper hallucination over
+     * near-silence — see looksLikeSilenceHallucination.
+     */
+    onSilence: (uri: string, durationMs: number, evidence: SpeechEvidence) => void;
     onNoSpeech: () => void;
     onError: (err: Error) => void;
     onLevel?: (db: number) => void;
@@ -186,7 +272,11 @@ export async function startListening(opts: {
     // the silence clock (the "listened too long" symptom).
     const gate = createSpeechGate({ thresholdDb: speechThreshold });
 
-    const finalize = async (reason: 'silence' | 'noSpeech') => {
+    // `manual` marks a finalize driven by the UI's Send button. The user
+    // explicitly committed the clip, so the hallucination guard must not second-
+    // guess it on acoustic grounds (a forced send has no latch timestamps, which
+    // would otherwise read as "weak audio").
+    const finalize = async (reason: 'silence' | 'noSpeech', manual = false) => {
         if (resolved) return;
         resolved = true;
         currentForceSend = null;
@@ -204,7 +294,18 @@ export async function startListening(opts: {
         if (reason === 'noSpeech') {
             opts.onNoSpeech();
         } else {
-            opts.onSilence(uri, durationMs);
+            opts.onSilence(uri, durationMs, {
+                peakDb,
+                floorDb: gate.noiseFloorDb(),
+                // firstSpeechAt is backdated by the sustain window at onset, so
+                // this spans the whole voiced burst. Zero when a manual Send
+                // fired before any latch (hasSpoken forced true, no timestamps).
+                speechMs: firstSpeechAt > 0 && lastSpeechAt > firstSpeechAt
+                    ? lastSpeechAt - firstSpeechAt
+                    : 0,
+                softLatchOnly: gate.softLatchedOnly(),
+                manualSend: manual,
+            });
         }
     };
 
@@ -213,7 +314,7 @@ export async function startListening(opts: {
         if (myGen !== listenGeneration) return; // a newer listen owns the mic now
         if (myRec == null) return; // recorder not live yet — ignore premature Send so we can't leak it
         if (!hasSpoken) hasSpoken = true; // treat as if they did speak
-        void finalize('silence');
+        void finalize('silence', true);
     };
 
     try {
@@ -337,8 +438,8 @@ export async function runVoiceTurn(
     history: ChatTurn[],
     context: AtlasFinancialContext,
 ): Promise<VoiceTurnResult> {
-    const transcript_in = await transcribeTurn(audioUri, durationMs);
-    return brainTurn(transcript_in, history, context);
+    const { text } = await transcribeTurn(audioUri, durationMs);
+    return brainTurn(text, history, context);
 }
 
 /**
@@ -347,11 +448,14 @@ export async function runVoiceTurn(
  * retried with the SAME transcript — without re-recording and, crucially,
  * without committing the STT budget twice for one utterance.
  */
-export async function transcribeTurn(audioUri: string, durationMs: number): Promise<string> {
+export async function transcribeTurn(
+    audioUri: string,
+    durationMs: number,
+): Promise<WhisperTranscription> {
     // voiceCall:true — this is a Solon call turn, so the STT proxy allows a free
     // user's one-free-call window (Pro-only otherwise). The brain (consume_solon_call)
     // remains the single authority on the one-call limit.
-    return transcribeAudioWithWhisper(audioUri, durationMs, true);
+    return transcribeAudioWithWhisperDetailed(audioUri, durationMs, true);
 }
 
 /**
@@ -403,7 +507,11 @@ export async function brainTurn(
     // Solon shop check — only ever set for a solon turn whose check_request
     // survived gemini_v2's normalizeCheckRequest (well-formed, non-empty item).
     const checkRequest = resp.check_request
-        ? { item: resp.check_request.item, estPrice: resp.check_request.est_price }
+        ? {
+            item: resp.check_request.item,
+            estPrice: resp.check_request.est_price,
+            askFirst: resp.check_request.ask_first,
+        }
         : null;
 
     return { empty: false, transcript_in, transcript_out: reply, history: nextHistory, checkRequest };
@@ -480,5 +588,15 @@ export async function setSpeakingAudioSession(speakerOn: boolean): Promise<void>
 export async function endCallTeardown(): Promise<void> {
     await cancelListening();
     await stopVoicePlayback();
-    await prepareCallAudioSession(false);
+    // Explicitly RELEASE the background audio session — prepareCallAudioSession
+    // would re-claim it. Holding "audio" background mode after the call has
+    // ended would keep the app alive (and the orange mic indicator lit) for no
+    // reason, which is both a battery drain and an App Store review problem.
+    await Audio.setAudioModeAsync({
+        allowsRecordingIOS: false,
+        playsInSilentModeIOS: true,
+        shouldDuckAndroid: true,
+        playThroughEarpieceAndroid: false,
+        staysActiveInBackground: false,
+    }).catch(() => {});
 }

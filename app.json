@@ -2,7 +2,7 @@
   "expo": {
     "name": "Stash AI",
     "slug": "stash-ai",
-    "version": "2.1.0",
+    "version": "2.1.1",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "stashai",
@@ -19,6 +19,10 @@
         "NSFaceIDUsageDescription": "Stash AI uses Face ID to keep your financial data private and secure.",
         "NSCalendarsUsageDescription": "Stash AI analyzes your finance calendar to provide smarter budget insights.",
         "NSLocationWhenInUseUsageDescription": "Stash uses your location only when you ask Atlas for nearby recommendations, to find real places and prices around you.",
+        "NSMicrophoneUsageDescription": "Stash AI uses your microphone so you can talk to Solon, your voice money coach, during a call.",
+        "UIBackgroundModes": [
+          "audio"
+        ],
         "ITSAppUsesNonExemptEncryption": false,
         "LSApplicationQueriesSchemes": [
           "instagram-stories",
@@ -152,7 +156,12 @@
       "versionCode": 1,
       "permissions": [
         "android.permission.READ_CALENDAR",
-        "android.permission.WRITE_CALENDAR"
+        "android.permission.WRITE_CALENDAR",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.WAKE_LOCK"
       ],
       "blockedPermissions": [
         "android.permission.ACTIVITY_RECOGNITION"
@@ -210,6 +219,7 @@
     "plugins": [
       "expo-router",
       "expo-secure-store",
+      "./plugins/withSolonCallForegroundService",
       [
         "expo-calendar",
         {

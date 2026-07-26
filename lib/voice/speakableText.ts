@@ -118,6 +118,18 @@ const UNITS_BY_LANG: Record<LanguageCode, SymbolUnits> = {
   },
 };
 
+// "£10-£20" reads as one glued token unless the range hyphen becomes a word.
+const RANGE_BY_LANG: Record<LanguageCode, string> = {
+  en: 'to',
+  de: 'bis',
+  es: 'a',
+  fr: 'à',
+  it: 'a',
+  nl: 'tot',
+  tr: 'ile',
+  ar: 'إلى',
+};
+
 const MINUS_BY_LANG: Record<LanguageCode, string> = {
   en: 'minus',
   de: 'minus',
@@ -137,10 +149,33 @@ const SYMBOL_ALTERNATION = Object.keys(UNITS_BY_LANG.en)
 // written by non-English locales) so we skip expansion and let the TTS read
 // the symbol natively — otherwise the match stops at €12 and orphans ",50"
 // mid-sentence. Thousands groups (,123) are 3 digits and stay matched.
+//
+// The leading (?<!\d\s?) on the sign stops a RANGE hyphen being read as a
+// minus: "£10-£20" must not become "10 pounds minus 20 pounds". A hyphen right
+// after a digit closes a range; anywhere else it is a real negative sign.
 const AMOUNT_RE = new RegExp(
-  `([-−]\\s?)?(${SYMBOL_ALTERNATION})\\s?(\\d+(?:,\\d{3})*)(?:\\.(\\d{1,3}))?(?!\\.?\\w)(?!,\\d{1,2}(?!\\d))`,
+  `((?<!\\d\\s?)[-−]\\s?)?(${SYMBOL_ALTERNATION})\\s?(\\d+(?:,\\d{3})*)(?:\\.(\\d{1,3}))?(?:\\s?(k|K|m|M|bn|BN|Bn))?(?!\\.?\\w)(?!,\\d{1,2}(?!\\d))`,
   'gu',
 );
+
+// "£3.4k" / "1.2M" — magnitude suffixes the TTS reads as a letter ("kay", "em").
+// Expanded into the reply language BEFORE the unit word.
+const MAGNITUDE_BY_LANG: Record<LanguageCode, { k: string; m: string; bn: string }> = {
+  en: { k: 'thousand', m: 'million', bn: 'billion' },
+  de: { k: 'tausend', m: 'Millionen', bn: 'Milliarden' },
+  es: { k: 'mil', m: 'millones', bn: 'mil millones' },
+  fr: { k: 'mille', m: 'millions', bn: 'milliards' },
+  it: { k: 'mila', m: 'milioni', bn: 'miliardi' },
+  nl: { k: 'duizend', m: 'miljoen', bn: 'miljard' },
+  tr: { k: 'bin', m: 'milyon', bn: 'milyar' },
+  ar: { k: 'ألف', m: 'مليون', bn: 'مليار' },
+};
+
+function magnitudeWord(suffix: string, lang: LanguageCode): string {
+  const words = MAGNITUDE_BY_LANG[lang];
+  const s = suffix.toLowerCase();
+  return s === 'k' ? words.k : s === 'm' ? words.m : words.bn;
+}
 
 function resolveLanguage(language?: string | null): LanguageCode {
   return isSupportedLanguage(language) ? language : DEFAULT_LANGUAGE;
@@ -156,7 +191,17 @@ function speakAmount(
   minorStr: string | undefined,
   negative: boolean,
   minusWord: string,
+  magnitude?: string,
+  lang: LanguageCode = DEFAULT_LANGUAGE,
 ): string {
+  // With a magnitude suffix the digits after the dot are a FRACTION of that
+  // magnitude, not minor units: "£3.4k" is "3.4 thousand pounds", never
+  // "3 pounds 40 pence".
+  if (magnitude) {
+    const figure = minorStr ? `${majorStr}.${minorStr}` : majorStr;
+    return `${negative ? `${minusWord} ` : ''}${figure} ${magnitudeWord(magnitude, lang)} ${units.major[1]}`;
+  }
+
   const majorNum = Number(majorStr.replace(/,/g, ''));
   const minorVal = minorStr ? parseInt(minorStr.padEnd(units.minorDigits, '0'), 10) : 0;
 
@@ -193,16 +238,25 @@ export function expandCurrencyAmounts(text: string, language: LanguageCode | str
   const lang = resolveLanguage(language);
   const minusWord = MINUS_BY_LANG[lang];
 
-  return text.replace(AMOUNT_RE, (match, sign, symbol, major, minor) => {
+  // Range hyphen → word, BEFORE amounts expand, so "£10-£20" ends up as
+  // "10 pounds to 20 pounds" instead of one unpronounceable token.
+  const ranged = text.replace(
+    new RegExp(`(\\d)\\s?[-−–]\\s?(?=(${SYMBOL_ALTERNATION})?\\d)`, 'gu'),
+    `$1 ${RANGE_BY_LANG[lang]} `,
+  );
+
+  return ranged.replace(AMOUNT_RE, (match, sign, symbol, major, minor, magnitude) => {
     const units = getUnits(symbol as string, lang);
     if (!units) return match;
-    if (minor && (minor as string).length > units.minorDigits) return match;
+    if (!magnitude && minor && (minor as string).length > units.minorDigits) return match;
     return speakAmount(
       units,
       major as string,
       minor as string | undefined,
       Boolean(sign),
       minusWord,
+      magnitude as string | undefined,
+      lang,
     );
   });
 }
@@ -218,6 +272,37 @@ const SYMBOL_BY_CODE: Record<string, string> = {
   AED: 'د.إ',
   OMR: 'ر.ع.',
 };
+
+// "1200 GBP" / "GBP 1200" — the TTS spells ISO codes out letter-by-letter
+// ("gee bee pee"). Rewrite the code to the spoken unit word in-language.
+const ISO_CODE_ALTERNATION = 'GBP|USD|CAD|EUR|NGN|TRY|AED|OMR';
+const ISO_AFTER_RE = new RegExp(`(\\d)\\s(${ISO_CODE_ALTERNATION})\\b`, 'g');
+const ISO_BEFORE_RE = new RegExp(
+  `\\b(${ISO_CODE_ALTERNATION})\\s(\\d+(?:,\\d{3})*(?:\\.\\d+)?)`,
+  'g',
+);
+
+/** Replace ISO currency codes sitting next to a figure with spoken unit words. */
+export function expandIsoCurrencyCodes(
+  text: string,
+  language: LanguageCode | string = DEFAULT_LANGUAGE,
+): string {
+  const lang = resolveLanguage(language);
+  const unitsFor = (code: string) => {
+    const symbol = SYMBOL_BY_CODE[code];
+    return symbol ? getUnits(symbol, lang) : undefined;
+  };
+  return text
+    .replace(ISO_AFTER_RE, (match, digit, code) => {
+      const units = unitsFor(code as string);
+      return units ? `${digit} ${units.major[1]}` : match;
+    })
+    // "GBP 300" → "300 pounds": the code leads in text but trails in speech.
+    .replace(ISO_BEFORE_RE, (match, code, figure) => {
+      const units = unitsFor(code as string);
+      return units ? `${figure} ${units.major[1]}` : match;
+    });
+}
 
 const PERCENT_GUARD = '\u0001';
 
@@ -247,5 +332,8 @@ export function fixMinorUnitWords(
  */
 export function makeSpeakable(text: string, opts?: MakeSpeakableOptions | string | null): string {
   const { language, currencyCode } = normalizeOptions(opts);
-  return expandCurrencyAmounts(fixMinorUnitWords(text, currencyCode ?? undefined, language), language);
+  return expandCurrencyAmounts(
+    expandIsoCurrencyCodes(fixMinorUnitWords(text, currencyCode ?? undefined, language), language),
+    language,
+  );
 }

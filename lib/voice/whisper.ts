@@ -103,13 +103,43 @@ export async function cancelVoiceRecording(): Promise<void> {
 }
 
 /**
+ * A transcript plus Whisper's own confidence signals, when the provider
+ * reported them (verbose_json). Both are null when unavailable — callers must
+ * treat null as "no data", never as a confident zero.
+ */
+export interface WhisperTranscription {
+  text: string;
+  /** Probability the clip contained no speech at all (0..1), or null. */
+  noSpeechProb: number | null;
+  /** Mean token log-probability (more negative = less confident), or null. */
+  avgLogprob: number | null;
+}
+
+/**
  * Sends audio to whisper-stt. Enforces daily STT ms budget for the signed-in user.
+ *
+ * Text-only convenience wrapper over transcribeAudioWithWhisperDetailed, kept
+ * for callers (Atlas push-to-talk) that don't need the confidence signals.
  */
 export async function transcribeAudioWithWhisper(
   uri: string,
   durationMs: number,
   voiceCall = false,
 ): Promise<string> {
+  const { text } = await transcribeAudioWithWhisperDetailed(uri, durationMs, voiceCall);
+  return text;
+}
+
+/**
+ * As transcribeAudioWithWhisper, but also returns Whisper's no_speech_prob /
+ * avg_logprob so the Solon call can reject hallucinated speech over silence
+ * (see looksLikeSilenceHallucination in lib/voiceTurnLogic.ts).
+ */
+export async function transcribeAudioWithWhisperDetailed(
+  uri: string,
+  durationMs: number,
+  voiceCall = false,
+): Promise<WhisperTranscription> {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error('Sign in required for voice transcription.');
 
@@ -146,9 +176,15 @@ export async function transcribeAudioWithWhisper(
   });
 
   const raw = await res.text();
-  let payload: { text?: string; error?: string } = {};
+  type SttPayload = {
+    text?: string;
+    error?: string;
+    no_speech_prob?: number | null;
+    avg_logprob?: number | null;
+  };
+  let payload: SttPayload = {};
   try {
-    payload = JSON.parse(raw) as { text?: string; error?: string };
+    payload = JSON.parse(raw) as SttPayload;
   } catch {
     /* fall through */
   }
@@ -160,5 +196,9 @@ export async function transcribeAudioWithWhisper(
   const text = typeof payload.text === 'string' ? payload.text.trim() : '';
   await commitVoiceSttUsage(user.id, ms);
 
-  return text;
+  return {
+    text,
+    noSpeechProb: typeof payload.no_speech_prob === 'number' ? payload.no_speech_prob : null,
+    avgLogprob: typeof payload.avg_logprob === 'number' ? payload.avg_logprob : null,
+  };
 }

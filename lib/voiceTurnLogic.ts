@@ -170,9 +170,16 @@ export function speakingEnvelope(phase: number, chunkPulse = 0): number {
     return Math.max(0, Math.min(1, base + swing + kick));
 }
 
-/** Consecutive no-speech cycles before the "Still there?" prompt / hang-up. */
-export const NO_SPEECH_PROMPT_AT = 3;
-export const NO_SPEECH_END_AT = 4;
+/**
+ * Consecutive no-speech cycles before the "Still there?" prompt / hang-up.
+ *
+ * Previously 3/4 against a 6.5s listen timeout — ~26s of a user sitting in
+ * silence while the orb kept saying "Listening" ("it kept listening after I
+ * went quiet"). Now 2/3 against a 5s timeout (~15s total), which still gives a
+ * slow starter two full windows before Solon checks in.
+ */
+export const NO_SPEECH_PROMPT_AT = 2;
+export const NO_SPEECH_END_AT = 3;
 
 export type NoSpeechAction = 'relisten' | 'prompt' | 'end';
 
@@ -362,6 +369,14 @@ export interface SpeechGate {
     noiseFloorDb(): number;
     /** True once at least one tick has cleared the soft-margin test (debugging / tests only). */
     sawEnergy(): boolean;
+    /**
+     * True when the latch came ONLY from the soft path (no strict 3-tick run
+     * ever fired). Soft-only latches are the weakest evidence that a human
+     * actually spoke — a marginal one is the classic precursor to Whisper
+     * hallucinating words out of near-silence — so the STT guard
+     * (looksLikeSilenceHallucination) treats them with more suspicion.
+     */
+    softLatchedOnly(): boolean;
 }
 
 /**
@@ -450,7 +465,296 @@ export function createSpeechGate(opts: {
         sawEnergy(): boolean {
             return energyTicks > 0;
         },
+        softLatchedOnly(): boolean {
+            return softLatched;
+        },
     };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Silence-hallucination guard — "I didn't say anything and it picked up a voice".
+//
+// The speech gate above stops NOISE from starting a turn, but it cannot stop
+// Whisper from inventing words once a clip HAS been sent. Whisper (all sizes,
+// including large-v3-turbo) is known to emit a small set of stock phrases when
+// fed near-silence — "Thank you.", "Thanks for watching!", subtitle credits,
+// a bare "You" — because those sequences are over-represented in its training
+// data. isBlankTranscript only catches empty/punctuation-only text, so a
+// hallucinated "Thank you." sailed straight through to the brain and Solon
+// answered a question the user never asked.
+//
+// This guard rejects a transcript using TWO independent signals:
+//
+//   1. WHISPER'S OWN CONFIDENCE (preferred). With response_format=verbose_json
+//      the server returns no_speech_prob + avg_logprob. The canonical Whisper
+//      silence rule — no_speech_prob > 0.6 AND avg_logprob < -1 — is very
+//      precise; a very high no_speech_prob alone is decisive too.
+//   2. ACOUSTIC EVIDENCE + STOCK PHRASE (fallback, and belt-and-braces when the
+//      confidence fields are absent). A SHORT transcript that exactly matches a
+//      known hallucination, recorded over a clip whose speech barely rose above
+//      the ambient floor, is rejected.
+//
+// Deliberately conservative: a stock phrase recorded with STRONG acoustics is
+// kept (the user really did say "thank you"), and a long transcript is never
+// rejected on the phrase rule however weak the audio. Dropping a real utterance
+// is worse than answering one bogus one.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Whisper's own silence call: canonical no_speech_prob / avg_logprob pairing. */
+export const NO_SPEECH_PROB_STRONG = 0.6;
+export const AVG_LOGPROB_SILENCE = -1;
+/** A no_speech_prob at/above this is decisive on its own. */
+export const NO_SPEECH_PROB_DECISIVE = 0.9;
+/** Speech must clear the ambient floor by this much to count as solid evidence. */
+export const MIN_SPEECH_SNR_DB = 12;
+/** Utterances shorter than this are too brief to trust a stock phrase from. */
+export const MIN_TRUSTED_SPEECH_MS = 320;
+/** A soft-only latch needs a wider margin before a stock phrase is believed. */
+export const SOFT_LATCH_SNR_DB = 16;
+/** Stock-phrase rejection only applies to transcripts this short (in words). */
+export const MAX_HALLUCINATION_WORDS = 6;
+
+/**
+ * Phrases Whisper emits when handed silence or room noise, across the languages
+ * Stash supports (en, ar, de, fr, es, it, nl, tr). Matched against the
+ * normalized transcript (lowercased, punctuation stripped) as a WHOLE STRING,
+ * and only for short transcripts — so a genuine sentence that happens to
+ * contain "thank you" is never touched.
+ */
+const SILENCE_HALLUCINATIONS: readonly string[] = [
+    // English — by far the most common offenders.
+    'thank you', 'thank you very much', 'thanks', 'thanks for watching',
+    'thank you for watching', 'thanks for watching this video',
+    'you', 'yeah', 'yes', 'okay', 'ok', 'oh', 'uh', 'um', 'hmm', 'mm', 'mhm',
+    'bye', 'bye bye', 'goodbye', 'hello', 'hi', 'so', 'and', 'the', 'well',
+    'music', 'silence', 'applause', 'the end', 'please subscribe',
+    'subscribe to my channel', 'like and subscribe', 'see you next time',
+    'im sorry', 'i dont know', 'wow', 'right', 'yep', 'nope',
+    // Subtitle/credit spam — Whisper picked these up from caption corpora.
+    'subtitles by the amaraorg community', 'subtitles by amaraorg',
+    'translated by', 'transcription by', 'subtitling by',
+    // German
+    'danke', 'vielen dank', 'dankeschon', 'danke schon', 'tschuss', 'ja', 'nein',
+    'untertitel im auftrag des zdf', 'untertitelung im auftrag des zdf',
+    // French
+    'merci', 'merci beaucoup', 'au revoir', 'oui', 'non', 'sous titres',
+    // Spanish
+    'gracias', 'muchas gracias', 'adios', 'si', 'no', 'subtitulos',
+    'suscribete', 'suscribete al canal',
+    // Italian
+    'grazie', 'grazie mille', 'ciao', 'arrivederci', 'sottotitoli',
+    // Dutch
+    'bedankt', 'dank je', 'dank u', 'dank u wel', 'doei', 'tot ziens',
+    'ondertiteling', 'ondertitels',
+    // Turkish
+    'tesekkurler', 'tesekkur ederim', 'sagol', 'hosca kal', 'evet', 'hayir',
+    'altyazi', 'altyazilar',
+    // Arabic
+    'شكرا', 'شكرا لك', 'شكرا جزيلا', 'نعم', 'لا', 'مرحبا', 'وداعا',
+];
+
+const SILENCE_HALLUCINATION_SET = new Set(SILENCE_HALLUCINATIONS);
+
+/**
+ * Substring markers of caption-corpus bleed. Unlike the exact list these match
+ * ANYWHERE in a short transcript, because Whisper wraps them in varying filler
+ * ("Subtitles by the Amara.org community" vs "Amara.org subtitles").
+ */
+const CAPTION_SPAM_MARKERS: readonly string[] = [
+    'amara', 'subscribe to', 'subtitles by', 'ondertiteling door',
+    'untertitel', 'sous titrage', 'subtitulado por',
+];
+
+/**
+ * Letters that carry no combining mark to strip, so NFD leaves them alone.
+ * Turkish dotless ı is the one that actually bites us here ("teşekkürler"),
+ * but the rest are cheap insurance against transcripts in neighbouring scripts.
+ */
+const SPECIAL_LETTER_FOLD: Record<string, string> = {
+    'ı': 'i', 'ł': 'l', 'ø': 'o', 'æ': 'ae', 'œ': 'oe', 'ß': 'ss', 'đ': 'd', 'ð': 'd', 'þ': 'th',
+};
+
+/**
+ * Normalize for phrase matching: lowercase, fold diacritics, drop punctuation,
+ * collapse whitespace. Folding matters — Whisper returns properly accented text
+ * ("Teşekkürler", "Dankeschön"), so an unfolded comparison silently misses every
+ * non-English hallucination. Decomposing to NFD and stripping combining marks
+ * also removes Arabic harakat, which are optional in the languages we support.
+ *
+ * The phrase/affirmative tables above are written in this same folded, ASCII-ish
+ * form — keep them that way or entries will never match.
+ */
+function normalizeForHallucinationMatch(text: string): string {
+    let s = text.toLowerCase();
+    try {
+        s = s.normalize('NFD');
+    } catch {
+        // Very old Hermes without full Unicode normalize — the explicit fold
+        // below still covers the letters that matter most.
+    }
+    return s
+        .replace(/\p{M}+/gu, '')
+        .replace(/[ıłøæœßđðþ]/g, (c) => SPECIAL_LETTER_FOLD[c] ?? c)
+        // Apostrophes are DELETED, not spaced: a contraction is one word, so
+        // "I'm good" → "im good" and "d'accord" → "daccord", matching how the
+        // tables above are written. Spacing them instead would make every
+        // apostrophe entry unreachable. Other punctuation (hyphens included)
+        // becomes a space, so "sous-titres" → "sous titres".
+        .replace(/['’‘ʼ`´]/g, '')
+        .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+/** Acoustic + model-confidence evidence for one recorded clip. */
+export interface SpeechEvidence {
+    /** Loudest QUALIFIED speech tick in the clip, dB (-160 when none). */
+    peakDb: number;
+    /** Adaptive ambient floor when the listen ended, dB. */
+    floorDb: number;
+    /** Span from first to last qualified speech tick, ms. */
+    speechMs: number;
+    /** True when only the soft latch fired (see SpeechGate.softLatchedOnly). */
+    softLatchOnly: boolean;
+    /**
+     * The user committed this clip with the Send button. An explicit send is
+     * never rejected on acoustic grounds — it carries no latch timestamps, which
+     * would otherwise look like weak audio.
+     */
+    manualSend?: boolean;
+    /** Whisper's silence probability, when the server reported it. */
+    noSpeechProb?: number | null;
+    /** Whisper's mean token log-probability, when the server reported it. */
+    avgLogprob?: number | null;
+}
+
+/**
+ * Should this transcript be discarded as a hallucination over silence?
+ *
+ * Returns true only when the evidence is genuinely poor — see the module comment
+ * above for the two independent signals and why each is deliberately narrow.
+ * Callers treat a true result exactly like "no speech detected": drop the turn,
+ * count it toward the still-there / auto-end tally, and re-listen. Never counts
+ * as a call error.
+ */
+export function looksLikeSilenceHallucination(
+    transcript: string,
+    evidence: SpeechEvidence,
+): boolean {
+    if (isBlankTranscript(transcript)) return true;
+
+    const { noSpeechProb, avgLogprob } = evidence;
+
+    // ── Signal 1: Whisper's own confidence ──────────────────────────────────
+    if (typeof noSpeechProb === 'number') {
+        if (noSpeechProb >= NO_SPEECH_PROB_DECISIVE) return true;
+        if (
+            noSpeechProb > NO_SPEECH_PROB_STRONG &&
+            typeof avgLogprob === 'number' &&
+            avgLogprob < AVG_LOGPROB_SILENCE
+        ) {
+            return true;
+        }
+    }
+
+    // ── Signal 2: stock phrase over weak audio ──────────────────────────────
+    const normalized = normalizeForHallucinationMatch(transcript);
+    if (!normalized) return true;
+
+    // An explicit Send is the user's own commitment — trust it. (Signal 1 above
+    // still applies: if Whisper itself is sure the clip held no speech, there is
+    // nothing to send on regardless of which button finalized it.)
+    if (evidence.manualSend === true) return false;
+
+    const wordCount = normalized.split(' ').length;
+    if (wordCount > MAX_HALLUCINATION_WORDS) return false;
+
+    const isStockPhrase =
+        SILENCE_HALLUCINATION_SET.has(normalized) ||
+        CAPTION_SPAM_MARKERS.some((marker) => normalized.includes(marker));
+    if (!isStockPhrase) return false;
+
+    // Signal-to-noise over the adaptive ambient floor is the honest measure of
+    // "did a human actually project into the mic".
+    const snrDb = evidence.peakDb - evidence.floorDb;
+    const weakAudio =
+        snrDb < MIN_SPEECH_SNR_DB ||
+        evidence.speechMs < MIN_TRUSTED_SPEECH_MS ||
+        (evidence.softLatchOnly && snrDb < SOFT_LATCH_SNR_DB);
+
+    return weakAudio;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Yes/no detection for the "want other recommendations?" offer.
+//
+// When Solon flags a purchase as over-budget he now ASKS before searching
+// ("want me to look at cheaper options?") instead of searching unprompted. The
+// user's next utterance decides. Matching a plain yes/no locally lets the
+// answer skip a whole brain round trip — the search starts the instant they say
+// "yes" — while anything ambiguous falls through to the normal brain turn,
+// which has the full history and handles it conversationally.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Bare affirmations across the supported languages, plus common English carriers. */
+const AFFIRMATIVES: readonly string[] = [
+    'yes', 'yes please', 'yeah', 'yeah please', 'yep', 'yup', 'sure',
+    'sure thing', 'ok', 'okay', 'okay please', 'please', 'please do', 'go on',
+    'go ahead', 'do it', 'yes do it', 'definitely', 'absolutely', 'of course',
+    'why not', 'that would be great', 'that would be good', 'sounds good',
+    'alright', 'all right', 'i would', 'id like that', 'yes id like that',
+    'show me', 'lets see', 'lets do it', 'find me some', 'yes find some',
+    // de / fr / es / it / nl / tr / ar. A bare "please" is a yes in every one of
+    // these — it is the most natural answer to "want me to find cheaper options?"
+    'ja', 'ja bitte', 'ja gerne', 'gerne', 'klar', 'naturlich', 'bitte',
+    'oui', 'oui merci', 'oui sil te plait', 'sil te plait', 'sil vous plait',
+    'bien sur', 'daccord', 'vas y',
+    'si', 'si por favor', 'claro', 'claro que si', 'vale', 'por favor',
+    'si grazie', 'certo', 'va bene', 'volentieri', 'per favore',
+    'graag', 'ja graag', 'jawel', 'zeker', 'prima', 'doe maar', 'alsjeblieft',
+    'evet', 'evet lutfen', 'lutfen', 'tabii', 'tabii ki', 'olur', 'peki',
+    'نعم', 'نعم شكرا', 'اجل', 'بالتاكيد', 'حسنا', 'من فضلك',
+];
+
+/** Bare refusals — used to clear the offer without spending a brain turn. */
+const NEGATIVES: readonly string[] = [
+    'no', 'no thanks', 'no thank you', 'nope', 'nah', 'not now', 'not really',
+    'im good', 'im fine', 'its fine', 'thats fine', 'dont worry', 'leave it',
+    'forget it', 'maybe later', 'not right now', 'no im good',
+    'nein', 'nein danke', 'schon gut', 'lass es',
+    'non', 'non merci', 'ca va', 'laisse tomber',
+    'no gracias', 'esta bien', 'dejalo',
+    'no grazie', 'va bene cosi', 'lascia stare',
+    'nee', 'nee bedankt', 'laat maar', 'is goed zo',
+    'hayir', 'hayir tesekkurler', 'gerek yok', 'birak',
+    'لا', 'لا شكرا', 'لا حاجة',
+];
+
+const AFFIRMATIVE_SET = new Set(AFFIRMATIVES);
+const NEGATIVE_SET = new Set(NEGATIVES);
+
+/**
+ * A clear, unqualified YES to the pending recommendations offer.
+ *
+ * WHOLE-STRING match on the normalized transcript, and only for short replies:
+ * "yes" is a yes, but "yes but I still want the expensive ones" is a
+ * conversation Solon's brain should handle, not a search trigger. Negatives are
+ * checked first so "no thanks" can never be read as the "thanks" affirmation.
+ */
+export function isAffirmativeReply(transcript: string): boolean {
+    const normalized = normalizeForHallucinationMatch(transcript);
+    if (!normalized) return false;
+    if (normalized.split(' ').length > 5) return false;
+    if (NEGATIVE_SET.has(normalized)) return false;
+    return AFFIRMATIVE_SET.has(normalized);
+}
+
+/** A clear, unqualified NO to the pending recommendations offer. */
+export function isNegativeReply(transcript: string): boolean {
+    const normalized = normalizeForHallucinationMatch(transcript);
+    if (!normalized) return false;
+    if (normalized.split(' ').length > 5) return false;
+    return NEGATIVE_SET.has(normalized);
 }
 
 /**

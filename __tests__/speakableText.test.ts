@@ -72,8 +72,8 @@ describe('expandCurrencyAmounts', () => {
         expect(expandCurrencyAmounts('ر.ع.5.500')).toBe('5 rials 500 baisa');
     });
 
-    it('leaves suffixed shorthand like £1.2k alone', () => {
-        expect(expandCurrencyAmounts('around £1.2k saved')).toBe('around £1.2k saved');
+    it('expands suffixed shorthand like £1.2k into words', () => {
+        expect(expandCurrencyAmounts('around £1.2k saved')).toBe('around 1.2 thousand pounds saved');
     });
 
     it('leaves a 3-decimal value on a 2-decimal currency alone', () => {
@@ -157,5 +157,49 @@ describe('makeSpeakable — localized currency speech', () => {
             language: 'de',
             currencyCode: 'GBP',
         })).toBe('Spare 30 Pence am Tag — Safe to Spend ist 84 Pfund.');
+    });
+});
+
+describe('makeSpeakable — ranges, magnitudes and ISO codes', () => {
+    const gbp = { language: 'en' as const, currencyCode: 'GBP' };
+
+    it('speaks a currency range instead of gluing it to a minus sign', () => {
+        expect(makeSpeakable('Budget £10-£20 a week.', gbp))
+            .toBe('Budget 10 pounds to 20 pounds a week.');
+    });
+
+    it('speaks a spaced range the same way', () => {
+        expect(makeSpeakable('Budget £10 - £20 a week.', gbp))
+            .toBe('Budget 10 pounds to 20 pounds a week.');
+    });
+
+    it('still reads a real negative amount as minus', () => {
+        expect(makeSpeakable('You are -£5 today.', gbp)).toBe('You are minus 5 pounds today.');
+    });
+
+    it('leaves hyphenated words and compounds alone', () => {
+        expect(makeSpeakable('Covid-19 and a 5-year plan.', gbp)).toBe('Covid-19 and a 5-year plan.');
+    });
+
+    it('expands k/M magnitude suffixes rather than spelling the letter', () => {
+        expect(makeSpeakable('Roughly £3.4k left.', gbp)).toBe('Roughly 3.4 thousand pounds left.');
+        expect(makeSpeakable('You saved £12M this year.', gbp)).toBe('You saved 12 million pounds this year.');
+    });
+
+    it('localizes the magnitude word', () => {
+        expect(makeSpeakable('Das sind £3.4k.', { language: 'de', currencyCode: 'GBP' }))
+            .toBe('Das sind 3.4 tausend Pfund.');
+    });
+
+    it('replaces a trailing ISO code with the spoken unit', () => {
+        expect(makeSpeakable('Rent is 1200 GBP monthly.', gbp)).toBe('Rent is 1200 pounds monthly.');
+    });
+
+    it('moves a leading ISO code after the figure', () => {
+        expect(makeSpeakable('Pay GBP 300 a week.', gbp)).toBe('Pay 300 pounds a week.');
+    });
+
+    it('leaves percentages untouched', () => {
+        expect(makeSpeakable('A 25% drop, 12.5% of income.', gbp)).toBe('A 25% drop, 12.5% of income.');
     });
 });

@@ -82,10 +82,19 @@ Deno.serve(async (req: Request) => {
       ? body.mime_type
       : 'audio/mp4';
 
+    // verbose_json gives us Whisper's OWN per-segment silence confidence
+    // (no_speech_prob) and mean token log-probability (avg_logprob). The client
+    // uses those to reject the stock phrases Whisper invents when handed
+    // near-silence ("Thank you.", subtitle credits) instead of sending them to
+    // the brain as if the user had spoken — see looksLikeSilenceHallucination in
+    // lib/voiceTurnLogic.ts. temperature=0 removes the sampling jitter that
+    // makes those hallucinations more likely in the first place.
     const buildForm = (model: string) => {
       const fd = new FormData();
       fd.append('file', new Blob([bytes], { type: mime }), 'clip.m4a');
       fd.append('model', model);
+      fd.append('response_format', 'verbose_json');
+      fd.append('temperature', '0');
       return fd;
     };
 
@@ -125,17 +134,60 @@ Deno.serve(async (req: Request) => {
       return json({ error: trText || `STT error ${tr.status}` }, 502, req);
     }
 
+    interface WhisperSegment {
+      start?: number;
+      end?: number;
+      avg_logprob?: number;
+      no_speech_prob?: number;
+    }
+
     let text = '';
+    // null (not 0) whenever the provider didn't report a usable value — the
+    // client must be able to tell "confident speech" from "no data", since a
+    // missing field falls back to the acoustic/stock-phrase check instead.
+    let noSpeechProb: number | null = null;
+    let avgLogprob: number | null = null;
     try {
-      const parsed = JSON.parse(trText) as { text?: string };
+      const parsed = JSON.parse(trText) as { text?: string; segments?: WhisperSegment[] };
       text = typeof parsed.text === 'string' ? parsed.text.trim() : '';
+
+      // Duration-weighted means across segments, so a long confident stretch
+      // isn't outvoted by a short trailing one (a short turn is usually a
+      // single segment, where this is just that segment's value).
+      const segments = Array.isArray(parsed.segments) ? parsed.segments : [];
+      let weight = 0;
+      let nspSum = 0;
+      let logprobSum = 0;
+      let nspCount = 0;
+      let logprobCount = 0;
+      for (const seg of segments) {
+        const span = typeof seg.start === 'number' && typeof seg.end === 'number'
+          ? Math.max(0, seg.end - seg.start)
+          : 0;
+        // A zero-length (or unreported) span still carries evidence — weight it
+        // minimally rather than discarding the segment entirely.
+        const w = span > 0 ? span : 0.01;
+        if (typeof seg.no_speech_prob === 'number') {
+          nspSum += seg.no_speech_prob * w;
+          nspCount += 1;
+          weight += w;
+        }
+        if (typeof seg.avg_logprob === 'number') {
+          logprobSum += seg.avg_logprob * w;
+          logprobCount += 1;
+        }
+      }
+      if (nspCount > 0 && weight > 0) noSpeechProb = nspSum / weight;
+      if (logprobCount > 0 && weight > 0) avgLogprob = logprobSum / weight;
     } catch {
+      // Not JSON (a provider ignoring response_format returns raw text) — the
+      // transcript still works, just without the confidence signals.
       text = trText.trim();
     }
 
     await recordVoiceUsage(authCtx.serviceClient, authCtx.user.id, { sttMs: durationMs });
 
-    return json({ text }, 200, req);
+    return json({ text, no_speech_prob: noSpeechProb, avg_logprob: avgLogprob }, 200, req);
   } catch (e: unknown) {
     if (e instanceof AuthError) {
       return authErrorResponse(e, getCorsHeaders(req));

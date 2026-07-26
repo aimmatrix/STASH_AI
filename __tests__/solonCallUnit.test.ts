@@ -30,7 +30,13 @@ jest.mock('expo-av', () => ({
 }));
 
 jest.mock('../lib/voice/whisper', () => ({
-  transcribeAudioWithWhisper: jest.fn(async () => 'how much can I spend'),
+  // The call path uses the DETAILED variant so it can see Whisper's own
+  // no_speech_prob / avg_logprob and reject hallucinations over silence.
+  transcribeAudioWithWhisperDetailed: jest.fn(async () => ({
+    text: 'how much can I spend',
+    noSpeechProb: null,
+    avgLogprob: null,
+  })),
 }));
 jest.mock('../lib/gemini_v2', () => ({
   getAtlasResponse: jest.fn(async () => ({ text_reply: 'You can spend ninety pounds.' })),
@@ -48,7 +54,7 @@ import {
   brainTurn,
   runVoiceTurn,
 } from '../lib/solonCall';
-import { transcribeAudioWithWhisper } from '../lib/voice/whisper';
+import { transcribeAudioWithWhisperDetailed } from '../lib/voice/whisper';
 import { getAtlasResponse } from '../lib/gemini_v2';
 
 const flush = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
@@ -56,7 +62,9 @@ const ctx = { currency_symbol: '£', wallet_balance: 100 } as any;
 
 beforeEach(() => {
   recorders.length = 0;
-  (transcribeAudioWithWhisper as jest.Mock).mockClear().mockResolvedValue('how much can I spend');
+  (transcribeAudioWithWhisperDetailed as jest.Mock).mockClear().mockResolvedValue({
+    text: 'how much can I spend', noSpeechProb: null, avgLogprob: null,
+  });
   (getAtlasResponse as jest.Mock).mockClear().mockResolvedValue({ text_reply: 'You can spend ninety pounds.' });
 });
 
@@ -107,12 +115,12 @@ describe('P10 — transcribeTurn / brainTurn split', () => {
     expect(r.empty).toBe(false);
     expect(r.transcript_in).toBe('how much can I spend');
     expect(r.transcript_out).toBe('You can spend ninety pounds.');
-    expect(transcribeAudioWithWhisper).toHaveBeenCalledTimes(1);
+    expect(transcribeAudioWithWhisperDetailed).toHaveBeenCalledTimes(1);
   });
 
   it('a brain retry reuses the transcript — STT is NOT called again', async () => {
-    const transcript = await transcribeTurn('file://clip.m4a', 1200);
-    expect(transcribeAudioWithWhisper).toHaveBeenCalledTimes(1);
+    const { text: transcript } = await transcribeTurn('file://clip.m4a', 1200);
+    expect(transcribeAudioWithWhisperDetailed).toHaveBeenCalledTimes(1);
 
     // First brain attempt fails transiently…
     (getAtlasResponse as jest.Mock).mockRejectedValueOnce(new Error('RATE_LIMIT'));
@@ -121,7 +129,7 @@ describe('P10 — transcribeTurn / brainTurn split', () => {
     // …retry with the SAME transcript succeeds, with no second transcription.
     const r = await brainTurn(transcript, [], ctx);
     expect(r.transcript_out).toBe('You can spend ninety pounds.');
-    expect(transcribeAudioWithWhisper).toHaveBeenCalledTimes(1);
+    expect(transcribeAudioWithWhisperDetailed).toHaveBeenCalledTimes(1);
   });
 
   it('blank transcript short-circuits to empty without calling the brain', async () => {

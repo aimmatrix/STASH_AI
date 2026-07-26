@@ -1,0 +1,113 @@
+{
+  "version": "3",
+  "packages": {
+    "specifiers": {
+      "npm:@google/generative-ai": "npm:@google/generative-ai@0.24.1"
+    },
+    "npm": {
+      "@google/generative-ai@0.24.1": {
+        "integrity": "sha512-MqO+MLfM6kjxcKoy0p1wRzG3b4ZZXtPI+z2IE26UogS2Cm/XHO+7gGRBh6gcJsOiIVoH93UwKvW4HdgiOZCy9Q==",
+        "dependencies": {}
+      }
+    }
+  },
+  "redirects": {
+    "https://esm.sh/@supabase/supabase-js@2": "https://esm.sh/@supabase/supabase-js@2.110.8"
+  },
+  "remote": {
+    "https://esm.sh/@supabase/supabase-js@2.110.8": "3fe5b529aba9ea7d19e980feb977d4da1f9300cb5378942b32f1522c21649623"
+  },
+  "workspace": {
+    "packageJson": {
+      "dependencies": [
+        "npm:@expo-google-fonts/inter@^0.4.2",
+        "npm:@expo-google-fonts/jetbrains-mono@^0.4.1",
+        "npm:@expo/vector-icons@^15.0.3",
+        "npm:@google/generative-ai@^0.24.1",
+        "npm:@gorhom/bottom-sheet@^5.2.8",
+        "npm:@lottiefiles/dotlottie-react@^0.13.5",
+        "npm:@react-native-async-storage/async-storage@2.2.0",
+        "npm:@react-native-community/datetimepicker@8.4.4",
+        "npm:@react-native-community/netinfo@11.4.1",
+        "npm:@react-native-community/slider@5.0.1",
+        "npm:@react-navigation/drawer@^7.7.13",
+        "npm:@react-navigation/native@^7.1.8",
+        "npm:@sentry/react-native@~7.2.0",
+        "npm:@shopify/react-native-skia@2.2.12",
+        "npm:@supabase/supabase-js@^2.93.2",
+        "npm:@testing-library/react-native@^13.3.3",
+        "npm:@types/jest@^29.5.14",
+        "npm:@types/papaparse@^5.5.2",
+        "npm:@types/react@~19.1.0",
+        "npm:@types/uuid@^10.0.0",
+        "npm:babel-plugin-transform-imports@^2.0.0",
+        "npm:base64-js@^1.5.1",
+        "npm:clsx@^2.1.1",
+        "npm:eslint-config-expo@~10.0.0",
+        "npm:eslint@^9.0.0",
+        "npm:expo-apple-authentication@~8.0.8",
+        "npm:expo-auth-session@~7.0.10",
+        "npm:expo-av@~16.0.8",
+        "npm:expo-blur@~15.0.8",
+        "npm:expo-calendar@~15.0.8",
+        "npm:expo-clipboard@~8.0.8",
+        "npm:expo-constants@~18.0.13",
+        "npm:expo-crypto@~15.0.8",
+        "npm:expo-dev-client@~6.0.20",
+        "npm:expo-document-picker@~14.0.8",
+        "npm:expo-file-system@~19.0.21",
+        "npm:expo-font@~14.0.11",
+        "npm:expo-haptics@~15.0.8",
+        "npm:expo-image-picker@~17.0.11",
+        "npm:expo-linear-gradient@~15.0.8",
+        "npm:expo-linking@~8.0.11",
+        "npm:expo-local-authentication@~17.0.8",
+        "npm:expo-localization@~17.0.8",
+        "npm:expo-location@~19.0.8",
+        "npm:expo-notifications@~0.32.16",
+        "npm:expo-print@~15.0.8",
+        "npm:expo-router@~6.0.22",
+        "npm:expo-secure-store@~15.0.8",
+        "npm:expo-sensors@~15.0.8",
+        "npm:expo-sharing@~14.0.8",
+        "npm:expo-splash-screen@~31.0.13",
+        "npm:expo-status-bar@~3.0.9",
+        "npm:expo-store-review@~9.0.9",
+        "npm:expo-web-browser@~15.0.10",
+        "npm:expo@~54.0.32",
+        "npm:jest-expo@~54.0.16",
+        "npm:jest@^29.7.0",
+        "npm:lottie-react-native@^7.3.5",
+        "npm:lucide-react-native@^0.563.0",
+        "npm:nativewind@^4.2.1",
+        "npm:papaparse@^5.5.3",
+        "npm:patch-package@^8.0.1",
+        "npm:posthog-react-native@^4.41.1",
+        "npm:react-dom@19.1.0",
+        "npm:react-native-background-actions@^4.1.0",
+        "npm:react-native-calendars@^1.1314.0",
+        "npm:react-native-chart-kit@^6.12.0",
+        "npm:react-native-deck-swiper@^1.1.7",
+        "npm:react-native-gesture-handler@~2.28.0",
+        "npm:react-native-get-random-values@~1.11.0",
+        "npm:react-native-purchases-ui@^9.15.0",
+        "npm:react-native-purchases@^9.15.0",
+        "npm:react-native-reanimated@~4.1.1",
+        "npm:react-native-safe-area-context@~5.6.0",
+        "npm:react-native-screens@~4.16.0",
+        "npm:react-native-svg@^15.15.1",
+        "npm:react-native-url-polyfill@^3.0.0",
+        "npm:react-native-view-shot@4.0.3",
+        "npm:react-native-web@~0.21.0",
+        "npm:react-native-worklets@0.5.1",
+        "npm:react-native@0.81.5",
+        "npm:react-test-renderer@19.1.0",
+        "npm:react@19.1.0",
+        "npm:tailwind-merge@^3.4.0",
+        "npm:tailwindcss@^3.4.19",
+        "npm:typescript@~5.9.2",
+        "npm:uuid@^13.0.0"
+      ]
+    }
+  }
+}

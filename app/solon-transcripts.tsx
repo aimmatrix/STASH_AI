@@ -6,7 +6,7 @@
 // never appear anywhere else in the app once the call has ended.
 
 import { useCallback, useEffect, useState } from 'react';
-import { FlatList, Linking, StyleSheet, View } from 'react-native';
+import { FlatList, StyleSheet, View } from 'react-native';
 import { Stack } from 'expo-router';
 import { ArrowLeft, ChevronDown, ChevronUp, ExternalLink, PhoneCall } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -14,6 +14,8 @@ import { Pressable } from '../components/Pressable';
 import { Text } from '../components/Text';
 import { HOME_ROUTE, safeGoBack } from '../lib/navigation';
 import { translateUiString } from '../lib/i18n/translationStore';
+import type { ShopSuggestion } from '../lib/gemini_v2';
+import { openShopSuggestion } from '../lib/solon/shopLinks';
 import { listCallTranscripts, type SolonCallTranscript, type SolonTranscriptTurn } from '../lib/solonTranscript';
 
 const COLORS = {
@@ -65,13 +67,11 @@ export default function SolonTranscriptsScreen() {
         setExpandedId((prev) => (prev === id ? null : id));
     }, []);
 
-    const openSuggestion = useCallback(async (url: string) => {
-        try {
-            const ok = await Linking.canOpenURL(url);
-            if (ok) await Linking.openURL(url);
-        } catch {
-            // Best-effort — a dead/blocked link should never crash the screen.
-        }
+    // Same helper the live call screen uses: http(s) only (these URLs are model
+    // output), and a shopping-search fallback when the row's own link won't
+    // open — a saved suggestion that silently does nothing reads as broken.
+    const openSuggestion = useCallback(async (suggestion: ShopSuggestion) => {
+        await openShopSuggestion(suggestion);
     }, []);
 
     const renderItem = ({ item }: { item: SolonCallTranscript }) => {
@@ -121,10 +121,13 @@ export default function SolonTranscriptsScreen() {
                                         {turn.suggestions.map((s, sIdx) => (
                                             <Pressable
                                                 key={`${item.id}-${idx}-sugg-${sIdx}`}
-                                                onPress={() => void openSuggestion(s.url)}
+                                                onPress={() => void openSuggestion(s)}
                                                 style={styles.suggestionChip}
                                                 accessibilityRole="link"
                                                 accessibilityLabel={`${s.title}, ${s.price_label}`}
+                                                accessibilityHint={s.is_search
+                                                    ? translateUiString('Opens shopping results for this item')
+                                                    : translateUiString('Opens the retailer')}
                                             >
                                                 <ExternalLink size={13} color={COLORS.link} />
                                                 <View style={styles.suggestionTextWrap}>

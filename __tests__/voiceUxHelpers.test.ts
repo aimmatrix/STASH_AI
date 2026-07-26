@@ -283,16 +283,23 @@ describe('buildGreeting', () => {
 });
 
 describe('nextNoSpeechAction — idle listen cap', () => {
+  // Derived from the constants, not hardcoded: the cadence was retuned from
+  // 3/4 (~26s of "Listening" at a silent user) to 2/3 (~15s), and a test that
+  // hardcodes cycle numbers silently mis-asserts the next time it moves.
   it(`re-listens for the first ${NO_SPEECH_PROMPT_AT - 1} cycles`, () => {
-    expect(nextNoSpeechAction(1)).toBe('relisten');
-    expect(nextNoSpeechAction(2)).toBe('relisten');
+    for (let cycle = 1; cycle < NO_SPEECH_PROMPT_AT; cycle += 1) {
+      expect(nextNoSpeechAction(cycle)).toBe('relisten');
+    }
   });
-  it(`prompts on the ${NO_SPEECH_PROMPT_AT}rd cycle`, () => {
+  it(`prompts on cycle ${NO_SPEECH_PROMPT_AT}`, () => {
     expect(nextNoSpeechAction(NO_SPEECH_PROMPT_AT)).toBe('prompt');
   });
-  it(`ends on the ${NO_SPEECH_END_AT}th cycle`, () => {
+  it(`ends on cycle ${NO_SPEECH_END_AT}`, () => {
     expect(nextNoSpeechAction(NO_SPEECH_END_AT)).toBe('end');
     expect(nextNoSpeechAction(99)).toBe('end');
+  });
+  it('prompts strictly before it ends', () => {
+    expect(NO_SPEECH_PROMPT_AT).toBeLessThan(NO_SPEECH_END_AT);
   });
 });
 

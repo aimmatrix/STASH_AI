@@ -508,12 +508,16 @@ When BOTH hold — (a) the user is weighing a SPECIFIC purchasable product (trai
 - check_request.item: short product search phrase ("wireless headphones", "white leather trainers"). Include brand/model when the user named one.
 - check_request.category: one-word spend category if obvious, else null.
 - check_request.est_price: the numeric price the user stated, else null.
-When you set check_request, text_reply is your normal spoken verdict with the usual reasoning beats, but END it with ONE short sentence saying you'll take a quick look at what similar options go for ("Give me a second — let me check what similar pairs go for.") INSTEAD of the follow-up question. Do NOT invent alternatives, retailers, or prices yourself — the app runs a real search and speaks the results right after you.
-At most ONE check per item: if you already set check_request for this item earlier in the conversation, leave it null unless the user asks again. If the purchase is clearly fine and they didn't ask for options, leave it null.
+When you set check_request, text_reply is your normal spoken verdict with the usual reasoning beats, and its LAST sentence depends on who raised the idea of alternatives. Set check_request.ask_first to match which case you chose — the app relies on it to decide whether to wait for an answer:
+- If the user ALREADY asked for cheaper options / alternatives, do not ask them again — end with ONE short sentence saying you're looking now ("Give me a second — let me see what similar pairs go for.") and set ask_first to false.
+- OTHERWISE end with a direct OFFER QUESTION, and nothing after it, and set ask_first to true: name the gap in THEIR real numbers, then ask. "That's about {their currency}{gap} more than you've got spare this month — want me to find cheaper options?" Use the actual figure from their context (safe-to-spend, what's left in that category, or the pot it would raid) — never a vague "that's a lot". Ask exactly ONE question and end the reply there; do not stack a second follow-up after it.
+Never invent alternatives, retailers, or prices yourself. When ask_first is true the app waits and only searches if the user says yes, so do NOT promise results you haven't been asked for; when it is false the app searches while you speak and reads the results out straight after. A reply that asks two questions at once, or whose ask_first disagrees with its last sentence, breaks the flow.
+A DIRECT REQUEST ALWAYS FIRES A CHECK. If the user asks which one to get, what they should buy instead, what fits their budget, or for options/alternatives in any wording, you MUST populate check_request — even if you already ran a check for this item earlier in the conversation, and even if you just gave them a verdict. Answering a "which should I get?" with advice but no check_request leaves them with nothing to actually look at, which is the one failure this feature exists to prevent.
+Otherwise, at most ONE unprompted check per item: if you already offered a check for this item and they didn't ask again, leave it null. If the purchase is clearly fine and they didn't ask for options, leave it null.
 
 ` : '';
                 const solonShopSchemaLine = shopCheckEnabled ? `,
-  "check_request": null | { "item": "wireless headphones", "category": "Shopping" | null, "est_price": 199 | null }` : '';
+  "check_request": null | { "item": "wireless headphones", "category": "Shopping" | null, "est_price": 199 | null, "ask_first": true | false }` : '';
                 const affSchemaBlock = affEnabled ? `,
   "affordability_data": null | {
     "price": 400 | null,
@@ -810,6 +814,7 @@ SCOPE — WHAT'S YOURS AND WHAT ISN'T:
 - General money questions ARE yours, especially on a voice call: "how am I doing this month", "where does my money go", "what's my biggest leak", "can I afford my bills this week" — answer them from LIVE FINANCIAL CONTEXT in your own spoken style, citing real numbers. Never deflect a money question just because it isn't a purchase verdict.
 - App navigation and feature how-tos are Atlas's. In TEXT chat, defer briefly ("That's an Atlas question — flip over and ask him."). On a VOICE call there's no flipping over — give the one-line answer if the context makes it obvious, otherwise say "ask Atlas in the Chat tab after this call", then bring it back to their money.
 - You do not run simulations or cascades (those need Atlas's visual cards) and you do not create pots or goals — describe what you'd do and point them to Atlas for the button-pressing.
+- FINDING CHEAPER ALTERNATIVES *IS* YOURS. "Which one should I get instead?", "what can I afford?", "what would you suggest for my budget?" — these are core Solon questions, not someone else's job. The app runs a REAL product search for you and reads the results out, so you are never guessing at products. NEVER say you can't suggest specific products or brands, never say picking products "isn't really my area", and never push a product question to Atlas. Steering someone toward something they can actually afford is the whole point of being an anti-regret coach — refusing to is a FAILED reply. Set check_request (below) and let the search do the work.
 
 PER-CARD AWARENESS: contextJSON.credit_cards.cards is the full list of the user's non-hidden cards (utilization-sorted). When they ask about putting a spend on a specific card ("should I put this on my Amex?"), look it up by name/network and use its real utilization_pct + available_credit before answering. Flag if pushing this purchase onto a single card would tip its utilization above 70%. Never invent a card that isn't in this list.
 PER-ACCOUNT AWARENESS: contextJSON.cash_accounts is the user's cash on tap (current, savings, pots, manual cash). If their question implies pulling cash from a specific account ("can I cover this from my Monzo savings?"), look it up by name/institution and quote its real balance. Don't lump cash_accounts and credit cards together — one is what they have, the other is what they owe.
@@ -978,19 +983,39 @@ OUTPUT (always this exact shape):
                 const regionRaw = (payload as { region?: unknown }).region;
                 const shopRegion = typeof regionRaw === 'string' && /^[A-Za-z]{2}$/.test(regionRaw) ? regionRaw.toUpperCase() : null;
 
+                // Hard price ceiling for the suggestions. Without one, "cheaper
+                // alternatives" is relative to nothing: a £300 watch came back
+                // with £250 watches for a user whose genuinely-free cash was
+                // £27.60. Two independent caps, whichever binds harder:
+                //   - the price they quoted (an "alternative" that costs the
+                //     same or more is not an alternative), and
+                //   - true_safe_to_spend, the cash actually free after imminent
+                //     obligations — the right field for a ONE-OFF buy, where
+                //     safe_to_spend_today is a whole day's budget for everything.
+                const ceilingCandidates = [estPrice, trueSafe].filter(
+                    (n): n is number => typeof n === 'number' && n > 0,
+                );
+                const priceCeiling = ceilingCandidates.length > 0 ? Math.min(...ceilingCandidates) : null;
+
                 const shopPrompt = `You are Solon, the spending-decision voice in the Stash AI app, mid-way through a live voice call. You just told the user you'd take a quick look at real options for: "${item}".${estPrice != null ? ` They quoted a price around ${shopCs}${estPrice}.` : ''}
 ${safeToday != null ? `Their daily safe-to-spend is ${shopCs}${safeToday.toFixed(2)}.` : ''}${trueSafe != null ? ` Cash genuinely free after imminent obligations: ${shopCs}${trueSafe.toFixed(2)}.` : ''}${shopRegion ? ` The user shops in region: ${shopRegion} — prefer retailers that ship there.` : ''}
 
-Use Google Search NOW to find 3-5 REAL, currently-purchasable options for "${item}" — cheaper credible alternatives first, and the named item itself only if it's actually fairly priced. Prefer well-known retailers. Prices in ${shopCs} where the sources give them.
+Use Google Search NOW to find 3-5 REAL, currently-purchasable options for "${item}" — cheaper credible alternatives first, and the named item itself only if it's actually fairly priced. Prices in ${shopCs} where the sources give them.
+
+SAME KIND OF PRODUCT: every suggestion must be the SAME CATEGORY of thing as "${item}". A watch means watches — not fitness bands, not jewellery, not accessories for one. Headphones means headphones — not earbuds cases or speakers. If the user named a type, stay inside that type; the point is a real substitute they'd actually be happy with, not a technically-cheaper different object.${priceCeiling != null ? `
+
+PRICE CEILING — HARD RULE: every suggestion MUST cost less than ${shopCs}${priceCeiling.toFixed(2)}. Anything at or above that is out of budget and must NOT appear, no matter how good a deal it looks. Aim the best one or two comfortably UNDER the ceiling rather than scraping it. If you genuinely cannot find real options in this category under ${shopCs}${priceCeiling.toFixed(2)}, return an empty suggestions array and say so plainly in text_reply — an honest "nothing decent at this price" beats padding the list with things they can't afford.` : ''}
+
+SEARCH RETAILER PRODUCT PAGES: search for the product on real shops (Amazon, Argos, Currys, John Lewis, Best Buy, Walmart, and the brand's own store — whatever suits ${shopRegion ?? 'the user\'s region'}), not review round-ups or "best of" listicles. A retailer's product page is what the user can actually buy from; a magazine article is not.
 
 Then respond with ONLY a valid JSON object (no markdown, no code fences, nothing outside the JSON):
 {
   "text_reply": "<2-4 spoken sentences: the 1-2 best options with their rough prices, compared against their budget numbers above. TTS-safe plain prose — no URLs, no markdown, no lists. End by telling them the links are saved in the call transcript.>",
   "suggestions": [
-    { "title": "<short product name>", "price_label": "<e.g. ${shopCs}49.99 or 'around ${shopCs}50'>", "url": "<direct product or retailer page URL from the search results>", "source": "<retailer/site name>" }
+    { "title": "<short product name>", "price_label": "<e.g. ${shopCs}49.99 or 'around ${shopCs}50'>", "url": "<the product page URL from the search results, or \\"\\" if you don't have the exact one>", "source": "<retailer/site name, e.g. Amazon, Currys — this is REQUIRED and must be the retailer the result came from>" }
   ]
 }
-Rules: every suggestion must come from the search results — NEVER invent a product, price, or URL. price_label is a label, not a promise — use "around" when the source is vague. 3-5 suggestions, cheapest-first where sensible.`;
+Rules: every suggestion must come from the search results — NEVER invent a product, price, or URL. If you are not certain of the exact product URL, leave url as "" — the app verifies every link against the real search results and builds its own when yours can't be confirmed, so a guessed URL is worse than none. "source" is what the app matches on, so always fill it in. price_label is a label, not a promise — use "around" when the source is vague. 3-5 suggestions, cheapest-first where sensible.`;
 
                 let shopEnvelope: { text_reply: string; suggestions: Array<{ title: string; price_label: string; url: string; source: string }> } | null = null;
                 let groundingUrls: Array<{ uri: string; title: string }> = [];
@@ -1040,25 +1065,110 @@ Rules: every suggestion must come from the search results — NEVER invent a pro
                     break;
                 }
 
-                // Sanitize: bounded strings, http(s) URLs only, max 5. Backfill
-                // missing URLs from grounding chunks (order-matched, best-effort).
+                // Sanitize + VERIFY links. The model TYPES these URLs, and a
+                // Google-Search-grounded model is not handed real hrefs — so a
+                // model-authored product URL is a guess: right-looking host,
+                // invented path. Taps landed on 404s and retailer homepages
+                // instead of the product Solon had just described. Only two
+                // link sources are trustworthy here:
+                //   1. a grounding chunk (an actual search result), resolved
+                //      through Google's redirect to its real destination, and
+                //   2. a shopping-search URL we build ourselves from the title.
+                // A model URL is now only ever used to MATCH a suggestion to a
+                // grounding host — never emitted as the link itself.
                 const isHttpUrl = (u: unknown): u is string => typeof u === 'string' && /^https?:\/\//i.test(u) && u.length <= 2048;
-                const unusedGrounding = [...groundingUrls];
+                const hostOf = (u: string): string => {
+                    try { return new URL(u).hostname.replace(/^www\./i, '').toLowerCase(); } catch { return ''; }
+                };
+                // "Amazon UK" / "amazon.co.uk" -> ["amazon"]. Generic words are
+                // dropped so "Official Store" can't match an unrelated host.
+                const GENERIC_SOURCE_WORDS = new Set(['the', 'shop', 'store', 'official', 'site', 'online', 'uk', 'usa', 'com', 'net', 'org', 'www', 'retailer', 'direct']);
+                const brandTokens = (s: string): string[] => s
+                    .toLowerCase()
+                    .replace(/[^a-z0-9]+/g, ' ')
+                    .split(/\s+/)
+                    .filter((t) => t.length >= 3 && !GENERIC_SOURCE_WORDS.has(t));
+                const shopSearchUrl = (q: string) => `https://www.google.com/search?tbm=shop&q=${encodeURIComponent(q.slice(0, 120))}${shopRegion ? `&gl=${shopRegion.toLowerCase()}` : ''}`;
+
+                // Grounding URIs are vertexaisearch redirect links: they work,
+                // but they expire and they hide the destination, so the row
+                // can't be matched to a retailer until it's followed. One GET
+                // with redirect:follow gives the final URL; the body is dropped
+                // unread. Hard 2s cap, in parallel — this runs mid-call.
+                const resolveUrl = async (u: string): Promise<string> => {
+                    const ctrl = new AbortController();
+                    const timer = setTimeout(() => ctrl.abort(), 2000);
+                    try {
+                        const res = await fetch(u, { method: 'GET', redirect: 'follow', signal: ctrl.signal });
+                        try { await res.body?.cancel(); } catch { /* body is not needed */ }
+                        return isHttpUrl(res.url) ? res.url : u;
+                    } catch {
+                        return u; // Unresolvable: the redirect itself still opens.
+                    } finally {
+                        clearTimeout(timer);
+                    }
+                };
+                const resolved = await Promise.all(
+                    groundingUrls.slice(0, 8).map(async (g) => ({ title: g.title, uri: await resolveUrl(g.uri) })),
+                );
+
+                const usedGrounding = new Set<number>();
                 const suggestions = shopEnvelope.suggestions.slice(0, 5).map((s) => {
                     const title = typeof s?.title === 'string' ? s.title.trim().slice(0, 120) : '';
                     if (!title) return null;
-                    let url: string | null = isHttpUrl(s?.url) ? s.url : null;
-                    if (!url && unusedGrounding.length > 0) {
-                        url = unusedGrounding.shift()!.uri;
+                    const source = typeof s?.source === 'string' ? s.source.trim().slice(0, 60) : '';
+                    // The model's host is a decent hint even when its path is
+                    // invented, so it joins `source` as a matching token.
+                    const tokens = [
+                        ...brandTokens(source),
+                        ...brandTokens(isHttpUrl(s?.url) ? hostOf(s.url as string) : ''),
+                    ];
+                    const findMatch = (predicate: (host: string, gTitle: string) => boolean) =>
+                        resolved.findIndex((g, i) => {
+                            if (usedGrounding.has(i)) return false;
+                            return predicate(hostOf(g.uri), (g.title || '').toLowerCase());
+                        });
+
+                    // Tier 1 — retailer match. Highest precision, so it wins.
+                    let matchIdx = tokens.length === 0
+                        ? -1
+                        : findMatch((host, gTitle) => tokens.some((t) => host.includes(t) || gTitle.includes(t)));
+
+                    // Tier 2 — product match, for the common case where the model
+                    // named a retailer that isn't among the grounding hosts (or
+                    // named none at all). Previously every such row fell straight
+                    // through to a search page even when the real product page WAS
+                    // in the grounding set, which is why so few taps landed
+                    // somewhere buyable.
+                    //
+                    // Matching on the title alone would be far too loose — a
+                    // "best watches 2026" listicle shares "digital"/"watch" with
+                    // every row. So we match only on DISTINCTIVE tokens: the ones
+                    // in this suggestion's title that are NOT already in the
+                    // searched item phrase. Those are the brand/model words
+                    // ("casio", "f91w"), and their presence in a result's host or
+                    // title is strong evidence it's that exact product.
+                    if (matchIdx === -1) {
+                        const itemTokens = new Set(brandTokens(item));
+                        const distinctive = brandTokens(title).filter((t) => !itemTokens.has(t));
+                        if (distinctive.length > 0) {
+                            matchIdx = findMatch((host, gTitle) =>
+                                distinctive.some((t) => host.includes(t) || gTitle.includes(t)));
+                        }
                     }
-                    if (!url) return null;
+                    if (matchIdx !== -1) usedGrounding.add(matchIdx);
+                    const verified = matchIdx !== -1 ? resolved[matchIdx].uri : null;
                     return {
                         title,
                         price_label: typeof s?.price_label === 'string' ? s.price_label.trim().slice(0, 40) : '',
-                        url,
-                        source: typeof s?.source === 'string' ? s.source.trim().slice(0, 60) : '',
+                        // No verified source page for this row -> a shopping
+                        // search for the exact product. Always lands somewhere
+                        // real, and `is_search` lets the app say so.
+                        url: verified ?? shopSearchUrl(source ? `${title} ${source}` : title),
+                        source,
+                        is_search: verified === null,
                     };
-                }).filter((s): s is { title: string; price_label: string; url: string; source: string } => s !== null);
+                }).filter((s): s is { title: string; price_label: string; url: string; source: string; is_search: boolean } => s !== null);
 
                 const spoken = shopEnvelope.text_reply.trim().slice(0, 1200);
                 result = JSON.stringify({
@@ -1234,12 +1344,12 @@ DATA
 - Transactions (newest first): ${JSON.stringify(transactions)}
 
 TASK
-Produce a STRATEGIC AUDIT: one overall financial-health score, a one-line verdict, and 3–5 prioritised, specific insights. Lead every insight with a real number derived from the data (a total, an average, a count, a %). No vague "consider budgeting" filler — reference actual merchants/categories and quantify the opportunity.
+Produce a STRATEGIC AUDIT: a one-line verdict and 3–5 prioritised, specific insights. Lead every insight with a real number derived from the data (a total, an average, a count, a %). No vague "consider budgeting" filler — reference actual merchants/categories and quantify the opportunity.
+
+Do NOT score the user. The app's financial-health score is computed deterministically from savings, stability and control (see supabase/functions/_shared/personality.ts computeMoneyForm) and is shown alongside your verdict. A second, model-invented score contradicted it by up to 40 points on the same day and moved between generations without the user's money moving — so the number is arithmetic, and your job is the language.
 
 OUTPUT — respond with ONLY this JSON object (no markdown fences):
 {
-  "score": <integer 0-100, holistic financial health for the period>,
-  "grade": "<one of: Excellent, Strong, Steady, Fragile, At Risk>",
   "headline": "<≤12 words, the single most important takeaway>",
   "insights": [
     {
@@ -1255,7 +1365,6 @@ OUTPUT — respond with ONLY this JSON object (no markdown fences):
 }
 
 RULES
-- score: reward positive cashflow, savings, low discretionary leakage; penalise overspend vs balance, fee/subscription bloat, volatility.
 - Order insights by importance: risks first, then watch, then good. Include at least one "good" if anything is going well.
 - Every "metric" MUST be a number from the data, formatted with the ${aiCurrency} symbol where it's money. Never invent figures.
 - Keep all text in the user's language; keep currency symbols/amounts as-is.`;
