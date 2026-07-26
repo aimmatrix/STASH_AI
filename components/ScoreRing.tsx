@@ -27,6 +27,12 @@ interface ScoreRingProps {
     radius?: number;
     /** Small caption under the number. Defaults to 'of 100'. */
     caption?: string;
+    /**
+     * Prefixes the numeral — "~" for a provisional score. Deliberately part of
+     * the numeral rather than a separate node so it counts up with it and
+     * inherits the tabular metrics.
+     */
+    numeralPrefix?: string;
     /** Type overrides for the hero variant (JetBrains Mono 700, 54/56). */
     numeralFontFamily?: string;
     numeralSize?: number;
@@ -48,6 +54,7 @@ export const ScoreRing = memo(function ScoreRing({
     strokeWidth = 10,
     radius: radiusProp,
     caption = 'of 100',
+    numeralPrefix,
     numeralFontFamily,
     numeralSize,
     numeralColor,
@@ -148,7 +155,7 @@ export const ScoreRing = memo(function ScoreRing({
                         numeralColor ? { color: numeralColor } : null,
                     ]}
                 >
-                    {hasScore ? display : '—'}
+                    {hasScore ? `${numeralPrefix ?? ''}${display}` : '—'}
                 </Text>
                 {hasScore && (
                     <Text

@@ -21,12 +21,13 @@ import { supabase } from '../lib/supabase';
 import { invokeAuthedFunction } from '../lib/functionAuth';
 import { resolveBillingSchedule } from '../lib/importBillingSchedule';
 import { collectImportDuplicates, type DuplicateSubscriptionGroup } from '../lib/duplicateSubscriptions';
-import { auditFromCategoryAverages, buildBudgetFromAudit } from '../lib/spendingAudit';
+import { buildBudgetFromAudit } from '../lib/spendingAudit';
+import { auditFromAnalysis, statementScoreFromAnalysis } from '../lib/statementAnalysis';
 import { foldBudgetLinesToCanonical } from '../lib/budgetCategories';
 import type { StashBudgetResponse } from '../lib/aiService';
 import { StatementAccountPicker, type ImportableBankAccount } from './StatementAccountPicker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { computeStatementScore, type StatementScore } from '../lib/statementScore';
+import { type StatementScore } from '../lib/statementScore';
 import { ScoreBlock } from './score/ScoreBlock';
 import { PillarStack } from './score/PillarStack';
 import { pillarsFromScore } from '../lib/scorePillars';
@@ -458,28 +459,30 @@ export function BankImportScreen() {
                 let budget: BudgetLimits = rawBudget || null;
                 let score: StatementScore | null = null;
                 if (rawBudget) {
-                    const averages = (['needs', 'wants', 'savings'] as const).flatMap((bucket) =>
-                        Object.entries(rawBudget[bucket]?.categories || {}).map(([category, amount]) => ({
-                            category,
-                            monthly_average: roundMoney(Number(amount) || 0, currencyCode),
-                        })),
-                    );
-                    const audit = auditFromCategoryAverages(averages, { income: effectiveIncome });
+                    const audit = auditFromAnalysis(data.analysis, {
+                        income: effectiveIncome,
+                        currencySymbol,
+                        currencyCode,
+                    });
                     budget = stashBudgetToBuckets(
                         buildBudgetFromAudit(audit, { currencySymbol, currencyCode }),
                         currencyCode,
                     );
 
-                    // Score off the SAME grounded audit + the SAME subs/dupes
-                    // being set in this success path — never stale state.
-                    const dupGroupsForScore = await duplicateGroupsPromise;
-                    score = computeStatementScore({
-                        audit,
-                        subscriptionsMonthly: subs.reduce((sum, s) => sum + (Number(s.amount) || 0), 0),
-                        subscriptionCount: subs.length,
-                        duplicateGroupCount: dupGroupsForScore.length,
+                    // ONE scoring function, shared with the onboarding finale, so
+                    // the same statement cannot score differently on the two
+                    // surfaces. In particular the duplicate penalty comes from
+                    // the STATEMENT (`duplicate_count`), not from the account's
+                    // existing subscriptions — the banner below still compares
+                    // against the account, but a score that moved because the
+                    // database changed while the statement didn't is exactly the
+                    // "different score, same file" complaint.
+                    score = statementScoreFromAnalysis(data.analysis, {
+                        income: effectiveIncome,
                         currencySymbol,
+                        currencyCode,
                     });
+                    await duplicateGroupsPromise;
                 } else {
                     // No grounded audit (deterministic empty case) — nothing to
                     // score, but still let the duplicate check settle so its
@@ -1246,13 +1249,14 @@ export function BankImportScreen() {
                                 never read as a decline here. */}
                             <ScoreBlock
                                 score={statementScore.score}
+                                colorMode="band"
                                 allowRed={scoreDeltaLabel != null}
                                 metaLine={scoreMetaLine}
                                 deltaLabel={scoreDeltaLabel}
                                 accessibilityLabel={isFirstScan ? 'Your first Money Scan' : 'Your Money Scan'}
                             />
 
-                            <PillarStack pillars={pillarsFromScore(statementScore)} />
+                            <PillarStack pillars={pillarsFromScore(statementScore)} colorMode="band" />
 
                             {scoreDoingWellGeneral.length > 0 && (
                                 <View style={importStyles.scoreGroup}>

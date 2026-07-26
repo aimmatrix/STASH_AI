@@ -9,6 +9,38 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    // Spending Score reveal — Claude design "Part 1 Locked" (2026-07-26):
+    // score hero, confidence chip, pillar weights/null slot, the veiled
+    // breakdown and its one free row.
+    "OUT OF 100": "من 100",
+    "Provisional": "مبدئي",
+    "A starting line, not a verdict — every number here is one you can move.": "نقطة بداية، لا حكم — كل رقم هنا يمكنك تحريكه.",
+    "A few weeks of one account is a first look, not a verdict.": "بضعة أسابيع من حساب واحد نظرة أولى، لا حكم.",
+    "no income found": "لم يُعثر على دخل",
+    "No regular income in this statement, so savings rate is out. Its weight moved to the two above.": "لا يوجد دخل منتظم في هذا الكشف، لذا استُبعدت نسبة الادخار. وانتقل وزنها إلى العنصرين أعلاه.",
+    "Add your monthly income": "أضف دخلك الشهري",
+    "These are estimates — there is not enough here to be sure yet.": "هذه تقديرات — لا يوجد هنا ما يكفي للتأكد بعد.",
+    "We would rather show you a rough score than a confident wrong one. Add a second statement and we re-score across both.": "نفضّل أن نعطيك نتيجة تقريبية على نتيجة خاطئة تبدو واثقة. أضف كشفًا ثانيًا ونعيد الحساب على الاثنين.",
+    "Add another statement": "أضف كشفًا آخر",
+    "{n} insights · 1 free": "{n} ملاحظة · 1 مجانية",
+    "Your first insight": "ملاحظتك الأولى",
+    "Something you're already getting right": "شيء تُحسنه بالفعل",
+    "Counted from your statement, not estimated.": "محسوب من كشفك، وليس تقديرًا.",
+    "We looked for this before we looked for problems.": "بحثنا عن هذا قبل أن نبحث عن المشكلات.",
+    "{n} more insights, in these three groups": "{n} ملاحظة أخرى، في هذه المجموعات الثلاث",
+    "Unlock {n} insights": "افتح {n} ملاحظة",
+    "Cancel anytime. Your score and these pillars stay free.": "يمكنك الإلغاء في أي وقت. نتيجتك وهذه الركائز تبقى مجانية.",
+    "Your score is saved. You can unlock the breakdown anytime.": "نتيجتك محفوظة. يمكنك فتح التفاصيل في أي وقت.",
+    "{n} of your subscriptions look like duplicates. Pro names them and shows what cancelling saves.": "‏{n} من اشتراكاتك تبدو مكررة. يحدّدها Pro ويوضّح كم يوفّر إلغاؤها.",
+    "What you're doing well, what's quietly costing you, and your next moves.": "ما تُحسنه، وما يكلّفك بهدوء، وخطواتك التالية.",
+    "Watch out": "انتبه",
+    "Next steps": "الخطوات التالية",
+    "YOUR FULL BREAKDOWN": "تفاصيلك الكاملة",
+    "{n} subscription · ~{amount}/mo": "اشتراك {n} · ~{amount}/شهريًا",
+    "Based on 1 month": "بناءً على شهر واحد",
+    "Based on {n} months": "بناءً على {n} أشهر",
+    "{n} transactions": "{n} معاملة",
+    "{n} accounts": "{n} حسابات",
     // Auth entry — Claude design Batch 1 "Entry & System" (2026-07-25):
     // signup/login hero copy, the live password-rule helper line, and the
     // verify-email screen.
@@ -1967,6 +1999,38 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Log In": "تسجيل الدخول",
   },
   "de": {
+    // Spending Score reveal — Claude design "Part 1 Locked" (2026-07-26):
+    // score hero, confidence chip, pillar weights/null slot, the veiled
+    // breakdown and its one free row.
+    "OUT OF 100": "VON 100",
+    "Provisional": "Vorläufig",
+    "A starting line, not a verdict — every number here is one you can move.": "Ein Startpunkt, kein Urteil — jede Zahl hier kannst du bewegen.",
+    "A few weeks of one account is a first look, not a verdict.": "Ein paar Wochen eines Kontos sind ein erster Eindruck, kein Urteil.",
+    "no income found": "kein Einkommen gefunden",
+    "No regular income in this statement, so savings rate is out. Its weight moved to the two above.": "In diesem Kontoauszug gibt es kein regelmäßiges Einkommen, also fällt die Sparquote weg. Ihr Gewicht ist auf die beiden oberen übergegangen.",
+    "Add your monthly income": "Monatliches Einkommen angeben",
+    "These are estimates — there is not enough here to be sure yet.": "Das sind Schätzungen — für Sicherheit ist hier noch zu wenig da.",
+    "We would rather show you a rough score than a confident wrong one. Add a second statement and we re-score across both.": "Lieber ein grober Wert als ein selbstbewusst falscher. Füge einen zweiten Kontoauszug hinzu, dann bewerten wir beide zusammen.",
+    "Add another statement": "Weiteren Kontoauszug hinzufügen",
+    "{n} insights · 1 free": "{n} Erkenntnisse · 1 gratis",
+    "Your first insight": "Deine erste Erkenntnis",
+    "Something you're already getting right": "Etwas, das du schon richtig machst",
+    "Counted from your statement, not estimated.": "Aus deinem Kontoauszug gezählt, nicht geschätzt.",
+    "We looked for this before we looked for problems.": "Danach haben wir zuerst gesucht — vor den Problemen.",
+    "{n} more insights, in these three groups": "{n} weitere Erkenntnisse, in diesen drei Gruppen",
+    "Unlock {n} insights": "{n} Erkenntnisse freischalten",
+    "Cancel anytime. Your score and these pillars stay free.": "Jederzeit kündbar. Dein Wert und diese Säulen bleiben gratis.",
+    "Your score is saved. You can unlock the breakdown anytime.": "Dein Wert ist gespeichert. Die Auswertung kannst du jederzeit freischalten.",
+    "{n} of your subscriptions look like duplicates. Pro names them and shows what cancelling saves.": "{n} deiner Abos sehen nach Doppelungen aus. Pro benennt sie und zeigt, was Kündigen spart.",
+    "What you're doing well, what's quietly costing you, and your next moves.": "Was gut läuft, was dich leise Geld kostet, und deine nächsten Schritte.",
+    "Watch out": "Aufpassen",
+    "Next steps": "Nächste Schritte",
+    "YOUR FULL BREAKDOWN": "DEINE VOLLSTÄNDIGE AUSWERTUNG",
+    "{n} subscription · ~{amount}/mo": "{n} Abo · ~{amount}/Monat",
+    "Based on 1 month": "Basierend auf 1 Monat",
+    "Based on {n} months": "Basierend auf {n} Monaten",
+    "{n} transactions": "{n} Transaktionen",
+    "{n} accounts": "{n} Konten",
     // Auth entry — Claude design Batch 1 "Entry & System" (2026-07-25):
     // signup/login hero copy, the live password-rule helper line, and the
     // verify-email screen.
@@ -3930,6 +3994,38 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Log In": "Anmelden",
   },
   "fr": {
+    // Spending Score reveal — Claude design "Part 1 Locked" (2026-07-26):
+    // score hero, confidence chip, pillar weights/null slot, the veiled
+    // breakdown and its one free row.
+    "OUT OF 100": "SUR 100",
+    "Provisional": "Provisoire",
+    "A starting line, not a verdict — every number here is one you can move.": "Un point de départ, pas un verdict — chaque chiffre ici, vous pouvez le faire bouger.",
+    "A few weeks of one account is a first look, not a verdict.": "Quelques semaines d'un seul compte, c'est un premier aperçu, pas un verdict.",
+    "no income found": "aucun revenu trouvé",
+    "No regular income in this statement, so savings rate is out. Its weight moved to the two above.": "Aucun revenu régulier dans ce relevé : le taux d'épargne est écarté. Son poids est reporté sur les deux ci-dessus.",
+    "Add your monthly income": "Ajouter votre revenu mensuel",
+    "These are estimates — there is not enough here to be sure yet.": "Ce sont des estimations — il n'y a pas encore assez d'éléments pour être sûr.",
+    "We would rather show you a rough score than a confident wrong one. Add a second statement and we re-score across both.": "Nous préférons un score approximatif à un score faux mais assuré. Ajoutez un second relevé et nous recalculons sur les deux.",
+    "Add another statement": "Ajouter un autre relevé",
+    "{n} insights · 1 free": "{n} analyses · 1 gratuite",
+    "Your first insight": "Votre première analyse",
+    "Something you're already getting right": "Quelque chose que vous faites déjà bien",
+    "Counted from your statement, not estimated.": "Compté depuis votre relevé, pas estimé.",
+    "We looked for this before we looked for problems.": "Nous avons cherché cela avant de chercher les problèmes.",
+    "{n} more insights, in these three groups": "{n} autres analyses, dans ces trois groupes",
+    "Unlock {n} insights": "Débloquer {n} analyses",
+    "Cancel anytime. Your score and these pillars stay free.": "Annulable à tout moment. Votre score et ces piliers restent gratuits.",
+    "Your score is saved. You can unlock the breakdown anytime.": "Votre score est enregistré. Vous pouvez débloquer le détail quand vous voulez.",
+    "{n} of your subscriptions look like duplicates. Pro names them and shows what cancelling saves.": "{n} de vos abonnements ressemblent à des doublons. Pro les nomme et montre ce que résilier vous ferait économiser.",
+    "What you're doing well, what's quietly costing you, and your next moves.": "Ce qui fonctionne, ce qui vous coûte discrètement, et vos prochaines étapes.",
+    "Watch out": "À surveiller",
+    "Next steps": "Prochaines étapes",
+    "YOUR FULL BREAKDOWN": "VOTRE DÉTAIL COMPLET",
+    "{n} subscription · ~{amount}/mo": "{n} abonnement · ~{amount}/mois",
+    "Based on 1 month": "Basé sur 1 mois",
+    "Based on {n} months": "Basé sur {n} mois",
+    "{n} transactions": "{n} transactions",
+    "{n} accounts": "{n} comptes",
     // Auth entry — Claude design Batch 1 "Entry & System" (2026-07-25):
     // signup/login hero copy, the live password-rule helper line, and the
     // verify-email screen.
@@ -5894,6 +5990,38 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Log In": "Se connecter",
   },
   "es": {
+    // Spending Score reveal — Claude design "Part 1 Locked" (2026-07-26):
+    // score hero, confidence chip, pillar weights/null slot, the veiled
+    // breakdown and its one free row.
+    "OUT OF 100": "SOBRE 100",
+    "Provisional": "Provisional",
+    "A starting line, not a verdict — every number here is one you can move.": "Un punto de partida, no un veredicto: cada número de aquí puedes moverlo.",
+    "A few weeks of one account is a first look, not a verdict.": "Unas semanas de una sola cuenta son un primer vistazo, no un veredicto.",
+    "no income found": "no se encontraron ingresos",
+    "No regular income in this statement, so savings rate is out. Its weight moved to the two above.": "No hay ingresos regulares en este extracto, así que la tasa de ahorro queda fuera. Su peso pasó a los dos de arriba.",
+    "Add your monthly income": "Añade tus ingresos mensuales",
+    "These are estimates — there is not enough here to be sure yet.": "Son estimaciones: todavía no hay suficiente aquí para estar seguros.",
+    "We would rather show you a rough score than a confident wrong one. Add a second statement and we re-score across both.": "Preferimos darte una puntuación aproximada antes que una equivocada con aires de certeza. Añade un segundo extracto y recalculamos con ambos.",
+    "Add another statement": "Añadir otro extracto",
+    "{n} insights · 1 free": "{n} conclusiones · 1 gratis",
+    "Your first insight": "Tu primera conclusión",
+    "Something you're already getting right": "Algo que ya estás haciendo bien",
+    "Counted from your statement, not estimated.": "Contado desde tu extracto, no estimado.",
+    "We looked for this before we looked for problems.": "Buscamos esto antes de buscar problemas.",
+    "{n} more insights, in these three groups": "{n} conclusiones más, en estos tres grupos",
+    "Unlock {n} insights": "Desbloquear {n} conclusiones",
+    "Cancel anytime. Your score and these pillars stay free.": "Cancela cuando quieras. Tu puntuación y estos pilares siguen siendo gratis.",
+    "Your score is saved. You can unlock the breakdown anytime.": "Tu puntuación está guardada. Puedes desbloquear el desglose cuando quieras.",
+    "{n} of your subscriptions look like duplicates. Pro names them and shows what cancelling saves.": "{n} de tus suscripciones parecen duplicadas. Pro las nombra y muestra cuánto ahorras al cancelarlas.",
+    "What you're doing well, what's quietly costing you, and your next moves.": "Lo que haces bien, lo que te cuesta dinero en silencio y tus próximos pasos.",
+    "Watch out": "Ojo con esto",
+    "Next steps": "Próximos pasos",
+    "YOUR FULL BREAKDOWN": "TU DESGLOSE COMPLETO",
+    "{n} subscription · ~{amount}/mo": "{n} suscripción · ~{amount}/mes",
+    "Based on 1 month": "Basado en 1 mes",
+    "Based on {n} months": "Basado en {n} meses",
+    "{n} transactions": "{n} transacciones",
+    "{n} accounts": "{n} cuentas",
     // Auth entry — Claude design Batch 1 "Entry & System" (2026-07-25):
     // signup/login hero copy, the live password-rule helper line, and the
     // verify-email screen.
@@ -7858,6 +7986,38 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Log In": "Iniciar sesión",
   },
   "it": {
+    // Spending Score reveal — Claude design "Part 1 Locked" (2026-07-26):
+    // score hero, confidence chip, pillar weights/null slot, the veiled
+    // breakdown and its one free row.
+    "OUT OF 100": "SU 100",
+    "Provisional": "Provvisorio",
+    "A starting line, not a verdict — every number here is one you can move.": "Un punto di partenza, non un verdetto: ogni numero qui puoi spostarlo.",
+    "A few weeks of one account is a first look, not a verdict.": "Qualche settimana di un solo conto è un primo sguardo, non un verdetto.",
+    "no income found": "nessuna entrata trovata",
+    "No regular income in this statement, so savings rate is out. Its weight moved to the two above.": "In questo estratto non ci sono entrate regolari, quindi il tasso di risparmio esce. Il suo peso è passato ai due qui sopra.",
+    "Add your monthly income": "Aggiungi le tue entrate mensili",
+    "These are estimates — there is not enough here to be sure yet.": "Sono stime: qui non c'è ancora abbastanza per esserne certi.",
+    "We would rather show you a rough score than a confident wrong one. Add a second statement and we re-score across both.": "Meglio un punteggio approssimativo che uno sbagliato ma sicuro di sé. Aggiungi un secondo estratto e ricalcoliamo su entrambi.",
+    "Add another statement": "Aggiungi un altro estratto",
+    "{n} insights · 1 free": "{n} osservazioni · 1 gratis",
+    "Your first insight": "La tua prima osservazione",
+    "Something you're already getting right": "Qualcosa che stai già facendo bene",
+    "Counted from your statement, not estimated.": "Contato dal tuo estratto, non stimato.",
+    "We looked for this before we looked for problems.": "L'abbiamo cercato prima di cercare i problemi.",
+    "{n} more insights, in these three groups": "Altre {n} osservazioni, in questi tre gruppi",
+    "Unlock {n} insights": "Sblocca {n} osservazioni",
+    "Cancel anytime. Your score and these pillars stay free.": "Disdici quando vuoi. Il punteggio e questi pilastri restano gratis.",
+    "Your score is saved. You can unlock the breakdown anytime.": "Il punteggio è salvato. Puoi sbloccare il dettaglio quando vuoi.",
+    "{n} of your subscriptions look like duplicates. Pro names them and shows what cancelling saves.": "{n} dei tuoi abbonamenti sembrano doppioni. Pro li nomina e mostra quanto risparmi disdicendoli.",
+    "What you're doing well, what's quietly costing you, and your next moves.": "Cosa funziona, cosa ti costa in silenzio e le tue prossime mosse.",
+    "Watch out": "Attenzione",
+    "Next steps": "Prossimi passi",
+    "YOUR FULL BREAKDOWN": "IL TUO DETTAGLIO COMPLETO",
+    "{n} subscription · ~{amount}/mo": "{n} abbonamento · ~{amount}/mese",
+    "Based on 1 month": "Basato su 1 mese",
+    "Based on {n} months": "Basato su {n} mesi",
+    "{n} transactions": "{n} transazioni",
+    "{n} accounts": "{n} conti",
     // Auth entry — Claude design Batch 1 "Entry & System" (2026-07-25):
     // signup/login hero copy, the live password-rule helper line, and the
     // verify-email screen.
@@ -9821,6 +9981,38 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Log In": "Accedi",
   },
   "nl": {
+    // Spending Score reveal — Claude design "Part 1 Locked" (2026-07-26):
+    // score hero, confidence chip, pillar weights/null slot, the veiled
+    // breakdown and its one free row.
+    "OUT OF 100": "VAN 100",
+    "Provisional": "Voorlopig",
+    "A starting line, not a verdict — every number here is one you can move.": "Een startpunt, geen oordeel — elk getal hier kun je verzetten.",
+    "A few weeks of one account is a first look, not a verdict.": "Een paar weken van één rekening is een eerste blik, geen oordeel.",
+    "no income found": "geen inkomen gevonden",
+    "No regular income in this statement, so savings rate is out. Its weight moved to the two above.": "Geen vast inkomen in dit afschrift, dus het spaarpercentage valt af. Het gewicht ging naar de twee hierboven.",
+    "Add your monthly income": "Voeg je maandinkomen toe",
+    "These are estimates — there is not enough here to be sure yet.": "Dit zijn schattingen — er is hier nog te weinig om zeker te zijn.",
+    "We would rather show you a rough score than a confident wrong one. Add a second statement and we re-score across both.": "Liever een ruwe score dan een zelfverzekerd verkeerde. Voeg een tweede afschrift toe, dan rekenen we over beide opnieuw.",
+    "Add another statement": "Nog een afschrift toevoegen",
+    "{n} insights · 1 free": "{n} inzichten · 1 gratis",
+    "Your first insight": "Je eerste inzicht",
+    "Something you're already getting right": "Iets wat je al goed doet",
+    "Counted from your statement, not estimated.": "Geteld uit je afschrift, niet geschat.",
+    "We looked for this before we looked for problems.": "Hier keken we naar vóór we naar problemen keken.",
+    "{n} more insights, in these three groups": "Nog {n} inzichten, in deze drie groepen",
+    "Unlock {n} insights": "Ontgrendel {n} inzichten",
+    "Cancel anytime. Your score and these pillars stay free.": "Altijd opzegbaar. Je score en deze pijlers blijven gratis.",
+    "Your score is saved. You can unlock the breakdown anytime.": "Je score is opgeslagen. Je kunt de uitsplitsing altijd ontgrendelen.",
+    "{n} of your subscriptions look like duplicates. Pro names them and shows what cancelling saves.": "{n} van je abonnementen lijken dubbel. Pro noemt ze en laat zien wat opzeggen scheelt.",
+    "What you're doing well, what's quietly costing you, and your next moves.": "Wat goed gaat, wat je stilletjes geld kost, en je volgende stappen.",
+    "Watch out": "Let op",
+    "Next steps": "Volgende stappen",
+    "YOUR FULL BREAKDOWN": "JE VOLLEDIGE UITSPLITSING",
+    "{n} subscription · ~{amount}/mo": "{n} abonnement · ~{amount}/mnd",
+    "Based on 1 month": "Op basis van 1 maand",
+    "Based on {n} months": "Op basis van {n} maanden",
+    "{n} transactions": "{n} transacties",
+    "{n} accounts": "{n} rekeningen",
     // Auth entry — Claude design Batch 1 "Entry & System" (2026-07-25):
     // signup/login hero copy, the live password-rule helper line, and the
     // verify-email screen.
@@ -11785,6 +11977,38 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Log In": "Inloggen",
   },
   "tr": {
+    // Spending Score reveal — Claude design "Part 1 Locked" (2026-07-26):
+    // score hero, confidence chip, pillar weights/null slot, the veiled
+    // breakdown and its one free row.
+    "OUT OF 100": "100 ÜZERİNDEN",
+    "Provisional": "Geçici",
+    "A starting line, not a verdict — every number here is one you can move.": "Bir başlangıç çizgisi, bir hüküm değil — buradaki her sayıyı değiştirebilirsin.",
+    "A few weeks of one account is a first look, not a verdict.": "Tek hesabın birkaç haftası ilk bakıştır, hüküm değil.",
+    "no income found": "gelir bulunamadı",
+    "No regular income in this statement, so savings rate is out. Its weight moved to the two above.": "Bu ekstrede düzenli gelir yok, bu yüzden tasarruf oranı devre dışı. Ağırlığı yukarıdaki ikisine dağıtıldı.",
+    "Add your monthly income": "Aylık gelirini ekle",
+    "These are estimates — there is not enough here to be sure yet.": "Bunlar tahmin: emin olmak için burada henüz yeterli veri yok.",
+    "We would rather show you a rough score than a confident wrong one. Add a second statement and we re-score across both.": "Kendinden emin yanlış bir puan yerine kabaca doğru bir puanı tercih ederiz. İkinci bir ekstre ekle, ikisi üzerinden yeniden hesaplayalım.",
+    "Add another statement": "Başka bir ekstre ekle",
+    "{n} insights · 1 free": "{n} içgörü · 1 ücretsiz",
+    "Your first insight": "İlk içgörün",
+    "Something you're already getting right": "Zaten doğru yaptığın bir şey",
+    "Counted from your statement, not estimated.": "Ekstrenden sayıldı, tahmin edilmedi.",
+    "We looked for this before we looked for problems.": "Buna, sorunlara bakmadan önce baktık.",
+    "{n} more insights, in these three groups": "Bu üç grupta {n} içgörü daha",
+    "Unlock {n} insights": "{n} içgörünün kilidini aç",
+    "Cancel anytime. Your score and these pillars stay free.": "İstediğin zaman iptal et. Puanın ve bu sütunlar ücretsiz kalır.",
+    "Your score is saved. You can unlock the breakdown anytime.": "Puanın kaydedildi. Dökümün kilidini istediğin zaman açabilirsin.",
+    "{n} of your subscriptions look like duplicates. Pro names them and shows what cancelling saves.": "Aboneliklerinden {n} tanesi tekrar gibi görünüyor. Pro bunları adlandırır ve iptalin ne kazandıracağını gösterir.",
+    "What you're doing well, what's quietly costing you, and your next moves.": "Neyi iyi yaptığın, sessizce sana neyin pahalıya patladığı ve sıradaki adımların.",
+    "Watch out": "Dikkat",
+    "Next steps": "Sonraki adımlar",
+    "YOUR FULL BREAKDOWN": "TAM DÖKÜMÜN",
+    "{n} subscription · ~{amount}/mo": "{n} abonelik · ~{amount}/ay",
+    "Based on 1 month": "1 aya göre",
+    "Based on {n} months": "{n} aya göre",
+    "{n} transactions": "{n} işlem",
+    "{n} accounts": "{n} hesap",
     // Auth entry — Claude design Batch 1 "Entry & System" (2026-07-25):
     // signup/login hero copy, the live password-rule helper line, and the
     // verify-email screen.

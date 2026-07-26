@@ -4,7 +4,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
-import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, Lightbulb, Pencil, PoundSterling, Sparkles } from 'lucide-react-native';
+import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, Info, Lightbulb, Pencil, Plus, PoundSterling, Sparkles } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, LayoutAnimation, Modal, Platform, ScrollView, StyleSheet, Switch, UIManager, View } from 'react-native';
 import { v4 as uuidv4 } from 'uuid';
@@ -57,11 +57,22 @@ import { translateUiString } from '../../lib/i18n/translationStore';
 import { stashOnboardingInvite, clearOnboardingInvite } from '../../lib/inviteRedeem';
 import { saveOnboardingCards, MAX_ONBOARDING_CARDS, type OnboardingCard } from '../../lib/onboardingCards';
 import { getBanksForCurrency } from '../../constants/onboardingBanks';
-import { auditFromCategoryAverages } from '../../lib/spendingAudit';
-import { computeStatementScore, type StatementScore } from '../../lib/statementScore';
+import { type StatementScore } from '../../lib/statementScore';
 import { ScoreBlock } from '../score/ScoreBlock';
 import { PillarStack } from '../score/PillarStack';
+import { BreakdownLocked, BreakdownUnlocked } from '../score/BreakdownLocked';
 import { pillarsFromScore } from '../../lib/scorePillars';
+import { buildScoreBreakdown, confidenceLine, isProvisionalScan } from '../../lib/scoreBreakdown';
+import {
+    statementScoreFromAnalysis,
+    subscriptionsMonthlyTotal,
+    type StatementAnalysisLike,
+} from '../../lib/statementAnalysis';
+import {
+    readCachedAnalysis,
+    statementFingerprint,
+    writeCachedAnalysis,
+} from '../../lib/statementAnalysisCache';
 import {
     ONBOARDING_STEPS,
     TOTAL_ONBOARDING_STEPS,
@@ -447,11 +458,12 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     // Scoring inputs kept from the analysis so confirming an income recomputes
     // the score locally — no second upload, no second edge-function call.
     const [scanIncomeDraft, setScanIncomeDraft] = useState('');
-    const [scanScoreInputs, setScanScoreInputs] = useState<{
-        averages: { category: string; monthly_average: number }[];
-        subsMonthly: number;
-        subsCount: number;
-    } | null>(null);
+    // The WHOLE analysis is retained, not a hand-picked subset of scoring
+    // inputs. Confirming an income later re-scores through the same single
+    // function the first score came from (statementScoreFromAnalysis), so the
+    // "before you told us your income" and "after" scores can never be computed
+    // two different ways from the same statement.
+    const [scanAnalysis, setScanAnalysis] = useState<StatementAnalysisLike | null>(null);
     const [showScanPaywall, setShowScanPaywall] = useState(false);
     // U6 — "Your cards" step: which bank the user tapped (opens the inline
     // add-card mini-form) and its draft fields, reset after each add.
@@ -631,15 +643,14 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     // infer, and the score is recomputed from the statement figures we already
     // hold. No re-upload, no second edge-function call.
     const applyScanIncome = (amount: number) => {
-        if (!(amount > 0) || !scanScoreInputs) return;
+        if (!(amount > 0) || !scanAnalysis) return;
         setFormData((prev: typeof formData) => ({ ...prev, monthly_income: String(Math.round(amount)) }));
-        const result = computeStatementScore({
-            audit: auditFromCategoryAverages(scanScoreInputs.averages, { income: amount }),
-            subscriptionsMonthly: scanScoreInputs.subsMonthly,
-            subscriptionCount: scanScoreInputs.subsCount,
-            duplicateGroupCount: 0,
+        const result = statementScoreFromAnalysis(scanAnalysis, {
+            income: amount,
             currencySymbol: formData.currency_symbol || '£',
+            currencyCode: formData.currency_code,
         });
+        if (!result) return;
         setScanBreakdown(result);
         setScanScore(result.score);
     };
@@ -671,7 +682,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             setScanBreakdown(null);
             setScanTakeoutMonthly(0);
             setScanIncomeEstimate(0);
-            setScanScoreInputs(null);
+            setScanAnalysis(null);
 
             const fileTexts: string[] = [];
             const filePdfs: string[] = []; // base64 encoded
@@ -709,13 +720,24 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 }
             }
 
-            const { data, error } = await invokeAuthedFunction('analyze-bank-statement', {
-                body: {
-                    file_texts: fileTexts,
-                    file_pdfs: filePdfs,
-                    context: 'onboarding',
-                },
-            });
+            // Content-addressed cache FIRST. Extraction is a model call, and a
+            // model call can differ at the margins on a re-run — so "I uploaded
+            // the same statement and got a different score" is prevented here,
+            // not merely made unlikely. Keyed on file content, so the same
+            // statement re-picked from another folder still hits, and an edited
+            // statement never does.
+            const fingerprint = statementFingerprint({ texts: fileTexts, pdfs: filePdfs });
+            const cached = await readCachedAnalysis<any>(user?.id, fingerprint);
+
+            const { data, error } = cached
+                ? { data: { analysis: cached }, error: null }
+                : await invokeAuthedFunction('analyze-bank-statement', {
+                    body: {
+                        file_texts: fileTexts,
+                        file_pdfs: filePdfs,
+                        context: 'onboarding',
+                    },
+                });
 
             if (error || !data?.analysis) {
                 const rawErr = error ?? data?.error ?? 'Could not analyse your statements.';
@@ -734,6 +756,12 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             }
 
             const analysis = data.analysis;
+            // Snapshot BEFORE the budget-scaling loop below mutates
+            // suggested_budget in place — both the cache and the score must see
+            // the statement as extracted, not as adapted to an income.
+            const scoringAnalysis: StatementAnalysisLike = JSON.parse(JSON.stringify(analysis));
+            if (!cached) void writeCachedAnalysis(user?.id, fingerprint, scoringAnalysis);
+            setScanAnalysis(scoringAnalysis);
 
             const detectedSubscriptions = Array.isArray(analysis.subscriptions)
                 ? analysis.subscriptions.map((sub: any) => ({
@@ -749,14 +777,18 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             setImportInsights(Array.isArray(analysis.insights) ? analysis.insights : []);
             setImportWarnings(Array.isArray(analysis.warnings) ? analysis.warnings : []);
 
-            // Unified Spending Score: computed client-side via the SAME
-            // computeStatementScore + grounded audit the dashboard Money Scan
-            // uses, so one statement never yields two different scores. Replaces
-            // the earlier server-side spending_score (removed from the edge
-            // function) — a single scoring source across the whole app.
+            // Unified Spending Score: ONE function, statementScoreFromAnalysis,
+            // shared with the in-app Money Scan. It scores observed_spending
+            // (what the user actually spent) rather than suggested_budget (a
+            // recommendation derived from income and capped to it) — scoring the
+            // recommendation was why the savings pillar read back the cap and
+            // why a category counted twice when it appeared in two buckets.
             let score: number | null = null;
             setScanSubscriptionCount(detectedSubscriptions.length);
-            setScanMonthlySpendTotal(detectedSubscriptions.reduce((sum: number, s: any) => sum + (Number(s.amount) || 0), 0));
+            // Monthly EQUIVALENTS: a £120/yr subscription is £10/mo, and reading
+            // it as £120 was on its own enough to swing the subscription pillar
+            // from full marks to zero.
+            setScanMonthlySpendTotal(subscriptionsMonthlyTotal(scoringAnalysis.subscriptions));
 
             // Convert suggested_budget → StashBudgetResponse format, exactly like
             // the legacy smart-import success path (same scaling/income logic).
@@ -778,41 +810,26 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 // Kept for the no-score variant's "Yes — use {amount}" tap.
                 setScanIncomeEstimate(aiIncome > 0 ? aiIncome : 0);
 
-                // Score from the PRE-scale budget categories (the scaling loop
-                // below mutates them in place) + the user's income — matching
-                // BankImportScreen's inputs so the two surfaces agree.
+                // Scored from the UNMUTATED snapshot, never from `sb` (the
+                // scaling loop below rewrites it in place).
                 //
                 // `income` above falls back to 1 so the budget still scales when
                 // nothing is known; scoring must NOT use that fallback, or an
                 // unknown income yields a confident-looking score computed
                 // against £1. When we genuinely have no income figure we render
                 // the "one number away from your score" state instead (1d).
-                const scoreAverages = (['needs', 'wants', 'savings'] as const).flatMap((bucket) =>
-                    Object.entries(sb[bucket]?.categories || {}).map(([category, amount]) => ({
-                        category,
-                        monthly_average: roundMoney(Number(amount) || 0, formData.currency_code),
-                    })),
-                );
-                const subsMonthly = detectedSubscriptions.reduce(
-                    (s: number, x: any) => s + (Number(x.amount) || 0),
-                    0,
-                );
-                // Retained so confirming an income later can recompute the score
-                // without re-uploading the statement.
-                setScanScoreInputs({ averages: scoreAverages, subsMonthly, subsCount: detectedSubscriptions.length });
-
                 const scoringIncome = userIncome > 0 ? userIncome : aiIncome;
                 if (scoringIncome > 0) {
-                    const scoreResult = computeStatementScore({
-                        audit: auditFromCategoryAverages(scoreAverages, { income: scoringIncome }),
-                        subscriptionsMonthly: subsMonthly,
-                        subscriptionCount: detectedSubscriptions.length,
-                        duplicateGroupCount: 0,
+                    const scoreResult = statementScoreFromAnalysis(scoringAnalysis, {
+                        income: scoringIncome,
                         currencySymbol: formData.currency_symbol || '£',
+                        currencyCode: formData.currency_code,
                     });
-                    score = scoreResult.score;
-                    // Full object drives the finale's pillars + Pro-gated breakdown.
-                    setScanBreakdown(scoreResult);
+                    if (scoreResult) {
+                        score = scoreResult.score;
+                        // Full object drives the finale's pillars + Pro-gated breakdown.
+                        setScanBreakdown(scoreResult);
+                    }
                 }
 
                 let needsAmt = sb.needs?.total || 0;
@@ -2188,40 +2205,68 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 }
 
                 if (scanUiState === 'success') {
-                    // The finale's tease: everything below the public score is
-                    // real, personalised content — blurred until Pro unlocks it.
-                    const lockedRows: { icon: 'good' | 'watch' | 'step'; text: string }[] = [
-                        ...(scanBreakdown?.doingWell ?? []).map((i) => ({ icon: 'good' as const, text: i.text })),
-                        ...(scanBreakdown?.watchOut ?? []).map((i) => ({ icon: 'watch' as const, text: i.text })),
-                        ...(scanBreakdown?.steps ?? []).map((t) => ({ icon: 'step' as const, text: t })),
-                        ...importInsights.slice(1).map((t) => ({ icon: 'good' as const, text: t })),
-                        ...importWarnings.map((t) => ({ icon: 'watch' as const, text: t })),
-                    ];
-                    const metaLine = translateUiString('{n} subscriptions · ~{amount}/mo')
+                    // Everything below the score is real, personalised content.
+                    // One row of it is given away outright; the rest is veiled
+                    // (components/score/BreakdownLocked — Direction B).
+                    const breakdown = scanBreakdown
+                        ? buildScoreBreakdown(scanBreakdown, {
+                            extraInsights: importInsights.slice(1),
+                            extraWarnings: importWarnings,
+                        })
+                        : null;
+                    // "1 subscription" / "7 subscriptions" — the shipped line said
+                    // "1 subscriptions", which is the kind of detail that makes a
+                    // number look computed by a machine that isn't reading it.
+                    const metaLine = translateUiString(
+                        scanSubscriptionCount === 1
+                            ? '{n} subscription · ~{amount}/mo'
+                            : '{n} subscriptions · ~{amount}/mo',
+                    )
                         .replace('{n}', String(scanSubscriptionCount))
                         .replace('{amount}', `${formData.currency_symbol}${Math.round(scanMonthlySpendTotal).toLocaleString()}`);
                     const lowBand = scanScore != null && scanScore < 45;
-                    // Free give-away row: one genuine, fully readable insight
-                    // about their own money. A user who reads one true sentence
-                    // believes the other eight exist — and at the low band the
-                    // free layer has to finish speaking before we ask for money,
-                    // so the teaser never lands above the reassurance line.
-                    const freeWin = !viewerIsPro ? (scanBreakdown?.doingWell?.[0] ?? null) : null;
-                    const teasedRows = freeWin ? lockedRows.filter((r) => r.text !== freeWin.text) : lockedRows;
+                    const evidence = {
+                        monthsCovered: scanAnalysis?.months_covered ?? null,
+                        transactionCount: scanAnalysis?.transaction_count ?? null,
+                        accountCount: scanAnalysis?.account_count ?? null,
+                    };
+                    const confidence = confidenceLine(evidence);
+                    // Thin data changes the score's PRESENTATION, not the score.
+                    // Hiding a number we computed is worse than qualifying it.
+                    const provisional = isProvisionalScan(evidence);
                     const incomeLabel = `${formData.currency_symbol}${Math.round(scanIncomeEstimate).toLocaleString()}`;
+                    const duplicateGroups = scanBreakdown?.pillars.subscriptions.duplicateGroups ?? 0;
+                    // The sentence that does the selling. Names the money where we
+                    // can prove it; falls back to the price-anchored takeout hook;
+                    // never invents a figure.
+                    const unlockHook = duplicateGroups > 0
+                        ? translateUiString(
+                            '{n} of your subscriptions look like duplicates. Pro names them and shows what cancelling saves.',
+                        ).replace('{n}', String(duplicateGroups))
+                        : scanTakeoutHook
+                            ?? translateUiString(
+                                "What you're doing well, what's quietly costing you, and your next moves.",
+                            );
 
                     return (
-                        <View style={{ gap: 14 }}>
+                        <View style={{ gap: 24 }}>
                             {scanScore != null ? (
                                 <ScoreBlock
                                     score={scanScore}
                                     metaLine={metaLine}
+                                    confidence={confidence}
+                                    variant={provisional ? 'provisional' : 'normal'}
+                                    gradeWord={provisional ? translateUiString('Provisional') : null}
                                     reassurance={
-                                        lowBand
+                                        provisional
                                             ? translateUiString(
-                                                'This is a starting number, not a verdict. Most people move it 15 points in their first month.',
+                                                'A few weeks of one account is a first look, not a verdict.',
                                             )
-                                            : null
+                                            : lowBand
+                                                ? translateUiString(
+                                                    'A starting line, not a verdict — every number here is one you can move.',
+                                                )
+                                                : null
                                     }
                                     accessibilityLabel={translateUiString('Spending Score')}
                                 />
@@ -2241,7 +2286,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 />
                             )}
 
-                            {scanScore == null && scanScoreInputs && (
+                            {scanScore == null && scanAnalysis && (
                                 <View style={styles.scanIncomeCard}>
                                     {scanIncomeEstimate > 0 ? (
                                         <>
@@ -2310,6 +2355,20 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 <PillarStack
                                     pillars={pillarsFromScore(scanBreakdown)}
                                     showFreeBadge={!viewerIsPro}
+                                    nullNote={translateUiString(
+                                        'No regular income in this statement, so savings rate is out. Its weight moved to the two above.',
+                                    )}
+                                    nullCtaLabel={translateUiString('Add your monthly income')}
+                                    onNullCtaPress={() => {
+                                        if (scanIncomeEstimate > 0) applyScanIncome(scanIncomeEstimate);
+                                    }}
+                                    footnote={
+                                        provisional
+                                            ? translateUiString(
+                                                'These are estimates — there is not enough here to be sure yet.',
+                                            )
+                                            : null
+                                    }
                                 />
                             )}
 
@@ -2320,75 +2379,59 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 </View>
                             )}
 
-                            {freeWin && (
-                                <View style={styles.scanFreeWinGroup}>
-                                    <Text style={styles.scanFreeWinHeader}>{translateUiString('DOING WELL')}</Text>
-                                    <View style={styles.scanFreeWinRow}>
-                                        <Check size={17} color="#34d399" style={{ marginTop: 3 }} />
-                                        <Text style={styles.scanFreeWinText}>{freeWin.text}</Text>
+                            {/* 1e — we would rather be honestly rough than
+                                confidently wrong, and the fix is one tap. */}
+                            {provisional && (
+                                <View style={styles.scanThinDataCard}>
+                                    <View style={styles.scanIncomeRow}>
+                                        <Info size={16} color="#8493a8" style={{ marginTop: 2 }} />
+                                        <Text style={styles.scanThinDataText}>
+                                            {translateUiString(
+                                                'We would rather show you a rough score than a confident wrong one. Add a second statement and we re-score across both.',
+                                            )}
+                                        </Text>
                                     </View>
+                                    <Pressable
+                                        style={({ pressed }) => [styles.scanThinDataBtn, pressed && styles.pressed]}
+                                        onPress={() => { void handleChooseStatement(); }}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={translateUiString('Add another statement')}
+                                    >
+                                        <Plus size={15} color="#f2f0ea" />
+                                        <Text style={styles.scanThinDataBtnText}>
+                                            {translateUiString('Add another statement')}
+                                        </Text>
+                                    </Pressable>
                                 </View>
                             )}
 
-                            {teasedRows.length > 0 && (
-                                <View>
-                                    <Text style={styles.importSectionTitle}>{translateUiString('Your full breakdown')}</Text>
-                                    {viewerIsPro ? (
-                                        <View style={{ gap: 10, marginTop: 8 }}>
-                                            {lockedRows.map((row, idx) => (
-                                                <View key={idx} style={styles.scanBreakdownRow}>
-                                                    {row.icon === 'watch'
-                                                        ? <AlertTriangle size={14} color="#F59E0B" />
-                                                        : row.icon === 'step'
-                                                            ? <Sparkles size={14} color="#10B981" />
-                                                            : <Check size={14} color="#10B981" />}
-                                                    <Text style={styles.scanBreakdownText}>{row.text}</Text>
-                                                </View>
-                                            ))}
-                                        </View>
-                                    ) : (
-                                        <>
-                                            <View style={{ gap: 8, marginTop: 8 }}>
-                                                {teasedRows.slice(0, 5).map((_, idx) => (
-                                                    <View key={idx} style={styles.scanLockedRow}>
-                                                        <View style={styles.scanLockedBlur} />
-                                                        <Text style={styles.scanLockedIcon}>🔒</Text>
-                                                    </View>
-                                                ))}
-                                            </View>
-                                            <Text style={styles.scanLockedCount}>
-                                                {translateUiString('What you do well, what to watch, and your next 3 moves — {n} personalised insights.')
-                                                    .replace('{n}', String(teasedRows.length))}
-                                            </Text>
-                                            {scanTakeoutHook ? (
-                                                <Text style={styles.scanHookText}>{scanTakeoutHook}</Text>
-                                            ) : null}
-                                            <Pressable
-                                                style={({ pressed }) => [styles.scanUnlockBtn, pressed && styles.pressed]}
-                                                onPress={() => setShowScanPaywall(true)}
-                                                accessibilityRole="button"
-                                                accessibilityLabel={translateUiString('Unlock my full breakdown')}
-                                            >
-                                                <Text style={styles.scanUnlockBtnText}>{translateUiString('Unlock my full breakdown')}</Text>
-                                            </Pressable>
-                                        </>
-                                    )}
-                                </View>
+                            {breakdown && breakdown.total > 0 && (
+                                viewerIsPro ? (
+                                    <BreakdownUnlocked groups={breakdown.allGroups} />
+                                ) : breakdown.free ? (
+                                    <BreakdownLocked
+                                        countLabel={translateUiString('{n} insights · 1 free')
+                                            .replace('{n}', String(breakdown.total))}
+                                        freeKind={breakdown.free.kind}
+                                        freeLabel={breakdown.free.label}
+                                        freeText={breakdown.free.text}
+                                        freeFootnote={breakdown.free.footnote}
+                                        boundaryCaption={translateUiString(
+                                            '{n} more insights, in these three groups',
+                                        ).replace('{n}', String(breakdown.lockedCount))}
+                                        groups={breakdown.lockedGroups}
+                                        hook={unlockHook}
+                                        ctaLabel={translateUiString('Unlock {n} insights')
+                                            .replace('{n}', String(breakdown.lockedCount))}
+                                        ctaPrice={proMonthlyPrice?.priceString ?? null}
+                                        ctaFootnote={translateUiString(
+                                            'Cancel anytime. Your score and these pillars stay free.',
+                                        )}
+                                        onUnlock={() => setShowScanPaywall(true)}
+                                        horizontalInset={dt.space.screenH * 2}
+                                    />
+                                ) : null
                             )}
-
-                            <Pressable
-                                style={({ pressed }) => [styles.signupGateButton, pressed && styles.pressed, loading && { opacity: 0.6 }]}
-                                onPress={() => { void handleScanContinue(); }}
-                                disabled={loading}
-                                accessibilityRole="button"
-                                accessibilityLabel={translateUiString('Finish setup')}
-                            >
-                                {loading ? (
-                                    <ActivityIndicator color="#000" />
-                                ) : (
-                                    <Text style={styles.signupGateButtonText}>{translateUiString('Finish setup')}</Text>
-                                )}
-                            </Pressable>
                         </View>
                     );
                 }
@@ -3290,14 +3333,20 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 steps. That stillness is what makes the flow
                                 feel calm. It collapses when the keyboard is up,
                                 where there simply isn't room. */}
-                            <View style={keyboardHeight > 0 ? undefined : styles.titleSlot}>
-                                <Text style={[styles.question, keyboardHeight > 0 && styles.questionCompact]}>
-                                    {currentStep.title}
-                                </Text>
-                                {keyboardHeight > 0 ? null : (
-                                    <Text style={styles.subtitle}>{currentStep.subtitle}</Text>
-                                )}
-                            </View>
+                            {/* The score reveal has no headline: "Get your
+                                Spending Score" and the upload subtitle both
+                                describe the upload, which is over by the time
+                                the score exists. The hero panel is the title. */}
+                            {!(currentStep.type === 'statement_scan' && scanUiState === 'success') && (
+                                <View style={keyboardHeight > 0 ? undefined : styles.titleSlot}>
+                                    <Text style={[styles.question, keyboardHeight > 0 && styles.questionCompact]}>
+                                        {currentStep.title}
+                                    </Text>
+                                    {keyboardHeight > 0 ? null : (
+                                        <Text style={styles.subtitle}>{currentStep.subtitle}</Text>
+                                    )}
+                                </View>
+                            )}
                             <View style={styles.inputContainer}>
                                 {renderInput()}
                             </View>
@@ -3317,9 +3366,39 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     reintroduce `position: 'absolute' / bottom: keyboardHeight`
                     here — that double-compensates against the avoider.
 
-                    statement_scan builds its own primary CTAs inline (score
-                    reveal + Finish setup), so the generic Continue would just
-                    duplicate them. */}
+                    statement_scan builds its own CTAs inline before the score
+                    exists (choose statement / skip), so the generic Continue
+                    would duplicate them. Its SUCCESS state is the exception and
+                    gets the footer below: the unlock lives inside the breakdown
+                    card, and the footer holds exactly one thing — the exit. */}
+                {currentStep?.type === 'statement_scan' && scanUiState === 'success' && (
+                    <View style={[styles.footer, { paddingBottom: insets.bottom + 8 }]}>
+                        <Pressable
+                            style={({ pressed }) => [
+                                styles.primaryButton,
+                                pressed && styles.primaryButtonPressed,
+                                loading && { opacity: 0.6 },
+                            ]}
+                            onPress={() => { void handleScanContinue(); }}
+                            disabled={loading}
+                            accessibilityRole="button"
+                            accessibilityLabel={translateUiString('Finish setup')}
+                            accessibilityState={{ disabled: loading, busy: loading }}
+                        >
+                            {loading ? (
+                                <ActivityIndicator color={dt.accent.on} />
+                            ) : (
+                                <Text style={styles.primaryButtonText}>{translateUiString('Finish setup')}</Text>
+                            )}
+                        </Pressable>
+                        {/* Leaving is the completion of step 8, not the refusal
+                            of an offer. No "maybe later", no dismissal language. */}
+                        <Text style={styles.footerReassurance}>
+                            {translateUiString('Your score is saved. You can unlock the breakdown anytime.')}
+                        </Text>
+                    </View>
+                )}
+
                 {!analyzing && scanUiState !== 'analysing' && (step === 'form' || aiBudget)
                     && currentStep?.type !== 'statement_scan' && (
                     <View style={[styles.footer, {
@@ -3704,6 +3783,14 @@ const styles = StyleSheet.create({
     },
     primaryButtonTextDisabled: {
         color: dt.text.muted,
+    },
+    footerReassurance: {
+        marginTop: 10,
+        fontFamily: 'Inter_400Regular',
+        fontSize: 11.5,
+        lineHeight: 16,
+        color: '#7c8aa0',
+        textAlign: 'center',
     },
     // Primary CTA button styles shared across the authenticated onboarding
     // steps (add card, unlock-with-pro, finish setup, choose statement).
@@ -4490,6 +4577,37 @@ const styles = StyleSheet.create({
         paddingVertical: 16,
         paddingHorizontal: 18,
         gap: 12,
+    },
+    scanThinDataCard: {
+        gap: 12,
+        backgroundColor: 'rgba(148,163,184,0.07)',
+        borderWidth: 1,
+        borderColor: 'rgba(148,163,184,0.10)',
+        borderRadius: 16,
+        padding: 16,
+    },
+    scanThinDataText: {
+        flex: 1,
+        color: '#f2f0ea',
+        fontSize: 13.5,
+        lineHeight: 20,
+        fontFamily: 'Inter_400Regular',
+    },
+    scanThinDataBtn: {
+        height: 44,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        borderRadius: 14,
+        borderWidth: 1,
+        borderColor: 'rgba(148,163,184,0.24)',
+    },
+    scanThinDataBtnText: {
+        color: '#f2f0ea',
+        fontSize: 14,
+        letterSpacing: -0.15,
+        fontFamily: 'Inter_700Bold',
     },
     scanIncomeRow: { flexDirection: 'row', gap: 10, alignItems: 'flex-start' },
     scanIncomeQuestion: {

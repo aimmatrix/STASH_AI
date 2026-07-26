@@ -1,28 +1,43 @@
 /**
  * __tests__/scoreReveal.test.tsx
  *
- * Rendering coverage for the Spending Score reveal components ported from
- * "Onboarding Batch 2 · Part 1" — components/score/ScoreBlock.tsx and
- * components/score/PillarStack.tsx.
+ * Rendering coverage for the Spending Score reveal — components/score/
+ * ScoreBlock.tsx, PillarStack.tsx and BreakdownLocked.tsx, as ported from
+ * "Spending Score - Part 1 Locked".
  *
  * The band arithmetic is unit-tested in onboardingV3.test.ts. What's pinned
  * here is what only shows up once rendered, and what the design would break if
  * it regressed:
- *   · the grade WORD and the ring COLOUR always come from the same band
- *   · onboarding never renders red; Money Scan does, but only below 45
- *   · a null pillar keeps its row (dimmed, empty track) instead of vanishing
- *   · redistributed weights appear only when a pillar is null
- *   · the no-score state reports progress, not absence
+ *   · the grade WORD comes from the band, but its COLOUR does not — onboarding
+ *     is one emerald in every band, and only Money Scan opts into the ramp
+ *   · a null pillar becomes a dashed slot with a way forward, never a dead row
+ *   · pillar weights are always visible (the redistribution has to be legible)
+ *   · the locked breakdown veils rows without ever rendering their text
+ *   · exactly one row is given away, and which one depends on the band
  */
 
-jest.mock('lucide-react-native', () => ({}));
+// lucide exports one component per icon; a Proxy keeps every named import valid
+// without listing them (and without loading the real SVG module under jest).
+jest.mock('lucide-react-native', () =>
+    new Proxy({}, { get: () => () => null }),
+);
+// expo-linear-gradient pulls in expo-modules-core's native proxy, which throws
+// on load under jest. The fade is a visual, so a plain View stands in for it.
+jest.mock('expo-linear-gradient', () => {
+    const { View } = jest.requireActual('react-native');
+    return { LinearGradient: View };
+});
+// ProBadge reaches ProStatusContext → RevenueCat, which cannot load under jest.
+jest.mock('../components/ProBadge', () => ({ ProBadge: () => null }));
 
 import React from 'react';
 import { render } from '@testing-library/react-native';
 import { ScoreBlock } from '../components/score/ScoreBlock';
 import { PillarStack, type Pillar } from '../components/score/PillarStack';
+import { BreakdownLocked } from '../components/score/BreakdownLocked';
 import { SCORE_BAND_COLORS } from '../lib/scoreBands';
 import { pillarsFromScore } from '../lib/scorePillars';
+import { buildScoreBreakdown, confidenceLine, isProvisionalScan } from '../lib/scoreBreakdown';
 import { computeStatementScore } from '../lib/statementScore';
 import { auditFromCategoryAverages } from '../lib/spendingAudit';
 
@@ -37,39 +52,53 @@ describe('ScoreBlock — the reveal hero', () => {
         expect(render(<ScoreBlock score={31} />).getByText('Under pressure')).toBeTruthy();
     });
 
-    it('colours the grade word from the band, not a second scale', () => {
-        const word = render(<ScoreBlock score={84} />).getByText('Excellent');
+    it('never colours the grade word in onboarding — 84 and 31 read identically', () => {
+        const high = render(<ScoreBlock score={84} />).getByText('Excellent');
+        const low = render(<ScoreBlock score={31} />).getByText('Under pressure');
+        expect(flat(high.props.style).color).toBe(flat(low.props.style).color);
+        // And in particular, a brand-new user is never shown red or amber here.
+        expect(flat(low.props.style).color).not.toBe(SCORE_BAND_COLORS.rebuildRed);
+        expect(flat(low.props.style).color).not.toBe(SCORE_BAND_COLORS.rebuild);
+    });
+
+    it('opts into the band ramp only for Money Scan', () => {
+        const word = render(<ScoreBlock score={84} colorMode="band" />).getByText('Excellent');
         expect(flat(word.props.style).color).toBe(SCORE_BAND_COLORS.excellent);
     });
 
-    it('never renders red in onboarding — a new user gets amber at the bottom band', () => {
-        const word = render(<ScoreBlock score={31} />).getByText('Under pressure');
-        expect(flat(word.props.style).color).toBe(SCORE_BAND_COLORS.rebuild);
-        expect(flat(word.props.style).color).not.toBe(SCORE_BAND_COLORS.rebuildRed);
-    });
-
     it('renders red in Money Scan, but only below 45', () => {
-        const low = render(<ScoreBlock score={31} allowRed />).getByText('Under pressure');
+        const low = render(<ScoreBlock score={31} colorMode="band" allowRed />).getByText('Under pressure');
         expect(flat(low.props.style).color).toBe(SCORE_BAND_COLORS.rebuildRed);
         // 45 and up is colour-identical on both surfaces.
-        const mid = render(<ScoreBlock score={52} allowRed />).getByText('Needs attention');
+        const mid = render(<ScoreBlock score={52} colorMode="band" allowRed />).getByText('Needs attention');
         expect(flat(mid.props.style).color).toBe(SCORE_BAND_COLORS.mixed);
     });
 
-    it('shows the reassurance line and delta chip only when given one', () => {
+    it('shows the reassurance line, confidence chip and delta chip only when given one', () => {
         const plain = render(<ScoreBlock score={31} />);
-        expect(plain.queryByText(/starting number/)).toBeNull();
+        expect(plain.queryByText(/starting line/)).toBeNull();
+        expect(plain.queryByText(/Based on/)).toBeNull();
 
         const guarded = render(
             <ScoreBlock
                 score={31}
+                colorMode="band"
                 allowRed
-                reassurance="This is a starting number, not a verdict."
+                reassurance="A starting line, not a verdict."
+                confidence="Based on 2 months · 486 transactions"
                 deltaLabel="No change since your first scan"
             />,
         );
-        expect(guarded.getByText('This is a starting number, not a verdict.')).toBeTruthy();
+        expect(guarded.getByText('A starting line, not a verdict.')).toBeTruthy();
+        expect(guarded.getByText('Based on 2 months · 486 transactions')).toBeTruthy();
         expect(guarded.getByText('No change since your first scan')).toBeTruthy();
+    });
+
+    it('qualifies a thin-data score rather than hiding it', () => {
+        const view = render(<ScoreBlock score={90} variant="provisional" gradeWord="Provisional" />);
+        // The number we computed is still on screen — prefixed, not suppressed.
+        expect(view.getByText('Provisional')).toBeTruthy();
+        expect(JSON.stringify(view.toJSON())).toContain('~');
     });
 
     it('reports progress rather than absence when there is no score', () => {
@@ -107,26 +136,139 @@ describe('PillarStack — the free "what went into it" layer', () => {
         expect(render(<PillarStack pillars={full} />).queryByText('FREE')).toBeNull();
     });
 
-    it('keeps a null pillar visible and dimmed instead of dropping the row', () => {
-        const withNull: Pillar[] = [
-            { label: 'Savings rate', detail: 'needs income', score: null, weightPct: 0 },
-            ...full.slice(1),
-        ];
-        const { getByText } = render(<PillarStack pillars={withNull} />);
-        // The missing input stays on screen — the score stays explainable.
-        expect(getByText('needs income')).toBeTruthy();
+    it('always shows the weights — the redistribution has to be legible', () => {
+        const { getByText } = render(<PillarStack pillars={full} />);
+        expect(getByText('40%')).toBeTruthy();
+        expect(getByText('35%')).toBeTruthy();
+        expect(getByText('25%')).toBeTruthy();
     });
 
-    it('shows redistributed weights only when a pillar is null', () => {
-        expect(render(<PillarStack pillars={full} />).queryByText(/weight/)).toBeNull();
-
+    it('turns a null pillar into a dashed slot with a way forward', () => {
         const withNull: Pillar[] = [
             { label: 'Savings rate', detail: 'needs income', score: null, weightPct: 0 },
             { label: 'Spending balance', detail: 'wants 38% of spend', score: 71, weightPct: 58 },
             { label: 'Subscriptions', detail: '7 · 2 duplicates', score: 58, weightPct: 42 },
         ];
-        const { getByText } = render(<PillarStack pillars={withNull} />);
-        expect(getByText('wants 38% of spend · weight 58%')).toBeTruthy();
+        const { getByText } = render(
+            <PillarStack
+                pillars={withNull}
+                nullNote="No regular income in this statement."
+                nullCtaLabel="Add your monthly income"
+                onNullCtaPress={() => undefined}
+            />,
+        );
+        expect(getByText('no income found')).toBeTruthy();
+        expect(getByText('Add your monthly income')).toBeTruthy();
+        // And the two survivors show where the missing weight went.
+        expect(getByText('58%')).toBeTruthy();
+        expect(getByText('42%')).toBeTruthy();
+    });
+});
+
+describe('BreakdownLocked — the veil', () => {
+    const groups = [
+        { key: 'well' as const, label: 'Doing well', rows: ['You keep 22% of your income — genuinely strong.'] },
+        { key: 'watch' as const, label: 'Watch out', rows: ["You're spending everything that comes in — there's no buffer yet."] },
+        { key: 'steps' as const, label: 'Next steps', rows: ['Cancel the duplicate subscriptions below — instant monthly saving.'] },
+    ];
+
+    const renderLocked = () =>
+        render(
+            <BreakdownLocked
+                freeLabel="Your first insight"
+                freeText="7 subscriptions cost £131/mo — 14% of your income."
+                freeFootnote="Counted from your statement, not estimated."
+                boundaryCaption="3 more insights, in these three groups"
+                groups={groups}
+                hook="Pro names them and shows what cancelling saves."
+                ctaLabel="Unlock 3 insights"
+                ctaPrice="£3.99/mo"
+                onUnlock={() => undefined}
+            />,
+        );
+
+    it('never renders a withheld row as text', () => {
+        const { queryByText } = renderLocked();
+        for (const group of groups) {
+            for (const row of group.rows) expect(queryByText(row)).toBeNull();
+        }
+    });
+
+    it('gives away one row in full, and keeps the group headers legible', () => {
+        const { getByText } = renderLocked();
+        expect(getByText('7 subscriptions cost £131/mo — 14% of your income.')).toBeTruthy();
+        // Telling someone WHAT is hidden sells better than hiding that too.
+        expect(getByText('Doing well')).toBeTruthy();
+        expect(getByText('Watch out')).toBeTruthy();
+        expect(getByText('Next steps')).toBeTruthy();
+        expect(getByText('Unlock 3 insights')).toBeTruthy();
+    });
+});
+
+describe('buildScoreBreakdown — grouping and the give-away', () => {
+    const scoreFor = (income: number, savings: number) =>
+        computeStatementScore({
+            audit: auditFromCategoryAverages(
+                [
+                    { category: 'Housing', monthly_average: 1000 },
+                    { category: 'Food', monthly_average: 400 },
+                    { category: 'Entertainment', monthly_average: 300 },
+                    { category: 'Savings', monthly_average: savings },
+                ],
+                { income },
+            ),
+            subscriptionsMonthly: 131,
+            subscriptionCount: 7,
+            duplicateGroupCount: 2,
+            currencySymbol: '£',
+        });
+
+    it('keeps the three groups instead of flattening them', () => {
+        const view = buildScoreBreakdown(scoreFor(3000, 600));
+        expect(view.allGroups.map((g) => g.key)).toEqual(['well', 'watch', 'steps']);
+        expect(view.total).toBeGreaterThan(0);
+    });
+
+    it('gives away a "watch out" row — and prefers the duplicate finding', () => {
+        const view = buildScoreBreakdown(scoreFor(3000, 600));
+        expect(view.free?.kind).toBe('watch');
+        expect(view.free?.text).toMatch(/duplicate/i);
+        // The free row is no longer among the locked ones, and counts stay honest.
+        const locked = view.lockedGroups.flatMap((g) => g.rows);
+        expect(locked).not.toContain(view.free?.text);
+        expect(view.lockedCount).toBe(view.total - 1);
+    });
+
+    it('gives away a compliment at the bottom band', () => {
+        // Built directly: this is a rule about the BAND, not about the scoring
+        // arithmetic that happens to produce it.
+        const low = {
+            ...scoreFor(3000, 600),
+            band: 'rebuild' as const,
+            doingWell: [{ text: 'Transport is well inside a healthy range at £90/mo.' }],
+            watchOut: [{ text: '2 duplicate subscriptions detected.' }],
+        };
+        const view = buildScoreBreakdown(low);
+        // One true kind thing before we list the problems — the only band where
+        // the compliment beats the diagnosis.
+        expect(view.free?.kind).toBe('well');
+        expect(view.free?.text).toMatch(/Transport/);
+    });
+});
+
+describe('confidence — say how much we actually read', () => {
+    it('drops every clause it cannot prove', () => {
+        expect(confidenceLine({ monthsCovered: 2, transactionCount: 486 }))
+            .toBe('Based on 2 months · 486 transactions');
+        expect(confidenceLine({ monthsCovered: 1 })).toBe('Based on 1 month');
+        expect(confidenceLine({})).toBeNull();
+    });
+
+    it('only calls a scan provisional on evidence, never on ignorance', () => {
+        expect(isProvisionalScan({ transactionCount: 41 })).toBe(true);
+        expect(isProvisionalScan({ transactionCount: 486 })).toBe(false);
+        // An unknown count is not evidence of thinness.
+        expect(isProvisionalScan({})).toBe(false);
     });
 });
 

@@ -148,7 +148,13 @@ async function callGemini(prompt: string, pdfBase64List: string[] = []): Promise
             // Cast to any — the @google/generative-ai@0.24.1 typings have not
             // yet caught up with the runtime-supported thinkingConfig field.
             generationConfig: {
-                temperature: 0.2,
+                // GREEDY. Anything above 0 samples, and sampling means the same
+                // statement can extract slightly differently on a re-run — which
+                // the user sees as "the same file gave me a different score".
+                // The client also content-addresses the response (see
+                // lib/statementAnalysisCache), so a repeat upload never re-runs
+                // extraction at all; this makes the FIRST run reproducible too.
+                temperature: 0,
                 // gemini-2.5-flash is a thinking model — thinking tokens eat
                 // into output budget. 24k gives headroom for thinking-model
                 // overhead on long/complex statements.
@@ -658,6 +664,41 @@ function computeNextDueDate(lastDate: Date, cycle: 'weekly' | 'biweekly' | 'mont
     return next;
 }
 
+/**
+ * What the user ACTUALLY spent, per canonical category, as a monthly average —
+ * the input the Spending Score is computed from client-side.
+ *
+ * Not the same thing as suggested_budget, and that difference is the point: the
+ * budget is a recommendation derived from income and capped to it, so scoring it
+ * made the savings pillar read back the cap rather than the user's real surplus.
+ * Sorted by category so ties in the client's ordering break the same way on
+ * every run.
+ */
+function observedSpendingFor(transactions: ParsedTransaction[]): { category: string; monthly_average: number }[] {
+    const months = monthCountFor(transactions);
+    const totals: Record<string, number> = {};
+    for (const tx of transactions) {
+        if (tx.amount >= 0) continue;
+        totals[tx.category] = (totals[tx.category] ?? 0) + Math.abs(tx.amount) / months;
+    }
+    return Object.entries(totals)
+        .map(([category, total]) => ({ category, monthly_average: Math.round(total * 100) / 100 }))
+        .filter((row) => row.monthly_average > 0)
+        .sort((a, b) => a.category.localeCompare(b.category));
+}
+
+/** Monthly equivalent of one recurring charge. A £120/yr sub is £10/mo. */
+function monthlyEquivalent(amount: unknown, frequency: unknown): number {
+    const value = Math.abs(Number(amount) || 0);
+    if (!(value > 0)) return 0;
+    switch (String(frequency ?? 'monthly')) {
+        case 'weekly': return Math.round(value * (52 / 12) * 100) / 100;
+        case 'biweekly': return Math.round(value * (26 / 12) * 100) / 100;
+        case 'yearly': return Math.round((value / 12) * 100) / 100;
+        default: return value;
+    }
+}
+
 function buildDeterministicAnalysis(transactions: ParsedTransaction[], currencySymbol: string) {
     const monthCount = monthCountFor(transactions);
     const expenses = transactions.filter((tx) => tx.amount < 0);
@@ -795,10 +836,22 @@ function buildDeterministicAnalysis(transactions: ParsedTransaction[], currencyS
     }
 
     return {
-        subscriptions,
+        subscriptions: subscriptions.map((sub) => ({
+            ...sub,
+            // Monthly equivalent, so the subscription-load pillar can't be
+            // swung from full marks to zero by an annual plan read at its
+            // annual price.
+            monthly_amount: monthlyEquivalent(sub.amount, sub.frequency),
+        })),
         suggested_budget: suggestedBudget,
+        // What they actually spent — the score's real input.
+        observed_spending: observedSpendingFor(transactions),
         monthly_income_estimate: Math.round(income),
         monthly_spend_estimate: Math.round(monthlySpend),
+        // Evidence behind the number. Drives the confidence chip and the
+        // provisional presentation; never the maths.
+        months_covered: monthCount,
+        transaction_count: transactions.length,
         insights,
         warnings,
     };
@@ -1302,6 +1355,22 @@ ${readableText ? `\nTRANSACTION DATA:\n${readableText.slice(0, 4000)}` : ''}`;
                     }
                 }
             }
+        }
+
+        // ── 6c. Scoring inputs + evidence ────────────────────────────────────
+        // Whenever we have real parsed rows (CSV/text imports), the score's
+        // input is computed HERE from the transactions rather than inferred by
+        // the model from its own budget — arithmetic over the same rows every
+        // time. A PDF-only run has no parsed rows, so these stay absent and the
+        // client falls back to folding suggested_budget and hides the confidence
+        // chip rather than inventing one.
+        if (parsedTransactions.length > 0) {
+            analysis.observed_spending = observedSpendingFor(parsedTransactions);
+            analysis.months_covered = monthCountFor(parsedTransactions);
+            analysis.transaction_count = parsedTransactions.length;
+        }
+        for (const sub of analysis.subscriptions) {
+            (sub as Record<string, unknown>).monthly_amount = monthlyEquivalent(sub.amount, sub.frequency);
         }
 
         // ── 7. RETURN ANALYSIS TO FRONTEND ───────────────────────────────────
