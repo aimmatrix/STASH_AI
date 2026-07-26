@@ -11,11 +11,12 @@
 //   · The hero IS the title. The screen no longer carries "Get your Spending
 //     Score" above it — that headline described the upload, which is over by
 //     the time this renders. The eyebrow inside the card carries the label.
-//   · ONE colour, every band. The arc is #10b981 and the grade word is
-//     text-primary at 84 and at 31 alike; the arc LENGTH carries the news.
-//     A brand-new user who just handed us their bank statement must not be
-//     shown a red ring in the first 90 seconds. `colorMode="band"` opts the
-//     in-app Money Scan back into the band ramp (see lib/scoreBands).
+//   · Colour follows the band: green when the score is good, amber when it's
+//     average, red at the bottom band (owner call, 2026-07-26 — both live
+//     surfaces pass colorMode="band" allowRed). `colorMode="mono"` is still the
+//     default and still renders one emerald in every band with an uncoloured
+//     grade word, which is what the design specified; keep it for any surface
+//     where the arc LENGTH should carry the news on its own.
 //   · A confidence chip. A 90 built on three weeks of one account cannot
 //     present identically to a 90 built on six months — so the chip states
 //     the evidence, and `variant="provisional"` dims the arc, dots an inner
@@ -229,8 +230,8 @@ export const ScoreBlock = memo(function ScoreBlock({
                 {provisional && <ProvisionalRing />}
             </View>
 
-            {/* Never band-coloured: the word says it, the arc shows it, and
-                colouring both is how a low score starts reading as a verdict. */}
+            {/* Band-coloured wherever the caller opts in; under "mono" the word
+                stays text-primary and the arc length carries the news alone. */}
             <Text
                 style={[
                     styles.gradeWord,

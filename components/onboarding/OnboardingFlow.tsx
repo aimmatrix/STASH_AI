@@ -2261,6 +2261,13 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             {scanScore != null ? (
                                 <ScoreBlock
                                     score={scanScore}
+                                    // Owner call (2026-07-26): the score reads
+                                    // green when it's good, amber when it's
+                                    // average and red when it's bad, here as
+                                    // well as in-app. Red stays reserved for
+                                    // below 45 so it keeps meaning something.
+                                    colorMode="band"
+                                    allowRed
                                     metaLine={metaLine}
                                     confidence={confidence}
                                     variant={provisional ? 'provisional' : 'normal'}
@@ -2393,6 +2400,11 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             {scanBreakdown && (
                                 <PillarStack
                                     pillars={pillarsFromScore(scanBreakdown)}
+                                    // Same ramp as the ring above, so a weak
+                                    // pillar and a weak score read alike. Bars
+                                    // stop at amber — red on all three at once
+                                    // would drown the one signal that matters.
+                                    colorMode="band"
                                     showFreeBadge={!viewerIsPro}
                                     nullNote={translateUiString(
                                         'No regular income in this statement, so savings rate is out. Its weight moved to the two above.',

@@ -10,12 +10,16 @@
 // "mixed". The statementScore thresholds (80/65/45) won and the other two are
 // deleted; every surface that shows a score now derives colour AND word here.
 //
-// Colour, and the one deliberate asymmetry: onboarding NEVER renders red. A
-// brand-new user who just handed us their bank statement gets amber at the
-// bottom band, because a red ring in the first 90 seconds reads as judgement
-// rather than help. The in-app Money Scan does render red below 45 — and pays
-// for it with a delta chip ("No change since your first scan"), so the
-// amber→red shift on an unchanged score can never read as decline.
+// Colour: green when the score is good, amber when it's average, red when it's
+// bad — on EVERY surface, onboarding included (owner call, 2026-07-26).
+//
+// The design had onboarding stay emerald in all four bands, on the grounds that
+// a red ring 90 seconds into signup reads as a verdict on the person rather
+// than on the month. That is now overridden, but `allowRed` stays as the switch
+// that turns it back off, and red is still reserved for the BOTTOM band only —
+// a colour that fires at 64 is a mood light; one that fires below 45 is
+// information. Money Scan additionally pairs red with a delta chip ("No change
+// since your first scan") so an unchanged score never reads as a decline.
 //
 // Pillar bars never go red on either surface: the pillar layer is identical
 // across both, and red there would double the alarm the ring already carries.
@@ -54,14 +58,15 @@ export const SCORE_BAND_COLORS = {
     excellent: '#34d399',
     solid: '#10b981',
     mixed: '#fbbf24',
-    /** Onboarding: amber. Never red before the user has finished setup. */
+    /** The amber fallback, for any surface that passes allowRed={false}. */
     rebuild: '#f59e0b',
-    /** Money Scan (in-app) only, and only alongside the delta chip. */
+    /** Bottom band with allowRed — the default on both surfaces since 2026-07-26. */
     rebuildRed: '#ef4444',
 } as const;
 
 /**
- * @param allowRed in-app Money Scan passes true; onboarding never does.
+ * @param allowRed true on both live surfaces; false falls the bottom band back
+ * to amber for anywhere that wants to soften it.
  */
 export function scoreBandColor(band: ScoreBand, allowRed = false): string {
     if (band === 'rebuild') {

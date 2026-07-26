@@ -53,26 +53,32 @@ describe('ScoreBlock — the reveal hero', () => {
         expect(render(<ScoreBlock score={31} />).getByText('Under pressure')).toBeTruthy();
     });
 
-    it('never colours the grade word in onboarding — 84 and 31 read identically', () => {
+    it('runs green → amber → red as the score falls', () => {
+        const wordColor = (score: number, word: string) =>
+            flat(render(<ScoreBlock score={score} colorMode="band" allowRed />).getByText(word).props.style).color;
+
+        expect(wordColor(84, 'Excellent')).toBe(SCORE_BAND_COLORS.excellent);
+        expect(wordColor(70, 'Solid')).toBe(SCORE_BAND_COLORS.solid);
+        expect(wordColor(52, 'Needs attention')).toBe(SCORE_BAND_COLORS.mixed);
+        expect(wordColor(31, 'Under pressure')).toBe(SCORE_BAND_COLORS.rebuildRed);
+    });
+
+    it('holds red to the bottom band — 45 is still amber', () => {
+        const at45 = render(<ScoreBlock score={45} colorMode="band" allowRed />).getByText('Needs attention');
+        expect(flat(at45.props.style).color).toBe(SCORE_BAND_COLORS.mixed);
+        const at44 = render(<ScoreBlock score={44} colorMode="band" allowRed />).getByText('Under pressure');
+        expect(flat(at44.props.style).color).toBe(SCORE_BAND_COLORS.rebuildRed);
+    });
+
+    it('softens to amber where a surface opts out of red', () => {
+        const low = render(<ScoreBlock score={31} colorMode="band" />).getByText('Under pressure');
+        expect(flat(low.props.style).color).toBe(SCORE_BAND_COLORS.rebuild);
+    });
+
+    it('still supports the mono variant the design specified', () => {
         const high = render(<ScoreBlock score={84} />).getByText('Excellent');
         const low = render(<ScoreBlock score={31} />).getByText('Under pressure');
         expect(flat(high.props.style).color).toBe(flat(low.props.style).color);
-        // And in particular, a brand-new user is never shown red or amber here.
-        expect(flat(low.props.style).color).not.toBe(SCORE_BAND_COLORS.rebuildRed);
-        expect(flat(low.props.style).color).not.toBe(SCORE_BAND_COLORS.rebuild);
-    });
-
-    it('opts into the band ramp only for Money Scan', () => {
-        const word = render(<ScoreBlock score={84} colorMode="band" />).getByText('Excellent');
-        expect(flat(word.props.style).color).toBe(SCORE_BAND_COLORS.excellent);
-    });
-
-    it('renders red in Money Scan, but only below 45', () => {
-        const low = render(<ScoreBlock score={31} colorMode="band" allowRed />).getByText('Under pressure');
-        expect(flat(low.props.style).color).toBe(SCORE_BAND_COLORS.rebuildRed);
-        // 45 and up is colour-identical on both surfaces.
-        const mid = render(<ScoreBlock score={52} colorMode="band" allowRed />).getByText('Needs attention');
-        expect(flat(mid.props.style).color).toBe(SCORE_BAND_COLORS.mixed);
     });
 
     it('shows the reassurance line, confidence chip and delta chip only when given one', () => {
