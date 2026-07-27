@@ -1,116 +1,90 @@
-# Stash AI Marketing Site — Design System
+# Stash AI Marketing Site — Design System v2
 
-> Source: Google Stitch, generated 2026-05-20 from the brand brief in this repo.
-> Use as the source of truth when designing/coding the remaining pages (features, pricing, atlas, trust, support, about, privacy, terms, 404).
+> v2 "Ethereal Glass" redesign, 2026-07-27. Supersedes the Stitch-generated v1 (Tailwind CDN + Inter + Material Symbols).
+> All four pages are self-contained HTML — hand-written CSS in a `<style>` block per page, **no Tailwind, no icon fonts, no JS frameworks**. Icons are inline SVG, stroke 1.1–1.6.
 
 ## Brand mood
 
-"Quiet confidence." Targets a financially conscious UK audience that values precision without the anxiety typical of banking interfaces. Calm, professional, distinctly British — Monzo's warmth + Mercury's restraint + Apple Health's quietness.
+"Quiet confidence, after dark." OLED-black fintech with an emerald aurora — glassy cards, hairline borders, film grain, editorial serif accents. Premium-agency register, not template. Honest-content rules still apply: no invented testimonials, no fake numbers presented as real (the affordability demo is labelled "Illustrative demo").
 
-## Colors (Tailwind config in `index.html`)
+## Tokens (CSS custom properties, defined per page)
 
-| Token | Hex | Use |
+| Token | Value | Use |
 |---|---|---|
-| `surface-bg` | `#111827` | Page background (canonical from `app.json`) |
-| `background` / `surface-dim` | `#0c1322` | Deeper layer for elevation contrast |
-| `surface-container` | `#1F2937` | Cards, modals, raised UI |
-| `surface-container-high` | `#232a3a` | Hover/active surfaces |
-| `surface-container-lowest` | `#070e1d` | Lowest layer (footer, sub-hero) |
-| `primary` / `primary-fixed-dim` | `#4edea3` | Light emerald — text on dark for accents |
-| `primary-container` | `#10B981` | **Canonical emerald** from `app.json` — primary CTAs |
-| `secondary` | `#ffb95f` | Warm amber — emotional warmth, "Sunset" gradient start |
-| `text-primary` | `#F9FAFB` | Body text on dark |
-| `text-secondary` | `#9CA3AF` | Secondary metadata, labels |
-| `border-muted` | `#374151` | Card outlines, low-contrast borders |
-| `sunset-start` → `sunset-end` | `#F59E0B` → `#EF4444` | Reserved gradient for "savings goal reached" moments |
+| `--bg` | `#04070c` | Page background (OLED blue-black) |
+| `--ink` | `#f2f6fb` | Primary text |
+| `--ink-2` | `#a4b0c0` | Secondary text |
+| `--ink-3` | `#667183` | Tertiary/meta text |
+| `--line` / `--line-2` | `rgba(255,255,255,.08 / .14)` | Hairline borders (never solid gray) |
+| `--glass` / `--glass-2` | `rgba(255,255,255,.035 / .06)` | Glass card fills |
+| `--em` | `#10B981` | Canonical emerald — CTAs, verdict green |
+| `--em-bright` | `#43e5a0` | Emerald accents on dark text |
+| `--em-ink` | `#03291c` | Text on emerald |
+| `--amber` / `--red` | `#fbbf24` / `#f87171` | Verdict amber/red only |
+| `--ease` | `cubic-bezier(0.22,1,0.36,1)` | Entry/reveal motion |
+| `--ease-snap` | `cubic-bezier(0.32,0.72,0,1)` | Hover/press motion |
 
-**Rule:** primary emerald `#10B981` only for positive financial actions and primary CTAs. The Sunset gradient is reserved for celebratory micro-moments — using it elsewhere dilutes its impact.
+**Rule:** emerald stays reserved for positive/primary actions; amber+red appear only as verdict colors and the goal page's sunset ring.
 
 ## Typography
 
-**Inter only.** Variable weights 400–700, plus 900 for footer brand mark. Headlines tight-tracked (-0.01 to -0.02em letter-spacing), body generous line-height (1.5–1.6).
+| Role | Font | Source |
+|---|---|---|
+| Display/headlines | **Clash Display** 500–700 | Fontshare CDN |
+| Body/UI | **Geist** 400–600 | Google Fonts |
+| Accent italics | **Instrument Serif** italic | Google Fonts (index only) |
 
-| Token | Size | Weight | Line height |
-|---|---|---|---|
-| `display-lg` | 48px | 700 | 1.1 |
-| `headline-lg` | 32px | 600 | 1.2 |
-| `headline-lg-mobile` | 24px | 600 | 1.2 |
-| `currency-display` | 40px | 500 | 1.0 (use tabular-nums) |
-| `body-lg` | 18px | 400 | 1.6 |
-| `body-md` | 16px | 400 | 1.5 |
-| `label-sm` | 12px | 600 | 1.0, +0.05em tracking |
+Headlines: `letter-spacing -0.02em`, `line-height 1.04–1.15`, `text-wrap: balance`. One serif-italic accent word per headline (`.serif-accent`, emerald). Money amounts use `font-variant-numeric: tabular-nums`; invite codes use `ui-monospace`.
 
-**Critical:** all £ amounts must use Tailwind's `tabular-nums` utility so column alignment works in lists.
+## Core components
 
-## Shape language
+- **Double-bezel card**: `.shell` (glass fill, hairline, radius 24–28px, padding 7–8px) wrapping `.core` (gradient fill, inner top highlight, concentric smaller radius). Every major card uses this.
+- **Pill buttons**: `.btn-primary` — emerald pill with nested `.btn-orb` circle holding the ↗ arrow (button-in-button); hover lifts + orb translates diagonally. `.btn-ghost` glass pill. `.btn-block` full-width variant on funnel pages.
+- **Eyebrow**: glowing-dot pill, `0.68rem`, `letter-spacing 0.22em`, uppercase, before every section heading.
+- **Phone frame**: CSS-built iPhone (radius 54px, gradient bezel, Dynamic Island div) around real app screenshots (`img/*.jpg`, 368×800).
+- **Verdict pills**: `.vp-red/.vp-amber/.vp-green` — glowing-dot pills used in the demo and floating hero chips.
 
-- Base radius `0.5rem` (8px) for buttons, inputs
-- `rounded-xl` (12px) for raised buttons / hero CTAs
-- `rounded-2xl` / `rounded-3xl` for cards in the bento grid
-- `rounded-full` only for pill chips and avatar containers
+## Motion
 
-## Spacing rhythm
+- Scroll reveals: `[data-reveal]` fade-up 28px + blur(10px) → clear over 1s `--ease`, staggered via inline `--d`; driven by IntersectionObserver. **Hidden-tab loads reveal everything statically** (background-tab opens, prerender, crawlers).
+- Smooth anchor scrolling is enabled one frame AFTER load (`html.smooth`) so deep links jump instantly instead of animating from the top.
+- Ambient: phone float (9s), chip floats (7–8s, staggered), marquee (46s linear), Solon orb pulse, waveform bars.
+- Everything transform/opacity only; full `prefers-reduced-motion` kill switch on every page.
 
-8px unit. Stack scale: 8 (related), 16 (within card), 32 (between sections), 64+ (hero / section bleed). Container margin 24px on mobile, max-width 1200px on desktop.
+## Index page structure
 
-## Components (canonical patterns)
+Nav (floating glass pill, sentinel-driven scrolled state, hamburger → full-screen staggered overlay) → Hero (editorial split + phone + floating verdict chips) → marquee band ("moments Stash catches") → **interactive affordability demo** (3 canned scenarios, RAG verdicts, `?demo=0|1|2` deep-linkable, `aria-live`) → How it works (3 numbered steps + tilted phone collage) → Solon (call card: orb, waveform, timestamped transcript + weekly-overview phone) → Manifesto (numbered hairline rows) → Bento (12-col: Atlas 7 + Receipt 5 / Split 4 + Subs 4 + Goals 4) → Pricing (Free + Pro w/ emerald ring glow) → Trust (incl. the $17M FTC contrast line) → Early days (honest "reserved for real stories" slot) → About/final CTA → footer with ghost outlined "STASH" wordmark.
 
-**Primary button:** `bg-primary-container text-on-primary-container px-8 py-4 rounded-xl font-semibold hover:brightness-110 active:scale-95 transition-all duration-150 focus-ring shadow-lg shadow-primary-container/20`
+## Funnel pages (join / invite-goal / invite-friend)
 
-**Secondary / disabled pill:** `px-6 py-4 rounded-xl border border-border-muted text-text-secondary bg-surface-container-low cursor-not-allowed` (used for "Google Play (Coming Soon)" today)
+Same shell, single centered column (max 420px). **JS contracts are load-bearing — do not rename these IDs**: `headline subhead invite-code-display copy-btn open-app-btn preview-*` (join/goal), `active-state expired-state invite-code sender-name sender-username avatar-circle mutual-chip` (friend). The goal page's subhead `<p>` must remain the h1's *direct* next sibling (`h1.nextElementSibling` in JS). Tailwind-era JS compat shims kept in CSS: `.hidden{display:none!important}`, `.flex{display:flex}`, `.avatar-img`. Copy feedback = `.copied` class toggle (two inline SVGs), not icon-font text swap. Goal page's sunset ring is decorative-only (a partial fill would falsely imply the goal is X% funded).
 
-**Card:** `bg-surface-container p-8 rounded-2xl border border-border-muted/50 hover:border-primary/30 transition-colors`
+Preview cards start `hidden` and are populated by the live `invite-preview` Supabase edge function (anon key baked into each page); any fetch failure leaves the generic copy + download funnel intact — never a dead-end.
 
-**Sticky nav:** `sticky top-0 bg-background/80 backdrop-blur-md z-50` with logo on left, links centre/right, CTA pill far right.
-
-**Focus ring:** `outline: 2px solid #10B981; outline-offset: 2px` on `:focus-visible` — applied via the `.focus-ring` class.
-
-**Skip-to-content link:** off-screen at `top: -40px`, revealed to `top: 0` on focus. Already wired in `index.html`.
-
-## Accessibility floor
-
-WCAG 2.2 AA: 4.5:1 body contrast against `#111827` (achieved with `#F9FAFB` primary, `#9CA3AF` secondary at body weight). All interactive elements must have visible focus state. Skip-link present.
-
-## What Stitch delivered + what's missing
-
-✅ Home (`/`) — `index.html` (desktop, mobile-responsive via Tailwind)
-✅ Design system — this file
-✅ Split Bill invite (`/join/<CODE>` default) — `join.html` (Stitch 2026-05-20 batch 2)
-✅ Shared Goal invite (`/join/<CODE>?k=goal`) — `invite-goal.html` (Stitch 2026-05-20 batch 2)
-✅ Friend Request invite (`/friend/<CODE>`) — `invite-friend.html` (Stitch 2026-05-20 batch 2; active + expired states)
-❌ Features (`/features`)
-❌ Atlas (`/atlas`)
-❌ Pricing (`/pricing`)
-❌ Trust (`/trust`)
-❌ Support (`/support`)
-❌ About (`/about`)
-❌ Privacy (`/privacy`) — currently redirects to Notion via footer link
-❌ Terms (`/terms`) — currently redirects to Notion via footer link
-❌ 404 (`/_not-found`)
-
-When commissioning the rest, give Stitch this file as context so the new pages stay consistent.
-
-## Routing (Vercel + Netlify)
-
-The three invite pages are wired via query-conditioned rewrites:
+## Routing (Vercel + Netlify) — order matters
 
 | URL | Serves | Why |
 |---|---|---|
 | `/join/<CODE>` (no `?k=`) | `join.html` | Default / split-bill invite |
 | `/join/<CODE>?k=split` | `join.html` | Explicit split-bill invite |
 | `/join/<CODE>?k=goal` | `invite-goal.html` | Shared-goal invite (Vercel `has` matcher + Netlify `query` matcher) |
-| `/friend/<CODE>` | `invite-friend.html` | Friend request landing (NOT yet wired in the app) |
+| `/friend/<CODE>` | `invite-friend.html` | Legacy friend landing (code in path) |
+| `/add-friend/<username>?ref=<CODE>` | `invite-friend.html` | Real friend invite links (code in query) |
 
-The order in `vercel.json.rewrites` and `_redirects` matters — the `?k=goal` rule MUST precede the catch-all `/join/(.*)` rule, otherwise the catch-all matches first and goal invites silently land on the split-bill page.
+The `?k=goal` rule MUST precede the catch-all `/join/(.*)` rule in `vercel.json` and `_redirects`, otherwise goal invites silently land on the split-bill page.
 
-## Preview cards — known TODO
+## Performance & SEO
 
-All three invite pages have a `#preview-card` (or equivalent) DOM block that is `hidden` by default. They were designed by Stitch with realistic-looking sample data ("Japan Trip 2025", "Dinner at The Wolseley", "Alex M."). We intentionally hide them because:
+Single-file pages; only external requests are the two font CDNs and screenshots. Hero image preloaded + `fetchpriority=high`, others lazy. Global `img { height: auto }` guards against attribute-height distortion. JSON-LD `SoftwareApplication` on index; OG/Twitter/canonical/Apple smart banner preserved; funnel pages `noindex`. Inline SVG favicon (emerald S).
 
-- No public preview endpoint exists today
-- Showing fake data to a real invite recipient would be misleading (their invite is for "Wedding Fund", not "Japan Trip")
+## Accessibility floor
 
-When the public preview endpoints ship (likely a Vercel Edge Function calling `get_goal_preview_by_code` with the service role), the JS at the bottom of each page should:
-1. Fetch `/api/preview/<kind>/<code>`
-2. On success: populate the fields and remove the `hidden` class
-3. On failure: leave the card hidden — never block the CTA
+WCAG 2.2 AA contrast on `--bg`; visible `:focus-visible` rings everywhere; skip-links on all pages; demo stage is `aria-live="polite"`; decorative art is `aria-hidden`; reduced-motion honored.
+
+## Local preview
+
+`.claude/launch.json` → "marketing-site" (port 8766) mirrors the Vercel rewrites above, including `?k=goal`.
+
+## Still-unbuilt pages
+
+Features / Atlas / Pricing / Trust / Support / About standalone pages, self-hosted Privacy + Terms (currently Notion links), and a 404. Build them from this file's tokens + components.
