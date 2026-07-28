@@ -261,6 +261,8 @@ export const EN_STRINGS = {
     challenges_subtitle: 'Do something hard with your friends. Everyone sees who made it — nobody sees anyone’s money.',
     challenges_empty_title: 'No challenges yet',
     challenges_empty_body: 'Pick one, invite a couple of friends, find out who actually sticks to it.',
+    challenges_unavailable_title: 'Challenges aren\'t switched on yet',
+    challenges_unavailable_body: 'This one needs a database update that hasn\'t been applied yet. Nothing you can do from here — it\'ll show up on its own once it lands.',
     challenges_new_cta: 'Start a challenge',
     challenges_join_cta: 'Join with a code',
     challenges_active_label: 'Running now',

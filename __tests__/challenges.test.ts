@@ -553,6 +553,78 @@ describe('privacy: cross-user amounts are unreachable', () => {
     });
 });
 
+// ─── Dormant-until-migrated ──────────────────────────────────────────────────
+//
+// The migration is applied by the user, not the client, so the client ships
+// first and must stay dormant until the schema exists. The original build got
+// half of this right: the store swallowed the missing-table error, but the
+// surfaces never asked, so a DB with no challenge tables still advertised the
+// feature on the Friends tab and offered a create button that could only fail.
+//
+// "Empty list" and "no such table" are the same value to a caller, which is
+// precisely why availability has to be its own signal. These tests pin the
+// surfaces to that signal rather than to an empty list.
+
+describe('dormant until the migration is applied', () => {
+    const root = join(__dirname, '..');
+    const store = readFileSync(join(root, 'lib/challengeStore.ts'), 'utf8');
+    const hooks = readFileSync(join(root, 'hooks/useChallenges.ts'), 'utf8');
+    const availabilityHook = readFileSync(join(root, 'hooks/useChallengesAvailable.ts'), 'utf8');
+    const friends = readFileSync(join(root, 'app/(tabs)/friends.tsx'), 'utf8');
+    const hub = readFileSync(join(root, 'app/challenges/index.tsx'), 'utf8');
+
+    it('exposes availability as its own signal, not an empty list', () => {
+        expect(store).toMatch(/export async function challengesAvailable\(\)/);
+        expect(store).toMatch(/export function resetChallengesAvailability\(\)/);
+    });
+
+    it('treats a missing table as unavailable but a transient error as unknown', () => {
+        // A dropped connection must not hide the feature for the whole session:
+        // only isMissingTableError may latch the cache to false.
+        const probe = store.slice(store.indexOf('export async function challengesAvailable'));
+        expect(probe).toMatch(/isMissingTableError\(error\)[\s\S]{0,120}noteAvailability\(false\)/);
+    });
+
+    it('hides the Friends entry row until availability is known to be true', () => {
+        // Strictly `=== true`: `null` (still resolving) must render nothing, or
+        // the row flashes in and then vanishes on an un-migrated database.
+        expect(friends).toMatch(/challengesAvailable === true \?/);
+        expect(friends).toMatch(/useChallengesAvailable/);
+    });
+
+    it('gates the hub on availability rather than on an empty list', () => {
+        expect(hub).toMatch(/available === false \?/);
+        // The create CTA must not be the thing an un-migrated user is offered.
+        const unavailableBranch = hub.slice(
+            hub.indexOf('available === false ?'),
+            hub.indexOf('challenges_subtitle'),
+        );
+        expect(unavailableBranch).toMatch(/challenges_unavailable_title/);
+        expect(unavailableBranch).not.toMatch(/challenges_new_cta/);
+    });
+
+    it('surfaces availability through the hub hook', () => {
+        expect(hooks).toMatch(/available: boolean \| null/);
+        expect(availabilityHook).toMatch(/export function useChallengesAvailable\(\)/);
+    });
+
+    it('keeps the availability hook free of the analytics import chain', () => {
+        // The Friends tab imports this module; pulling lib/analytics in behind
+        // it drags posthog + expo-modules-core into a screen that needs neither
+        // and breaks unrelated tests at load time.
+        expect(availabilityHook).not.toMatch(/from '\.\.\/lib\/analytics'/);
+        expect(friends).toMatch(/hooks\/useChallengesAvailable/);
+    });
+
+    it('has an unavailable string in every locale', () => {
+        const strings = readFileSync(join(root, 'constants/i18n/strings.ts'), 'utf8');
+        const titles = strings.match(/challenges_unavailable_title:/g) ?? [];
+        const empties = strings.match(/challenges_empty_title:/g) ?? [];
+        // One per locale, matching the coverage of the string it sits beside.
+        expect(titles.length).toBe(empties.length);
+    });
+});
+
 // ─── The client ↔ server mirror ──────────────────────────────────────────────
 
 describe('server mirror stays in step', () => {

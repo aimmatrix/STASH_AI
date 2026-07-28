@@ -11,6 +11,12 @@
 //     the feature is simply dormant. `isMissingTableError` is the one place
 //     that rule lives (same arrangement as lib/runwayStore.ts).
 //
+//     Returning empty is not enough on its own: "the migration is missing" and
+//     "you are in no challenges" are the same value, and a UI that cannot tell
+//     them apart advertises a feature that cannot work. `challengesAvailable()`
+//     below is the signal that separates them — surfaces MUST gate on it rather
+//     than inferring availability from an empty list.
+//
 //  2. NEVER SELECT `spent`. Day results are read from the
 //     `challenge_day_results` view, which does not expose the column, and
 //     `authenticated` has no grant on it anyway — a stray `select('spent')`
@@ -49,6 +55,69 @@ function isMissingTableError(
     if (error.code === '42P01' || error.code === 'PGRST205') return true;
     const msg = (error.message ?? '').toLowerCase();
     return msg.includes('does not exist') || msg.includes('schema cache');
+}
+
+// ─── Availability ────────────────────────────────────────────────────────────
+//
+// Whether the challenges schema exists at all. Cached for the lifetime of the
+// JS context: applying a migration restarts nothing on the client, but it is a
+// deliberate act by the user, and a stale `false` costs one app reload rather
+// than a wrong number. `resetChallengesAvailability()` exists for tests and for
+// the sign-out path, where the next account deserves a clean probe.
+
+let availabilityCache: boolean | null = null;
+let availabilityInFlight: Promise<boolean> | null = null;
+
+/** Record what a real query just told us, so the probe is usually free. */
+function noteAvailability(available: boolean): void {
+    availabilityCache = available;
+}
+
+/** Clear the cached probe. Called on sign-out and by tests. */
+export function resetChallengesAvailability(): void {
+    availabilityCache = null;
+    availabilityInFlight = null;
+}
+
+/**
+ * True when the challenges tables exist. Never throws.
+ *
+ * Surfaces that offer challenges — the Friends entry row, the hub's create and
+ * join affordances — must gate on this. An empty challenge list means nothing
+ * on its own: it is equally what a brand-new user sees.
+ */
+export async function challengesAvailable(): Promise<boolean> {
+    if (availabilityCache !== null) return availabilityCache;
+    if (availabilityInFlight) return availabilityInFlight;
+
+    availabilityInFlight = (async () => {
+        try {
+            // head+count touches no rows; RLS returning zero rows is still a
+            // successful query, which is exactly the "table exists" signal.
+            const { error } = await supabase
+                .from('challenges')
+                .select('id', { count: 'exact', head: true })
+                .limit(1);
+            // A non-missing-table error (offline, auth) is not proof of absence:
+            // stay unknown so the next call retries rather than hiding the
+            // feature for the rest of the session over a dropped connection.
+            if (error) {
+                if (isMissingTableError(error)) {
+                    noteAvailability(false);
+                    return false;
+                }
+                return true;
+            }
+            noteAvailability(true);
+            return true;
+        } catch {
+            return true;
+        } finally {
+            availabilityInFlight = null;
+        }
+    })();
+
+    return availabilityInFlight;
 }
 
 /**
@@ -126,10 +195,16 @@ export async function fetchMyChallenges(userId: string): Promise<ChallengeRecord
             .eq('user_id', userId)
             .neq('status', 'left');
         if (memberErr) {
-            if (isMissingTableError(memberErr)) return [];
+            if (isMissingTableError(memberErr)) {
+                noteAvailability(false);
+                return [];
+            }
             console.error('[challengeStore] members fetch failed', memberErr);
             return [];
         }
+        // The query succeeded, so the schema is there — record it and save the
+        // hub a second round-trip.
+        noteAvailability(true);
         const ids = (memberRows ?? []).map(r => (r as { challenge_id: string }).challenge_id);
         if (ids.length === 0) return [];
 
@@ -139,7 +214,10 @@ export async function fetchMyChallenges(userId: string): Promise<ChallengeRecord
             .in('id', ids)
             .order('created_at', { ascending: false });
         if (error) {
-            if (isMissingTableError(error)) return [];
+            if (isMissingTableError(error)) {
+                noteAvailability(false);
+                return [];
+            }
             console.error('[challengeStore] challenges fetch failed', error);
             return [];
         }

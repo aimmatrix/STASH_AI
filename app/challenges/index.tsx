@@ -41,7 +41,7 @@ export default function ChallengesHubScreen() {
     const router = useRouter();
     const { user } = useAuth();
     const { viewerIsPro } = useProStatus();
-    const { active, past, activeCreatedCount, loading, refresh } = useChallenges(user?.id);
+    const { active, past, activeCreatedCount, available, loading, refresh } = useChallenges(user?.id);
 
     const [code, setCode] = useState('');
     const [joining, setJoining] = useState(false);
@@ -105,6 +105,24 @@ export default function ChallengesHubScreen() {
             </View>
 
             <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+                {/* The migration is applied by the user, not the client. Until
+                    it lands, say so plainly instead of showing the ordinary
+                    "no challenges yet" empty state next to a create button that
+                    cannot succeed — "the feature isn't switched on" and "you
+                    haven't joined anything" are different sentences and the
+                    user can only act on one of them.
+
+                    Reachable by deep link even though the Friends entry row is
+                    hidden in this state, which is exactly why the hub repeats
+                    the check rather than trusting its caller. */}
+                {available === false ? (
+                    <View style={styles.empty}>
+                        <Trophy size={28} color={COLORS.textMuted} />
+                        <Text style={styles.emptyTitle}>{t('challenges_unavailable_title')}</Text>
+                        <Text style={styles.emptyBody}>{t('challenges_unavailable_body')}</Text>
+                    </View>
+                ) : (
+                <>
                 <Text style={styles.subtitle}>{t('challenges_subtitle')}</Text>
 
                 <Pressable
@@ -210,6 +228,8 @@ export default function ChallengesHubScreen() {
                 )}
 
                 <Text style={styles.privacy}>{t('challenge_privacy_footer')}</Text>
+                </>
+                )}
             </ScrollView>
         </SafeAreaView>
     );

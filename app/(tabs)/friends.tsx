@@ -42,6 +42,9 @@ import {
     type UserSearchHit,
 } from '../../hooks/useFriends';
 import { useSharedGoalCounts } from '../../hooks/useSharedGoalCounts';
+// Imported from its own module, not hooks/useChallenges: that file pulls in
+// lib/analytics → posthog, which this screen has no need for.
+import { useChallengesAvailable } from '../../hooks/useChallengesAvailable';
 import { confirmAction } from '../../lib/webConfirm';
 import { shareInvite } from '../../lib/referral';
 import { useAuth } from '../../context/AuthContext';
@@ -76,6 +79,8 @@ export default function FriendsScreen() {
     const { data, loading, error, refresh } = useFriends();
     const { username: myUsername, nickname: myNickname } = useAuth();
     const { isOnline } = useNetwork();
+    // null until resolved — see the entry row below for why that matters.
+    const challengesAvailable = useChallengesAvailable();
     const c = useFriendsCopy();
 
     const [query, setQuery] = useState('');
@@ -339,25 +344,34 @@ export default function FriendsScreen() {
         <View style={styles.defaultBody}>
             {/* Group challenges live here as well as in their own hub: the
                 feature only works with people you already know, and this is the
-                screen where those people are. */}
-            <Pressable
-                onPress={() => {
-                    void Haptics.selectionAsync().catch(() => { });
-                    router.push('/challenges');
-                }}
-                accessibilityRole="button"
-                accessibilityLabel={c.screen.groupChallenges}
-                style={styles.challengeRow}
-            >
-                <View style={styles.challengeIcon}>
-                    <Trophy size={18} color={F.accent} strokeWidth={2.2} />
-                </View>
-                <View style={styles.challengeText}>
-                    <Text style={styles.challengeTitle}>{c.screen.groupChallenges}</Text>
-                    <Text style={styles.challengeDesc}>{c.screen.groupChallengesDesc}</Text>
-                </View>
-                <ChevronRight size={18} color={F.textTertiary} strokeWidth={2.2} />
-            </Pressable>
+                screen where those people are.
+
+                Hidden outright until the challenges migration is applied —
+                this is the feature's main discovery path, and an entry point
+                that leads to a hub where nothing can be created reads as a
+                broken feature rather than a dormant one. `null` (still
+                resolving) renders nothing, so the row never flashes in and
+                then disappears. */}
+            {challengesAvailable === true ? (
+                <Pressable
+                    onPress={() => {
+                        void Haptics.selectionAsync().catch(() => { });
+                        router.push('/challenges');
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={c.screen.groupChallenges}
+                    style={styles.challengeRow}
+                >
+                    <View style={styles.challengeIcon}>
+                        <Trophy size={18} color={F.accent} strokeWidth={2.2} />
+                    </View>
+                    <View style={styles.challengeText}>
+                        <Text style={styles.challengeTitle}>{c.screen.groupChallenges}</Text>
+                        <Text style={styles.challengeDesc}>{c.screen.groupChallengesDesc}</Text>
+                    </View>
+                    <ChevronRight size={18} color={F.textTertiary} strokeWidth={2.2} />
+                </Pressable>
+            ) : null}
 
             <RequestsSection
                 incoming={data.incoming_pending}

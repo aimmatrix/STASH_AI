@@ -28,6 +28,7 @@ import {
     type ChallengeStanding,
 } from '../lib/challenges';
 import {
+    challengesAvailable,
     closeChallenge,
     countActiveCreated,
     fetchChallenge,
@@ -40,6 +41,11 @@ import {
     type MemberProfile,
 } from '../lib/challengeStore';
 
+// Availability lives in its own module so the Friends tab can ask the question
+// without importing lib/analytics through this file. Re-exported here because
+// this is where a reader looks for it.
+export { useChallengesAvailable } from './useChallengesAvailable';
+
 // ─── Hub ─────────────────────────────────────────────────────────────────────
 
 export interface ChallengesListValue {
@@ -47,6 +53,13 @@ export interface ChallengesListValue {
     past: ChallengeRecord[];
     /** Active challenges this user CREATED — the free-tier counter. */
     activeCreatedCount: number;
+    /**
+     * False when the challenges migration has not been applied. An empty
+     * `active`/`past` says nothing about this on its own — a new user's list is
+     * empty too — so the hub gates its create/join affordances on this flag.
+     * `null` while still resolving.
+     */
+    available: boolean | null;
     loading: boolean;
     refresh: () => Promise<void>;
 }
@@ -54,6 +67,7 @@ export interface ChallengesListValue {
 export function useChallenges(userId: string | undefined): ChallengesListValue {
     const [rows, setRows] = useState<ChallengeRecord[]>([]);
     const [activeCreatedCount, setActiveCreatedCount] = useState(0);
+    const [available, setAvailable] = useState<boolean | null>(null);
     const [loading, setLoading] = useState(true);
 
     const load = useCallback(async () => {
@@ -69,6 +83,9 @@ export function useChallenges(userId: string | undefined): ChallengesListValue {
         ]);
         setRows(list);
         setActiveCreatedCount(created);
+        // Resolved after the reads: they populate the availability cache, so
+        // this is normally answered without another round-trip.
+        setAvailable(await challengesAvailable());
         setLoading(false);
     }, [userId]);
 
@@ -91,7 +108,7 @@ export function useChallenges(userId: string | undefined): ChallengesListValue {
         return { active: a, past: p };
     }, [rows]);
 
-    return { active, past, activeCreatedCount, loading, refresh: load };
+    return { active, past, activeCreatedCount, available, loading, refresh: load };
 }
 
 // ─── One challenge ───────────────────────────────────────────────────────────
