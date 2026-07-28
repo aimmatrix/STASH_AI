@@ -8,6 +8,9 @@ import { SUPPORTED_CURRENCIES, currencyFractionDigits, currencyMinorUnitFactor }
 import { formatBalance } from './banking/trueLayer';
 import { invokeAuthedFunction } from './functionAuth';
 import { monthlyAmountOf } from './subscriptionMath';
+import { coerceGoalPriority, compareGoalsByPriority } from './goalPriority';
+import { computeEventPace } from './goalDeadlines';
+import { isEventGoal } from './goalEvents';
 import { getAtlasPersonalityContext, type AtlasPersonality } from './financialPersonality';
 import type { CategorySpendingHistory } from './categorySpendingHistory';
 import type { NearbyPlacesData } from './nearbyTypes';
@@ -635,7 +638,10 @@ export interface AtlasFinancialContext {
     total_locked_in_pots: number;
     upcoming_obligations_total: number;
     pots: { name: string; amount_locked: number }[];
-    goals: { name: string; target_amount: number; current_amount: number; target_date?: string | null; is_shared?: boolean | null }[];
+    // `priority` is the user's own high/medium/low ranking, already resolved for
+    // this viewer (shared goals read their goal_member_prefs row). Atlas leads
+    // with HIGH goals and must not nag about LOW ones.
+    goals: { name: string; target_amount: number; current_amount: number; target_date?: string | null; is_shared?: boolean | null; priority?: string | null; kind?: string | null }[];
     upcoming_obligations: { name: string; total_amount: number; next_due_date: string }[];
     all_obligations: { name: string; total_amount: number; next_due_date: string; frequency: string }[];
     subscriptions?: { merchant: string; amount: number; cycle: string }[];
@@ -644,6 +650,14 @@ export interface AtlasFinancialContext {
     is_irregular_income?: boolean;
     has_income_estimate?: boolean;
     stretch_horizon_days?: number;
+    // How money reaches the user (profiles.income_mode). `income_mode_note` is a
+    // ready-made instruction line — null for salaried users, so the prompt is unchanged.
+    income_mode?: string;
+    income_mode_note?: string | null;
+    // Active lump-sum runway ("day 6/11 of making £120 last"). A ready-made
+    // instruction line, null when the user has no runway — so the prompt is
+    // byte-identical for everyone who isn't running one.
+    runway_note?: string | null;
     // Credit-card summary (cards live in bank_accounts with account_type='CREDIT_CARD').
     // balance_minor on a credit-card row is DEBT (positive = owed), NOT cash.
     total_credit_limit_minor?: number;
@@ -943,6 +957,12 @@ export const getAtlasResponse = async (
         monthly_income: context.monthly_income > 0
             ? `${cs}${context.monthly_income.toFixed(2)}`
             : 'not provided',
+        // How money reaches this user. Omitted entirely for salaried users so the
+        // existing prompt is byte-identical for them.
+        ...(context.income_mode_note
+            ? { income_mode: context.income_mode, income_mode_instruction: context.income_mode_note }
+            : {}),
+        ...(context.runway_note ? { runway_instruction: context.runway_note } : {}),
         currency: context.currency_code,
         region: context.region,
         safe_to_spend_today: `${cs}${context.safe_to_spend_today.toFixed(2)}`,
@@ -967,17 +987,43 @@ export const getAtlasResponse = async (
             name: p.name,
             saved: `${cs}${p.amount_locked.toFixed(2)}`,
         })),
-        goals: context.goals.map(g => ({
-            name: g.name,
-            ...(g.is_shared ? { type: 'shared' } : {}),
-            target: `${cs}${g.target_amount.toFixed(2)}`,
-            saved: `${cs}${g.current_amount.toFixed(2)}`,
-            remaining: `${cs}${Math.max(0, g.target_amount - g.current_amount).toFixed(2)}`,
-            ...(g.target_date ? {
-                deadline: new Date(g.target_date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }),
-                months_remaining: Math.max(1, Math.ceil((new Date(g.target_date).getTime() - Date.now()) / (1000 * 60 * 60 * 24 * 30))),
-            } : {}),
-        })),
+        // Sorted HIGH → MEDIUM → LOW so the model reads the goals that matter
+        // first; `priority` is stated explicitly so it can say "your HIGH-priority
+        // concert fund" and leave LOW goals alone.
+        goals: [...context.goals]
+            .sort((a, b) => compareGoalsByPriority(
+                coerceGoalPriority(a.priority),
+                coerceGoalPriority(b.priority),
+            ))
+            .map(g => ({
+                name: g.name,
+                priority: coerceGoalPriority(g.priority),
+                ...(g.is_shared ? { type: 'shared' } : {}),
+                target: `${cs}${g.target_amount.toFixed(2)}`,
+                saved: `${cs}${g.current_amount.toFixed(2)}`,
+                remaining: `${cs}${Math.max(0, g.target_amount - g.current_amount).toFixed(2)}`,
+                ...(g.target_date ? {
+                    deadline: new Date(g.target_date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }),
+                    months_remaining: Math.max(1, Math.ceil((new Date(g.target_date).getTime() - Date.now()) / (1000 * 60 * 60 * 24 * 30))),
+                } : {}),
+                // Events carry the two numbers the user is actually holding in
+                // their head — how many sleeps, and what it costs per week from
+                // here. Months-remaining is useless for something 24 days away.
+                ...(isEventGoal(g) ? (() => {
+                    const pace = computeEventPace({
+                        target_amount: g.target_amount,
+                        current_amount: g.current_amount,
+                        target_date: g.target_date,
+                        currency_code: context.currency_code,
+                    });
+                    return {
+                        type: 'event',
+                        days_away: pace.daysLeft,
+                        needs_per_week: pace.showWeekly ? `${cs}${pace.perWeek.toFixed(2)}` : null,
+                        behind_pace: pace.behind,
+                    };
+                })() : {}),
+            })),
         active_subscriptions: (context.subscriptions ?? []).map(s => ({
             merchant: s.merchant,
             amount: `${cs}${s.amount.toFixed(2)}/${s.cycle}`,

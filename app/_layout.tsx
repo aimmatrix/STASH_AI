@@ -16,6 +16,7 @@ import { InvitesBanner } from '../components/InvitesBanner';
 import { GoalInviteCard } from '../components/GoalInviteCard';
 import { presentGoalInviteCard } from '../lib/goalInviteStore';
 import { PENDING_INVITE_KEY } from './join-goal/[code]';
+import { PENDING_CHALLENGE_INVITE_KEY } from './join-challenge/[code]';
 import { parseInviteUrl } from '../lib/inviteLinks';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import 'react-native-reanimated';
@@ -49,6 +50,7 @@ import { AuthProvider, useAuth } from '../context/AuthContext';
 import { BiometricUnlockProvider, useBiometricUnlock } from '../context/BiometricUnlockContext';
 import { useInAppChatNotifier } from '../hooks/useInAppChatNotifier';
 import { CurrencyProvider } from '../context/CurrencyContext';
+import { IncomeModeProvider } from '../hooks/useIncomeMode';
 import { LanguageProvider } from '../context/LanguageContext';
 import { NetworkProvider } from '../context/NetworkContext';
 import { openGlobalPaywall, ProStatusProvider } from '../context/ProStatusContext';
@@ -758,10 +760,14 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
       <Stack.Screen name="(tabs)" />
       <Stack.Screen name="(auth)" />
       <Stack.Screen name="join-goal/[code]" />
+      <Stack.Screen name="join-challenge/[code]" />
       <Stack.Screen name="credit-card/[id]" />
       <Stack.Screen name="cashflow" />
       <Stack.Screen name="net-worth" />
       <Stack.Screen name="money-personality" />
+      <Stack.Screen name="runway" />
+      <Stack.Screen name="challenges" options={{ headerShown: false }} />
+      <Stack.Screen name="challenge-chat/[id]" options={{ headerShown: false }} />
       <Stack.Screen name="compare" />
       <Stack.Screen name="debt-help" />
       <Stack.Screen name="quick-expense" />
@@ -867,7 +873,11 @@ export default function RootLayout() {
       // matching route after auth.
       const invite = parseInviteUrl(url);
       if (invite) {
-        const key = invite.kind === 'split' ? PENDING_SPLIT_INVITE_KEY : PENDING_INVITE_KEY;
+        const key = invite.kind === 'split'
+          ? PENDING_SPLIT_INVITE_KEY
+          : invite.kind === 'challenge'
+            ? PENDING_CHALLENGE_INVITE_KEY
+            : PENDING_INVITE_KEY;
         AsyncStorage.setItem(key, invite.code).catch(() => {});
         return;
       }
@@ -979,6 +989,7 @@ export default function RootLayout() {
                   <BiometricUnlockProvider>
                   <CurrencyProvider>
                   <LanguageProvider>
+                  <IncomeModeProvider>
                   <ProStatusProvider>
                     <GoalsProvider>
                     <RootLayoutNav splashFinished={!showSplash} />
@@ -1002,6 +1013,7 @@ export default function RootLayout() {
                     {splashVisible && <AnimatedSplashScreen onFinish={handleSplashFinish} />}
                     </GoalsProvider>
                   </ProStatusProvider>
+                  </IncomeModeProvider>
                   </LanguageProvider>
                   </CurrencyProvider>
                   </BiometricUnlockProvider>

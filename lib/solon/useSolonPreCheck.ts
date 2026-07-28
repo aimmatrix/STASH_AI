@@ -45,6 +45,11 @@ export function useSolonPreCheck(amount: number, category: string): PreSpendResu
         const evaluated = evaluatePreSpendRules(amount, category, {
             safeToSpendToday: ctx.safeToSpendToday,
             recentOutflows: ctx.recentOutflows,
+            // An active runway is the tighter constraint — see PreSpendInput.
+            runwaySafeToSpendToday: ctx.runway ? ctx.runway.todaySafeToSpend : null,
+            // …and a near HIGH event is a claim on the money that today's
+            // safe-to-spend knows nothing about.
+            nearestHighEvent: ctx.nearestHighEvent,
         });
         return { ...evaluated, loading };
     }, [amount, category, ctx, loading, user]);

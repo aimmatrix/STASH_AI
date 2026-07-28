@@ -15,7 +15,9 @@ import { useCurrency } from '../../../context/CurrencyContext';
 import { canCreateGoal, getSubscriptionStatus } from '../../../lib/subscription';
 import { supabase } from '../../../lib/supabase';
 import { Analytics, markActivatedOnce } from '../../../lib/analytics';
-import { emitGoalsChanged, generateInviteCodeFallback } from '../../../lib/goals';
+import { emitGoalsChanged, generateInviteCodeFallback, isMissingPriorityColumn, setGoalPriority } from '../../../lib/goals';
+import { DEFAULT_GOAL_PRIORITY, type GoalPriority } from '../../../lib/goalPriority';
+import { GoalPrioritySelector } from '../../../components/GoalPrioritySelector';
 import { buildInviteUrl } from '../../../lib/inviteLinks';
 import { parseMoneyInput } from '../../../lib/parseMoneyInput';
 
@@ -44,6 +46,7 @@ export default function NewGoalScreen() {
     const [targetDate, setTargetDate] = useState<string>('');
     const [showDatePicker, setShowDatePicker] = useState(false);
     const [isShared, setIsShared] = useState(false);
+    const [priority, setPriority] = useState<GoalPriority>(DEFAULT_GOAL_PRIORITY);
     const [createdInviteCode, setCreatedInviteCode] = useState<string | null>(null);
     const [createdGoalId, setCreatedGoalId] = useState<string | null>(null);
     const scrollViewRef = useRef<ScrollView>(null);
@@ -115,6 +118,10 @@ export default function NewGoalScreen() {
                 // the amount and poisoning shared-goal FX conversions.
                 currency_code: currencyCode,
                 created_at: new Date().toISOString(),
+                // Owned, non-shared goals store priority on the row. A SHARED
+                // goal's priority is per-viewer, so it is written to
+                // goal_member_prefs after the insert (below) instead.
+                priority,
             };
 
             // Only include shared goal fields when toggled on
@@ -127,17 +134,39 @@ export default function NewGoalScreen() {
                 insertPayload.target_date = targetDate;
             }
 
-            const { data: insertedGoal, error } = await supabase
+            const insertGoal = () => supabase
                 .from('goals')
                 .insert(insertPayload)
                 .select('id, invite_code')
                 .single();
 
-            if (error) {
+            let { data: insertedGoal, error } = await insertGoal();
+
+            // Pre-migration DBs have no `priority` column. Drop it and create
+            // the goal anyway — losing the priority is far better than refusing
+            // to create the goal at all.
+            if (isMissingPriorityColumn(error)) {
+                delete insertPayload.priority;
+                ({ data: insertedGoal, error } = await insertGoal());
+            }
+
+            if (error || !insertedGoal) {
                 console.error('Error creating goal:', error);
-                Alert.alert('Something went wrong', error.message || 'We couldn\'t create your goal. Please try again.');
+                Alert.alert('Something went wrong', error?.message || 'We couldn\'t create your goal. Please try again.');
                 setLoading(false);
                 return;
+            }
+
+            // Shared goals resolve priority from the viewer's own prefs row, so
+            // mirror the creator's choice there too — otherwise their pick would
+            // only apply until the first time they changed it. Best-effort: the
+            // row's `priority` column is the fallback if this write fails.
+            if (isShared) {
+                await setGoalPriority(
+                    { id: insertedGoal.id, is_shared: true },
+                    priority,
+                    user.id,
+                );
             }
 
             // Signal goals list to refetch. Modal presentation keeps the parent
@@ -151,7 +180,9 @@ export default function NewGoalScreen() {
                 is_shared: isShared,
                 has_target_date: !!targetDate,
                 target_amount: amount,
+                priority,
             });
+            Analytics.goalPrioritySet({ priority, surface: 'create', at_creation: true });
             // Creating a goal is a core activation action — mark it so goal-only
             // users count as activated (the PMF activation definition). No-ops if
             // already activated.
@@ -365,6 +396,12 @@ export default function NewGoalScreen() {
                                 )}
                             </View>
                         )}
+                    </View>
+
+                    {/* Priority — decides where spare money goes first, so it
+                        sits right after the amount/deadline it competes on. */}
+                    <View style={styles.section}>
+                        <GoalPrioritySelector value={priority} onChange={setPriority} />
                     </View>
 
                     {/* Shared Goal Toggle */}

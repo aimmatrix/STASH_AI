@@ -79,6 +79,9 @@ export const mark = {
     payday: '#10b981',
     subscription: '#f59e0b',
     goal: '#fbbf24',
+    // Violet, matching the event card — a countdown to a real-world date reads
+    // differently from a savings deadline.
+    event: '#a78bfa',
     intended: '#7c8aa0',
 } as const;
 

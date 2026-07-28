@@ -38,6 +38,7 @@ import { supabase } from '../../lib/supabase';
 import { isCountableSpend, isForeignLinkedTxn } from '../../lib/transactionFilters';
 import { fetchGoalsForAiContext } from '../../lib/aiGoalsFetch';
 import { deriveLiquidCash, deriveSafeToSpend } from '../../lib/safeToSpend';
+import { effectiveIncomeMode, incomeModeAiContextLine, type IncomeMode } from '../../lib/incomeMode';
 import { buildCategorySpendingHistory, type CategorySpendingHistory } from '../../lib/categorySpendingHistory';
 import { computeMerchantAverages, type MerchantAverage } from '../../lib/merchantAverages';
 import { getNearbyCoords, type NearbyCoords } from '../../lib/locationService';
@@ -53,6 +54,9 @@ import { evaluateAffordability } from '../../lib/affordability';
 import type { AffordabilityResult } from '../../lib/affordability';
 import { getProductSuggestions } from '../../lib/productSuggestions';
 import type { ProductPick } from '../../lib/productSuggestions';
+import { useTranslation } from '../../context/LanguageContext';
+import FindMoneyCard from '../../components/FindMoneyCard';
+import { findMoney, isFindMoneyEmpty, type FindMoneyResult } from '../../lib/findMoney';
 import type { CashflowSummary } from '../../hooks/useCashflowSummary';
 import type { NetWorthResponse } from '../../hooks/useNetWorth';
 
@@ -217,6 +221,12 @@ interface Message {
     sendFailed?: boolean;
     /** Ephemeral assistant bubble — never persisted to chat_history. */
     localOnly?: boolean;
+    /**
+     * "Find me money" answer. Rendered as a structured card below the bubble
+     * (same pattern as places_data) — the deep links come from validated
+     * catalogue ids, never from the model's prose.
+     */
+    findMoney?: FindMoneyResult;
 }
 
 function detectPlannerIntent(text: string): 'pot' | 'goal' | null {
@@ -368,6 +378,8 @@ interface FinancialContext {
     firstName: string;
     // Irregular-income flags surfaced to Atlas so it adjusts framing
     isIrregularIncome: boolean;
+    incomeMode: string;
+    incomeModeNote: string | null;
     hasIncomeEstimate: boolean;
     stretchHorizonDays: number;
     // Credit-card summary — derived from bank_accounts rows where
@@ -491,7 +503,8 @@ const ThinkingLabel = memo(function ThinkingLabel({ labels }: { labels: readonly
 
 export default function Chat() {
     const { user } = useAuth();
-    const params = useLocalSearchParams<{ id?: string; ask?: string }>();
+    const { t } = useTranslation();
+    const params = useLocalSearchParams<{ id?: string; ask?: string; findMoney?: string }>();
     const persona: Persona = useMemo(() => resolvePersona(params.id), [params.id]);
     const personaMeta = PERSONA_META[persona];
     const insets = useSafeAreaInsets();
@@ -644,7 +657,7 @@ export default function Chat() {
                     const [profileRes, potsRes, goalsRes, obligationsRes, subsRes, cardsRes, alertsRes, cashAccountsRes, debitCardsRes] = await Promise.all([
                         supabase
                             .from('profiles')
-                            .select('monthly_income, monthly_budget, manual_wallet_balance, wallet_balance, currency_symbol, currency_code, region, full_name, pay_day, next_payday, working_days_only, pay_frequency, stretch_horizon_days')
+                            .select('monthly_income, monthly_budget, manual_wallet_balance, wallet_balance, currency_symbol, currency_code, region, full_name, pay_day, next_payday, working_days_only, pay_frequency, stretch_horizon_days, income_mode')
                             .eq('id', user.id)
                             .single(),
                         supabase
@@ -861,6 +874,10 @@ export default function Chat() {
                     const isIrregularIncome = isIrregularFrequency((profile as any)?.pay_frequency);
                     const hasEstimate = hasIncomeEstimate(profile);
                     const stretchHorizonDays = Number((profile as any)?.stretch_horizon_days) || 30;
+                    // How money actually reaches this user, so Atlas stops assuming a salary.
+                    const rawIncomeMode = (profile as any)?.income_mode as IncomeMode | null | undefined;
+                    const incomeMode = effectiveIncomeMode(rawIncomeMode);
+                    const incomeModeNote = incomeModeAiContextLine(rawIncomeMode);
 
                     // Daily safe-to-spend — THE single source of truth
                     // (lib/safeToSpend.ts), identical to the dashboard
@@ -1141,6 +1158,8 @@ export default function Chat() {
                         region: profile?.region ?? 'Unknown',
                         firstName: ((profile?.full_name ?? '') as string).trim().split(/\s+/)[0] ?? '',
                         isIrregularIncome,
+                        incomeMode,
+                        incomeModeNote,
                         hasIncomeEstimate: hasEstimate,
                         stretchHorizonDays,
                         totalCreditLimitMinor,
@@ -1761,6 +1780,8 @@ export default function Chat() {
                         subscriptions: context!.subscriptions,
                         user_name: context!.firstName,
                         is_irregular_income: context!.isIrregularIncome,
+                        income_mode: context!.incomeMode,
+                        income_mode_note: context!.incomeModeNote,
                         has_income_estimate: context!.hasIncomeEstimate,
                         stretch_horizon_days: context!.stretchHorizonDays,
                         total_credit_limit_minor: context!.totalCreditLimitMinor,
@@ -2149,6 +2170,80 @@ export default function Chat() {
         setInputText(text);
     }, []);
 
+    // ── "Find me money" quick action ────────────────────────────────────────
+    //
+    // Deliberately NOT routed through sendMessage: this is a structured
+    // one-shot (leaks + ideas + goal tie), not a chat turn, and its answer is a
+    // card rather than prose. It shares sendMessage's re-entry guard so the two
+    // can never run at once, and it costs one of the 5 free daily Atlas turns —
+    // that's enforced server-side in the gemini-proxy allowlist, not here.
+    const handleFindMoney = useCallback(async () => {
+        if (!user?.id || isSendingRef.current) return;
+        isSendingRef.current = true;
+        setSending(true);
+        try {
+            const result = await findMoney(user.id);
+            try {
+                Analytics.atlasFindMoneyUsed({
+                    income_mode: result.incomeMode,
+                    has_high_goal: result.hasHighGoal,
+                });
+            } catch { /* best-effort */ }
+
+            const opening = result.opening
+                || translateUiString("Here's what I can see from your side of things.");
+            const bubble: Message = {
+                id: `find-money-${Date.now()}`,
+                role: 'assistant',
+                // Local-only: this answer is a card, and persisting the opening
+                // line alone would replay as a stranded sentence with no card.
+                localOnly: true,
+                content: isFindMoneyEmpty(result)
+                    ? translateUiString("I couldn't find a solid leak in your spending right now — which is genuinely good news. The ideas below are the better bet.")
+                    : opening,
+                created_at: new Date().toISOString(),
+                conversation_id: currentConversationId ?? undefined,
+                findMoney: result,
+            };
+            setMessages(prev => [bubble, ...prev]);
+            await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => { });
+        } catch (error: any) {
+            if (__DEV__) console.error('Find money error:', error);
+            if (error?.message === 'ATLAS_QUOTA') {
+                setPaywallTrigger('atlas_limit');
+                setPaywallVisible(true);
+                return;
+            }
+            Alert.alert(translateUiString('Atlas'), t('find_money_failed'));
+        } finally {
+            setSending(false);
+            isSendingRef.current = false;
+            // Free users just spent one of their five — keep the counter honest.
+            if (isPro !== true) {
+                try {
+                    const check = await canUseAtlas();
+                    setAtlasResetAt(check.resetAt);
+                    if (check.limit !== Infinity) {
+                        setAtlasRemaining(Math.max(0, check.limit - check.used));
+                    }
+                } catch { /* non-fatal */ }
+            }
+        }
+    }, [user?.id, currentConversationId, isPro, t]);
+
+    // Deep link: stashai://assistant/atlas?findMoney=1 (from the hub's CTA).
+    // Fires exactly once, and only after the financial context has loaded — the
+    // answer is worthless without it.
+    const findMoneyFiredRef = useRef(false);
+    useEffect(() => {
+        if (findMoneyFiredRef.current) return;
+        if (params.findMoney !== '1' || persona !== 'atlas') return;
+        if (!context || sending) return;
+        findMoneyFiredRef.current = true;
+        try { router.setParams({ findMoney: '' } as never); } catch { /* non-fatal */ }
+        void handleFindMoney();
+    }, [params.findMoney, persona, context, sending, handleFindMoney]);
+
     // Atlas Nearby toggle — free users hit the paywall; Pro users get the
     // permission request (and a clear denial path) right when they tap the
     // pin, NOT discovered later at send time.
@@ -2388,6 +2483,11 @@ export default function Chat() {
                 {parsed?.places_data && Array.isArray(parsed.places_data.venues) && parsed.places_data.venues.length > 0 && (
                     <PlacesCard data={parsed.places_data} currencySymbol={context?.currencySymbol ?? '£'} />
                 )}
+
+                {/* "Find me money" — structured answer with validated deep
+                    links into the Get money in hub. Same contract as PlacesCard:
+                    renders from the parsed payload, never from the prose. */}
+                {item.findMoney && <FindMoneyCard result={item.findMoney} />}
 
                 {/* Inline planner action card */}
                 {item.plannerIntent && !item.plannerDismissed && (
@@ -2647,6 +2747,20 @@ export default function Chat() {
                         keyboardShouldPersistTaps="handled"
                         contentContainerStyle={styles.promptRow}
                     >
+                        {/* Leads the strip: for the no-income cohort this is the
+                            only question that matters, and it runs a dedicated
+                            action rather than arming the composer. */}
+                        <Pressable
+                            style={[styles.promptChip, styles.findMoneyChip]}
+                            onPress={handleFindMoney}
+                            accessibilityRole="button"
+                            accessibilityLabel={translateUiString('Find me money')}
+                            testID="atlas-find-money-chip"
+                        >
+                            <Text style={[styles.promptChipText, styles.findMoneyChipText]} numberOfLines={1}>
+                                {`💰 ${translateUiString('Find me money')}`}
+                            </Text>
+                        </Pressable>
                         {coachPromptChips.map((chip, i) => (
                             <Pressable
                                 key={i}
@@ -3090,6 +3204,14 @@ const styles = StyleSheet.create({
         fontSize: 13,
         fontFamily: 'Inter_600SemiBold',
         lineHeight: 16,
+    },
+    findMoneyChip: {
+        backgroundColor: 'rgba(245,158,11,0.14)',
+        borderColor: 'rgba(245,158,11,0.42)',
+    },
+    findMoneyChipText: {
+        color: '#F59E0B',
+        fontFamily: 'Inter_700Bold',
     },
     typingIndicator: {
         flexDirection: 'row',

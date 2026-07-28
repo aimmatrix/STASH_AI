@@ -7,15 +7,24 @@
  * 8px progress bar so four goals fit on one screen instead of one and a half.
  *
  * Three card variants, in ascending priority: base → top goal → completed.
+ *
+ * Plus one orthogonal variant: EVENT (goals.kind = 'event'). An event is the
+ * same row with a date and event framing, so it reuses this card wholesale —
+ * same progress bar, same quick-add rails, same shared/priority badges — and
+ * only swaps the deadline line for the number an event actually turns on:
+ * "£15/week to make it". See lib/goalEvents.ts.
  */
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { StyleSheet, View, ActivityIndicator } from 'react-native';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
-import { Calendar, Check, Star, Users } from 'lucide-react-native';
+import { Calendar, CalendarClock, Check, Star, Users } from 'lucide-react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
+import { GoalPriorityChip } from './GoalPriorityChip';
 import { formatMoney, SUPPORTED_CURRENCIES, type CurrencyCode } from '../constants/Currencies';
 import { Goal } from '../hooks/useGoals';
+import { computeEventPace } from '../lib/goalDeadlines';
+import { eventCountdownParts, isEventGoal } from '../lib/goalEvents';
 import { translateUiString } from '../lib/i18n/translationStore';
 
 /** The three one-tap top-up amounts on every active card. */
@@ -65,6 +74,12 @@ function formatDeadline(targetDate: string): { label: string; left: string } | n
     return { label, left };
 }
 
+/** "24 days" / "Tomorrow" / "Today" / "2 days ago" — the event countdown pill. */
+function formatCountdown(daysLeft: number): string {
+    const { text, count } = eventCountdownParts(daysLeft);
+    return count === null ? translateUiString(text) : `${count} ${translateUiString(text)}`;
+}
+
 export function GoalProgressCard({
     goal,
     currencySymbol = '$',
@@ -94,6 +109,23 @@ export function GoalProgressCard({
 
     const deadline = goal.target_date ? formatDeadline(goal.target_date) : null;
 
+    // Events lead with the weekly gap instead of the deadline label. Recomputed
+    // on every render — and therefore after every contribution — rather than
+    // cached, because a stale weekly number is worse than no number at all.
+    const isEvent = isEventGoal(goal);
+    const eventPace = useMemo(
+        () => (isEvent
+            ? computeEventPace({
+                target_amount: goal.target_amount,
+                current_amount: goal.current_amount,
+                target_date: goal.target_date,
+                created_at: goal.created_at,
+                currency_code: goalCurrency,
+            })
+            : null),
+        [isEvent, goal.target_amount, goal.current_amount, goal.target_date, goal.created_at, goalCurrency],
+    );
+
     const barWidth = useSharedValue(pct);
     useEffect(() => {
         barWidth.value = withTiming(pct, { duration: 550, easing: Easing.bezier(0.22, 1, 0.36, 1) });
@@ -117,8 +149,35 @@ export function GoalProgressCard({
                 <View style={styles.identityText}>
                     <Text style={styles.name} numberOfLines={1} translate={false}>{goal.name}</Text>
 
-                    {(isTop || goal.is_shared || completed) && (
+                    {(isTop || goal.is_shared || completed || isEvent || goal.priority === 'high' || goal.priority === 'medium') && (
                         <View style={styles.badgeRow}>
+                            {/* Priority marker first — it's what decides where the
+                                user's spare money goes, so it reads before the
+                                descriptive badges. Renders nothing for LOW. */}
+                            {!completed && <GoalPriorityChip priority={goal.priority} />}
+                            {/* Countdown pill — the whole point of an event is
+                                how close it is, so it outranks every descriptive
+                                badge below. */}
+                            {isEvent && eventPace && goal.target_date && (
+                                <View
+                                    style={[
+                                        styles.badge,
+                                        eventPace.passed ? styles.badgeNeutral : styles.badgeEvent,
+                                    ]}
+                                >
+                                    <CalendarClock
+                                        color={eventPace.passed ? '#AEBCC7' : '#C4B5FD'}
+                                        size={11}
+                                        strokeWidth={2.1}
+                                    />
+                                    <Text
+                                        style={eventPace.passed ? styles.badgeTextNeutral : styles.badgeTextEvent}
+                                        translate={false}
+                                    >
+                                        {formatCountdown(eventPace.daysLeft)}
+                                    </Text>
+                                </View>
+                            )}
                             {completed && (
                                 <View style={[styles.badge, styles.badgeAccentStrong]}>
                                     <Check color="#34D399" size={12} strokeWidth={2.6} />
@@ -163,12 +222,43 @@ export function GoalProgressCard({
                 )}
             </View>
 
+            {/* ---- Event pace: the one number that matters ---- */}
+            {isEvent && eventPace && !eventPace.passed && !completed && (
+                <View style={[styles.paceRow, eventPace.behind && styles.paceRowBehind]}>
+                    <Text
+                        style={[styles.paceText, eventPace.behind && styles.paceTextBehind]}
+                        translate={false}
+                    >
+                        {eventPace.showWeekly
+                            ? (eventPace.behind
+                                // Behind the line it was created on: name the new
+                                // number AND offer the other lever, so the card
+                                // isn't just telling them off.
+                                ? `${formatMoney(eventPace.perWeek, goalCurrency)}/${translateUiString('week now')} — ${translateUiString('or trim the target?')}`
+                                : `${formatMoney(eventPace.perWeek, goalCurrency)}/${translateUiString('week to make it')}`)
+                            // Inside the last week a per-week figure is theatre —
+                            // it's just the remaining amount with extra steps.
+                            : `${formatMoney(eventPace.remaining, goalCurrency)} ${translateUiString('to go before the day')}`}
+                    </Text>
+                </View>
+            )}
+
             {/* ---- Deadline · sub-goals ---- */}
             {(deadline || subGoalCount > 0) && (
                 <View style={styles.metaRow}>
                     <Calendar color="#6C7E8C" size={14} strokeWidth={1.8} />
                     {deadline && (
-                        <Text style={styles.metaText} translate={false}>{deadline.label} · {deadline.left}</Text>
+                        <Text style={styles.metaText} translate={false}>
+                            {/* Events name the actual day — "Sat 22 Aug" is what
+                                the user has in their head, where a savings goal
+                                only ever needed the month. The countdown lives in
+                                the pill above, so it isn't repeated here. */}
+                            {isEvent && goal.target_date
+                                ? new Date(goal.target_date).toLocaleDateString(undefined, {
+                                    weekday: 'short', day: 'numeric', month: 'short',
+                                })
+                                : `${deadline.label} · ${deadline.left}`}
+                        </Text>
                     )}
                     {subGoalCount > 0 && (
                         <Text style={styles.metaTextDim} translate={false}>
@@ -398,6 +488,40 @@ const styles = StyleSheet.create({
         fontSize: 11,
         color: '#AEBCC7',
         fontFamily: 'Inter_600SemiBold',
+    },
+    // Events read in violet rather than the emerald used for money state, so a
+    // countdown never looks like progress.
+    badgeEvent: {
+        backgroundColor: 'rgba(139,92,246,0.14)',
+        borderColor: 'rgba(139,92,246,0.4)',
+    },
+    badgeTextEvent: {
+        fontSize: 11,
+        color: '#C4B5FD',
+        fontFamily: 'Inter_700Bold',
+        fontVariant: ['tabular-nums'],
+    },
+
+    paceRow: {
+        marginTop: 10,
+        paddingVertical: 9,
+        paddingHorizontal: 12,
+        borderRadius: 12,
+        backgroundColor: 'rgba(139,92,246,0.1)',
+        borderWidth: 1,
+        borderColor: 'rgba(139,92,246,0.26)',
+    },
+    paceRowBehind: {
+        backgroundColor: 'rgba(245,158,11,0.1)',
+        borderColor: 'rgba(245,158,11,0.32)',
+    },
+    paceText: {
+        fontSize: 14,
+        color: '#DDD3FE',
+        fontFamily: 'Inter_700Bold',
+    },
+    paceTextBehind: {
+        color: '#FCD34D',
     },
     pct: {
         fontSize: 20,

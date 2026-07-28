@@ -30,7 +30,7 @@ export default function UniversalJoinScreen() {
 
     useEffect(() => {
         if (!code) return;
-        const kind = k === 'goal' ? 'goal' : 'split';
+        const kind = k === 'goal' ? 'goal' : k === 'challenge' ? 'challenge' : 'split';
         const target = routeForInvite({ kind, code: String(code).toUpperCase() });
         // replace (not push) so the back button skips this loading screen.
         router.replace(target as any);

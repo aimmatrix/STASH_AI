@@ -29,7 +29,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, FlatList, RefreshControl, StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
 import * as Haptics from 'expo-haptics';
-import { Search, Share2, UserPlus, Users, WifiOff } from 'lucide-react-native';
+import { ChevronRight, Search, Share2, Trophy, UserPlus, Users, WifiOff } from 'lucide-react-native';
 import { Text } from '../../components/Text';
 import {
     cancelFriendRequest,
@@ -61,6 +61,7 @@ import {
 import { ShareGoalSheet, type ShareGoalSheetRef } from '../../components/friends/ShareGoalSheet';
 import { friendsRemoveDialogCopy, useFriendsCopy } from '../../components/friends/friendsCopy';
 import { F, MOTION, SPACING } from '../../components/friends/friendsTokens';
+import { Pressable } from '../../components/Pressable';
 
 /** Best short name for toasts and dialog titles — a first name where we have one. */
 function shortName(row: FriendRowData): string {
@@ -336,6 +337,28 @@ export default function FriendsScreen() {
 
     const defaultBody = (
         <View style={styles.defaultBody}>
+            {/* Group challenges live here as well as in their own hub: the
+                feature only works with people you already know, and this is the
+                screen where those people are. */}
+            <Pressable
+                onPress={() => {
+                    void Haptics.selectionAsync().catch(() => { });
+                    router.push('/challenges');
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={c.screen.groupChallenges}
+                style={styles.challengeRow}
+            >
+                <View style={styles.challengeIcon}>
+                    <Trophy size={18} color={F.accent} strokeWidth={2.2} />
+                </View>
+                <View style={styles.challengeText}>
+                    <Text style={styles.challengeTitle}>{c.screen.groupChallenges}</Text>
+                    <Text style={styles.challengeDesc}>{c.screen.groupChallengesDesc}</Text>
+                </View>
+                <ChevronRight size={18} color={F.textTertiary} strokeWidth={2.2} />
+            </Pressable>
+
             <RequestsSection
                 incoming={data.incoming_pending}
                 outgoing={data.outgoing_pending}
@@ -506,6 +529,39 @@ const styles = StyleSheet.create({
         fontSize: 12,
         letterSpacing: 1.4,
         textTransform: 'uppercase',
+    },
+    challengeRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        backgroundColor: F.surface,
+        borderRadius: 14,
+        borderWidth: 1,
+        borderColor: F.borderSubtle,
+        paddingHorizontal: 14,
+        paddingVertical: 12,
+    },
+    challengeIcon: {
+        width: 36,
+        height: 36,
+        borderRadius: 11,
+        backgroundColor: F.accentSoft,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    challengeText: {
+        flex: 1,
+        gap: 2,
+    },
+    challengeTitle: {
+        color: F.textPrimary,
+        fontFamily: 'Inter_700Bold',
+        fontSize: 14,
+    },
+    challengeDesc: {
+        color: F.textTertiary,
+        fontFamily: 'Inter_400Regular',
+        fontSize: 12,
     },
     sectionHead: {
         flexDirection: 'row',

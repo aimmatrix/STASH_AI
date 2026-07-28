@@ -2,6 +2,8 @@ import { BatteryWarning, ShieldCheck } from 'lucide-react-native';
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Text } from './Text';
+import { GoalPriorityChip } from './GoalPriorityChip';
+import type { GoalPriority } from '../lib/goalPriority';
 
 export interface GoalCardProps {
     id?: string;
@@ -9,9 +11,11 @@ export interface GoalCardProps {
     current_amount: number;
     cap_amount: number; // replacing target_amount for the capped syntax requested
     type: 'capped_savings' | 'sinking_fund' | 'debt_payoff' | string;
+    /** High/medium/low. Renders a 🔥 chip for high, a dot for medium, nothing for low. */
+    priority?: GoalPriority;
 }
 
-export const GoalCard = ({ name, current_amount, cap_amount, type }: GoalCardProps) => {
+export const GoalCard = ({ name, current_amount, cap_amount, type, priority }: GoalCardProps) => {
     const isCappedSavings = type === 'capped_savings';
     const isMaxedOut = current_amount >= cap_amount;
 
@@ -21,7 +25,10 @@ export const GoalCard = ({ name, current_amount, cap_amount, type }: GoalCardPro
         return (
             <View style={[styles.card, isMaxedOut ? styles.cardMaxedOut : styles.cardNormal]}>
                 <View style={styles.header}>
-                    <Text style={styles.title}>{name}</Text>
+                    <View style={styles.titleRow}>
+                        <Text style={styles.title}>{name}</Text>
+                        <GoalPriorityChip priority={priority} />
+                    </View>
                     {isMaxedOut ? (
                         <View style={styles.statusBadge}>
                             <ShieldCheck size={16} color="#10B981" />
@@ -66,7 +73,10 @@ export const GoalCard = ({ name, current_amount, cap_amount, type }: GoalCardPro
     const fallbackPercentage = Math.min((current_amount / cap_amount) * 100, 100);
     return (
         <View style={styles.cardStandard}>
-            <Text style={styles.title}>{name}</Text>
+            <View style={styles.titleRow}>
+                <Text style={styles.title}>{name}</Text>
+                <GoalPriorityChip priority={priority} />
+            </View>
             <View style={styles.standardProgressBar}>
                 <View style={[styles.standardProgressFill, { width: `${fallbackPercentage}%` }]} />
             </View>
@@ -101,6 +111,12 @@ const styles = StyleSheet.create({
         justifyContent: 'space-between',
         alignItems: 'center',
         marginBottom: 16,
+    },
+    titleRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        flexShrink: 1,
     },
     title: {
         color: '#FFFFFF',

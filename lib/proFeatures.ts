@@ -81,6 +81,7 @@ export const FREE_VS_PRO: { label: string; free: string; pro: string }[] = [
   { label: 'CSV / PDF export', free: '—', pro: '✓' },
   { label: 'Screenshot transaction scan', free: '—', pro: '✓' },
   { label: 'Nearby food finder (real prices)', free: '—', pro: '✓' },
+  { label: 'Group challenges', free: 'Join any · run 1', pro: 'Run unlimited' },
 ];
 
 /** Per-feature copy for ProGate lock screens. */
@@ -98,7 +99,17 @@ export const GATE_COPY: Record<string, { title: string; description: string }> =
   banking: { title: 'Bank Sync', description: 'Auto-import transactions and link multiple accounts — with Stash Pro.' },
   scanReceipts: { title: 'Screenshot Scan', description: 'Upload screenshots of your bank app and let the AI log every transaction — reviewed by you, deducted from the right account — with Stash Pro.' },
   moneyPersonality: { title: 'Your Money Profile', description: 'Stash learns how you really spend, what trips up your budget, and how your habits change over time — and Atlas coaches you on it. With Stash Pro.' },
+  // CREATING runways is free forever — it is the acquisition hook for users
+  // with no income, and gating it would lock out exactly the cohort the feature
+  // exists for. Only the history + leak analysis is Pro.
+  runwayHistory: { title: 'Your runway history', description: 'Every stretch you have made it through, plus leak analysis — what keeps eating the money, and by how much. With Stash Pro. Creating runways stays free.' },
   nearbyRecommendations: { title: 'Nearby spots in your budget', description: 'Share your location and Atlas finds real places to eat near you — with accurate prices from Google, matched to what you want to spend. With Stash Pro.' },
+  // Challenges are a GROWTH feature and stay free: joining is unlimited for
+  // everyone forever, because the invited-friend → signup loop is the point.
+  // Only RUNNING several of your own at once is Pro. Deliberately absent from
+  // PRO_FEATURES — putting it on the paywall's headline list would imply the
+  // feature itself is gated, which it is not.
+  challengeSlots: { title: 'Run more than one challenge', description: 'Keep several group challenges going at once — with Stash Pro. Joining your friends’ challenges is free and always unlimited.' },
 };
 
 export function getGateCopy(key?: string): { title: string; description: string } | null {

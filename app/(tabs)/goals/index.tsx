@@ -4,7 +4,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { PENDING_INVITE_KEY } from '../../join-goal/[code]';
 import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Plus } from 'lucide-react-native';
+import { CalendarPlus, Plus } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../../../lib/supabase';
 import { Alert, FlatList, InteractionManager, RefreshControl, StyleSheet, View } from 'react-native';
@@ -18,6 +18,9 @@ import { JoinGoalSheet, JoinGoalSheetRef } from '../../../components/JoinGoalShe
 import { ProPaywallModal } from '../../../components/ProPaywallModal';
 import GoalsListSkeleton from '../../../components/skeletons/GoalsListSkeleton';
 import { Goal, useGoals } from '../../../hooks/useGoals';
+import { GoalPaceRiskCard } from '../../../components/GoalPaceRiskCard';
+import { EventRecapCard } from '../../../components/EventRecapCard';
+import { compareGoalsByPriority } from '../../../lib/goalPriority';
 import { getManualWalletBalance } from '../../../lib/wallet';
 import { canCreateGoal, FREE_LIMITS, getSubscriptionStatus } from '../../../lib/subscription';
 import { useAuth } from '../../../context/AuthContext';
@@ -226,6 +229,19 @@ export default function GoalsScreen() {
         router.push('/goals/new');
     }, [user?.id, router]);
 
+    // Events occupy a goal row, so they hit the same free-tier limit. The check
+    // is duplicated rather than shared because the copy differs — "goal limit"
+    // is what the user recognises, whichever door they came through.
+    const handleCreateEvent = useCallback(async () => {
+        if (!user?.id) return;
+        const allowed = await canCreateGoal(user.id);
+        if (!allowed) {
+            setPaywallVisible(true);
+            return;
+        }
+        router.push('/goals/new-event');
+    }, [user?.id, router]);
+
     const handleSetTopGoal = useCallback(async (goal: Goal) => {
         await setTopGoal(goal.id);
     }, [setTopGoal]);
@@ -276,10 +292,17 @@ export default function GoalsScreen() {
     const soloGoals = goals.filter((g) => !g.is_shared);
     const sharedGoals = goals.filter((g) => g.is_shared);
 
-    // Design: the top goal always leads the list; everything else keeps the
-    // order useGoals returned (Array#sort is stable, so this is a pure hoist).
+    // useGoals already returns High → Medium → Low. Inside a band the starred
+    // "top goal" leads; everything else keeps the order useGoals returned
+    // (Array#sort is stable, so this is a pure hoist within each band).
+    // The star deliberately does NOT jump bands — priority is the stronger,
+    // more recent statement about what matters, and the dashboard's top-goal
+    // tile resolves it the same way.
     const orderedGoals = useMemo(
-        () => [...goals].sort((a, b) => Number(!!b.is_top_goal) - Number(!!a.is_top_goal)),
+        () => [...goals].sort((a, b) => (
+            compareGoalsByPriority(a.priority, b.priority)
+            || Number(!!b.is_top_goal) - Number(!!a.is_top_goal)
+        )),
         [goals]
     );
 
@@ -379,16 +402,34 @@ export default function GoalsScreen() {
                                             </Text>
                                             <Text style={styles.subtitle}>Tap a goal to track or top up</Text>
                                         </View>
-                                        <Pressable
-                                            onPress={() => joinGoalSheetRef.current?.open()}
-                                            style={({ pressed }) => [styles.joinLink, pressed && styles.joinLinkPressed]}
-                                            accessible={true}
-                                            accessibilityRole="button"
-                                            accessibilityLabel="Join a shared goal"
-                                        >
-                                            <Plus color="#34D399" size={15} strokeWidth={2.2} />
-                                            <Text style={styles.joinLinkText}>Join a goal</Text>
-                                        </Pressable>
+                                        <View style={styles.headerActions}>
+                                            {/* Events sit beside goals, not
+                                                inside them: an event is a
+                                                different question ("what's
+                                                coming up?"), so it gets its own
+                                                door rather than a toggle buried
+                                                in the new-goal form. */}
+                                            <Pressable
+                                                onPress={handleCreateEvent}
+                                                style={({ pressed }) => [styles.eventLink, pressed && styles.eventLinkPressed]}
+                                                accessible={true}
+                                                accessibilityRole="button"
+                                                accessibilityLabel="Create an event"
+                                            >
+                                                <CalendarPlus color="#C4B5FD" size={15} strokeWidth={2.2} />
+                                                <Text style={styles.eventLinkText}>Event</Text>
+                                            </Pressable>
+                                            <Pressable
+                                                onPress={() => joinGoalSheetRef.current?.open()}
+                                                style={({ pressed }) => [styles.joinLink, pressed && styles.joinLinkPressed]}
+                                                accessible={true}
+                                                accessibilityRole="button"
+                                                accessibilityLabel="Join a shared goal"
+                                            >
+                                                <Plus color="#34D399" size={15} strokeWidth={2.2} />
+                                                <Text style={styles.joinLinkText}>Join</Text>
+                                            </Pressable>
+                                        </View>
                                     </View>
                                 </View>
 
@@ -401,6 +442,23 @@ export default function GoalsScreen() {
                                         </Text>
                                     </View>
                                 )}
+
+                                {/* An event whose day has passed — recap,
+                                    archive, and route whatever is left to the
+                                    top-priority goal. Renders nothing when no
+                                    event is waiting. */}
+                                <EventRecapCard
+                                    goals={goals}
+                                    currencyCode={currencyCode}
+                                    viewerUserId={user?.id}
+                                    onArchived={refetch}
+                                />
+
+                                {/* Deadline risk — a HIGH-priority goal that won't
+                                    land on time at its current pace. Renders
+                                    nothing unless one qualifies AND its priority
+                                    nudge cadence allows it. */}
+                                <GoalPaceRiskCard goals={goals} currencyCode={currencyCode} />
 
                                 {/* Save-with-friends nudge — shown once per user when they have a
                                     solo goal but no shared goals yet. */}
@@ -439,6 +497,15 @@ export default function GoalsScreen() {
                                 >
                                     <Plus color="#04140D" size={18} strokeWidth={2.4} />
                                     <Text style={styles.createButtonText}>Create a goal</Text>
+                                </Pressable>
+                                <Pressable
+                                    style={({ pressed }) => [styles.emptyJoinButton, pressed && styles.emptyJoinButtonPressed]}
+                                    onPress={handleCreateEvent}
+                                    accessible={true}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Plan an event"
+                                >
+                                    <Text style={styles.emptyJoinButtonText}>Plan an event</Text>
                                 </Pressable>
                                 <Pressable
                                     style={({ pressed }) => [styles.emptyJoinButton, pressed && styles.emptyJoinButtonPressed]}
@@ -529,6 +596,30 @@ const styles = StyleSheet.create({
         color: '#7C8D9A',
         marginTop: 5,
         fontFamily: 'Inter_400Regular',
+    },
+    headerActions: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+    },
+    eventLink: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        paddingVertical: 10,
+        paddingHorizontal: 13,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: 'rgba(139,92,246,0.45)',
+        backgroundColor: 'rgba(139,92,246,0.08)',
+    },
+    eventLinkPressed: {
+        backgroundColor: 'rgba(139,92,246,0.2)',
+    },
+    eventLinkText: {
+        fontSize: 13,
+        color: '#C4B5FD',
+        fontFamily: 'Inter_600SemiBold',
     },
     joinLink: {
         flexDirection: 'row',

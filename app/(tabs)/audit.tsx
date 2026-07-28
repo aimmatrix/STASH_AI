@@ -22,6 +22,7 @@ import { LAST_HEALTH_SCORE_KEY } from '../../lib/notificationService';
 import { supabase } from '../../lib/supabase';
 import { parseLocalDate } from '../../utils/paydayLogic';
 import { useMerchantNudge } from '../../hooks/useMerchantNudge';
+import { useIncomeMode } from '../../hooks/useIncomeMode';
 import { manualWalletFromProfile } from '../../lib/wallet';
 
 /** ISO year-week (Monday-anchored) — matches card-alerts dedupe format. */
@@ -76,6 +77,8 @@ export default function AuditScreen() {
     const [allTransactions, setAllTransactions] = useState<any[]>([]);
     const [subAuditRefreshKey, setSubAuditRefreshKey] = useState(0);
     const [paydayBanner, setPaydayBanner] = useState<PaydayBannerState | null>(null);
+    // No paycheck means no payday banner, whatever the stale profile dates say.
+    const { hidePaydayFeatures } = useIncomeMode();
     const [userId, setUserId] = useState<string | null>(null);
     // Ref (not a direct read) because fetchReportData is invoked from a
     // []-dep useFocusEffect closure — a plain context read would be stale
@@ -320,7 +323,7 @@ export default function AuditScreen() {
 
                 {/* Payday banner — shown when today is payday or payday was
                     already processed today */}
-                {paydayBanner?.isPayday && (
+                {paydayBanner?.isPayday && !hidePaydayFeatures && (
                     <View style={styles.paydayBanner}>
                         <View style={styles.paydayIconWrap}>
                             <PartyPopper color="#10B981" size={22} />

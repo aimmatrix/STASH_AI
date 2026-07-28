@@ -1,7 +1,8 @@
 import BottomSheet, { BottomSheetModalProvider, BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
 import * as Haptics from 'expo-haptics';
 import * as LocalAuthentication from 'expo-local-authentication';
-import { ArrowLeft, Lock, Minus, Plus, Trash2 } from 'lucide-react-native';
+import { useRouter } from 'expo-router';
+import { ArrowLeft, ChevronRight, Lock, Minus, Plus, Timer, Trash2 } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, Keyboard, Platform, RefreshControl, StyleSheet, View } from 'react-native';
 import { Pressable } from '../../components/Pressable';
@@ -23,6 +24,7 @@ import { canCreatePot, FREE_LIMITS } from '../../lib/subscription';
 import { supabase } from '../../lib/supabase';
 import { moveMoneyToPot, returnPotFundsToWallet, withdrawFromPot } from '../../lib/wallet';
 import { safeGoBack } from '../../lib/navigation';
+import { useTranslation } from '../../context/LanguageContext';
 
 const INPUT_ACCESSORY_ID = 'spendingInputs';
 
@@ -139,6 +141,8 @@ export default function SpendingScreen() {
     const [loading, setLoading] = useState(true);
     // Currency from Context
     const { currencySymbol, currencyCode } = useCurrency();
+    const { t } = useTranslation();
+    const router = useRouter();
     const bottomSheetRef = useRef<BottomSheet>(null);
     const amountSheetRef = useRef<BottomSheet>(null);
     const withdrawConfirmRef = useRef<BottomSheet>(null);
@@ -583,6 +587,28 @@ export default function SpendingScreen() {
                     }
                 />
 
+                    {/* Runway entry point — the other way into "make this
+                        amount last", alongside the dashboard widget. Free for
+                        everyone; the screen decides between setup and detail. */}
+                    <Pressable
+                        style={styles.runwayRow}
+                        onPress={() => {
+                            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                            router.push('/runway');
+                        }}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('runway_spending_row_title')}
+                        testID="spending-runway-row"
+                    >
+                        <Timer color="#10B981" size={20} />
+                        <View style={styles.runwayRowText}>
+                            <Text style={styles.runwayRowTitle}>{t('runway_spending_row_title')}</Text>
+                            <Text style={styles.runwayRowSubtitle}>{t('runway_spending_row_subtitle')}</Text>
+                        </View>
+                        <ChevronRight color="#9CA3AF" size={18} />
+                    </Pressable>
+
                     {/* Create Pot Button */}
                     <Pressable
                         style={styles.createButton}
@@ -846,6 +872,32 @@ const styles = StyleSheet.create({
         fontWeight: '600',
         color: '#FFFFFF',
         fontFamily: 'Inter_600SemiBold',
+    },
+    runwayRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        marginHorizontal: 20,
+        marginBottom: 12,
+        padding: 16,
+        borderRadius: 16,
+        backgroundColor: '#111827',
+        borderWidth: 1,
+        borderColor: 'rgba(16,185,129,0.22)',
+    },
+    runwayRowText: {
+        flex: 1,
+    },
+    runwayRowTitle: {
+        color: '#F9FAFB',
+        fontSize: 15,
+        fontFamily: 'Inter_700Bold',
+    },
+    runwayRowSubtitle: {
+        color: '#9CA3AF',
+        fontSize: 12,
+        fontFamily: 'Inter_400Regular',
+        marginTop: 2,
     },
     createButton: {
         position: 'absolute',

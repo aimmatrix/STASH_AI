@@ -90,6 +90,67 @@ export interface PreSpendInput {
     recentOutflows: readonly OutflowTxnLike[];
     /** Defaults to `new Date()`. */
     now?: Date;
+    /**
+     * Today's runway number, when the user has an active lump-sum runway
+     * (lib/runway.ts). Omit/null when they don't.
+     *
+     * A runway is a HARDER constraint than the budget-derived safe-to-spend: it
+     * is money that physically has to reach a date, with nothing arriving in
+     * between. So the rules run against the TIGHTER of the two — otherwise a
+     * generous budget figure would wave through a purchase that eats two days
+     * of a stretch. Passing 0 is meaningful (the runway is exhausted) and is
+     * NOT treated as "absent".
+     */
+    runwaySafeToSpendToday?: number | null;
+    /**
+     * The user's nearest HIGH-priority event, when they have one.
+     *
+     * An event is a fixed date with a fixed bill attached: the festival is on
+     * the 22nd whether the money is there or not. So a purchase that eats a
+     * chunk of the weekly gap is worth naming even when it clears the
+     * safe-to-spend test — that test only knows about today, and the event is
+     * the thing the user will actually mind missing.
+     *
+     * HIGH only, by the same logic as the deadline-risk card: interrupting for
+     * an event the user marked medium or low is the nagging that priority
+     * exists to prevent.
+     */
+    nearestHighEvent?: NearbyEvent | null;
+}
+
+/** The bit of an upcoming event the impulse rules need. See lib/goalEvents.ts. */
+export interface NearbyEvent {
+    name: string;
+    /** Whole days until the event; 0 = today. */
+    daysAway: number;
+    /** What it needs per week from today to land funded. 0 when already funded. */
+    perWeek: number;
+    /** Money still to find before the day. */
+    remaining: number;
+}
+
+/**
+ * Fraction of an event's weekly gap that a single purchase has to reach before
+ * it is worth mentioning. Below half a week's saving it's noise.
+ */
+export const RULE_EVENT_WEEK_FRACTION = 0.5;
+
+/** Events further out than this aren't urgent enough to weigh a purchase against. */
+export const RULE_EVENT_HORIZON_DAYS = 56; // 8 weeks — same band as HIGH-by-default.
+
+/**
+ * Does this purchase meaningfully eat into a near, underfunded HIGH event?
+ * Pure and exported so the threshold is testable without the rest of the rules.
+ */
+export function purchaseHurtsEvent(
+    amount: number,
+    event: NearbyEvent | null | undefined,
+): boolean {
+    if (!event || amount <= 0) return false;
+    if (event.remaining <= 0) return false;                    // already funded
+    if (event.daysAway < 0 || event.daysAway > RULE_EVENT_HORIZON_DAYS) return false;
+    if (event.perWeek <= 0) return false;
+    return amount >= event.perWeek * RULE_EVENT_WEEK_FRACTION;
 }
 
 export interface PreSpendResult {
@@ -109,7 +170,11 @@ export function evaluatePreSpendRules(
     input: PreSpendInput,
 ): PreSpendResult {
     const now = input.now ?? new Date();
-    const safe = input.safeToSpendToday;
+    // The binding constraint — see runwaySafeToSpendToday above.
+    const runwaySafe = input.runwaySafeToSpendToday;
+    const safe = runwaySafe != null && Number.isFinite(runwaySafe)
+        ? Math.min(input.safeToSpendToday, runwaySafe)
+        : input.safeToSpendToday;
     const cat = normCategory(category);
 
     const historyCount = countSameCategoryOutflowsIn24hWindow(cat, now, input.recentOutflows);
@@ -120,8 +185,9 @@ export function evaluatePreSpendRules(
     const amountRatio = purchaseFractionOfSafe(amount, safe);
 
     const velocityTrips = velocityCountWithPending >= RULE_VELOCITY_24H_COUNT;
+    const eventTrips = purchaseHurtsEvent(amount, input.nearestHighEvent);
 
-    if (!amountTrips && !velocityTrips) {
+    if (!amountTrips && !velocityTrips && !eventTrips) {
         return { shouldFlag: false, reason: '', severity: 'caution' };
     }
 
@@ -134,12 +200,22 @@ export function evaluatePreSpendRules(
         ? `This would be your ${ordinal(velocityCountWithPending)} ${cat.toLowerCase()} spend in 24 hours.`
         : '';
 
+    // Stated as weeks of the event, not as a percentage — "two weeks of Reading
+    // Fest" is a cost the user can actually picture.
+    const event = input.nearestHighEvent;
+    const eventReason = eventTrips && event
+        ? `${event.name} is ${event.daysAway === 0 ? 'today' : `in ${event.daysAway} days`} and still needs ${formatWeeksOfEvent(amount, event.perWeek)} — this is that money.`
+        : '';
+
     let severity: SolonSeverity = 'caution';
     if (amountTrips) severity = mergeSeverity(severity, severityForAmountRatio(amountRatio));
     if (velocityTrips) severity = mergeSeverity(severity, severityForVelocity(velocityCountWithPending));
+    // An event on its own is a nudge, never a klaxon — the money is still the
+    // user's to spend, they just deserve to know what it's earmarked against.
+    if (eventTrips) severity = mergeSeverity(severity, 'caution');
     if (amountTrips && velocityTrips) severity = 'critical';
 
-    const reason = [amountReason, velocityReason].filter(Boolean).join(' ');
+    const reason = [amountReason, velocityReason, eventReason].filter(Boolean).join(' ');
 
     return {
         shouldFlag: true,
@@ -197,6 +273,13 @@ export function evaluateReactiveTxn(input: ReactiveTxnInput): ReactiveRuleHit[] 
     }
 
     return hits;
+}
+
+/** "a week's saving" / "2 weeks' saving" — the purchase priced in event-weeks. */
+function formatWeeksOfEvent(amount: number, perWeek: number): string {
+    const weeks = Math.round(amount / perWeek);
+    if (weeks <= 1) return "about a week's saving";
+    return `about ${weeks} weeks' saving`;
 }
 
 function ordinal(n: number): string {

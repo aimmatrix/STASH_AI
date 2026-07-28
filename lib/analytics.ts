@@ -197,6 +197,40 @@ export const Analytics = {
     track('runway_widget_viewed', props),
   subscriptionDetected: () => track('subscription_detected'),
 
+  // Group challenges (lib/challenges.ts) — the engagement engine.
+  //
+  // No amount ever ships from this surface, banded or otherwise. `cap_amount`
+  // is the only money in the feature and it is another member's spending rule,
+  // so it goes through amountBand() like everything else — but note that the
+  // cross-user unit throughout challenges is ✅/❌ and %, never £, and these
+  // events keep that property.
+  //
+  // `via` on challenge_joined is the funnel we actually care about: a 'link'
+  // join from a fresh install is the invited-friend → signup conversion this
+  // feature is meant to drive, and it lines up with the referral events.
+  challengeCreated: (props: {
+    template: string;
+    days: number;
+    member_target: number;
+    cap_amount?: number | null;
+  }) =>
+    track('challenge_created', {
+      template: props.template,
+      days: props.days,
+      member_target: props.member_target,
+      ...(props.cap_amount != null ? { cap_band: amountBand(props.cap_amount) } : {}),
+    }),
+  challengeJoined: (props: { via: 'link' | 'code' | 'push' | 'hub'; template: string }) =>
+    track('challenge_joined', props),
+  challengeDayResult: (props: { passed: boolean; self_reported: boolean; template: string }) =>
+    track('challenge_day_result', props),
+  challengeCompleted: (props: { members: number; completion_rate: number; template: string }) =>
+    track('challenge_completed', props),
+  challengeLeft: (props: { day_index: number; template: string }) =>
+    track('challenge_left', props),
+  challengeInviteShared: (props: { channel: 'share_sheet' | 'friends'; count: number }) =>
+    track('challenge_invite_shared', props),
+
   // "Get money in" hub (app/get-money.tsx) — the inflow side, for users whose
   // real problem is that no money is arriving. No amounts leave the device:
   // ideas carry hand-written content bands, and only their stable ids ship.
@@ -255,9 +289,10 @@ export const Analytics = {
   firstRunHeroCompleted: () => track('first_run_hero_completed'),
   firstWinsCardShown: (props: { initial_progress: number }) =>
     track('first_wins_card_shown', props),
-  firstWinsRowTapped: (props: { row: 'read' | 'expense' }) =>
+  // 'runway' | 'goal' are the non-salary checklist's wins (see FirstWinsCard).
+  firstWinsRowTapped: (props: { row: 'read' | 'expense' | 'runway' | 'goal' }) =>
     track('first_wins_row_tapped', props),
-  firstWinsRowCompleted: (props: { row: 'read' | 'expense' | 'account' }) =>
+  firstWinsRowCompleted: (props: { row: 'read' | 'expense' | 'account' | 'runway' | 'goal' }) =>
     track('first_wins_row_completed', props),
   firstWinsCompleted: () => track('first_wins_completed'),
 
@@ -409,6 +444,15 @@ export const Analytics = {
     track('statement_exported', props),
   dashboardLayoutChanged: (props: { action: string }) =>
     track('dashboard_layout_changed', props),
+  /**
+   * The mode-aware dashboard layout landed for a non-salary user.
+   * was_default=true  → they had no saved layout, so they simply got it.
+   * was_default=false → they had a saved layout (kept intact); this fires when
+   *                     they accept the "try it?" offer, or as the negative
+   *                     case that shows how many customised users we skip.
+   */
+  dashboardLayoutModeApplied: (props: { income_mode: string; was_default: boolean }) =>
+    track('dashboard_layout_mode_applied', props),
   moneyPersonalityViewed: () => track('money_personality_viewed'),
   moneyFormScoreViewed: (props: { band: string; confidence: string }) =>
     track('money_form_score_viewed', props),

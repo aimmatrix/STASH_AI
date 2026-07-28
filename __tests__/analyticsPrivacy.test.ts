@@ -83,8 +83,48 @@ describe('Analytics event builders never leak amount/merchant/price/email', () =
         Analytics.goalCreated({ is_shared: false, has_target_date: true, target_amount: 1000 });
 
         const [, props] = mockCapture.mock.calls[0];
-        expect(props).toEqual({ is_shared: false, has_target_date: true, target_amount_band: '500+' });
+        // `priority` is a high/medium/low label, not user data — it defaults to
+        // 'medium' when the caller omits it so the prop is never undefined.
+        expect(props).toEqual({
+            is_shared: false,
+            has_target_date: true,
+            target_amount_band: '500+',
+            priority: 'medium',
+        });
         expect(props).not.toHaveProperty('target_amount');
+    });
+
+    test('goalCreated forwards an explicit priority', () => {
+        Analytics.goalCreated({ is_shared: false, has_target_date: false, target_amount: 20, priority: 'high' });
+
+        const [, props] = mockCapture.mock.calls[0];
+        expect(props).toMatchObject({ priority: 'high' });
+    });
+
+    test('eventCreated bands the amount and never ships the event name or exact date', () => {
+        Analytics.eventCreated({ template: 'festival', weeks_out: '3-8', amount: 240, priority: 'high' });
+
+        const [event, props] = mockCapture.mock.calls[0];
+        expect(event).toBe('event_created');
+        // `weeks_out` is already a band from weeksOutBand(); the template id is a
+        // fixed enum, not user text.
+        expect(props).toEqual({
+            template: 'festival',
+            weeks_out: '3-8',
+            amount_band: '100-500',
+            priority: 'high',
+        });
+        expect(props).not.toHaveProperty('amount');
+        expect(props).not.toHaveProperty('name');
+        expect(props).not.toHaveProperty('event_date');
+    });
+
+    test('eventCompleted rounds funded_pct and carries no amounts', () => {
+        Analytics.eventCompleted({ funded_pct: 83.4, had_leftover: true });
+
+        const [event, props] = mockCapture.mock.calls[0];
+        expect(event).toBe('event_completed');
+        expect(props).toEqual({ funded_pct: 85, had_leftover: true });
     });
 
     test('subscriptionStarted removes price entirely', () => {

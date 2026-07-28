@@ -51,6 +51,7 @@ import { SubscriptionBilledModal } from '../../components/SubscriptionBilledModa
 import { SubscriptionToast } from '../../components/SubscriptionToast';
 import SwipeQueue from '../../components/SwipeQueue';
 import { dashboardTutorialSeenKey } from '../../components/DashboardTutorial';
+import { PENDING_CHALLENGE_INVITE_KEY } from '../join-challenge/[code]';
 import { FirstRunTutorial } from '../../components/FirstRunTutorial';
 import GetMoneyCard from '../../components/GetMoneyCard';
 import IncomeModeCatchUpCard from '../../components/IncomeModeCatchUpCard';
@@ -354,7 +355,7 @@ export default function DashboardScreen() {
   const { activities, categorySpending, loading: feedLoading, error: feedError, refetch: refetchFeed } = useActivityFeed();
   const { currencyCode, currencySymbol, conversionVersion } = useCurrency();
   // tm() = mode-aware translate: swaps payday-shaped copy for non-salary users.
-  const { tm } = useTranslation();
+  const { t, tm } = useTranslation();
   const { incomeMode } = useIncomeMode();
   const { isUk, regionResolved } = useUserRegion();
   const reviewCurrencyCode = getReviewCurrencyCode(currencyCode, isUk);
@@ -451,8 +452,9 @@ export default function DashboardScreen() {
   const [pmfVisible, setPmfVisible] = useState(false);
   const pmfVisibleRef = useRef(false);
   const { user, nickname } = useAuth();
-  // incomeMode only changes the DEFAULT order — non-salary users get the runway
-  // widget in the top slot. A customised layout is untouched.
+  // incomeMode only changes the DEFAULT layout — non-salary users lead with the
+  // runway + top-goal widgets, and mode `none` also hides income-centric ones.
+  // A customised layout is untouched; it gets the one-time offer below instead.
   const dashboardLayout = useDashboardLayout(user?.id ?? null, incomeMode);
   // Pro state for edit-mode ghost widgets: a hidden Pro-gated widget shows a
   // lock badge (→ paywall) instead of a "+" add badge for free users, mirroring
@@ -616,6 +618,13 @@ export default function DashboardScreen() {
   const dashboardEditNudge = useFeatureNudge(NUDGE_KEYS.dashboardEditHint, {
     surface: 'dashboard_edit_hint',
   });
+  // "New layout tuned for you — try it?" — the ONLY way a non-salary user with a
+  // saved layout ever gets the mode-aware order. Enabled only when the hook says
+  // the offer would actually change something, so it can't show a no-op card.
+  const modeLayoutNudge = useFeatureNudge(NUDGE_KEYS.modeLayoutSuggestV1, {
+    surface: 'dashboard_mode_layout',
+    enabled: dashboardLayout.suggestModeLayout,
+  });
   // Add Cash modal — surfaced from the "Your money" header and transaction sheet.
   const [addCashVisible, setAddCashVisible] = useState(false);
   // Logging streak chip in BalanceHeader — read from AsyncStorage, refreshed
@@ -654,6 +663,29 @@ export default function DashboardScreen() {
       .catch(() => {});
     return () => { cancelled = true; };
   }, [user?.id]);
+
+  // Redeem a challenge invite that arrived by deep link before the user was
+  // signed in (app/_layout.tsx stashes it). A cold install → signup → land in
+  // the challenge is the invited-friend growth path, and the auth redirect in
+  // the middle of it is what loses the code without this. Fire-and-forget: the
+  // key is cleared before navigating, so a failed route never traps the user in
+  // a redirect loop on every dashboard mount.
+  useEffect(() => {
+    if (!user?.id) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const code = await AsyncStorage.getItem(PENDING_CHALLENGE_INVITE_KEY);
+        if (!code) return;
+        await AsyncStorage.removeItem(PENDING_CHALLENGE_INVITE_KEY);
+        if (cancelled) return;
+        router.push(`/join-challenge/${code}` as Href);
+      } catch {
+        /* a lost invite code is a missed join, not a crash */
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [user?.id, router]);
 
   // Cold-start hydration — render last-known cashflow/net-worth from
   // AsyncStorage immediately (if within 24h) so a fresh app launch doesn't
@@ -1943,6 +1975,9 @@ export default function DashboardScreen() {
           <FirstWinsCard
             userId={user.id}
             hasLoggedExpense={(d.recentTransactions ?? []).length > 0}
+            // Only read by the non-salary checklist, where "set a goal and pick
+            // its priority" is one of the wins.
+            hasGoal={goals.length > 0}
             onLogExpense={handleOpenBottomSheet}
             onCallSolon={startSolonCall}
           />
@@ -2297,6 +2332,27 @@ export default function DashboardScreen() {
                   }}
                   onDismiss={dashboardEditNudge.dismiss}
                   testID="dashboard-edit-hint-banner"
+                />
+              </View>
+            )}
+
+            {/* One-time mode-aware layout offer. Only reachable by a non-salary
+                user who already has a SAVED layout — we never reorder it for
+                them, we ask. Hidden in edit mode so it can't overlap the
+                edit chrome, exactly like the hint above. */}
+            {modeLayoutNudge.shouldShow && !editMode && (
+              <View style={styles.dashboardEditHintWrap}>
+                <NudgeBanner
+                  title={t('dashboard_mode_layout_title')}
+                  body={t('dashboard_mode_layout_body')}
+                  ctaLabel={t('dashboard_mode_layout_cta')}
+                  onPressCta={() => {
+                    modeLayoutNudge.markActed();
+                    try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); } catch {}
+                    dashboardLayout.applyModeLayout();
+                  }}
+                  onDismiss={modeLayoutNudge.dismiss}
+                  testID="dashboard-mode-layout-banner"
                 />
               </View>
             )}

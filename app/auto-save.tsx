@@ -38,6 +38,7 @@ import {
 } from '../lib/autoSaveRules';
 import { lockPot, unlockPot, isPotLocked } from '../lib/potLock';
 import { DEFAULT_ROUND_TO, getDefaultRoundTo, getRoundToOptions, sanitizeRoundTo } from '../lib/roundup';
+import { useIncomeMode } from '../hooks/useIncomeMode';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -51,6 +52,7 @@ interface Pot {
 // ─── Screen ───────────────────────────────────────────────────────────────────
 
 export default function AutoSaveScreen() {
+    const { hidePaydayFeatures } = useIncomeMode();
     const { user } = useAuth();
     const { currencySymbol, currencyCode } = useCurrency();
 
@@ -461,7 +463,11 @@ export default function AutoSaveScreen() {
                         )}
                     </View>
 
-                    {/* ── SECTION: Payday Auto-Save ──────────────────────────── */}
+                    {/* ── SECTION: Payday Auto-Save ────────────────────────────
+                        Hidden for users whose money doesn't arrive on a payday —
+                        the rule would never fire and the section only confuses. */}
+                    {!hidePaydayFeatures && (
+                    <>
                     <View style={[styles.sectionHeader, { marginTop: 24 }]}>
                         <Text style={styles.sectionTitle}>{translateUiString('Payday auto-save')}</Text>
                         <Text style={styles.sectionDesc}>
@@ -541,6 +547,8 @@ export default function AutoSaveScreen() {
                             </Text>
                         )}
                     </View>
+                    </>
+                    )}
 
                     {/* ── Unified save (both sections) ───────────────────────── */}
                     <Pressable

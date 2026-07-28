@@ -20,6 +20,8 @@ const ACHIEVEMENTS: Omit<Achievement, 'unlocked' | 'earnedAt'>[] = [
     { id: '6', slug: 'atlas-explorer', title: 'Atlas Explorer', description: 'Asked Atlas your first financial question.', icon: '🤖' },
     { id: '7', slug: 'budget-builder', title: 'Budget Builder', description: 'Completed your financial onboarding.', icon: '📊' },
     { id: '8', slug: 'the-one-percent', title: 'The 1%', description: 'Upgraded to Stash Pro.', icon: '👑' },
+    { id: '9', slug: 'made-it-last', title: 'Made It Last', description: 'Made a fixed amount stretch all the way to the finish line.', icon: '🛬' },
+    { id: '10', slug: 'in-it-together', title: 'In It Together', description: 'Finished a group challenge with your friends.', icon: '🤝' },
 ];
 
 /**
@@ -37,6 +39,8 @@ async function evaluateUnlockConditions(userId: string): Promise<string[]> {
         potsRes,
         chatRes,
         profileRes,
+        runwaysRes,
+        challengesRes,
     ] = await Promise.all([
         supabase.from('transactions').select('id', { count: 'exact', head: true }).eq('user_id', userId),
         supabase.from('transactions').select('id', { count: 'exact', head: true }).eq('user_id', userId).eq('is_verified', false),
@@ -48,6 +52,25 @@ async function evaluateUnlockConditions(userId: string): Promise<string[]> {
         supabase.from('pots').select('id, amount_locked, cap_amount, goal_type').eq('user_id', userId),
         supabase.from('chat_history').select('id', { count: 'exact', head: true }).eq('user_id', userId).eq('role', 'user'),
         supabase.from('profiles').select('is_pro, has_completed_onboarding').eq('id', userId).single(),
+        // Runways: any completed stretch the user actually made it through.
+        // A missing table (migration not yet applied) resolves to an error we
+        // ignore below, so this badge is simply never earned until it lands.
+        supabase
+            .from('runways')
+            .select('id', { count: 'exact', head: true })
+            .eq('user_id', userId)
+            .eq('status', 'completed')
+            .eq('outcome', 'made_it'),
+        // Group challenges: a membership the evaluator marked 'completed'.
+        // 'failed' deliberately does not count and is never surfaced as a badge
+        // state — finishing together is the thing being celebrated, and a
+        // teenager does not need a permanent trophy cabinet entry for a week
+        // they overspent. Missing table (migration unapplied) → ignored below.
+        supabase
+            .from('challenge_members')
+            .select('challenge_id', { count: 'exact', head: true })
+            .eq('user_id', userId)
+            .eq('status', 'completed'),
     ]);
 
     // 1. First Step — Has logged any transaction
@@ -123,6 +146,17 @@ async function evaluateUnlockConditions(userId: string): Promise<string[]> {
     // 8. The 1% — Upgraded to Stash Pro (check RevenueCat via is_pro flag in profiles)
     if (profileRes.data?.is_pro) {
         earned.push('the-one-percent');
+    }
+
+    // 9. Made It Last — survived a runway. Only 'made_it' counts; an abandoned
+    // or ran_out stretch is not a failure the user should be reminded of here.
+    if ((runwaysRes.count ?? 0) > 0) {
+        earned.push('made-it-last');
+    }
+
+    // 10. In It Together — finished a group challenge.
+    if ((challengesRes.count ?? 0) > 0) {
+        earned.push('in-it-together');
     }
 
     return earned;

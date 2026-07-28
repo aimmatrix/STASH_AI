@@ -12,6 +12,15 @@
 import type { LanguageCode } from './languages';
 
 export const EN_STRINGS = {
+    // Group challenges — Friends-tab entry row.
+    // These two keys are not read via t(). They exist so autoStrings.ts can
+    // reverse-map English → translation for the literals
+    // components/friends/friendsCopy.ts passes to translateUiString(); that
+    // module cannot import LanguageContext without dragging expo-modules-core
+    // into the Friends screen's module graph. __tests__/friendsI18n.test.ts is
+    // the gate that requires all seven languages below.
+    challenges_friends_row: 'Group challenges',
+    challenges_friends_row_desc: 'No-spend weekends, daily caps, make-it-last races',
     // Tab bar (app/(tabs)/_layout.tsx)
     tab_dashboard: 'Dashboard',
     tab_goals: 'Goals',
@@ -92,9 +101,12 @@ export const EN_STRINGS = {
     // Tone rule for every runway_ string: survival-mode ALLY, never lecture.
     // No "you should have", no shame on a ran_out ending — useful and warm.
     runway_widget_title: 'Making it last',
-    runway_empty_title: 'Got a set amount to stretch?',
+    // The hero empty state of the no-income dashboard: it is the first card a
+    // none-mode user meets, so it opens on THEIR situation (a pot that has to
+    // last) rather than on anything that assumes money is arriving.
+    runway_empty_title: 'Got some money that needs to last?',
     runway_empty_body: 'Tell us how much you have and when it needs to last until. We will work out what you can spend each day.',
-    runway_empty_cta: 'Set it up',
+    runway_empty_cta: 'Start a stretch',
     runway_setup_title: 'Make it last',
     runway_setup_amount_label: 'How much have you got?',
     runway_setup_date_label: 'When does it need to last until?',
@@ -152,6 +164,16 @@ export const EN_STRINGS = {
     runway_history_pro_body: 'Your full runway history plus leak analysis — what keeps eating the stretch, and by how much. With Stash Pro. Creating runways is always free.',
     runway_spending_row_title: 'Make an amount last',
     runway_spending_row_subtitle: 'A daily number for a fixed pot of money',
+    // Mode-aware dashboard layout. Shown ONLY to a non-salary user who already
+    // has a saved layout — we never reorder someone's dashboard for them.
+    dashboard_mode_layout_title: 'New layout tuned for you',
+    dashboard_mode_layout_body: 'We can lead with what actually works for you — what you can spend today, then your top goal. Your hidden widgets stay as they are.',
+    dashboard_mode_layout_cta: 'Try it',
+    // First wins — the non-salary checklist. Same three-win shape as the
+    // salary one, but the wins are the things a no-income user can actually do.
+    first_wins_runway: 'Start a stretch',
+    first_wins_log_spend: 'Log a spend',
+    first_wins_goal_priority: 'Set a goal and pick its priority',
     // ── Mode-aware copy (Prompt 2) ────────────────────────────────────────────
     // Convention: `k__nosalary` is used instead of `k` when the user's income mode
     // is non-salary. Read them via tm(key) from context/LanguageContext.tsx — never
@@ -226,6 +248,127 @@ export const EN_STRINGS = {
     find_money_goal_label: 'What it buys you',
     find_money_open_hub: 'Open Get money in',
     find_money_failed: 'Could not do that right now. Please try again.',
+
+    // ── Group challenges (app/challenges/*, app/join-challenge/[code].tsx) ────
+    //
+    // TONE RULES for this whole block, because the feature puts teenagers in
+    // front of each other's results:
+    //  * A ❌ is never piled on. "Day 4 got Sam. It happens." — the day is the
+    //    antagonist, not the person.
+    //  * Leaving is unceremonious. No "are you sure", no guilt, no announcement.
+    //  * Never imply anyone can see anyone's money, because they cannot.
+    challenges_title: 'Challenges',
+    challenges_subtitle: 'Do something hard with your friends. Everyone sees who made it — nobody sees anyone’s money.',
+    challenges_empty_title: 'No challenges yet',
+    challenges_empty_body: 'Pick one, invite a couple of friends, find out who actually sticks to it.',
+    challenges_new_cta: 'Start a challenge',
+    challenges_join_cta: 'Join with a code',
+    challenges_active_label: 'Running now',
+    challenges_past_label: 'Finished',
+
+    // Templates (lib/challenges.ts CHALLENGE_TEMPLATES)
+    challenge_tpl_no_spend_title: 'No-Spend Weekend',
+    challenge_tpl_no_spend_blurb: '48 hours, nothing non-essential. Rent and bills don’t count against you.',
+    challenge_tpl_daily_cap_title: 'Daily cap week',
+    challenge_tpl_daily_cap_blurb: 'Pick a number. Stay under it every day for a week.',
+    challenge_tpl_category_freeze_title: 'Category freeze',
+    challenge_tpl_category_freeze_blurb: 'Pick one category and don’t touch it for 7 days.',
+    challenge_tpl_make_it_last_title: 'Make it last',
+    challenge_tpl_make_it_last_blurb: 'Everyone stretches their own money. Highest percentage left wins — fair whatever you’re working with.',
+
+    // Create
+    challenge_new_title: 'Start a challenge',
+    challenge_new_pick_template: 'Pick your challenge',
+    challenge_new_name_label: 'Name it',
+    challenge_new_name_placeholder: 'e.g. Nobody spends this weekend',
+    challenge_new_cap_label: 'Daily cap',
+    challenge_new_category_label: 'Which category?',
+    challenge_new_dates_label: 'When',
+    challenge_new_start: 'Starts',
+    challenge_new_end: 'Ends',
+    challenge_new_length: '{days} days',
+    challenge_new_invite_label: 'Invite friends',
+    challenge_new_invite_hint: 'They get a notification and a code. You can share the link afterwards too.',
+    challenge_new_submit: 'Create challenge',
+    challenge_new_privacy_note: 'Your friends see whether you made each day. They never see amounts.',
+    challenge_new_runway_note: 'Everyone brings their own runway — that’s what keeps it fair.',
+    challenge_new_needs_runway: 'Set up a runway first. That’s the money you’re stretching.',
+    challenge_new_runway_cta: 'Set up a runway',
+
+    // Validation + server errors
+    challenge_err_name_required: 'Give it a name.',
+    challenge_err_name_too_long: 'That name is a bit long.',
+    challenge_err_dates_invalid: 'Those dates don’t look right.',
+    challenge_err_end_before_start: 'The end has to come after the start.',
+    challenge_err_too_long: 'Keep it under 90 days.',
+    challenge_err_cap_required: 'Set a daily cap above zero.',
+    challenge_err_category_required: 'Pick a category to freeze.',
+    challenge_err_category_invalid: 'Pick one of the listed categories.',
+    challenge_err_free_limit: 'You’ve already got a challenge running.',
+    challenge_err_full: 'That challenge is full.',
+    challenge_err_closed: 'That challenge has already finished.',
+    challenge_err_not_found: 'We couldn’t find that code.',
+    challenge_err_generic: 'That didn’t work. Try again.',
+
+    // Detail
+    challenge_day_of: 'Day {day} of {total}',
+    challenge_days_left: '{days} days left',
+    challenge_last_day: 'Last day',
+    challenge_starts_soon: 'Starts {date}',
+    challenge_group_streak: '{days}-day group streak',
+    challenge_group_streak_none: 'No group streak yet',
+    challenge_roster_title: 'Who’s in',
+    challenge_self_report_title: 'Did you make it today?',
+    challenge_self_report_yes: 'Made it',
+    challenge_self_report_no: 'Not today',
+    challenge_self_report_done: 'Logged. Thanks for being straight with us.',
+    challenge_self_reported_hint: 'The small dot means someone told us themselves.',
+    challenge_invite_more: 'Invite more friends',
+    challenge_share: 'Share invite',
+    challenge_code_label: 'Code {code}',
+    challenge_leave: 'Leave challenge',
+    challenge_left_toast: 'You’re out. No hard feelings.',
+    challenge_open_chat: 'Group chat',
+    challenge_privacy_footer: 'Amounts stay private. Everyone only ever sees ✅ or ❌.',
+    challenge_you: 'You',
+    challenge_cap_rule: 'Under {amount} a day',
+    challenge_freeze_rule: 'No {category} spending',
+    challenge_no_spend_rule: 'Nothing non-essential',
+    challenge_runway_rule: 'Whoever has the highest % left',
+
+    // Day-result banter (system messages + roster captions)
+    challenge_day_got_them: 'Day {day} got {name}. It happens.',
+    challenge_day_survived: '{name} survived Day {day} 🫡',
+    challenge_all_survived: 'Everyone made Day {day}. Ridiculous.',
+
+    // Finish
+    challenge_finished_title: 'That’s a wrap',
+    challenge_podium_title: 'How it ended',
+    challenge_result_days: '{passed} of {total} days',
+    challenge_result_pct: '{pct}% left',
+    challenge_run_it_back: 'Run it back',
+    challenge_badge_unlocked: 'Badge unlocked — In It Together',
+    challenge_nobody_finished: 'Nobody got all the way. Next one.',
+
+    // Join
+    challenge_join_title: 'Join challenge',
+    challenge_join_cta: 'I’m in',
+    challenge_join_decline: 'Not this time',
+    challenge_join_members: '{count} in so far',
+    challenge_join_already: 'You’re already in this one.',
+    challenge_join_open: 'Open challenge',
+    challenge_join_code_placeholder: '6-letter code',
+    challenge_join_privacy: 'They’ll see whether you made each day — never what you spent.',
+    challenge_join_invited_by: '{name} invited you',
+
+    // Chat
+    challenge_chat_title: 'Challenge chat',
+    challenge_chat_placeholder: 'Say something',
+    challenge_chat_empty: 'Nothing yet. Someone start.',
+
+    // Pro
+    challenge_pro_limit_title: 'One at a time on free',
+    challenge_pro_limit_body: 'Join as many as you like — that’s always free. Running more than one of your own is a Pro thing.',
 } as const;
 
 export type StringKey = keyof typeof EN_STRINGS;
@@ -240,6 +383,8 @@ type PartialStrings = Partial<Record<StringKey, string>>;
 export const STRINGS: Record<LanguageCode, PartialStrings> & { en: typeof EN_STRINGS } = {
     en: EN_STRINGS,
     de: {
+        challenges_friends_row: 'Gruppen-Challenges',
+        challenges_friends_row_desc: 'Wochenenden ohne Ausgaben, Tageslimits, Wettrennen ums längste Durchhalten',
         tab_dashboard: 'Übersicht',
         tab_goals: 'Ziele',
         tab_chat: 'Chat',
@@ -371,6 +516,8 @@ export const STRINGS: Record<LanguageCode, PartialStrings> & { en: typeof EN_STR
         find_money_failed: 'Das hat gerade nicht geklappt. Bitte versuche es erneut.',
     },
     fr: {
+        challenges_friends_row: 'Défis de groupe',
+        challenges_friends_row_desc: 'Week-ends sans dépenses, plafonds journaliers, courses à qui tiendra le plus longtemps',
         tab_dashboard: 'Tableau de bord',
         tab_goals: 'Objectifs',
         tab_chat: 'Discussion',
@@ -502,6 +649,8 @@ export const STRINGS: Record<LanguageCode, PartialStrings> & { en: typeof EN_STR
         find_money_failed: 'Impossible pour le moment. Réessaie.',
     },
     es: {
+        challenges_friends_row: 'Retos en grupo',
+        challenges_friends_row_desc: 'Fines de semana sin gastar, límites diarios, carreras por hacer que dure',
         tab_dashboard: 'Inicio',
         tab_goals: 'Metas',
         tab_chat: 'Chat',
@@ -633,6 +782,8 @@ export const STRINGS: Record<LanguageCode, PartialStrings> & { en: typeof EN_STR
         find_money_failed: 'Ahora mismo no se ha podido. Inténtalo de nuevo.',
     },
     it: {
+        challenges_friends_row: 'Sfide di gruppo',
+        challenges_friends_row_desc: 'Weekend senza spese, limiti giornalieri, gare a chi la fa durare',
         tab_dashboard: 'Dashboard',
         tab_goals: 'Obiettivi',
         tab_chat: 'Chat',
@@ -764,6 +915,8 @@ export const STRINGS: Record<LanguageCode, PartialStrings> & { en: typeof EN_STR
         find_money_failed: 'Al momento non è possibile. Riprova.',
     },
     nl: {
+        challenges_friends_row: 'Groepschallenges',
+        challenges_friends_row_desc: 'Weekenden zonder uitgaven, daglimieten, wie het langst rondkomt',
         tab_dashboard: 'Dashboard',
         tab_goals: 'Doelen',
         tab_chat: 'Chat',
@@ -895,6 +1048,8 @@ export const STRINGS: Record<LanguageCode, PartialStrings> & { en: typeof EN_STR
         find_money_failed: 'Dat lukte nu even niet. Probeer het opnieuw.',
     },
     tr: {
+        challenges_friends_row: 'Grup meydan okumaları',
+        challenges_friends_row_desc: 'Harcamasız hafta sonları, günlük limitler, parayı en uzun süre idare etme yarışları',
         tab_dashboard: 'Panel',
         tab_goals: 'Hedefler',
         tab_chat: 'Sohbet',
@@ -1026,6 +1181,8 @@ export const STRINGS: Record<LanguageCode, PartialStrings> & { en: typeof EN_STR
         find_money_failed: 'Şu anda yapılamadı. Lütfen tekrar dene.',
     },
     ar: {
+        challenges_friends_row: 'تحديات جماعية',
+        challenges_friends_row_desc: 'عطلات بلا إنفاق، وحدود يومية، ومنافسات على إطالة عمر المال',
         tab_dashboard: 'الرئيسية',
         tab_goals: 'الأهداف',
         tab_chat: 'المحادثة',
