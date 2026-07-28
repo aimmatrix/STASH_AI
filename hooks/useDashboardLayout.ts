@@ -11,8 +11,10 @@ import {
   sanitizeHidden,
   saveDashboardLayout,
   saveRemoteLayout,
+  shouldSuggestModeLayout,
 } from '../lib/dashboardLayout';
 import type { DashboardWidgetId } from '../lib/dashboardWidgets';
+import { effectiveIncomeMode, type IncomeMode } from '../lib/incomeMode';
 import { Analytics } from '../lib/analytics';
 
 export interface UseDashboardLayout {
@@ -44,17 +46,44 @@ export interface UseDashboardLayout {
   reset: () => void;
   /** Re-load from AsyncStorage (e.g. after another tab/session saves). */
   reload: () => void;
+  /**
+   * true when this user has a SAVED layout that predates (or diverges from) the
+   * mode-aware default, and that default would actually be different. The
+   * dashboard renders a one-time "New layout tuned for you — try it?" card on
+   * this; nothing is ever reordered without the user tapping through it.
+   */
+  suggestModeLayout: boolean;
+  /** Accept the suggestion: overwrite the order with the mode-aware default. */
+  applyModeLayout: () => void;
 }
 
-export function useDashboardLayout(userId: string | null): UseDashboardLayout {
-  const def = defaultLayout();
+/**
+ * `incomeMode` only affects the DEFAULT layout (non-salary users lead with the
+ * runway + top-goal widgets; mode `none` also hides income-centric ones). A
+ * user who has customised their layout keeps it verbatim — resolveOrder()
+ * preserves a saved order and merely splices new widgets in — and is instead
+ * OFFERED the new default via `suggestModeLayout` / `applyModeLayout`.
+ */
+export function useDashboardLayout(
+  userId: string | null,
+  incomeMode?: IncomeMode | null,
+): UseDashboardLayout {
+  const def = defaultLayout(incomeMode);
   const [order, setOrder] = useState<DashboardWidgetId[]>(def.order);
   const [hiddenArr, setHiddenArr] = useState<DashboardWidgetId[]>(def.hidden);
   const [loading, setLoading] = useState(true);
+  // Whether the CURRENT order came from a saved layout rather than the defaults.
+  // Drives the suggestion card — a user on defaults already has the tuned order.
+  const [customized, setCustomized] = useState(false);
 
   // Track latest userId so we can re-load when it changes
   const userIdRef = useRef(userId);
   userIdRef.current = userId;
+
+  // Read inside load()/reset() (which are stable callbacks) rather than closed
+  // over, so a late-arriving income mode doesn't need to rebuild them.
+  const modeRef = useRef(incomeMode);
+  modeRef.current = incomeMode;
 
   // True once the user has edited the layout since the current load began — used to
   // stop a slower cross-device fetch from clobbering a fresh local edit.
@@ -62,24 +91,42 @@ export function useDashboardLayout(userId: string | null): UseDashboardLayout {
   // Generation counter so a stale in-flight load (e.g. after userId changes) can't
   // apply its result over a newer load.
   const loadGenRef = useRef(0);
+  // dashboard_layout_mode_applied fires at most once per load, and only once the
+  // layout SOURCE is settled (a slower remote fetch can turn "defaults" into
+  // "saved"), so the was_default flag is never a guess.
+  const modeAppliedGenRef = useRef(-1);
+
+  const reportModeApplied = useCallback((gen: number, wasDefault: boolean) => {
+    if (modeAppliedGenRef.current === gen) return;
+    modeAppliedGenRef.current = gen;
+    // Only meaningful for the cohort the mode-aware layout exists for.
+    if (effectiveIncomeMode(modeRef.current) === 'salary') return;
+    Analytics.dashboardLayoutModeApplied({
+      income_mode: effectiveIncomeMode(modeRef.current),
+      was_default: wasDefault,
+    });
+  }, []);
 
   const load = useCallback(async () => {
     const gen = ++loadGenRef.current;
     dirtyRef.current = false;
     setLoading(true);
-    let local = defaultLayout();
+    let local = { ...defaultLayout(modeRef.current), customized: false };
     try {
       // 1. Local cache first — instant first paint, works offline.
-      local = await loadDashboardLayout(userIdRef.current);
+      local = await loadDashboardLayout(userIdRef.current, modeRef.current);
       if (gen === loadGenRef.current) {
         setOrder(local.order);
         setHiddenArr(local.hidden);
+        setCustomized(local.customized);
       }
     } catch {
-      const d = defaultLayout();
+      const d = defaultLayout(modeRef.current);
+      local = { ...d, customized: false };
       if (gen === loadGenRef.current) {
         setOrder(d.order);
         setHiddenArr(d.hidden);
+        setCustomized(false);
       }
     } finally {
       if (gen === loadGenRef.current) setLoading(false);
@@ -87,7 +134,10 @@ export function useDashboardLayout(userId: string | null): UseDashboardLayout {
 
     // 2. Reconcile with the server copy (cross-device). Best-effort, in background.
     const uid = userIdRef.current;
-    if (!uid) return;
+    if (!uid) {
+      reportModeApplied(gen, !local.customized);
+      return;
+    }
     try {
       const remote = await fetchRemoteLayout(uid);
       // Drop the result if this load was superseded or the user edited meanwhile.
@@ -96,21 +146,26 @@ export function useDashboardLayout(userId: string | null): UseDashboardLayout {
         // Read FAILED — we do not know whether a server layout exists. Seeding
         // here would overwrite a real saved layout with this device's local
         // (possibly default) one, permanently. Keep local, try again next load.
+        reportModeApplied(gen, !local.customized);
         return;
       }
       if (remote.layout) {
         setOrder(remote.layout.order);
         setHiddenArr(remote.layout.hidden);
+        setCustomized(true);
+        reportModeApplied(gen, false);
         // Mirror the server layout into the local cache for the next cold start.
         saveDashboardLayout(uid, remote.layout).catch(() => {});
       } else {
         // Confirmed no server layout yet → seed it from local so other devices inherit it.
-        saveRemoteLayout(uid, local).catch(() => {});
+        reportModeApplied(gen, !local.customized);
+        saveRemoteLayout(uid, { order: local.order, hidden: local.hidden }).catch(() => {});
       }
     } catch {
       // best-effort; local layout already applied
+      reportModeApplied(gen, !local.customized);
     }
-  }, []);
+  }, [reportModeApplied]);
 
   useEffect(() => {
     load();
@@ -130,6 +185,9 @@ export function useDashboardLayout(userId: string | null): UseDashboardLayout {
   const persist = useCallback(
     (nextOrder: DashboardWidgetId[], nextHidden: DashboardWidgetId[]) => {
       dirtyRef.current = true;
+      // Anything we persist is a saved layout from here on — never silently
+      // replace it with a mode default on a later load.
+      setCustomized(true);
       const layout = { order: nextOrder, hidden: nextHidden };
       saveDashboardLayout(userIdRef.current, layout).catch(() => {
         // best-effort; ignore storage errors
@@ -216,7 +274,7 @@ export function useDashboardLayout(userId: string | null): UseDashboardLayout {
   );
 
   const reset = useCallback(() => {
-    const d = defaultLayout();
+    const d = defaultLayout(modeRef.current);
     const nextOrder = resolveOrder(d.order);
     const nextHidden = sanitizeHidden(d.hidden);
     setOrder(nextOrder);
@@ -228,6 +286,28 @@ export function useDashboardLayout(userId: string | null): UseDashboardLayout {
   const reload = useCallback(() => {
     load();
   }, [load]);
+
+  // Offer (never impose) the mode-aware order to users who already saved one.
+  const suggestModeLayout = useMemo(
+    () => !loading && shouldSuggestModeLayout({ customized, order, incomeMode }),
+    [loading, customized, order, incomeMode],
+  );
+
+  const applyModeLayout = useCallback(() => {
+    const d = defaultLayout(modeRef.current);
+    // resolveOrder keeps the result valid if the registry has moved on; the
+    // user's hidden set is THEIRS and is deliberately left alone — this offer
+    // is about order only, so accepting it can never make a widget they chose
+    // to show disappear.
+    const nextOrder = resolveOrder(d.order);
+    setOrder(nextOrder);
+    Analytics.dashboardLayoutModeApplied({
+      income_mode: effectiveIncomeMode(modeRef.current),
+      was_default: false,
+    });
+    Analytics.dashboardLayoutChanged({ action: 'apply_mode_default' });
+    persist(nextOrder, hiddenArr);
+  }, [hiddenArr, persist]);
 
   return {
     order,
@@ -242,5 +322,7 @@ export function useDashboardLayout(userId: string | null): UseDashboardLayout {
     setOrderList,
     reset,
     reload,
+    suggestModeLayout,
+    applyModeLayout,
   };
 }
