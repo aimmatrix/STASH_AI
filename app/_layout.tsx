@@ -61,6 +61,7 @@ import { getShakeEnabled, onShakeEnabledChange } from '../lib/shakePrefs';
 import { startAutoSync } from '../lib/offlineQueue';
 import { maybeRequestReview, openReviewFlow } from '../lib/reviewPrompt';
 import { redeemPendingReferral, captureReferralFromDeepLink } from '../lib/referral';
+import { syncProfileTimezone } from '../lib/timezoneSync';
 import { supabase } from '../lib/supabase';
 import { canUseSolonCall, getSubscriptionStatus } from '../lib/subscription';
 import { Analytics } from '../lib/analytics';
@@ -530,6 +531,19 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
       }
     });
     return () => stopSync();
+  }, [user]);
+
+  // Keep profiles.timezone in step with the device, once per signed-in launch.
+  // Silent, no UI: this is what lets the server compute "today" the same way the
+  // app does (runway pushes, challenge day verdicts). Failures are swallowed —
+  // the server falls back to UTC, which is what it did before the column existed.
+  // Keyed by user id, not a boolean: signing out and back in as someone else
+  // must re-sync, or the second account keeps the first one's day boundaries.
+  const timezoneSyncedForRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!user || timezoneSyncedForRef.current === user.id) return;
+    timezoneSyncedForRef.current = user.id;
+    syncProfileTimezone(user.id).catch(() => {});
   }, [user]);
 
   // streak_7d App Store review trigger — fires once per launch IF the user

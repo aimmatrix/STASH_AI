@@ -14,10 +14,14 @@
 // profiles.runway_daily_push_enabled column (+ the GRANT UPDATE that any
 // client-writable profiles column needs) and a settings toggle.
 //
-// Known limitation before enabling: the day boundary here is UTC, while the app
-// uses the user's local timezone (profiles has no timezone column). See the
-// header of _shared/runwayMath.ts. Fix that before scheduling this outside a
-// UTC-ish user base.
+// Day boundaries follow each user's profiles.timezone (IANA name), so the number
+// in the push is the same number the app is showing them. A user with no
+// timezone written yet falls back to UTC — the pre-timezone behaviour. See the
+// header of _shared/runwayMath.ts.
+//
+// Because "today" is per-user, the candidate query below is deliberately widened
+// by a day on each side (UTC±14 covers every zone); runwayDailyFigure then
+// returns null for anyone whose local today is actually outside their window.
 //
 // Auth: Authorization: Bearer ${NOTIFY_RUNWAY_DAILY_CRON_SECRET}
 // Deploy with verify_jwt=false (cron-secret protected, like every notify-* fn).
@@ -25,7 +29,7 @@
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { assertCronAuth } from '../_shared/cronAuth.ts';
 import { sendPushAndReconcile, type ExpoPushMessage } from '../_shared/expoPush.ts';
-import { runwayDailyFigure, type RunwayRow, type SpendRow } from '../_shared/runwayMath.ts';
+import { localDateString, runwayDailyFigure, type RunwayRow, type SpendRow } from '../_shared/runwayMath.ts';
 
 const ALLOWED_ORIGINS = [
     'https://stashai.app',
@@ -115,14 +119,19 @@ Deno.serve(async (req: Request) => {
         const serviceClient = createServiceClient();
         const now = new Date();
         const todayIso = now.toISOString().slice(0, 10);
+        // A day of slack on each side so no timezone's "today" is filtered out
+        // before runwayDailyFigure gets to judge it in the user's own calendar.
+        const MS_PER_DAY = 24 * 60 * 60 * 1000;
+        const earliestTodayIso = new Date(now.getTime() - MS_PER_DAY).toISOString().slice(0, 10);
+        const latestTodayIso = new Date(now.getTime() + MS_PER_DAY).toISOString().slice(0, 10);
 
-        // 1. Active runways whose window covers today.
+        // 1. Active runways whose window could cover today in SOME timezone.
         const { data: runwayRows, error: runwayErr } = await serviceClient
             .from('runways')
             .select('id, user_id, starting_amount, currency, start_date, end_date, reason, status, topups')
             .eq('status', 'active')
-            .lte('start_date', todayIso)
-            .gte('end_date', todayIso)
+            .lte('start_date', latestTodayIso)
+            .gte('end_date', earliestTodayIso)
             .limit(MAX_USERS_PER_RUN);
         if (runwayErr) throw new Error(`runways fetch failed: ${runwayErr.message}`);
 
@@ -148,16 +157,17 @@ Deno.serve(async (req: Request) => {
         const targetIds = userIds.filter((id) => (tokensByUser.get(id)?.length ?? 0) > 0);
         if (targetIds.length === 0) return json({ ok: true, sent: 0, eligible: 0 }, 200, req);
 
-        // 3. Language + currency symbol.
+        // 3. Language + currency symbol + timezone (the day boundary).
         const { data: profileRows, error: profErr } = await serviceClient
             .from('profiles')
-            .select('id, language, currency_symbol')
+            .select('id, language, currency_symbol, timezone')
             .in('id', targetIds);
         if (profErr) throw new Error(`profiles fetch failed: ${profErr.message}`);
 
-        const profileMap = new Map<string, { language: string | null; currency_symbol: string | null }>();
-        for (const p of (profileRows ?? []) as { id: string; language: string | null; currency_symbol: string | null }[]) {
-            profileMap.set(p.id, { language: p.language, currency_symbol: p.currency_symbol });
+        interface ProfileLite { language: string | null; currency_symbol: string | null; timezone: string | null }
+        const profileMap = new Map<string, ProfileLite>();
+        for (const p of (profileRows ?? []) as ({ id: string } & ProfileLite)[]) {
+            profileMap.set(p.id, { language: p.language, currency_symbol: p.currency_symbol, timezone: p.timezone });
         }
 
         // 4. Spend rows from the earliest runway start, one query for everyone.
@@ -165,12 +175,17 @@ Deno.serve(async (req: Request) => {
             .map((r) => r.start_date)
             .filter(Boolean)
             .sort()[0] ?? todayIso;
+        // Minus a day: a user ahead of UTC starts their local day up to 14 hours
+        // before the UTC midnight of the same date, so rows from the day before
+        // are still theirs. runwayDailyFigure filters by local day anyway.
+        const spendFromIso = new Date(new Date(`${earliestStart}T00:00:00.000Z`).getTime() - MS_PER_DAY)
+            .toISOString();
         const { data: spendRows, error: spendErr } = await serviceClient
             .from('transactions')
             .select('user_id, amount, category, created_at, currency_code, bank_account_id, merchant, description')
             .in('user_id', targetIds)
             .lt('amount', 0)
-            .gte('created_at', `${earliestStart}T00:00:00.000Z`);
+            .gte('created_at', spendFromIso);
         if (spendErr) throw new Error(`transactions fetch failed: ${spendErr.message}`);
 
         const spendByUser = new Map<string, SpendRow[]>();
@@ -186,12 +201,20 @@ Deno.serve(async (req: Request) => {
             const tokens = tokensByUser.get(runway.user_id);
             if (!tokens?.length) continue;
 
-            const figure = runwayDailyFigure(runway, spendByUser.get(runway.user_id) ?? [], now);
+            const profile = profileMap.get(runway.user_id);
+            const tz = profile?.timezone ?? null;
+
+            // The candidate query is widened by a day on each side, so re-check
+            // the window in the user's OWN calendar before saying anything —
+            // "today's number" for a runway that has not started yet is noise.
+            const localToday = localDateString(now, tz);
+            if (localToday < runway.start_date.slice(0, 10) || localToday > runway.end_date.slice(0, 10)) continue;
+
+            const figure = runwayDailyFigure(runway, spendByUser.get(runway.user_id) ?? [], now, tz);
             // Nothing useful to say when the pot is exhausted — a "£0.00 today"
             // push is a kick while they're down, not a nudge.
             if (!figure || figure.todaySafeToSpend <= 0) continue;
 
-            const profile = profileMap.get(runway.user_id);
             const lang = profile?.language && RUNWAY_PUSH_COPY[profile.language] ? profile.language : 'en';
             const template = RUNWAY_PUSH_COPY[lang];
             const vars = {

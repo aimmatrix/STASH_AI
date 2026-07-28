@@ -14,11 +14,16 @@
 // everyone's day is the service role. That is also why `spent` is written here
 // and never granted to `authenticated` — see 20260728160000_challenges.sql.
 //
-// KNOWN LIMITATION, same as _shared/runwayMath.ts: day boundaries here are UTC,
-// while the app computes them in the user's local calendar (profiles carries no
-// timezone column). A user far from UTC can see a day roll over up to a day
-// early or late relative to the app. Fix the timezone column before scheduling
-// this outside a UTC-ish user base.
+// DAY BOUNDARIES (was a KNOWN LIMITATION, now handled), same as
+// _shared/runwayMath.ts: days are resolved in the MEMBER'S OWN timezone
+// (profiles.timezone, IANA name) via `localDateString`, matching how the app
+// computes them. A NULL timezone falls back to UTC — exactly the old behaviour —
+// so this is strictly additive until a client writes the column.
+//
+// Note that a single challenge can span several timezones: the roster is a group
+// of friends, not a region. Everything per-day here therefore takes a `timezone`
+// per member rather than one per challenge, and the evaluator's window is
+// computed per member (see challenge-daily-eval/index.ts).
 
 export type ChallengeTemplate = 'no_spend' | 'daily_cap' | 'category_freeze' | 'make_it_last';
 
@@ -102,6 +107,61 @@ export function toIsoDay(value: Date): string {
     return value.toISOString().slice(0, 10);
 }
 
+// Formatters are not cheap to construct and this runs per transaction row, so
+// they are memoised per zone. The map is bounded by the number of distinct
+// timezones in the user base, which is at most a few hundred.
+const DAY_FORMATTERS = new Map<string, Intl.DateTimeFormat>();
+
+function buildDayFormatter(zone: string): Intl.DateTimeFormat {
+    return new Intl.DateTimeFormat('en-CA', {
+        timeZone: zone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+    });
+}
+
+function dayFormatter(zone: string): Intl.DateTimeFormat {
+    const cached = DAY_FORMATTERS.get(zone);
+    if (cached) return cached;
+    let fmt: Intl.DateTimeFormat;
+    try {
+        fmt = buildDayFormatter(zone);
+    } catch {
+        // Unknown/junk zone name → UTC. A member whose profile carries a zone we
+        // cannot resolve gets the old behaviour, not an exception in a cron —
+        // and certainly not a ❌ the whole group can see.
+        fmt = DAY_FORMATTERS.get('UTC') ?? buildDayFormatter('UTC');
+        DAY_FORMATTERS.set('UTC', fmt);
+    }
+    DAY_FORMATTERS.set(zone, fmt);
+    return fmt;
+}
+
+/**
+ * The calendar day `date` falls on in `tz`, as 'YYYY-MM-DD'.
+ *
+ * This is THE day boundary for everything server-side. Null/empty/unparseable
+ * timezone → UTC. An invalid Date returns '' — every caller already skips rows
+ * whose timestamp does not parse, and '' compares before any real ISO day.
+ *
+ * Deno ships full ICU, so 'en-CA' (which formats as YYYY-MM-DD) is safe here.
+ * Kept identical to the copy in _shared/runwayMath.ts — see the parity test in
+ * __tests__/serverLocalDay.test.ts.
+ */
+export function localDateString(date: Date, tz: string | null): string {
+    if (!(date instanceof Date) || Number.isNaN(date.getTime())) return '';
+    const zone = typeof tz === 'string' && tz.trim() ? tz.trim() : 'UTC';
+    return dayFormatter(zone).format(date);
+}
+
+/** `dayIso` shifted by whole calendar days. Exact across DST (no instant math). */
+export function shiftIsoDay(dayIso: string, days: number): string {
+    const base = parseDateUtc(dayIso);
+    if (!base) return dayIso;
+    return toIsoDay(new Date(base.getTime() + days * MS_PER_DAY));
+}
+
 /** Inclusive list of 'YYYY-MM-DD' between two ISO days. Capped at 92 entries. */
 export function daysBetween(startIso: string, endIso: string): string[] {
     const start = parseDateUtc(startIso);
@@ -145,10 +205,12 @@ export function evaluateChallengeDay(opts: {
     spendRows: SpendRow[];
     day: string;
     pctRemaining?: number | null;
+    /** The member's profiles.timezone. Null → UTC (the pre-timezone behaviour). */
+    timezone?: string | null;
 }): DayVerdict {
-    const dayStart = parseDateUtc(opts.day);
-    if (!dayStart) return { passed: true, spent: 0 };
-    const dayEnd = new Date(dayStart.getTime() + MS_PER_DAY);
+    const dayIso = opts.day?.slice(0, 10) ?? '';
+    if (!parseDateUtc(dayIso)) return { passed: true, spent: 0 };
+    const tz = opts.timezone ?? null;
 
     if (opts.template === 'make_it_last') {
         // Explicit null check: Number(null) is 0, which is finite, so reading it
@@ -165,7 +227,9 @@ export function evaluateChallengeDay(opts: {
         if (!countsAsChallengeSpend(row, opts.currency)) continue;
         const when = new Date(row.created_at);
         if (Number.isNaN(when.getTime())) continue;
-        if (when < dayStart || when >= dayEnd) continue;
+        // The member's own calendar day, not UTC's: a 23:30 purchase in Los
+        // Angeles counts against the day they made it, not tomorrow.
+        if (localDateString(when, tz) !== dayIso) continue;
 
         if (opts.template === 'no_spend') {
             if (row.category && NO_SPEND_EXEMPT_CATEGORIES.has(row.category)) continue;
@@ -198,12 +262,15 @@ export function runwayPctRemaining(
     runway: RunwayLite | null | undefined,
     spendRows: SpendRow[],
     dayIso: string,
+    /** The member's profiles.timezone. Null → UTC (the pre-timezone behaviour). */
+    timezone: string | null = null,
 ): number | null {
     if (!runway) return null;
     const start = parseDateUtc(runway.start_date);
     const day = parseDateUtc(dayIso);
     if (!start || !day) return null;
-    const dayEnd = new Date(day.getTime() + MS_PER_DAY);
+    const startIso = runway.start_date.slice(0, 10);
+    const endIso = dayIso.slice(0, 10);
 
     const topups = Array.isArray(runway.topups) ? runway.topups : [];
     const landed = topups.reduce((sum, t) => {
@@ -221,7 +288,9 @@ export function runwayPctRemaining(
         if (!countsAsChallengeSpend(row, runway.currency)) continue;
         const when = new Date(row.created_at);
         if (Number.isNaN(when.getTime())) continue;
-        if (when < start || when >= dayEnd) continue;
+        // Inclusive of `dayIso` itself, in the member's own calendar.
+        const whenIso = localDateString(when, timezone);
+        if (whenIso < startIso || whenIso > endIso) continue;
         spent += Math.abs(Number(row.amount));
     }
 

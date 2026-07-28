@@ -25,7 +25,12 @@
 //   * System chat messages are only posted for the single most recent day, so a
 //     backfill does not dump a week of banter into the thread at once.
 //
-// KNOWN LIMITATION: UTC day boundaries. See the header of _shared/challengeEval.ts.
+// DAY BOUNDARIES: each member's own timezone (profiles.timezone), not UTC — see
+// the header of _shared/challengeEval.ts. A challenge's roster is a group of
+// friends, not a region, so the evaluable window is computed PER MEMBER: someone
+// in Los Angeles at 23:30 still has today in progress while their friend in
+// London is already asleep on tomorrow. Members with no timezone written yet
+// fall back to UTC, which is the pre-timezone behaviour.
 
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { assertCronAuth } from '../_shared/cronAuth.ts';
@@ -34,7 +39,9 @@ import {
     daysBetween,
     dayNumber,
     evaluateChallengeDay,
+    localDateString,
     runwayPctRemaining,
+    shiftIsoDay,
     toIsoDay,
     type ChallengeRow,
     type MemberRow,
@@ -154,15 +161,19 @@ Deno.serve(async (req: Request) => {
     try {
         const service = createServiceClient();
         const now = new Date();
-        const todayIso = toIsoDay(now);
-        const yesterdayIso = toIsoDay(new Date(now.getTime() - 24 * 60 * 60 * 1000));
+        const utcTodayIso = toIsoDay(now);
+        // The widest "today" any timezone could be on (UTC+14). Used only to
+        // decide which challenges are worth loading — every per-member decision
+        // below uses that member's own local day.
+        const latestTodayIso = shiftIsoDay(utcTodayIso, 1);
+        const tzByUser = new Map<string, string | null>();
 
-        // 1. Active challenges that have started.
+        // 1. Active challenges that have started somewhere.
         const { data: challengeRows, error: chErr } = await service
             .from('challenges')
             .select('id, creator_id, template, name, cap_amount, category, currency, start_date, end_date, status')
             .eq('status', 'active')
-            .lte('start_date', todayIso)
+            .lte('start_date', latestTodayIso)
             .limit(MAX_CHALLENGES_PER_RUN);
         if (chErr) throw new Error(`challenges fetch failed: ${chErr.message}`);
 
@@ -192,23 +203,25 @@ Deno.serve(async (req: Request) => {
             if (members.length === 0) continue;
             const memberIds = members.map(m => m.user_id);
 
-            // The evaluable window: from the start up to yesterday. Today is
-            // deliberately excluded — a day still in progress cannot fail, and
-            // writing a provisional ✅ that later flips to ❌ in front of the
-            // group is worse than writing nothing.
-            const lastEvaluable = challenge.end_date < yesterdayIso ? challenge.end_date : yesterdayIso;
-            const window = daysBetween(challenge.start_date, lastEvaluable);
+            // 2b. Each member's timezone — the thing that decides where their
+            // days start and end. Cached across challenges: the same person can
+            // be in several, and a group of friends often shares a zone.
+            await loadTimezones(service, memberIds, tzByUser);
+            const localToday = (userId: string) => localDateString(now, tzByUser.get(userId) ?? null);
 
-            // 3. Everyone's transactions across the window, one query.
+            // 3. Everyone's transactions, one query. Started a day early: a
+            // member ahead of UTC begins their local day up to 14 hours before
+            // that date's UTC midnight, and those rows are theirs. The per-day
+            // filtering is done in the member's own calendar downstream.
             let spendByUser = new Map<string, SpendRow[]>();
             const bankLinked = new Set<string>();
-            if (window.length > 0 || challenge.template === 'make_it_last') {
+            {
                 const { data: spendRows, error: sErr } = await service
                     .from('transactions')
                     .select('user_id, amount, category, created_at, currency_code, bank_account_id, merchant, description')
                     .in('user_id', memberIds)
                     .lt('amount', 0)
-                    .gte('created_at', `${challenge.start_date}T00:00:00.000Z`);
+                    .gte('created_at', `${shiftIsoDay(challenge.start_date.slice(0, 10), -1)}T00:00:00.000Z`);
                 if (sErr) {
                     console.error(`[challenge-daily-eval] transactions fetch failed for ${challenge.id}:`, sErr.message);
                     continue;
@@ -241,7 +254,8 @@ Deno.serve(async (req: Request) => {
                         pct: runwayPctRemaining(
                             runwayByUser.get(member.user_id),
                             spendByUser.get(member.user_id) ?? [],
-                            todayIso,
+                            localToday(member.user_id),
+                            tzByUser.get(member.user_id) ?? null,
                         ),
                     });
                 }
@@ -258,11 +272,25 @@ Deno.serve(async (req: Request) => {
                 existing.set(`${row.user_id}|${row.day}`, row);
             }
 
-            const mostRecentDay = window.length > 0 ? window[window.length - 1] : null;
-
             for (const member of members) {
                 const rows = spendByUser.get(member.user_id) ?? [];
                 const hasAnySignal = rows.length > 0 || bankLinked.has(member.user_id);
+                const tz = tzByUser.get(member.user_id) ?? null;
+
+                // The evaluable window, in THIS member's calendar: from the
+                // start up to their local yesterday. Their today is deliberately
+                // excluded — a day still in progress cannot fail, and writing a
+                // provisional ✅ that later flips to ❌ in front of the group is
+                // worse than writing nothing. This is why someone in Los Angeles
+                // at 23:30 is not judged while their London friend is on
+                // tomorrow already.
+                const memberTodayIso = localToday(member.user_id);
+                const memberYesterdayIso = shiftIsoDay(memberTodayIso, -1);
+                const lastEvaluable = challenge.end_date < memberYesterdayIso
+                    ? challenge.end_date
+                    : memberYesterdayIso;
+                const window = daysBetween(challenge.start_date, lastEvaluable);
+                const mostRecentDay = window.length > 0 ? window[window.length - 1] : null;
 
                 for (const day of window) {
                     const key = `${member.user_id}|${day}`;
@@ -282,8 +310,9 @@ Deno.serve(async (req: Request) => {
                         currency: challenge.currency,
                         spendRows: rows,
                         day,
+                        timezone: tz,
                         pctRemaining: challenge.template === 'make_it_last'
-                            ? runwayPctRemaining(runwayByUser.get(member.user_id), rows, day)
+                            ? runwayPctRemaining(runwayByUser.get(member.user_id), rows, day, tz)
                             : null,
                     });
 
@@ -315,13 +344,13 @@ Deno.serve(async (req: Request) => {
 
                 // 6. Nothing recorded for today and no feed to record it from →
                 // ask. Once per run, for today only.
-                const todayKey = `${member.user_id}|${todayIso}`;
-                const todayInWindow = todayIso >= challenge.start_date && todayIso <= challenge.end_date;
+                const todayKey = `${member.user_id}|${memberTodayIso}`;
+                const todayInWindow = memberTodayIso >= challenge.start_date && memberTodayIso <= challenge.end_date;
                 if (todayInWindow && !hasAnySignal && !existing.has(todayKey)) {
                     selfReportTargets.push({
                         userId: member.user_id,
                         challengeName: challenge.name,
-                        dayNo: dayNumber(challenge, todayIso),
+                        dayNo: dayNumber(challenge, memberTodayIso),
                     });
                 }
             }
@@ -335,7 +364,10 @@ Deno.serve(async (req: Request) => {
             // keeps 'failed' because the schema was specified with it, but this
             // evaluator does not assign it, and the badge deliberately rewards
             // finishing rather than perfection.
-            if (challenge.end_date < todayIso) {
+            // Closed only once the last day is over for EVERY timezone (UTC-12
+            // is the latest anyone can still be on it), so nobody's final day is
+            // sealed while they are still living it.
+            if (challenge.end_date < shiftIsoDay(utcTodayIso, -1)) {
                 const { error: closeErr } = await service
                     .from('challenges')
                     .update({ status: 'completed' })
@@ -404,6 +436,32 @@ Deno.serve(async (req: Request) => {
 });
 
 // ─── Small helpers ───────────────────────────────────────────────────────────
+
+/**
+ * Fill `cache` with profiles.timezone for any of `userIds` not already known.
+ * Missing rows and read failures are cached as null → UTC, i.e. the behaviour
+ * this evaluator had before timezones existed. Never throws: a profiles hiccup
+ * must not take down a whole evaluation run.
+ */
+async function loadTimezones(
+    service: SupabaseClient,
+    userIds: string[],
+    cache: Map<string, string | null>,
+): Promise<void> {
+    const missing = userIds.filter(id => !cache.has(id));
+    if (missing.length === 0) return;
+    const { data, error } = await service
+        .from('profiles')
+        .select('id, timezone')
+        .in('id', missing);
+    if (error) {
+        console.error('[challenge-daily-eval] timezone fetch failed:', error.message);
+    }
+    for (const row of (data ?? []) as { id: string; timezone: string | null }[]) {
+        cache.set(row.id, row.timezone);
+    }
+    for (const id of missing) if (!cache.has(id)) cache.set(id, null);
+}
 
 function groupBy<T>(rows: T[], key: (row: T) => string): Map<string, T[]> {
     const out = new Map<string, T[]>();

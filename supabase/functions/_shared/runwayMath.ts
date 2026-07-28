@@ -9,11 +9,16 @@
 // push and the dashboard quoting different numbers is exactly the class of bug
 // lib/safeToSpend.ts was created to end.
 //
-// KNOWN LIMITATION (documented, not a bug to fix silently): the client computes
-// day boundaries in the USER'S local timezone, but profiles carries no timezone
-// column, so this file uses UTC days. A user far from UTC can therefore see the
-// push roll over up to a day early or late relative to the app. This is why the
-// cron ships UNSCHEDULED — see the function header.
+// DAY BOUNDARIES (was a KNOWN LIMITATION, now handled): the client computes days
+// in the USER'S local calendar. This file now does the same — `runwayDailyFigure`
+// takes the user's `profiles.timezone` (IANA name) and resolves every day
+// boundary through `localDateString`. A NULL timezone falls back to UTC, which is
+// exactly the old behaviour, so nothing changes for a user until their app has
+// written the column once (lib/timezoneSync.ts, added 20260728170000).
+//
+// The caller must thread the timezone through. Forgetting to is not an error the
+// type system catches — the parameter defaults to null/UTC — so if you add a new
+// caller, pass the profile's timezone.
 
 export interface RunwayRow {
     id: string;
@@ -68,12 +73,51 @@ export function parseDateUtc(value: string | null | undefined): Date | null {
     return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
 }
 
-function startOfUtcDay(value: Date): Date {
-    return new Date(Date.UTC(value.getUTCFullYear(), value.getUTCMonth(), value.getUTCDate()));
+// Formatters are not cheap to construct and this runs per transaction row, so
+// they are memoised per zone. The map is bounded by the number of distinct
+// timezones in the user base, which is at most a few hundred.
+const DAY_FORMATTERS = new Map<string, Intl.DateTimeFormat>();
+
+function buildDayFormatter(zone: string): Intl.DateTimeFormat {
+    return new Intl.DateTimeFormat('en-CA', {
+        timeZone: zone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+    });
 }
 
-function addUtcDays(value: Date, days: number): Date {
-    return new Date(startOfUtcDay(value).getTime() + days * MS_PER_DAY);
+function dayFormatter(zone: string): Intl.DateTimeFormat {
+    const cached = DAY_FORMATTERS.get(zone);
+    if (cached) return cached;
+    let fmt: Intl.DateTimeFormat;
+    try {
+        fmt = buildDayFormatter(zone);
+    } catch {
+        // Unknown/junk zone name → UTC. A user whose profile carries a zone we
+        // cannot resolve gets the old behaviour, not an exception in a cron.
+        fmt = DAY_FORMATTERS.get('UTC') ?? buildDayFormatter('UTC');
+        DAY_FORMATTERS.set('UTC', fmt);
+    }
+    DAY_FORMATTERS.set(zone, fmt);
+    return fmt;
+}
+
+/**
+ * The calendar day `date` falls on in `tz`, as 'YYYY-MM-DD'.
+ *
+ * This is THE day boundary for everything server-side. Null/empty/unparseable
+ * timezone → UTC. An invalid Date returns '' — every caller already skips rows
+ * whose timestamp does not parse, and '' compares before any real ISO day.
+ *
+ * Deno ships full ICU, so 'en-CA' (which formats as YYYY-MM-DD) is safe here.
+ * Kept identical to the copy in _shared/challengeEval.ts — see the parity test
+ * in __tests__/serverLocalDay.test.ts.
+ */
+export function localDateString(date: Date, tz: string | null): string {
+    if (!(date instanceof Date) || Number.isNaN(date.getTime())) return '';
+    const zone = typeof tz === 'string' && tz.trim() ? tz.trim() : 'UTC';
+    return dayFormatter(zone).format(date);
 }
 
 function roundMoney(n: number, code: string): number {
@@ -94,17 +138,27 @@ export interface RunwayDailyFigure {
 /**
  * Today's runway figure. Mirrors computeRunwayState in lib/runway.ts: a
  * start-of-day allowance that today's spend drains, floored at 0.
+ *
+ * `timezone` is the user's profiles.timezone (IANA name). Null → UTC.
+ * Day boundaries — which day is "today", and which transactions landed on it —
+ * are resolved in that zone so the push agrees with what the app is showing.
  */
 export function runwayDailyFigure(
     runway: RunwayRow,
     spendRows: SpendRow[],
     now: Date = new Date(),
+    timezone: string | null = null,
 ): RunwayDailyFigure | null {
     const start = parseDateUtc(runway.start_date);
     const end = parseDateUtc(runway.end_date);
     if (!start || !end) return null;
 
-    const today = startOfUtcDay(now);
+    // The user's local calendar day, pinned to a UTC anchor so all the day
+    // arithmetic below (which is calendar arithmetic, not instant arithmetic)
+    // stays exact across DST.
+    const todayIso = localDateString(now, timezone);
+    const today = parseDateUtc(todayIso);
+    if (!today) return null;
     if (today > end) return null; // over — the client resolves the outcome
 
     const totalDays = Math.round((end.getTime() - start.getTime()) / MS_PER_DAY) + 1;
@@ -123,17 +177,21 @@ export function runwayDailyFigure(
     }, 0);
     const available = roundMoney(Number(runway.starting_amount) + landed, currency);
 
-    const tomorrow = addUtcDays(today, 1);
+    // Transactions are compared as LOCAL CALENDAR DAYS, not as instants against
+    // UTC midnights: a 23:30 purchase in Los Angeles belongs to the LA day the
+    // user saw it on, not to the UTC day it happens to fall in.
+    const startIso = runway.start_date.slice(0, 10);
     let spentTotal = 0;
     let spentToday = 0;
     for (const row of spendRows) {
         if (!countsTowardRunway(row, currency)) continue;
         const when = new Date(row.created_at);
         if (Number.isNaN(when.getTime())) continue;
-        if (when < start || when >= tomorrow) continue;
+        const whenIso = localDateString(when, timezone);
+        if (whenIso < startIso || whenIso > todayIso) continue;
         const abs = Math.abs(Number(row.amount));
         spentTotal += abs;
-        if (when >= today) spentToday += abs;
+        if (whenIso === todayIso) spentToday += abs;
     }
 
     const remaining = roundMoney(available - spentTotal, currency);
