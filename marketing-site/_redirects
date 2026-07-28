@@ -15,3 +15,6 @@
 # Referral / add-friend invite landing (growth plan #6). The app opens these via
 # the AASA /add-friend/* association; non-installed users get the friend landing.
 /add-friend/*  /invite-friend.html    200
+
+# "No job? Perfect." landing page — the no-income positioning entry point.
+/no-job    /no-job.html    200
