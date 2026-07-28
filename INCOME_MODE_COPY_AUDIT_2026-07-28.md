@@ -133,3 +133,30 @@ everyone.* That resolved 34 of the 58 to a single string.
 
 **Totals:** 58 decisions → 34 rewrite-for-everyone, 16 swap-by-mode (`__nosalary`),
 8 keep. 16 new `__nosalary` variants × 8 locales = 128 translation entries.
+
+---
+
+## 9. Addendum — misses caught by the none-mode simulator walkthrough
+
+The static sweep read `profile.tsx` through its *quoted* strings, so JSX text nodes
+inside the (collapsed) income card were never inspected. Walking the screen as a
+`none`-mode user surfaced six more, all now fixed:
+
+| Site | Was | Now |
+|---|---|---|
+| `profile.tsx` income card summary | "£1,039.92/mo · **paid Mondays**" | suffix dropped when `hidePaydayFeatures` |
+| `profile.tsx` "Pay Day" / "Next Payday" date pickers | visible | hidden when `hidePaydayFeatures` |
+| `profile.tsx` "Only on Working Days" + "Shifts **payday** if it falls on a weekend or holiday" | visible | hidden when `hidePaydayFeatures` |
+| `profile.tsx` "NEXT PAYDAY / Monday 3 August" callout | visible | hidden when `hidePaydayFeatures` |
+| `profile.tsx` "Pay Frequency" label | salary-shaped | **swap-by-mode** → "How often does it come in?" |
+| `profile.tsx` "Save Income" button | salary-shaped | **rewrite-for-everyone** → "Save" (`t('save')`) |
+
+Also caught on the Money Profile screen: the archetype narrative is **not** an LLM
+prompt, it is deterministic template copy in
+`supabase/functions/_shared/personality.ts` — so "often with your income" and
+"holding onto about 23% of your income" were server strings the client sweep could
+never have reached. Rewritten for everyone to "what comes in".
+
+**Method note for the next sweep:** grepping quoted strings misses JSX text nodes,
+which is exactly where a collapsed/expanded card hides its labels. Sweep raw text
+between tags too, and always walk the screen in the target mode.

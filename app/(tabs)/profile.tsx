@@ -1176,9 +1176,11 @@ export default function Profile() {
                                     <Text style={profileStyles.summaryAccent}>
                                         {formatMoney(normalizedMonthly, currencyCode as CurrencyCode)}/mo
                                     </Text>
-                                    {isShortCycle
-                                        ? ` · paid ${nextPayday.toLocaleDateString('en-GB', { weekday: 'long' })}s`
-                                        : ` · paid ${getOrdinalSuffix(payDay)}`}
+                                    {hidePaydayFeatures
+                                        ? null
+                                        : isShortCycle
+                                            ? ` · paid ${nextPayday.toLocaleDateString('en-GB', { weekday: 'long' })}s`
+                                            : ` · paid ${getOrdinalSuffix(payDay)}`}
                                 </>
                                 : tm('profile_income_summary_empty')
                     }
@@ -1222,7 +1224,7 @@ export default function Profile() {
 
                     {/* Frequency Selector */}
                     <View style={styles.inputGroup}>
-                        <Text style={styles.label}>Pay Frequency</Text>
+                        <Text style={styles.label}>{tm('profile_pay_frequency_label')}</Text>
                         <View style={styles.frequencyRow}>
                             {PAY_FREQUENCIES.map((freq) => (
                                 <Pressable
@@ -1291,7 +1293,7 @@ export default function Profile() {
                                 />
                             </View>
                         </View>
-                        {!isIrregularFrequency(payFrequency) && !isShortCycle && (
+                        {!isIrregularFrequency(payFrequency) && !isShortCycle && !hidePaydayFeatures && (
                             <View style={{ flex: 1 }}>
                                 <Text style={styles.label}>Pay Day</Text>
                                 <Pressable
@@ -1306,7 +1308,7 @@ export default function Profile() {
                                 </Pressable>
                             </View>
                         )}
-                        {isShortCycle && (
+                        {isShortCycle && !hidePaydayFeatures && (
                             <View style={{ flex: 1 }}>
                                 <Text style={styles.label}>Next Payday</Text>
                                 <Pressable
@@ -1396,8 +1398,9 @@ export default function Profile() {
                         </View>
                     )}
 
-                    {/* Working Days Toggle — hidden for irregular */}
-                    {!isIrregularFrequency(payFrequency) && (
+                    {/* Working Days Toggle — hidden for irregular, and for any
+                        income mode where money doesn't land on a schedule. */}
+                    {!isIrregularFrequency(payFrequency) && !hidePaydayFeatures && (
                         <View style={styles.toggleRow}>
                             <View style={{ flex: 1 }}>
                                 <Text style={styles.toggleLabel}>Only on Working Days</Text>
@@ -1415,8 +1418,9 @@ export default function Profile() {
                         </View>
                     )}
 
-                    {/* Next Payday callout — hidden for irregular */}
-                    {!isIrregularFrequency(payFrequency) && (
+                    {/* Next Payday callout — hidden for irregular, and for any
+                        income mode with no scheduled payday. */}
+                    {!isIrregularFrequency(payFrequency) && !hidePaydayFeatures && (
                         <View style={styles.nextPaydayCard}>
                             <View style={{ flex: 1 }}>
                                 <Text style={styles.nextPaydayLabel}>Next Payday</Text>
@@ -1452,7 +1456,7 @@ export default function Profile() {
                         {loading ? (
                             <ActivityIndicator color="#000000" />
                         ) : (
-                            <Text style={styles.saveButtonText}>Save Income</Text>
+                            <Text style={styles.saveButtonText}>{t('save')}</Text>
                         )}
                     </Pressable>
                 </CollapsibleCard>

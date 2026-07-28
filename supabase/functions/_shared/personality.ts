@@ -570,7 +570,7 @@ const ARCHETYPE_OPENERS: Record<Archetype, string> = {
     tight_planner: "You're a Tight Planner — disciplined with money and focused on a few priorities.",
     free_spender: "You're a Free Spender — you enjoy your money, and there's room to keep a little more of it.",
     impulse_prone: "You're Impulse-Prone — quick spending decisions are where your budget tends to leak.",
-    feast_or_famine: "You run Feast-or-Famine — your spending swings month to month, often with your income.",
+    feast_or_famine: "You run Feast-or-Famine — your spending swings month to month, often with what comes in.",
     balanced_builder: "You're a Balanced Builder — steady habits with a healthy mix of spending and saving.",
     comeback_saver: "You're a Comeback Saver — your spending is trending down and your savings are recovering.",
     getting_started: "I'm still getting to know your money.",
@@ -594,9 +594,9 @@ export function buildSummary(
     }
     if (savingsKnown) {
         const ratePct = pctLabel(clamp(savingsRate, -1, 1) * 100);
-        if (savingsRate >= 0.2) parts.push(`You're holding onto about ${ratePct} of your income — keep that up.`);
-        else if (savingsRate >= 0.05) parts.push(`You're keeping about ${ratePct} of your income; there's room to push it higher.`);
-        else if (savingsRate >= 0) parts.push(`Almost all of your income is going out each month — let's find some breathing room.`);
+        if (savingsRate >= 0.2) parts.push(`You're holding onto about ${ratePct} of what comes in — keep that up.`);
+        else if (savingsRate >= 0.05) parts.push(`You're keeping about ${ratePct} of what comes in; there's room to push it higher.`);
+        else if (savingsRate >= 0) parts.push(`Almost all of what comes in is going out each month — let's find some breathing room.`);
         else parts.push(`You're spending more than you bring in some months — that's the first thing to steady.`);
     }
     if (triggers[0]) parts.push(triggers[0].detail);
