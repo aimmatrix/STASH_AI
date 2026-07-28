@@ -1,7 +1,7 @@
 import { useFocusEffect } from '@react-navigation/native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter, type Href } from 'expo-router';
-import { Calendar as CalendarIcon, Clock, TrendingUp } from 'lucide-react-native';
+import { Calendar as CalendarIcon, CalendarPlus, Clock, TrendingUp } from 'lucide-react-native';
 import { useCallback, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -20,6 +20,8 @@ import {
     surface,
     text as textToken,
 } from '../../constants/designTokens';
+import { coerceGoalKind, isMissingEventColumn, type GoalKind } from '../../lib/goalEvents';
+import { useIncomeMode } from '../../hooks/useIncomeMode';
 import { useCurrency } from '../../context/CurrencyContext';
 import { Subscription } from '../../lib/subscriptionDetector';
 import { supabase } from '../../lib/supabase';
@@ -44,11 +46,14 @@ interface GoalRow {
     target_amount: number;
     current_amount: number;
     currency_code?: string | null;
+    /** 'goal' | 'event' — events get their own dot and their own legend entry. */
+    kind: GoalKind;
 }
 
 const LEGEND: { kind: MarkKind; label: string }[] = [
     { kind: 'payday', label: 'Payday' },
     { kind: 'intended', label: 'Intended' },
+    { kind: 'event', label: 'Event' },
     { kind: 'goal', label: 'Goal deadline' },
     { kind: 'subscription', label: 'Subscription' },
 ];
@@ -67,7 +72,12 @@ export default function PaydayCalendar() {
     const [workingDaysOnly, setWorkingDaysOnly] = useState(false);
     const [holidays, setHolidays] = useState<Date[]>([]);
     const [monthlyIncome, setMonthlyIncome] = useState(0);
-    const [isIrregular, setIsIrregular] = useState(false);
+    const [isIrregularFreq, setIsIrregularFreq] = useState(false);
+    // A scheduled payday is meaningless both for an irregular pay_frequency AND
+    // for income modes where money simply doesn't arrive on a date (gigs, pocket
+    // money, nothing regular) — one flag drives every payday surface below.
+    const { hidePaydayFeatures } = useIncomeMode();
+    const isIrregular = isIrregularFreq || hidePaydayFeatures;
     const [goals, setGoals] = useState<GoalRow[]>([]);
     const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
     const [profileLoading, setProfileLoading] = useState(true);
@@ -89,7 +99,7 @@ export default function PaydayCalendar() {
                 if (profile.pay_day) setPayDay(profile.pay_day);
                 if (profile.working_days_only !== null) setWorkingDaysOnly(profile.working_days_only);
                 setMonthlyIncome(Number(profile.monthly_income) || 0);
-                setIsIrregular(isIrregularFrequency((profile as any).pay_frequency));
+                setIsIrregularFreq(isIrregularFrequency((profile as any).pay_frequency));
 
                 const h = await getHolidayDates(profile.region || '');
                 setHolidays(h);
@@ -97,14 +107,23 @@ export default function PaydayCalendar() {
 
             // Goals drive both the deadline dots on the grid and the Goal
             // Deadlines list below it.
-            const { data: goalsData } = await supabase
+            const BASE_GOAL_COLUMNS = 'id, name, emoji, target_date, target_amount, current_amount, currency_code';
+            const fetchDatedGoals = (columns: string) => supabase
                 .from('goals')
-                .select('id, name, emoji, target_date, target_amount, current_amount, currency_code')
+                .select(columns)
                 .not('target_date', 'is', null)
                 .order('target_date', { ascending: true });
 
+            // `kind` arrives with the events migration, which the user applies —
+            // so a client build can reach a database without it. Retry without
+            // the column rather than losing every deadline dot on this screen.
+            let { data: goalsData, error: goalsError } = await fetchDatedGoals(`${BASE_GOAL_COLUMNS}, kind`);
+            if (isMissingEventColumn(goalsError)) {
+                ({ data: goalsData } = await fetchDatedGoals(BASE_GOAL_COLUMNS));
+            }
+
             if (goalsData) {
-                setGoals(goalsData.map(g => ({
+                setGoals((goalsData as any[]).map(g => ({
                     id: g.id,
                     name: g.name,
                     emoji: g.emoji || '🎯',
@@ -113,6 +132,7 @@ export default function PaydayCalendar() {
                     target_amount: Number(g.target_amount),
                     current_amount: Number(g.current_amount),
                     currency_code: g.currency_code,
+                    kind: coerceGoalKind(g.kind),
                 })));
             }
 
@@ -197,7 +217,7 @@ export default function PaydayCalendar() {
 
         for (const goal of goals) {
             if (!goal.target_date) continue;
-            add(toDateString(parseLocalDate(goal.target_date)), 'goal');
+            add(toDateString(parseLocalDate(goal.target_date)), goal.kind === 'event' ? 'event' : 'goal');
         }
 
         for (const sub of subscriptions) {
@@ -260,6 +280,17 @@ export default function PaydayCalendar() {
                     <View style={styles.content}>
                         {/* Cashflow Hub entry point. Routes to /cashflow. */}
                         <View style={styles.cashflowRow}>
+                            {/* Second door into event creation: the calendar is
+                                where a date-shaped plan occurs to you. */}
+                            <Pressable
+                                onPress={() => router.push('/goals/new-event' as Href)}
+                                style={({ pressed }) => [styles.eventEntry, pressed && { opacity: 0.85 }]}
+                                accessibilityRole="button"
+                                accessibilityLabel="Plan an event"
+                            >
+                                <CalendarPlus size={15} color="#C4B5FD" />
+                                <Text style={styles.eventEntryText}>Plan an event</Text>
+                            </Pressable>
                             <Pressable
                                 onPress={() => router.push('/cashflow' as Href)}
                                 style={({ pressed }) => [styles.cashflowEntry, pressed && { opacity: 0.85 }]}
@@ -281,7 +312,7 @@ export default function PaydayCalendar() {
 
                         {/* Legend */}
                         <View style={styles.legendRow}>
-                            {LEGEND.map(({ kind, label }) => (
+                            {LEGEND.filter(({ kind }) => !(isIrregular && kind === 'payday')).map(({ kind, label }) => (
                                 <View key={kind} style={styles.legendItem}>
                                     <View
                                         style={[
@@ -341,10 +372,10 @@ export default function PaydayCalendar() {
                             <View style={styles.paydayPanel}>
                                 <View style={styles.paydayHeader}>
                                     <CalendarIcon size={14} color={accent.light} />
-                                    <Text style={styles.paydayEyebrow}>No scheduled payday</Text>
+                                    <Text style={styles.paydayEyebrow}>No set date</Text>
                                 </View>
                                 <Text style={[styles.paydayDate, { fontSize: 17 }]}>
-                                    Your income is irregular.
+                                    Money reaches you irregularly.
                                 </Text>
                                 <View style={styles.paydayDivider} />
                                 <Text style={styles.paydayNote}>
@@ -394,7 +425,25 @@ const styles = StyleSheet.create({
     },
     cashflowRow: {
         flexDirection: 'row',
-        justifyContent: 'flex-end',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        gap: 10,
+    },
+    eventEntry: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 7,
+        backgroundColor: 'rgba(139,92,246,0.1)',
+        borderWidth: 1,
+        borderColor: 'rgba(139,92,246,0.4)',
+        paddingVertical: 8,
+        paddingHorizontal: 14,
+        borderRadius: 11,
+    },
+    eventEntryText: {
+        fontSize: 13,
+        fontWeight: '600',
+        color: '#C4B5FD',
     },
     cashflowEntry: {
         flexDirection: 'row',

@@ -424,7 +424,7 @@ export function auditSpending(
         flags.push({
           category: c.category,
           monthlyAvg: c.monthlyAvg,
-          reason: `${Math.round(c.pctOfIncome * 100)}% of your income goes to ${c.category}`,
+          reason: `${Math.round(c.pctOfIncome * 100)}% of your money goes to ${c.category}`,
         });
       }
     }
@@ -432,7 +432,7 @@ export function auditSpending(
       flags.push({
         category: 'Discretionary',
         monthlyAvg: buckets.wants,
-        reason: `Discretionary spending is ${Math.round((buckets.wants / income) * 100)}% of income (aim for under 30%)`,
+        reason: `Discretionary spending is ${Math.round((buckets.wants / income) * 100)}% of your money (aim for under 30%)`,
       });
     }
   }
@@ -445,18 +445,18 @@ export function auditSpending(
     const top = byCategory[0];
     insights.push(
       income > 0
-        ? `Your biggest spend is ${top.category} — ${fmt(top.monthlyAvg)}/mo (${Math.round(top.pctOfIncome * 100)}% of income).`
+        ? `Your biggest spend is ${top.category} — ${fmt(top.monthlyAvg)}/mo (${Math.round(top.pctOfIncome * 100)}% of your money).`
         : `Your biggest spend is ${top.category} — ${fmt(top.monthlyAvg)}/mo.`,
     );
   }
   if (income > 0) {
     const pct = Math.round(savingsRate * 100);
     if (savingsRate < 0) {
-      insights.push(`You're spending more than you earn — about ${fmt(totalMonthlySpend - income)} over each month.`);
+      insights.push(`You're spending more than comes in — about ${fmt(totalMonthlySpend - income)} over each month.`);
     } else if (savingsRate < SAVINGS_FLOOR_PCT) {
-      insights.push(`You're keeping ${pct}% of your income. Nudging that toward 15–20% builds a real cushion.`);
+      insights.push(`You're keeping ${pct}% of what comes in. Nudging that toward 15–20% builds a real cushion.`);
     } else {
-      insights.push(`Nice — you're keeping ${pct}% of your income. Let's lock that in.`);
+      insights.push(`Nice — you're keeping ${pct}% of what comes in. Let's lock that in.`);
     }
   }
   if (subscriptionsMonthly > 0) {
@@ -614,11 +614,11 @@ export function buildBudgetFromAudit(
   let advice = `Built from ${audit.monthsCovered} month${audit.monthsCovered === 1 ? '' : 's'} and ${audit.transactionCount} purchases (${confidenceLabel})`;
   advice += income > 0 ? ` (~${fmt(audit.totalMonthlySpend)}/mo). ` : '. ';
   if (income > 0 && needsTotal > income) {
-    advice += `Your tracked essentials are about ${fmt(needsTotal - income)} above income, so this needs a manual review before saving.`;
+    advice += `Your tracked essentials are about ${fmt(needsTotal - income)} above what comes in, so this needs a manual review before saving.`;
   } else if (trimmed > 50) {
     advice += `We kept your essentials, trimmed about ${fmt(trimmed)} of discretionary spend and routed it to savings (${pct(savingsTotal)}%) — realistic for how you live, but building a cushion.`;
   } else if (income <= 0) {
-    advice += 'Add a monthly income estimate to get a safe savings target; for now this keeps the spending pattern only.';
+    advice += 'Add a rough monthly figure for what comes in to get a safe savings target; for now this keeps the spending pattern only.';
   } else {
     advice += `Your essentials and lifestyle are reflected here, with ${pct(savingsTotal)}% set aside for savings. Adjust any category to fit.`;
   }

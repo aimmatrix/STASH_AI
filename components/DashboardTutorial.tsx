@@ -19,7 +19,7 @@ const STEPS = [
     {
         icon: '💰',
         title: 'Safe to Spend',
-        body: "The green number at the top is your daily spending allowance — what's left of your budget divided across the remaining days of the month. Stay under it and you'll hit your savings goal.",
+        body: "The green number at the top is your daily limit — what's left of your money spread across the days ahead. Stay under it and you'll hit your savings goal.",
     },
     {
         icon: '➕',

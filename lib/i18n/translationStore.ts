@@ -37,6 +37,18 @@ export function subscribeActiveLanguage(cb: () => void): () => void {
  * not-yet-translated UI all pass through unchanged. Tolerates surrounding
  * whitespace (JSX text nodes are often padded/indented).
  */
+/**
+ * Substitute {token} placeholders WITHOUT translating — for templates that are
+ * already translated (e.g. the output of t()/tm() against constants/i18n/strings.ts).
+ * Keys include their braces, matching fill() in components/friends/friendsCopy.ts.
+ */
+export function fillTokens(template: string, vars: Record<string, string>): string {
+    return Object.entries(vars).reduce(
+        (acc, [token, value]) => acc.split(token).join(value),
+        template,
+    );
+}
+
 export function translateUiString(text: string): string {
     if (activeLang === DEFAULT_LANGUAGE || !text) return text;
     const table = AUTO_TRANSLATIONS[activeLang];

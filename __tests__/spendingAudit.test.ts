@@ -342,7 +342,7 @@ describe('buildBudgetFromAudit', () => {
     ]);
     const b = buildBudgetFromAudit(a);
     expect(b.savings.amount).toBe(0);
-    expect(b.advice).toMatch(/Add a monthly income estimate/);
+    expect(b.advice).toMatch(/Add a rough monthly figure for what comes in/);
   });
 });
 

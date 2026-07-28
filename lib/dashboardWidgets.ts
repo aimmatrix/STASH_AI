@@ -8,6 +8,7 @@ import {
   CalendarDays,
   CreditCard,
   Gem,
+  HandCoins,
   Inbox,
   Landmark,
   ListChecks,
@@ -17,8 +18,11 @@ import {
   ShieldAlert,
   Sparkles,
   Target,
+  Timer,
   TrendingUp,
+  Wallet,
 } from 'lucide-react-native';
+import { effectiveIncomeMode, type IncomeMode } from './incomeMode';
 
 export type DashboardWidgetId =
   | 'aiWhisper'
@@ -26,6 +30,9 @@ export type DashboardWidgetId =
   | 'habitChange'
   | 'budgetRebalance'
   | 'firstWins'
+  | 'incomeModeCatchUp'
+  | 'runway'
+  | 'getMoney'
   | 'creditCard'
   | 'reviewTransactions'
   | 'topGoal'
@@ -107,6 +114,31 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
     defaultHidden: false,
   },
   {
+    id: 'incomeModeCatchUp',
+    title: 'How money reaches you',
+    description: 'One-time question so Stash stops assuming you get a monthly paycheck.',
+    icon: Wallet,
+    defaultHidden: false,
+  },
+  {
+    id: 'runway',
+    title: 'Making it last',
+    description: 'A daily number for a fixed pot of money that has to last until a date.',
+    icon: Timer,
+    // Never Pro-gated: creating runways is the acquisition hook for users with
+    // no income. Only the history/leak analysis is Pro (see lib/proFeatures).
+    defaultHidden: false,
+  },
+  {
+    id: 'getMoney',
+    title: 'Get money in',
+    description: 'Ideas for bringing money in — selling, student support, and side hustles.',
+    icon: HandCoins,
+    // Self-hides for salaried users and once dismissed; the hub itself stays
+    // reachable from Profile either way.
+    defaultHidden: false,
+  },
+  {
     id: 'creditCard',
     title: 'Credit cards',
     description: 'Overview of your credit card balances, limits, and utilisation.',
@@ -151,7 +183,7 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
   {
     id: 'monthlyReview',
     title: 'Monthly review',
-    description: 'End-of-month income, spend, and net savings summary.',
+    description: 'End-of-month money in, spend, and net savings summary.',
     icon: CalendarDays,
     defaultHidden: true,
     // MonthlyReviewCardNew's mount effect requests calendar permission and
@@ -178,6 +210,26 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
 
 /** The canonical default widget order (derived from DASHBOARD_WIDGETS). */
 export const DEFAULT_WIDGET_ORDER: DashboardWidgetId[] = DASHBOARD_WIDGETS.map((w) => w.id);
+
+/**
+ * The default order for a given income mode.
+ *
+ * For anyone who does NOT get a salary, "how much can I spend today out of this
+ * fixed pot" is the whole question — so the runway widget is promoted to the top
+ * slot instead of sitting mid-list behind paycheck-shaped cards. Salary (and
+ * 'unset', which resolves to salary) keeps the canonical order untouched, so
+ * this can never change what an existing user sees without them answering the
+ * income-mode question first.
+ *
+ * Only affects users who have never customised their layout: resolveOrder()
+ * preserves a saved order and merely splices new ids into it.
+ */
+export function defaultWidgetOrderForIncomeMode(
+  mode: IncomeMode | null | undefined,
+): DashboardWidgetId[] {
+  if (effectiveIncomeMode(mode) === 'salary') return [...DEFAULT_WIDGET_ORDER];
+  return ['runway', ...DEFAULT_WIDGET_ORDER.filter((id) => id !== 'runway')];
+}
 
 /** Look up a widget's metadata by id. Returns undefined for unknown ids. */
 export function getWidgetMeta(id: DashboardWidgetId): DashboardWidgetMeta | undefined {

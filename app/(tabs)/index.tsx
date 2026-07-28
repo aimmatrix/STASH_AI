@@ -52,11 +52,17 @@ import { SubscriptionToast } from '../../components/SubscriptionToast';
 import SwipeQueue from '../../components/SwipeQueue';
 import { dashboardTutorialSeenKey } from '../../components/DashboardTutorial';
 import { FirstRunTutorial } from '../../components/FirstRunTutorial';
+import GetMoneyCard from '../../components/GetMoneyCard';
+import IncomeModeCatchUpCard from '../../components/IncomeModeCatchUpCard';
+import RunwayWidget from '../../components/RunwayWidget';
 import { FirstWinsCard } from '../../components/FirstWinsCard';
 import { SolonCallCard } from '../../components/SolonCallCard';
 import { PmfSurveyModal, type PmfSurveyResult } from '../../components/PmfSurveyModal';
 import { CoachMarks, type CoachStep } from '../../components/CoachMarks';
 import { translateUiString } from '../../lib/i18n/translationStore';
+import { useTranslation } from '../../context/LanguageContext';
+import { useIncomeMode } from '../../hooks/useIncomeMode';
+import { effectiveIncomeMode } from '../../lib/incomeMode';
 import { buildWhatsNew208Slides, buildWhatsNewSlides, FeatureTourModal, type FeatureTourCloseReason, type TourSlide } from '../../components/FeatureTourModal';
 import { CreditCardDashboardCard } from '../../components/CreditCardDashboardCard';
 import HomeSkeleton from '../../components/skeletons/HomeSkeleton';
@@ -84,6 +90,8 @@ import { useCurrency } from '../../context/CurrencyContext';
 import { useActivityFeed } from '../../hooks/useActivityFeed';
 import { useDashboardData, DASHBOARD_FRESHNESS_MS } from '../../hooks/useDashboardData';
 import { useGoals } from '../../hooks/useGoals';
+import { compareGoalsByPriority, pickSpareMoneyGoal, type GoalPriority } from '../../lib/goalPriority';
+import { GoalPriorityChip } from '../../components/GoalPriorityChip';
 import { useUserRegion } from '../../hooks/useUserRegion';
 import { BillingResult, processSubscriptionBilling } from '../../lib/subscriptionBilling';
 import { DetectedSubscription, detectRecurringPayments } from '../../lib/subscriptionDetector';
@@ -345,6 +353,9 @@ export default function DashboardScreen() {
   const { goals, refetch: refetchGoals, addSavings } = useGoals();
   const { activities, categorySpending, loading: feedLoading, error: feedError, refetch: refetchFeed } = useActivityFeed();
   const { currencyCode, currencySymbol, conversionVersion } = useCurrency();
+  // tm() = mode-aware translate: swaps payday-shaped copy for non-salary users.
+  const { tm } = useTranslation();
+  const { incomeMode } = useIncomeMode();
   const { isUk, regionResolved } = useUserRegion();
   const reviewCurrencyCode = getReviewCurrencyCode(currencyCode, isUk);
   const reviewCurrencySymbol = SUPPORTED_CURRENCIES[reviewCurrencyCode]?.symbol ?? currencySymbol;
@@ -406,9 +417,11 @@ export default function DashboardScreen() {
       title: translateUiString('Try your coach now'),
       body: translateUiString('Tap a question — your coach answers in your numbers, right now.'),
       chips: [
-        'What can I safely spend before my next payday?',
-        'Help me split my pay this payday.',
-        'Can I afford a night out this weekend?',
+        // Mode-aware: a user with no paycheck gets "with what I've got left"
+        // wording instead of payday framing. Already translated by tm().
+        tm('coach_chip_safe_spend'),
+        tm('coach_chip_split_pay'),
+        translateUiString('Can I afford a night out this weekend?'),
       ],
       onChipPress: (chip: string, index: number) => {
         try { Analytics.coachFinaleChipTapped({ chip, position: index + 1 }); } catch { /* best-effort */ }
@@ -416,7 +429,7 @@ export default function DashboardScreen() {
         router.push(`/assistant/atlas?ask=${encodeURIComponent(translateUiString(chip))}` as Href);
       },
     },
-  ], [router]);
+  ], [router, tm]);
   const [shakePromptVisible, setShakePromptVisible] = useState(false);
   const [weeklyRecapVisible, setWeeklyRecapVisible] = useState(false);
   const recapVisibleRef = useRef(false);
@@ -438,7 +451,9 @@ export default function DashboardScreen() {
   const [pmfVisible, setPmfVisible] = useState(false);
   const pmfVisibleRef = useRef(false);
   const { user, nickname } = useAuth();
-  const dashboardLayout = useDashboardLayout(user?.id ?? null);
+  // incomeMode only changes the DEFAULT order — non-salary users get the runway
+  // widget in the top slot. A customised layout is untouched.
+  const dashboardLayout = useDashboardLayout(user?.id ?? null, incomeMode);
   // Pro state for edit-mode ghost widgets: a hidden Pro-gated widget shows a
   // lock badge (→ paywall) instead of a "+" add badge for free users, mirroring
   // DashboardCustomizeModal's gating.
@@ -1379,8 +1394,8 @@ export default function DashboardScreen() {
         hasWarnedOverspend.current = true;
         AsyncStorage.setItem(key, '1');
         Alert.alert(
-          "Overspend Warning",
-          "You've gone a bit over your daily limit. Your allowance for the rest of your pay cycle has been adjusted to keep you on track."
+          translateUiString('Spending faster than planned'),
+          translateUiString("You've gone over today's limit. We've adjusted the rest so your money still stretches.")
         );
       });
     }
@@ -1396,15 +1411,28 @@ export default function DashboardScreen() {
     });
   }, [subscribeTransactionChanges]);
 
-  // Get the top goal (prioritize is_top_goal flag, then highest progress)
+  // The goal this dashboard surfaces.
+  //
+  // Priority decides the BAND first: a HIGH goal outranks a medium/low one even
+  // when the latter is starred, because priority is the user's statement about
+  // what matters and the star predates it. Inside the winning band the explicit
+  // "Top goal" star still wins, then the nearest deadline (pickSpareMoneyGoal),
+  // then highest progress as the final tiebreak.
   const topGoal = useMemo(() => {
     const incompleteGoals = goals.filter(g => g.percentage < 100);
     if (incompleteGoals.length === 0) return null;
-    // First, check if there's a goal explicitly set as top goal
-    const markedTopGoal = incompleteGoals.find(g => g.is_top_goal);
+
+    const bestBand = incompleteGoals.reduce<GoalPriority>(
+      (best, g) => (compareGoalsByPriority(g.priority, best) < 0 ? g.priority : best),
+      'low',
+    );
+    const band = incompleteGoals.filter(g => g.priority === bestBand);
+
+    const markedTopGoal = band.find(g => g.is_top_goal);
     if (markedTopGoal) return markedTopGoal;
-    // Fallback to highest progress
-    return incompleteGoals.sort((a, b) => b.percentage - a.percentage)[0];
+
+    return pickSpareMoneyGoal(band)
+      ?? [...band].sort((a, b) => b.percentage - a.percentage)[0];
   }, [goals]);
 
   // Quick top-up handler
@@ -1920,6 +1948,22 @@ export default function DashboardScreen() {
           />
         ) : null;
 
+      case 'incomeModeCatchUp':
+        // Self-hides once the user has an income_mode or retires the nudge —
+        // always mount it and let the card decide.
+        return user ? <IncomeModeCatchUpCard userId={user.id} /> : null;
+
+      case 'runway':
+        // Renders its own empty state (the setup entry point), so it always
+        // mounts — the widget itself decides between "start one" and the live
+        // daily number.
+        return user ? <RunwayWidget userId={user.id} /> : null;
+
+      case 'getMoney':
+        // Self-hides for salaried/'unset' users and once dismissed — always
+        // mount it and let the card decide.
+        return user ? <GetMoneyCard userId={user.id} /> : null;
+
       case 'creditCard':
         return creditTileEl ?? <CreditCardDashboardCard currencyCode={currencyCode} />;
 
@@ -1939,7 +1983,10 @@ export default function DashboardScreen() {
                 <Text style={styles.topGoalEmoji}>{topGoal.emoji}</Text>
                 <View>
                   <Text style={styles.topGoalLabel}>Top Goal</Text>
-                  <Text style={styles.topGoalName}>{topGoal.name}</Text>
+                  <View style={styles.topGoalNameRow}>
+                    <Text style={styles.topGoalName}>{topGoal.name}</Text>
+                    <GoalPriorityChip priority={topGoal.priority} compact />
+                  </View>
                 </View>
               </View>
               <Text style={styles.topGoalPercent}>{topGoal.percentage.toFixed(0)}%</Text>
@@ -2052,6 +2099,7 @@ export default function DashboardScreen() {
             currencySymbol={reviewCurrencySymbol}
             currencyCode={reviewCurrencyCode}
             weeklySurplus={d.netSavings > 0 ? d.netSavings * 0.2 : 0}
+            hideIncomeFraming={effectiveIncomeMode(incomeMode) === 'none'}
             goals={goals}
             conversionVersion={conversionVersion}
           />
@@ -3615,6 +3663,11 @@ const styles = StyleSheet.create({
     fontFamily: 'Inter_400Regular',
     textTransform: 'uppercase',
     letterSpacing: 0.5,
+  },
+  topGoalNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   topGoalName: {
     fontSize: 16,

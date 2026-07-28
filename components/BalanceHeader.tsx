@@ -298,7 +298,7 @@ const BalanceHeaderImpl = ({
             if (p.accountType === 'CREDIT_CARD') {
                 return p.isNegativeBalance
                     ? `${p.label}, over limit by ${amountSpoken}${position}`
-                    : `${p.label}, available credit ${amountSpoken} — borrowing capacity, not spending allowance${position}`;
+                    : `${p.label}, available credit ${amountSpoken} — borrowing capacity, not money you can spend${position}`;
             }
             return p.isNegativeBalance
                 ? `${p.label}, overdrawn by ${amountSpoken}${position}`
@@ -306,7 +306,7 @@ const BalanceHeaderImpl = ({
         }
         const amountSpoken = formatMoney(p.amount, currencyCode as CurrencyCode);
         const ofAllowance = !isStretchMode && (dailyBudget ?? 0) > 0
-            ? ` of ${formatMoney(dailyBudget as number, currencyCode as CurrencyCode)} daily allowance`
+            ? ` of ${formatMoney(dailyBudget as number, currencyCode as CurrencyCode)} daily limit`
             : '';
         return `${isStretchMode ? 'Stretch per day' : 'Daily safe to spend'}, ${amountSpoken}${ofAllowance}${position}`;
     };

@@ -69,7 +69,7 @@ export function normaliseCascade(input: Partial<CascadeData>): CascadeData {
 
 export function envelopeLabel(env: CascadeEnvelope): string {
     switch (env) {
-        case 'income':         return 'Income';
+        case 'income':         return 'Money in';
         case 'bills':          return 'Bills';
         case 'subscriptions':  return 'Subscriptions';
         case 'goals':          return 'Goals';

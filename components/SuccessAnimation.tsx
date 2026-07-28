@@ -9,7 +9,7 @@ interface SuccessAnimationProps {
 
 const MESSAGES = [
     'Securing your Vault... 🔒',
-    'Calculating your Weekly Allowance... 📊',
+    'Working out your weekly limit... 📊',
     'Stash AI is ready. ✨',
 ];
 
