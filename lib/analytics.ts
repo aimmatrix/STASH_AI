@@ -167,6 +167,29 @@ export const Analytics = {
       amount_band: amountBand(props.amount),
       priority: props.priority,
     }),
+  /**
+   * A wishlist item was added. `reachable` is the reality check's verdict AT
+   * CREATION — the question this feature exists to answer is whether people
+   * keep adding things they cannot afford, and whether being told so up front
+   * changes what they do next.
+   *
+   * The amount is banded (amountBand) like every other money event: it answers
+   * "what scale of thing do people want?" without shipping a fingerprint of
+   * the user's purchases.
+   */
+  wishlistCreated: (props: { amount: number; priority: string; has_target_date: boolean; reachable: boolean | null }) =>
+    track('wishlist_created', {
+      amount_band: amountBand(props.amount),
+      priority: props.priority,
+      has_target_date: props.has_target_date,
+      reachable: props.reachable,
+    }),
+  /** AI Suggest tapped on a wishlist item. */
+  wishlistAiSuggested: (props: { reachable: boolean | null; basis: string | null }) =>
+    track('wishlist_ai_suggested', { reachable: props.reachable, basis: props.basis }),
+  /** "Discuss with Atlas" tapped — the handoff out of the wishlist item. */
+  wishlistAtlasHandoff: (props: { reachable: boolean | null }) =>
+    track('wishlist_atlas_handoff', { reachable: props.reachable }),
   /** Fired when the user wraps up a passed event from the recap card. */
   eventCompleted: (props: { funded_pct: number; had_leftover: boolean }) =>
     track('event_completed', {

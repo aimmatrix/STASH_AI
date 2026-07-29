@@ -23,12 +23,22 @@ import type { GoalPriority } from './goalPriority';
  */
 export const EVENT_HIGH_PRIORITY_WEEKS = 8;
 
-export type GoalKind = 'goal' | 'event';
+/**
+ * 'wishlist' joins the union in 20260729150000_goal_wishlist.sql.
+ *
+ * It earns a `kind` rather than being "a dated goal" because `kind` is what is
+ * left for user INTENT once isDatedGoal() took over the date UI: a wishlist
+ * item is money aimed at a THING the user means to buy, and that intent — not
+ * the presence of a deadline — is what the reality check, the price-band
+ * suggestion and the Atlas handoff all key off. A wishlist item with no date is
+ * still a wishlist item.
+ */
+export type GoalKind = 'goal' | 'event' | 'wishlist';
 
 export const DEFAULT_GOAL_KIND: GoalKind = 'goal';
 
 export function isGoalKind(value: unknown): value is GoalKind {
-    return value === 'goal' || value === 'event';
+    return value === 'goal' || value === 'event' || value === 'wishlist';
 }
 
 /** Anything unrecognised (null, pre-migration row, bad cast) reads as a plain goal. */
@@ -38,6 +48,12 @@ export function coerceGoalKind(value: unknown): GoalKind {
 
 export function isEventGoal(goal: { kind?: string | null } | null | undefined): boolean {
     return coerceGoalKind(goal?.kind) === 'event';
+}
+
+/** A target for a thing the user intends to buy — gets the reality check, the
+ *  price-band suggestion and the Atlas handoff. */
+export function isWishlistGoal(goal: { kind?: string | null } | null | undefined): boolean {
+    return coerceGoalKind(goal?.kind) === 'wishlist';
 }
 
 /**
@@ -202,8 +218,12 @@ export function isMissingEventColumn(
     error: { code?: string; message?: string } | null | undefined,
 ): boolean {
     if (!error) return false;
+    // `item_note` (20260729150000) rides along here rather than getting its own
+    // latch: it arrives with the same user-applied-migration risk, and a
+    // wishlist insert that names it hits the identical 42703. Losing the note on
+    // a pre-migration database is far better than refusing to create the target.
     const missing = MISSING_COLUMN_CODES.has(error.code ?? '')
-        && /\b(kind|archived_at)\b/i.test(error.message ?? '');
+        && /\b(kind|archived_at|item_note)\b/i.test(error.message ?? '');
     if (missing) eventColumnsUnavailable = true;
     return missing;
 }
