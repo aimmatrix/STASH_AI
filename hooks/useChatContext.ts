@@ -394,7 +394,7 @@ export function useChatContext(): ChatContext {
                     // same reserved figure the user sees.
                     supabase
                         .from('subscriptions')
-                        .select('amount, cycle, billing_day, next_billing_date, is_active, is_sample, currency_code, is_bnpl, bnpl_installment_count, bnpl_installments_paid')
+                        .select('merchant, amount, cycle, billing_day, next_billing_date, is_active, is_sample, currency_code, is_bnpl, bnpl_installment_count, bnpl_installments_paid')
                         .eq('user_id', user.id)
                         .eq('is_active', true),
                 ]);

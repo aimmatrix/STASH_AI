@@ -47,6 +47,24 @@ export const accent = {
     washStrong: 'rgba(16,185,129,0.12)',
     /** Fill behind today's date number. */
     todayFill: 'rgba(16,185,129,0.13)',
+    /**
+     * Label colour for text sitting ON a filled emerald button. Near-black
+     * rather than pure black — pure #000 against #10b981 reads as a hole.
+     */
+    onAccent: '#04140e',
+} as const;
+
+/**
+ * Destructive / error state. Errors are drawn as a tinted container rather than
+ * bare red text so they read as a block the eye can skip once resolved.
+ */
+export const danger = {
+    /** Error text and icons. */
+    base: '#ef4444',
+    /** Fill behind an error message. */
+    wash: 'rgba(239,68,68,0.10)',
+    /** Border around an error container. */
+    border: 'rgba(239,68,68,0.35)',
 } as const;
 
 export const text = {
@@ -95,6 +113,75 @@ export const mark = {
  */
 export const moneyFont = 'JetBrainsMono_700Bold';
 
-export const designTokens = { surface, border, accent, text, mark, moneyFont } as const;
+/**
+ * Corner radii. Two values only: controls (inputs, buttons, chips) and the
+ * larger panels they sit inside.
+ */
+export const radius = {
+    control: 14,
+    panel: 20,
+    /** Checkbox / small square controls. */
+    checkbox: 6,
+} as const;
+
+/** Fixed control heights, so a field and the button under it line up. */
+export const control = {
+    /** Inputs and the primary action button. */
+    height: 52,
+    /** Social sign-in buttons — deliberately shorter than the primary action. */
+    socialHeight: 48,
+} as const;
+
+/**
+ * Type scale. Sizes carry their line height and weight together so a caller
+ * never has to re-derive leading; spreading one of these into a style is the
+ * whole type decision.
+ */
+export const type = {
+    /** Hero titles. */
+    display: { fontSize: 30, lineHeight: 36, fontWeight: '700', letterSpacing: -0.5 },
+    /** Body copy and subtitles. */
+    body: { fontSize: 15, lineHeight: 22, fontWeight: '400' },
+    /** Button labels. */
+    button: { fontSize: 16, lineHeight: 22, fontWeight: '600' },
+    /** Field labels, helper lines, inline links. */
+    label: { fontSize: 13, lineHeight: 18, fontWeight: '500' },
+    /** Legal text and other de-emphasised metadata. */
+    meta: { fontSize: 11, lineHeight: 16, fontWeight: '500' },
+} as const;
+
+/** 8pt rhythm. Named by the gap they describe rather than by size. */
+export const spacing = {
+    /** Left/right padding for a full screen. */
+    screenH: 24,
+    /** Brand mark → title. */
+    markToTitle: 32,
+    /** Title → subtitle. */
+    titleToSubtitle: 10,
+    /** Subtitle → first field. */
+    subtitleToForm: 32,
+    /** Between stacked form fields. */
+    field: 14,
+    /** Last field → primary button. */
+    formToAction: 24,
+    /** Around the "or" divider. */
+    divider: 20,
+    /** Between stacked social buttons. */
+    social: 12,
+} as const;
+
+export const designTokens = {
+    surface,
+    border,
+    accent,
+    danger,
+    text,
+    mark,
+    moneyFont,
+    radius,
+    control,
+    type,
+    spacing,
+} as const;
 
 export default designTokens;

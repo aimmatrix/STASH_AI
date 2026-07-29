@@ -1,13 +1,13 @@
 import * as Haptics from 'expo-haptics';
 import { Check, Wallet, X } from 'lucide-react-native';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Keyboard, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { CurrencyCode } from '../constants/Currencies';
-import { formatMoney } from '../constants/Currencies';
+import { formatMoney, SUPPORTED_CURRENCIES } from '../constants/Currencies';
 import { useAuth } from '../context/AuthContext';
 import { payDebt } from '../lib/debtPayments';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
@@ -55,6 +55,9 @@ export const DebtPaymentSheet = forwardRef<DebtPaymentSheetRef, DebtPaymentSheet
             [],
         );
 
+        // The input prefix has to match the currency the labels above it are
+        // formatted in, so take it from the same prop rather than the context.
+        const symbol = SUPPORTED_CURRENCIES[currencyCode]?.symbol ?? currencyCode;
         const balanceLabel = formatMoney(debt?.balance ?? 0, currencyCode);
         const minPaymentLabel = formatMoney(debt?.minimumPayment ?? 0, currencyCode);
 
@@ -163,74 +166,79 @@ export const DebtPaymentSheet = forwardRef<DebtPaymentSheetRef, DebtPaymentSheet
                         <View style={{ width: 24 }} />
                     </View>
 
-                    <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-                        {debt ? (
-                            <>
-                                <Text style={styles.title}>Pay {debt.name}</Text>
-                                <Text style={styles.subtitle}>
-                                    Owed {balanceLabel}
-                                    {debt.minimumPayment > 0 ? `  ·  Min ${minPaymentLabel}` : ''}
-                                </Text>
+                    <KeyboardAvoidingView
+                        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                        style={styles.keyboardAvoider}
+                    >
+                        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+                            {debt ? (
+                                <>
+                                    <Text style={styles.title}>Pay {debt.name}</Text>
+                                    <Text style={styles.subtitle}>
+                                        Owed {balanceLabel}
+                                        {debt.minimumPayment > 0 ? `  ·  Min ${minPaymentLabel}` : ''}
+                                    </Text>
 
-                                <Text style={styles.label}>Amount</Text>
-                                <View style={styles.amountRow}>
-                                    <Text style={styles.amountPrefix}>£</Text>
-                                    <TextInput
-                                        value={amount}
-                                        onChangeText={setAmount}
-                                        keyboardType="decimal-pad"
-                                        style={styles.amountInput}
-                                        placeholder="0.00"
-                                        placeholderTextColor="#666666"
-                                    />
-                                </View>
-                                <View style={styles.quickRow}>
-                                    {debt.minimumPayment > 0 ? (
-                                        <Pressable onPress={() => setAmount(String(debt.minimumPayment))} style={styles.quickChip}>
-                                            <Text style={styles.quickChipText}>Min</Text>
-                                        </Pressable>
-                                    ) : null}
-                                    <Pressable onPress={() => setAmount(String(debt.balance))} style={styles.quickChip}>
-                                        <Text style={styles.quickChipText}>Pay it off</Text>
-                                    </Pressable>
-                                </View>
-
-                                <Text style={styles.label}>Pay from</Text>
-                                <View style={styles.sourceList}>
-                                    <SourceRow
-                                        label="Wallet"
-                                        sub="Manual balance"
-                                        icon={<Wallet color="#10B981" size={18} />}
-                                        active={source === 'wallet'}
-                                        onPress={() => setSource('wallet')}
-                                    />
-                                    {accounts.map(a => (
-                                        <SourceRow
-                                            key={a.id}
-                                            label={a.label}
-                                            sub={a.sub}
-                                            active={source === a.id}
-                                            onPress={() => setSource(a.id)}
+                                    <Text style={styles.label}>Amount</Text>
+                                    <View style={styles.amountRow}>
+                                        <Text style={styles.amountPrefix}>{symbol}</Text>
+                                        <TextInput
+                                            value={amount}
+                                            onChangeText={setAmount}
+                                            keyboardType="decimal-pad"
+                                            style={styles.amountInput}
+                                            placeholder="0.00"
+                                            placeholderTextColor="#666666"
                                         />
-                                    ))}
-                                </View>
+                                    </View>
+                                    <View style={styles.quickRow}>
+                                        {debt.minimumPayment > 0 ? (
+                                            <Pressable onPress={() => setAmount(String(debt.minimumPayment))} style={styles.quickChip}>
+                                                <Text style={styles.quickChipText}>Min</Text>
+                                            </Pressable>
+                                        ) : null}
+                                        <Pressable onPress={() => setAmount(String(debt.balance))} style={styles.quickChip}>
+                                            <Text style={styles.quickChipText}>Pay it off</Text>
+                                        </Pressable>
+                                    </View>
 
-                                <Pressable
-                                    onPress={handleSubmit}
-                                    disabled={!canSubmit}
-                                    style={[styles.submit, !canSubmit && styles.submitDisabled]}
-                                >
-                                    {submitting ? (
-                                        <ActivityIndicator color="#000000" />
-                                    ) : (
-                                        <Text style={styles.submitText}>Log payment</Text>
-                                    )}
-                                </Pressable>
-                            </>
-                        ) : (
-                            <ActivityIndicator color="#10B981" />
-                        )}
-                    </ScrollView>
+                                    <Text style={styles.label}>Pay from</Text>
+                                    <View style={styles.sourceList}>
+                                        <SourceRow
+                                            label="Wallet"
+                                            sub="Manual balance"
+                                            icon={<Wallet color="#10B981" size={18} />}
+                                            active={source === 'wallet'}
+                                            onPress={() => setSource('wallet')}
+                                        />
+                                        {accounts.map(a => (
+                                            <SourceRow
+                                                key={a.id}
+                                                label={a.label}
+                                                sub={a.sub}
+                                                active={source === a.id}
+                                                onPress={() => setSource(a.id)}
+                                            />
+                                        ))}
+                                    </View>
+
+                                    <Pressable
+                                        onPress={handleSubmit}
+                                        disabled={!canSubmit}
+                                        style={[styles.submit, !canSubmit && styles.submitDisabled]}
+                                    >
+                                        {submitting ? (
+                                            <ActivityIndicator color="#000000" />
+                                        ) : (
+                                            <Text style={styles.submitText}>Log payment</Text>
+                                        )}
+                                    </Pressable>
+                                </>
+                            ) : (
+                                <ActivityIndicator color="#10B981" />
+                            )}
+                        </ScrollView>
+                    </KeyboardAvoidingView>
                 </SafeAreaView>
             </Modal>
         );
@@ -277,6 +285,7 @@ function SourceRow({ label, sub, icon, active, onPress }: SourceRowProps) {
 
 const styles = StyleSheet.create({
     container: { flex: 1, backgroundColor: '#0F1116' },
+    keyboardAvoider: { flex: 1 },
     headerRow: {
         flexDirection: 'row',
         alignItems: 'center',

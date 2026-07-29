@@ -1,7 +1,7 @@
 import { Stack, useRouter, type Href } from 'expo-router';
 import { ArrowLeft, Check } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Keyboard, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
@@ -184,82 +184,87 @@ export function ManualBankAccountForm({ mode }: ManualBankAccountFormProps) {
                 <View style={{ width: 24 }} />
             </View>
 
-            <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-                <View style={styles.previewWrap}>
-                    <BankCardArt
-                        variant="debit"
-                        customColor={cardColor}
-                        name={accountName.trim() || 'Account label'}
-                        subtitle={bankName.trim() || 'Bank name'}
-                        footer={accountType === 'SAVINGS' ? 'SAVINGS' : 'CURRENT'}
-                        badge="MANUAL"
+            <KeyboardAvoidingView
+                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                style={styles.keyboardAvoider}
+            >
+                <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+                    <View style={styles.previewWrap}>
+                        <BankCardArt
+                            variant="debit"
+                            customColor={cardColor}
+                            name={accountName.trim() || 'Account label'}
+                            subtitle={bankName.trim() || 'Bank name'}
+                            footer={accountType === 'SAVINGS' ? 'SAVINGS' : 'CURRENT'}
+                            badge="MANUAL"
+                        />
+                    </View>
+
+                    <Field
+                        label="Bank name"
+                        value={bankName}
+                        onChangeText={setBankName}
+                        placeholder="e.g. Halifax, Monzo, First Direct"
                     />
-                </View>
 
-                <Field
-                    label="Bank name"
-                    value={bankName}
-                    onChangeText={setBankName}
-                    placeholder="e.g. Halifax, Monzo, First Direct"
-                />
+                    <Field
+                        label="Account label"
+                        value={accountName}
+                        onChangeText={setAccountName}
+                        placeholder='e.g. "Joint Current"'
+                    />
 
-                <Field
-                    label="Account label"
-                    value={accountName}
-                    onChangeText={setAccountName}
-                    placeholder='e.g. "Joint Current"'
-                />
+                    <Text style={styles.label}>Account type</Text>
+                    <View style={styles.chipRow}>
+                        {ACCOUNT_TYPES.map(t => (
+                            <Pressable
+                                key={t.value}
+                                onPress={() => setAccountType(t.value)}
+                                style={[styles.chip, accountType === t.value && styles.chipActive]}
+                            >
+                                {accountType === t.value ? <Check size={13} color="#00130C" /> : null}
+                                <Text style={[styles.chipText, accountType === t.value && styles.chipTextActive]}>
+                                    {t.label}
+                                </Text>
+                            </Pressable>
+                        ))}
+                    </View>
 
-                <Text style={styles.label}>Account type</Text>
-                <View style={styles.chipRow}>
-                    {ACCOUNT_TYPES.map(t => (
-                        <Pressable
-                            key={t.value}
-                            onPress={() => setAccountType(t.value)}
-                            style={[styles.chip, accountType === t.value && styles.chipActive]}
-                        >
-                            {accountType === t.value ? <Check size={13} color="#00130C" /> : null}
-                            <Text style={[styles.chipText, accountType === t.value && styles.chipTextActive]}>
-                                {t.label}
-                            </Text>
-                        </Pressable>
-                    ))}
-                </View>
+                    <Field label="Starting balance" value={balance} onChangeText={setBalance} placeholder="0.00" keyboard="decimal-pad" />
 
-                <Field label="Starting balance" value={balance} onChangeText={setBalance} placeholder="0.00" keyboard="decimal-pad" />
+                    <Text style={styles.label}>Currency</Text>
+                    <View style={styles.chipRow}>
+                        {CURRENCY_LIST.map(item => (
+                            <Pressable
+                                key={item.code}
+                                onPress={() => setCurrency(item.code)}
+                                style={[styles.chip, currency === item.code && styles.chipActive]}
+                            >
+                                {currency === item.code ? <Check size={13} color="#00130C" /> : null}
+                                <Text style={[styles.chipText, currency === item.code && styles.chipTextActive]}>
+                                    {item.code}
+                                </Text>
+                            </Pressable>
+                        ))}
+                    </View>
 
-                <Text style={styles.label}>Currency</Text>
-                <View style={styles.chipRow}>
-                    {CURRENCY_LIST.map(item => (
-                        <Pressable
-                            key={item.code}
-                            onPress={() => setCurrency(item.code)}
-                            style={[styles.chip, currency === item.code && styles.chipActive]}
-                        >
-                            {currency === item.code ? <Check size={13} color="#00130C" /> : null}
-                            <Text style={[styles.chipText, currency === item.code && styles.chipTextActive]}>
-                                {item.code}
-                            </Text>
-                        </Pressable>
-                    ))}
-                </View>
+                    <CardColorPicker value={cardColor} onChange={setCardColor} />
 
-                <CardColorPicker value={cardColor} onChange={setCardColor} />
+                    {saveError ? <Text style={styles.saveError}>{saveError}</Text> : null}
 
-                {saveError ? <Text style={styles.saveError}>{saveError}</Text> : null}
-
-                <Pressable
-                    style={[styles.submitBtn, (!canSubmit || saving) && styles.submitDisabled]}
-                    onPress={() => void handleSave()}
-                    disabled={!canSubmit || saving}
-                >
-                    {saving ? (
-                        <ActivityIndicator color="#000" />
-                    ) : (
-                        <Text style={styles.submitBtnText}>Save account ({currencyMeta.symbol})</Text>
-                    )}
-                </Pressable>
-            </ScrollView>
+                    <Pressable
+                        style={[styles.submitBtn, (!canSubmit || saving) && styles.submitDisabled]}
+                        onPress={() => void handleSave()}
+                        disabled={!canSubmit || saving}
+                    >
+                        {saving ? (
+                            <ActivityIndicator color="#000" />
+                        ) : (
+                            <Text style={styles.submitBtnText}>Save account ({currencyMeta.symbol})</Text>
+                        )}
+                    </Pressable>
+                </ScrollView>
+            </KeyboardAvoidingView>
         </SafeAreaView>
     );
 }
@@ -289,6 +294,7 @@ function Field(props: {
 
 const styles = StyleSheet.create({
     container: { flex: 1, backgroundColor: COLORS.bg },
+    keyboardAvoider: { flex: 1 },
     center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
     header: {
         flexDirection: 'row',

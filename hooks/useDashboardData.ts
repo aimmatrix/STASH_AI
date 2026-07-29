@@ -412,7 +412,7 @@ export function useDashboardData() {
                 // every surface reserves identically.
                 supabase
                     .from('subscriptions')
-                    .select('amount, cycle, billing_day, next_billing_date, is_active, is_sample, currency_code, is_bnpl, bnpl_installment_count, bnpl_installments_paid')
+                    .select('merchant, amount, cycle, billing_day, next_billing_date, is_active, is_sample, currency_code, is_bnpl, bnpl_installment_count, bnpl_installments_paid')
                     .eq('user_id', user.id)
                     .eq('is_active', true),
             ] as const);
@@ -816,7 +816,11 @@ export function useDashboardData() {
                 })
                 .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
             const isYesterdayInPayCycle = yesterday >= payCycle.cycleStart;
-            const spentBeforeYesterday = totalSpentThisPayCycle - todaySpending - yesterdaySpending;
+            // Gross (todayTotalSpending), not the discretionary `todaySpending`:
+            // a tracked subscription charge is still real money out of the
+            // cycle, so netting it out here would overstate spend-before-
+            // yesterday and fake a downward trend arrow on charge day.
+            const spentBeforeYesterday = totalSpentThisPayCycle - sts.todayTotalSpending - yesterdaySpending;
             const daysRemainingYesterday = daysUntilPayday(yesterday, payCycle.nextPayday);
             // Yesterday safe-to-spend is undefined for stretch-mode users — there's no cycle.
             const yesterdaySafeToSpend: number | undefined = isStretchMode

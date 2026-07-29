@@ -95,6 +95,33 @@ income_mode context at all, so Atlas cannot reference the runway even once you h
 an account. Atlas will still answer, and the *client-side* copy is mode-aware, but
 the model-side awareness ships only with the redeploy.
 
+#### ⚠️ The redeploy is NOT a safe one-liner — deploy held 2026-07-29
+
+Deploying `feat/income-mode-copy` would **remove `solon_shop_check` from production**.
+
+That action (Solon voice-call shop check) exists in the deployed v79 but **nowhere in
+this branch**. It was added 2026-07-22 on `fix/user-feedback-batch`, which has never
+been merged to main — production was deployed from that branch on 2026-07-26. This is
+the documented "supabase/functions drift from live" gotcha, and a plain
+`supabase functions deploy gemini-proxy` from this branch silently regresses it.
+
+Blast radius if deployed anyway:
+- **App Store users: none.** Live is 2.0.8 (2026-07-03); the action postdates it by
+  three weeks, so no released client calls it.
+- **Dev / TestFlight builds of the Solon branches: broken.** And as of this writing a
+  concurrent session is actively editing `gemini-proxy/index.ts` and
+  `gemini-proxy/nearby.ts` — the same Solon/nearby code — so a deploy would also pull
+  the server out from under their in-progress work.
+
+No existing tree contains both `find_money` and `solon_shop_check`. Getting one means
+merging `fix/user-feedback-batch` into this branch first.
+
+**Decision (2026-07-29): held.** The only thing the deploy unblocks is item 5 of a
+runtime pass that is already blocked on account creation, so waiting costs nothing.
+Before any future deploy of this function, diff the live action list against the
+branch — `get_edge_function` + `case '<action>':` — rather than assuming the repo is
+ahead of prod.
+
 ### Unit suite — 251/251 green
 
 ```

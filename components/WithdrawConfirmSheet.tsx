@@ -68,6 +68,9 @@ export const WithdrawConfirmSheet = forwardRef<BottomSheet, WithdrawConfirmSheet
         onClose={onCancel}
         backgroundStyle={styles.sheetBg}
         handleIndicatorStyle={styles.handle}
+        keyboardBehavior="interactive"
+        keyboardBlurBehavior="restore"
+        android_keyboardInputMode="adjustResize"
       >
         <BottomSheetScrollView contentContainerStyle={styles.content}>
           {phase === 'math' ? (

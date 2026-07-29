@@ -10,7 +10,7 @@
 // the caller's responsibility.
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Platform, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
@@ -214,70 +214,75 @@ export function UsernameForm({ mode, onSuccess, onCancel, onSignOut }: Props) {
     const handlePickSuggestion = useCallback((s: string) => setValue(s), []);
 
     return (
-        <View style={[styles.container, { paddingTop: insets.top + 24 }]}>
-            <Text style={styles.heading}>{mode === 'onboarding' ? 'Pick a username' : 'Change username'}</Text>
-            <Text style={styles.subtext}>
-                This is how friends will find you on Stash AI. You can change it later, but only once every 7 days.
-            </Text>
+        <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            style={styles.keyboardAvoider}
+        >
+            <View style={[styles.container, { paddingTop: insets.top + 24 }]}>
+                <Text style={styles.heading}>{mode === 'onboarding' ? 'Pick a username' : 'Change username'}</Text>
+                <Text style={styles.subtext}>
+                    This is how friends will find you on Stash AI. You can change it later, but only once every 7 days.
+                </Text>
 
-            <View style={styles.inputRow}>
-                <Text style={styles.prefix}>@</Text>
-                <TextInput
-                    value={value}
-                    onChangeText={setValue}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    maxLength={20}
-                    placeholder="yourname"
-                    placeholderTextColor="#6B7280"
-                    style={styles.input}
-                    accessibilityLabel="Username"
-                    editable={!submitting}
-                />
-            </View>
+                <View style={styles.inputRow}>
+                    <Text style={styles.prefix}>@</Text>
+                    <TextInput
+                        value={value}
+                        onChangeText={setValue}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        maxLength={20}
+                        placeholder="yourname"
+                        placeholderTextColor="#6B7280"
+                        style={styles.input}
+                        accessibilityLabel="Username"
+                        editable={!submitting}
+                    />
+                </View>
 
-            <StatusRow status={status} onPickSuggestion={handlePickSuggestion} />
+                <StatusRow status={status} onPickSuggestion={handlePickSuggestion} />
 
-            <Pressable
-                onPress={handleSubmit}
-                disabled={!continuePressable}
-                style={[styles.continueBtn, !continuePressable && styles.continueBtnDisabled]}
-                accessibilityRole="button"
-                accessibilityLabel={mode === 'onboarding' ? 'Continue' : 'Save username'}
-            >
-                {submitting || recovering ? <ActivityIndicator color="#000000" /> : (
-                    <Text style={styles.continueText}>{mode === 'onboarding' ? 'Continue' : 'Save'}</Text>
-                )}
-            </Pressable>
-
-            {mode === 'change' && onCancel ? (
-                <Pressable onPress={onCancel} style={styles.cancelBtn} accessibilityRole="button" accessibilityLabel="Cancel">
-                    <Text style={styles.cancelText}>Cancel</Text>
-                </Pressable>
-            ) : null}
-
-            {mode === 'onboarding' ? (
                 <Pressable
-                    onPress={handleManualRecover}
-                    disabled={recovering}
-                    style={styles.recoverBtn}
+                    onPress={handleSubmit}
+                    disabled={!continuePressable}
+                    style={[styles.continueBtn, !continuePressable && styles.continueBtnDisabled]}
                     accessibilityRole="button"
-                    accessibilityLabel="I already have a username — refresh"
+                    accessibilityLabel={mode === 'onboarding' ? 'Continue' : 'Save username'}
                 >
-                    {recovering ? (
-                        <ActivityIndicator color="#9CA3AF" size="small" />
-                    ) : (
-                        <Text style={styles.recoverText}>I already have a username — refresh</Text>
+                    {submitting || recovering ? <ActivityIndicator color="#000000" /> : (
+                        <Text style={styles.continueText}>{mode === 'onboarding' ? 'Continue' : 'Save'}</Text>
                     )}
                 </Pressable>
-            ) : null}
 
-            {mode === 'onboarding' && onSignOut ? (
-                <Pressable onPress={onSignOut} style={styles.signOutBtn} accessibilityRole="button" accessibilityLabel="Sign out">
-                    <Text style={styles.signOutText}>Sign out</Text>
-                </Pressable>
-            ) : null}
-        </View>
+                {mode === 'change' && onCancel ? (
+                    <Pressable onPress={onCancel} style={styles.cancelBtn} accessibilityRole="button" accessibilityLabel="Cancel">
+                        <Text style={styles.cancelText}>Cancel</Text>
+                    </Pressable>
+                ) : null}
+
+                {mode === 'onboarding' ? (
+                    <Pressable
+                        onPress={handleManualRecover}
+                        disabled={recovering}
+                        style={styles.recoverBtn}
+                        accessibilityRole="button"
+                        accessibilityLabel="I already have a username — refresh"
+                    >
+                        {recovering ? (
+                            <ActivityIndicator color="#9CA3AF" size="small" />
+                        ) : (
+                            <Text style={styles.recoverText}>I already have a username — refresh</Text>
+                        )}
+                    </Pressable>
+                ) : null}
+
+                {mode === 'onboarding' && onSignOut ? (
+                    <Pressable onPress={onSignOut} style={styles.signOutBtn} accessibilityRole="button" accessibilityLabel="Sign out">
+                        <Text style={styles.signOutText}>Sign out</Text>
+                    </Pressable>
+                ) : null}
+            </View>
+        </KeyboardAvoidingView>
     );
 }
 
@@ -330,6 +335,9 @@ function StatusRow({ status, onPickSuggestion }: { status: Status; onPickSuggest
 }
 
 const styles = StyleSheet.create({
+    keyboardAvoider: {
+        flex: 1,
+    },
     container: {
         padding: 24,
         gap: 16,

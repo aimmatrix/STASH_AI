@@ -15,7 +15,7 @@
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { ArrowLeft, CheckCircle2, Minus, Plus, UserPlus, XCircle } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, StyleSheet, View } from 'react-native';
 import { Pressable } from '../../components/Pressable';
 import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
@@ -314,126 +314,182 @@ export default function JoinSplitScreen() {
                 <View style={{ width: 24 }} />
             </View>
 
-            <View style={styles.body}>
-                {loading ? (
-                    <ActivityIndicator color={C.emerald} size="large" />
-                ) : !bill ? (
-                    <View style={styles.center}>
-                        <Text style={styles.title}>{translateUiString('Bill not found')}</Text>
-                        <Text style={styles.subtitle}>
-                            {translateUiString('The code')}{' '}
-                            <Text style={styles.code}>{String(code).toUpperCase()}</Text>{' '}
-                            {translateUiString('doesn\'t match an open bill. Double-check the link or ask the creator.')}
-                        </Text>
-                    </View>
-                ) : (
-                    <>
-                        <View style={styles.summary}>
-                            <Text style={styles.title}>{bill.title}</Text>
-                            <Text style={styles.amount}>{formatSplitAmount(bill.total_amount, bill.currency)}</Text>
-                            {equivTotal ? (
-                                <>
-                                    <Text style={styles.equiv}>{equivTotal} {translateUiString('in your currency')}</Text>
-                                    <Text style={styles.equivSmall}>
-                                        {translateUiString('Rate locks in')} {currencyCode} {translateUiString('when you accept.')}
-                                    </Text>
-                                </>
-                            ) : null}
+            <KeyboardAvoidingView
+                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                style={styles.keyboardAvoider}
+            >
+                <View style={styles.body}>
+                    {loading ? (
+                        <ActivityIndicator color={C.emerald} size="large" />
+                    ) : !bill ? (
+                        <View style={styles.center}>
+                            <Text style={styles.title}>{translateUiString('Bill not found')}</Text>
+                            <Text style={styles.subtitle}>
+                                {translateUiString('The code')}{' '}
+                                <Text style={styles.code}>{String(code).toUpperCase()}</Text>{' '}
+                                {translateUiString('doesn\'t match an open bill. Double-check the link or ask the creator.')}
+                            </Text>
                         </View>
+                    ) : (
+                        <>
+                            <View style={styles.summary}>
+                                <Text style={styles.title}>{bill.title}</Text>
+                                <Text style={styles.amount}>{formatSplitAmount(bill.total_amount, bill.currency)}</Text>
+                                {equivTotal ? (
+                                    <>
+                                        <Text style={styles.equiv}>{equivTotal} {translateUiString('in your currency')}</Text>
+                                        <Text style={styles.equivSmall}>
+                                            {translateUiString('Rate locks in')} {currencyCode} {translateUiString('when you accept.')}
+                                        </Text>
+                                    </>
+                                ) : null}
+                            </View>
 
-                        {/* ── SELF-CLAIM FLOW ─────────────────────────────────── */}
-                        {isSelfClaim ? (
-                            selfPhase === 'done' ? (
-                                <View style={styles.doneBox}>
-                                    <CheckCircle2 size={40} color={C.emerald} />
-                                    <Text style={styles.doneTitle}>
-                                        {translateUiString('You\'re in for')} {formatSplitAmount(doneTotal, billCurrency)}
-                                    </Text>
-                                    <Text style={styles.subtitle}>
-                                        {translateUiString('You can change your picks until the organizer finalizes.')}
-                                    </Text>
-                                    <Pressable
-                                        style={styles.btnAccept}
-                                        onPress={() => { setSelfPhase('claim'); }}
-                                    >
-                                        <Text style={styles.btnAcceptText}>{translateUiString('Edit my picks')}</Text>
-                                    </Pressable>
-                                </View>
-                            ) : selfPhase === 'claim' ? (
-                                <>
-                                    <Text style={styles.label}>{translateUiString('Tap what you ordered')}</Text>
-                                    <Text style={styles.subtitle}>
-                                        {translateUiString('Tax and service are added at finalize.')}
-                                    </Text>
-                                    {itemsLoading ? (
-                                        <ActivityIndicator color={C.emerald} style={{ marginTop: 16 }} />
-                                    ) : items.length === 0 ? (
+                            {/* ── SELF-CLAIM FLOW ─────────────────────────────────── */}
+                            {isSelfClaim ? (
+                                selfPhase === 'done' ? (
+                                    <View style={styles.doneBox}>
+                                        <CheckCircle2 size={40} color={C.emerald} />
+                                        <Text style={styles.doneTitle}>
+                                            {translateUiString('You\'re in for')} {formatSplitAmount(doneTotal, billCurrency)}
+                                        </Text>
                                         <Text style={styles.subtitle}>
-                                            {translateUiString('No items to claim on this bill yet.')}
+                                            {translateUiString('You can change your picks until the organizer finalizes.')}
                                         </Text>
-                                    ) : (
-                                        items.map((it) => {
-                                            const mine = qtyById[it.id] ?? 0;
-                                            const remaining = remainingForItem(it);
-                                            return (
-                                                <View key={it.id} style={styles.itemRow}>
-                                                    <View style={{ flex: 1 }}>
-                                                        <Text style={styles.itemName}>{it.name}</Text>
-                                                        <Text style={styles.itemMeta}>
-                                                            {formatSplitAmount(Number(it.unit_price), billCurrency)}
-                                                            {'  ·  '}
-                                                            {remaining} {translateUiString('left')}
-                                                        </Text>
-                                                    </View>
-                                                    <View style={styles.stepper}>
-                                                        <Pressable
-                                                            style={[styles.stepBtn, mine <= 0 && styles.stepBtnDisabled]}
-                                                            onPress={() => decItem(it)}
-                                                            disabled={mine <= 0}
-                                                            accessibilityRole="button"
-                                                            accessibilityLabel={translateUiString('Remove one')}
-                                                        >
-                                                            <Minus size={16} color={mine <= 0 ? C.muted : C.text} />
-                                                        </Pressable>
-                                                        <Text style={styles.stepQty}>{mine}</Text>
-                                                        <Pressable
-                                                            style={[styles.stepBtn, remaining <= 0 && styles.stepBtnDisabled]}
-                                                            onPress={() => incItem(it)}
-                                                            disabled={remaining <= 0}
-                                                            accessibilityRole="button"
-                                                            accessibilityLabel={translateUiString('Add one')}
-                                                        >
-                                                            <Plus size={16} color={remaining <= 0 ? C.muted : C.text} />
-                                                        </Pressable>
-                                                    </View>
-                                                </View>
-                                            );
-                                        })
-                                    )}
-
-                                    <View style={styles.runningTotal}>
-                                        <Text style={styles.runningLabel}>{translateUiString('Your total so far')}</Text>
-                                        <Text style={styles.runningAmount}>
-                                            {formatSplitAmount(itemsSubtotal, billCurrency)}
-                                        </Text>
+                                        <Pressable
+                                            style={styles.btnAccept}
+                                            onPress={() => { setSelfPhase('claim'); }}
+                                        >
+                                            <Text style={styles.btnAcceptText}>{translateUiString('Edit my picks')}</Text>
+                                        </Pressable>
                                     </View>
+                                ) : selfPhase === 'claim' ? (
+                                    <>
+                                        <Text style={styles.label}>{translateUiString('Tap what you ordered')}</Text>
+                                        <Text style={styles.subtitle}>
+                                            {translateUiString('Tax and service are added at finalize.')}
+                                        </Text>
+                                        {itemsLoading ? (
+                                            <ActivityIndicator color={C.emerald} style={{ marginTop: 16 }} />
+                                        ) : items.length === 0 ? (
+                                            <Text style={styles.subtitle}>
+                                                {translateUiString('No items to claim on this bill yet.')}
+                                            </Text>
+                                        ) : (
+                                            items.map((it) => {
+                                                const mine = qtyById[it.id] ?? 0;
+                                                const remaining = remainingForItem(it);
+                                                return (
+                                                    <View key={it.id} style={styles.itemRow}>
+                                                        <View style={{ flex: 1 }}>
+                                                            <Text style={styles.itemName}>{it.name}</Text>
+                                                            <Text style={styles.itemMeta}>
+                                                                {formatSplitAmount(Number(it.unit_price), billCurrency)}
+                                                                {'  ·  '}
+                                                                {remaining} {translateUiString('left')}
+                                                            </Text>
+                                                        </View>
+                                                        <View style={styles.stepper}>
+                                                            <Pressable
+                                                                style={[styles.stepBtn, mine <= 0 && styles.stepBtnDisabled]}
+                                                                onPress={() => decItem(it)}
+                                                                disabled={mine <= 0}
+                                                                accessibilityRole="button"
+                                                                accessibilityLabel={translateUiString('Remove one')}
+                                                            >
+                                                                <Minus size={16} color={mine <= 0 ? C.muted : C.text} />
+                                                            </Pressable>
+                                                            <Text style={styles.stepQty}>{mine}</Text>
+                                                            <Pressable
+                                                                style={[styles.stepBtn, remaining <= 0 && styles.stepBtnDisabled]}
+                                                                onPress={() => incItem(it)}
+                                                                disabled={remaining <= 0}
+                                                                accessibilityRole="button"
+                                                                accessibilityLabel={translateUiString('Add one')}
+                                                            >
+                                                                <Plus size={16} color={remaining <= 0 ? C.muted : C.text} />
+                                                            </Pressable>
+                                                        </View>
+                                                    </View>
+                                                );
+                                            })
+                                        )}
 
-                                    <Pressable
-                                        style={[styles.btnAccept, (acting || claimedCount === 0) && { opacity: 0.6 }]}
-                                        onPress={submitClaims}
-                                        disabled={acting || claimedCount === 0}
-                                    >
-                                        <Text style={styles.btnAcceptText}>{translateUiString('Submit my picks')}</Text>
-                                    </Pressable>
-                                </>
+                                        <View style={styles.runningTotal}>
+                                            <Text style={styles.runningLabel}>{translateUiString('Your total so far')}</Text>
+                                            <Text style={styles.runningAmount}>
+                                                {formatSplitAmount(itemsSubtotal, billCurrency)}
+                                            </Text>
+                                        </View>
+
+                                        <Pressable
+                                            style={[styles.btnAccept, (acting || claimedCount === 0) && { opacity: 0.6 }]}
+                                            onPress={submitClaims}
+                                            disabled={acting || claimedCount === 0}
+                                        >
+                                            <Text style={styles.btnAcceptText}>{translateUiString('Submit my picks')}</Text>
+                                        </Pressable>
+                                    </>
+                                ) : (
+                                    // selfPhase === 'pick'
+                                    <>
+                                        <Text style={styles.label}>{translateUiString('Pick your slot')}</Text>
+                                        {openSlots.length === 0 ? (
+                                            <Text style={styles.subtitle}>
+                                                {translateUiString('No pre-added slots — add yourself below.')}
+                                            </Text>
+                                        ) : (
+                                            openSlots.map((p) => (
+                                                <Pressable
+                                                    key={p.id}
+                                                    style={[styles.slot, pickedSlotId === p.id && styles.slotSelected]}
+                                                    onPress={() => setPickedSlotId(p.id)}
+                                                >
+                                                    <View style={{ flex: 1 }}>
+                                                        <Text style={styles.slotName}>{p.contact_name}</Text>
+                                                    </View>
+                                                </Pressable>
+                                            ))
+                                        )}
+
+                                        {openSlots.length > 0 && (
+                                            <Pressable
+                                                style={[styles.btnAccept, acting && { opacity: 0.6 }]}
+                                                onPress={claimExistingSlot}
+                                                disabled={acting}
+                                            >
+                                                <CheckCircle2 size={16} color={C.bg} />
+                                                <Text style={styles.btnAcceptText}>{translateUiString('That\'s me — pick my items')}</Text>
+                                            </Pressable>
+                                        )}
+
+                                        <View style={styles.divider} />
+
+                                        <Text style={styles.label}>{translateUiString('I\'m not listed — add me')}</Text>
+                                        <TextInput
+                                            style={styles.input}
+                                            placeholder={translateUiString('Your name')}
+                                            placeholderTextColor={C.muted}
+                                            value={selfName}
+                                            onChangeText={setSelfName}
+                                            autoCapitalize="words"
+                                        />
+                                        <Pressable
+                                            style={[styles.btnOutline, acting && { opacity: 0.6 }]}
+                                            onPress={startSelfAdd}
+                                            disabled={acting}
+                                        >
+                                            <UserPlus size={16} color={C.emerald} />
+                                            <Text style={styles.btnOutlineText}>{translateUiString('Add me & pick items')}</Text>
+                                        </Pressable>
+                                    </>
+                                )
                             ) : (
-                                // selfPhase === 'pick'
+                                /* ── CREATOR FLOW (unchanged) ───────────────────── */
                                 <>
                                     <Text style={styles.label}>{translateUiString('Pick your slot')}</Text>
                                     {openSlots.length === 0 ? (
-                                        <Text style={styles.subtitle}>
-                                            {translateUiString('No pre-added slots — add yourself below.')}
-                                        </Text>
+                                        <Text style={styles.subtitle}>{translateUiString('No open slots remain. Ask the creator to add you.')}</Text>
                                     ) : (
                                         openSlots.map((p) => (
                                             <Pressable
@@ -443,98 +499,48 @@ export default function JoinSplitScreen() {
                                             >
                                                 <View style={{ flex: 1 }}>
                                                     <Text style={styles.slotName}>{p.contact_name}</Text>
+                                                    {equivSlots[p.id] ? (
+                                                        <Text style={styles.equivSmall}>{equivSlots[p.id]} {translateUiString('for you')}</Text>
+                                                    ) : null}
                                                 </View>
+                                                <Text style={styles.slotAmount}>{formatSplitAmount(p.amount_owed, bill.currency)}</Text>
                                             </Pressable>
                                         ))
                                     )}
 
                                     {openSlots.length > 0 && (
-                                        <Pressable
-                                            style={[styles.btnAccept, acting && { opacity: 0.6 }]}
-                                            onPress={claimExistingSlot}
-                                            disabled={acting}
-                                        >
-                                            <CheckCircle2 size={16} color={C.bg} />
-                                            <Text style={styles.btnAcceptText}>{translateUiString('That\'s me — pick my items')}</Text>
-                                        </Pressable>
+                                        <View style={styles.actions}>
+                                            <Pressable
+                                                style={[styles.btnDecline, acting && { opacity: 0.6 }]}
+                                                onPress={() => respond('decline')}
+                                                disabled={acting}
+                                            >
+                                                <XCircle size={16} color={C.rose} />
+                                                <Text style={styles.btnDeclineText}>{translateUiString('Decline')}</Text>
+                                            </Pressable>
+                                            <Pressable
+                                                style={[styles.btnAccept, acting && { opacity: 0.6 }]}
+                                                onPress={() => respond('accept')}
+                                                disabled={acting}
+                                            >
+                                                <CheckCircle2 size={16} color={C.bg} />
+                                                <Text style={styles.btnAcceptText}>{translateUiString('Accept')}</Text>
+                                            </Pressable>
+                                        </View>
                                     )}
-
-                                    <View style={styles.divider} />
-
-                                    <Text style={styles.label}>{translateUiString('I\'m not listed — add me')}</Text>
-                                    <TextInput
-                                        style={styles.input}
-                                        placeholder={translateUiString('Your name')}
-                                        placeholderTextColor={C.muted}
-                                        value={selfName}
-                                        onChangeText={setSelfName}
-                                        autoCapitalize="words"
-                                    />
-                                    <Pressable
-                                        style={[styles.btnOutline, acting && { opacity: 0.6 }]}
-                                        onPress={startSelfAdd}
-                                        disabled={acting}
-                                    >
-                                        <UserPlus size={16} color={C.emerald} />
-                                        <Text style={styles.btnOutlineText}>{translateUiString('Add me & pick items')}</Text>
-                                    </Pressable>
                                 </>
-                            )
-                        ) : (
-                            /* ── CREATOR FLOW (unchanged) ───────────────────── */
-                            <>
-                                <Text style={styles.label}>{translateUiString('Pick your slot')}</Text>
-                                {openSlots.length === 0 ? (
-                                    <Text style={styles.subtitle}>{translateUiString('No open slots remain. Ask the creator to add you.')}</Text>
-                                ) : (
-                                    openSlots.map((p) => (
-                                        <Pressable
-                                            key={p.id}
-                                            style={[styles.slot, pickedSlotId === p.id && styles.slotSelected]}
-                                            onPress={() => setPickedSlotId(p.id)}
-                                        >
-                                            <View style={{ flex: 1 }}>
-                                                <Text style={styles.slotName}>{p.contact_name}</Text>
-                                                {equivSlots[p.id] ? (
-                                                    <Text style={styles.equivSmall}>{equivSlots[p.id]} {translateUiString('for you')}</Text>
-                                                ) : null}
-                                            </View>
-                                            <Text style={styles.slotAmount}>{formatSplitAmount(p.amount_owed, bill.currency)}</Text>
-                                        </Pressable>
-                                    ))
-                                )}
-
-                                {openSlots.length > 0 && (
-                                    <View style={styles.actions}>
-                                        <Pressable
-                                            style={[styles.btnDecline, acting && { opacity: 0.6 }]}
-                                            onPress={() => respond('decline')}
-                                            disabled={acting}
-                                        >
-                                            <XCircle size={16} color={C.rose} />
-                                            <Text style={styles.btnDeclineText}>{translateUiString('Decline')}</Text>
-                                        </Pressable>
-                                        <Pressable
-                                            style={[styles.btnAccept, acting && { opacity: 0.6 }]}
-                                            onPress={() => respond('accept')}
-                                            disabled={acting}
-                                        >
-                                            <CheckCircle2 size={16} color={C.bg} />
-                                            <Text style={styles.btnAcceptText}>{translateUiString('Accept')}</Text>
-                                        </Pressable>
-                                    </View>
-                                )}
-                            </>
-                        )}
-                    </>
-                )}
-            </View>
+                            )}
+                        </>
+                    )}
+                </View>
+            </KeyboardAvoidingView>
         </SafeAreaView>
     );
 }
 
 const styles = StyleSheet.create({
     container: { flex: 1, backgroundColor: C.bg },
+    keyboardAvoider: { flex: 1 },
     header: {
         flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
         paddingHorizontal: 16, paddingVertical: 12,

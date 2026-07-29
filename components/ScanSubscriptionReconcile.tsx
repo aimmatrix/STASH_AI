@@ -17,7 +17,7 @@
 import * as Haptics from 'expo-haptics';
 import { CalendarClock, Check, Repeat, X } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Modal, Platform, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, StyleSheet, View } from 'react-native';
 import { Analytics } from '../lib/analytics';
 import { addSubscriptionFromScan, fixSubscriptionDate } from '../lib/scanSubscriptionActions';
 import type { SubscriptionCycle } from '../lib/scanParsing';
@@ -237,169 +237,175 @@ export function ScanSubscriptionReconcile({ items, currencySymbol, onComplete, o
 
     return (
         <Modal visible transparent animationType="fade" statusBarTranslucent onRequestClose={onCancel}>
-            <View style={styles.backdrop}>
-                <View style={styles.sheet}>
-                    <View style={styles.header}>
-                        <View style={styles.iconRing}>
-                            <Repeat size={18} color={COLORS.emerald} />
-                        </View>
-                        {!!counter && <Text style={styles.counter}>{counter}</Text>}
-                        <Pressable
-                            onPress={onCancel}
-                            hitSlop={10}
-                            accessibilityRole="button"
-                            accessibilityLabel="Close subscription prompts"
-                            style={styles.closeBtn}
-                        >
-                            <X size={20} color={COLORS.textMuted} />
-                        </Pressable>
-                    </View>
-
-                    <View style={styles.chargeRow}>
-                        <Text style={styles.merchant} numberOfLines={1}>{item.merchant}</Text>
-                        <Text style={styles.amount}>−{amountLabel}</Text>
-                    </View>
-                    <Text style={styles.chargeDate}>Charged {dateLabel}</Text>
-
-                    <View style={styles.cycleBlock}>
-                        <Text style={styles.cycleLabel}>Billing cycle</Text>
-                        <View style={styles.cycleRow}>
-                            {CYCLE_OPTIONS.map((cycle) => {
-                                const active = selectedCycle === cycle;
-                                return (
-                                    <Pressable
-                                        key={cycle}
-                                        style={[styles.cycleChip, active && styles.cycleChipActive]}
-                                        onPress={() => setSelectedCycle(cycle)}
-                                        disabled={busy}
-                                        accessibilityRole="button"
-                                        accessibilityState={{ selected: active }}
-                                    >
-                                        <Text style={[styles.cycleChipText, active && styles.cycleChipTextActive]}>
-                                            {cycleLabel(cycle)}
-                                        </Text>
-                                    </Pressable>
-                                );
-                            })}
-                        </View>
-                    </View>
-
-                    {/* ── Not tracked → offer to add ─────────────────────────── */}
-                    {item.action === 'add' && !renaming && (
-                        <>
-                            <Text style={styles.body}>
-                                This looks like a subscription, but you’re not tracking it yet. Add it so Stash can
-                                warn you before it bills and count it in your budget?
-                            </Text>
-                            {info && <Text style={styles.infoText}>{info}</Text>}
-                            {error && <Text style={styles.errorText}>{error}</Text>}
-                            <Pressable
-                                style={[styles.primaryBtn, busy && styles.btnDisabled]}
-                                onPress={() => runAdd()}
-                                disabled={busy}
-                                accessibilityRole="button"
-                                accessibilityLabel={`Add ${item.merchant} as a subscription`}
-                            >
-                                {busy ? <ActivityIndicator color="#000000" /> : (
-                                    <>
-                                        <Check size={16} color="#000000" strokeWidth={3} />
-                                        <Text style={styles.primaryBtnText}>Add as subscription</Text>
-                                    </>
-                                )}
-                            </Pressable>
-                            <Pressable style={styles.ghostBtn} onPress={() => advance()} disabled={busy} accessibilityRole="button">
-                                <Text style={styles.ghostBtnText}>Not a subscription</Text>
-                            </Pressable>
-                        </>
-                    )}
-
-                    {/* ── Tracked but date disagrees → fix vs different ───────── */}
-                    {item.action === 'mismatch' && item.match && !renaming && (
-                        <>
-                            <View style={styles.mismatchNote}>
-                                <CalendarClock size={15} color={COLORS.amber} />
-                                <Text style={styles.mismatchText}>
-                                    You track {item.match.merchant} billing on the {ordinal(item.match.billing_day)}, but
-                                    this charge is dated {dateLabel}.
-                                </Text>
+            <KeyboardAvoidingView
+                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                style={styles.keyboardAvoider}
+            >
+                <View style={styles.backdrop}>
+                    <View style={styles.sheet}>
+                        <View style={styles.header}>
+                            <View style={styles.iconRing}>
+                                <Repeat size={18} color={COLORS.emerald} />
                             </View>
-                            <Text style={styles.body}>Is the saved date wrong, or is this a different subscription?</Text>
-                            {info && <Text style={styles.infoText}>{info}</Text>}
-                            {error && <Text style={styles.errorText}>{error}</Text>}
+                            {!!counter && <Text style={styles.counter}>{counter}</Text>}
                             <Pressable
-                                style={[styles.primaryBtn, busy && styles.btnDisabled]}
-                                onPress={runFix}
-                                disabled={busy}
+                                onPress={onCancel}
+                                hitSlop={10}
                                 accessibilityRole="button"
-                                accessibilityLabel="Fix the saved billing date"
+                                accessibilityLabel="Close subscription prompts"
+                                style={styles.closeBtn}
                             >
-                                {busy ? <ActivityIndicator color="#000000" /> : (
-                                    <>
-                                        <Check size={16} color="#000000" strokeWidth={3} />
-                                        <Text style={styles.primaryBtnText}>Wrong date — fix it to {dateLabel}</Text>
-                                    </>
-                                )}
+                                <X size={20} color={COLORS.textMuted} />
                             </Pressable>
-                            <Pressable
-                                style={styles.secondaryBtn}
-                                onPress={() => { setRenaming(true); setNameDraft(item.merchant); setError(null); setInfo(null); }}
-                                disabled={busy}
-                                accessibilityRole="button"
-                            >
-                                <Text style={styles.secondaryBtnText}>It’s a different subscription</Text>
-                            </Pressable>
-                            <Pressable style={styles.ghostBtn} onPress={() => advance()} disabled={busy} accessibilityRole="button">
-                                <Text style={styles.ghostBtnText}>Leave it as is</Text>
-                            </Pressable>
-                        </>
-                    )}
+                        </View>
 
-                    {/* ── Add a distinct "different one" (avoids UNIQUE clash) ── */}
-                    {renaming && (
-                        <>
-                            <Text style={styles.body}>
-                                Add this as a separate subscription. Give it a name that’s different from the one you
-                                already track.
-                            </Text>
-                            <TextInput
-                                style={styles.nameInput}
-                                value={nameDraft}
-                                onChangeText={(t) => { setNameDraft(t); setError(null); setInfo(null); }}
-                                placeholder="Subscription name"
-                                placeholderTextColor={COLORS.textFaint}
-                                maxLength={60}
-                                autoFocus
-                            />
-                            {error && <Text style={styles.errorText}>{error}</Text>}
-                            <Pressable
-                                style={[styles.primaryBtn, (busy || !nameDraft.trim()) && styles.btnDisabled]}
-                                onPress={() => runAdd(nameDraft.trim())}
-                                disabled={busy || !nameDraft.trim()}
-                                accessibilityRole="button"
-                                accessibilityLabel="Add as a new separate subscription"
-                            >
-                                {busy ? <ActivityIndicator color="#000000" /> : (
-                                    <Text style={styles.primaryBtnText}>Add separate subscription</Text>
-                                )}
-                            </Pressable>
-                            <Pressable style={styles.ghostBtn} onPress={() => { setRenaming(false); setError(null); setInfo(null); }} disabled={busy} accessibilityRole="button">
-                                <Text style={styles.ghostBtnText}>Back</Text>
-                            </Pressable>
-                        </>
-                    )}
+                        <View style={styles.chargeRow}>
+                            <Text style={styles.merchant} numberOfLines={1}>{item.merchant}</Text>
+                            <Text style={styles.amount}>−{amountLabel}</Text>
+                        </View>
+                        <Text style={styles.chargeDate}>Charged {dateLabel}</Text>
 
-                    {items.length > 1 && (
-                        <Pressable style={styles.skipAllBtn} onPress={skipAll} disabled={busy} accessibilityRole="button">
-                            <Text style={styles.skipAllText}>Skip all</Text>
-                        </Pressable>
-                    )}
+                        <View style={styles.cycleBlock}>
+                            <Text style={styles.cycleLabel}>Billing cycle</Text>
+                            <View style={styles.cycleRow}>
+                                {CYCLE_OPTIONS.map((cycle) => {
+                                    const active = selectedCycle === cycle;
+                                    return (
+                                        <Pressable
+                                            key={cycle}
+                                            style={[styles.cycleChip, active && styles.cycleChipActive]}
+                                            onPress={() => setSelectedCycle(cycle)}
+                                            disabled={busy}
+                                            accessibilityRole="button"
+                                            accessibilityState={{ selected: active }}
+                                        >
+                                            <Text style={[styles.cycleChipText, active && styles.cycleChipTextActive]}>
+                                                {cycleLabel(cycle)}
+                                            </Text>
+                                        </Pressable>
+                                    );
+                                })}
+                            </View>
+                        </View>
+
+                        {/* ── Not tracked → offer to add ─────────────────────────── */}
+                        {item.action === 'add' && !renaming && (
+                            <>
+                                <Text style={styles.body}>
+                                    This looks like a subscription, but you’re not tracking it yet. Add it so Stash can
+                                    warn you before it bills and count it in your budget?
+                                </Text>
+                                {info && <Text style={styles.infoText}>{info}</Text>}
+                                {error && <Text style={styles.errorText}>{error}</Text>}
+                                <Pressable
+                                    style={[styles.primaryBtn, busy && styles.btnDisabled]}
+                                    onPress={() => runAdd()}
+                                    disabled={busy}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`Add ${item.merchant} as a subscription`}
+                                >
+                                    {busy ? <ActivityIndicator color="#000000" /> : (
+                                        <>
+                                            <Check size={16} color="#000000" strokeWidth={3} />
+                                            <Text style={styles.primaryBtnText}>Add as subscription</Text>
+                                        </>
+                                    )}
+                                </Pressable>
+                                <Pressable style={styles.ghostBtn} onPress={() => advance()} disabled={busy} accessibilityRole="button">
+                                    <Text style={styles.ghostBtnText}>Not a subscription</Text>
+                                </Pressable>
+                            </>
+                        )}
+
+                        {/* ── Tracked but date disagrees → fix vs different ───────── */}
+                        {item.action === 'mismatch' && item.match && !renaming && (
+                            <>
+                                <View style={styles.mismatchNote}>
+                                    <CalendarClock size={15} color={COLORS.amber} />
+                                    <Text style={styles.mismatchText}>
+                                        You track {item.match.merchant} billing on the {ordinal(item.match.billing_day)}, but
+                                        this charge is dated {dateLabel}.
+                                    </Text>
+                                </View>
+                                <Text style={styles.body}>Is the saved date wrong, or is this a different subscription?</Text>
+                                {info && <Text style={styles.infoText}>{info}</Text>}
+                                {error && <Text style={styles.errorText}>{error}</Text>}
+                                <Pressable
+                                    style={[styles.primaryBtn, busy && styles.btnDisabled]}
+                                    onPress={runFix}
+                                    disabled={busy}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Fix the saved billing date"
+                                >
+                                    {busy ? <ActivityIndicator color="#000000" /> : (
+                                        <>
+                                            <Check size={16} color="#000000" strokeWidth={3} />
+                                            <Text style={styles.primaryBtnText}>Wrong date — fix it to {dateLabel}</Text>
+                                        </>
+                                    )}
+                                </Pressable>
+                                <Pressable
+                                    style={styles.secondaryBtn}
+                                    onPress={() => { setRenaming(true); setNameDraft(item.merchant); setError(null); setInfo(null); }}
+                                    disabled={busy}
+                                    accessibilityRole="button"
+                                >
+                                    <Text style={styles.secondaryBtnText}>It’s a different subscription</Text>
+                                </Pressable>
+                                <Pressable style={styles.ghostBtn} onPress={() => advance()} disabled={busy} accessibilityRole="button">
+                                    <Text style={styles.ghostBtnText}>Leave it as is</Text>
+                                </Pressable>
+                            </>
+                        )}
+
+                        {/* ── Add a distinct "different one" (avoids UNIQUE clash) ── */}
+                        {renaming && (
+                            <>
+                                <Text style={styles.body}>
+                                    Add this as a separate subscription. Give it a name that’s different from the one you
+                                    already track.
+                                </Text>
+                                <TextInput
+                                    style={styles.nameInput}
+                                    value={nameDraft}
+                                    onChangeText={(t) => { setNameDraft(t); setError(null); setInfo(null); }}
+                                    placeholder="Subscription name"
+                                    placeholderTextColor={COLORS.textFaint}
+                                    maxLength={60}
+                                    autoFocus
+                                />
+                                {error && <Text style={styles.errorText}>{error}</Text>}
+                                <Pressable
+                                    style={[styles.primaryBtn, (busy || !nameDraft.trim()) && styles.btnDisabled]}
+                                    onPress={() => runAdd(nameDraft.trim())}
+                                    disabled={busy || !nameDraft.trim()}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Add as a new separate subscription"
+                                >
+                                    {busy ? <ActivityIndicator color="#000000" /> : (
+                                        <Text style={styles.primaryBtnText}>Add separate subscription</Text>
+                                    )}
+                                </Pressable>
+                                <Pressable style={styles.ghostBtn} onPress={() => { setRenaming(false); setError(null); setInfo(null); }} disabled={busy} accessibilityRole="button">
+                                    <Text style={styles.ghostBtnText}>Back</Text>
+                                </Pressable>
+                            </>
+                        )}
+
+                        {items.length > 1 && (
+                            <Pressable style={styles.skipAllBtn} onPress={skipAll} disabled={busy} accessibilityRole="button">
+                                <Text style={styles.skipAllText}>Skip all</Text>
+                            </Pressable>
+                        )}
+                    </View>
                 </View>
-            </View>
+            </KeyboardAvoidingView>
         </Modal>
     );
 }
 
 const styles = StyleSheet.create({
+    keyboardAvoider: { flex: 1 },
     backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.7)', justifyContent: 'flex-end' },
     sheet: {
         backgroundColor: COLORS.surface,

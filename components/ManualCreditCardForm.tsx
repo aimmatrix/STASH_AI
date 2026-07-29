@@ -1,7 +1,7 @@
 import { Stack, useRouter, type Href } from 'expo-router';
 import { ArrowLeft, Check, CreditCard } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Keyboard, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
@@ -283,127 +283,132 @@ export function ManualCreditCardForm({ mode, cardId }: ManualCreditCardFormProps
                 <View style={{ width: 24 }} />
             </View>
 
-            <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-                <BankCardArt
-                    variant="credit"
-                    network={cardNetwork}
-                    customColor={cardColor}
-                    name={cardName.trim() || 'Card name'}
-                    footer={`•••• •••• •••• ${cardName.trim().slice(-4).padStart(4, '•').toUpperCase()}`}
-                    badge="MANUAL"
-                />
+            <KeyboardAvoidingView
+                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                style={styles.keyboardAvoider}
+            >
+                <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+                    <BankCardArt
+                        variant="credit"
+                        network={cardNetwork}
+                        customColor={cardColor}
+                        name={cardName.trim() || 'Card name'}
+                        footer={`•••• •••• •••• ${cardName.trim().slice(-4).padStart(4, '•').toUpperCase()}`}
+                        badge="MANUAL"
+                    />
 
-                <Field label="Card name" value={cardName} onChangeText={setCardName} placeholder="Barclaycard Platinum" />
+                    <Field label="Card name" value={cardName} onChangeText={setCardName} placeholder="Barclaycard Platinum" />
 
-                <Text style={styles.label}>Card network</Text>
-                <View style={styles.chipRow}>
-                    {NETWORKS.map(network => (
-                        <Pressable
-                            key={network.value}
-                            onPress={() => setCardNetwork(network.value)}
-                            style={[
-                                styles.chip,
-                                cardNetwork === network.value && styles.chipActive,
-                            ]}
-                        >
-                            {cardNetwork === network.value ? <Check size={13} color="#00130C" /> : null}
-                            <Text
+                    <Text style={styles.label}>Card network</Text>
+                    <View style={styles.chipRow}>
+                        {NETWORKS.map(network => (
+                            <Pressable
+                                key={network.value}
+                                onPress={() => setCardNetwork(network.value)}
                                 style={[
-                                    styles.chipText,
-                                    cardNetwork === network.value && styles.chipTextActive,
+                                    styles.chip,
+                                    cardNetwork === network.value && styles.chipActive,
                                 ]}
                             >
-                                {network.label}
-                            </Text>
-                        </Pressable>
-                    ))}
-                </View>
-
-                <Text style={styles.label}>Currency</Text>
-                <View style={styles.chipRow}>
-                    {CURRENCY_LIST.map(item => (
-                        <Pressable
-                            key={item.code}
-                            onPress={() => setCurrency(item.code)}
-                            style={[styles.currencyChip, currency === item.code && styles.chipActive]}
-                        >
-                            <Text style={[styles.chipText, currency === item.code && styles.chipTextActive]}>
-                                {item.code}
-                            </Text>
-                        </Pressable>
-                    ))}
-                </View>
-
-                <Field
-                    label={`Balance owed (${currencyMeta.symbol})`}
-                    value={balance}
-                    onChangeText={setBalance}
-                    placeholder="0.00"
-                    keyboardType="decimal-pad"
-                />
-                <Field
-                    label={`Credit limit (${currencyMeta.symbol})`}
-                    value={creditLimit}
-                    onChangeText={setCreditLimit}
-                    placeholder="Optional"
-                    keyboardType="decimal-pad"
-                />
-                <Field
-                    label="APR (%)"
-                    value={apr}
-                    onChangeText={setApr}
-                    placeholder="Optional"
-                    keyboardType="decimal-pad"
-                />
-                <Field
-                    label={`Statement balance (${currencyMeta.symbol})`}
-                    value={statementBalance}
-                    onChangeText={setStatementBalance}
-                    placeholder="Optional"
-                    keyboardType="decimal-pad"
-                />
-                <Field
-                    label="Statement date"
-                    value={statementDate}
-                    onChangeText={setStatementDate}
-                    placeholder="YYYY-MM-DD"
-                    autoCapitalize="none"
-                />
-                <Field
-                    label={`Minimum payment (${currencyMeta.symbol})`}
-                    value={minimumPayment}
-                    onChangeText={setMinimumPayment}
-                    placeholder="Optional"
-                    keyboardType="decimal-pad"
-                />
-                <Field
-                    label="Payment due date"
-                    value={paymentDueDate}
-                    onChangeText={setPaymentDueDate}
-                    placeholder="YYYY-MM-DD"
-                    autoCapitalize="none"
-                />
-
-                <CardColorPicker value={cardColor} onChange={setCardColor} />
-
-                {saveError ? (
-                    <View style={styles.errorBanner}>
-                        <Text style={styles.errorBannerText}>{saveError}</Text>
+                                {cardNetwork === network.value ? <Check size={13} color="#00130C" /> : null}
+                                <Text
+                                    style={[
+                                        styles.chipText,
+                                        cardNetwork === network.value && styles.chipTextActive,
+                                    ]}
+                                >
+                                    {network.label}
+                                </Text>
+                            </Pressable>
+                        ))}
                     </View>
-                ) : null}
 
-                <Pressable
-                    style={[styles.submitBtn, !canSubmit && styles.submitBtnDisabled]}
-                    onPress={handleSave}
-                    disabled={!canSubmit}
-                >
-                    {saving ? (
-                        <ActivityIndicator color="#00130C" />
-                    ) : (
-                        <Text style={styles.submitText}>{submitLabel}</Text>
-                    )}
-                </Pressable>
-            </ScrollView>
+                    <Text style={styles.label}>Currency</Text>
+                    <View style={styles.chipRow}>
+                        {CURRENCY_LIST.map(item => (
+                            <Pressable
+                                key={item.code}
+                                onPress={() => setCurrency(item.code)}
+                                style={[styles.currencyChip, currency === item.code && styles.chipActive]}
+                            >
+                                <Text style={[styles.chipText, currency === item.code && styles.chipTextActive]}>
+                                    {item.code}
+                                </Text>
+                            </Pressable>
+                        ))}
+                    </View>
+
+                    <Field
+                        label={`Balance owed (${currencyMeta.symbol})`}
+                        value={balance}
+                        onChangeText={setBalance}
+                        placeholder="0.00"
+                        keyboardType="decimal-pad"
+                    />
+                    <Field
+                        label={`Credit limit (${currencyMeta.symbol})`}
+                        value={creditLimit}
+                        onChangeText={setCreditLimit}
+                        placeholder="Optional"
+                        keyboardType="decimal-pad"
+                    />
+                    <Field
+                        label="APR (%)"
+                        value={apr}
+                        onChangeText={setApr}
+                        placeholder="Optional"
+                        keyboardType="decimal-pad"
+                    />
+                    <Field
+                        label={`Statement balance (${currencyMeta.symbol})`}
+                        value={statementBalance}
+                        onChangeText={setStatementBalance}
+                        placeholder="Optional"
+                        keyboardType="decimal-pad"
+                    />
+                    <Field
+                        label="Statement date"
+                        value={statementDate}
+                        onChangeText={setStatementDate}
+                        placeholder="YYYY-MM-DD"
+                        autoCapitalize="none"
+                    />
+                    <Field
+                        label={`Minimum payment (${currencyMeta.symbol})`}
+                        value={minimumPayment}
+                        onChangeText={setMinimumPayment}
+                        placeholder="Optional"
+                        keyboardType="decimal-pad"
+                    />
+                    <Field
+                        label="Payment due date"
+                        value={paymentDueDate}
+                        onChangeText={setPaymentDueDate}
+                        placeholder="YYYY-MM-DD"
+                        autoCapitalize="none"
+                    />
+
+                    <CardColorPicker value={cardColor} onChange={setCardColor} />
+
+                    {saveError ? (
+                        <View style={styles.errorBanner}>
+                            <Text style={styles.errorBannerText}>{saveError}</Text>
+                        </View>
+                    ) : null}
+
+                    <Pressable
+                        style={[styles.submitBtn, !canSubmit && styles.submitBtnDisabled]}
+                        onPress={handleSave}
+                        disabled={!canSubmit}
+                    >
+                        {saving ? (
+                            <ActivityIndicator color="#00130C" />
+                        ) : (
+                            <Text style={styles.submitText}>{submitLabel}</Text>
+                        )}
+                    </Pressable>
+                </ScrollView>
+            </KeyboardAvoidingView>
         </SafeAreaView>
     );
 }
@@ -436,6 +441,7 @@ function Field(props: FieldProps) {
 
 const styles = StyleSheet.create({
     container: { flex: 1, backgroundColor: COLORS.bg },
+    keyboardAvoider: { flex: 1 },
     center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
     header: {
         flexDirection: 'row',

@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Scale, X } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
-import { Modal, StyleSheet, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Platform, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
@@ -174,86 +174,91 @@ export const SolonFlagModal = ({
                 visible
                 onRequestClose={() => onClosePrecheck?.()}
             >
-                <View style={styles.backdrop}>
-                    <View style={[styles.card, { borderColor: '#DC2626' }]}>
-                        <Pressable
-                            style={styles.closeBtn}
-                            onPress={() => onClosePrecheck?.()}
-                            hitSlop={10}
-                            accessibilityRole="button"
-                            accessibilityLabel="Close"
-                        >
-                            <X size={20} color="#9CA3AF" />
-                        </Pressable>
+                <KeyboardAvoidingView
+                    behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                    style={styles.keyboardAvoider}
+                >
+                    <View style={styles.backdrop}>
+                        <View style={[styles.card, { borderColor: '#DC2626' }]}>
+                            <Pressable
+                                style={styles.closeBtn}
+                                onPress={() => onClosePrecheck?.()}
+                                hitSlop={10}
+                                accessibilityRole="button"
+                                accessibilityLabel="Close"
+                            >
+                                <X size={20} color="#9CA3AF" />
+                            </Pressable>
 
-                        <View style={styles.brandRow}>
-                            <Scale size={16} color="#DC2626" />
-                            <Text style={styles.brandLabel}>Solon</Text>
+                            <View style={styles.brandRow}>
+                                <Scale size={16} color="#DC2626" />
+                                <Text style={styles.brandLabel}>Solon</Text>
+                            </View>
+
+                            {overrideStep === 0 && (
+                                <>
+                                    <Text style={styles.overrideHeadline}>Hold up — that purchase is in the red zone.</Text>
+                                    <Text style={styles.overrideBody}>
+                                        {precheck.reason}
+                                    </Text>
+                                    <Text style={styles.overrideBody}>
+                                        I am not here to shame you; I am here to slow the spin. If you still want it, tell me why it matters — one honest line.
+                                    </Text>
+                                    <Pressable
+                                        style={styles.primaryBtn}
+                                        onPress={() => setOverrideStep(1)}
+                                        accessibilityRole="button"
+                                    >
+                                        <Text style={styles.primaryBtnText}>Okay, let me explain</Text>
+                                    </Pressable>
+                                    <Pressable
+                                        style={[styles.secondaryBtn, styles.fullBleed]}
+                                        onPress={() => onClosePrecheck?.()}
+                                        accessibilityRole="button"
+                                    >
+                                        <Text style={styles.secondaryBtnText}>Never mind — I will skip it</Text>
+                                    </Pressable>
+                                </>
+                            )}
+
+                            {overrideStep === 1 && (
+                                <>
+                                    <Text style={styles.heroAmount}>{currencySymbol}{precheck.amount.toFixed(2)}</Text>
+                                    <Text style={styles.heroMerchant}>{precheck.category}</Text>
+                                    <TextInput
+                                        style={styles.input}
+                                        placeholder="Because…"
+                                        placeholderTextColor="#6B7280"
+                                        value={whyText}
+                                        onChangeText={setWhyText}
+                                        multiline
+                                    />
+                                    <Pressable
+                                        style={[styles.primaryBtn, actioning && styles.btnDisabled]}
+                                        disabled={actioning}
+                                        onPress={() => {
+                                            setActioning(true);
+                                            onOverrideProceed?.();
+                                            setActioning(false);
+                                            setOverrideStep(0);
+                                            setWhyText('');
+                                        }}
+                                        accessibilityRole="button"
+                                    >
+                                        <Text style={styles.primaryBtnText}>I still want to add it</Text>
+                                    </Pressable>
+                                    <Pressable
+                                        style={[styles.secondaryBtn, styles.fullBleed]}
+                                        onPress={() => onClosePrecheck?.()}
+                                        accessibilityRole="button"
+                                    >
+                                        <Text style={styles.secondaryBtnText}>Actually — dropping it</Text>
+                                    </Pressable>
+                                </>
+                            )}
                         </View>
-
-                        {overrideStep === 0 && (
-                            <>
-                                <Text style={styles.overrideHeadline}>Hold up — that purchase is in the red zone.</Text>
-                                <Text style={styles.overrideBody}>
-                                    {precheck.reason}
-                                </Text>
-                                <Text style={styles.overrideBody}>
-                                    I am not here to shame you; I am here to slow the spin. If you still want it, tell me why it matters — one honest line.
-                                </Text>
-                                <Pressable
-                                    style={styles.primaryBtn}
-                                    onPress={() => setOverrideStep(1)}
-                                    accessibilityRole="button"
-                                >
-                                    <Text style={styles.primaryBtnText}>Okay, let me explain</Text>
-                                </Pressable>
-                                <Pressable
-                                    style={[styles.secondaryBtn, styles.fullBleed]}
-                                    onPress={() => onClosePrecheck?.()}
-                                    accessibilityRole="button"
-                                >
-                                    <Text style={styles.secondaryBtnText}>Never mind — I will skip it</Text>
-                                </Pressable>
-                            </>
-                        )}
-
-                        {overrideStep === 1 && (
-                            <>
-                                <Text style={styles.heroAmount}>{currencySymbol}{precheck.amount.toFixed(2)}</Text>
-                                <Text style={styles.heroMerchant}>{precheck.category}</Text>
-                                <TextInput
-                                    style={styles.input}
-                                    placeholder="Because…"
-                                    placeholderTextColor="#6B7280"
-                                    value={whyText}
-                                    onChangeText={setWhyText}
-                                    multiline
-                                />
-                                <Pressable
-                                    style={[styles.primaryBtn, actioning && styles.btnDisabled]}
-                                    disabled={actioning}
-                                    onPress={() => {
-                                        setActioning(true);
-                                        onOverrideProceed?.();
-                                        setActioning(false);
-                                        setOverrideStep(0);
-                                        setWhyText('');
-                                    }}
-                                    accessibilityRole="button"
-                                >
-                                    <Text style={styles.primaryBtnText}>I still want to add it</Text>
-                                </Pressable>
-                                <Pressable
-                                    style={[styles.secondaryBtn, styles.fullBleed]}
-                                    onPress={() => onClosePrecheck?.()}
-                                    accessibilityRole="button"
-                                >
-                                    <Text style={styles.secondaryBtnText}>Actually — dropping it</Text>
-                                </Pressable>
-                            </>
-                        )}
                     </View>
-                </View>
+                </KeyboardAvoidingView>
             </Modal>
         );
     }
@@ -326,6 +331,9 @@ export const SolonFlagModal = ({
 };
 
 const styles = StyleSheet.create({
+    keyboardAvoider: {
+        flex: 1,
+    },
     backdrop: {
         flex: 1,
         backgroundColor: 'rgba(0,0,0,0.7)',

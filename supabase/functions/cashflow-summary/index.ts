@@ -75,6 +75,17 @@ interface SubscriptionRow {
     next_billing_date: string | null;
 }
 
+/** The extra columns the upcoming-bill reserve needs. Mirrors
+ *  SafeToSpendSubscription in lib/safeToSpend.ts. */
+interface ReserveSubscriptionRow extends SubscriptionRow {
+    cycle: string | null;
+    is_sample: boolean | null;
+    currency_code: string | null;
+    is_bnpl: boolean | null;
+    bnpl_installment_count: number | null;
+    bnpl_installments_paid: number | null;
+}
+
 interface RecurringPaymentsModernRow {
     monthly_amount_minor: number | string | null;
     is_active: boolean | null;
@@ -93,6 +104,10 @@ interface BankAccountCurrencyRow {
 
 interface SubscriptionsSummary {
     monthlyEstMinor: number;
+    /** Committed subscription/BNPL charges still due between today and the next
+     *  payday — reserved off the top of safeToSpendPerDayMinor (see
+     *  sumUpcomingBillsMinor). */
+    upcomingReserveMinor: number;
     dueThisCycle: {
         id: string;
         name: string;
@@ -521,14 +536,124 @@ async function fetchSubscriptionsMonthlyEstimateMinor(
     }, 0);
 }
 
+const KNOWN_SUB_CYCLES = new Set(['weekly', 'biweekly', 'monthly', 'yearly']);
+
+/** Mirrors getNextCycleDate in lib/subscriptionCycle.ts. */
+function nextCycleDate(from: Date, cycle: string, billingDay: number): Date {
+    const next = new Date(from);
+    if (cycle === 'weekly') {
+        next.setDate(next.getDate() + 7);
+    } else if (cycle === 'biweekly') {
+        next.setDate(next.getDate() + 14);
+    } else if (cycle === 'yearly') {
+        next.setFullYear(next.getFullYear() + 1);
+    } else {
+        const nextMonth = next.getMonth() + 1;
+        const nextYear = nextMonth > 11 ? next.getFullYear() + 1 : next.getFullYear();
+        const lastDayOfNextMonth = new Date(nextYear, nextMonth % 12 + 1, 0).getDate();
+        next.setFullYear(nextYear, nextMonth % 12, Math.min(billingDay, lastDayOfNextMonth));
+    }
+    return next;
+}
+
+/**
+ * Committed subscription/BNPL charges due in [from, untilExclusive), in minor
+ * units. A line-for-line mirror of sumUpcomingBills in lib/safeToSpend.ts —
+ * same eligibility rules (no inactive, no first-run sample rows, no
+ * foreign-currency rows, finite BNPL plans capped at their remaining
+ * installments) and the same in-window cycle roll-forward, so the server and
+ * the app can never disagree about what a bill reserve is.
+ *
+ * WHY the per-day figure needs this (2026-07-29): without a reserve, a
+ * subscription is invisible until the day it charges, then lands entirely in
+ * totalExpense — so the per-day figure dropped by the full bill on charge day
+ * even though the money was always committed. Reserving it up front makes the
+ * handoff a no-op: before the charge the bill is in the reserve, after it the
+ * SAME amount is in totalExpense and out of the reserve, so
+ * (expected − expense − reserve) is unchanged across the boundary.
+ *
+ * Unlike the client, no charge-day exclusion pass is needed here: this endpoint
+ * spreads whole-cycle spend and has no separate "today's spend" drain, so a
+ * posted charge is only ever subtracted once.
+ */
+async function sumUpcomingBillsMinor(
+    serviceClient: ReturnType<typeof import('https://esm.sh/@supabase/supabase-js@2').createClient>,
+    userId: string,
+    from: Date,
+    untilExclusive: Date,
+    homeCurrency: string | null,
+): Promise<number> {
+    if (untilExclusive <= from) return 0;
+
+    // No date filter: a stale next_billing_date in the past still has billing
+    // dates inside the window once rolled forward (a weekly sub untouched for a
+    // month), exactly as the client handles it.
+    const { data, error } = await serviceClient
+        .from('subscriptions')
+        .select('id, name, merchant, amount, billing_day, next_billing_date, cycle, is_sample, currency_code, is_bnpl, bnpl_installment_count, bnpl_installments_paid')
+        .eq('user_id', userId)
+        .eq('is_active', true);
+
+    if (error) throw new Error(`Failed to fetch subscriptions for reserve: ${error.message}`);
+
+    let total = 0;
+    for (const sub of (data ?? []) as ReserveSubscriptionRow[]) {
+        if (sub.is_sample === true) continue;
+        if (homeCurrency && sub.currency_code
+            && sub.currency_code.toUpperCase() !== homeCurrency.toUpperCase()) continue;
+
+        const amount = asNumber(sub.amount);
+        if (amount <= 0) continue;
+
+        let due = parseDateOnly(sub.next_billing_date);
+        if (!due) continue;
+
+        const rawCycle = String(sub.cycle ?? 'monthly').toLowerCase();
+        const cycle = KNOWN_SUB_CYCLES.has(rawCycle) ? rawCycle : 'monthly';
+        const billingDayNum = Number(sub.billing_day);
+        const billingDay = Number.isFinite(billingDayNum) && billingDayNum >= 1
+            ? Math.min(31, Math.floor(billingDayNum))
+            : due.getDate();
+
+        const installmentsLeft = sub.is_bnpl === true && Number.isFinite(Number(sub.bnpl_installment_count))
+            ? Math.max(0, Number(sub.bnpl_installment_count) - (Number(sub.bnpl_installments_paid) || 0))
+            : Infinity;
+
+        let counted = 0;
+        for (let guard = 0; due < untilExclusive && counted < installmentsLeft && guard < 120; guard++) {
+            if (due >= from) {
+                total += Math.round(amount * 100);
+                counted++;
+            }
+            due = startOfLocalDay(nextCycleDate(due, cycle, billingDay));
+        }
+    }
+    return total;
+}
+
 async function fetchSubscriptionsSummary(
     serviceClient: ReturnType<typeof import('https://esm.sh/@supabase/supabase-js@2').createClient>,
     userId: string,
     windowStart: Date,
     windowEnd: Date,
+    reserveFrom: Date,
+    reserveUntilExclusive: Date,
+    homeCurrency: string | null,
 ): Promise<SubscriptionsSummary> {
     let monthlyEstMinor = 0;
+    let upcomingReserveMinor = 0;
     let dueThisCycle: SubscriptionsSummary['dueThisCycle'] = [];
+
+    try {
+        upcomingReserveMinor = await sumUpcomingBillsMinor(
+            serviceClient, userId, reserveFrom, reserveUntilExclusive, homeCurrency,
+        );
+    } catch (err) {
+        // Fail OPEN to the pre-reserve behaviour: a missing reserve is the old,
+        // slightly generous figure; a thrown error would drop the whole summary.
+        logCashflowWarning(userId, 'upcoming-bill reserve failed', err);
+        upcomingReserveMinor = 0;
+    }
 
     try {
         monthlyEstMinor = await fetchSubscriptionsMonthlyEstimateMinor(serviceClient, userId);
@@ -563,7 +688,7 @@ async function fetchSubscriptionsSummary(
         dueThisCycle = [];
     }
 
-    return { monthlyEstMinor, dueThisCycle };
+    return { monthlyEstMinor, upcomingReserveMinor, dueThisCycle };
 }
 
 function toCycleRequest(value: unknown): CycleRequest {
@@ -622,7 +747,14 @@ Deno.serve(async (req: Request) => {
             cycle === 'current'
                 ? fetchWindowTransactions(ctx.serviceClient, ctx.user.id, previousWindowStart, previousWindowEnd)
                 : Promise.resolve([] as TransactionRow[]),
-            fetchSubscriptionsSummary(ctx.serviceClient, ctx.user.id, windowStart, windowEnd),
+            fetchSubscriptionsSummary(
+                ctx.serviceClient, ctx.user.id, windowStart, windowEnd,
+                // Reserve window: today → next payday (exclusive), matching
+                // lib/safeToSpend.ts. A charge due ON payday is paid from the
+                // NEXT cycle's income, so it must not be reserved from this one.
+                currentToday, payCycle.nextPayday,
+                normalizeCurrency((profile as ProfileRow).currency_code),
+            ),
         ]);
 
         const incomeTxs = windowTxs.filter((tx) =>
@@ -697,8 +829,15 @@ Deno.serve(async (req: Request) => {
                 };
             })();
 
+        // Committed bills are reserved off the top before spreading, exactly as
+        // lib/safeToSpend.ts does — so the figure never offers money a known
+        // subscription will claim later in the cycle, and stays CONSTANT through
+        // a subscription charge (the bill simply moves from the reserve into
+        // totalExpenseMinor; the difference is unchanged).
         const safeToSpendPerDayMinor = cycle === 'current' && expectedMinor > 0 && daysRemaining > 0
-            ? Math.max(0, Math.round((expectedMinor - totalExpenseMinor) / daysRemaining))
+            ? Math.max(0, Math.round(
+                (expectedMinor - totalExpenseMinor - subscriptions.upcomingReserveMinor) / daysRemaining,
+            ))
             : null;
 
         return json({
@@ -721,6 +860,7 @@ Deno.serve(async (req: Request) => {
             },
             subscriptions: {
                 monthlyEstMinor: subscriptions.monthlyEstMinor,
+                upcomingReserveMinor: subscriptions.upcomingReserveMinor,
                 dueThisCycle: subscriptions.dueThisCycle,
             },
             comparison,

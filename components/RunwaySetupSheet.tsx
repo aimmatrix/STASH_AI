@@ -17,10 +17,10 @@ import {
     Platform,
     ScrollView,
     StyleSheet,
-    TextInput,
     View,
 } from 'react-native';
 import { Pressable } from './Pressable';
+import { TextInput } from './TextInput';
 import { Text } from './Text';
 import { useTranslation } from '../context/LanguageContext';
 import { useCurrency } from '../context/CurrencyContext';

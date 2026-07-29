@@ -56,7 +56,7 @@ function ringColor(state: RunwayState): string {
 export default function RunwayWidget({ userId }: Props) {
     const { t } = useTranslation();
     const router = useRouter();
-    const { currencyCode } = useCurrency();
+    const { currencyCode, conversionVersion } = useCurrency();
     const { incomeMode } = useIncomeMode();
     const runway = useRunway(userId, currencyCode);
     const [setupOpen, setSetupOpen] = useState(false);
@@ -79,6 +79,16 @@ export default function RunwayWidget({ userId }: Props) {
             void refresh();
         }, [refresh]),
     );
+
+    // A currency conversion rewrites the runway row (starting_amount, topups and
+    // its stored `currency`) under us, so re-read once it lands rather than waiting
+    // for the next focus — otherwise the card keeps formatting in the old currency.
+    const convertedRef = useRef(conversionVersion);
+    useEffect(() => {
+        if (conversionVersion === convertedRef.current) return;
+        convertedRef.current = conversionVersion;
+        void refresh();
+    }, [conversionVersion, refresh]);
 
     // One view event per mount with an active runway — not per re-render.
     const viewedRef = useRef(false);

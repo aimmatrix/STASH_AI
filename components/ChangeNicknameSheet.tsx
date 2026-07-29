@@ -12,7 +12,7 @@
 //                | 'inappropriate' | 'unauthenticated'
 
 import React, { useCallback, useState } from 'react';
-import { ActivityIndicator, Modal, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
@@ -125,85 +125,93 @@ export function ChangeNicknameSheet({ visible, onClose, currentNickname, cooldow
             presentationStyle="pageSheet"
             onRequestClose={onClose}
         >
-            <View style={styles.container}>
-                <View style={styles.headerRow}>
-                    <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Close">
-                        <Text style={styles.closeText}>Close</Text>
-                    </Pressable>
-                </View>
-
-                {inCooldown ? (
-                    <View style={styles.cooldownBox}>
-                        <Text style={styles.heading}>Nickname</Text>
-                        <Text style={styles.currentNickname}>{currentNickname || '—'}</Text>
-                        <Text style={styles.cooldownText}>
-                            You can change your nickname again on {formatUnlockDate(cooldownUnlocksAt!)}.
-                        </Text>
-                    </View>
-                ) : (
-                    <View style={styles.formBox}>
-                        <Text style={styles.heading}>Change nickname</Text>
-                        <Text style={styles.subtext}>
-                            Your nickname is how friends will see you in chats and shared goals. You can change it again every 7 days.
-                        </Text>
-
-                        <View style={styles.inputRow}>
-                            <TextInput
-                                value={value}
-                                onChangeText={(t) => {
-                                    setValue(t);
-                                    if (errorMsg) setErrorMsg(null);
-                                }}
-                                autoCapitalize="words"
-                                autoCorrect={false}
-                                maxLength={30}
-                                placeholder="Your nickname"
-                                placeholderTextColor="#6B7280"
-                                style={styles.input}
-                                accessibilityLabel="Nickname"
-                                editable={!submitting}
-                                returnKeyType="done"
-                                onSubmitEditing={handleSave}
-                            />
-                        </View>
-
-                        {errorMsg ? <Text style={styles.errorText}>{errorMsg}</Text> : (
-                            <Text style={styles.mutedText}>2–30 characters.</Text>
-                        )}
-
-                        <Pressable
-                            onPress={handleSave}
-                            disabled={submitting}
-                            style={[styles.primaryBtn, submitting && styles.btnDisabled]}
-                            accessibilityRole="button"
-                            accessibilityLabel="Save nickname"
-                        >
-                            {submitting ? (
-                                <ActivityIndicator color="#000000" />
-                            ) : (
-                                <Text style={styles.primaryBtnText}>Save</Text>
-                            )}
+            <KeyboardAvoidingView
+                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                style={styles.keyboardAvoider}
+            >
+                <View style={styles.container}>
+                    <View style={styles.headerRow}>
+                        <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Close">
+                            <Text style={styles.closeText}>Close</Text>
                         </Pressable>
-
-                        {currentNickname ? (
-                            <Pressable
-                                onPress={handleClear}
-                                disabled={submitting}
-                                style={[styles.clearBtn, submitting && styles.btnDisabled]}
-                                accessibilityRole="button"
-                                accessibilityLabel="Clear nickname"
-                            >
-                                <Text style={styles.clearBtnText}>Clear nickname</Text>
-                            </Pressable>
-                        ) : null}
                     </View>
-                )}
-            </View>
+
+                    {inCooldown ? (
+                        <View style={styles.cooldownBox}>
+                            <Text style={styles.heading}>Nickname</Text>
+                            <Text style={styles.currentNickname}>{currentNickname || '—'}</Text>
+                            <Text style={styles.cooldownText}>
+                                You can change your nickname again on {formatUnlockDate(cooldownUnlocksAt!)}.
+                            </Text>
+                        </View>
+                    ) : (
+                        <View style={styles.formBox}>
+                            <Text style={styles.heading}>Change nickname</Text>
+                            <Text style={styles.subtext}>
+                                Your nickname is how friends will see you in chats and shared goals. You can change it again every 7 days.
+                            </Text>
+
+                            <View style={styles.inputRow}>
+                                <TextInput
+                                    value={value}
+                                    onChangeText={(t) => {
+                                        setValue(t);
+                                        if (errorMsg) setErrorMsg(null);
+                                    }}
+                                    autoCapitalize="words"
+                                    autoCorrect={false}
+                                    maxLength={30}
+                                    placeholder="Your nickname"
+                                    placeholderTextColor="#6B7280"
+                                    style={styles.input}
+                                    accessibilityLabel="Nickname"
+                                    editable={!submitting}
+                                    returnKeyType="done"
+                                    onSubmitEditing={handleSave}
+                                />
+                            </View>
+
+                            {errorMsg ? <Text style={styles.errorText}>{errorMsg}</Text> : (
+                                <Text style={styles.mutedText}>2–30 characters.</Text>
+                            )}
+
+                            <Pressable
+                                onPress={handleSave}
+                                disabled={submitting}
+                                style={[styles.primaryBtn, submitting && styles.btnDisabled]}
+                                accessibilityRole="button"
+                                accessibilityLabel="Save nickname"
+                            >
+                                {submitting ? (
+                                    <ActivityIndicator color="#000000" />
+                                ) : (
+                                    <Text style={styles.primaryBtnText}>Save</Text>
+                                )}
+                            </Pressable>
+
+                            {currentNickname ? (
+                                <Pressable
+                                    onPress={handleClear}
+                                    disabled={submitting}
+                                    style={[styles.clearBtn, submitting && styles.btnDisabled]}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Clear nickname"
+                                >
+                                    <Text style={styles.clearBtnText}>Clear nickname</Text>
+                                </Pressable>
+                            ) : null}
+                        </View>
+                    )}
+                </View>
+            </KeyboardAvoidingView>
         </Modal>
     );
 }
 
 const styles = StyleSheet.create({
+    keyboardAvoider: {
+        flex: 1,
+    },
     container: {
         flex: 1,
         backgroundColor: '#0A0A0A',

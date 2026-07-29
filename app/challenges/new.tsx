@@ -11,7 +11,7 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { ArrowLeft, Check, Lock } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { FriendPicker } from '../../components/FriendPicker';
 import { Pressable } from '../../components/Pressable';
@@ -238,204 +238,210 @@ export default function NewChallengeScreen() {
                 <View style={styles.backBtn} />
             </View>
 
-            <ScrollView
-                contentContainerStyle={styles.content}
-                showsVerticalScrollIndicator={false}
-                keyboardShouldPersistTaps="handled"
+            <KeyboardAvoidingView
+                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                style={styles.keyboardAvoider}
             >
-                {/* Template */}
-                <Text style={styles.sectionLabel}>{t('challenge_new_pick_template')}</Text>
-                <View style={styles.templateList}>
-                    {CHALLENGE_TEMPLATES.map(item => {
-                        const selected = item.id === template;
-                        return (
-                            <Pressable
-                                key={item.id}
-                                onPress={() => selectTemplate(item.id)}
-                                accessibilityRole="button"
-                                accessibilityLabel={t(item.titleKey)}
-                                style={[styles.templateCard, selected && styles.templateCardActive]}
-                            >
-                                <Text style={styles.templateEmoji}>{item.emoji}</Text>
-                                <View style={styles.templateBody}>
-                                    <Text style={styles.templateTitle}>{t(item.titleKey)}</Text>
-                                    <Text style={styles.templateBlurb}>{t(item.blurbKey)}</Text>
-                                </View>
-                                {selected ? <Check size={18} color={COLORS.emerald} strokeWidth={2.6} /> : null}
-                            </Pressable>
-                        );
-                    })}
-                </View>
-
-                {/* Name */}
-                <Text style={styles.sectionLabel}>{t('challenge_new_name_label')}</Text>
-                <TextInput
-                    value={name}
-                    onChangeText={value => { setName(value); setError(null); }}
-                    placeholder={t('challenge_new_name_placeholder')}
-                    placeholderTextColor={COLORS.textMuted}
-                    maxLength={60}
-                    style={styles.input}
-                />
-
-                {/* Daily cap */}
-                {def.needsCap ? (
-                    <>
-                        <Text style={styles.sectionLabel}>{t('challenge_new_cap_label')}</Text>
-                        <TextInput
-                            value={cap}
-                            onChangeText={value => {
-                                setCap(value.replace(/[^0-9.]/g, ''));
-                                setError(null);
-                            }}
-                            placeholder="5"
-                            placeholderTextColor={COLORS.textMuted}
-                            keyboardType="decimal-pad"
-                            style={styles.input}
-                        />
-                    </>
-                ) : null}
-
-                {/* Category freeze */}
-                {def.needsCategory ? (
-                    <>
-                        <Text style={styles.sectionLabel}>{t('challenge_new_category_label')}</Text>
-                        <View style={styles.chipRow}>
-                            {FREEZABLE_CATEGORIES.map(item => {
-                                const selected = item === category;
-                                return (
-                                    <Pressable
-                                        key={item}
-                                        onPress={() => { setCategory(item); setError(null); }}
-                                        accessibilityRole="button"
-                                        accessibilityLabel={item}
-                                        style={[styles.chip, selected && styles.chipActive]}
-                                    >
-                                        <Text style={[styles.chipText, selected && styles.chipTextActive]}>
-                                            {item}
-                                        </Text>
-                                    </Pressable>
-                                );
-                            })}
-                        </View>
-                    </>
-                ) : null}
-
-                {/* Runway requirement */}
-                {def.needsRunway ? (
-                    <View style={styles.note}>
-                        <Text style={styles.noteText}>{t('challenge_new_runway_note')}</Text>
-                        {needsRunwaySetup ? (
-                            <Pressable
-                                onPress={() => router.push('/runway')}
-                                accessibilityRole="button"
-                                accessibilityLabel={t('challenge_new_runway_cta')}
-                                style={styles.linkBtn}
-                            >
-                                <Text style={styles.linkBtnText}>{t('challenge_new_runway_cta')}</Text>
-                            </Pressable>
-                        ) : null}
-                    </View>
-                ) : null}
-
-                {/* Dates */}
-                <Text style={styles.sectionLabel}>{t('challenge_new_dates_label')}</Text>
-                <View style={styles.dateRow}>
-                    <Pressable
-                        onPress={() => setPicking('start')}
-                        accessibilityRole="button"
-                        accessibilityLabel={t('challenge_new_start')}
-                        style={styles.dateBtn}
-                    >
-                        <Text style={styles.dateLabel}>{t('challenge_new_start')}</Text>
-                        <Text style={styles.dateValue}>{startDate}</Text>
-                    </Pressable>
-                    <Pressable
-                        onPress={() => setPicking('end')}
-                        accessibilityRole="button"
-                        accessibilityLabel={t('challenge_new_end')}
-                        style={styles.dateBtn}
-                    >
-                        <Text style={styles.dateLabel}>{t('challenge_new_end')}</Text>
-                        <Text style={styles.dateValue}>{endDate}</Text>
-                    </Pressable>
-                </View>
-
-                {picking ? (
-                    <DateTimePicker
-                        value={parseChallengeDate(picking === 'start' ? startDate : endDate) ?? new Date()}
-                        mode="date"
-                        display={Platform.OS === 'ios' ? 'inline' : 'default'}
-                        themeVariant="dark"
-                        onChange={onDateChange}
-                    />
-                ) : null}
-                {picking && Platform.OS === 'ios' ? (
-                    <Pressable
-                        onPress={() => setPicking(null)}
-                        accessibilityRole="button"
-                        accessibilityLabel={t('done')}
-                        style={styles.linkBtn}
-                    >
-                        <Text style={styles.linkBtnText}>{t('done')}</Text>
-                    </Pressable>
-                ) : null}
-
-                {/* Invite */}
-                <Text style={styles.sectionLabel}>{t('challenge_new_invite_label')}</Text>
-                <Text style={styles.hint}>{t('challenge_new_invite_hint')}</Text>
-                <FriendPicker
-                    selectedUserIds={invitees}
-                    onToggle={toggleInvitee}
-                    searchQuery=""
-                />
-
-                <Text style={styles.privacy}>{t('challenge_new_privacy_note')}</Text>
-                {error ? <Text style={styles.error}>{error}</Text> : null}
-
-                {/* Green fill lives on the inner View, not the Pressable: a
-                    Pressable's own backgroundColor does not paint on iOS Fabric
-                    (RN 0.81 New Arch). */}
-                <Pressable
-                    onPress={submit}
-                    disabled={submitting}
-                    style={({ pressed }) => [styles.ctaWrap, pressed && styles.ctaPressed]}
-                    accessibilityRole="button"
-                    accessibilityLabel={t('challenge_new_submit')}
+                <ScrollView
+                    contentContainerStyle={styles.content}
+                    showsVerticalScrollIndicator={false}
+                    keyboardShouldPersistTaps="handled"
                 >
-                    <View style={[styles.cta, (submitting || !!validationKey) && styles.ctaDisabled]}>
-                        {submitting ? (
-                            <ActivityIndicator color="#051310" />
-                        ) : (
-                            <>
-                                {!canCreate ? <Lock size={16} color="#9CA3AF" strokeWidth={2.4} /> : null}
-                                <Text
-                                    style={[
-                                        styles.ctaText,
-                                        (submitting || !!validationKey) && styles.ctaTextDisabled,
-                                    ]}
+                    {/* Template */}
+                    <Text style={styles.sectionLabel}>{t('challenge_new_pick_template')}</Text>
+                    <View style={styles.templateList}>
+                        {CHALLENGE_TEMPLATES.map(item => {
+                            const selected = item.id === template;
+                            return (
+                                <Pressable
+                                    key={item.id}
+                                    onPress={() => selectTemplate(item.id)}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={t(item.titleKey)}
+                                    style={[styles.templateCard, selected && styles.templateCardActive]}
                                 >
-                                    {t('challenge_new_submit')}
-                                </Text>
-                            </>
-                        )}
-                    </View>
-                </Pressable>
-
-                {invitees.length > 0 ? (
-                    <Text style={styles.hint}>
-                        {fillTemplate(t('challenge_join_members'), {
-                            count: String(invitees.length + 1),
+                                    <Text style={styles.templateEmoji}>{item.emoji}</Text>
+                                    <View style={styles.templateBody}>
+                                        <Text style={styles.templateTitle}>{t(item.titleKey)}</Text>
+                                        <Text style={styles.templateBlurb}>{t(item.blurbKey)}</Text>
+                                    </View>
+                                    {selected ? <Check size={18} color={COLORS.emerald} strokeWidth={2.6} /> : null}
+                                </Pressable>
+                            );
                         })}
-                    </Text>
-                ) : null}
-            </ScrollView>
+                    </View>
+
+                    {/* Name */}
+                    <Text style={styles.sectionLabel}>{t('challenge_new_name_label')}</Text>
+                    <TextInput
+                        value={name}
+                        onChangeText={value => { setName(value); setError(null); }}
+                        placeholder={t('challenge_new_name_placeholder')}
+                        placeholderTextColor={COLORS.textMuted}
+                        maxLength={60}
+                        style={styles.input}
+                    />
+
+                    {/* Daily cap */}
+                    {def.needsCap ? (
+                        <>
+                            <Text style={styles.sectionLabel}>{t('challenge_new_cap_label')}</Text>
+                            <TextInput
+                                value={cap}
+                                onChangeText={value => {
+                                    setCap(value.replace(/[^0-9.]/g, ''));
+                                    setError(null);
+                                }}
+                                placeholder="5"
+                                placeholderTextColor={COLORS.textMuted}
+                                keyboardType="decimal-pad"
+                                style={styles.input}
+                            />
+                        </>
+                    ) : null}
+
+                    {/* Category freeze */}
+                    {def.needsCategory ? (
+                        <>
+                            <Text style={styles.sectionLabel}>{t('challenge_new_category_label')}</Text>
+                            <View style={styles.chipRow}>
+                                {FREEZABLE_CATEGORIES.map(item => {
+                                    const selected = item === category;
+                                    return (
+                                        <Pressable
+                                            key={item}
+                                            onPress={() => { setCategory(item); setError(null); }}
+                                            accessibilityRole="button"
+                                            accessibilityLabel={item}
+                                            style={[styles.chip, selected && styles.chipActive]}
+                                        >
+                                            <Text style={[styles.chipText, selected && styles.chipTextActive]}>
+                                                {item}
+                                            </Text>
+                                        </Pressable>
+                                    );
+                                })}
+                            </View>
+                        </>
+                    ) : null}
+
+                    {/* Runway requirement */}
+                    {def.needsRunway ? (
+                        <View style={styles.note}>
+                            <Text style={styles.noteText}>{t('challenge_new_runway_note')}</Text>
+                            {needsRunwaySetup ? (
+                                <Pressable
+                                    onPress={() => router.push('/runway')}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={t('challenge_new_runway_cta')}
+                                    style={styles.linkBtn}
+                                >
+                                    <Text style={styles.linkBtnText}>{t('challenge_new_runway_cta')}</Text>
+                                </Pressable>
+                            ) : null}
+                        </View>
+                    ) : null}
+
+                    {/* Dates */}
+                    <Text style={styles.sectionLabel}>{t('challenge_new_dates_label')}</Text>
+                    <View style={styles.dateRow}>
+                        <Pressable
+                            onPress={() => setPicking('start')}
+                            accessibilityRole="button"
+                            accessibilityLabel={t('challenge_new_start')}
+                            style={styles.dateBtn}
+                        >
+                            <Text style={styles.dateLabel}>{t('challenge_new_start')}</Text>
+                            <Text style={styles.dateValue}>{startDate}</Text>
+                        </Pressable>
+                        <Pressable
+                            onPress={() => setPicking('end')}
+                            accessibilityRole="button"
+                            accessibilityLabel={t('challenge_new_end')}
+                            style={styles.dateBtn}
+                        >
+                            <Text style={styles.dateLabel}>{t('challenge_new_end')}</Text>
+                            <Text style={styles.dateValue}>{endDate}</Text>
+                        </Pressable>
+                    </View>
+
+                    {picking ? (
+                        <DateTimePicker
+                            value={parseChallengeDate(picking === 'start' ? startDate : endDate) ?? new Date()}
+                            mode="date"
+                            display={Platform.OS === 'ios' ? 'inline' : 'default'}
+                            themeVariant="dark"
+                            onChange={onDateChange}
+                        />
+                    ) : null}
+                    {picking && Platform.OS === 'ios' ? (
+                        <Pressable
+                            onPress={() => setPicking(null)}
+                            accessibilityRole="button"
+                            accessibilityLabel={t('done')}
+                            style={styles.linkBtn}
+                        >
+                            <Text style={styles.linkBtnText}>{t('done')}</Text>
+                        </Pressable>
+                    ) : null}
+
+                    {/* Invite */}
+                    <Text style={styles.sectionLabel}>{t('challenge_new_invite_label')}</Text>
+                    <Text style={styles.hint}>{t('challenge_new_invite_hint')}</Text>
+                    <FriendPicker
+                        selectedUserIds={invitees}
+                        onToggle={toggleInvitee}
+                        searchQuery=""
+                    />
+
+                    <Text style={styles.privacy}>{t('challenge_new_privacy_note')}</Text>
+                    {error ? <Text style={styles.error}>{error}</Text> : null}
+
+                    {/* Green fill lives on the inner View, not the Pressable: a
+                        Pressable's own backgroundColor does not paint on iOS Fabric
+                        (RN 0.81 New Arch). */}
+                    <Pressable
+                        onPress={submit}
+                        disabled={submitting}
+                        style={({ pressed }) => [styles.ctaWrap, pressed && styles.ctaPressed]}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('challenge_new_submit')}
+                    >
+                        <View style={[styles.cta, (submitting || !!validationKey) && styles.ctaDisabled]}>
+                            {submitting ? (
+                                <ActivityIndicator color="#051310" />
+                            ) : (
+                                <>
+                                    {!canCreate ? <Lock size={16} color="#9CA3AF" strokeWidth={2.4} /> : null}
+                                    <Text
+                                        style={[
+                                            styles.ctaText,
+                                            (submitting || !!validationKey) && styles.ctaTextDisabled,
+                                        ]}
+                                    >
+                                        {t('challenge_new_submit')}
+                                    </Text>
+                                </>
+                            )}
+                        </View>
+                    </Pressable>
+
+                    {invitees.length > 0 ? (
+                        <Text style={styles.hint}>
+                            {fillTemplate(t('challenge_join_members'), {
+                                count: String(invitees.length + 1),
+                            })}
+                        </Text>
+                    ) : null}
+                </ScrollView>
+            </KeyboardAvoidingView>
         </SafeAreaView>
     );
 }
 
 const styles = StyleSheet.create({
     container: { flex: 1, backgroundColor: COLORS.bg },
+    keyboardAvoider: { flex: 1 },
     header: {
         flexDirection: 'row',
         alignItems: 'center',

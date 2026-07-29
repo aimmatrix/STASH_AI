@@ -635,13 +635,6 @@ export default function DashboardScreen() {
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const prevWindfall = useRef(0);
 
-  // Re-fetch dashboard data after a currency conversion so the balance updates
-  useEffect(() => {
-    if (conversionVersion > 0) {
-      refetch();
-    }
-  }, [conversionVersion, refetch]);
-
   useEffect(() => {
     setCashflowFetchResolved(false);
     setNetWorthFetchResolved(false);
@@ -1399,6 +1392,20 @@ export default function DashboardScreen() {
   const retryCashflowTile = useCallback(() => { void fetchCashflowSummary(true); }, [fetchCashflowSummary]);
   const retryNetWorthTile = useCallback(() => { void fetchNetWorth(true); }, [fetchNetWorth]);
   const retryCardAlerts = useCallback(() => { void fetchCardAlerts(); }, [fetchCardAlerts]);
+
+  // Re-fetch dashboard data after a currency conversion so the balance updates.
+  // force=true on the cashflow/net-worth fetchers: their TTL caches still hold
+  // old-currency magnitudes, so without the force the "X spent of Y income"
+  // tile keeps the old numbers under the new symbol until pull-to-refresh.
+  // (This effect lives below the fetcher definitions on purpose — referencing
+  // them from the earlier effect block would hit their const TDZ at render.)
+  useEffect(() => {
+    if (conversionVersion > 0) {
+      refetch();
+      void fetchCashflowSummary(true);
+      void fetchNetWorth(true);
+    }
+  }, [conversionVersion, refetch, fetchCashflowSummary, fetchNetWorth]);
 
   // Overspend Notification — at most once per calendar day.
   //

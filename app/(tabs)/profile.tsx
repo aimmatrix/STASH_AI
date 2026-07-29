@@ -258,7 +258,7 @@ export default function Profile() {
     const nicknameCooldownUnlocksAt = nicknameLastChangedAt
         ? new Date(new Date(nicknameLastChangedAt).getTime() + 7 * 24 * 60 * 60 * 1000).toISOString()
         : null;
-    const { setCurrency: setCurrencyContext } = useCurrency();
+    const { setCurrency: setCurrencyContext, conversionVersion } = useCurrency();
     const { isUk, regionResolved } = useUserRegion();
     const { language, setLanguage, t } = useLanguage();
     // tm() = mode-aware translate (see context/LanguageContext.tsx): payday-shaped
@@ -419,6 +419,30 @@ export default function Profile() {
         }
         fetchProfile();
     }, [user]);
+
+    // A currency conversion re-denominates profiles.income_amount (the RAW
+    // per-paycheck figure this screen's income input edits), but `incomeAmount`
+    // is local state loaded once on mount — so the input would keep showing the
+    // old number under the new symbol. Worse, the next "Save income" re-derives
+    // monthly_income from that stale raw amount and silently reverts the
+    // converted value in the DB. Re-read it whenever a conversion actually
+    // happens. Keyed on conversionVersion (not on every regional save) so
+    // declining the conversion offer leaves an unsaved edit in the field alone.
+    useEffect(() => {
+        if (conversionVersion === 0 || !user) return;
+        let cancelled = false;
+        (async () => {
+            const { data } = await supabase
+                .from('profiles')
+                .select('income_amount')
+                .eq('id', user.id)
+                .single();
+            if (!cancelled && data?.income_amount != null) {
+                setIncomeAmount(String(data.income_amount));
+            }
+        })();
+        return () => { cancelled = true; };
+    }, [conversionVersion, user]);
 
     useEffect(() => {
         let cancelled = false;

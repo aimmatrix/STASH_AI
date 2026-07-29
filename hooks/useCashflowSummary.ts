@@ -47,6 +47,10 @@ export interface CashflowSummary {
     };
     subscriptions: {
         monthlyEstMinor: number;
+        /** Committed charges due between today and payday, already reserved out
+         *  of safeToSpendPerDayMinor. Optional: absent from responses served by
+         *  a function version older than the 2026-07-29 reserve deploy. */
+        upcomingReserveMinor?: number;
         dueThisCycle: Array<{
             id: string;
             name: string;

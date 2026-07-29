@@ -12,7 +12,7 @@
 
 import { ChevronDown, Plus, X } from 'lucide-react-native';
 import React, { useState } from 'react';
-import { ActivityIndicator, Modal, Platform, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
@@ -273,111 +273,119 @@ export function StatementAccountPicker({
                 animationType="fade"
                 onRequestClose={() => setCreateOpen(false)}
             >
-                <View style={styles.modalContainer}>
-                    <Pressable
-                        // Function style opts out of the wrapper's default press dim (scrim, not a button).
-                        style={() => StyleSheet.absoluteFill}
-                        onPress={() => setCreateOpen(false)}
-                        accessibilityLabel="Dismiss new account form"
-                    />
-                    <View style={styles.modalCard}>
-                        <View style={styles.modalHeader}>
-                            <Text style={styles.modalTitle}>New account</Text>
+                <KeyboardAvoidingView
+                    behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                    style={styles.keyboardAvoider}
+                >
+                    <View style={styles.modalContainer}>
+                        <Pressable
+                            // Function style opts out of the wrapper's default press dim (scrim, not a button).
+                            style={() => StyleSheet.absoluteFill}
+                            onPress={() => setCreateOpen(false)}
+                            accessibilityLabel="Dismiss new account form"
+                        />
+                        <View style={styles.modalCard}>
+                            <View style={styles.modalHeader}>
+                                <Text style={styles.modalTitle}>New account</Text>
+                                <Pressable
+                                    onPress={() => setCreateOpen(false)}
+                                    hitSlop={10}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Cancel new account"
+                                >
+                                    <X size={18} color="#9CA3AF" />
+                                </Pressable>
+                            </View>
+
+                            <Text style={styles.fieldLabel}>Account name</Text>
+                            <TextInput
+                                style={styles.input}
+                                placeholder="e.g. Halifax Reward"
+                                placeholderTextColor="#6B7280"
+                                value={newName}
+                                onChangeText={setNewName}
+                                autoCapitalize="words"
+                                accessibilityLabel="Account name"
+                            />
+
+                            <Text style={styles.fieldLabel}>Bank / institution (optional)</Text>
+                            <TextInput
+                                style={styles.input}
+                                placeholder="e.g. Halifax"
+                                placeholderTextColor="#6B7280"
+                                value={newInstitution}
+                                onChangeText={setNewInstitution}
+                                autoCapitalize="words"
+                                accessibilityLabel="Institution name"
+                            />
+
+                            <Text style={styles.fieldLabel}>Type</Text>
+                            <View style={styles.typeRow}>
+                                {ACCOUNT_TYPE_OPTIONS.map(opt => {
+                                    const active = newType === opt.value;
+                                    return (
+                                        <Pressable
+                                            key={opt.value}
+                                            onPress={() => setNewType(opt.value)}
+                                            style={[styles.typeChip, active && styles.typeChipActive]}
+                                            accessibilityRole="button"
+                                            accessibilityLabel={`Pick type ${opt.label}`}
+                                            accessibilityState={{ selected: active }}
+                                        >
+                                            <Text style={[styles.typeChipText, active && styles.typeChipTextActive]}>
+                                                {opt.label}
+                                            </Text>
+                                        </Pressable>
+                                    );
+                                })}
+                            </View>
+
+                            {newType !== 'CREDIT_CARD' ? (
+                                <>
+                                    <Text style={styles.fieldLabel}>Starting balance</Text>
+                                    <TextInput
+                                        style={styles.input}
+                                        placeholder="0"
+                                        placeholderTextColor="#6B7280"
+                                        value={newBalance}
+                                        onChangeText={setNewBalance}
+                                        keyboardType={Platform.OS === 'web' ? 'default' : 'decimal-pad'}
+                                        accessibilityLabel="Starting balance"
+                                    />
+                                </>
+                            ) : (
+                                <Text style={styles.cardHint}>
+                                    Balance, limit, APR and due date can be added on the card details screen after the statement is imported.
+                                </Text>
+                            )}
+
+                            {formError ? <Text style={styles.errorText}>{formError}</Text> : null}
+
                             <Pressable
-                                onPress={() => setCreateOpen(false)}
-                                hitSlop={10}
+                                style={[styles.saveBtn, saving && styles.saveBtnDisabled]}
+                                onPress={handleCreate}
+                                disabled={saving}
                                 accessibilityRole="button"
-                                accessibilityLabel="Cancel new account"
+                                accessibilityLabel="Save new account"
                             >
-                                <X size={18} color="#9CA3AF" />
+                                {saving ? (
+                                    <ActivityIndicator color="#000000" />
+                                ) : (
+                                    <Text style={styles.saveBtnText}>Save account</Text>
+                                )}
                             </Pressable>
                         </View>
-
-                        <Text style={styles.fieldLabel}>Account name</Text>
-                        <TextInput
-                            style={styles.input}
-                            placeholder="e.g. Halifax Reward"
-                            placeholderTextColor="#6B7280"
-                            value={newName}
-                            onChangeText={setNewName}
-                            autoCapitalize="words"
-                            accessibilityLabel="Account name"
-                        />
-
-                        <Text style={styles.fieldLabel}>Bank / institution (optional)</Text>
-                        <TextInput
-                            style={styles.input}
-                            placeholder="e.g. Halifax"
-                            placeholderTextColor="#6B7280"
-                            value={newInstitution}
-                            onChangeText={setNewInstitution}
-                            autoCapitalize="words"
-                            accessibilityLabel="Institution name"
-                        />
-
-                        <Text style={styles.fieldLabel}>Type</Text>
-                        <View style={styles.typeRow}>
-                            {ACCOUNT_TYPE_OPTIONS.map(opt => {
-                                const active = newType === opt.value;
-                                return (
-                                    <Pressable
-                                        key={opt.value}
-                                        onPress={() => setNewType(opt.value)}
-                                        style={[styles.typeChip, active && styles.typeChipActive]}
-                                        accessibilityRole="button"
-                                        accessibilityLabel={`Pick type ${opt.label}`}
-                                        accessibilityState={{ selected: active }}
-                                    >
-                                        <Text style={[styles.typeChipText, active && styles.typeChipTextActive]}>
-                                            {opt.label}
-                                        </Text>
-                                    </Pressable>
-                                );
-                            })}
-                        </View>
-
-                        {newType !== 'CREDIT_CARD' ? (
-                            <>
-                                <Text style={styles.fieldLabel}>Starting balance</Text>
-                                <TextInput
-                                    style={styles.input}
-                                    placeholder="0"
-                                    placeholderTextColor="#6B7280"
-                                    value={newBalance}
-                                    onChangeText={setNewBalance}
-                                    keyboardType={Platform.OS === 'web' ? 'default' : 'decimal-pad'}
-                                    accessibilityLabel="Starting balance"
-                                />
-                            </>
-                        ) : (
-                            <Text style={styles.cardHint}>
-                                Balance, limit, APR and due date can be added on the card details screen after the statement is imported.
-                            </Text>
-                        )}
-
-                        {formError ? <Text style={styles.errorText}>{formError}</Text> : null}
-
-                        <Pressable
-                            style={[styles.saveBtn, saving && styles.saveBtnDisabled]}
-                            onPress={handleCreate}
-                            disabled={saving}
-                            accessibilityRole="button"
-                            accessibilityLabel="Save new account"
-                        >
-                            {saving ? (
-                                <ActivityIndicator color="#000000" />
-                            ) : (
-                                <Text style={styles.saveBtnText}>Save account</Text>
-                            )}
-                        </Pressable>
                     </View>
-                </View>
+                </KeyboardAvoidingView>
             </Modal>
         </View>
     );
 }
 
 const styles = StyleSheet.create({
+    keyboardAvoider: {
+        flex: 1,
+    },
     wrapper: {
         marginTop: 8,
     },

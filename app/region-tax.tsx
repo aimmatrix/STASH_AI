@@ -263,6 +263,7 @@ export default function RegionTaxScreen() {
                 <View style={styles.infoTakeHomeRow}>
                   <Text style={styles.infoTakeHomeLabel}>Net take-home</Text>
                   <Text
+                    key={fmt(result.takeHome)}
                     style={styles.infoTakeHomeValue}
                     numberOfLines={1}
                     adjustsFontSizeToFit
@@ -277,9 +278,12 @@ export default function RegionTaxScreen() {
             <>
               {/* Summary band — take-home + effective rate. */}
               <View style={styles.summaryBand}>
-                <View>
+                <View style={styles.summaryTakeHome}>
                   <Text style={styles.summaryLabel}>Take-home</Text>
                   <Text
+                    // Remount on content change so the auto-fitter measures
+                    // afresh instead of shrinking against the stale box.
+                    key={fmt(result.takeHome)}
                     style={styles.summaryAmount}
                     numberOfLines={1}
                     adjustsFontSizeToFit
@@ -414,6 +418,7 @@ function BreakdownRow({ label, value, strong = false, accent = false }: Breakdow
         {label}
       </Text>
       <Text
+        key={value}
         style={[styles.breakdownValue, strong && styles.breakdownStrong, accent && styles.breakdownAccent]}
         numberOfLines={1}
         adjustsFontSizeToFit
@@ -506,6 +511,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 16,
+  },
+  // Take-home column. Needs a real width constraint so the auto-fitting amount
+  // measures against a stable box rather than an unbounded row slot.
+  summaryTakeHome: {
+    flex: 1,
+    minWidth: 0,
   },
   summaryLabel: {
     color: '#94A3B8',
