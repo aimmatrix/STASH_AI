@@ -10,7 +10,7 @@ import { invokeAuthedFunction } from './functionAuth';
 import { monthlyAmountOf } from './subscriptionMath';
 import { coerceGoalPriority, compareGoalsByPriority } from './goalPriority';
 import { computeEventPace } from './goalDeadlines';
-import { isEventGoal } from './goalEvents';
+import { isDatedGoal } from './goalEvents';
 import { getAtlasPersonalityContext, type AtlasPersonality } from './financialPersonality';
 import type { CategorySpendingHistory } from './categorySpendingHistory';
 import { normalizeNearbyPlacesData, type NearbyPlacesData } from './nearbyTypes';
@@ -987,10 +987,13 @@ export const getAtlasResponse = async (
                     deadline: new Date(g.target_date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }),
                     months_remaining: Math.max(1, Math.ceil((new Date(g.target_date).getTime() - Date.now()) / (1000 * 60 * 60 * 24 * 30))),
                 } : {}),
-                // Events carry the two numbers the user is actually holding in
-                // their head — how many sleeps, and what it costs per week from
-                // here. Months-remaining is useless for something 24 days away.
-                ...(isEventGoal(g) ? (() => {
+                // A dated goal carries the two numbers the user is actually
+                // holding in their head — how many sleeps, and what it costs per
+                // week from here. Months-remaining is useless for something 24
+                // days away. Keyed on the date rather than `kind` so Atlas gets
+                // the same countdown the card shows, including for goals created
+                // before the date toggle existed.
+                ...(isDatedGoal(g) ? (() => {
                     const pace = computeEventPace({
                         target_amount: g.target_amount,
                         current_amount: g.current_amount,

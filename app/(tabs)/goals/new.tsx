@@ -1,8 +1,22 @@
+/**
+ * New goal — ONE create flow.
+ *
+ * There used to be two doors here: this form, and new-event.tsx. They wrote the
+ * same table (`goals`) with the same money rails and differed only in framing,
+ * which left users deciding between "a goal" and "an event" before they had
+ * typed anything — a choice the product never actually needed them to make.
+ *
+ * So: one form. Name, amount, priority, and a single "this has a date" toggle.
+ * Toggle on and the row becomes what an event was (kind='event', target_date
+ * set, countdown, per-week gap, recap card once the day passes) plus the
+ * optional quick-pick templates; toggle off and it is a plain open-ended goal.
+ * new-event.tsx is now a redirect into this screen.
+ */
 import DateTimePicker from '@react-native-community/datetimepicker';
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
-import { ChevronLeft, Share2, Users } from 'lucide-react-native';
-import { useRef, useState } from 'react';
+import { CalendarDays, ChevronLeft, Share2, Users } from 'lucide-react-native';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Platform, ScrollView, Share, StyleSheet, Switch, View } from 'react-native';
 import { Pressable } from '../../../components/Pressable';
 import { TextInput } from '../../../components/TextInput';
@@ -12,6 +26,7 @@ import { KeyboardDoneBar } from '../../../components/KeyboardDoneBar';
 import { ProPaywallModal } from '../../../components/ProPaywallModal';
 import { useAuth } from '../../../context/AuthContext';
 import { useCurrency } from '../../../context/CurrencyContext';
+import { useTranslation } from '../../../context/LanguageContext';
 import { canCreateGoal, getSubscriptionStatus } from '../../../lib/subscription';
 import { supabase } from '../../../lib/supabase';
 import { Analytics, markActivatedOnce } from '../../../lib/analytics';
@@ -20,8 +35,28 @@ import { DEFAULT_GOAL_PRIORITY, type GoalPriority } from '../../../lib/goalPrior
 import { GoalPrioritySelector } from '../../../components/GoalPrioritySelector';
 import { buildInviteUrl } from '../../../lib/inviteLinks';
 import { parseMoneyInput } from '../../../lib/parseMoneyInput';
+import { computeEventPace } from '../../../lib/goalDeadlines';
+import {
+    defaultPriorityForEvent,
+    eventCountdownParts,
+    EVENT_TEMPLATES,
+    getEventTemplate,
+    isMissingEventColumn,
+    nextChristmas,
+    weeksOutBand,
+    type EventTemplateId,
+} from '../../../lib/goalEvents';
+import { translateUiString } from '../../../lib/i18n/translationStore';
+import { formatMoney, type CurrencyCode } from '../../../constants/Currencies';
 
 const INPUT_ACCESSORY_ID = 'newGoalInputs';
+
+/**
+ * Quick-pick templates. `custom` is dropped: it exists in EVENT_TEMPLATES as the
+ * "start from nothing" escape hatch, and on this form the blank fields above
+ * already ARE that — offering it as a chip would be a button that does nothing.
+ */
+const QUICK_PICKS = EVENT_TEMPLATES.filter((t) => t.id !== 'custom');
 
 // Popular emoji options for goals
 const EMOJI_OPTIONS = ['🎯', '✈️', '🏠', '🚗', '💰', '🎓', '💍', '🏖️', '🛍️', '📱', '💪', '🎸'];
@@ -38,6 +73,7 @@ export default function NewGoalScreen() {
     const router = useRouter();
     const { user } = useAuth();
     const { currencySymbol, currencyCode } = useCurrency();
+    const { t } = useTranslation();
     const [goalName, setGoalName] = useState('');
     const [targetAmount, setTargetAmount] = useState('');
     const [selectedEmoji, setSelectedEmoji] = useState('🎯');
@@ -45,11 +81,57 @@ export default function NewGoalScreen() {
     const [paywallVisible, setPaywallVisible] = useState(false);
     const [targetDate, setTargetDate] = useState<string>('');
     const [showDatePicker, setShowDatePicker] = useState(false);
+    /** The single fork in this form: does this goal happen on a day? */
+    const [hasDate, setHasDate] = useState(false);
+    /** Quick-pick applied, if any. Drives the emoji, the name and the cost hint. */
+    const [templateId, setTemplateId] = useState<EventTemplateId | null>(null);
     const [isShared, setIsShared] = useState(false);
     const [priority, setPriority] = useState<GoalPriority>(DEFAULT_GOAL_PRIORITY);
+    /** True once the user picks a priority by hand — stops the date overriding them. */
+    const [priorityTouched, setPriorityTouched] = useState(false);
     const [createdInviteCode, setCreatedInviteCode] = useState<string | null>(null);
     const [createdGoalId, setCreatedGoalId] = useState<string | null>(null);
     const scrollViewRef = useRef<ScrollView>(null);
+
+    // Priority follows the date until the user says otherwise: HIGH inside eight
+    // weeks, MEDIUM beyond (defaultPriorityForEvent). Re-derived whenever the
+    // date changes so moving it from December to next week actually changes what
+    // it means. Undated goals keep the plain default — with nothing to count
+    // down to there is no proximity to judge.
+    useEffect(() => {
+        if (priorityTouched) return;
+        setPriority(hasDate && targetDate
+            ? defaultPriorityForEvent(targetDate)
+            : DEFAULT_GOAL_PRIORITY);
+    }, [hasDate, targetDate, priorityTouched]);
+
+    const handlePickTemplate = (id: EventTemplateId) => {
+        const picked = getEventTemplate(id);
+        setTemplateId(id);
+        setSelectedEmoji(picked.emoji);
+        // Only overwrite a name the user hasn't personalised — tapping a chip
+        // shouldn't silently bin what they typed.
+        setGoalName((current) => {
+            const wasTemplateName = EVENT_TEMPLATES.some((tpl) => tpl.defaultName === current);
+            return current.trim() === '' || wasTemplateName ? picked.defaultName : current;
+        });
+        // Christmas has exactly one date a year — filling it in removes the only
+        // remaining question for the most predictable date of the lot.
+        if (id === 'christmas' && !targetDate) setTargetDate(nextChristmas().toISOString());
+        void Haptics.selectionAsync().catch(() => {});
+    };
+
+    // Turning the date off must also clear the date itself: leaving a stale
+    // target_date behind would create an undated-looking goal that still writes
+    // a deadline, which is exactly the goal/event confusion this screen removes.
+    const handleDateToggle = (value: boolean) => {
+        setHasDate(value);
+        if (!value) {
+            setTargetDate('');
+            setShowDatePicker(false);
+            setTemplateId(null);
+        }
+    };
 
     const handleSharedToggle = async (value: boolean) => {
         if (value) {
@@ -91,6 +173,13 @@ export default function NewGoalScreen() {
             return;
         }
 
+        // The toggle is on but no day was picked — the countdown, the per-week
+        // figure and the recap all hang off this, so it can't be skipped.
+        if (hasDate && !targetDate) {
+            Alert.alert(t('goal_needs_date'));
+            return;
+        }
+
         setLoading(true);
 
         try {
@@ -122,6 +211,11 @@ export default function NewGoalScreen() {
                 // goal's priority is per-viewer, so it is written to
                 // goal_member_prefs after the insert (below) instead.
                 priority,
+                // A dated goal is what used to be created as an "event". The
+                // column still exists and is still written, because the recap
+                // flow needs to know the user chose a day rather than merely
+                // attached a deadline to an open-ended goal.
+                kind: hasDate ? 'event' : 'goal',
             };
 
             // Only include shared goal fields when toggled on
@@ -130,7 +224,7 @@ export default function NewGoalScreen() {
                 insertPayload.share_history_start_at = new Date().toISOString();
             }
 
-            if (targetDate) {
+            if (hasDate && targetDate) {
                 insertPayload.target_date = targetDate;
             }
 
@@ -142,9 +236,14 @@ export default function NewGoalScreen() {
 
             let { data: insertedGoal, error } = await insertGoal();
 
-            // Pre-migration DBs have no `priority` column. Drop it and create
-            // the goal anyway — losing the priority is far better than refusing
-            // to create the goal at all.
+            // Pre-migration DBs have neither `kind` nor `priority`. Drop
+            // whichever is missing and create the goal anyway — losing the
+            // framing is far better than refusing to create the goal at all.
+            // The date still lands in target_date either way.
+            if (isMissingEventColumn(error)) {
+                delete insertPayload.kind;
+                ({ data: insertedGoal, error } = await insertGoal());
+            }
             if (isMissingPriorityColumn(error)) {
                 delete insertPayload.priority;
                 ({ data: insertedGoal, error } = await insertGoal());
@@ -178,10 +277,22 @@ export default function NewGoalScreen() {
 
             Analytics.goalCreated({
                 is_shared: isShared,
-                has_target_date: !!targetDate,
+                has_target_date: hasDate && !!targetDate,
                 target_amount: amount,
                 priority,
             });
+            // Dated goals keep emitting `event_created` too. The funnel that
+            // question answers — "do people plan against a date, and how far
+            // out?" — is unchanged by the two forms becoming one, and breaking
+            // the series would lose the before/after read on this very change.
+            if (hasDate && targetDate) {
+                Analytics.eventCreated({
+                    template: templateId ?? 'custom',
+                    weeks_out: weeksOutBand(targetDate),
+                    amount,
+                    priority,
+                });
+            }
             Analytics.goalPrioritySet({ priority, surface: 'create', at_creation: true });
             // Creating a goal is a core activation action — mark it so goal-only
             // users count as activated (the PMF activation definition). No-ops if
@@ -204,6 +315,27 @@ export default function NewGoalScreen() {
             setLoading(false);
         }
     };
+
+    // Live preview of the number a dated goal will lead with, so the amount/date
+    // pair is answerable ("£15/week — yeah, that's fine") before anything saves.
+    const template = templateId ? getEventTemplate(templateId) : null;
+    const previewAmount = parseMoneyInput(targetAmount);
+    const datePace = hasDate && targetDate && Number.isFinite(previewAmount) && previewAmount > 0
+        ? computeEventPace({
+            target_amount: previewAmount,
+            current_amount: 0,
+            target_date: targetDate,
+            currency_code: currencyCode,
+        })
+        : null;
+
+    // Same countdown wording as the goal card itself — "Tomorrow", never "1 days".
+    const previewCountdown = datePace
+        ? (() => {
+            const { text, count } = eventCountdownParts(datePace.daysLeft);
+            return count === null ? translateUiString(text) : `${count} ${translateUiString(text)}`;
+        })()
+        : '';
 
     // ── Invite code success screen ──────────────────────────────────────────
     if (createdInviteCode) {
@@ -336,7 +468,7 @@ export default function NewGoalScreen() {
                             <TextInput
                                 ref={targetAmountRef}
                                 style={[styles.input, styles.inputWithPrefixField]}
-                                placeholder="0.00"
+                                placeholder={template?.costHint ?? '0.00'}
                                 placeholderTextColor="#666666"
                                 value={targetAmount}
                                 onChangeText={setTargetAmount}
@@ -349,59 +481,137 @@ export default function NewGoalScreen() {
                         </View>
                     </View>
 
-                    {/* Target Date Input (Optional) */}
+                    {/* ---- The one fork: does this happen on a day? ----
+                        Everything an "event" used to be lives behind this
+                        toggle — countdown, per-week gap, recap once the day
+                        passes. Off, it is an open-ended goal. */}
                     <View style={styles.section}>
-                        <Text style={styles.label}>Target Date (Optional)</Text>
-                        <Text style={styles.labelHint}>When do you want to achieve this goal?</Text>
-                        <Pressable
-                            style={styles.dateButton}
-                            onPress={() => setShowDatePicker(!showDatePicker)}
-                        >
-                            <Text style={targetDate ? styles.dateText : styles.datePlaceholder}>
-                                {targetDate
-                                    ? new Date(targetDate).toLocaleDateString(undefined, {
-                                        year: 'numeric',
-                                        month: 'long',
-                                        day: 'numeric',
-                                    })
-                                    : 'No deadline set'}
-                            </Text>
-                            {targetDate ? (
-                                <Pressable onPress={(e) => { e.stopPropagation(); setTargetDate(''); }}>
-                                    <Text style={styles.clearDate}>✕</Text>
-                                </Pressable>
-                            ) : null}
-                        </Pressable>
-                        {showDatePicker && (
-                            <View style={styles.datePickerContainer}>
-                                <DateTimePicker
-                                    value={targetDate ? new Date(targetDate) : getMinDate()}
-                                    mode="date"
-                                    display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-                                    minimumDate={getMinDate()}
-                                    themeVariant="dark"
-                                    onChange={(_event: any, date?: Date) => {
-                                        if (Platform.OS === 'android') setShowDatePicker(false);
-                                        if (date) setTargetDate(date.toISOString());
-                                    }}
-                                    style={styles.datePicker}
-                                />
-                                {Platform.OS === 'ios' && (
-                                    <Pressable
-                                        style={styles.datePickerDone}
-                                        onPress={() => setShowDatePicker(false)}
-                                    >
-                                        <Text style={styles.datePickerDoneText}>Done</Text>
-                                    </Pressable>
-                                )}
+                        <View style={styles.toggleRow}>
+                            <View style={styles.toggleLabelGroup}>
+                                <View style={styles.toggleTitleRow}>
+                                    <CalendarDays color="#A78BFA" size={16} />
+                                    <Text style={styles.label}>{t('goal_has_date_label')}</Text>
+                                </View>
+                                <Text style={styles.toggleHint}>{t('goal_has_date_hint')}</Text>
                             </View>
+                            <Switch
+                                value={hasDate}
+                                onValueChange={handleDateToggle}
+                                trackColor={{ false: '#374151', true: '#8B5CF6' }}
+                                thumbColor={hasDate ? '#FFFFFF' : '#9CA3AF'}
+                                ios_backgroundColor="#374151"
+                            />
+                        </View>
+
+                        {hasDate && (
+                            <>
+                                {/* Optional shortcuts. The fields above already
+                                    work on their own — these just fill the
+                                    common ones in. */}
+                                <Text style={[styles.label, styles.quickPickLabel]}>
+                                    {t('goal_quick_pick_label')}
+                                </Text>
+                                <View style={styles.templateGrid}>
+                                    {QUICK_PICKS.map((tpl) => {
+                                        const selected = tpl.id === templateId;
+                                        return (
+                                            <Pressable
+                                                key={tpl.id}
+                                                style={[styles.templateChip, selected && styles.templateChipSelected]}
+                                                onPress={() => handlePickTemplate(tpl.id)}
+                                                accessibilityRole="radio"
+                                                accessibilityState={{ selected }}
+                                                accessibilityLabel={tpl.label}
+                                            >
+                                                <Text style={styles.templateEmoji} translate={false}>{tpl.emoji}</Text>
+                                                <Text style={[styles.templateLabel, selected && styles.templateLabelSelected]}>
+                                                    {tpl.label}
+                                                </Text>
+                                            </Pressable>
+                                        );
+                                    })}
+                                </View>
+
+                                <Text style={[styles.label, styles.dateFieldLabel]}>{t('goal_date_label')}</Text>
+                                <Pressable
+                                    style={styles.dateButton}
+                                    onPress={() => {
+                                        // Commit the date the spinner is already
+                                        // showing. DateTimePicker only fires
+                                        // onChange when the wheel MOVES, so
+                                        // opening it and tapping Done would
+                                        // otherwise leave the field empty while
+                                        // the user has plainly just seen a date
+                                        // and agreed with it.
+                                        if (!targetDate) setTargetDate(getMinDate().toISOString());
+                                        setShowDatePicker((v) => !v);
+                                    }}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={t('goal_date_label')}
+                                >
+                                    <Text style={targetDate ? styles.dateText : styles.datePlaceholder} translate={false}>
+                                        {targetDate
+                                            ? new Date(targetDate).toLocaleDateString(undefined, {
+                                                weekday: 'short',
+                                                day: 'numeric',
+                                                month: 'long',
+                                                year: 'numeric',
+                                            })
+                                            : t('goal_date_placeholder')}
+                                    </Text>
+                                </Pressable>
+                                {showDatePicker && (
+                                    <View style={styles.datePickerContainer}>
+                                        <DateTimePicker
+                                            value={targetDate ? new Date(targetDate) : getMinDate()}
+                                            mode="date"
+                                            display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                                            minimumDate={getMinDate()}
+                                            themeVariant="dark"
+                                            onChange={(_event: any, date?: Date) => {
+                                                if (Platform.OS === 'android') setShowDatePicker(false);
+                                                if (date) setTargetDate(date.toISOString());
+                                            }}
+                                            style={styles.datePicker}
+                                        />
+                                        {Platform.OS === 'ios' && (
+                                            <Pressable
+                                                style={styles.datePickerDone}
+                                                onPress={() => setShowDatePicker(false)}
+                                            >
+                                                <Text style={styles.datePickerDoneText}>Done</Text>
+                                            </Pressable>
+                                        )}
+                                    </View>
+                                )}
+
+                                {/* The number, before they commit to it. */}
+                                {datePace && (
+                                    <View style={styles.pacePreviewCard}>
+                                        <Text style={styles.pacePreviewCountdown} translate={false}>
+                                            {selectedEmoji} {goalName.trim() || translateUiString('Your Goal')} · {previewCountdown}
+                                        </Text>
+                                        <Text style={styles.pacePreviewPace} translate={false}>
+                                            {datePace.showWeekly
+                                                ? `${formatMoney(datePace.perWeek, currencyCode as CurrencyCode)}/${translateUiString('week to make it')}`
+                                                : `${formatMoney(datePace.remaining, currencyCode as CurrencyCode)} ${translateUiString('to go before the day')}`}
+                                        </Text>
+                                    </View>
+                                )}
+                            </>
                         )}
                     </View>
 
                     {/* Priority — decides where spare money goes first, so it
                         sits right after the amount/deadline it competes on. */}
                     <View style={styles.section}>
-                        <GoalPrioritySelector value={priority} onChange={setPriority} />
+                        <GoalPrioritySelector
+                            value={priority}
+                            onChange={(next) => {
+                                setPriorityTouched(true);
+                                setPriority(next);
+                            }}
+                        />
                     </View>
 
                     {/* Shared Goal Toggle */}
@@ -691,6 +901,64 @@ const styles = StyleSheet.create({
         color: '#10B981',
         marginTop: 6,
         fontFamily: 'Inter_400Regular',
+    },
+    // ── Dated goal: quick picks, date field, pace preview ────────────────────
+    quickPickLabel: {
+        marginTop: 18,
+    },
+    dateFieldLabel: {
+        marginTop: 18,
+    },
+    templateGrid: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 10,
+    },
+    templateChip: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        paddingVertical: 11,
+        paddingHorizontal: 14,
+        borderRadius: 14,
+        backgroundColor: '#1F2937',
+        borderWidth: 1,
+        borderColor: '#243244',
+    },
+    templateChipSelected: {
+        backgroundColor: 'rgba(139,92,246,0.16)',
+        borderColor: 'rgba(139,92,246,0.55)',
+    },
+    templateEmoji: {
+        fontSize: 17,
+        lineHeight: 21,
+    },
+    templateLabel: {
+        fontSize: 14,
+        color: '#C6D2DC',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    templateLabelSelected: {
+        color: '#DDD3FE',
+    },
+    pacePreviewCard: {
+        backgroundColor: 'rgba(139,92,246,0.1)',
+        borderWidth: 1,
+        borderColor: 'rgba(139,92,246,0.3)',
+        borderRadius: 16,
+        padding: 16,
+        marginTop: 16,
+    },
+    pacePreviewCountdown: {
+        fontSize: 15,
+        color: '#EDE9FE',
+        fontFamily: 'Inter_700Bold',
+    },
+    pacePreviewPace: {
+        fontSize: 20,
+        color: '#C4B5FD',
+        fontFamily: 'Inter_800ExtraBold',
+        marginTop: 6,
     },
     // ── Shared goal toggle ───────────────────────────────────────────────────
     toggleRow: {
