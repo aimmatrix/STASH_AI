@@ -7,6 +7,9 @@ import Svg, { Circle, Defs, LinearGradient as SvgLinearGradient, Stop } from 're
 import { Text } from './Text';
 import { formatMoney, formatMoneyAnyCurrency, type CurrencyCode } from '../constants/Currencies';
 import { HiddenAmount } from './HiddenAmount';
+import { SafeToSpendBreakdown } from './SafeToSpendBreakdown';
+import type { GoalReserveResult } from '../lib/goalReserve';
+import { useTranslation } from '../context/LanguageContext';
 
 const BALANCE_HIDDEN_KEY = 'balance_hidden';
 
@@ -179,6 +182,18 @@ interface BalanceHeaderProps {
     /** Flanking hero actions (customize / reports) — same row as the label. */
     leftAction?: React.ReactNode;
     rightAction?: React.ReactNode;
+    /**
+     * Priority-weighted per-target reservation from lib/goalReserve.ts. When
+     * present with at least one line, the safe-to-spend figure becomes tappable
+     * and expands to explain itself. Omit to keep the plain, inert hero.
+     */
+    goalReserve?: GoalReserveResult | null;
+    /** True when the user has adopted the reserved figure as their basis. */
+    reserveBasisConfirmed?: boolean;
+    /** Fired only from the explicit confirm inside the expanded panel — never
+     *  from the expand tap itself. Changing the user's money basis is a
+     *  deliberate act, not a side effect of looking at it. */
+    onConfirmReserveBasis?: () => void;
 }
 
 const BalanceHeaderImpl = ({
@@ -196,10 +211,36 @@ const BalanceHeaderImpl = ({
     loggingStreak,
     leftAction,
     rightAction,
+    goalReserve,
+    reserveBasisConfirmed = false,
+    onConfirmReserveBasis,
 }: BalanceHeaderProps) => {
     const [isBalanceHidden, setIsBalanceHidden] = useState(false);
     const [pageIdx, setPageIdx] = useState(0);
     const scrollRef = useRef<ScrollView | null>(null);
+    // Expansion state lives HERE, inside the memoised header — lifting it to
+    // the dashboard would re-render every widget on each expand/collapse and
+    // trip the renderStorm tripwire.
+    const [isExpanded, setIsExpanded] = useState(false);
+    const [reduceMotion, setReduceMotion] = useState(false);
+    const { t } = useTranslation();
+
+    const canExpand = !!goalReserve && goalReserve.lines.length > 0 && !isBalanceHidden;
+
+    useEffect(() => {
+        let alive = true;
+        AccessibilityInfo.isReduceMotionEnabled()
+            .then(v => { if (alive) setReduceMotion(v); })
+            .catch(() => {});
+        const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', setReduceMotion);
+        return () => { alive = false; sub?.remove?.(); };
+    }, []);
+
+    // Hiding the balance, or losing the reserve entirely, must not strand the
+    // card in an expanded state describing figures that are no longer shown.
+    useEffect(() => {
+        if (!canExpand && isExpanded) setIsExpanded(false);
+    }, [canExpand, isExpanded]);
 
     const pagerActive = safeToSpendPages != null && safeToSpendPages.length > 1;
     const pages = pagerActive ? safeToSpendPages : null;
@@ -445,17 +486,34 @@ const BalanceHeaderImpl = ({
                                                 <HiddenAmount currencyCode={currencyCode} variant="hero" />
                                             </View>
                                         ) : (
-                                            <Animated.Text
-                                                style={[
-                                                    isTot ? styles.safeToSpendAmount : styles.pageAmountAccount,
-                                                    { color: pageAmountColor(p) },
-                                                ]}
-                                                numberOfLines={1}
-                                                adjustsFontSizeToFit
-                                                minimumFontScale={0.35}
+                                            <Pressable
+                                                // Only the home-currency Total is explained by the
+                                                // target reserve; account pages show a raw balance
+                                                // that targets have no claim on.
+                                                onPress={isTot && canExpand ? () => setIsExpanded(v => !v) : undefined}
+                                                disabled={!(isTot && canExpand)}
+                                                hitSlop={10}
+                                                accessibilityRole={isTot && canExpand ? 'button' : undefined}
+                                                accessibilityState={isTot && canExpand ? { expanded: isExpanded } : undefined}
+                                                accessibilityHint={isTot && canExpand ? t('sts_expand_hint') : undefined}
                                             >
-                                                {formatted}
-                                            </Animated.Text>
+                                                <Animated.Text
+                                                    // Keyed by content: see the note on the
+                                                    // single-page amount below — an in-place swap
+                                                    // under adjustsFontSizeToFit + a fixed
+                                                    // lineHeight over-shrinks and never recovers.
+                                                    key={formatted}
+                                                    style={[
+                                                        isTot ? styles.safeToSpendAmount : styles.pageAmountAccount,
+                                                        { color: pageAmountColor(p) },
+                                                    ]}
+                                                    numberOfLines={1}
+                                                    adjustsFontSizeToFit
+                                                    minimumFontScale={0.35}
+                                                >
+                                                    {formatted}
+                                                </Animated.Text>
+                                            </Pressable>
                                         )}
                                         {isTot ? (
                                             (!isStretchMode && (dailyBudget ?? 0) > 0 && !isBalanceHidden) ? (
@@ -509,21 +567,38 @@ const BalanceHeaderImpl = ({
                             <HiddenAmount currencyCode={currencyCode} variant="hero" />
                         </View>
                     ) : (
-                        <Animated.Text
-                            style={[
-                                styles.safeToSpendAmount,
-                                { color: totalTextColor(displayedAmount, dailyBudget ?? 0, !!isStretchMode) },
-                            ]}
-                            numberOfLines={1}
-                            adjustsFontSizeToFit
-                            minimumFontScale={0.4}
+                        <Pressable
+                            onPress={canExpand ? () => setIsExpanded(v => !v) : undefined}
+                            disabled={!canExpand}
+                            hitSlop={10}
+                            accessibilityRole={canExpand ? 'button' : undefined}
+                            accessibilityState={canExpand ? { expanded: isExpanded } : undefined}
+                            accessibilityHint={canExpand ? t('sts_expand_hint') : undefined}
                             accessibilityLabel={pageA11yLabel(
                                 { id: 'total', kind: 'total', label: 'Total', amount: displayedAmount, currency: currencyCode },
                                 0,
                             )}
                         >
-                            {formatMoney(displayedAmount, currencyCode as CurrencyCode)}
-                        </Animated.Text>
+                            <Animated.Text
+                                // RN 0.81 Fabric: an adjustsFontSizeToFit Text with a
+                                // fixed lineHeight over-shrinks past minimumFontScale
+                                // when its content changes IN PLACE, and never recovers.
+                                // Confirming the reserved basis swaps this number in
+                                // place, so the Text is keyed by its content to force a
+                                // fresh instance and a clean measure pass. Height is
+                                // held by the fixed-size ring around it.
+                                key={formatMoney(displayedAmount, currencyCode as CurrencyCode)}
+                                style={[
+                                    styles.safeToSpendAmount,
+                                    { color: totalTextColor(displayedAmount, dailyBudget ?? 0, !!isStretchMode) },
+                                ]}
+                                numberOfLines={1}
+                                adjustsFontSizeToFit
+                                minimumFontScale={0.4}
+                            >
+                                {formatMoney(displayedAmount, currencyCode as CurrencyCode)}
+                            </Animated.Text>
+                        </Pressable>
                     )}
                     {!isStretchMode && (dailyBudget ?? 0) > 0 && !isBalanceHidden ? (
                         <Text style={styles.ringCaption} numberOfLines={1}>
@@ -538,6 +613,18 @@ const BalanceHeaderImpl = ({
                     Available ÷ {stretchHorizonDays} days
                 </Text>
             )}
+
+            {canExpand && goalReserve ? (
+                <SafeToSpendBreakdown
+                    expanded={isExpanded}
+                    reserve={goalReserve}
+                    currencyCode={currencyCode}
+                    allowancePerDay={dailyBudget ?? 0}
+                    basisConfirmed={reserveBasisConfirmed}
+                    onConfirm={() => onConfirmReserveBasis?.()}
+                    reduceMotion={reduceMotion}
+                />
+            ) : null}
 
             <View style={styles.rawBalanceRow}>
                 {isBalanceHidden ? (

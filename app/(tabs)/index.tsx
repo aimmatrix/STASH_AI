@@ -115,6 +115,7 @@ import { useNetwork } from '../../context/NetworkContext';
 import { useProStatus } from '../../context/ProStatusContext';
 import { posthog } from '../../lib/posthog';
 import { supabase } from '../../lib/supabase';
+import { deriveGoalReserve } from '../../lib/goalReserve';
 import { fetchReviewQueueCount } from '../../lib/reviewQueue';
 import { getFunctionsErrorInfo } from '../../lib/functionsErrorInfo';
 import { Analytics, track } from '../../lib/analytics';
@@ -352,6 +353,10 @@ const asyncTileSkeletonStyles = StyleSheet.create({
 export default function DashboardScreen() {
   const { data, loading, refreshing, error: dashboardError, refetch, refetchIfStale, updateBudget, lastFetchedAtRef, subscribeTransactionChanges } = useDashboardData();
   const { goals, refetch: refetchGoals, addSavings } = useGoals();
+  // profiles.sts_reserve_basis — whether the user has adopted the
+  // target-reserved figure as their daily safe-to-spend. Read once; written
+  // only by the explicit confirm inside the expanded hero card.
+  const [reserveBasis, setReserveBasis] = useState(false);
   const { activities, categorySpending, loading: feedLoading, error: feedError, refetch: refetchFeed } = useActivityFeed();
   const { currencyCode, currencySymbol, conversionVersion } = useCurrency();
   // tm() = mode-aware translate: swaps payday-shaped copy for non-salary users.
@@ -1616,7 +1621,7 @@ export default function DashboardScreen() {
   }, [router]);
 
   const safeToSpendPages = useMemo(() => data?.safeToSpendPages, [data?.safeToSpendPages]);
-  const heroSafeToSpend = useMemo(
+  const rawHeroSafeToSpend = useMemo(
     () => (safeToSpendPages?.length ? data?.safeToSpendDisplayTotal ?? 0 : data?.safeToSpend ?? 0),
     [safeToSpendPages, data?.safeToSpendDisplayTotal, data?.safeToSpend],
   );
@@ -1627,6 +1632,52 @@ export default function DashboardScreen() {
     return data.dailyAllowance
       ?? data.monthlyBudget / Math.max(1, data.payCycleDaysRemaining ?? fallbackMonthDays);
   }, [data]);
+
+  // Priority-weighted per-target reservation. The maths lives in
+  // lib/goalReserve.ts — the same module the safe-to-spend formula uses — so
+  // the hero can never disagree with the number the rest of the app computes.
+  // `goals` from useGoals already carries the VIEWER's resolved priority
+  // (owned rows + goal_member_prefs for shared), so no prefs map is needed.
+  const goalReserve = useMemo(
+    () => deriveGoalReserve({ goals, homeCurrency: currencyCode, allowancePerDay: dailyBudget }),
+    [goals, currencyCode, dailyBudget],
+  );
+
+  // The headline only drops once the user has explicitly said so. Expanding the
+  // card to READ the breakdown must never move their money basis.
+  const heroSafeToSpend = useMemo(
+    () => (reserveBasis ? Math.max(0, rawHeroSafeToSpend - goalReserve.appliedPerDay) : rawHeroSafeToSpend),
+    [reserveBasis, rawHeroSafeToSpend, goalReserve.appliedPerDay],
+  );
+
+  useEffect(() => {
+    if (!user?.id) { setReserveBasis(false); return; }
+    let alive = true;
+    supabase
+      .from('profiles')
+      .select('sts_reserve_basis')
+      .eq('id', user.id)
+      .maybeSingle()
+      .then(({ data: row, error }) => {
+        // The column ships with a migration the user applies separately. Until
+        // then the select errors and the feature simply stays off — the hero
+        // keeps today's behaviour rather than breaking the dashboard.
+        if (alive && !error) setReserveBasis(!!row?.sts_reserve_basis);
+      });
+    return () => { alive = false; };
+  }, [user?.id]);
+
+  const handleConfirmReserveBasis = useCallback(async () => {
+    if (!user?.id) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    // Optimistic: the confirm is a deliberate act and should feel instant.
+    setReserveBasis(true);
+    const { error } = await supabase
+      .from('profiles')
+      .update({ sts_reserve_basis: true })
+      .eq('id', user.id);
+    if (error) setReserveBasis(false);
+  }, [user?.id]);
 
   // Start a Solon voice call from the dashboard. Mirrors chat.tsx startCall's
   // gating EXACTLY (Pro = unlimited; a free user gets ONE call in their first 7
@@ -2261,6 +2312,9 @@ export default function DashboardScreen() {
                 isStretchMode={data.isStretchMode}
                 stretchHorizonDays={data.stretchHorizonDays}
                 safeToSpendPages={safeToSpendPages}
+                goalReserve={goalReserve}
+                reserveBasisConfirmed={reserveBasis}
+                onConfirmReserveBasis={handleConfirmReserveBasis}
                 loggingStreak={loggingStreak}
                 leftAction={
                   !editMode ? (
