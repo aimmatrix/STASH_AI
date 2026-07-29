@@ -26,11 +26,11 @@
 // apologise for in the UI.
 
 import { invokeGeminiProxy } from './gemini_v2';
-import { stripLinks } from './wishlistSanitize';
+import { stripLinks, toSearchQuery } from './wishlistSanitize';
 
 // Re-exported so callers have one import for the feature. The implementation
 // lives in the pure module so it can be unit-tested without expo-modules-core.
-export { stripLinks };
+export { stripLinks, toSearchQuery };
 
 export interface GuidanceBand {
     /** e.g. "Entry" / "Mid" / "Stretch" — the model's own labelling. */
@@ -53,6 +53,16 @@ export interface WishlistGuidance {
     bands: GuidanceBand[];
     /** What to steer clear of at this price. Empty string when not returned. */
     avoid: string;
+    /**
+     * Marketplace search strings — the ONLY machine-read thing the model
+     * produces in this feature, and the entirety of its role in finding real
+     * products (lib/wishlistProducts.ts feeds these to the eBay edge function).
+     *
+     * Each has been through toSearchQuery(), so it carries no link, no price
+     * and no site name. Empty when the model returned nothing usable, in which
+     * case the caller shows guidance alone — the Phase 3 behaviour.
+     */
+    searchQueries: string[];
 }
 
 export interface WishlistGuidanceParams {
@@ -118,7 +128,12 @@ export async function getWishlistGuidance(
         return null;
     }
 
-    let parsed: { verdict?: unknown; bands?: unknown; avoid?: unknown };
+    let parsed: {
+        verdict?: unknown;
+        bands?: unknown;
+        avoid?: unknown;
+        search_queries?: unknown;
+    };
     try {
         parsed = JSON.parse(typeof raw === 'string' ? raw : JSON.stringify(raw));
     } catch {
@@ -129,10 +144,27 @@ export async function getWishlistGuidance(
         ? parsed.bands.map(toBand).filter((b): b is GuidanceBand => b !== null).slice(0, 3)
         : [];
 
+    // Four is plenty: each one costs an upstream product call, and beyond the
+    // first couple the model is padding rather than adding an angle.
+    const searchQueries = Array.isArray(parsed?.search_queries)
+        ? Array.from(
+            new Set(
+                parsed.search_queries
+                    .map(toSearchQuery)
+                    .filter((q): q is string => q !== null),
+            ),
+        ).slice(0, 4)
+        : [];
+
     const verdict = stripLinks(parsed?.verdict).slice(0, 400);
     // Nothing usable came back — treat as no suggestion rather than rendering an
     // empty card that looks like a broken feature.
     if (!verdict && bands.length === 0) return null;
 
-    return { verdict, bands, avoid: stripLinks(parsed?.avoid).slice(0, 300) };
+    return {
+        verdict,
+        bands,
+        avoid: stripLinks(parsed?.avoid).slice(0, 300),
+        searchQueries,
+    };
 }

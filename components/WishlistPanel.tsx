@@ -13,12 +13,24 @@ import { MessageCircle, Sparkles } from 'lucide-react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { WishlistRealityCheck } from './WishlistRealityCheck';
+import { WishlistProducts } from './WishlistProducts';
 import { useTranslation } from '../context/LanguageContext';
 import { useWishlistProjection } from '../hooks/useWishlistProjection';
 import { getWishlistGuidance, type WishlistGuidance } from '../lib/wishlistGuidance';
+import { getWishlistProducts, type WishlistProductsResult } from '../lib/wishlistProducts';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import type { GoalPriority } from '../lib/goalPriority';
 import { Analytics } from '../lib/analytics';
+
+/**
+ * Floor of the product search band, as a fraction of the realistic ceiling.
+ *
+ * Without a floor the cheapest-first sort fills the list with £4 accessories
+ * that happen to match the search words — technically in budget, useless as an
+ * answer to "what can I actually get?". 40% keeps results recognisably the
+ * thing the user asked for while still spanning a real range.
+ */
+const PRODUCT_BAND_FLOOR = 0.4;
 
 interface Props {
     goalId: string;
@@ -51,6 +63,7 @@ export function WishlistPanel({
     const [guidance, setGuidance] = useState<WishlistGuidance | null>(null);
     const [guidanceLoading, setGuidanceLoading] = useState(false);
     const [guidanceFailed, setGuidanceFailed] = useState(false);
+    const [products, setProducts] = useState<WishlistProductsResult | null>(null);
 
     // The figure the whole feature turns on: what they will REALISTICALLY have.
     // Falls back to the asking price only when there is no projection to use —
@@ -82,6 +95,35 @@ export function WishlistPanel({
         setGuidance(result);
         setGuidanceFailed(result === null);
         setGuidanceLoading(false);
+
+        // ── Real listings ────────────────────────────────────────────────────
+        //
+        // Second, and strictly downstream: the model's ONLY contribution here is
+        // result.searchQueries. Every price and link below comes from the eBay
+        // edge function. If the model gave us nothing usable we simply show the
+        // guidance, which is the Phase 3 behaviour and a complete answer on its
+        // own — never a reason to invent a query and pretend we searched.
+        const query = result?.searchQueries[0];
+        if (!query) return;
+
+        const found = await getWishlistProducts({
+            query,
+            minPrice: realisticAmount * PRODUCT_BAND_FLOOR,
+            // The REALISTIC figure, never targetAmount. Showing listings at the
+            // asking price is exactly the fantasy the reality check just
+            // dismantled two cards further up the screen.
+            maxPrice: realisticAmount,
+            currencyCode,
+            region,
+        });
+
+        Analytics.wishlistProductsFetched({
+            status: found.status,
+            count: found.products.length,
+            max_price: found.maxPrice,
+            currency: found.currency,
+        });
+        setProducts(found);
     }, [name, itemNote, targetAmount, realisticAmount, currencyCode, targetDate, region, language, projection]);
 
     /**
@@ -167,7 +209,9 @@ export function WishlistPanel({
                     )}
 
                     {/* Non-negotiable: this is guidance, not a price quote and
-                        not a listing. Stated every time, not once on first use. */}
+                        not a listing. Stated every time, not once on first use.
+                        Still true when real listings render below — THOSE are
+                        priced, this card is not. */}
                     <Text style={styles.disclaimer}>{t('wishlist_ai_disclaimer')}</Text>
                 </View>
             ) : (
@@ -193,6 +237,21 @@ export function WishlistPanel({
             )}
 
             {guidanceFailed && <Text style={styles.failed}>{t('wishlist_ai_failed')}</Text>}
+
+            {/* ── Real listings ──────────────────────────────────────────────
+                Renders nothing at all when eBay cannot serve this user's market
+                or the lookup failed, leaving the guidance card above as the
+                complete answer (the Phase 3 behaviour). */}
+            {products && (
+                <WishlistProducts
+                    status={products.status}
+                    products={products.products}
+                    fetchedAt={products.fetchedAt}
+                    minPrice={products.minPrice}
+                    maxPrice={products.maxPrice}
+                    currencyCode={currencyCode}
+                />
+            )}
 
             {/* ── Discuss with Atlas ─────────────────────────────────────── */}
             <Pressable

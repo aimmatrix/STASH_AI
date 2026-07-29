@@ -64,3 +64,66 @@ export function stripLinks(value: unknown): string {
         .replace(/\s{2,}/g, ' ')
         .trim();
 }
+
+/**
+ * Currency-amount tokens in the forms a model reaches for: "£200", "200 GBP",
+ * "under 200", "$1,499.99". Stripped from search queries because a price in the
+ * query is the model asserting a price — and the band is applied by the API
+ * filter, from the user's own projection, not by the words in the search box.
+ */
+const PRICE_LIKE = new RegExp(
+    [
+        // The qualifier form MUST come first. Alternation is first-match-wins,
+        // so if the bare "£200" branch ran first it would consume the amount and
+        // leave "under" stranded as a search word.
+        '\\b(?:under|below|max|maximum|up\\s+to|around|about|approx\\.?)\\s+[£$€₺]?\\s*\\d[\\d,.]*(?:\\s*(?:gbp|usd|eur|try|aed|omr|ngn|cad|aud|k)\\b)?',
+        '[£$€₺]\\s*\\d[\\d,.]*',                                   // £200, $1,499.99
+        '\\b\\d[\\d,.]*\\s*(?:gbp|usd|eur|try|aed|omr|ngn|cad|aud|k)\\b', // 200 GBP, 2k
+    ].join('|'),
+    'gi',
+);
+
+/**
+ * Search-engine operators, removed whole (operator AND its argument).
+ *
+ * These run BEFORE the link strip: "site:ebay.co.uk" would otherwise lose its
+ * domain to URL_LIKE and leave a bare "site" behind, which then survives the
+ * punctuation pass as a meaningless search word.
+ */
+const SEARCH_OPERATOR = /\b(?:site|inurl|intitle|intext|filetype|allintext):\S*/gi;
+
+/**
+ * Turn a model-authored search string into something safe to send to a product
+ * API as a query.
+ *
+ * This is NOT about the query being "good" — a weak query just returns weak
+ * results, which is a product problem rather than a truthfulness one. It is
+ * about the query being only a query: no link, no price, no site name, and
+ * short enough that it cannot smuggle prose into a search box.
+ *
+ * Returns null when nothing usable survives, so the caller drops it rather than
+ * searching for an empty string.
+ */
+export function toSearchQuery(value: unknown): string | null {
+    if (typeof value !== 'string') return null;
+
+    const cleaned = stripLinks(value.replace(SEARCH_OPERATOR, ' '))
+        .replace(PRICE_LIKE, ' ')
+        // Keep letters, digits and spaces only. Marketplace search boxes ignore
+        // punctuation anyway, and dropping it removes the quoting/operator
+        // tricks ("-refurb", 'site:') that would change what the search means.
+        .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+        .replace(/\s{2,}/g, ' ')
+        .trim()
+        .toLowerCase();
+
+    if (cleaned.length < 3) return null;
+
+    // Six words is the shape of a real product search. Longer is a sentence,
+    // and a sentence in a search box returns noise.
+    const words = cleaned.split(' ').filter(Boolean).slice(0, 6);
+    if (words.length === 0) return null;
+
+    const query = words.join(' ');
+    return query.length >= 3 ? query : null;
+}

@@ -190,6 +190,32 @@ export const Analytics = {
   /** "Discuss with Atlas" tapped — the handoff out of the wishlist item. */
   wishlistAtlasHandoff: (props: { reachable: boolean | null }) =>
     track('wishlist_atlas_handoff', { reachable: props.reachable }),
+  /**
+   * Real listings were fetched for a wishlist item. `status` distinguishes the
+   * four outcomes the UI treats differently — in particular 'empty' (eBay had
+   * nothing in band, an honest answer) from 'unavailable' (we could not ask).
+   * Without that split, a broken integration and a genuinely empty band look
+   * identical in the funnel.
+   */
+  wishlistProductsFetched: (props: {
+    status: string;
+    count: number;
+    max_price: number;
+    currency: string | null;
+  }) =>
+    track('wishlist_products_fetched', {
+      status: props.status,
+      count: props.count,
+      max_price: props.max_price,
+      currency: props.currency,
+    }),
+  /** An eBay listing was opened from a wishlist item. */
+  wishlistProductOpened: (props: { affiliate: boolean; priceValue: number; currency: string }) =>
+    track('wishlist_product_opened', {
+      affiliate: props.affiliate,
+      price_value: props.priceValue,
+      currency: props.currency,
+    }),
   /** Fired when the user wraps up a passed event from the recap card. */
   eventCompleted: (props: { funded_pct: number; had_leftover: boolean }) =>
     track('event_completed', {

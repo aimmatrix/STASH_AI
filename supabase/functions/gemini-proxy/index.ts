@@ -1850,8 +1850,13 @@ HARD RULES:
 - "what_you_get", "look_for" and "compromise" are 25 words or fewer each.
 - Second-hand and refurbished are legitimate advice and often the honest answer at a lower band — say so where true.
 
+SEARCH QUERIES — this is the one thing you produce that a machine reads:
+- "search_queries" is 2–4 marketplace search strings that would find the items you described in the bands, on a general second-hand marketplace.
+- Write them the way a shopper types into a search box: product family and model line, no punctuation, no price, no site name, 2–6 words. Good: "seiko 5 automatic watch". Bad: "seiko 5 under 200", "best watches ebay", "watch (any brand)".
+- They are used to look up REAL listings, whose real prices are then shown to the user. Yours is the query only — never the price, never the item, never the link.
+
 Return ONLY valid JSON — no markdown fences, no extra text:
-{"verdict":string,"bands":[{"label":string,"from":number,"to":number,"what_you_get":string,"look_for":string,"compromise":string}],"avoid":string}`;
+{"verdict":string,"bands":[{"label":string,"from":number,"to":number,"what_you_get":string,"look_for":string,"compromise":string}],"avoid":string,"search_queries":[string]}`;
 
                 const wgModel = genAI.getGenerativeModel({
                     // Free, metered action — lite tier keeps abuse cost bounded,
@@ -1878,7 +1883,7 @@ Return ONLY valid JSON — no markdown fences, no extra text:
                 if (wgFirst !== -1 && wgLast > wgFirst) {
                     wgRaw = wgRaw.slice(wgFirst, wgLast + 1);
                 }
-                result = wgRaw || '{"verdict":"","bands":[],"avoid":""}';
+                result = wgRaw || '{"verdict":"","bands":[],"avoid":"","search_queries":[]}';
                 break;
             }
 
