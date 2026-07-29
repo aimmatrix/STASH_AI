@@ -1,50 +1,47 @@
 import React from 'react';
-import { Linking, StyleSheet, View } from 'react-native';
+import { Linking, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { formatDistance, formatVenuePrice } from '../lib/placesFormat';
+import { describeGroupBudget } from '../lib/groupNearbyBudget';
 import type { NearbyPlacesData, NearbyVenue } from '../lib/nearbyTypes';
-
-// Fill a translateUiString template with live JS values — mirrors
-// components/AffordabilityCard.tsx's fill().
-function fill(key: string, vars: Record<string, string>): string {
-    return Object.entries(vars).reduce(
-        (acc, [k, v]) => acc.split(k).join(v),
-        translateUiString(key),
-    );
-}
-
-// Trim a money amount to at most 2dp with no trailing zeros — mirrors
-// AffordabilityCard's fmt().
-function fmt(n: number): string {
-    return n % 1 === 0 ? String(n) : n.toFixed(2).replace(/\.?0+$/, '');
-}
 
 const MAX_VENUES = 5;
 
 interface PlacesCardProps {
     data: NearbyPlacesData;
-    /** The user's own display currency, used ONLY for the max_price budget chip. */
+    /** The asker's display currency, used ONLY for the budget chip. */
     currencySymbol: string;
+    /**
+     * Width/spacing override for hosts whose layout already constrains the
+     * card — the group chat renders it inside a message column that's narrower
+     * than the Atlas chat's full-width message list.
+     */
+    containerStyle?: StyleProp<ViewStyle>;
+    testID?: string;
 }
 
-export const PlacesCard = ({ data, currencySymbol }: PlacesCardProps) => {
+export const PlacesCard = ({ data, currencySymbol, containerStyle, testID }: PlacesCardProps) => {
     const venues = data.venues.slice(0, MAX_VENUES);
+    // The chip reads the server's own figures — in a group search that includes
+    // the per-head split it already filtered venues by, so the card can never
+    // quote a number the venue list wasn't chosen against.
+    const budgetLabel = describeGroupBudget(data, currencySymbol);
     if (venues.length === 0) return null;
 
     return (
-        <Animated.View entering={FadeInDown.duration(380)} style={styles.card}>
+        <Animated.View entering={FadeInDown.duration(380)} style={[styles.card, containerStyle]} testID={testID}>
             <View style={styles.headerRow}>
                 <Text style={styles.headerTitle} numberOfLines={1}>
                     {translateUiString('Nearby picks')}
                     {data.query ? ` · ${data.query}` : ''}
                 </Text>
-                {data.max_price != null ? (
+                {budgetLabel ? (
                     <View style={styles.budgetChip}>
-                        <Text style={styles.budgetChipText}>
-                            {fill('Under {price}', { '{price}': `${currencySymbol}${fmt(data.max_price)}` })}
+                        <Text style={styles.budgetChipText} numberOfLines={1}>
+                            {budgetLabel}
                         </Text>
                     </View>
                 ) : null}
@@ -135,6 +132,11 @@ const styles = StyleSheet.create({
         borderRadius: 20,
         paddingHorizontal: 10,
         paddingVertical: 3,
+        // Group labels ("£50 for 3 · £16.67 each") are much longer than the solo
+        // "Under £15" this chip was built for — cap it so the title keeps room
+        // rather than being crushed to an ellipsis on narrow devices.
+        flexShrink: 0,
+        maxWidth: '62%',
     },
     budgetChipText: {
         color: '#3DDC97',

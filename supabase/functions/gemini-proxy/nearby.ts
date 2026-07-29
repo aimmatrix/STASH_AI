@@ -27,7 +27,30 @@ export interface NearbyVenue {
 
 export interface NearbyPlacesData {
     query: string;
+    /**
+     * The PER-PERSON budget the venue list was filtered against. For a group
+     * search that stated a whole-table pot this is the derived split
+     * (total_budget / party_size), not a figure anyone typed.
+     */
     max_price: number | null;
+    /**
+     * How many people the search was budgeted for. null for a solo Atlas
+     * search; a number when a group chat asked (defaults to the group's member
+     * count unless the message named a smaller party).
+     */
+    party_size: number | null;
+    /**
+     * The whole-table budget, when the group stated one pot ("£50 between us")
+     * rather than a per-head figure. null when they said "£15 each".
+     */
+    total_budget: number | null;
+    /**
+     * Currency the budget figures above are in — the asking member's own
+     * display symbol, frozen here so every OTHER member of the chat reads back
+     * the same "£15 each" that was typed, whatever currency their own account
+     * is in. null for solo Atlas, where the client already knows the symbol.
+     */
+    budget_currency_symbol: string | null;
     radius_m: number;
     venues: NearbyVenue[];
     source: 'google_places';
@@ -62,7 +85,21 @@ export const NEARBY_FOOD_TOOL = {
             max_price: {
                 type: 'NUMBER',
                 description:
-                    'Per-person budget in the user\'s local currency if they stated one (e.g. 10 for "under £10").',
+                    'Budget PER PERSON in the local currency, when stated per head (e.g. 15 for '
+                    + '"under £15" or "£15 each"). Never put a whole-group pot here — use total_budget.',
+            },
+            total_budget: {
+                type: 'NUMBER',
+                description:
+                    'Budget for the WHOLE party in the local currency, when stated as one pot '
+                    + '(e.g. 50 for "somewhere we can all eat for £50"). The server divides it by '
+                    + 'party_size to get the per-person figure. Never set this together with max_price.',
+            },
+            party_size: {
+                type: 'NUMBER',
+                description:
+                    'How many people are eating. In a group chat, default to the number of members '
+                    + 'stated in your context unless the message names a smaller party ("just me and Sam" → 2).',
             },
             open_now: {
                 type: 'BOOLEAN',
@@ -76,6 +113,58 @@ export const NEARBY_FOOD_TOOL = {
 const SEARCH_RADIUS_M = 3000;
 const MAX_VENUES = 5;
 const FETCH_TIMEOUT_MS = 6000;
+/** Sanity ceiling on a model-supplied party size — nobody books 200 covers from a group chat. */
+const MAX_PARTY_SIZE = 50;
+
+export interface ResolvedNearbyBudget {
+    /** Per-person spend cap used to filter venues; null when no budget was stated. */
+    maxPrice: number | null;
+    /** People the budget covers; null when the search isn't a group search. */
+    partySize: number | null;
+    /** Whole-party pot, when that's how the budget was stated; null otherwise. */
+    totalBudget: number | null;
+}
+
+/**
+ * Turn whatever the model passed into ONE per-person cap.
+ *
+ * "£15 each" for 3   → max_price 15,  party 3, total null   (15/head)
+ * "£50 for all of us" → total 50,      party 3, maxPrice 16.67 (the split)
+ * Both stated         → per-person wins; the pot is dropped rather than guessed at.
+ *
+ * PORTED to lib/groupNearbyBudget.ts::resolveGroupNearbyBudget for the client —
+ * __tests__/groupNearbyBudget.test.ts locks the shared contract. Change both.
+ */
+export function resolveNearbyBudget(args: {
+    max_price?: unknown;
+    total_budget?: unknown;
+    party_size?: unknown;
+}, defaultPartySize: number | null = null): ResolvedNearbyBudget {
+    const positive = (v: unknown): number | null =>
+        typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null;
+
+    const perPerson = positive(args.max_price);
+    const total = positive(args.total_budget);
+
+    const requestedParty = positive(args.party_size);
+    const fallbackParty = defaultPartySize != null && defaultPartySize > 0 ? defaultPartySize : null;
+    const partyRaw = requestedParty ?? fallbackParty;
+    const partySize = partyRaw != null ? Math.min(Math.max(Math.round(partyRaw), 1), MAX_PARTY_SIZE) : null;
+
+    if (perPerson != null) {
+        // An explicit per-head figure is never overridden by a pot.
+        return { maxPrice: perPerson, partySize, totalBudget: null };
+    }
+    if (total != null && partySize != null) {
+        return { maxPrice: Math.round((total / partySize) * 100) / 100, partySize, totalBudget: total };
+    }
+    if (total != null) {
+        // A pot with nobody to split it across — treat it as the cap for one cover
+        // rather than silently ignoring the only budget the group gave.
+        return { maxPrice: total, partySize: null, totalBudget: null };
+    }
+    return { maxPrice: null, partySize, totalBudget: null };
+}
 
 const PRICE_LEVEL_MAP: Record<string, number> = {
     PRICE_LEVEL_FREE: 0,
@@ -141,10 +230,16 @@ export async function executeNearbyFoodSearch(
     lat: number,
     lng: number,
     apiKey: string,
+    /**
+     * Group-search extras. `defaultPartySize` lets a search with no explicit
+     * party size still split a whole-table pot correctly; `budgetCurrencySymbol`
+     * is frozen into the card so every member reads the asker's figures. Solo
+     * Atlas passes neither.
+     */
+    group: { defaultPartySize?: number | null; budgetCurrencySymbol?: string | null } = {},
 ): Promise<NearbySearchResult> {
     const query = typeof args.query === 'string' && args.query.trim() ? args.query.trim().slice(0, 80) : 'food';
-    const maxPriceRaw = typeof args.max_price === 'number' && Number.isFinite(args.max_price) ? args.max_price : null;
-    const maxPrice = maxPriceRaw != null && maxPriceRaw > 0 ? maxPriceRaw : null;
+    const { maxPrice, partySize, totalBudget } = resolveNearbyBudget(args, group.defaultPartySize ?? null);
     const openNow = args.open_now === true;
 
     const controller = new AbortController();
@@ -254,12 +349,25 @@ export async function executeNearbyFoodSearch(
         ...groups.unknown.sort(byDistance),
     ].slice(0, MAX_VENUES);
 
+    // Echoed back to the model so its prose uses the SAME arithmetic the venue
+    // filter used — it must never re-derive "£50 for 3" itself and land elsewhere.
+    const budgetPayload = maxPrice != null
+        ? {
+            per_person: maxPrice,
+            ...(partySize != null ? { party_size: partySize } : {}),
+            ...(totalBudget != null ? { total_for_party: totalBudget } : {}),
+        }
+        : null;
+
     if (picked.length === 0) {
         return {
             model_payload: {
                 venues: [],
+                ...(budgetPayload ? { budget: budgetPayload } : {}),
                 note: maxPrice != null
-                    ? `No venues matched "${query}" within the budget nearby. Say so honestly; you may suggest raising the budget. Do NOT invent venues.`
+                    ? `No venues matched "${query}" within the budget nearby`
+                        + (partySize != null ? ` (${maxPrice} per person for ${partySize})` : '')
+                        + '. Say so honestly; you may suggest raising the budget. Do NOT invent venues.'
                     : `No venues matched "${query}" nearby. Say so honestly. Do NOT invent venues.`,
             },
             places_data: null,
@@ -269,6 +377,9 @@ export async function executeNearbyFoodSearch(
     const placesData: NearbyPlacesData = {
         query,
         max_price: maxPrice,
+        party_size: partySize,
+        total_budget: totalBudget,
+        budget_currency_symbol: group.budgetCurrencySymbol ?? null,
         radius_m: SEARCH_RADIUS_M,
         venues: picked,
         source: 'google_places',
@@ -283,10 +394,18 @@ export async function executeNearbyFoodSearch(
                 rating: v.rating,
                 price: priceText(v),
             })),
+            ...(budgetPayload ? { budget: budgetPayload } : {}),
             note:
                 'The app already shows these venues to the user as a card with exact prices. ' +
                 'Your text_reply is short framing only (you may name at most one venue). ' +
-                'Never state a price that is not listed here.',
+                'Never state a price that is not listed here.'
+                + (partySize != null
+                    ? ` This is a group search: the budget above is already worked out for ${partySize} people`
+                        + (totalBudget != null
+                            ? ` (${totalBudget} total ÷ ${partySize} = ${maxPrice} each)`
+                            : ` (${maxPrice} each)`)
+                        + ' — quote those figures, never recompute them.'
+                    : ''),
         },
         places_data: placesData,
     };

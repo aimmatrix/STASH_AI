@@ -13,7 +13,7 @@ import { computeEventPace } from './goalDeadlines';
 import { isEventGoal } from './goalEvents';
 import { getAtlasPersonalityContext, type AtlasPersonality } from './financialPersonality';
 import type { CategorySpendingHistory } from './categorySpendingHistory';
-import type { NearbyPlacesData } from './nearbyTypes';
+import { normalizeNearbyPlacesData, type NearbyPlacesData } from './nearbyTypes';
 import type { MerchantAverage } from './merchantAverages';
 import {
     parseProxyErrorFields,
@@ -201,21 +201,53 @@ export const getFinancialAdvice = async (history: any[], userContext: string, us
 };
 
 export { buildGroupChatTranscript } from './groupChatTranscript';
+
+export interface GroupChatReply {
+    text: string;
+    /**
+     * Venue card payload — present ONLY when the nearby tool actually ran this
+     * turn (member shared location, caller is Pro, the group asked about food).
+     * Rendered verbatim by PlacesCard; the model's prose never carries prices.
+     */
+    places_data: NearbyPlacesData | null;
+}
+
 /** Atlas / Solon reply inside a shared goal group chat. Uses a single-shot prompt — no Gemini chat history. */
 export const getGroupChatAdvice = async (
     persona: AssistantPersona,
     userContext: string,
     userMessage: string,
     transcript: string,
-): Promise<string> => {
+    opts?: {
+        /**
+         * Device coords of the member who has the location pin on. Sent only
+         * when they're Pro and the toggle is live; the server re-checks
+         * entitlement before spending a Places call.
+         */
+        nearby?: { lat: number; lng: number } | null;
+        /** Chat member count — the default party size for a group venue search. */
+        memberCount?: number | null;
+        /** The asker's display currency symbol, used only for prompt examples. */
+        currencySymbol?: string | null;
+    },
+): Promise<GroupChatReply> => {
     try {
-        const raw = await invokeGeminiProxy('group_chat', {
+        // nearby_supported is sent on every turn so the server knows this client
+        // CAN render a venue card; coords ride along only when shared.
+        const { result, data } = await invokeGeminiProxyRaw('group_chat', {
             persona,
             userContext,
             userMessage,
             transcript,
+            nearby_supported: true,
+            ...(opts?.nearby ? { nearby: opts.nearby } : {}),
+            ...(opts?.memberCount ? { member_count: opts.memberCount } : {}),
+            ...(opts?.currencySymbol ? { currency_symbol: opts.currencySymbol } : {}),
         });
-        return sanitizeReplyText(raw);
+        return {
+            text: sanitizeReplyText(result),
+            places_data: normalizeNearbyPlacesData(data?.places_data),
+        };
     } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : '';
         // Fallback until gemini-proxy is redeployed with group_chat action.
@@ -224,7 +256,7 @@ export const getGroupChatAdvice = async (
                 ? `${userContext}\n\nRECENT GROUP CHAT (oldest first):\n${transcript.trim()}`
                 : userContext;
             const fallback = await getFinancialAdvice([], ctx, userMessage);
-            return sanitizeReplyText(fallback);
+            return { text: sanitizeReplyText(fallback), places_data: null };
         }
         throw error;
     }
@@ -852,59 +884,8 @@ function detectCurrencyQueryWithFallback(
     return null;
 }
 
-/**
- * Validates + narrows the raw `places_data` field from the gemini-proxy
- * response body into a real NearbyPlacesData, or null if it's missing or
- * malformed. Defensive by design — the server contract says this field is
- * only present when a Places search actually ran, but the response comes
- * off the wire as `any`, and PlacesCard renders exclusively from this shape,
- * so a malformed venue must never reach it.
- */
-function normalizeNearbyPlacesData(raw: any): NearbyPlacesData | null {
-    if (!raw || typeof raw !== 'object') return null;
-    if (!Array.isArray(raw.venues)) return null;
-
-    const venues = raw.venues
-        .filter((v: any) => v && typeof v.id === 'string' && typeof v.name === 'string'
-            && typeof v.lat === 'number' && typeof v.lng === 'number' && typeof v.distance_m === 'number')
-        .map((v: any) => ({
-            id: v.id,
-            name: v.name,
-            address: typeof v.address === 'string' ? v.address : null,
-            lat: v.lat,
-            lng: v.lng,
-            distance_m: v.distance_m,
-            rating: typeof v.rating === 'number' ? v.rating : null,
-            rating_count: typeof v.rating_count === 'number' ? v.rating_count : null,
-            price_level: typeof v.price_level === 'number' ? v.price_level : null,
-            // A range without a real currency code can't be rendered honestly
-            // ("? 6–9") — drop to null so the card shows the price-level/unknown
-            // fallback instead.
-            price_range: (v.price_range && typeof v.price_range === 'object'
-                && typeof v.price_range.start === 'number'
-                && typeof v.price_range.currency === 'string' && v.price_range.currency.length > 0)
-                ? {
-                    start: v.price_range.start,
-                    end: typeof v.price_range.end === 'number' ? v.price_range.end : null,
-                    currency: v.price_range.currency,
-                }
-                : null,
-            // https-only as defense-in-depth — this is the single choke point
-            // before Linking.openURL in PlacesCard.
-            maps_uri: typeof v.maps_uri === 'string' && v.maps_uri.startsWith('https://') ? v.maps_uri : null,
-        }));
-
-    if (venues.length === 0) return null;
-
-    return {
-        query: typeof raw.query === 'string' ? raw.query : '',
-        max_price: typeof raw.max_price === 'number' ? raw.max_price : null,
-        radius_m: typeof raw.radius_m === 'number' ? raw.radius_m : 0,
-        venues,
-        source: 'google_places',
-        fetched_at: typeof raw.fetched_at === 'string' ? raw.fetched_at : new Date().toISOString(),
-    };
-}
+// Lives in lib/nearbyTypes.ts so the goal-chat hook can validate persisted
+// places_data rows without importing this module's Gemini surface.
 
 export const getAtlasResponse = async (
     history: { role: string; parts: { text: string }[] }[],

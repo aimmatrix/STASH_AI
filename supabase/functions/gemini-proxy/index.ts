@@ -390,7 +390,11 @@ RULES:
 
             // ── Group chat (@atlas / @solon in shared goal chats) ────────────
             case 'group_chat': {
-                const { persona: rawPersona, userContext, userMessage, transcript } = payload;
+                const {
+                    persona: rawPersona, userContext, userMessage, transcript,
+                    nearby: rawGroupNearby, nearby_supported: groupNearbySupported,
+                    member_count: rawMemberCount, currency_symbol: rawGroupCurrency,
+                } = payload;
                 const persona = rawPersona === 'solon' ? 'solon' : rawPersona === 'simulator' ? 'simulator' : 'atlas';
                 const replyRules =
                     'You are in a GROUP SAVINGS CHAT. Reply for the whole group, not one person. Keep it under 80 words. Be specific to the goal context below. If GOAL amounts are in a different currency than the asker, use the converted figures in the asker\'s currency — never relabel a number with a different currency symbol without converting.';
@@ -399,10 +403,119 @@ RULES:
                     : persona === 'simulator'
                     ? 'You are the Time-Travel Simulator — a what-if affordability forecaster for a group with a shared savings goal. Lead with the money figure, give a clear verdict (yes / yes, but / no), and say how the scenario moves the goal\'s timeline or target.'
                     : 'You are Atlas — a smart, encouraging financial copilot helping a group reach a shared savings goal.';
-                const systemInstruction = `${personaIntro}\n\n${userContext}\n\n${replyRules}` + languageDirective(await getProfileLanguage());
+
+                // ── Group Nearby (Pro-only, client-flag gated) ───────────────
+                // Same contract as atlas_chat: coordinates arrive per-request
+                // from the member who has the location pin on, are used
+                // in-memory only, and never logged or persisted. Old clients
+                // send neither field, so this block stays dormant for them.
+                const groupNearbyReq = (() => {
+                    const n = rawGroupNearby as { lat?: unknown; lng?: unknown } | undefined;
+                    if (!n || typeof n.lat !== 'number' || typeof n.lng !== 'number') return null;
+                    if (!Number.isFinite(n.lat) || !Number.isFinite(n.lng)) return null;
+                    if (Math.abs(n.lat) > 90 || Math.abs(n.lng) > 180) return null;
+                    return { lat: n.lat, lng: n.lng };
+                })();
+                const groupPlacesApiKey = Deno.env.get('GOOGLE_PLACES_API_KEY') ?? null;
+                const groupMemberCount = typeof rawMemberCount === 'number'
+                    && Number.isFinite(rawMemberCount)
+                    && rawMemberCount >= 1
+                    ? Math.min(Math.round(rawMemberCount), 50)
+                    : null;
+                const groupCs = typeof rawGroupCurrency === 'string' && rawGroupCurrency.trim()
+                    ? rawGroupCurrency.trim().slice(0, 3)
+                    : '£';
+                let groupNearbyMode: 'off' | 'upsell' | 'on' | 'no_location' = 'off';
+                if (!groupNearbyReq && groupNearbySupported === true) {
+                    groupNearbyMode = 'no_location';
+                }
+                if (groupNearbyReq) {
+                    if (!groupPlacesApiKey) {
+                        console.warn('[gemini-proxy] group nearby requested but GOOGLE_PLACES_API_KEY not set — tool disabled');
+                    } else {
+                        // Server-side entitlement check — the client flag is UX only.
+                        // Each Places call bills at the Enterprise SKU, hence Pro-only.
+                        const groupIsPro = await reconcileProEntitlement(authContext.serviceClient, authContext.user.id);
+                        groupNearbyMode = groupIsPro ? 'on' : 'upsell';
+                    }
+                }
+
+                const partyLine = groupMemberCount != null
+                    ? `This chat has ${groupMemberCount} members.`
+                    : 'You do not know how many members this chat has.';
+                const groupNearbyRules = groupNearbyMode === 'on'
+                    ? `\n\nNEARBY PLACES (tool: find_nearby_food):
+A member has shared their live location with this chat. ${partyLine}
+When the group asks where to eat or drink nearby — especially within a budget — CALL find_nearby_food. Budget arguments, pick exactly ONE:
+• Stated PER PERSON ("${groupCs}15 each", "${groupCs}15pp", "under ${groupCs}15 a head") → max_price: 15
+• Stated as ONE POT for everyone ("somewhere we can all eat for ${groupCs}50", "${groupCs}50 between us") → total_budget: 50
+Never set both — the server splits the pot for you.
+Also set party_size: default to ${groupMemberCount ?? 'the number of members you can infer'} unless the message names a smaller party ("just me and Sam" → 2).
+The tool result's \`budget\` object already contains the worked-out per-person figure — quote it, never recompute it.
+The app renders the venues as a card, so your reply is short framing only (name at most one venue) and must never state a price or venue that is not in the tool result. The tool covers food and drink only; for other nearby activities, say that's all you can search right now.`
+                    : groupNearbyMode === 'upsell'
+                    ? `\n\nNEARBY PLACES (not available on this plan): If the group asks for nearby food or venue recommendations, say in one friendly sentence that live nearby search with real prices is part of Stash Pro. You have NO live venue data: never name specific nearby venues or state their prices.`
+                    : groupNearbyMode === 'no_location'
+                    ? `\n\nNEARBY PLACES (location not shared): This app can search real nearby venues, but this message came without a location. If the group asks where to eat nearby, you have NO live venue data — never name venues or invent prices. Tell them to tap the location pin next to the chat box to share their location (Stash Pro feature).`
+                    : '';
+
+                const systemInstruction = `${personaIntro}\n\n${userContext}\n\n${replyRules}${groupNearbyRules}` + languageDirective(await getProfileLanguage());
                 const prompt = typeof transcript === 'string' && transcript.trim()
                     ? `RECENT GROUP CHAT (oldest first):\n${transcript.trim()}\n\n---\n\n${userMessage}`
                     : userMessage;
+
+                if (groupNearbyMode === 'on' && groupPlacesApiKey && groupNearbyReq) {
+                    // Tool-enabled path. group_chat replies are plain prose (no
+                    // JSON envelope), so unlike atlas_chat there is nothing to
+                    // repair when the model answers in tools mode.
+                    const toolModel = genAI.getGenerativeModel({
+                        model: DEFAULT_GEMINI_MODEL,
+                        systemInstruction,
+                        tools: [{ functionDeclarations: [NEARBY_FOOD_TOOL as any] }],
+                        toolConfig: { functionCallingConfig: { mode: 'AUTO' as any } },
+                        generationConfig: {
+                            // Roomier than the plain path: a tool round trip plus
+                            // the 80-word reply.
+                            maxOutputTokens: 1024,
+                            ...({ thinkingConfig: { thinkingBudget: 0 } } as any),
+                        },
+                    });
+                    const chat = toolModel.startChat();
+                    let res = await chat.sendMessage(prompt);
+                    // Cap tool rounds at 2 — one search plus one refinement.
+                    for (let round = 0; round < 2; round++) {
+                        const calls = typeof res.response.functionCalls === 'function' ? (res.response.functionCalls() ?? []) : [];
+                        const call = calls.find((c: any) => c?.name === 'find_nearby_food');
+                        if (!call) break;
+                        const exec = await executeNearbyFoodSearch(
+                            (call.args ?? {}) as Record<string, unknown>,
+                            groupNearbyReq.lat,
+                            groupNearbyReq.lng,
+                            groupPlacesApiKey,
+                            { defaultPartySize: groupMemberCount, budgetCurrencySymbol: groupCs },
+                        );
+                        // Last successful search wins the card.
+                        if (exec.places_data) atlasPlacesData = exec.places_data;
+                        res = await chat.sendMessage([
+                            { functionResponse: { name: 'find_nearby_food', response: exec.model_payload } },
+                        ] as any);
+                    }
+                    const toolText = res.response.text().trim();
+                    if (toolText) {
+                        result = toolText;
+                        break;
+                    }
+                    if (atlasPlacesData) {
+                        // The card carries the substance — don't drop the turn
+                        // just because the model spent its budget on tool rounds.
+                        result = 'Here are some nearby spots that fit.';
+                        break;
+                    }
+                    // No search ran and no text came back — fall through to the
+                    // plain path so a non-nearby question still gets an answer.
+                    console.warn('[gemini-proxy] group nearby mode returned no text and no tool call — regenerating without tools');
+                }
+
                 const model = genAI.getGenerativeModel({
                     model: DEFAULT_GEMINI_MODEL,
                     systemInstruction,
