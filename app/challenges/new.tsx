@@ -129,6 +129,17 @@ export default function NewChallengeScreen() {
     const needsRunwaySetup = def.needsRunway && runwayChecked && !runwayId;
     const canCreate = canCreateChallenge({ isPro: viewerIsPro, activeCreatedCount });
 
+    // This screen is a modal INSIDE the challenges stack (see _layout). Pushing
+    // or replacing from in here lands the target screen *behind* the modal — the
+    // modal stays up, nothing appears to happen, and the app reads as frozen.
+    // Every exit therefore dismisses first and navigates on the parent after.
+    // Order matters: dismiss, then go.
+    const leaveModal = useCallback((go?: () => void) => {
+        if (router.canDismiss()) router.dismiss();
+        else router.replace('/challenges');
+        go?.();
+    }, [router]);
+
     const submit = useCallback(async () => {
         if (submitting) return;
         if (!canCreate) {
@@ -190,12 +201,14 @@ export default function NewChallengeScreen() {
         }
 
         setSubmitting(false);
-        // replace, not push: backing out of a challenge you just made should
-        // land on the hub, not on a create form with stale values.
-        router.replace(`/challenges/${challenge.id}`);
+        // Dismiss first, then push the detail onto the hub: backing out of a
+        // challenge you just made should land on the hub, not on a create form
+        // with stale values.
+        leaveModal(() => router.push(`/challenges/${challenge.id}`));
     }, [
         submitting, canCreate, draft, needsRunwaySetup, template, name, currencyCode,
-        startDate, endDate, cap, category, runwayId, def, invitees, openPaywall, router, t,
+        startDate, endDate, cap, category, runwayId, def, invitees, openPaywall, router,
+        leaveModal, t,
     ]);
 
     const toggleInvitee = useCallback((userId: string) => {
@@ -226,7 +239,7 @@ export default function NewChallengeScreen() {
             {/* Every pushed screen renders its OWN back button. */}
             <View style={styles.header}>
                 <Pressable
-                    onPress={() => router.back()}
+                    onPress={() => leaveModal()}
                     hitSlop={12}
                     accessibilityRole="button"
                     accessibilityLabel={t('cancel')}
@@ -331,7 +344,10 @@ export default function NewChallengeScreen() {
                             <Text style={styles.noteText}>{t('challenge_new_runway_note')}</Text>
                             {needsRunwaySetup ? (
                                 <Pressable
-                                    onPress={() => router.push('/runway')}
+                                    // /runway lives on the ROOT stack — pushing
+                                    // it from inside this modal hides it behind
+                                    // the modal. Dismiss out to the hub first.
+                                    onPress={() => leaveModal(() => router.push('/runway'))}
                                     accessibilityRole="button"
                                     accessibilityLabel={t('challenge_new_runway_cta')}
                                     style={styles.linkBtn}
