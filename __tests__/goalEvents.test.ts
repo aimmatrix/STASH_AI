@@ -23,7 +23,11 @@ import {
     EVENT_TEMPLATES,
     getEventTemplate,
     isEventGoal,
+    isGoalKind,
     isMissingEventColumn,
+    isUnsupportedGoalKind,
+    isWishlistGoal,
+    isWishlistKindUnavailable,
     nextChristmas,
     resetEventColumnAvailability,
     weeksOutBand,
@@ -268,5 +272,69 @@ describe('pre-migration tolerance', () => {
         expect(isMissingEventColumn(null)).toBe(false);
         expect(isMissingEventColumn({ code: '42703', message: 'column goals.priority does not exist' })).toBe(false);
         expect(isMissingEventColumn({ code: '23502', message: 'null value in column kind' })).toBe(false);
+    });
+});
+
+// ── Wishlist kind (20260729150000) ───────────────────────────────────────────
+
+describe('wishlist kind', () => {
+    beforeEach(() => resetEventColumnAvailability());
+
+    it('is a recognised kind', () => {
+        expect(isGoalKind('wishlist')).toBe(true);
+        expect(coerceGoalKind('wishlist')).toBe('wishlist');
+        expect(isWishlistGoal({ kind: 'wishlist' })).toBe(true);
+        expect(isWishlistGoal({ kind: 'event' })).toBe(false);
+        expect(isWishlistGoal({ kind: 'goal' })).toBe(false);
+        expect(isWishlistGoal(null)).toBe(false);
+    });
+
+    it('does not disturb the existing kinds', () => {
+        expect(isEventGoal({ kind: 'event' })).toBe(true);
+        expect(isEventGoal({ kind: 'wishlist' })).toBe(false);
+        expect(coerceGoalKind('nonsense')).toBe('goal');
+    });
+
+    it('item_note rides the missing-column fallback', () => {
+        // Arrives in the same user-applied migration, so it degrades the same way.
+        expect(isMissingEventColumn({ code: 'PGRST204', message: "Could not find the 'item_note' column of 'goals'" })).toBe(true);
+    });
+});
+
+describe('isUnsupportedGoalKind', () => {
+    beforeEach(() => resetEventColumnAvailability());
+
+    // THE case that actually ships: `kind` exists (20260728150000 applied) but
+    // its CHECK predates 'wishlist'. Postgres raises 23514, not 42703, so the
+    // missing-column path never fires — and unhandled this breaks goal creation
+    // outright rather than merely losing the wishlist framing.
+    it('recognises a check violation on kind', () => {
+        expect(isUnsupportedGoalKind({
+            code: '23514',
+            message: 'new row for relation "goals" violates check constraint "goals_kind_check"',
+        })).toBe(true);
+    });
+
+    it('latches so the retry happens once per process', () => {
+        expect(isWishlistKindUnavailable()).toBe(false);
+        isUnsupportedGoalKind({ code: '23514', message: 'violates check constraint "goals_kind_check"' });
+        expect(isWishlistKindUnavailable()).toBe(true);
+    });
+
+    it('ignores unrelated check violations and other error codes', () => {
+        // A check violation on some OTHER column must not silently rewrite kind.
+        expect(isUnsupportedGoalKind({
+            code: '23514',
+            message: 'violates check constraint "goal_contributions_amount_check"',
+        })).toBe(false);
+        expect(isUnsupportedGoalKind({ code: '42703', message: 'column "kind" does not exist' })).toBe(false);
+        expect(isUnsupportedGoalKind(null)).toBe(false);
+        expect(isUnsupportedGoalKind(undefined)).toBe(false);
+    });
+
+    it('is distinct from the missing-column check', () => {
+        const checkViolation = { code: '23514', message: 'violates check constraint "goals_kind_check"' };
+        expect(isMissingEventColumn(checkViolation)).toBe(false);
+        expect(isUnsupportedGoalKind(checkViolation)).toBe(true);
     });
 });

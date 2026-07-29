@@ -42,6 +42,7 @@ import {
     EVENT_TEMPLATES,
     getEventTemplate,
     isMissingEventColumn,
+    isUnsupportedGoalKind,
     nextChristmas,
     weeksOutBand,
     type EventTemplateId,
@@ -279,6 +280,16 @@ export default function NewGoalScreen() {
             // The date still lands in target_date either way.
             if (isMissingEventColumn(error)) {
                 delete insertPayload.kind;
+                delete insertPayload.item_note;
+                ({ data: insertedGoal, error } = await insertGoal());
+            }
+            // The `kind` column exists but its CHECK predates 'wishlist' (the
+            // live state between 20260728150000 and 20260729150000). Fall back
+            // to a value the constraint already accepts so the target is still
+            // created — it simply reads as an ordinary dated goal until the
+            // migration lands, exactly how events behaved before theirs.
+            if (isUnsupportedGoalKind(error)) {
+                insertPayload.kind = hasDate ? 'event' : 'goal';
                 delete insertPayload.item_note;
                 ({ data: insertedGoal, error } = await insertGoal());
             }

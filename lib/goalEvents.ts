@@ -233,7 +233,45 @@ export function areEventColumnsUnavailable(): boolean {
     return eventColumnsUnavailable;
 }
 
-/** Test seam — resets the latch between cases. */
+// ── Unsupported kind value ───────────────────────────────────────────────────
+//
+// A DIFFERENT failure from the one above, and the one that actually bites in
+// practice. `kind` arrived in 20260728150000 with CHECK (kind in ('goal',
+// 'event')); 'wishlist' is only added to that constraint by
+// 20260729150000_goal_wishlist.sql. Between the two — which is the state of the
+// live database as this ships — the column EXISTS, so nothing 42703 fires, and
+// inserting kind='wishlist' raises 23514 check_violation instead.
+//
+// Unhandled, that does not degrade the wishlist: it breaks target creation
+// outright for anyone who taps "Want something?". Same rule as every other
+// pre-migration fallback here — losing the framing beats refusing to create the
+// row — so the caller retries with a kind the constraint already accepts.
+
+let wishlistKindUnavailable = false;
+
+/** True when the database's `kind` constraint rejects the value we sent.
+ *  Latches, so the retry happens once per process rather than per insert. */
+export function isUnsupportedGoalKind(
+    error: { code?: string; message?: string } | null | undefined,
+): boolean {
+    if (!error) return false;
+    // Postgres names the constraint, not the column: 'violates check constraint
+    // "goals_kind_check"'. `\bkind\b` does NOT match inside that name — an
+    // underscore is a word character, so there is no boundary either side — so
+    // the constraint name is matched explicitly alongside the bare word.
+    const unsupported = error.code === '23514'
+        && /goals_kind|\bkind\b/i.test(error.message ?? '');
+    if (unsupported) wishlistKindUnavailable = true;
+    return unsupported;
+}
+
+/** Have we learned this database's `kind` constraint predates 'wishlist'? */
+export function isWishlistKindUnavailable(): boolean {
+    return wishlistKindUnavailable;
+}
+
+/** Test seam — resets the latches between cases. */
 export function resetEventColumnAvailability(): void {
     eventColumnsUnavailable = false;
+    wishlistKindUnavailable = false;
 }
