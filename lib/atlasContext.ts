@@ -31,6 +31,7 @@ import { buildCategorySpendingHistory } from './categorySpendingHistory';
 import { getPayCycle } from '../utils/payCycle';
 import { hasIncomeEstimate, isIrregularFrequency } from '../utils/paydayLogic';
 import { deriveLiquidCash, deriveSafeToSpend } from './safeToSpend';
+import { loadGoalReserveInputs } from './goalReserveLoader';
 import { effectiveIncomeMode, incomeModeAiContextLine, type IncomeMode } from './incomeMode';
 import { runwayAiContextLine } from './runway';
 import { loadActiveRunwayState } from './runwayStore';
@@ -413,6 +414,7 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
         // app/assistant/[id].tsx) make, with the same subscription reserve,
         // foreign-currency exclusion and liquid-cash cap, so voice Solon can
         // never quote a different figure than the screen shows (audit F7).
+        const goalReserveInputs = await loadGoalReserveInputs(userId);
         const safeToSpend = deriveSafeToSpend({
             profile: profile as any,
             transactions: transactions ?? [],
@@ -425,6 +427,11 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
                 cashAccounts: cashAccountRows,
                 homeCurrency,
             }),
+            // Priority-weighted target reservation — the same goals and
+            // priorities the dashboard reserves for (lib/goalReserveLoader.ts),
+            // so this surface can never quote a different daily figure.
+            goals: goalReserveInputs.goals,
+            goalPriorityPrefs: goalReserveInputs.prefs,
         }).safeToSpend;
 
         // Active lump-sum runway, if any. Best-effort and null-safe: a user

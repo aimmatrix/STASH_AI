@@ -631,6 +631,206 @@ async function sumUpcomingBillsMinor(
     return total;
 }
 
+// ── Priority-weighted target reservation ─────────────────────────────────────
+//
+// A line-for-line MIRROR of lib/goalReserve.ts. Both sides are a known drift
+// hazard, so __tests__/goalReserve.test.ts reads THIS FILE as text and asserts
+// the three constants below are byte-identical to the client's. If you change a
+// weight or the cap, change it in lib/goalReserve.ts in the same commit.
+//
+// Rationale for the weights (full version in lib/goalReserve.ts): HIGH reserves
+// the deadline's full required daily pace, MEDIUM — the default band — half of
+// it so an unconsidered target can never dominate the day, LOW a token fifth.
+//
+// Guardrails mirrored here too: reservation is derived from REMAINING
+// (target − current) ONLY so money already moved into a goal is never charged
+// twice; a fully funded, undated, overdue or foreign-currency target reserves
+// nothing; and the total can never exceed GOAL_RESERVE_MAX_FRACTION of the
+// pre-reservation allowance.
+const PRIORITY_RESERVE_WEIGHTS: Record<string, number> = {
+    high: 1,
+    medium: 0.5,
+    low: 0.2,
+};
+const DEFAULT_GOAL_PRIORITY = 'medium';
+const GOAL_RESERVE_MAX_FRACTION = 0.5;
+
+interface ReserveGoalRow {
+    id: string;
+    name: string | null;
+    target_amount: number | string | null;
+    current_amount: number | string | null;
+    target_date: string | null;
+    is_shared: boolean | null;
+    completed_at: string | null;
+    archived_at: string | null;
+    currency_code: string | null;
+    priority?: string | null;
+}
+
+interface GoalReserveResult {
+    requestedMinor: number;
+    appliedMinor: number;
+    capMinor: number;
+    capped: boolean;
+}
+
+const EMPTY_GOAL_RESERVE: GoalReserveResult = {
+    requestedMinor: 0,
+    appliedMinor: 0,
+    capMinor: 0,
+    capped: false,
+};
+
+/** Mirrors coerceGoalPriority in lib/goalPriority.ts. */
+function coerceGoalPriority(value: unknown): string {
+    return value === 'high' || value === 'medium' || value === 'low'
+        ? value
+        : DEFAULT_GOAL_PRIORITY;
+}
+
+/** Mirrors resolveGoalPriority: a SHARED goal's priority is per-viewer and
+ *  lives in goal_member_prefs, never on the goal row. */
+function resolveGoalPriority(goal: ReserveGoalRow, viewerPrefs: Map<string, string>): string {
+    if (goal.is_shared) {
+        const pref = viewerPrefs.get(goal.id);
+        if (pref === 'high' || pref === 'medium' || pref === 'low') return pref;
+    }
+    return coerceGoalPriority(goal.priority);
+}
+
+/**
+ * Mirrors parseTargetDay in lib/goalReserve.ts. NOT parseDateOnly: that reads
+ * the leading 'YYYY-MM-DD', which is right for the date-only
+ * `subscriptions.next_billing_date` but WRONG for `goals.target_date`, a
+ * TIMESTAMPTZ whose UTC text is the previous day for any positive-offset user
+ * (a BST "30 July" arrives as `2026-07-29T23:00:00+00:00`). Reading that as the
+ * 29th drops the deadline a day and zeroes the reservation.
+ */
+function parseTargetDay(value: string | null): Date | null {
+    if (!value) return null;
+    const dateOnly = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (dateOnly) return new Date(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3]));
+    const parsed = new Date(value);
+    return Number.isNaN(parsed.getTime()) ? null : startOfLocalDay(parsed);
+}
+
+/** Mirrors daysUntilTarget: whole days to the deadline, null when the target is
+ *  undated, unparseable, due today or already overdue (an overdue target would
+ *  otherwise try to reserve its entire remaining balance in a single day). */
+function daysUntilTarget(targetDate: string | null, now: Date): number | null {
+    const due = parseTargetDay(targetDate);
+    if (!due) return null;
+    const days = Math.ceil((due.getTime() - startOfLocalDay(now).getTime()) / MS_PER_DAY);
+    return days >= 1 ? days : null;
+}
+
+/**
+ * Total priority-weighted daily target reservation, in minor units.
+ *
+ * `allowanceMinor` is the pre-reservation daily figure the reservation is taken
+ * from; the cap is applied against it and `capped` reports whether it bound.
+ */
+function deriveGoalReserveMinor(
+    goals: ReserveGoalRow[],
+    viewerPrefs: Map<string, string>,
+    now: Date,
+    homeCurrency: string | null,
+    allowanceMinor: number,
+): GoalReserveResult {
+    if (goals.length === 0) return EMPTY_GOAL_RESERVE;
+
+    let requestedMinor = 0;
+    for (const goal of goals) {
+        if (goal.completed_at || goal.archived_at) continue;
+        if (homeCurrency && goal.currency_code
+            && goal.currency_code.toUpperCase() !== homeCurrency.toUpperCase()) continue;
+
+        const target = asNumber(goal.target_amount);
+        if (target <= 0) continue;
+        // REMAINING only — never the full target. current_amount has already
+        // left the spendable wallet, so reserving against it would charge the
+        // user a second time for money they've already moved.
+        const remaining = Math.max(0, target - asNumber(goal.current_amount));
+        if (remaining <= 0) continue;
+
+        const daysLeft = daysUntilTarget(goal.target_date, now);
+        if (daysLeft == null) continue;
+
+        const weight = PRIORITY_RESERVE_WEIGHTS[resolveGoalPriority(goal, viewerPrefs)]
+            ?? PRIORITY_RESERVE_WEIGHTS[DEFAULT_GOAL_PRIORITY];
+        requestedMinor += Math.round(remaining * 100) / daysLeft * weight;
+    }
+
+    requestedMinor = Math.round(requestedMinor);
+    const capMinor = Math.max(0, allowanceMinor) * GOAL_RESERVE_MAX_FRACTION;
+    const appliedMinor = Math.round(Math.min(requestedMinor, capMinor));
+
+    return {
+        requestedMinor,
+        appliedMinor,
+        capMinor: Math.round(capMinor),
+        // Sub-penny overshoot is float noise, not a cap the user would see.
+        capped: requestedMinor - capMinor > 0.5,
+    };
+}
+
+/**
+ * Goals the reservation applies to: the ones the user OWNS plus the shared ones
+ * they've JOINED (goal_contributors) — mirrors lib/aiGoalsFetch.ts. Filtering on
+ * user_id alone would drop shared goals the user helped fund, so a shared HIGH
+ * target would silently reserve nothing here while the client reserved for it.
+ *
+ * Fails OPEN (empty list = no reservation): a missing goal fetch should give the
+ * old, slightly generous figure, never drop the whole summary.
+ */
+async function fetchGoalReserveInputs(
+    serviceClient: ReturnType<typeof import('https://esm.sh/@supabase/supabase-js@2').createClient>,
+    userId: string,
+): Promise<{ goals: ReserveGoalRow[]; viewerPrefs: Map<string, string> }> {
+    const empty = { goals: [] as ReserveGoalRow[], viewerPrefs: new Map<string, string>() };
+
+    try {
+        const [ownedRes, joinedRes, prefsRes] = await Promise.all([
+            serviceClient
+                .from('goals')
+                .select('id, name, target_amount, current_amount, target_date, is_shared, completed_at, archived_at, currency_code, priority')
+                .eq('user_id', userId)
+                .is('parent_goal_id', null),
+            serviceClient.from('goal_contributors').select('goal_id').eq('user_id', userId),
+            serviceClient.from('goal_member_prefs').select('goal_id, priority').eq('user_id', userId),
+        ]);
+
+        if (ownedRes.error) throw new Error(ownedRes.error.message);
+
+        const goals = (ownedRes.data ?? []) as ReserveGoalRow[];
+        const seen = new Set(goals.map((g) => g.id));
+
+        const joinedIds = ((joinedRes.data ?? []) as { goal_id: string }[])
+            .map((r) => r.goal_id)
+            .filter((id) => !seen.has(id));
+
+        if (joinedIds.length > 0) {
+            const joinedGoals = await serviceClient
+                .from('goals')
+                .select('id, name, target_amount, current_amount, target_date, is_shared, completed_at, archived_at, currency_code, priority')
+                .in('id', joinedIds)
+                .is('parent_goal_id', null);
+            if (!joinedGoals.error) goals.push(...((joinedGoals.data ?? []) as ReserveGoalRow[]));
+        }
+
+        const viewerPrefs = new Map<string, string>();
+        for (const row of ((prefsRes.data ?? []) as { goal_id: string; priority: string }[])) {
+            viewerPrefs.set(row.goal_id, row.priority);
+        }
+
+        return { goals, viewerPrefs };
+    } catch (err) {
+        logCashflowWarning(userId, 'goal reserve inputs failed', err);
+        return empty;
+    }
+}
+
 async function fetchSubscriptionsSummary(
     serviceClient: ReturnType<typeof import('https://esm.sh/@supabase/supabase-js@2').createClient>,
     userId: string,
@@ -742,7 +942,7 @@ Deno.serve(async (req: Request) => {
         const previousWindowStart = previousStart;
         const previousWindowEnd = previousEnd;
 
-        const [windowTxs, previousTxs, subscriptions] = await Promise.all([
+        const [windowTxs, previousTxs, subscriptions, goalReserveInputs] = await Promise.all([
             fetchWindowTransactions(ctx.serviceClient, ctx.user.id, windowStart, windowEnd),
             cycle === 'current'
                 ? fetchWindowTransactions(ctx.serviceClient, ctx.user.id, previousWindowStart, previousWindowEnd)
@@ -755,6 +955,7 @@ Deno.serve(async (req: Request) => {
                 currentToday, payCycle.nextPayday,
                 normalizeCurrency((profile as ProfileRow).currency_code),
             ),
+            fetchGoalReserveInputs(ctx.serviceClient, ctx.user.id),
         ]);
 
         const incomeTxs = windowTxs.filter((tx) =>
@@ -834,11 +1035,29 @@ Deno.serve(async (req: Request) => {
         // subscription will claim later in the cycle, and stays CONSTANT through
         // a subscription charge (the bill simply moves from the reserve into
         // totalExpenseMinor; the difference is unchanged).
-        const safeToSpendPerDayMinor = cycle === 'current' && expectedMinor > 0 && daysRemaining > 0
+        const preGoalPerDayMinor = cycle === 'current' && expectedMinor > 0 && daysRemaining > 0
             ? Math.max(0, Math.round(
                 (expectedMinor - totalExpenseMinor - subscriptions.upcomingReserveMinor) / daysRemaining,
             ))
             : null;
+
+        // Priority-weighted target reservation — the server half of
+        // lib/goalReserve.ts. Applied to the SAME pre-reservation allowance the
+        // client uses, capped at the same fraction, and floored at 0 so the
+        // figure can never render as a negative daily number.
+        const goalReserve = preGoalPerDayMinor == null
+            ? EMPTY_GOAL_RESERVE
+            : deriveGoalReserveMinor(
+                goalReserveInputs.goals,
+                goalReserveInputs.viewerPrefs,
+                now,
+                normalizeCurrency((profile as ProfileRow).currency_code),
+                preGoalPerDayMinor,
+            );
+
+        const safeToSpendPerDayMinor = preGoalPerDayMinor == null
+            ? null
+            : Math.max(0, preGoalPerDayMinor - goalReserve.appliedMinor);
 
         return json({
             cycle,
@@ -865,6 +1084,15 @@ Deno.serve(async (req: Request) => {
             },
             comparison,
             safeToSpendPerDayMinor,
+            // Surfaced, not silently clamped: when `capped` is true the user's
+            // targets asked for more per day than half the allowance, and the
+            // client can say so instead of quietly under-reserving.
+            goalReserve: {
+                perDayMinor: goalReserve.appliedMinor,
+                requestedPerDayMinor: goalReserve.requestedMinor,
+                capPerDayMinor: goalReserve.capMinor,
+                capped: goalReserve.capped,
+            },
         }, 200, req);
     } catch (err) {
         const logUserId = userIdForLog ?? userIdFromAuthHeader(req);

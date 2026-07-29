@@ -38,6 +38,7 @@ import { supabase } from '../../lib/supabase';
 import { isCountableSpend, isForeignLinkedTxn } from '../../lib/transactionFilters';
 import { fetchGoalsForAiContext } from '../../lib/aiGoalsFetch';
 import { deriveLiquidCash, deriveSafeToSpend } from '../../lib/safeToSpend';
+import { loadGoalReserveInputs } from '../../lib/goalReserveLoader';
 import { effectiveIncomeMode, incomeModeAiContextLine, type IncomeMode } from '../../lib/incomeMode';
 import { buildCategorySpendingHistory, type CategorySpendingHistory } from '../../lib/categorySpendingHistory';
 import { computeMerchantAverages, type MerchantAverage } from '../../lib/merchantAverages';
@@ -883,6 +884,7 @@ export default function Chat() {
                     // (lib/safeToSpend.ts), identical to the dashboard
                     // (useDashboardData) and useChatContext so Atlas can never
                     // report a different figure than the dashboard.
+                    const goalReserveInputs = await loadGoalReserveInputs(user.id);
                     const safeToSpend = deriveSafeToSpend({
                         profile,
                         transactions: transactions ?? [],
@@ -898,6 +900,11 @@ export default function Chat() {
                             cashAccounts: cashAccountRows,
                             homeCurrency: (profile as { currency_code?: string })?.currency_code,
                         }),
+                        // Priority-weighted target reservation — the same goals and
+                        // priorities the dashboard reserves for (lib/goalReserveLoader.ts),
+                        // so this surface can never quote a different daily figure.
+                        goals: goalReserveInputs.goals,
+                        goalPriorityPrefs: goalReserveInputs.prefs,
                     }).safeToSpend;
 
                     // Upcoming obligations (due within 30 days)

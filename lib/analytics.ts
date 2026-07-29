@@ -147,6 +147,20 @@ export const Analytics = {
     track('goal_priority_set', props),
   goalPriorityChanged: (props: { from: string; to: string; surface?: string }) =>
     track('goal_priority_changed', props),
+  // Fired when a newly created DATED target changes the daily safe-to-spend.
+  // `outcome` is 'accepted' (we reserved what it asked for) or 'unreachable'
+  // (it needed more per day than the user could spare, and we said so). The
+  // ratio of the two is the read on whether people are setting targets they
+  // can actually hit.
+  goalReserveNotice: (props: {
+    outcome: string;
+    priority: string;
+    reserved_per_day: number;
+    required_per_day: number;
+    days_left: number;
+  }) => track('goal_reserve_notice', props),
+  goalReserveAtlasHandoff: (props: { outcome: string; priority: string }) =>
+    track('goal_reserve_atlas_handoff', props),
   goalInviteShared: (props: { invite_code: string }) =>
     track('goal_invite_shared', props),
 

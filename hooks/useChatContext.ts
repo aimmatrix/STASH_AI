@@ -7,6 +7,7 @@ import type { CashflowSummary } from './useCashflowSummary';
 import type { NetWorthResponse } from './useNetWorth';
 import { getPayCycle } from '../utils/payCycle';
 import { deriveLiquidCash, deriveSafeToSpend } from '../lib/safeToSpend';
+import { loadGoalReserveInputs } from '../lib/goalReserveLoader';
 import { manualWalletFromProfile } from '../lib/wallet';
 import { formatBalance } from '../lib/banking/trueLayer';
 import { hasIncomeEstimate, isIrregularFrequency } from '../utils/paydayLogic';
@@ -421,6 +422,7 @@ export function useChatContext(): ChatContext {
                 // (lib/safeToSpend.ts) — identical to the dashboard
                 // (useDashboardData) and app/assistant/[id].tsx, so Atlas and the
                 // dashboard can never report a different figure.
+                const goalReserveInputs = await loadGoalReserveInputs(user.id);
                 const safe = deriveSafeToSpend({
                     profile,
                     transactions: transactions || [],
@@ -436,6 +438,11 @@ export function useChatContext(): ChatContext {
                         cashAccounts: allAccounts,
                         homeCurrency: (profile as { currency_code?: string })?.currency_code,
                     }),
+                    // Priority-weighted target reservation — the same goals and
+                    // priorities the dashboard reserves for (lib/goalReserveLoader.ts),
+                    // so this surface can never quote a different daily figure.
+                    goals: goalReserveInputs.goals,
+                    goalPriorityPrefs: goalReserveInputs.prefs,
                 }).safeToSpend;
                 setSafeToSpend(safe);
 

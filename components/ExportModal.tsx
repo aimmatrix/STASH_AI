@@ -21,6 +21,7 @@ import { getSubscriptionStatus } from '../lib/subscription';
 import { supabase } from '../lib/supabase';
 import { resolveDisplayName } from '../lib/userDisplay';
 import { deriveLiquidCash, deriveSafeToSpend } from '../lib/safeToSpend';
+import { loadGoalReserveInputs } from '../lib/goalReserveLoader';
 import { manualWalletFromProfile } from '../lib/walletMath';
 import { currencyMinorUnitFactor } from '../constants/Currencies';
 import { getPayCycle } from '../utils/payCycle';
@@ -183,6 +184,7 @@ export function ExportModal({ visible, onClose, currencySymbol }: ExportModalPro
             const cash = bankRows.filter(a => a.account_type === 'TRANSACTION' || a.account_type === 'SAVINGS');
 
             const homeCurrency: string | null = (profile as any)?.currency_code || null;
+            const goalReserveInputs = await loadGoalReserveInputs(user.id);
             const dailySafeToSpend = deriveSafeToSpend({
                 profile: profile as any,
                 transactions: cycleTx ?? [],
@@ -196,6 +198,11 @@ export function ExportModal({ visible, onClose, currencySymbol }: ExportModalPro
                     cashAccounts: bankRows,
                     homeCurrency,
                 }),
+                // Priority-weighted target reservation — the same goals and
+                // priorities the dashboard reserves for (lib/goalReserveLoader.ts),
+                // so this surface can never quote a different daily figure.
+                goals: goalReserveInputs.goals,
+                goalPriorityPrefs: goalReserveInputs.prefs,
             }).safeToSpend;
 
             // ── Accounts ledger (credit cards first, like the dashboard pager) ──

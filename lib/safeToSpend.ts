@@ -30,6 +30,14 @@
 // so the daily figure is continuous across the reserve→spend handoff while the
 // cycle total stays exact to the penny.
 //
+// 2026-07-29: priority-weighted TARGET RESERVATION. Until now `goals.priority`
+// had zero effect on this number — a goal only reduced spendable money after
+// cash was physically moved into it, so a HIGH target due in 60 days changed
+// nothing about today. Every active DATED target now computes the daily
+// contribution its deadline needs, weights it by priority (1 / 0.5 / 0.2 — see
+// lib/goalReserve.ts for the rationale) and reserves it off the allowance,
+// capped at half the day and NEVER double-counting money already in the goal.
+//
 //   2. Stretch-mode envelope — stretch users now get a start-of-day allowance
 //      that their spending drains to zero, exactly like budget mode, instead
 //      of a figure that barely moved when they spent (spend £50 → old figure
@@ -48,6 +56,8 @@ import { getNextCycleDate, type SubscriptionCycle } from './subscriptionCycle';
 import { billingDateMatches, merchantsMatchReconcile } from './subscriptionReconcile';
 import { currencyMinorUnitFactor } from '../constants/Currencies';
 import { manualWalletFromProfile } from './walletMath';
+import { deriveGoalReserve, type GoalReserveResult, type ReservableGoal } from './goalReserve';
+import type { GoalPriority } from './goalPriority';
 
 export interface SafeToSpendProfile extends PaydayProfile {
     monthly_budget?: number | string | null;
@@ -146,6 +156,24 @@ export interface SafeToSpendInputs {
      * surface must derive this with deriveLiquidCash so they can't diverge.
      */
     liquidCash?: number | null;
+    /**
+     * Owned + joined-shared goals. When provided, each active DATED target's
+     * required daily contribution is weighted by its priority and reserved off
+     * the daily allowance (lib/goalReserve.ts) — this is what makes
+     * `goals.priority` change the headline instead of only routing spare money.
+     * Omit to preserve the legacy behaviour (goals affect nothing until money
+     * is physically moved into them).
+     *
+     * The reservation is computed on REMAINING (target − current) only, so money
+     * already transferred into a goal — which has ALREADY left the wallet and
+     * the liquid-cash figure this function is derived from — is never charged
+     * twice. See guardrail 1 in lib/goalReserve.ts.
+     */
+    goals?: ReservableGoal[] | null;
+    /** goal_id → the VIEWER's priority, for SHARED goals (goal_member_prefs).
+     *  Shared-goal priority is per-viewer and is NOT on the goal row — always
+     *  pass this alongside `goals` (see lib/goalPriority.resolveGoalPriority). */
+    goalPriorityPrefs?: Map<string, GoalPriority> | Record<string, GoalPriority>;
 }
 
 export interface SafeToSpendResult {
@@ -183,6 +211,17 @@ export interface SafeToSpendResult {
      *  payday, or the stretch horizon) that were reserved off the top. 0 when
      *  no `subscriptions` input was provided. */
     upcomingBillsReserve: number;
+    /**
+     * Priority-weighted target reservation actually taken off the daily
+     * allowance (0 when no `goals` input was provided). Capped at
+     * GOAL_RESERVE_MAX_FRACTION of the allowance — read `goalReserve.capped` to
+     * find out whether the user's targets asked for more than they can have.
+     */
+    goalReservePerDay: number;
+    /** The full reservation breakdown: what each target asked for, what was
+     *  applied, whether the cap bound, and the per-target lines. Surfaces the
+     *  cap rather than silently clamping it. */
+    goalReserve: GoalReserveResult;
     /** Which constraint produced the headline: 'budget' = budget pace,
      *  'cash' = the liquid-cash cap (or stretch mode, which is cash-based by
      *  definition), null = no cash input was provided so only budget pace ran. */
@@ -542,6 +581,27 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
         safeToSpend = dailyAllowance <= 0 ? 0 : Math.max(0, dailyAllowance - todaySpending);
     }
 
+    // Priority-weighted target reservation (lib/goalReserve.ts). Applied LAST,
+    // to the allowance both modes have already produced, so it composes with the
+    // bill reserve and the cash cap instead of racing them: bills come off the
+    // pot first (they're contractual), the cash cap decides what the day can
+    // honestly offer, and targets then claim a bounded share of what's left.
+    //
+    // Money already inside a goal is NOT re-charged here: the reservation is
+    // derived from REMAINING only, and the wallet/liquidCash inputs above are
+    // already net of every transfer that produced `current_amount`.
+    const goalReserve = deriveGoalReserve({
+        goals: inputs.goals,
+        viewerPrefs: inputs.goalPriorityPrefs,
+        now,
+        homeCurrency: inputs.homeCurrency,
+        allowancePerDay: dailyAllowance,
+    });
+    if (goalReserve.appliedPerDay > 0) {
+        dailyAllowance = Math.max(0, dailyAllowance - goalReserve.appliedPerDay);
+        safeToSpend = dailyAllowance <= 0 ? 0 : Math.max(0, dailyAllowance - todaySpending);
+    }
+
     return {
         safeToSpend,
         dailyAllowance,
@@ -555,6 +615,8 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
         cycleBudget,
         payCycle,
         upcomingBillsReserve,
+        goalReservePerDay: goalReserve.appliedPerDay,
+        goalReserve,
         limitingConstraint,
     };
 }
