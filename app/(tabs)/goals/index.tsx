@@ -4,7 +4,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { PENDING_INVITE_KEY } from '../../join-goal/[code]';
 import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { CalendarPlus, Plus } from 'lucide-react-native';
+import { Plus } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../../../lib/supabase';
 import { Alert, FlatList, InteractionManager, RefreshControl, StyleSheet, View } from 'react-native';
@@ -229,19 +229,6 @@ export default function GoalsScreen() {
         router.push('/goals/new');
     }, [user?.id, router]);
 
-    // Events occupy a goal row, so they hit the same free-tier limit. The check
-    // is duplicated rather than shared because the copy differs — "goal limit"
-    // is what the user recognises, whichever door they came through.
-    const handleCreateEvent = useCallback(async () => {
-        if (!user?.id) return;
-        const allowed = await canCreateGoal(user.id);
-        if (!allowed) {
-            setPaywallVisible(true);
-            return;
-        }
-        router.push('/goals/new-event');
-    }, [user?.id, router]);
-
     const handleSetTopGoal = useCallback(async (goal: Goal) => {
         await setTopGoal(goal.id);
     }, [setTopGoal]);
@@ -292,17 +279,39 @@ export default function GoalsScreen() {
     const soloGoals = goals.filter((g) => !g.is_shared);
     const sharedGoals = goals.filter((g) => g.is_shared);
 
-    // useGoals already returns High → Medium → Low. Inside a band the starred
-    // "top goal" leads; everything else keeps the order useGoals returned
-    // (Array#sort is stable, so this is a pure hoist within each band).
-    // The star deliberately does NOT jump bands — priority is the stronger,
-    // more recent statement about what matters, and the dashboard's top-goal
-    // tile resolves it the same way.
+    // ONE list, both kinds — dated goals and open-ended ones interleave by the
+    // only thing that can order them against each other.
+    //
+    // A date is a harder constraint than a priority: a festival on the 8th does
+    // not move, whereas a HIGH-priority open-ended goal is a preference the user
+    // can act on any week. So dated goals sort FIRST, soonest day leading —
+    // that is what "urgent" means once a deadline exists — and everything
+    // undated follows on priority (High → Medium → Low), which is the only
+    // signal those rows carry.
+    //
+    // Deliberately NOT a segmented control: splitting the list back into
+    // "goals" and "events" would restore exactly the two-things-to-choose-between
+    // model this change removes.
     const orderedGoals = useMemo(
-        () => [...goals].sort((a, b) => (
-            compareGoalsByPriority(a.priority, b.priority)
-            || Number(!!b.is_top_goal) - Number(!!a.is_top_goal)
-        )),
+        () => [...goals].sort((a, b) => {
+            const aDate = a.target_date ? new Date(a.target_date).getTime() : null;
+            const bDate = b.target_date ? new Date(b.target_date).getTime() : null;
+            const aDated = aDate !== null && Number.isFinite(aDate);
+            const bDated = bDate !== null && Number.isFinite(bDate);
+
+            if (aDated !== bDated) return aDated ? -1 : 1;
+            // Both dated: soonest first. A day already passed sorts to the very
+            // top — it is waiting on the recap card, so it is the most overdue
+            // thing on the screen, not the least.
+            if (aDated && bDated && aDate !== bDate) return aDate! - bDate!;
+
+            // Same day, or both undated: fall back to priority, then the star.
+            // The star deliberately does NOT jump priority bands — priority is
+            // the stronger, more recent statement about what matters, and the
+            // dashboard's top-goal tile resolves it the same way.
+            return compareGoalsByPriority(a.priority, b.priority)
+                || Number(!!b.is_top_goal) - Number(!!a.is_top_goal);
+        }),
         [goals]
     );
 
@@ -403,22 +412,11 @@ export default function GoalsScreen() {
                                             <Text style={styles.subtitle}>Tap a goal to track or top up</Text>
                                         </View>
                                         <View style={styles.headerActions}>
-                                            {/* Events sit beside goals, not
-                                                inside them: an event is a
-                                                different question ("what's
-                                                coming up?"), so it gets its own
-                                                door rather than a toggle buried
-                                                in the new-goal form. */}
-                                            <Pressable
-                                                onPress={handleCreateEvent}
-                                                style={({ pressed }) => [styles.eventLink, pressed && styles.eventLinkPressed]}
-                                                accessible={true}
-                                                accessibilityRole="button"
-                                                accessibilityLabel="Create an event"
-                                            >
-                                                <CalendarPlus color="#C4B5FD" size={15} strokeWidth={2.2} />
-                                                <Text style={styles.eventLinkText}>Event</Text>
-                                            </Pressable>
+                                            {/* One create door only. "Event" used
+                                                to sit here as a second entry
+                                                point; a goal that happens on a
+                                                day is now the date toggle inside
+                                                the one new-goal form. */}
                                             <Pressable
                                                 onPress={() => joinGoalSheetRef.current?.open()}
                                                 style={({ pressed }) => [styles.joinLink, pressed && styles.joinLinkPressed]}
@@ -497,15 +495,6 @@ export default function GoalsScreen() {
                                 >
                                     <Plus color="#04140D" size={18} strokeWidth={2.4} />
                                     <Text style={styles.createButtonText}>Create a goal</Text>
-                                </Pressable>
-                                <Pressable
-                                    style={({ pressed }) => [styles.emptyJoinButton, pressed && styles.emptyJoinButtonPressed]}
-                                    onPress={handleCreateEvent}
-                                    accessible={true}
-                                    accessibilityRole="button"
-                                    accessibilityLabel="Plan an event"
-                                >
-                                    <Text style={styles.emptyJoinButtonText}>Plan an event</Text>
                                 </Pressable>
                                 <Pressable
                                     style={({ pressed }) => [styles.emptyJoinButton, pressed && styles.emptyJoinButtonPressed]}
@@ -601,25 +590,6 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         gap: 8,
-    },
-    eventLink: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 6,
-        paddingVertical: 10,
-        paddingHorizontal: 13,
-        borderRadius: 12,
-        borderWidth: 1,
-        borderColor: 'rgba(139,92,246,0.45)',
-        backgroundColor: 'rgba(139,92,246,0.08)',
-    },
-    eventLinkPressed: {
-        backgroundColor: 'rgba(139,92,246,0.2)',
-    },
-    eventLinkText: {
-        fontSize: 13,
-        color: '#C4B5FD',
-        fontFamily: 'Inter_600SemiBold',
     },
     joinLink: {
         flexDirection: 'row',

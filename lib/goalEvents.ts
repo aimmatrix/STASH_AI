@@ -40,6 +40,27 @@ export function isEventGoal(goal: { kind?: string | null } | null | undefined): 
     return coerceGoalKind(goal?.kind) === 'event';
 }
 
+/**
+ * Does this goal have a day attached?
+ *
+ * THIS is what the countdown, the per-week figure and the calendar marker key
+ * off — not `kind`. Creation is now a single form with a "this has a date"
+ * toggle, so a dated goal and an "event" are the same object described two ways.
+ * Keying the date UI off `kind` would mean the 22 dated goals that predate the
+ * events migration silently miss the countdown their own target_date entitles
+ * them to.
+ *
+ * `kind` is still written (the toggle sets 'event') and still read by the
+ * lifecycle surface that genuinely needs user intent rather than a date:
+ * EventRecapCard's "the day has gone, wrap it up?" prompt. See the audit table
+ * in the PR body.
+ */
+export function isDatedGoal(
+    goal: { target_date?: string | null } | null | undefined,
+): boolean {
+    return !!goal?.target_date;
+}
+
 // ── Templates ─────────────────────────────────────────────────────────────────
 //
 // A blank form asks a Gen Z user to invent a name, an emoji, an amount and a

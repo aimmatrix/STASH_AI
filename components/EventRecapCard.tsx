@@ -43,6 +43,16 @@ export function EventRecapCard({ goals, currencyCode, viewerUserId, onArchived }
 
     // The oldest passed event first — if two are waiting, the one that finished
     // longest ago is the one cluttering the list.
+    // DELIBERATELY still keyed on `kind`, not on the date.
+    //
+    // Every other date surface (countdown pill, per-week gap, calendar dot, AI
+    // context) now keys off target_date, because showing date maths is additive
+    // and a goal with a date has earned it. This one prompts the user to ARCHIVE
+    // something. Widening it to any passed target_date would, on first launch,
+    // ask a user to "wrap up" a long-standing savings goal whose deadline
+    // happened to slip — a destructive-sounding nudge about a goal they never
+    // framed as a one-day thing. Rows created through the date toggle carry
+    // kind='event', so new dated goals still get the recap.
     const event = useMemo(() => {
         const passed = goals
             .filter((g) => isEventGoal(g) && !g.archived_at && !!g.target_date)

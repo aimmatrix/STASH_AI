@@ -143,11 +143,18 @@ export async function loadSolonSpendContext(userId: string): Promise<SolonSpendC
 }
 
 /**
- * The soonest upcoming HIGH-priority event that still needs money.
+ * The soonest upcoming HIGH-priority DATED goal that still needs money.
+ *
+ * No longer filtered to `kind = 'event'`. The rule this feeds exists because a
+ * fixed date with a fixed bill attached can't be rescheduled around a purchase —
+ * and that is true of any goal with a target_date, not only the ones that
+ * happened to be created through the old event form. Filtering on `kind` meant
+ * an identical HIGH-priority goal due the same week was invisible to the
+ * impulse check purely because of which door the user walked through.
  *
  * Best-effort throughout: any failure (including a database that predates the
- * events migration) returns null, which simply switches the event rule off
- * rather than blocking the pre-check the user is waiting on.
+ * events migration) returns null, which simply switches the rule off rather
+ * than blocking the pre-check the user is waiting on.
  */
 async function loadNearestHighEvent(userId: string, now: Date): Promise<NearbyEvent | null> {
     try {
@@ -159,13 +166,15 @@ async function loadNearestHighEvent(userId: string, now: Date): Promise<NearbyEv
             .from('goals')
             .select('id, name, target_amount, current_amount, target_date, currency_code, is_shared, priority, kind, archived_at')
             .eq('user_id', userId)
-            .eq('kind', 'event')
             .is('archived_at', null)
             .gte('target_date', todayStr)
             .order('target_date', { ascending: true })
-            .limit(5);
+            // Widened from 5: dropping the kind filter means dated goals of every
+            // priority now share this window, so a HIGH one can sit further down
+            // the date-ordered page than it used to.
+            .limit(12);
 
-        // Pre-migration DB (or any other failure): no events, no rule.
+        // Pre-migration DB (or any other failure): no dated goals, no rule.
         if (error || !data?.length) {
             if (error && !isMissingEventColumn(error)) {
                 console.warn('[solon] nearest event lookup failed', error.message);
@@ -186,7 +195,7 @@ async function loadNearestHighEvent(userId: string, now: Date): Promise<NearbyEv
             }, now);
             if (pace.funded || pace.passed) continue;
             return {
-                name: row.name ?? 'your event',
+                name: row.name ?? 'your goal',
                 daysAway: pace.daysLeft,
                 // Inside the final week there is no weekly figure — the whole
                 // remaining amount is what's owed, so that's the yardstick.

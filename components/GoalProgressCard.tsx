@@ -24,7 +24,7 @@ import { GoalPriorityChip } from './GoalPriorityChip';
 import { formatMoney, SUPPORTED_CURRENCIES, type CurrencyCode } from '../constants/Currencies';
 import { Goal } from '../hooks/useGoals';
 import { computeEventPace } from '../lib/goalDeadlines';
-import { eventCountdownParts, isEventGoal } from '../lib/goalEvents';
+import { eventCountdownParts, isDatedGoal } from '../lib/goalEvents';
 import { translateUiString } from '../lib/i18n/translationStore';
 
 /** The three one-tap top-up amounts on every active card. */
@@ -109,12 +109,15 @@ export function GoalProgressCard({
 
     const deadline = goal.target_date ? formatDeadline(goal.target_date) : null;
 
-    // Events lead with the weekly gap instead of the deadline label. Recomputed
-    // on every render — and therefore after every contribution — rather than
-    // cached, because a stale weekly number is worse than no number at all.
-    const isEvent = isEventGoal(goal);
+    // A goal with a day attached leads with the weekly gap instead of the plain
+    // deadline label. Keyed on the DATE, not on `kind`: creation is now one form
+    // with a date toggle, and the goals that predate that toggle already carry a
+    // target_date they were never given a countdown for. Recomputed on every
+    // render — and therefore after every contribution — rather than cached,
+    // because a stale weekly number is worse than no number at all.
+    const isDated = isDatedGoal(goal);
     const eventPace = useMemo(
-        () => (isEvent
+        () => (isDated
             ? computeEventPace({
                 target_amount: goal.target_amount,
                 current_amount: goal.current_amount,
@@ -123,7 +126,7 @@ export function GoalProgressCard({
                 currency_code: goalCurrency,
             })
             : null),
-        [isEvent, goal.target_amount, goal.current_amount, goal.target_date, goal.created_at, goalCurrency],
+        [isDated, goal.target_amount, goal.current_amount, goal.target_date, goal.created_at, goalCurrency],
     );
 
     const barWidth = useSharedValue(pct);
@@ -149,7 +152,7 @@ export function GoalProgressCard({
                 <View style={styles.identityText}>
                     <Text style={styles.name} numberOfLines={1} translate={false}>{goal.name}</Text>
 
-                    {(isTop || goal.is_shared || completed || isEvent || goal.priority === 'high' || goal.priority === 'medium') && (
+                    {(isTop || goal.is_shared || completed || isDated || goal.priority === 'high' || goal.priority === 'medium') && (
                         <View style={styles.badgeRow}>
                             {/* Priority marker first — it's what decides where the
                                 user's spare money goes, so it reads before the
@@ -158,7 +161,7 @@ export function GoalProgressCard({
                             {/* Countdown pill — the whole point of an event is
                                 how close it is, so it outranks every descriptive
                                 badge below. */}
-                            {isEvent && eventPace && goal.target_date && (
+                            {isDated && eventPace && goal.target_date && (
                                 <View
                                     style={[
                                         styles.badge,
@@ -223,7 +226,7 @@ export function GoalProgressCard({
             </View>
 
             {/* ---- Event pace: the one number that matters ---- */}
-            {isEvent && eventPace && !eventPace.passed && !completed && (
+            {isDated && eventPace && !eventPace.passed && !completed && (
                 <View style={[styles.paceRow, eventPace.behind && styles.paceRowBehind]}>
                     <Text
                         style={[styles.paceText, eventPace.behind && styles.paceTextBehind]}
@@ -249,11 +252,12 @@ export function GoalProgressCard({
                     <Calendar color="#6C7E8C" size={14} strokeWidth={1.8} />
                     {deadline && (
                         <Text style={styles.metaText} translate={false}>
-                            {/* Events name the actual day — "Sat 22 Aug" is what
-                                the user has in their head, where a savings goal
-                                only ever needed the month. The countdown lives in
-                                the pill above, so it isn't repeated here. */}
-                            {isEvent && goal.target_date
+                            {/* Name the actual day — "Sat 22 Aug" is what the
+                                user has in their head. The countdown ("24 days")
+                                lives in the pill above, so it isn't repeated
+                                here. Every dated goal gets this now, not just
+                                the ones created through the old event form. */}
+                            {goal.target_date
                                 ? new Date(goal.target_date).toLocaleDateString(undefined, {
                                     weekday: 'short', day: 'numeric', month: 'short',
                                 })

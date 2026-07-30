@@ -53,7 +53,9 @@ interface GoalRow {
 const LEGEND: { kind: MarkKind; label: string }[] = [
     { kind: 'payday', label: 'Payday' },
     { kind: 'intended', label: 'Intended' },
-    { kind: 'event', label: 'Event' },
+    // One entry, not two. A dated goal and an "event" were never different
+    // things on this calendar — both are "a goal lands on this day" — and two
+    // legend rows for one concept was the clearest place the old split leaked.
     { kind: 'goal', label: 'Goal deadline' },
     { kind: 'subscription', label: 'Subscription' },
 ];
@@ -217,7 +219,8 @@ export default function PaydayCalendar() {
 
         for (const goal of goals) {
             if (!goal.target_date) continue;
-            add(toDateString(parseLocalDate(goal.target_date)), goal.kind === 'event' ? 'event' : 'goal');
+            // Every dated goal gets the SAME dot regardless of `kind` — see LEGEND.
+            add(toDateString(parseLocalDate(goal.target_date)), 'goal');
         }
 
         for (const sub of subscriptions) {
@@ -280,16 +283,19 @@ export default function PaydayCalendar() {
                     <View style={styles.content}>
                         {/* Cashflow Hub entry point. Routes to /cashflow. */}
                         <View style={styles.cashflowRow}>
-                            {/* Second door into event creation: the calendar is
-                                where a date-shaped plan occurs to you. */}
+                            {/* The calendar is where a date-shaped plan occurs to
+                                you, so it keeps a create shortcut — but it now
+                                lands on the one goal form (which opens with the
+                                date toggle available) rather than a separate
+                                "event" screen. */}
                             <Pressable
-                                onPress={() => router.push('/goals/new-event' as Href)}
+                                onPress={() => router.push('/goals/new' as Href)}
                                 style={({ pressed }) => [styles.eventEntry, pressed && { opacity: 0.85 }]}
                                 accessibilityRole="button"
-                                accessibilityLabel="Plan an event"
+                                accessibilityLabel="Plan a goal with a date"
                             >
                                 <CalendarPlus size={15} color="#C4B5FD" />
-                                <Text style={styles.eventEntryText}>Plan an event</Text>
+                                <Text style={styles.eventEntryText}>Plan a goal</Text>
                             </Pressable>
                             <Pressable
                                 onPress={() => router.push('/cashflow' as Href)}
