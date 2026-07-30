@@ -9,9 +9,13 @@ import { SUPPORTED_CURRENCIES, type CurrencyCode } from '../constants/Currencies
 import { translateUiString } from './i18n/translationStore';
 import type { NearbyVenue } from './nearbyTypes';
 
-/** "300 m" under 1000m, else "1.2 km" (one decimal place). */
-export function formatDistance(meters: number): string {
-    if (!Number.isFinite(meters) || meters < 0) return '';
+/**
+ * "300 m" under 1000m, else "1.2 km" (one decimal place). null — a destination
+ * search, where distance from the user is meaningless — renders as nothing, and
+ * the card drops the row rather than showing an empty slot.
+ */
+export function formatDistance(meters: number | null | undefined): string {
+    if (typeof meters !== 'number' || !Number.isFinite(meters) || meters < 0) return '';
     if (meters < 1000) return `${Math.round(meters)} m`;
     return `${(meters / 1000).toFixed(1)} km`;
 }

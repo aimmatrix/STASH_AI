@@ -394,6 +394,7 @@ RULES:
                     persona: rawPersona, userContext, userMessage, transcript,
                     nearby: rawGroupNearby, nearby_supported: groupNearbySupported,
                     member_count: rawMemberCount, currency_symbol: rawGroupCurrency,
+                    currency_code: rawGroupCurrencyCode,
                 } = payload;
                 const persona = rawPersona === 'solon' ? 'solon' : rawPersona === 'simulator' ? 'simulator' : 'atlas';
                 const replyRules =
@@ -425,6 +426,13 @@ RULES:
                 const groupCs = typeof rawGroupCurrency === 'string' && rawGroupCurrency.trim()
                     ? rawGroupCurrency.trim().slice(0, 3)
                     : '£';
+                // ISO code (not the symbol) — the destination conversion needs a
+                // real currency to ask Frankfurter for. Old clients omit it, and
+                // a search without it simply skips conversion.
+                const groupCurrencyCode = typeof rawGroupCurrencyCode === 'string'
+                    && rawGroupCurrencyCode.trim().length === 3
+                    ? rawGroupCurrencyCode.trim().toUpperCase()
+                    : null;
                 let groupNearbyMode: 'off' | 'upsell' | 'on' | 'no_location' = 'off';
                 if (!groupNearbyReq && groupNearbySupported === true) {
                     groupNearbyMode = 'no_location';
@@ -452,7 +460,9 @@ When the group asks where to eat or drink nearby — especially within a budget 
 Never set both — the server splits the pot for you.
 Also set party_size: default to ${groupMemberCount ?? 'the number of members you can infer'} unless the message names a smaller party ("just me and Sam" → 2).
 The tool result's \`budget\` object already contains the worked-out per-person figure — quote it, never recompute it.
-The app renders the venues as a card, so your reply is short framing only (name at most one venue) and must never state a price or venue that is not in the tool result. The tool covers food and drink only; for other nearby activities, say that's all you can search right now.`
+SOMEWHERE ELSE: if the message names a place they are not in ("in Paris", "when we're in Japan", "in Tokyo next month"), set destination to that place ("Paris, France", "Japan") and keep the budget in the currency they typed — the server searches there and converts for you. Leave destination out for "near me" / "around here".
+CONVERSION: when the tool result has \`search_location.conversion\`, OPEN your reply with it in those exact figures ("${groupCs}20 is roughly €23 — here's what fits in Paris"). Never work out a rate yourself, and never restate their budget with a different currency symbol on it. If \`conversion_unavailable\` is set instead, say the budget is in their own currency and local prices are in the local one.
+The app renders the venues as a card, so your reply is short framing only (name at most one venue) and must never state a price or venue that is not in the tool result. Don't call a destination result "nearby" or mention distance to it. The tool covers food and drink only; for other nearby activities, say that's all you can search right now.`
                     : groupNearbyMode === 'upsell'
                     ? `\n\nNEARBY PLACES (not available on this plan): If the group asks for nearby food or venue recommendations, say in one friendly sentence that live nearby search with real prices is part of Stash Pro. You have NO live venue data: never name specific nearby venues or state their prices.`
                     : groupNearbyMode === 'no_location'
@@ -492,7 +502,11 @@ The app renders the venues as a card, so your reply is short framing only (name 
                             groupNearbyReq.lat,
                             groupNearbyReq.lng,
                             groupPlacesApiKey,
-                            { defaultPartySize: groupMemberCount, budgetCurrencySymbol: groupCs },
+                            {
+                                defaultPartySize: groupMemberCount,
+                                budgetCurrencySymbol: groupCs,
+                                askerCurrencyCode: groupCurrencyCode,
+                            },
                         );
                         // Last successful search wins the card.
                         if (exec.places_data) atlasPlacesData = exec.places_data;
@@ -533,9 +547,16 @@ The app renders the venues as a card, so your reply is short framing only (name 
 
             // ── Atlas Unified Chat (structured JSON — used by chat tab) ──────
             case 'atlas_chat': {
-                const { history, contextJSON, userMessage, currencySymbol, exchangeRateNote, persona: rawPersona, affordability: affordabilityEnabled, nearby: rawNearby, nearby_supported: nearbySupported } = payload;
+                const { history, contextJSON, userMessage, currencySymbol, exchangeRateNote, persona: rawPersona, affordability: affordabilityEnabled, nearby: rawNearby, nearby_supported: nearbySupported, currency_code: rawAtlasCurrencyCode } = payload;
                 const persona = rawPersona === 'solon' ? 'solon' : 'atlas';
                 const cs = currencySymbol;
+                // ISO code (not the symbol) — only the destination conversion in
+                // find_nearby_food uses it. Absent on old clients, which then
+                // simply never get a conversion.
+                const atlasCurrencyCode = typeof rawAtlasCurrencyCode === 'string'
+                    && rawAtlasCurrencyCode.trim().length === 3
+                    ? rawAtlasCurrencyCode.trim().toUpperCase()
+                    : null;
 
                 // ── Nearby recommendations (Pro-only, client-flag gated) ─────
                 // Old clients never send `nearby`, so this whole block is dormant
@@ -618,6 +639,9 @@ The user has shared their live location for this conversation. When they ask for
 → After the tool returns, respond with the normal JSON envelope, type "chat", all other *_data fields null.
 → The app displays the returned venues as a card with exact prices and distances taken directly from the tool result. Your text_reply is FRAMING ONLY: 1-2 sentences. You may name at most ONE venue from the result. NEVER state a price, distance, or rating that is not in the tool result, and never enumerate multiple venues' details in text_reply — the card does that.
 → PRICE PRECISION: the tool's price ranges are BROAD BANDS from Google (typically ${cs}10-wide, e.g. "${cs}10–20 typical"), NOT exact prices or measured averages. Never present a band as an exact price, never quote a single number from one ("about ${cs}10"), and never compute a precise saving from one ("${cs}2 cheaper"). Band-level comparison against the user's own merchant_averages is fine and useful — e.g. "you average ${cs}12 at McDonald's; this one sits in the ${cs}1–10 band, so it's likely cheaper" — as long as you say "likely"/"around" and never invent precision the data doesn't have.
+→ SOMEWHERE ELSE: if they name a place they are not currently in ("where can I get sushi for ${cs}20 in Paris", "good ramen in Japan", "cheap eats in Brooklyn"), set destination to that place ("Paris, France", "Japan") and still give max_price in the currency THEY typed — the server searches there and converts the budget for you. Omit destination for "near me" / "around here" questions.
+→ CONVERSION: when the tool result carries \`search_location.conversion\`, OPEN text_reply with it using those exact figures ("${cs}20 is roughly €23 — here's what fits in Paris"). Never work out an exchange rate yourself and never relabel their budget with a different currency symbol without that block. If \`conversion_unavailable\` is set instead, say plainly that a live rate wasn't available and local prices are in the local currency.
+→ A destination result is NOT nearby: never call it "near you" and never mention distance to it (the tool omits distance for those on purpose).
 → If the tool returns an error or no venues, say so honestly and stop. NEVER invent venue names, prices, or distances under any circumstances.
 → The tool only covers food and drink venues. If the user asks for nearby events or activities, say that right now you can only search food spots.
 
@@ -927,6 +951,7 @@ OUTPUT (always this exact shape):
                             nearbyReq.lat,
                             nearbyReq.lng,
                             placesApiKey,
+                            { askerCurrencyCode: atlasCurrencyCode },
                         );
                         // Last successful search wins the card.
                         if (exec.places_data) atlasPlacesData = exec.places_data;

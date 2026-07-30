@@ -11,7 +11,12 @@ export interface NearbyVenue {
     address: string | null;
     lat: number;
     lng: number;
-    distance_m: number;
+    /**
+     * Metres from the user. null for a DESTINATION search ("in Paris") — the
+     * distance from wherever the asker is standing is meaningless there, so the
+     * server omits it rather than reporting a 9,000km hop.
+     */
+    distance_m: number | null;
     rating: number | null;
     rating_count: number | null;
     /** 0..4 (Google's PRICE_LEVEL scale) or null when unknown. */
@@ -19,6 +24,21 @@ export interface NearbyVenue {
     /** Accurate Google price range for the venue, in the venue's OWN currency. */
     price_range: { start: number; end: number | null; currency: string } | null;
     maps_uri: string | null;
+}
+
+/**
+ * Destination currency conversion, resolved ONCE on the server and echoed here
+ * verbatim — the card renders these figures and never recomputes a rate.
+ * `converted_amount` is also the cap the venues were actually filtered by, so
+ * the card can never quote a number its own list wasn't chosen against.
+ * See lib/nearbyFx.ts for the shared derivation contract.
+ */
+export interface NearbyFx {
+    from_currency: string;
+    to_currency: string;
+    rate: number;
+    original_amount: number;
+    converted_amount: number;
 }
 
 export interface NearbyPlacesData {
@@ -43,9 +63,52 @@ export interface NearbyPlacesData {
      */
     budget_currency_symbol: string | null;
     radius_m: number;
+    /**
+     * The place the search was aimed at when it WASN'T "near me" — "Paris,
+     * France", "Japan". null for an ordinary nearby search, which is the only
+     * shape a pre-destination server can produce.
+     */
+    destination_label: string | null;
+    /** Budget conversion for a destination search; null when none happened. */
+    fx: NearbyFx | null;
+    /**
+     * true only when a conversion was NEEDED (foreign destination + a stated
+     * budget) and the rate lookup failed, so the card can be honest that the
+     * figures are unconverted. Distinct from `fx == null`, which also covers the
+     * destination simply sharing the asker's currency.
+     */
+    fx_unavailable: boolean;
     venues: NearbyVenue[];
     source: 'google_places';
     fetched_at: string;
+}
+
+/**
+ * Narrows a raw `fx` blob, or null if it's missing/malformed. A partial fx block
+ * is dropped whole rather than rendered with a hole in it — "£20 ≈ €NaN" is
+ * worse than no conversion line at all.
+ */
+function normalizeNearbyFx(raw: any): NearbyFx | null {
+    if (!raw || typeof raw !== 'object') return null;
+    const code = (v: unknown): string | null =>
+        typeof v === 'string' && v.trim().length === 3 ? v.trim().toUpperCase() : null;
+    const positive = (v: unknown): number | null =>
+        typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null;
+
+    const from = code(raw.from_currency);
+    const to = code(raw.to_currency);
+    const rate = positive(raw.rate);
+    const original = positive(raw.original_amount);
+    const converted = positive(raw.converted_amount);
+    if (!from || !to || from === to || rate == null || original == null || converted == null) return null;
+
+    return {
+        from_currency: from,
+        to_currency: to,
+        rate,
+        original_amount: original,
+        converted_amount: converted,
+    };
 }
 
 /**
@@ -60,15 +123,18 @@ export function normalizeNearbyPlacesData(raw: any): NearbyPlacesData | null {
     if (!Array.isArray(raw.venues)) return null;
 
     const venues: NearbyVenue[] = raw.venues
+        // distance_m is deliberately NOT required: a destination search ("in
+        // Paris") has no meaningful distance-from-user, so the server omits it.
+        // Requiring it here silently emptied every destination card.
         .filter((v: any) => v && typeof v.id === 'string' && typeof v.name === 'string'
-            && typeof v.lat === 'number' && typeof v.lng === 'number' && typeof v.distance_m === 'number')
+            && typeof v.lat === 'number' && typeof v.lng === 'number')
         .map((v: any) => ({
             id: v.id,
             name: v.name,
             address: typeof v.address === 'string' ? v.address : null,
             lat: v.lat,
             lng: v.lng,
-            distance_m: v.distance_m,
+            distance_m: typeof v.distance_m === 'number' && Number.isFinite(v.distance_m) ? v.distance_m : null,
             rating: typeof v.rating === 'number' ? v.rating : null,
             rating_count: typeof v.rating_count === 'number' ? v.rating_count : null,
             price_level: typeof v.price_level === 'number' ? v.price_level : null,
@@ -106,6 +172,14 @@ export function normalizeNearbyPlacesData(raw: any): NearbyPlacesData | null {
             ? raw.budget_currency_symbol.trim().slice(0, 3)
             : null,
         radius_m: typeof raw.radius_m === 'number' ? raw.radius_m : 0,
+        // All three destination/fx fields are absent on a pre-destination server
+        // (v80 and older). They normalize to null/false, which is exactly the
+        // "ordinary nearby search" shape the card already rendered.
+        destination_label: typeof raw.destination_label === 'string' && raw.destination_label.trim()
+            ? raw.destination_label.trim().slice(0, 80)
+            : null,
+        fx: normalizeNearbyFx(raw.fx),
+        fx_unavailable: raw.fx_unavailable === true,
         venues,
         source: 'google_places',
         fetched_at: typeof raw.fetched_at === 'string' ? raw.fetched_at : new Date().toISOString(),

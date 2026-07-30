@@ -229,6 +229,12 @@ export const getGroupChatAdvice = async (
         memberCount?: number | null;
         /** The asker's display currency symbol, used only for prompt examples. */
         currencySymbol?: string | null;
+        /**
+         * The asker's ISO 4217 code. Distinct from the symbol: a destination
+         * venue search ("£15 each in Paris") needs a real currency to convert
+         * FROM. Old servers ignore it, so sending it is always safe.
+         */
+        currencyCode?: string | null;
     },
 ): Promise<GroupChatReply> => {
     try {
@@ -243,6 +249,7 @@ export const getGroupChatAdvice = async (
             ...(opts?.nearby ? { nearby: opts.nearby } : {}),
             ...(opts?.memberCount ? { member_count: opts.memberCount } : {}),
             ...(opts?.currencySymbol ? { currency_symbol: opts.currencySymbol } : {}),
+            ...(opts?.currencyCode ? { currency_code: opts.currencyCode } : {}),
         });
         return {
             text: sanitizeReplyText(result),
@@ -1240,6 +1247,10 @@ export const getAtlasResponse = async (
             // type (server keeps old clients on chat/simulation/cascade). Off for
             // voice calls — affordability cards can't be spoken.
             affordability: opts?.voiceCall !== true,
+            // The ISO code alongside the symbol — a destination venue search
+            // ("sushi for £20 in Paris") converts FROM it, and "£" isn't a
+            // currency. Old servers ignore the extra field.
+            ...(context.currency_code ? { currency_code: context.currency_code } : {}),
             ...(isAtlasTextTurn ? { nearby_supported: true } : {}),
             ...(isAtlasTextTurn && opts?.nearby ? { nearby: opts.nearby } : {}),
         });

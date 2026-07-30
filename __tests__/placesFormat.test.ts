@@ -18,6 +18,13 @@ describe('formatDistance', () => {
         expect(formatDistance(-5)).toBe('');
         expect(formatDistance(NaN)).toBe('');
     });
+
+    // A destination search ("in Paris") has no meaningful distance from the
+    // user, so the server sends null and the card simply omits the row.
+    it('returns an empty string for an absent distance', () => {
+        expect(formatDistance(null)).toBe('');
+        expect(formatDistance(undefined)).toBe('');
+    });
 });
 
 describe('priceLevelSigns', () => {

@@ -9,13 +9,24 @@
 // `places_data`. The client renders the card exclusively from places_data — the
 // model's prose never carries the numbers, so the model cannot corrupt them.
 
+import {
+    buildNearbyFx,
+    currencyForDestination,
+    fetchNearbyFxRate,
+    type NearbyFx,
+} from './nearbyFx.ts';
+
 export interface NearbyVenue {
     id: string;
     name: string;
     address: string | null;
     lat: number;
     lng: number;
-    distance_m: number;
+    /**
+     * Metres from the user, or null for a DESTINATION search ("in Paris") where
+     * distance-from-the-asker is meaningless. Mirrored in lib/nearbyTypes.ts.
+     */
+    distance_m: number | null;
     rating: number | null;
     rating_count: number | null;
     /** 0 (free) … 4 (very expensive), null when Google has no signal. */
@@ -52,6 +63,21 @@ export interface NearbyPlacesData {
      */
     budget_currency_symbol: string | null;
     radius_m: number;
+    /**
+     * The place the search was aimed at when it wasn't "near me" — "Paris,
+     * France", "Japan". null for an ordinary nearby search.
+     */
+    destination_label: string | null;
+    /**
+     * Budget conversion into the destination's currency; null when none
+     * happened. converted_amount is the cap the venues below were filtered by.
+     */
+    fx: NearbyFx | null;
+    /**
+     * true only when a conversion was needed and the rate lookup failed — the
+     * card then says so rather than implying the figures were converted.
+     */
+    fx_unavailable: boolean;
     venues: NearbyVenue[];
     source: 'google_places';
     fetched_at: string;
@@ -80,13 +106,23 @@ export const NEARBY_FOOD_TOOL = {
                 type: 'STRING',
                 description:
                     'Short venue search, e.g. "burger restaurant", "cheap lunch", "coffee shop". ' +
-                    'Do not include location words — the search is already anchored to the user.',
+                    'Do not include location words — put a place in `destination` instead, or leave ' +
+                    'it out entirely to search around the user.',
+            },
+            destination: {
+                type: 'STRING',
+                description:
+                    'City, area or country the user is asking ABOUT, only when it differs from where '
+                    + 'they are right now, e.g. "Paris, France", "Japan", "Brooklyn, New York". Omit '
+                    + 'for "near me" / "around here" questions. When set, the server searches there '
+                    + 'instead of around the user and converts their budget into the local currency.',
             },
             max_price: {
                 type: 'NUMBER',
                 description:
-                    'Budget PER PERSON in the local currency, when stated per head (e.g. 15 for '
-                    + '"under £15" or "£15 each"). Never put a whole-group pot here — use total_budget.',
+                    'Budget PER PERSON as the user typed it, in THEIR currency, when stated per head '
+                    + '(e.g. 15 for "under £15" or "£15 each"). Never convert it yourself — the server '
+                    + 'converts for a destination. Never put a whole-group pot here — use total_budget.',
             },
             total_budget: {
                 type: 'NUMBER',
@@ -236,11 +272,23 @@ export async function executeNearbyFoodSearch(
      * is frozen into the card so every member reads the asker's figures. Solo
      * Atlas passes neither.
      */
-    group: { defaultPartySize?: number | null; budgetCurrencySymbol?: string | null } = {},
+    group: {
+        defaultPartySize?: number | null;
+        budgetCurrencySymbol?: string | null;
+        /** ISO 4217 the asker typed their budget in — required for destination conversion. */
+        askerCurrencyCode?: string | null;
+    } = {},
 ): Promise<NearbySearchResult> {
     const query = typeof args.query === 'string' && args.query.trim() ? args.query.trim().slice(0, 80) : 'food';
     const { maxPrice, partySize, totalBudget } = resolveNearbyBudget(args, group.defaultPartySize ?? null);
     const openNow = args.open_now === true;
+    // A destination flips the search from "biased around the user's GPS" to
+    // "geocoded from the query text". Distance-from-user stops meaning anything
+    // the moment it does, so it's dropped from ranking AND from the venues.
+    const destination = typeof args.destination === 'string' && args.destination.trim()
+        ? args.destination.trim().slice(0, 80)
+        : null;
+    const textQuery = destination ? `${query} in ${destination}` : query;
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
@@ -266,17 +314,22 @@ export async function executeNearbyFoodSearch(
                 ].join(','),
             },
             body: JSON.stringify({
-                textQuery: query,
+                textQuery,
                 includedType: 'restaurant',
                 strictTypeFiltering: false,
                 ...(openNow ? { openNow: true } : {}),
                 pageSize: 15,
-                locationBias: {
-                    circle: {
-                        center: { latitude: lat, longitude: lng },
-                        radius: SEARCH_RADIUS_M,
+                // Omitted for a destination search — Places geocodes the place
+                // out of "<query> in <destination>", and a bias anchored to the
+                // user's own city would drag results back home.
+                ...(destination ? {} : {
+                    locationBias: {
+                        circle: {
+                            center: { latitude: lat, longitude: lng },
+                            radius: SEARCH_RADIUS_M,
+                        },
                     },
-                },
+                }),
             }),
         });
     } catch (e) {
@@ -315,7 +368,9 @@ export async function executeNearbyFoodSearch(
                 address: p.formattedAddress ? String(p.formattedAddress) : null,
                 lat: Number(p.location.latitude),
                 lng: Number(p.location.longitude),
-                distance_m: haversineMeters(lat, lng, Number(p.location.latitude), Number(p.location.longitude)),
+                distance_m: destination
+                    ? null
+                    : haversineMeters(lat, lng, Number(p.location.latitude), Number(p.location.longitude)),
                 rating: typeof p.rating === 'number' ? p.rating : null,
                 rating_count: typeof p.userRatingCount === 'number' ? p.userRatingCount : null,
                 price_level: p.priceLevel != null ? (PRICE_LEVEL_MAP[p.priceLevel] ?? null) : null,
@@ -327,12 +382,43 @@ export async function executeNearbyFoodSearch(
             };
         })
         // Hard distance cut — locationBias is a bias, not a filter; a sparse area
-        // can return venues far outside the circle.
-        .filter((v) => v.distance_m <= SEARCH_RADIUS_M * 2);
+        // can return venues far outside the circle. Skipped for a destination
+        // search, where every result is legitimately thousands of km away.
+        .filter((v) => destination != null || (v.distance_m ?? 0) <= SEARCH_RADIUS_M * 2);
+
+    // ── Destination currency conversion ──────────────────────────────────────
+    // Order matters and is fixed: resolveNearbyBudget FIRST (per-head vs pot
+    // logic is currency-agnostic), then convert that one per-person cap. Doing
+    // it the other way round would divide a converted pot and drift on rounding.
+    //
+    // The destination's currency comes from Google's own venue prices where it
+    // can — that's the currency the numbers we're filtering are actually in.
+    // The static map is only a fallback for a response with no price data.
+    let fx: NearbyFx | null = null;
+    let fxUnavailable = false;
+    if (destination && maxPrice != null) {
+        const fromCurrency = typeof group.askerCurrencyCode === 'string' && group.askerCurrencyCode.trim().length === 3
+            ? group.askerCurrencyCode.trim().toUpperCase()
+            : null;
+        const venueCurrency = venues.find((v) => v.price_range?.currency)?.price_range?.currency ?? null;
+        const toCurrency = (venueCurrency ?? currencyForDestination(destination))?.toUpperCase() ?? null;
+        if (fromCurrency && toCurrency && fromCurrency !== toCurrency) {
+            const rate = await fetchNearbyFxRate(fromCurrency, toCurrency);
+            fx = buildNearbyFx({ fromCurrency, toCurrency, rate, originalAmount: maxPrice });
+            // A needed conversion that didn't happen — say so rather than let
+            // the card imply £20 of Paris sushi was ever checked against euros.
+            fxUnavailable = fx == null;
+        }
+    }
+    // Filter against the CONVERTED cap, and against the same rounded figure the
+    // card will display — the list and its own chip can never disagree.
+    const filterCap = fx ? fx.converted_amount : maxPrice;
 
     const groups: Record<string, NearbyVenue[]> = { range_fit: [], level_fit: [], unknown: [], over: [] };
-    for (const v of venues) groups[budgetGroup(v, maxPrice)].push(v);
-    const byDistance = (a: NearbyVenue, b: NearbyVenue) => a.distance_m - b.distance_m;
+    for (const v of venues) groups[budgetGroup(v, filterCap)].push(v);
+    // Destination results keep Google's own relevance order within each price
+    // band; only a near-me search has a distance to sort on.
+    const byDistance = (a: NearbyVenue, b: NearbyVenue) => (a.distance_m ?? 0) - (b.distance_m ?? 0);
     // When the user named a budget, lead with the cheaper price band and only
     // then by distance. Google's bands are coarse (~10 units wide), so this
     // surfaces a genuinely cheaper bracket first rather than burying it behind
@@ -341,12 +427,14 @@ export async function executeNearbyFoodSearch(
         const as = a.price_range?.start ?? Number.MAX_SAFE_INTEGER;
         const bs = b.price_range?.start ?? Number.MAX_SAFE_INTEGER;
         if (as !== bs) return as - bs;
-        return a.distance_m - b.distance_m;
+        return (a.distance_m ?? 0) - (b.distance_m ?? 0);
     };
+    const keepOrder = () => 0;
+    const secondarySort = destination ? keepOrder : byDistance;
     const picked = [
-        ...groups.range_fit.sort(maxPrice != null ? byPriceThenDistance : byDistance),
-        ...groups.level_fit.sort(byDistance),
-        ...groups.unknown.sort(byDistance),
+        ...groups.range_fit.sort(filterCap != null ? byPriceThenDistance : secondarySort),
+        ...groups.level_fit.sort(secondarySort),
+        ...groups.unknown.sort(secondarySort),
     ].slice(0, MAX_VENUES);
 
     // Echoed back to the model so its prose uses the SAME arithmetic the venue
@@ -359,16 +447,42 @@ export async function executeNearbyFoodSearch(
         }
         : null;
 
+    // The model needs the conversion in the SAME words the card shows, or its
+    // prose ("£20 is roughly €23") drifts from the chip above the venues.
+    const fxPayload = fx
+        ? {
+            from: fx.from_currency,
+            to: fx.to_currency,
+            rate: Number(fx.rate.toFixed(4)),
+            original_per_person: fx.original_amount,
+            converted_per_person: fx.converted_amount,
+            note: `Say this conversion out loud once, e.g. "${fx.original_amount} ${fx.from_currency}`
+                + ` is roughly ${fx.converted_amount} ${fx.to_currency}". These exact figures only —`
+                + ' never recompute the rate or round differently.',
+        }
+        : null;
+    const destinationPayload = destination
+        ? {
+            destination,
+            ...(fxPayload ? { conversion: fxPayload } : {}),
+            ...(fxUnavailable
+                ? { conversion_unavailable: 'A live exchange rate was unavailable. Say the budget is shown in the user\'s own currency and prices abroad are in the local one. Do NOT convert anything yourself.' }
+                : {}),
+        }
+        : null;
+
     if (picked.length === 0) {
+        const where = destination ? `in ${destination}` : 'nearby';
         return {
             model_payload: {
                 venues: [],
                 ...(budgetPayload ? { budget: budgetPayload } : {}),
+                ...(destinationPayload ? { search_location: destinationPayload } : {}),
                 note: maxPrice != null
-                    ? `No venues matched "${query}" within the budget nearby`
+                    ? `No venues matched "${query}" within the budget ${where}`
                         + (partySize != null ? ` (${maxPrice} per person for ${partySize})` : '')
                         + '. Say so honestly; you may suggest raising the budget. Do NOT invent venues.'
-                    : `No venues matched "${query}" nearby. Say so honestly. Do NOT invent venues.`,
+                    : `No venues matched "${query}" ${where}. Say so honestly. Do NOT invent venues.`,
             },
             places_data: null,
         };
@@ -380,7 +494,11 @@ export async function executeNearbyFoodSearch(
         party_size: partySize,
         total_budget: totalBudget,
         budget_currency_symbol: group.budgetCurrencySymbol ?? null,
-        radius_m: SEARCH_RADIUS_M,
+        // A destination search has no radius around the user to report.
+        radius_m: destination ? 0 : SEARCH_RADIUS_M,
+        destination_label: destination,
+        fx,
+        fx_unavailable: fxUnavailable,
         venues: picked,
         source: 'google_places',
         fetched_at: new Date().toISOString(),
@@ -390,11 +508,12 @@ export async function executeNearbyFoodSearch(
         model_payload: {
             venues: picked.map((v) => ({
                 name: v.name,
-                distance_m: v.distance_m,
+                ...(v.distance_m != null ? { distance_m: v.distance_m } : {}),
                 rating: v.rating,
                 price: priceText(v),
             })),
             ...(budgetPayload ? { budget: budgetPayload } : {}),
+            ...(destinationPayload ? { search_location: destinationPayload } : {}),
             note:
                 'The app already shows these venues to the user as a card with exact prices. ' +
                 'Your text_reply is short framing only (you may name at most one venue). ' +
@@ -405,6 +524,9 @@ export async function executeNearbyFoodSearch(
                             ? ` (${totalBudget} total ÷ ${partySize} = ${maxPrice} each)`
                             : ` (${maxPrice} each)`)
                         + ' — quote those figures, never recompute them.'
+                    : '')
+                + (destination
+                    ? ` These venues are in ${destination}, not near the user, so do NOT mention distance or "nearby".`
                     : ''),
         },
         places_data: placesData,
