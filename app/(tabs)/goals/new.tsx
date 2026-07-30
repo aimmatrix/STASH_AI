@@ -278,9 +278,20 @@ export default function NewGoalScreen() {
             // whichever is missing and create the goal anyway — losing the
             // framing is far better than refusing to create the goal at all.
             // The date still lands in target_date either way.
+            //
+            // `item_note` FIRST, and on its own. isMissingEventColumn fires for
+            // `kind`, `archived_at` OR `item_note`, so dropping all of them at
+            // once meant a database that merely lacked `item_note` — which was
+            // production's exact state until 20260729150000 landed — also lost
+            // `kind`, saving a dated want as a plain 'goal' and silently
+            // discarding both the wishlist AND the event framing the user asked
+            // for. Retry narrowly, then widen only if it is really `kind`.
+            if (isMissingEventColumn(error) && insertPayload.item_note !== undefined) {
+                delete insertPayload.item_note;
+                ({ data: insertedGoal, error } = await insertGoal());
+            }
             if (isMissingEventColumn(error)) {
                 delete insertPayload.kind;
-                delete insertPayload.item_note;
                 ({ data: insertedGoal, error } = await insertGoal());
             }
             // The `kind` column exists but its CHECK predates 'wishlist' (the
@@ -290,7 +301,10 @@ export default function NewGoalScreen() {
             // migration lands, exactly how events behaved before theirs.
             if (isUnsupportedGoalKind(error)) {
                 insertPayload.kind = hasDate ? 'event' : 'goal';
-                delete insertPayload.item_note;
+                // `item_note` is deliberately NOT dropped here: this branch is
+                // about the `kind` CHECK, and the column's own availability was
+                // already settled above. Dropping it would bin a note the
+                // database can perfectly well store.
                 ({ data: insertedGoal, error } = await insertGoal());
             }
             if (isMissingPriorityColumn(error)) {

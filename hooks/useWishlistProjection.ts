@@ -7,8 +7,10 @@
 // tap Create" and "after", so there is exactly one hook.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { DeviceEventEmitter } from 'react-native';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
+import { GOALS_CHANGED_EVENT } from '../lib/goals';
 import {
     deriveMonthlySavingsCapacity,
     projectTarget,
@@ -79,7 +81,7 @@ export function useWishlistProjection(
             // database where the user has not yet applied those migrations, and
             // a wishlist that cannot compute is worse than one that reads a
             // couple of extra columns.
-            const [profileRes, goalsRes, prefsRes] = await Promise.all([
+            const [profileRes, ownedRes, contributorRes, prefsRes] = await Promise.all([
                 supabase
                     .from('profiles')
                     .select('monthly_income, monthly_budget')
@@ -89,6 +91,11 @@ export function useWishlistProjection(
                     .from('goals')
                     .select('*')
                     .eq('user_id', user.id),
+                // Goals the viewer JOINED but does not own — see below.
+                supabase
+                    .from('goal_contributors')
+                    .select('goal_id')
+                    .eq('user_id', user.id),
                 supabase
                     .from('goal_member_prefs')
                     .select('goal_id, priority')
@@ -96,6 +103,29 @@ export function useWishlistProjection(
             ]);
 
             if (cancelled) return;
+
+            // SHARED GOALS. `.eq('user_id')` above returns only OWNED rows, so a
+            // goal the viewer joined — and is actively saving into — would be
+            // invisible to the projection, leaving the pot looking larger than it
+            // is and every wishlist answer too optimistic. That is the one
+            // direction this feature must never err in.
+            //
+            // Resolved in two steps rather than by dropping the user_id filter,
+            // mirroring hooks/useGoals.tsx exactly: membership lives in
+            // `goal_contributors`, and the second read is scoped to those ids.
+            const joinedIds = ((contributorRes.data ?? []) as { goal_id: string }[])
+                .map((r) => r.goal_id);
+
+            let sharedRows: Record<string, any>[] = [];
+            if (joinedIds.length > 0) {
+                const { data } = await supabase
+                    .from('goals')
+                    .select('*')
+                    .in('id', joinedIds)
+                    .neq('user_id', user.id);
+                if (cancelled) return;
+                sharedRows = (data ?? []) as Record<string, any>[];
+            }
 
             setCapacity(deriveMonthlySavingsCapacity(profileRes.data));
 
@@ -106,7 +136,10 @@ export function useWishlistProjection(
                 prefs.set(row.goal_id, resolveGoalPriority({ id: row.goal_id, priority: row.priority }));
             }
 
-            const rows = (goalsRes.data ?? []) as Record<string, any>[];
+            const rows = [
+                ...((ownedRes.data ?? []) as Record<string, any>[]),
+                ...sharedRows,
+            ];
             setCompeting(
                 rows
                     // Sub-goals are milestones carved out of a parent's target —
@@ -136,6 +169,19 @@ export function useWishlistProjection(
 
         return () => { cancelled = true; };
     }, [user?.id, nonce]);
+
+    // Re-read when anything about the goal set changes. Without this the
+    // projection keeps answering from the snapshot taken on mount: create a
+    // rival target, fund one, or change a priority elsewhere in the app and the
+    // wishlist would still quote the old number — the one case where being
+    // stale means being confidently wrong about money. Same event every other
+    // goal surface listens on (hooks/useGoals.tsx, hooks/useSubGoals.ts).
+    useEffect(() => {
+        const sub = DeviceEventEmitter.addListener(GOALS_CHANGED_EVENT, () => {
+            setNonce((n) => n + 1);
+        });
+        return () => sub.remove();
+    }, []);
 
     const projection = useMemo(() => {
         if (!focus) return null;

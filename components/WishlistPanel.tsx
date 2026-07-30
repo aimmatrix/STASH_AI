@@ -53,10 +53,17 @@ export function WishlistPanel({
     const [guidanceFailed, setGuidanceFailed] = useState(false);
 
     // The figure the whole feature turns on: what they will REALISTICALLY have.
-    // Falls back to the asking price only when there is no projection to use —
-    // never silently, because asking the model about £4,000 when the user will
-    // have £3,000 produces exactly the advice this feature exists to replace.
-    const realisticAmount = projection && projection.basis === 'ok'
+    //
+    // 'no_capacity' counts as a REAL answer, not a missing one. It previously
+    // fell through to the asking price here, so a user the app had just told
+    // "nothing spare right now" was asked "what can I get for £500?" — and got
+    // told £500 was a realistic goal. That is precisely the flattering advice
+    // this feature exists to replace, produced by the feature itself.
+    //
+    // Only genuinely-unknown capacity falls back to the asking price, because
+    // there is no better figure to reason from — and the reality check is
+    // already saying out loud that it does not know.
+    const realisticAmount = projection && (projection.basis === 'ok' || projection.basis === 'no_capacity')
         ? projection.projectedAmount
         : targetAmount;
 
@@ -91,9 +98,22 @@ export function WishlistPanel({
      */
     const handleDiscuss = useCallback(() => {
         const price = formatMoney(targetAmount, currencyCode);
-        const when = targetDate
-            ? new Date(targetDate).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })
-            : null;
+        // Built from the LEADING 'YYYY-MM-DD' parts, not `new Date(string)`.
+        // ECMAScript parses a date-only string as UTC midnight, so west-of-UTC
+        // readers would see the day BEFORE the deadline — and the projection
+        // (lib/wishlistProjection.parseTargetDay) builds from parts, so Atlas
+        // would have been handed a different date than the card above it just
+        // showed. Same trap goals.target_date has bitten this repo with before.
+        const when = (() => {
+            if (!targetDate) return null;
+            const parts = targetDate.match(/^(\d{4})-(\d{2})-(\d{2})/);
+            const d = parts
+                ? new Date(Number(parts[1]), Number(parts[2]) - 1, Number(parts[3]))
+                : new Date(targetDate);
+            return Number.isNaN(d.getTime())
+                ? null
+                : d.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+        })();
 
         const parts = [
             t('wishlist_seed_open').replace('{name}', name).replace('{price}', price),

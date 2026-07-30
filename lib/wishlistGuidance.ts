@@ -26,26 +26,13 @@
 // apologise for in the UI.
 
 import { invokeGeminiProxy } from './gemini_v2';
-import { stripLinks } from './wishlistSanitize';
+import { stripLinks, toBand, type GuidanceBand } from './wishlistSanitize';
 
-// Re-exported so callers have one import for the feature. The implementation
-// lives in the pure module so it can be unit-tested without expo-modules-core.
-export { stripLinks };
-
-export interface GuidanceBand {
-    /** e.g. "Entry" / "Mid" / "Stretch" — the model's own labelling. */
-    label: string;
-    /** Approximate band edges in the user's currency. ALWAYS rendered as a
-     *  range with an "approximate" qualifier — never as a quoted price. */
-    from: number;
-    to: number;
-    /** What this money actually buys, in category/family terms. */
-    whatYouGet: string;
-    /** What to check before committing. */
-    lookFor: string;
-    /** What has to give at this price. */
-    compromise: string;
-}
+// Re-exported so callers have one import for the feature. The implementations
+// live in the pure module so every "distrust the model" rule — link stripping
+// AND band clamping — is unit-testable without expo-modules-core.
+export { stripLinks, toBand };
+export type { GuidanceBand };
 
 export interface WishlistGuidance {
     /** One honest sentence about this budget for this item. */
@@ -72,23 +59,6 @@ export interface WishlistGuidanceParams {
     region?: string | null;
     /** UI language, so the answer comes back in the user's language. */
     language?: string | null;
-}
-
-function toBand(raw: any): GuidanceBand | null {
-    const from = Number(raw?.from);
-    const to = Number(raw?.to);
-    if (!Number.isFinite(from) || !Number.isFinite(to)) return null;
-
-    const band: GuidanceBand = {
-        label: stripLinks(raw?.label).slice(0, 40),
-        from: Math.max(0, from),
-        to: Math.max(0, to),
-        whatYouGet: stripLinks(raw?.what_you_get).slice(0, 300),
-        lookFor: stripLinks(raw?.look_for).slice(0, 300),
-        compromise: stripLinks(raw?.compromise).slice(0, 300),
-    };
-    // A band with no prose is a rendering artefact, not guidance.
-    return band.whatYouGet ? band : null;
 }
 
 /**
@@ -126,7 +96,10 @@ export async function getWishlistGuidance(
     }
 
     const bands = Array.isArray(parsed?.bands)
-        ? parsed.bands.map(toBand).filter((b): b is GuidanceBand => b !== null).slice(0, 3)
+        ? parsed.bands
+            .map((b: unknown) => toBand(b, p.realisticAmount))
+            .filter((b): b is GuidanceBand => b !== null)
+            .slice(0, 3)
         : [];
 
     const verdict = stripLinks(parsed?.verdict).slice(0, 400);
