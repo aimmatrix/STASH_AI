@@ -6,7 +6,7 @@
 //
 // Mounted on the personal goal detail screen when goals.kind = 'wishlist'.
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { MessageCircle, Sparkles } from 'lucide-react-native';
@@ -79,6 +79,26 @@ export function WishlistPanel({
     const [guidanceLoading, setGuidanceLoading] = useState(false);
     const [guidanceFailed, setGuidanceFailed] = useState(false);
     const [products, setProducts] = useState<WishlistProductsResult | null>(null);
+    /**
+     * The realistic ceiling the listings on screen were actually fetched for.
+     *
+     * The projection resolves asynchronously and can change afterwards (priority
+     * edits, a contribution landing). Without this the reality check would
+     * update while the listings kept the old ceiling — showing prices above what
+     * the user can now reach, which is precisely the claim this feature exists
+     * to stop making.
+     */
+    const [productsForAmount, setProductsForAmount] = useState<number | null>(null);
+
+    /**
+     * Generation counter for in-flight work.
+     *
+     * Clearing state on a goal change is not enough on its own: a slow Gemini or
+     * eBay response for the PREVIOUS goal resolves later and would call
+     * setGuidance/setProducts, putting one item's prices and links under another
+     * item's name. Every async result checks it is still the current run.
+     */
+    const runRef = useRef(0);
 
     // The figure the whole feature turns on: what they will REALISTICALLY have.
     // Falls back to the asking price only when there is no projection to use —
@@ -95,18 +115,48 @@ export function WishlistPanel({
      * item's guidance and — worse — its listings and prices.
      */
     useEffect(() => {
+        // Invalidate anything still in flight for the previous target.
+        runRef.current += 1;
         setGuidance(null);
         setGuidanceFailed(false);
+        // Must be reset here too: an in-flight run for the old goal returns
+        // early once invalidated and never clears this itself, which would
+        // leave the new goal's button stuck in a spinner forever.
+        setGuidanceLoading(false);
         setProducts(null);
+        setProductsForAmount(null);
     }, [goalId]);
 
+    /**
+     * Drop listings once the ceiling they were fetched for no longer holds.
+     *
+     * Deliberately clears rather than silently re-fetching: a refetch would
+     * spend one of the user's daily searches without them asking. They can press
+     * AI Suggest again against the new number.
+     */
+    useEffect(() => {
+        if (productsForAmount !== null && Math.abs(productsForAmount - realisticAmount) > 0.005) {
+            setProducts(null);
+            setProductsForAmount(null);
+        }
+    }, [realisticAmount, productsForAmount]);
+
     const handleSuggest = useCallback(async () => {
+        // Claim this run. Anything already in flight is now stale and its
+        // results will be discarded below.
+        const run = ++runRef.current;
+        // Pin the ceiling for the whole run, so a projection that resolves
+        // mid-flight cannot leave the guidance and the listings built on two
+        // different numbers.
+        const ceiling = realisticAmount;
+
         setGuidanceLoading(true);
         setGuidanceFailed(false);
         // Clear last run's listings up front. A second press that fails, or one
         // whose guidance yields no usable query, must not leave the previous
         // run's prices on screen next to fresh guidance they no longer match.
         setProducts(null);
+        setProductsForAmount(null);
         Analytics.wishlistAiSuggested({
             reachable: projection?.reachable ?? null,
             basis: projection?.basis ?? null,
@@ -116,12 +166,17 @@ export function WishlistPanel({
             itemName: name,
             itemNote,
             askingPrice: targetAmount,
-            realisticAmount,
+            realisticAmount: ceiling,
             currencyCode,
             targetDate,
             region: effectiveRegion,
             language,
         });
+
+        // The panel moved on (different goal, or a newer press) while we were
+        // waiting. Dropping the result is the only safe move — writing it would
+        // put this item's answer under another item's name.
+        if (runRef.current !== run) return;
 
         setGuidance(result);
         setGuidanceFailed(result === null);
@@ -139,14 +194,16 @@ export function WishlistPanel({
 
         const found = await getWishlistProducts({
             query,
-            minPrice: realisticAmount * PRODUCT_BAND_FLOOR,
+            minPrice: ceiling * PRODUCT_BAND_FLOOR,
             // The REALISTIC figure, never targetAmount. Showing listings at the
             // asking price is exactly the fantasy the reality check just
             // dismantled two cards further up the screen.
-            maxPrice: realisticAmount,
+            maxPrice: ceiling,
             currencyCode,
             region: effectiveRegion,
         });
+
+        if (runRef.current !== run) return;
 
         Analytics.wishlistProductsFetched({
             status: found.status,
@@ -155,6 +212,9 @@ export function WishlistPanel({
             currency: found.currency,
         });
         setProducts(found);
+        // Recorded so the effect above can drop these listings if the realistic
+        // ceiling later moves away from what they were fetched for.
+        setProductsForAmount(ceiling);
     }, [name, itemNote, targetAmount, realisticAmount, currencyCode, targetDate, effectiveRegion, language, projection]);
 
     /**
