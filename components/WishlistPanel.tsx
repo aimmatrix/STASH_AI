@@ -62,7 +62,7 @@ export function WishlistPanel({
      * Netherlands. Sourcing it here means no caller can forget it; an explicit
      * prop still wins where one is passed.
      */
-    const { region: resolvedRegion } = useUserRegion();
+    const { region: resolvedRegion, regionResolved } = useUserRegion();
     const effectiveRegion = region ?? resolvedRegion;
 
     const focus = useMemo(() => ({
@@ -100,6 +100,20 @@ export function WishlistPanel({
      */
     const runRef = useRef(0);
 
+    /**
+     * A product search to re-run once the region finishes resolving.
+     *
+     * useUserRegion resolves asynchronously. If AI Suggest is pressed first, a
+     * EUR user has no region yet, resolveMarketplace('EUR', null) returns null,
+     * and they get `unsupported_market` — then the guidance card replaces the
+     * button, so there is no way back and a large share of euro users would
+     * never see listings at all without leaving the screen. Retried once, and
+     * only for a result that failed this specific way.
+     */
+    const [pendingRegionRetry, setPendingRegionRetry] = useState<
+        { query: string; ceiling: number } | null
+    >(null);
+
     // The figure the whole feature turns on: what they will REALISTICALLY have.
     // Falls back to the asking price only when there is no projection to use —
     // never silently, because asking the model about £4,000 when the user will
@@ -125,6 +139,7 @@ export function WishlistPanel({
         setGuidanceLoading(false);
         setProducts(null);
         setProductsForAmount(null);
+        setPendingRegionRetry(null);
     }, [goalId]);
 
     /**
@@ -140,6 +155,54 @@ export function WishlistPanel({
             setProductsForAmount(null);
         }
     }, [realisticAmount, productsForAmount]);
+
+    /**
+     * Fetch and store listings for a query at a fixed ceiling.
+     *
+     * Shared by the AI Suggest press and the region retry so the two can never
+     * drift on band, analytics or staleness handling. `run` is the generation
+     * the caller claimed; a result from a superseded run is discarded.
+     */
+    const runProductSearch = useCallback(async (query: string, ceiling: number, run: number) => {
+        const found = await getWishlistProducts({
+            query,
+            minPrice: ceiling * PRODUCT_BAND_FLOOR,
+            // The REALISTIC figure, never targetAmount. Showing listings at the
+            // asking price is exactly the fantasy the reality check just
+            // dismantled two cards further up the screen.
+            maxPrice: ceiling,
+            currencyCode,
+            region: effectiveRegion,
+        });
+
+        if (runRef.current !== run) return;
+
+        Analytics.wishlistProductsFetched({
+            status: found.status,
+            count: found.products.length,
+            max_price: found.maxPrice,
+            currency: found.currency,
+        });
+        setProducts(found);
+        // Recorded so the effect above can drop these listings if the realistic
+        // ceiling later moves away from what they were fetched for.
+        setProductsForAmount(ceiling);
+
+        // Region had not resolved when we asked, so "unsupported" may be our own
+        // timing rather than the truth about this market. Queue one retry.
+        if (found.status === 'unsupported_market' && !regionResolved) {
+            setPendingRegionRetry({ query, ceiling });
+        }
+    }, [currencyCode, effectiveRegion, regionResolved]);
+
+    /** Re-run the queued search once the region is actually known. */
+    useEffect(() => {
+        if (!pendingRegionRetry || !regionResolved) return;
+        const { query, ceiling } = pendingRegionRetry;
+        // Clear first: this retries exactly once, never loops.
+        setPendingRegionRetry(null);
+        void runProductSearch(query, ceiling, runRef.current);
+    }, [pendingRegionRetry, regionResolved, runProductSearch]);
 
     const handleSuggest = useCallback(async () => {
         // Claim this run. Anything already in flight is now stale and its
@@ -192,30 +255,8 @@ export function WishlistPanel({
         const query = result?.searchQueries[0];
         if (!query) return;
 
-        const found = await getWishlistProducts({
-            query,
-            minPrice: ceiling * PRODUCT_BAND_FLOOR,
-            // The REALISTIC figure, never targetAmount. Showing listings at the
-            // asking price is exactly the fantasy the reality check just
-            // dismantled two cards further up the screen.
-            maxPrice: ceiling,
-            currencyCode,
-            region: effectiveRegion,
-        });
-
-        if (runRef.current !== run) return;
-
-        Analytics.wishlistProductsFetched({
-            status: found.status,
-            count: found.products.length,
-            max_price: found.maxPrice,
-            currency: found.currency,
-        });
-        setProducts(found);
-        // Recorded so the effect above can drop these listings if the realistic
-        // ceiling later moves away from what they were fetched for.
-        setProductsForAmount(ceiling);
-    }, [name, itemNote, targetAmount, realisticAmount, currencyCode, targetDate, effectiveRegion, language, projection]);
+        await runProductSearch(query, ceiling, run);
+    }, [name, itemNote, targetAmount, realisticAmount, currencyCode, targetDate, effectiveRegion, language, projection, runProductSearch]);
 
     /**
      * Hand the whole situation to Atlas, pre-seeded, so the user's first message

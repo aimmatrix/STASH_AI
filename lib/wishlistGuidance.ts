@@ -159,7 +159,12 @@ export async function getWishlistGuidance(
     const verdict = stripLinks(parsed?.verdict).slice(0, 400);
     // Nothing usable came back — treat as no suggestion rather than rendering an
     // empty card that looks like a broken feature.
-    if (!verdict && bands.length === 0) return null;
+    //
+    // Search queries count as usable on their own: they are what fetches the
+    // real listings, which are the more valuable half of the answer. Returning
+    // null just because the prose came back empty would throw away a perfectly
+    // good product search.
+    if (!verdict && bands.length === 0 && searchQueries.length === 0) return null;
 
     return {
         verdict,
