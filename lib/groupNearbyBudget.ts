@@ -16,6 +16,7 @@
 //     a per-person figure of its own, so the card can't disagree with the
 //     venues it's sitting above.
 
+import { formatIsolatedAmount } from './currencyBidi';
 import { translateUiString } from './i18n/translationStore';
 import type { NearbyPlacesData } from './nearbyTypes';
 
@@ -106,11 +107,13 @@ export function describeGroupBudget(
         return null;
     }
 
-    const per = `${sym}${formatBudgetAmount(maxPrice)}`;
+    // Isolated so an Arabic symbol (an AED/OMR asker) can't flip the chip's
+    // figures around the surrounding words. See lib/currencyBidi.ts.
+    const per = formatIsolatedAmount(sym, formatBudgetAmount(maxPrice));
 
     if (totalBudget != null && partySize != null && partySize > 1) {
         return fill('{total} for {count} · {each} each', {
-            '{total}': `${sym}${formatBudgetAmount(totalBudget)}`,
+            '{total}': formatIsolatedAmount(sym, formatBudgetAmount(totalBudget)),
             '{count}': String(partySize),
             '{each}': per,
         });

@@ -17,6 +17,14 @@ import { ProPaywallModal } from '../components/ProPaywallModal';
 
 interface ProStatusValue {
   viewerIsPro: boolean;
+  /**
+   * Entitlement hasn't been read yet. viewerIsPro is `false` during this window
+   * — it's the initial state of useSubscription, not a verdict — so any gate
+   * that PUNISHES a false (opening the paywall, withholding a Pro-only payload)
+   * must check this first or it will punish real Pro members for tapping fast.
+   * Gates that merely hide a Pro affordance can ignore it.
+   */
+  proStatusLoading: boolean;
   /** Show the shared Stash Pro paywall. Optional featureKey is for analytics/context. */
   openPaywall: (featureKey?: string) => void;
   /** Re-read entitlement from RevenueCat/Supabase. */
@@ -25,6 +33,7 @@ interface ProStatusValue {
 
 const ProStatusContext = createContext<ProStatusValue>({
   viewerIsPro: false,
+  proStatusLoading: false,
   openPaywall: () => {},
   refreshProStatus: () => {},
 });
@@ -38,7 +47,7 @@ export function openGlobalPaywall(featureKey?: string): boolean {
 }
 
 export function ProStatusProvider({ children }: { children: React.ReactNode }) {
-  const { isPro, refresh } = useSubscription();
+  const { isPro, loading: proStatusLoading, refresh } = useSubscription();
   const [paywallVisible, setPaywallVisible] = useState(false);
   const [paywallTrigger, setPaywallTrigger] = useState<string | undefined>(undefined);
 
@@ -67,8 +76,8 @@ export function ProStatusProvider({ children }: { children: React.ReactNode }) {
   }, [refresh]);
 
   const value = useMemo<ProStatusValue>(
-    () => ({ viewerIsPro: isPro, openPaywall, refreshProStatus }),
-    [isPro, openPaywall, refreshProStatus],
+    () => ({ viewerIsPro: isPro, proStatusLoading, openPaywall, refreshProStatus }),
+    [isPro, proStatusLoading, openPaywall, refreshProStatus],
   );
 
   return (

@@ -2783,6 +2783,28 @@ export default function Chat() {
                 </View>
             )}
 
+            {/* Map mode banner — the lit pin alone was too quiet for a state
+                that changes what Atlas does with the next message. Mirrors the
+                solonFreeCallBanner strip above the composer. Pro-only: free
+                users see the locked pin, never this. */}
+            {persona === 'atlas' && nearbyEnabled && isPro === true && (
+                <View style={styles.mapModeBanner} testID="map-mode-banner">
+                    <MapPin size={14} color="#10B981" />
+                    <Text style={styles.mapModeBannerText} numberOfLines={2}>
+                        {translateUiString('Map mode on — Atlas will suggest places near you.')}
+                    </Text>
+                    <Pressable
+                        onPress={handleNearbyTogglePress}
+                        accessibilityRole="button"
+                        accessibilityLabel={translateUiString('Turn off nearby recommendations')}
+                        hitSlop={8}
+                        testID="map-mode-turn-off"
+                    >
+                        <Text style={styles.mapModeBannerAction}>{translateUiString('Turn off')}</Text>
+                    </Pressable>
+                </View>
+            )}
+
             {/* Input */}
             <View style={[styles.inputContainer, { paddingBottom: Math.max(insets.bottom, 10) + 16 }]}>
                 {/* Atlas Nearby toggle — atlas persona only. Pro users toggle
@@ -3044,6 +3066,30 @@ const styles = StyleSheet.create({
         color: '#10B981',
         fontFamily: 'Inter_600SemiBold',
         textAlign: 'center',
+    },
+    // Map mode strip — same green-accent treatment as solonFreeCallBanner, but
+    // it sits directly on top of the composer (borderTop, not borderBottom).
+    mapModeBanner: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        backgroundColor: 'rgba(16, 185, 129, 0.12)',
+        borderTopWidth: 1,
+        borderTopColor: 'rgba(16, 185, 129, 0.25)',
+        paddingHorizontal: 16,
+        paddingVertical: 9,
+    },
+    mapModeBannerText: {
+        flex: 1,
+        fontSize: 13,
+        color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    mapModeBannerAction: {
+        fontSize: 13,
+        color: '#10B981',
+        fontFamily: 'Inter_700Bold',
+        textDecorationLine: 'underline',
     },
     loadingContainer: {
         flex: 1,

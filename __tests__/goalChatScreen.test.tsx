@@ -24,6 +24,7 @@ const mockGoalChat: {
     capped: boolean;
     error: any;
     send: jest.Mock;
+    sendAiReply: jest.Mock;
     loadOlder: jest.Mock;
     refetch: jest.Mock;
 } = {
@@ -35,6 +36,7 @@ const mockGoalChat: {
     capped: false,
     error: null,
     send: jest.fn().mockResolvedValue(undefined),
+    sendAiReply: jest.fn().mockResolvedValue(undefined),
     loadOlder: jest.fn().mockResolvedValue(undefined),
     refetch: jest.fn().mockResolvedValue(undefined),
 };
@@ -94,9 +96,16 @@ jest.mock('../hooks/useGoalChat', () => ({
 // expo-linear-gradient → expo-modules-core, which throws under the jest preset.
 // Mock it so the suite can load.
 const mockOpenPaywall = jest.fn();
-const mockProStatus: { viewerIsPro: boolean | null } = { viewerIsPro: false };
+const mockProStatus: { viewerIsPro: boolean; proStatusLoading: boolean } = {
+    viewerIsPro: false,
+    proStatusLoading: false,
+};
 jest.mock('../context/ProStatusContext', () => ({
-    useProStatus: () => ({ openPaywall: mockOpenPaywall, viewerIsPro: mockProStatus.viewerIsPro }),
+    useProStatus: () => ({
+        openPaywall: mockOpenPaywall,
+        viewerIsPro: mockProStatus.viewerIsPro,
+        proStatusLoading: mockProStatus.proStatusLoading,
+    }),
 }));
 
 // ---------- chat attachments ----------
@@ -128,6 +137,14 @@ jest.mock('../lib/gemini_v2', () => ({
     getGroupChatAdvice: jest.fn().mockResolvedValue({ text: '', places_data: null }),
 }));
 
+// ---------- goal-chat AI context builders ----------
+// Both hit lib/i18n + currency helpers only, but buildGroupChatAiContextLines
+// is async and awaited inside handleAiMention — stub it so the AI-route tests
+// don't depend on profile/goal fixture shape.
+jest.mock('../lib/groupChatAiContext', () => ({
+    buildGroupChatAiContextLines: jest.fn().mockResolvedValue(['GOAL: Trip to Tokyo']),
+}));
+
 // ---------- location ----------
 // The Nearby pin's coords lookup — the real module imports expo-location →
 // expo-modules-core, which throws under the jest preset. No test here arms the
@@ -150,6 +167,11 @@ jest.mock('../components/GroupTypingIndicator', () => ({
 // ---------- subscription ----------
 jest.mock('../lib/subscription', () => ({
     canScrollFullChatHistory: jest.fn(() => Promise.resolve(mockCanScrollFull)),
+    // The AI path checks quota, then counts the turn. getSubscriptionStatus is
+    // the live entitlement read used only while ProStatusContext is still loading.
+    canUseAtlas: jest.fn(() => Promise.resolve({ allowed: true })),
+    incrementAtlasCount: jest.fn(() => Promise.resolve(undefined)),
+    getSubscriptionStatus: jest.fn(() => Promise.resolve({ isPro: mockProStatus.viewerIsPro })),
 }));
 
 // ---------- supabase ----------
@@ -157,7 +179,14 @@ jest.mock('../lib/supabase', () => {
     const goalsQuery = {
         select: jest.fn().mockReturnThis(),
         eq: jest.fn().mockReturnThis(),
-        maybeSingle: jest.fn().mockResolvedValue({ data: { name: 'Trip to Tokyo' }, error: null }),
+        maybeSingle: jest.fn().mockResolvedValue({ data: { name: 'Trip to Tokyo', currency_code: 'GBP', currency_symbol: '£' }, error: null }),
+        // fetchGroupContext (the AI path) also pulls contributions and
+        // sub-goals: .order(...).limit(...) and a bare .eq(...) that resolves.
+        // Without these the whole @mention / map-mode turn throws before it
+        // ever reaches getGroupChatAdvice.
+        order: jest.fn().mockReturnThis(),
+        limit: jest.fn().mockResolvedValue({ data: [], error: null }),
+        then: (resolve: (v: unknown) => unknown) => Promise.resolve({ data: [], error: null }).then(resolve),
         // goal_chat_views upsert path: screen now bumps last_viewed_at on
         // mount + on every new message (chat-list unread counter accuracy).
         upsert: jest.fn().mockReturnValue(Promise.resolve({ data: null, error: null })),
@@ -196,6 +225,18 @@ jest.mock('../lib/supabase', () => {
 
 // ---------- IMPORT under test (after mocks!) ----------
 import GoalChatScreen, { deriveDisplayName, deriveInitials } from '../app/goal-chat/[id]';
+import { stripIsolates } from '../lib/currencyBidi';
+
+/**
+ * Read what the user actually SEES from a rendered node. Currency amounts carry
+ * invisible bidi marks (lib/currencyBidi.ts) so an Arabic symbol can't flip
+ * them; an exact-text query would miss on characters nobody can read.
+ */
+const visibleTextOf = (element: any): string => {
+    const children = element?.props?.children;
+    const raw = Array.isArray(children) ? children.join('') : String(children ?? '');
+    return stripIsolates(raw);
+};
 
 function resetMockGoalChat() {
     mockGoalChat.messages = [];
@@ -206,15 +247,21 @@ function resetMockGoalChat() {
     mockGoalChat.capped = false;
     mockGoalChat.error = null;
     mockGoalChat.send = jest.fn().mockResolvedValue(undefined);
+    mockGoalChat.sendAiReply = jest.fn().mockResolvedValue(undefined);
     mockGoalChat.loadOlder = jest.fn().mockResolvedValue(undefined);
     mockGoalChat.refetch = jest.fn().mockResolvedValue(undefined);
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+    // The Nearby pin persists its state to AsyncStorage, so without this a test
+    // that arms the pin leaves map mode ON for every test after it.
+    const storage = require('@react-native-async-storage/async-storage');
+    await (storage.default ?? storage).clear();
     resetMockGoalChat();
     mockAuth.current = { id: 'me' };
     mockCanScrollFull = false;
     mockProStatus.viewerIsPro = false;
+    mockProStatus.proStatusLoading = false;
     jest.clearAllMocks();
 });
 
@@ -440,7 +487,59 @@ describe('GoalChatScreen — Nearby venue card', () => {
         // Venue names and the budget chip come from the payload, never the prose.
         await findByText('Patty Place');
         await findByText('Bun & Co');
-        await findByText('£50 for 3 · £16.67 each');
+        expect(visibleTextOf(await findByTestId('places-card-budget'))).toBe('£50 for 3 · £16.67 each');
+    });
+
+    // Destination search: the conversion line is echoed from the server's fx
+    // block, never recomputed here.
+    it('renders the conversion line for a destination search', async () => {
+        mockGoalChat.messages = [
+            {
+                id: 'm1', goal_id: 'goal-1', sender_id: 'me', body: '£20 is roughly €23.',
+                created_at: '2026-07-29T12:00:00Z', ai_persona: 'atlas',
+                places_data: {
+                    ...NEARBY_PLACES,
+                    destination_label: 'Paris, France',
+                    fx: {
+                        from_currency: 'GBP', to_currency: 'EUR', rate: 1.17,
+                        original_amount: 20, converted_amount: 23,
+                    },
+                },
+            },
+        ];
+        const { findByTestId } = render(<GoalChatScreen />);
+        expect(visibleTextOf(await findByTestId('places-card-fx'))).toBe('£20 ≈ €23 · Paris, France');
+    });
+
+    it('renders no conversion line on an ordinary nearby card', async () => {
+        mockGoalChat.messages = [
+            {
+                id: 'm1', goal_id: 'goal-1', sender_id: 'me', body: 'Three spots that fit.',
+                created_at: '2026-07-29T12:00:00Z', ai_persona: 'atlas',
+                places_data: NEARBY_PLACES,
+            },
+        ];
+        const { findByTestId, queryByTestId } = render(<GoalChatScreen />);
+        await findByTestId('group-places-card');
+        expect(queryByTestId('places-card-fx')).toBeNull();
+        expect(queryByTestId('places-card-fx-note')).toBeNull();
+    });
+
+    it('says so honestly when a needed conversion was unavailable', async () => {
+        mockGoalChat.messages = [
+            {
+                id: 'm1', goal_id: 'goal-1', sender_id: 'me', body: 'Here are some spots.',
+                created_at: '2026-07-29T12:00:00Z', ai_persona: 'atlas',
+                places_data: {
+                    ...NEARBY_PLACES,
+                    destination_label: 'Marrakech',
+                    fx: null,
+                    fx_unavailable: true,
+                },
+            },
+        ];
+        const { findByTestId } = render(<GoalChatScreen />);
+        await findByTestId('places-card-fx-note');
     });
 
     it('does not render a card for an AI reply with no search', async () => {
@@ -494,5 +593,134 @@ describe('GoalChatScreen — Nearby pin gating', () => {
 
         expect(getNearbyCoords).toHaveBeenCalledTimes(1);
         expect(mockOpenPaywall).not.toHaveBeenCalled();
+    });
+
+    // viewerIsPro is a plain boolean that reads `false` until entitlement
+    // resolves — treating that window as "free" showed real Pro members the
+    // paywall for tapping the pin quickly.
+    it('does nothing while Pro status is still loading', async () => {
+        mockProStatus.viewerIsPro = false;
+        mockProStatus.proStatusLoading = true;
+        const { getNearbyCoords } = require('../lib/locationService');
+
+        const { findByTestId } = render(<GoalChatScreen />);
+        const pin = await findByTestId('chat-nearby-button');
+        await act(async () => { fireEvent.press(pin); });
+
+        expect(mockOpenPaywall).not.toHaveBeenCalled();
+        expect(getNearbyCoords).not.toHaveBeenCalled();
+    });
+});
+
+// ── Map mode: the pin lit + a plain message must reach Atlas ─────────────────
+// The bug this covers: handleSend only ever fired the AI on an @mention or a
+// swipe-reply, so "where can I get sushi for £20pp" with the pin on posted to
+// the group and nothing else happened — no card, no error, no hint.
+describe('GoalChatScreen — map mode routing', () => {
+    /** Render, arm the pin as a Pro member, and return the composer handles. */
+    async function renderWithMapMode(screen: ReturnType<typeof render>) {
+        const pin = await screen.findByTestId('chat-nearby-button');
+        await act(async () => { fireEvent.press(pin); });
+        return {
+            input: screen.getByTestId('chat-composer-input'),
+            sendBtn: screen.getByTestId('chat-send-button'),
+        };
+    }
+
+    async function sendText(input: any, sendBtn: any, text: string) {
+        await act(async () => { fireEvent.changeText(input, text); });
+        await act(async () => { fireEvent.press(sendBtn); });
+    }
+
+    beforeEach(() => {
+        const { getNearbyCoords } = require('../lib/locationService');
+        (getNearbyCoords as jest.Mock).mockResolvedValue({ lat: 51.5, lng: -0.1 });
+    });
+
+    it('routes a plain message to Atlas with coordinates when the pin is on', async () => {
+        mockProStatus.viewerIsPro = true;
+        const { getGroupChatAdvice } = require('../lib/gemini_v2');
+        (getGroupChatAdvice as jest.Mock).mockResolvedValue({ text: 'Try these.', places_data: null });
+
+        const screen = render(<GoalChatScreen />);
+        const { input, sendBtn } = await renderWithMapMode(screen);
+        await sendText(input, sendBtn, 'where can I get sushi for £20 each');
+
+        await waitFor(() => expect(getGroupChatAdvice).toHaveBeenCalled());
+        const [persona, , , , opts] = (getGroupChatAdvice as jest.Mock).mock.calls[0];
+        expect(persona).toBe('atlas');
+        expect(opts.nearby).toEqual({ lat: 51.5, lng: -0.1 });
+    });
+
+    it('does not summon the AI for a plain message when the pin is off', async () => {
+        mockProStatus.viewerIsPro = true;
+        const { getGroupChatAdvice } = require('../lib/gemini_v2');
+
+        const screen = render(<GoalChatScreen />);
+        const input = await screen.findByTestId('chat-composer-input');
+        const sendBtn = screen.getByTestId('chat-send-button');
+        await sendText(input, sendBtn, 'anyone up for dinner?');
+
+        expect(mockGoalChat.send).toHaveBeenCalled();
+        expect(getGroupChatAdvice).not.toHaveBeenCalled();
+    });
+
+    it('paywalls a free member and never routes their message', async () => {
+        mockProStatus.viewerIsPro = false;
+        const { getGroupChatAdvice } = require('../lib/gemini_v2');
+
+        const screen = render(<GoalChatScreen />);
+        const { input, sendBtn } = await renderWithMapMode(screen);
+        expect(mockOpenPaywall).toHaveBeenCalledWith('nearbyRecommendations');
+
+        await sendText(input, sendBtn, 'cheap sushi near us?');
+        expect(getGroupChatAdvice).not.toHaveBeenCalled();
+    });
+
+    // A Places call was made and billed; throwing the card away because the
+    // model returned no prose loses the only thing the turn produced.
+    it('persists the card with a fallback line when the model returns no text', async () => {
+        mockProStatus.viewerIsPro = true;
+        const { getGroupChatAdvice } = require('../lib/gemini_v2');
+        (getGroupChatAdvice as jest.Mock).mockResolvedValue({
+            text: '',
+            places_data: NEARBY_PLACES,
+        });
+
+        const screen = render(<GoalChatScreen />);
+        const { input, sendBtn } = await renderWithMapMode(screen);
+        await sendText(input, sendBtn, 'burgers under £15 each');
+
+        await waitFor(() => expect(mockGoalChat.sendAiReply).toHaveBeenCalled());
+        const [body, persona, , placesData] = mockGoalChat.sendAiReply.mock.calls[0];
+        expect(body).toBe('Here are some nearby spots that fit.');
+        expect(persona).toBe('atlas');
+        expect(placesData).toBe(NEARBY_PLACES);
+    });
+});
+
+describe('GoalChatScreen — map mode banner', () => {
+    it('is hidden until the pin is armed, then shows with a working turn-off', async () => {
+        mockProStatus.viewerIsPro = true;
+        const { getNearbyCoords } = require('../lib/locationService');
+        (getNearbyCoords as jest.Mock).mockResolvedValue({ lat: 51.5, lng: -0.1 });
+
+        const { findByTestId, getByTestId, queryByTestId } = render(<GoalChatScreen />);
+        expect(queryByTestId('map-mode-banner')).toBeNull();
+
+        const pin = await findByTestId('chat-nearby-button');
+        await act(async () => { fireEvent.press(pin); });
+        await findByTestId('map-mode-banner');
+
+        await act(async () => { fireEvent.press(getByTestId('map-mode-turn-off')); });
+        await waitFor(() => expect(queryByTestId('map-mode-banner')).toBeNull());
+    });
+
+    it('never shows for a free member', async () => {
+        mockProStatus.viewerIsPro = false;
+        const { findByTestId, queryByTestId } = render(<GoalChatScreen />);
+        const pin = await findByTestId('chat-nearby-button');
+        await act(async () => { fireEvent.press(pin); });
+        expect(queryByTestId('map-mode-banner')).toBeNull();
     });
 });

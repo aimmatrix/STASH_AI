@@ -6,6 +6,7 @@ import { Text } from './Text';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { formatDistance, formatVenuePrice } from '../lib/placesFormat';
 import { describeGroupBudget } from '../lib/groupNearbyBudget';
+import { describeNearbyFx, nearbyFxUnavailableNote } from '../lib/nearbyFx';
 import type { NearbyPlacesData, NearbyVenue } from '../lib/nearbyTypes';
 
 const MAX_VENUES = 5;
@@ -29,6 +30,11 @@ export const PlacesCard = ({ data, currencySymbol, containerStyle, testID }: Pla
     // the per-head split it already filtered venues by, so the card can never
     // quote a number the venue list wasn't chosen against.
     const budgetLabel = describeGroupBudget(data, currencySymbol);
+    // Destination + conversion, both echoed by the server — "£20 ≈ €23 · Paris".
+    // Absent on an ordinary near-me card (and on every card a pre-destination
+    // server produced), where these render nothing at all.
+    const fxLabel = describeNearbyFx(data, currencySymbol);
+    const fxNote = nearbyFxUnavailableNote(data);
     if (venues.length === 0) return null;
 
     return (
@@ -40,12 +46,23 @@ export const PlacesCard = ({ data, currencySymbol, containerStyle, testID }: Pla
                 </Text>
                 {budgetLabel ? (
                     <View style={styles.budgetChip}>
-                        <Text style={styles.budgetChipText} numberOfLines={1}>
+                        <Text style={styles.budgetChipText} numberOfLines={1} testID="places-card-budget">
                             {budgetLabel}
                         </Text>
                     </View>
                 ) : null}
             </View>
+
+            {fxLabel ? (
+                <Text style={styles.fxLine} numberOfLines={2} testID="places-card-fx">
+                    {fxLabel}
+                </Text>
+            ) : null}
+            {fxNote ? (
+                <Text style={styles.fxNote} numberOfLines={2} testID="places-card-fx-note">
+                    {fxNote}
+                </Text>
+            ) : null}
 
             {venues.map((venue, idx) => (
                 <VenueRow key={venue.id} venue={venue} index={idx} />
@@ -142,6 +159,18 @@ const styles = StyleSheet.create({
         color: '#3DDC97',
         fontSize: 11,
         fontWeight: '700',
+    },
+    fxLine: {
+        color: '#3DDC97',
+        fontSize: 12,
+        fontWeight: '600',
+        marginBottom: 8,
+    },
+    fxNote: {
+        color: '#8B95A5',
+        fontSize: 11,
+        lineHeight: 15,
+        marginBottom: 8,
     },
     venueRow: {
         flexDirection: 'row',

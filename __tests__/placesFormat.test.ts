@@ -1,4 +1,11 @@
-import { formatDistance, formatVenuePrice, priceLevelSigns } from '../lib/placesFormat';
+import { formatDistance, formatVenuePrice as formatVenuePriceRaw, priceLevelSigns } from '../lib/placesFormat';
+import { stripIsolates } from '../lib/currencyBidi';
+
+// Rendered amounts carry invisible LTR isolates so an Arabic currency symbol
+// can't flip them (lib/currencyBidi.ts). These assertions are about the figures
+// and the template, so they compare the VISIBLE text; the isolation itself is
+// locked separately at the bottom of this file.
+const formatVenuePrice: typeof formatVenuePriceRaw = (venue) => stripIsolates(formatVenuePriceRaw(venue));
 
 describe('formatDistance', () => {
     it('renders sub-1000m distances in meters, rounded', () => {
@@ -17,6 +24,13 @@ describe('formatDistance', () => {
     it('returns an empty string for invalid input', () => {
         expect(formatDistance(-5)).toBe('');
         expect(formatDistance(NaN)).toBe('');
+    });
+
+    // A destination search ("in Paris") has no meaningful distance from the
+    // user, so the server sends null and the card simply omits the row.
+    it('returns an empty string for an absent distance', () => {
+        expect(formatDistance(null)).toBe('');
+        expect(formatDistance(undefined)).toBe('');
     });
 });
 

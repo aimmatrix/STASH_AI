@@ -14,7 +14,7 @@ import type { ChatAttachment, ChatMessage, SendReplyContext } from '../../hooks/
 import { useGoalChat } from '../../hooks/useGoalChat';
 import { useGoalChatReceipts, formatReceipt } from '../../hooks/useGoalChatReceipts';
 import { useGroupTyping } from '../../hooks/useGroupTyping';
-import { canScrollFullChatHistory, canUseAtlas, incrementAtlasCount } from '../../lib/subscription';
+import { canScrollFullChatHistory, canUseAtlas, getSubscriptionStatus, incrementAtlasCount } from '../../lib/subscription';
 import { supabase } from '../../lib/supabase';
 import { safeGoBack } from '../../lib/navigation';
 import { resolveDisplayName } from '../../lib/userDisplay';
@@ -141,7 +141,7 @@ export default function GoalChatScreen() {
     const goalId = (params?.id as string) || '';
     const router = useRouter();
     const { user, nickname: authNickname, username: authUsername } = useAuth();
-    const { openPaywall, viewerIsPro } = useProStatus();
+    const { openPaywall, viewerIsPro, proStatusLoading } = useProStatus();
 
     const {
         messages,
@@ -437,7 +437,20 @@ export default function GoalChatScreen() {
         let cancelled = false;
         AsyncStorage.getItem(GROUP_NEARBY_ENABLED_KEY)
             .then((saved) => {
-                if (!cancelled && saved === 'true') setNearbyEnabled(true);
+                if (cancelled || saved !== 'true') return;
+                setNearbyEnabled(true);
+                // Warm a fix in the background. Restoring the toggle from
+                // storage skips the tap that normally seeds
+                // lastNearbyCoordsRef, so without this the FIRST send after a
+                // cold start has no fallback — and if getNearbyCoords() hits
+                // its 8s cap there, the turn goes out with no coords at all and
+                // the server answers "tap the location pin" while the pin is
+                // already lit.
+                getNearbyCoords()
+                    .then((coords) => {
+                        if (!cancelled && coords) lastNearbyCoordsRef.current = coords;
+                    })
+                    .catch(() => { /* best-effort warm-up — the send path retries */ });
             })
             .catch(() => { /* storage unavailable — pin just starts off */ });
         return () => { cancelled = true; };
@@ -446,7 +459,12 @@ export default function GoalChatScreen() {
     // Free members hit the paywall; Pro members arm/disarm live location. The
     // permission prompt fires here (on an explicit tap) rather than mid-send.
     const handleNearbyTogglePress = useCallback(async () => {
-        if (viewerIsPro !== true) {
+        // Entitlement resolves async and viewerIsPro reads `false` until it
+        // lands — so a real Pro member who tapped the pin in the first moments
+        // of the screen used to get the paywall. Do nothing while it's loading
+        // and let the next tap (or the same one, once resolved) go through.
+        if (proStatusLoading) return;
+        if (!viewerIsPro) {
             openPaywall('nearbyRecommendations');
             return;
         }
@@ -472,7 +490,12 @@ export default function GoalChatScreen() {
         } finally {
             setNearbyRequesting(false);
         }
-    }, [nearbyEnabled, nearbyRequesting, openPaywall, viewerIsPro]);
+    }, [nearbyEnabled, nearbyRequesting, openPaywall, proStatusLoading, viewerIsPro]);
+
+    // "Map mode" — the pin is lit AND the viewer is actually entitled to it.
+    // Drives the composer banner and the auto-route-to-Atlas in handleSend, so
+    // both agree on exactly one condition.
+    const nearbyMapMode = nearbyEnabled && viewerIsPro && !proStatusLoading;
 
     // Build a compact group-context blob for AI mentions. The group brings its
     // own scoped fields (goal name, target, deadline, members, contributions).
@@ -588,10 +611,19 @@ export default function GoalChatScreen() {
                 // Guarded on Pro: a free member's coordinates must never leave
                 // the device (the server would only refuse to search anyway).
                 let nearbyForSend: NearbyCoords | null = null;
-                if (nearbyEnabled && viewerIsPro === true) {
-                    nearbyForSend = await getNearbyCoords();
-                    if (!nearbyForSend) nearbyForSend = lastNearbyCoordsRef.current;
-                    else lastNearbyCoordsRef.current = nearbyForSend;
+                if (nearbyEnabled) {
+                    // viewerIsPro reads `false` while entitlement loads, which
+                    // would silently strip coords off a real Pro member's first
+                    // turn (and the server then answers "tap the location pin"
+                    // at a lit pin). Resolve it for real rather than guessing.
+                    const proForNearby = proStatusLoading
+                        ? (await getSubscriptionStatus().catch(() => ({ isPro: false }))).isPro
+                        : viewerIsPro;
+                    if (proForNearby) {
+                        nearbyForSend = await getNearbyCoords();
+                        if (!nearbyForSend) nearbyForSend = lastNearbyCoordsRef.current;
+                        else lastNearbyCoordsRef.current = nearbyForSend;
+                    }
                 }
 
                 // get_shared_goal_detail's roster is the real headcount (senderIds
@@ -612,19 +644,29 @@ export default function GoalChatScreen() {
                         // every other member reads back the same figures.
                         currencySymbol: groupCtx.profile?.currency_symbol
                             ?? symbolForCurrency(goalMeta?.currency_code),
+                        // The ISO code the destination conversion converts FROM.
+                        currencyCode: groupCtx.profile?.currency_code
+                            ?? goalMeta?.currency_code
+                            ?? null,
                     },
                 );
                 const replyText = reply.text?.trim() ?? '';
 
-                if (!replyText) {
+                if (!replyText && !reply.places_data) {
                     setAiSummonerBanner(
                         translateUiString('Your coach did not have a reply. Try rephrasing.'),
                     );
                     return;
                 }
 
+                // A Places search already ran and was billed; the card carries
+                // the substance. Dropping the turn over empty model prose threw
+                // away a paid result — mirror the server's own fallback line
+                // (index.ts, group nearby tool path) instead.
+                const bodyText = replyText || translateUiString('Here are some nearby spots that fit.');
+
                 // Strip fenced code markers if the model wrapped anything.
-                const cleaned = replyText
+                const cleaned = bodyText
                     .replace(/^```[a-z]*\s*/i, '')
                     .replace(/```\s*$/, '')
                     .trim();
@@ -661,7 +703,7 @@ export default function GoalChatScreen() {
         },
         [
             contributors.length, fetchGroupContext, goalMeta?.currency_code, goalName, messages,
-            nearbyEnabled, profiles, sendAiReply, senderIds, user?.id, viewerIsPro,
+            nearbyEnabled, proStatusLoading, profiles, sendAiReply, senderIds, user?.id, viewerIsPro,
         ],
     );
 
@@ -798,7 +840,14 @@ export default function GoalChatScreen() {
             // to an AI bubble, auto-invoke that persona so the conversation
             // continues without forcing them to re-type @atlas / @solon. Replies
             // to human members never auto-invoke AI.
-            const mention = detectMention(v) ?? replyContext?.persona ?? null;
+            // Map mode is the third route in: with the pin lit, a plain message
+            // IS a question for Atlas about places. Without this the pin looked
+            // armed but did nothing for anything that wasn't an @mention — the
+            // message just posted to the group and no search ever ran.
+            // Attachment-only sends stay silent; there's nothing to ask about.
+            const mention = detectMention(v)
+                ?? replyContext?.persona
+                ?? (nearbyMapMode && v ? 'atlas' : null);
             if (mention) {
                 // AI's reply quotes the user's just-sent message — we don't yet
                 // know the row id (it's assigned by the DB), so reply against
@@ -825,7 +874,7 @@ export default function GoalChatScreen() {
             if (replyContext) setReplyTo(replyContext);
             if (atts.length) setPendingAttachments(atts);
         }
-    }, [input, pendingAttachments, send, sending, handleAiMention, replyTo, profiles, user?.id]);
+    }, [input, pendingAttachments, send, sending, handleAiMention, nearbyMapMode, replyTo, profiles, user?.id]);
 
     // D5 — remembers a jump target that wasn't in the loaded page yet, so the
     // effect below can retry once loadOlder() brings more history in. Capped
@@ -1413,6 +1462,38 @@ export default function GoalChatScreen() {
                     </View>
                 ) : null}
 
+                {/* Map mode banner — the pin alone was too quiet for a state
+                    that changes where a plain message GOES (straight to Atlas,
+                    see handleSend). Same two-layer accent technique as the
+                    reply chip above; free members never see it (they get the
+                    locked pin instead). */}
+                {nearbyMapMode ? (
+                    <View style={styles.mapModeChip} testID="map-mode-banner">
+                        <View style={styles.mapModeAccent} />
+                        <View style={styles.mapModeInner} />
+                        <View style={styles.replyChipContent}>
+                            <MapPin size={16} color={C.mint} />
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.mapModeLabel}>
+                                    {translateUiString('Map mode on')}
+                                </Text>
+                                <Text style={styles.replyChipPreview} numberOfLines={2}>
+                                    {translateUiString('Anything you send goes to Atlas, who will suggest places near you.')}
+                                </Text>
+                            </View>
+                            <Pressable
+                                onPress={handleNearbyTogglePress}
+                                accessibilityRole="button"
+                                accessibilityLabel={translateUiString('Turn off nearby recommendations')}
+                                hitSlop={8}
+                                testID="map-mode-turn-off"
+                            >
+                                <Text style={styles.mapModeAction}>{translateUiString('Turn off')}</Text>
+                            </Pressable>
+                        </View>
+                    </View>
+                ) : null}
+
                 {pendingAttachments.length > 0 || uploading ? (
                     <View style={styles.attachTray} testID="attachment-tray">
                         {pendingAttachments.map((a) => (
@@ -1872,6 +1953,33 @@ const styles = StyleSheet.create({
         paddingRight: 12,
         paddingVertical: 8,
     },
+    // Map mode banner — reuses replyChipContent/replyChipPreview; only the
+    // accent colour and the label differ from the reply chip.
+    mapModeChip: {
+        marginHorizontal: 10,
+        marginBottom: 6,
+    },
+    mapModeAccent: {
+        position: 'absolute',
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+        borderRadius: 10,
+        backgroundColor: C.mint,
+    },
+    mapModeInner: {
+        position: 'absolute',
+        left: 3,
+        top: 0,
+        right: 0,
+        bottom: 0,
+        borderRadius: 10,
+        backgroundColor: C.surface1,
+    },
+    mapModeLabel: { color: C.mint, fontSize: 11, fontWeight: '700', letterSpacing: 0.4, textTransform: 'uppercase' },
+    mapModeAction: { color: C.mint, fontSize: 13, fontWeight: '700' },
+
     replyChipLabel: { color: C.aiAccent, fontSize: 11, fontWeight: '700', letterSpacing: 0.4, textTransform: 'uppercase' },
     replyChipLabelUser: { color: C.mint },
     replyChipPreview: { color: C.muted, fontSize: 13, marginTop: 1 },
