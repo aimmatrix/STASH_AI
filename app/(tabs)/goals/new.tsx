@@ -14,9 +14,9 @@
  */
 import DateTimePicker from '@react-native-community/datetimepicker';
 import * as Haptics from 'expo-haptics';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { CalendarDays, ChevronLeft, Share2, Users } from 'lucide-react-native';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Platform, ScrollView, Share, StyleSheet, Switch, View } from 'react-native';
 import { Pressable } from '../../../components/Pressable';
 import { TextInput } from '../../../components/TextInput';
@@ -42,12 +42,15 @@ import {
     EVENT_TEMPLATES,
     getEventTemplate,
     isMissingEventColumn,
+    isUnsupportedGoalKind,
     nextChristmas,
     weeksOutBand,
     type EventTemplateId,
 } from '../../../lib/goalEvents';
 import { translateUiString } from '../../../lib/i18n/translationStore';
 import { formatMoney, type CurrencyCode } from '../../../constants/Currencies';
+import { WishlistRealityCheck } from '../../../components/WishlistRealityCheck';
+import { useWishlistProjection } from '../../../hooks/useWishlistProjection';
 
 const INPUT_ACCESSORY_ID = 'newGoalInputs';
 
@@ -71,18 +74,32 @@ function getMinDate(): Date {
 
 export default function NewGoalScreen() {
     const router = useRouter();
+    /**
+     * `?kind=wishlist` turns this same form into "add a want".
+     *
+     * Deliberately a MODE on this screen rather than a third create screen: a
+     * wishlist item is a target with a name, a price, a date and a priority —
+     * exactly the fields already here. Forking would recreate the two-doors
+     * problem that collapsing goals and events just removed. The mode changes
+     * the labels, adds one field (the item note), and turns the reality check
+     * on; the money path underneath is identical.
+     */
+    const { kind: kindParam } = useLocalSearchParams<{ kind?: string }>();
+    const isWishlist = kindParam === 'wishlist';
     const { user } = useAuth();
     const { currencySymbol, currencyCode } = useCurrency();
     const { t } = useTranslation();
     const [goalName, setGoalName] = useState('');
+    /** Wishlist only: what they actually want, in their words. */
+    const [itemNote, setItemNote] = useState('');
     const [targetAmount, setTargetAmount] = useState('');
-    const [selectedEmoji, setSelectedEmoji] = useState('🎯');
+    const [selectedEmoji, setSelectedEmoji] = useState(kindParam === 'wishlist' ? '🛍️' : '🎯');
     const [loading, setLoading] = useState(false);
     const [paywallVisible, setPaywallVisible] = useState(false);
     const [targetDate, setTargetDate] = useState<string>('');
     const [showDatePicker, setShowDatePicker] = useState(false);
     /** The single fork in this form: does this goal happen on a day? */
-    const [hasDate, setHasDate] = useState(false);
+    const [hasDate, setHasDate] = useState(kindParam === 'wishlist');
     /** Quick-pick applied, if any. Drives the emoji, the name and the cost hint. */
     const [templateId, setTemplateId] = useState<EventTemplateId | null>(null);
     const [isShared, setIsShared] = useState(false);
@@ -154,6 +171,19 @@ export default function NewGoalScreen() {
     };
     const goalNameRef = useRef<any>(null);
     const targetAmountRef = useRef<any>(null);
+    const itemNoteRef = useRef<any>(null);
+
+    // Live reality check. Runs only once a price exists — before that there is
+    // no question to answer, and a card that says "we don't know" while the
+    // user is still typing reads as a fault rather than as a prompt.
+    const parsedAmount = parseMoneyInput(targetAmount);
+    const projectionFocus = useMemo(
+        () => (isWishlist && Number.isFinite(parsedAmount) && parsedAmount > 0
+            ? { id: null, targetAmount: parsedAmount, currentAmount: 0, targetDate: hasDate ? targetDate : null, priority }
+            : null),
+        [isWishlist, parsedAmount, hasDate, targetDate, priority],
+    );
+    const { projection } = useWishlistProjection(projectionFocus);
 
     const handleCreate = async () => {
         // Validation
@@ -215,8 +245,16 @@ export default function NewGoalScreen() {
                 // column still exists and is still written, because the recap
                 // flow needs to know the user chose a day rather than merely
                 // attached a deadline to an open-ended goal.
-                kind: hasDate ? 'event' : 'goal',
+                // A wishlist item keeps its own kind even when dated: `kind` is
+                // where user INTENT lives now that the date UI keys off
+                // target_date, and "I mean to buy this thing" is exactly the
+                // intent the reality check and AI Suggest hang off.
+                kind: isWishlist ? 'wishlist' : (hasDate ? 'event' : 'goal'),
             };
+
+            if (isWishlist && itemNote.trim()) {
+                insertPayload.item_note = itemNote.trim();
+            }
 
             // Only include shared goal fields when toggled on
             if (isShared) {
@@ -240,8 +278,33 @@ export default function NewGoalScreen() {
             // whichever is missing and create the goal anyway — losing the
             // framing is far better than refusing to create the goal at all.
             // The date still lands in target_date either way.
+            //
+            // `item_note` FIRST, and on its own. isMissingEventColumn fires for
+            // `kind`, `archived_at` OR `item_note`, so dropping all of them at
+            // once meant a database that merely lacked `item_note` — which was
+            // production's exact state until 20260729150000 landed — also lost
+            // `kind`, saving a dated want as a plain 'goal' and silently
+            // discarding both the wishlist AND the event framing the user asked
+            // for. Retry narrowly, then widen only if it is really `kind`.
+            if (isMissingEventColumn(error) && insertPayload.item_note !== undefined) {
+                delete insertPayload.item_note;
+                ({ data: insertedGoal, error } = await insertGoal());
+            }
             if (isMissingEventColumn(error)) {
                 delete insertPayload.kind;
+                ({ data: insertedGoal, error } = await insertGoal());
+            }
+            // The `kind` column exists but its CHECK predates 'wishlist' (the
+            // live state between 20260728150000 and 20260729150000). Fall back
+            // to a value the constraint already accepts so the target is still
+            // created — it simply reads as an ordinary dated goal until the
+            // migration lands, exactly how events behaved before theirs.
+            if (isUnsupportedGoalKind(error)) {
+                insertPayload.kind = hasDate ? 'event' : 'goal';
+                // `item_note` is deliberately NOT dropped here: this branch is
+                // about the `kind` CHECK, and the column's own availability was
+                // already settled above. Dropping it would bin a note the
+                // database can perfectly well store.
                 ({ data: insertedGoal, error } = await insertGoal());
             }
             if (isMissingPriorityColumn(error)) {
@@ -291,6 +354,16 @@ export default function NewGoalScreen() {
                     weeks_out: weeksOutBand(targetDate),
                     amount,
                     priority,
+                });
+            }
+            if (isWishlist) {
+                Analytics.wishlistCreated({
+                    amount,
+                    priority,
+                    has_target_date: hasDate && !!targetDate,
+                    // The verdict AT CREATION — the question is whether being
+                    // told "no" up front changes what people do next.
+                    reachable: projection?.basis === 'ok' ? projection.reachable : null,
                 });
             }
             Analytics.goalPrioritySet({ priority, surface: 'create', at_creation: true });
@@ -415,7 +488,9 @@ export default function NewGoalScreen() {
                     <Pressable style={styles.backButton} onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Go back">
                         <ChevronLeft color="#FFFFFF" size={28} />
                     </Pressable>
-                    <Text style={styles.headerTitle}>New Goal</Text>
+                    <Text style={styles.headerTitle}>
+                        {isWishlist ? t('wishlist_new_title') : 'New Goal'}
+                    </Text>
                     <View style={styles.headerSpacer} />
                 </View>
 
@@ -446,11 +521,13 @@ export default function NewGoalScreen() {
 
                     {/* Goal Name Input */}
                     <View style={styles.section}>
-                        <Text style={styles.label}>Goal Name</Text>
+                        <Text style={styles.label}>
+                            {isWishlist ? t('wishlist_item_label') : 'Goal Name'}
+                        </Text>
                         <TextInput
                             ref={goalNameRef}
                             style={styles.input}
-                            placeholder="e.g., Emergency Fund, Spain Trip"
+                            placeholder={isWishlist ? t('wishlist_item_placeholder') : 'e.g., Emergency Fund, Spain Trip'}
                             placeholderTextColor="#666666"
                             value={goalName}
                             onChangeText={setGoalName}
@@ -460,9 +537,30 @@ export default function NewGoalScreen() {
                         />
                     </View>
 
+                    {/* What they actually want — wishlist only. Feeds the AI
+                        price-band prompt and the Atlas handoff; never parsed. */}
+                    {isWishlist && (
+                        <View style={styles.section}>
+                            <Text style={styles.label}>{t('wishlist_note_label')}</Text>
+                            <TextInput
+                                ref={itemNoteRef}
+                                style={styles.input}
+                                placeholder={t('wishlist_note_placeholder')}
+                                placeholderTextColor="#666666"
+                                value={itemNote}
+                                onChangeText={setItemNote}
+                                onFocus={() => scrollToInput(itemNoteRef)}
+                                maxLength={140}
+                                inputAccessoryViewID={INPUT_ACCESSORY_ID}
+                            />
+                        </View>
+                    )}
+
                     {/* Target Amount Input */}
                     <View style={styles.section}>
-                        <Text style={styles.label}>Target Amount</Text>
+                        <Text style={styles.label}>
+                            {isWishlist ? t('wishlist_price_label') : 'Target Amount'}
+                        </Text>
                         <View style={styles.inputWithPrefix}>
                             <Text style={styles.prefix}>{currencySymbol}</Text>
                             <TextInput
@@ -646,6 +744,20 @@ export default function NewGoalScreen() {
                         )}
                     </View>
 
+                    {/* The honest answer, live, before they commit to it.
+                        Same component the item itself renders, so the verdict
+                        cannot change between this screen and the next. */}
+                    {isWishlist && projection && (
+                        <View style={styles.section}>
+                            <WishlistRealityCheck
+                                projection={projection}
+                                itemName={goalName}
+                                currencyCode={currencyCode}
+                                compact
+                            />
+                        </View>
+                    )}
+
                     {/* Preview */}
                     <View style={styles.preview}>
                         <Text style={styles.previewLabel}>Preview</Text>
@@ -676,7 +788,9 @@ export default function NewGoalScreen() {
                         {loading ? (
                             <ActivityIndicator color="#000000" />
                         ) : (
-                            <Text style={styles.createButtonText}>Create Goal</Text>
+                            <Text style={styles.createButtonText}>
+                                {isWishlist ? t('wishlist_create_button') : 'Create Goal'}
+                            </Text>
                         )}
                     </Pressable>
                 </View>

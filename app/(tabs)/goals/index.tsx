@@ -24,6 +24,7 @@ import { compareGoalsByPriority } from '../../../lib/goalPriority';
 import { getManualWalletBalance } from '../../../lib/wallet';
 import { canCreateGoal, FREE_LIMITS, getSubscriptionStatus } from '../../../lib/subscription';
 import { useAuth } from '../../../context/AuthContext';
+import { useTranslation } from '../../../context/LanguageContext';
 import { translateUiString } from '../../../lib/i18n/translationStore';
 import { FeatureNudgeCard } from '../../../components/FeatureNudgeCard';
 import { useFeatureNudge } from '../../../hooks/useFeatureNudge';
@@ -104,6 +105,7 @@ const GOALS_FRESHNESS_MS = 60_000;
 export default function GoalsScreen() {
     const { goals, loading, refreshing, currencySymbol, currencyCode, refetch, addSavings, setTopGoal, subGoalCounts } = useGoals();
     const { user } = useAuth();
+    const { t } = useTranslation();
     const addSavingsRef = useRef<AddSavingsBottomSheetRef>(null);
     const joinGoalSheetRef = useRef<JoinGoalSheetRef>(null);
     /** When the goals list was last refreshed from focus — see the gate below. */
@@ -227,6 +229,24 @@ export default function GoalsScreen() {
             return;
         }
         router.push('/goals/new');
+    }, [user?.id, router]);
+
+    /**
+     * Add a want. Routes into the SAME create screen in wishlist mode rather
+     * than a third form — see the note at the top of goals/new.tsx.
+     *
+     * A wishlist item occupies a goal row, so it hits the identical free-tier
+     * limit. The check is repeated rather than shared because the copy differs:
+     * "goal limit" is what the user recognises, whichever door they came in by.
+     */
+    const handleCreateWant = useCallback(async () => {
+        if (!user?.id) return;
+        const allowed = await canCreateGoal(user.id);
+        if (!allowed) {
+            setPaywallVisible(true);
+            return;
+        }
+        router.push('/goals/new?kind=wishlist');
     }, [user?.id, router]);
 
     const handleSetTopGoal = useCallback(async (goal: Goal) => {
@@ -452,6 +472,23 @@ export default function GoalsScreen() {
                                     onArchived={refetch}
                                 />
 
+                                {/* "I want a thing" — the wishlist door. Sits
+                                    with the goal surfaces because a want IS a
+                                    target; it just gets asked a harder question. */}
+                                <Pressable
+                                    style={styles.wantRow}
+                                    onPress={handleCreateWant}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={t('wishlist_list_entry')}
+                                >
+                                    <Text style={styles.wantEmoji} translate={false}>🛍️</Text>
+                                    <View style={{ flex: 1 }}>
+                                        <Text style={styles.wantTitle}>{t('wishlist_list_entry')}</Text>
+                                        <Text style={styles.wantHint}>{t('wishlist_list_entry_desc')}</Text>
+                                    </View>
+                                    <Plus color="#10B981" size={18} strokeWidth={2.4} />
+                                </Pressable>
+
                                 {/* Deadline risk — a HIGH-priority goal that won't
                                     land on time at its current pace. Renders
                                     nothing unless one qualifies AND its priority
@@ -549,6 +586,22 @@ export default function GoalsScreen() {
 }
 
 const styles = StyleSheet.create({
+    // "Want something?" entry row (the wishlist door).
+    wantRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        backgroundColor: '#1F2937',
+        borderRadius: 14,
+        paddingHorizontal: 16,
+        paddingVertical: 14,
+        borderWidth: 1,
+        borderColor: '#10B98130',
+        marginBottom: 12,
+    },
+    wantEmoji: { fontSize: 24 },
+    wantTitle: { fontSize: 15, fontFamily: 'Inter-SemiBold', color: '#FFFFFF' },
+    wantHint: { fontSize: 12, color: '#9CA3AF', fontFamily: 'Inter_400Regular', marginTop: 2 },
     container: {
         flex: 1,
         backgroundColor: '#0B1219',

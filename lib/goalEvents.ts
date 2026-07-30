@@ -23,12 +23,22 @@ import type { GoalPriority } from './goalPriority';
  */
 export const EVENT_HIGH_PRIORITY_WEEKS = 8;
 
-export type GoalKind = 'goal' | 'event';
+/**
+ * 'wishlist' joins the union in 20260729150000_goal_wishlist.sql.
+ *
+ * It earns a `kind` rather than being "a dated goal" because `kind` is what is
+ * left for user INTENT once isDatedGoal() took over the date UI: a wishlist
+ * item is money aimed at a THING the user means to buy, and that intent — not
+ * the presence of a deadline — is what the reality check, the price-band
+ * suggestion and the Atlas handoff all key off. A wishlist item with no date is
+ * still a wishlist item.
+ */
+export type GoalKind = 'goal' | 'event' | 'wishlist';
 
 export const DEFAULT_GOAL_KIND: GoalKind = 'goal';
 
 export function isGoalKind(value: unknown): value is GoalKind {
-    return value === 'goal' || value === 'event';
+    return value === 'goal' || value === 'event' || value === 'wishlist';
 }
 
 /** Anything unrecognised (null, pre-migration row, bad cast) reads as a plain goal. */
@@ -38,6 +48,12 @@ export function coerceGoalKind(value: unknown): GoalKind {
 
 export function isEventGoal(goal: { kind?: string | null } | null | undefined): boolean {
     return coerceGoalKind(goal?.kind) === 'event';
+}
+
+/** A target for a thing the user intends to buy — gets the reality check, the
+ *  price-band suggestion and the Atlas handoff. */
+export function isWishlistGoal(goal: { kind?: string | null } | null | undefined): boolean {
+    return coerceGoalKind(goal?.kind) === 'wishlist';
 }
 
 /**
@@ -202,8 +218,12 @@ export function isMissingEventColumn(
     error: { code?: string; message?: string } | null | undefined,
 ): boolean {
     if (!error) return false;
+    // `item_note` (20260729150000) rides along here rather than getting its own
+    // latch: it arrives with the same user-applied-migration risk, and a
+    // wishlist insert that names it hits the identical 42703. Losing the note on
+    // a pre-migration database is far better than refusing to create the target.
     const missing = MISSING_COLUMN_CODES.has(error.code ?? '')
-        && /\b(kind|archived_at)\b/i.test(error.message ?? '');
+        && /\b(kind|archived_at|item_note)\b/i.test(error.message ?? '');
     if (missing) eventColumnsUnavailable = true;
     return missing;
 }
@@ -213,7 +233,45 @@ export function areEventColumnsUnavailable(): boolean {
     return eventColumnsUnavailable;
 }
 
-/** Test seam — resets the latch between cases. */
+// ── Unsupported kind value ───────────────────────────────────────────────────
+//
+// A DIFFERENT failure from the one above, and the one that actually bites in
+// practice. `kind` arrived in 20260728150000 with CHECK (kind in ('goal',
+// 'event')); 'wishlist' is only added to that constraint by
+// 20260729150000_goal_wishlist.sql. Between the two — which is the state of the
+// live database as this ships — the column EXISTS, so nothing 42703 fires, and
+// inserting kind='wishlist' raises 23514 check_violation instead.
+//
+// Unhandled, that does not degrade the wishlist: it breaks target creation
+// outright for anyone who taps "Want something?". Same rule as every other
+// pre-migration fallback here — losing the framing beats refusing to create the
+// row — so the caller retries with a kind the constraint already accepts.
+
+let wishlistKindUnavailable = false;
+
+/** True when the database's `kind` constraint rejects the value we sent.
+ *  Latches, so the retry happens once per process rather than per insert. */
+export function isUnsupportedGoalKind(
+    error: { code?: string; message?: string } | null | undefined,
+): boolean {
+    if (!error) return false;
+    // Postgres names the constraint, not the column: 'violates check constraint
+    // "goals_kind_check"'. `\bkind\b` does NOT match inside that name — an
+    // underscore is a word character, so there is no boundary either side — so
+    // the constraint name is matched explicitly alongside the bare word.
+    const unsupported = error.code === '23514'
+        && /goals_kind|\bkind\b/i.test(error.message ?? '');
+    if (unsupported) wishlistKindUnavailable = true;
+    return unsupported;
+}
+
+/** Have we learned this database's `kind` constraint predates 'wishlist'? */
+export function isWishlistKindUnavailable(): boolean {
+    return wishlistKindUnavailable;
+}
+
+/** Test seam — resets the latches between cases. */
 export function resetEventColumnAvailability(): void {
     eventColumnsUnavailable = false;
+    wishlistKindUnavailable = false;
 }

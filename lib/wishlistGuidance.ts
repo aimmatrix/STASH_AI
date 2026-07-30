@@ -1,0 +1,111 @@
+// lib/wishlistGuidance.ts
+//
+// "AI Suggest" — what can you realistically get for this money, by this date?
+//
+// ── WHAT THIS IS NOT ─────────────────────────────────────────────────────────
+//
+// It is NOT a shopping feature. There is no product API behind it, so it does
+// not return buyable items, live prices, stock, or links. It returns price-band
+// and product-type guidance: at £3,000 in September you are looking at THIS
+// category, these model families, here is what to look for and what to give up.
+//
+// ── The link rule (non-negotiable) ───────────────────────────────────────────
+//
+// This codebase has hit the same failure repeatedly and it is documented: when
+// Gemini is given the googleSearch tool it receives NO real hrefs, so every URL
+// it types is invented. Only `groundingChunks[].web.uri` values are real.
+//
+// So this action uses NO grounding at all, asks for NO links, and — because a
+// prompt instruction is a request rather than a guarantee — `stripLinks()`
+// below removes anything URL-shaped from every string before it can reach a
+// component. Three independent layers, because the failure mode (a confident
+// fabricated link to a product that does not exist at a price that is not real)
+// is exactly the kind a user would act on.
+//
+// Shipping v1 with zero links is the CORRECT outcome, not a limitation to
+// apologise for in the UI.
+
+import { invokeGeminiProxy } from './gemini_v2';
+import { stripLinks, toBand, type GuidanceBand } from './wishlistSanitize';
+
+// Re-exported so callers have one import for the feature. The implementations
+// live in the pure module so every "distrust the model" rule — link stripping
+// AND band clamping — is unit-testable without expo-modules-core.
+export { stripLinks, toBand };
+export type { GuidanceBand };
+
+export interface WishlistGuidance {
+    /** One honest sentence about this budget for this item. */
+    verdict: string;
+    bands: GuidanceBand[];
+    /** What to steer clear of at this price. Empty string when not returned. */
+    avoid: string;
+}
+
+export interface WishlistGuidanceParams {
+    /** The item the user wants ("a watch"). */
+    itemName: string;
+    /** Their own description, if they wrote one. */
+    itemNote?: string | null;
+    /** What they said it costs — the aspiration. */
+    askingPrice: number;
+    /** What the reality check says they will realistically have. THIS is the
+     *  number the guidance is actually built around. */
+    realisticAmount: number;
+    currencyCode: string;
+    /** ISO date, for "by September" framing. */
+    targetDate?: string | null;
+    /** profiles.region — steers availability language, nothing more. */
+    region?: string | null;
+    /** UI language, so the answer comes back in the user's language. */
+    language?: string | null;
+}
+
+/**
+ * Fetch price-band guidance. Returns null on ANY failure.
+ *
+ * Additive UI: a network error, a quota 429, or a malformed response must
+ * degrade to "no suggestion available" and never throw into the wishlist
+ * screen — the reality check above it is the part that matters, and it must
+ * still render.
+ */
+export async function getWishlistGuidance(
+    p: WishlistGuidanceParams,
+): Promise<WishlistGuidance | null> {
+    let raw: unknown;
+    try {
+        raw = await invokeGeminiProxy('wishlist_guidance', {
+            itemName: p.itemName,
+            itemNote: p.itemNote ?? '',
+            askingPrice: p.askingPrice,
+            realisticAmount: p.realisticAmount,
+            currencyCode: p.currencyCode,
+            targetDate: p.targetDate ?? '',
+            region: p.region ?? '',
+            language: p.language ?? 'en',
+        });
+    } catch {
+        return null;
+    }
+
+    let parsed: { verdict?: unknown; bands?: unknown; avoid?: unknown };
+    try {
+        parsed = JSON.parse(typeof raw === 'string' ? raw : JSON.stringify(raw));
+    } catch {
+        return null;
+    }
+
+    const bands = Array.isArray(parsed?.bands)
+        ? parsed.bands
+            .map((b: unknown) => toBand(b, p.realisticAmount))
+            .filter((b): b is GuidanceBand => b !== null)
+            .slice(0, 3)
+        : [];
+
+    const verdict = stripLinks(parsed?.verdict).slice(0, 400);
+    // Nothing usable came back — treat as no suggestion rather than rendering an
+    // empty card that looks like a broken feature.
+    if (!verdict && bands.length === 0) return null;
+
+    return { verdict, bands, avoid: stripLinks(parsed?.avoid).slice(0, 300) };
+}

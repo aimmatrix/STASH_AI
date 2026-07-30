@@ -41,6 +41,8 @@ import {
 import { RetentionInlineRow, RetentionPickerModal } from '../../../components/RetentionPicker';
 import { GoalPrioritySelector } from '../../../components/GoalPrioritySelector';
 import { coerceGoalPriority, type GoalPriority } from '../../../lib/goalPriority';
+import { coerceGoalKind, isMissingEventColumn, isWishlistGoal, type GoalKind } from '../../../lib/goalEvents';
+import { WishlistPanel } from '../../../components/WishlistPanel';
 import { buildInviteUrl } from '../../../lib/inviteLinks';
 import { maybeRequestReview } from '../../../lib/reviewPrompt';
 import { shareInvite } from '../../../lib/referral';
@@ -1532,6 +1534,10 @@ interface PersonalGoalRow {
     completed_at?: string | null;
     /** High/medium/low. Personal goals always read it straight off the row. */
     priority: GoalPriority;
+    /** 'goal' | 'event' | 'wishlist'. Only 'wishlist' changes this screen. */
+    kind: GoalKind;
+    /** What the user wants, in their words. Wishlist items only. */
+    item_note?: string | null;
 }
 
 function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: () => void }) {
@@ -1613,6 +1619,8 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                 retention_after_completion_days?: number | null;
                 completed_at?: string | null;
                 priority?: string | null;
+                kind?: string | null;
+                item_note?: string | null;
             };
 
             const loadRow = async (columns: string) => {
@@ -1625,7 +1633,16 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                 return { data: res.data as GoalDetailRow | null, error: res.error };
             };
 
-            let { data, error } = await loadRow(withPriorityColumn(BASE_COLUMNS));
+            // Two independent user-applied migrations can be missing here, so
+            // the fallback ladder strips one group at a time: wishlist columns
+            // (20260729150000) first, then priority (20260728123000). Losing a
+            // column degrades the screen; failing the select breaks it.
+            const WISHLIST_COLUMNS = `${withPriorityColumn(BASE_COLUMNS)}, kind, item_note`;
+
+            let { data, error } = await loadRow(WISHLIST_COLUMNS);
+            if (isMissingEventColumn(error)) {
+                ({ data, error } = await loadRow(withPriorityColumn(BASE_COLUMNS)));
+            }
             // Pre-migration DBs have no `priority` column — retry without it
             // rather than telling the user their goal can't be loaded.
             if (isMissingPriorityColumn(error)) {
@@ -1656,6 +1673,8 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                 completed_at:
                     (data as { completed_at?: string | null }).completed_at ?? null,
                 priority: coerceGoalPriority((data as { priority?: string | null }).priority),
+                kind: coerceGoalKind((data as { kind?: string | null }).kind),
+                item_note: (data as { item_note?: string | null }).item_note ?? null,
             });
         } finally {
             if (!silent) {
@@ -2005,6 +2024,23 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                             onChange={handlePriorityChange}
                         />
                     </View>
+
+                    {/* Wishlist item: the reality check, AI Suggest, and the
+                        Atlas handoff. Sits directly under priority because
+                        priority is what the projection weighs — changing it
+                        here visibly moves the answer below. */}
+                    {isWishlistGoal(goalRow) && (
+                        <WishlistPanel
+                            goalId={goalRow.id}
+                            name={goalRow.name}
+                            itemNote={goalRow.item_note}
+                            targetAmount={goalRow.target_amount}
+                            currentAmount={goalRow.current_amount}
+                            targetDate={goalRow.target_date}
+                            priority={goalRow.priority}
+                            currencyCode={personalGoalCurrency}
+                        />
+                    )}
 
                     {/* Subtle retention row. Owner is implicit for personal goals. */}
                     <RetentionInlineRow

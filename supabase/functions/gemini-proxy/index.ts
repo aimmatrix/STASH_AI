@@ -12,7 +12,24 @@ const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
 // Cheaper tier (~3x input / ~6x output) for mechanical classification/summary
 // actions that need no flash-tier reasoning. Persona chat, verdicts, vision
 // scans and the strategic audit stay on DEFAULT_GEMINI_MODEL.
-const LITE_GEMINI_MODEL = 'gemini-2.5-flash-lite';
+//
+// ⚠️ DELIBERATELY THE `-latest` ALIAS, NOT A PINNED VERSION.
+//
+// This was pinned to 'gemini-2.5-flash-lite' until 2026-07-30, when Google
+// retired it: every call started returning 404 "no longer available to new
+// users". Because each caller below swallows its own errors and degrades
+// silently, that took out FOUR production features at once — chat (AI Whisper),
+// categorize_transactions, product_discovery and personality_summary — with no
+// alert and no user-visible cause. 'gemini-2.0-flash-lite' is retired too;
+// verified by direct generateContent calls that only the alias and
+// 'gemini-3.5-flash-lite' still answer.
+//
+// A pinned lite model WILL be retired again — that is the pattern for this
+// tier. The alias is the resilient choice precisely because the work here is
+// mechanical (classify, summarise, extract): small behavioural drift between
+// lite generations costs far less than another silent four-feature outage.
+// Anything where exact model behaviour matters must use DEFAULT_GEMINI_MODEL.
+const LITE_GEMINI_MODEL = 'gemini-flash-lite-latest';
 
 const AUDIT_CURRENCY_LOCALES: Record<string, string> = {
     GBP: 'en-GB',
@@ -73,6 +90,7 @@ const FREE_ACTIONS = new Set<string>([
     'product_discovery',       // AI product suggestions for affordability engine (FREE, additive)
     'complaint_draft',         // AI Complaint letter drafter — free tier gets 1 lifetime draft (consume_complaint_draft RPC gates it)
     'find_money',              // "Find me money" — inflow-side Atlas answer for the no-income cohort. FREE by design: Pro-gating the one feature aimed at users with no money would be perverse. Counts against the 5/day Atlas cap (see CAPPED_ATLAS_ACTIONS).
+    'wishlist_guidance',       // "What can I realistically get for this?" — FREE by the same reasoning as find_money: the reality check delivers the bad news ("£3,000, not £4,000"), and Pro-gating the constructive half would leave free users holding only the gap. Metered below rather than capped against Atlas — it is a one-shot lookup on a screen, not a chat turn.
 ]);
 // Free actions that count toward the 5/day Atlas message cap (consumed
 // server-side per request for non-Pro users). 'chat' (AI Whisper) and the utility
@@ -96,6 +114,10 @@ const FREE_METERED_ACTIONS: Record<string, number> = {
     // anon-key abuse loops, closing the C8 gap where this was the one free
     // Gemini action with no server-side meter.
     categorize_transactions: 100,
+    // AI Suggest on a wishlist item. Fires only on an explicit button press,
+    // and the result is held for the rest of the screen's life, so legitimate
+    // use is a handful a day — this bounds anon-key abuse, not real users.
+    wishlist_guidance: 15,
 };
 // Actions restricted to active Pro subscribers.
 const PRO_ACTIONS = new Set<string>([
@@ -1787,6 +1809,97 @@ Return ONLY valid JSON — no markdown fences, no extra text:
                     pdRaw = pdRaw.slice(pdFirst, pdLast + 1);
                 }
                 result = pdRaw || '{"products":[]}';
+                break;
+            }
+
+            // ── Wishlist AI Suggest (price bands — FREE, metered) ─────────────
+            //
+            // "I wanted a £4,000 watch; the app says I'll realistically have
+            // £3,000 by September. So what does £3,000 actually buy?"
+            //
+            // ⚠️ NO LINKS, NO GROUNDING, EVER. This is the documented,
+            // repeatedly-hit failure in this codebase: the googleSearch tool
+            // hands the model NO real hrefs, so every URL it types is invented.
+            // Only groundingChunks[].web.uri values are real. This action
+            // therefore runs UNGROUNDED and asks for no links; the client
+            // additionally strips anything URL-shaped (lib/wishlistSanitize.ts)
+            // because a prompt instruction is a request, not a guarantee.
+            //
+            // Shipping v1 with zero links is the correct outcome. There is no
+            // product API behind this — it returns CATEGORY and PRICE-BAND
+            // guidance, and the schema below has no field a URL could live in.
+            case 'wishlist_guidance': {
+                const {
+                    itemName = '',
+                    itemNote = '',
+                    askingPrice = 0,
+                    realisticAmount = 0,
+                    currencyCode = 'GBP',
+                    targetDate = '',
+                    region = '',
+                    language = 'en',
+                } = payload as {
+                    itemName?: string;
+                    itemNote?: string;
+                    askingPrice?: number;
+                    realisticAmount?: number;
+                    currencyCode?: string;
+                    targetDate?: string;
+                    region?: string;
+                    language?: string;
+                };
+
+                const wgPrompt = `You are a buying-advice assistant for a budgeting app used by young people. The user wants something they cannot fully afford. Tell them what their REAL budget actually buys.
+
+WANTS: ${itemName}${itemNote ? ` — their words: "${itemNote}"` : ''}
+THEY HOPED TO SPEND: ${currencyCode} ${askingPrice}
+WHAT THEY WILL REALISTICALLY HAVE${targetDate ? ` BY ${targetDate}` : ''}: ${currencyCode} ${realisticAmount}
+REGION: ${region || 'global'}
+
+Build your answer around the REALISTIC figure, not the hoped-for one. Be encouraging but never pretend the gap is not there.
+
+HARD RULES:
+- NEVER output a URL, a link, a domain name, or a shop's web address. You have no browsing ability and any link you write would be fabricated. There is no field for one.
+- NEVER name a specific retailer's current price or claim something is in stock. You cannot see live prices.
+- Prices are APPROXIMATE BANDS ONLY. Product families and model lines are fine ("Seiko 5 range", "previous-generation flagship phones"); a quoted price for a named item is not.
+- Give 2–3 bands at or below the realistic figure. Do not build bands above it.
+- Exclude ANY financial product (loans, credit, BNPL, insurance, "buy now pay later").
+- "what_you_get", "look_for" and "compromise" are 25 words or fewer each.
+- Second-hand and refurbished are legitimate advice and often the honest answer at a lower band — say so where true.
+
+Return ONLY valid JSON — no markdown fences, no extra text:
+{"verdict":string,"bands":[{"label":string,"from":number,"to":number,"what_you_get":string,"look_for":string,"compromise":string}],"avoid":string}`;
+
+                const wgModel = genAI.getGenerativeModel({
+                    // Flash tier, NOT the lite tier the other free/metered actions
+                    // use. The lite tier is sized for mechanical work (classify,
+                    // extract, summarise); this action has to weigh a budget
+                    // against a category and articulate a real trade-off ("what
+                    // gives at this price"), which is judgement, not extraction.
+                    // Bounded instead by the 15/day server-side meter above.
+                    model: DEFAULT_GEMINI_MODEL,
+                    generationConfig: {
+                        temperature: 0.4,
+                        maxOutputTokens: 2048,
+                        responseMimeType: 'application/json',
+                        // gemini-2.5-flash silently spends its whole output
+                        // budget on thinking for JSON calls and returns an empty
+                        // string without this. Repo-wide gotcha.
+                        ...({ thinkingConfig: { thinkingBudget: 0 } } as any),
+                    },
+                });
+
+                const wgRes = await wgModel.generateContent(
+                    `${wgPrompt}${languageDirective(language)}`,
+                );
+                let wgRaw = wgRes.response.text()?.trim() ?? '';
+                wgRaw = wgRaw.replace(/```json?\s*/g, '').replace(/```/g, '').trim();
+                const wgFirst = wgRaw.indexOf('{');
+                const wgLast = wgRaw.lastIndexOf('}');
+                if (wgFirst !== -1 && wgLast > wgFirst) {
+                    wgRaw = wgRaw.slice(wgFirst, wgLast + 1);
+                }
+                result = wgRaw || '{"verdict":"","bands":[],"avoid":""}';
                 break;
             }
 
