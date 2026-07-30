@@ -73,8 +73,14 @@ export const BAND_CEILING_TOLERANCE = 1.05;
  *
  * Lives here beside stripLinks because it is the same job: the model's output
  * is a proposal, not a fact. Links get removed; prices get held against what
- * the user will actually have. `ceiling` is that realistic figure — pass 0 to
- * disable the cap when it genuinely is not known.
+ * the user will actually have. `ceiling` is that realistic figure.
+ *
+ * `ceiling <= 0` disables the cap, and that covers TWO cases on purpose:
+ * capacity genuinely unknown, and capacity known to be zero. Clamping to zero
+ * would drop every band and leave an empty card; instead the model is free to
+ * answer "at £0 you are not getting this — but £30 would get you X", which is
+ * both honest and actionable. Verified against the live model: at £0 it leads
+ * with the gap, then offers small-savings bands rather than pretending.
  */
 export function toBand(raw: any, ceiling: number): GuidanceBand | null {
     const from = Number(raw?.from);
