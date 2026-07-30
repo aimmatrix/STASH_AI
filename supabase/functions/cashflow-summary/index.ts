@@ -42,6 +42,10 @@ interface ProfileRow {
     monthly_income: number | string | null;
     stretch_horizon_days: number | null;
     currency_code: string | null;
+    /** IANA zone. Server day math for the goal reservation resolves the user's
+     *  calendar day through this (see dayNumberInZone) — this function runs in
+     *  UTC, the user does not. */
+    timezone: string | null;
 }
 
 interface TransactionRow {
@@ -700,28 +704,162 @@ function resolveGoalPriority(goal: ReserveGoalRow, viewerPrefs: Map<string, stri
 }
 
 /**
- * Mirrors parseTargetDay in lib/goalReserve.ts. NOT parseDateOnly: that reads
- * the leading 'YYYY-MM-DD', which is right for the date-only
- * `subscriptions.next_billing_date` but WRONG for `goals.target_date`, a
- * TIMESTAMPTZ whose UTC text is the previous day for any positive-offset user
- * (a BST "30 July" arrives as `2026-07-29T23:00:00+00:00`). Reading that as the
- * 29th drops the deadline a day and zeroes the reservation.
+ * Which calendar day an instant falls on, IN THE USER'S TIMEZONE, as a
+ * days-since-epoch integer.
+ *
+ * THIS FUNCTION RUNS IN UTC. The client runs wherever the user is. Both must
+ * agree on the deadline's calendar day or the reservation drifts by a day —
+ * and `goals.target_date` is a TIMESTAMPTZ written as the user's LOCAL
+ * midnight, so a BST "30 July" is stored `2026-07-29T23:00:00+00:00` and a UTC
+ * reader sees the 29th. On this project that is the majority of dated targets,
+ * not an edge case, and for a target due tomorrow it collapses daysLeft to 0 →
+ * null → the server silently reserves NOTHING while the client reserves fully.
+ *
+ * So the day is resolved in `timeZone` (profiles.timezone) via Intl, matching
+ * how the rest of the app's server-side day math resolves a user's "today".
+ * Falls back to the runtime's own day when the profile has no timezone — the
+ * pre-existing behaviour, and no worse than it was.
+ *
+ * Returning a day NUMBER rather than a Date makes the subtraction exact: whole
+ * calendar days, immune to the 23/25-hour days a DST transition produces.
  */
-function parseTargetDay(value: string | null): Date | null {
-    if (!value) return null;
-    const dateOnly = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-    if (dateOnly) return new Date(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3]));
-    const parsed = new Date(value);
-    return Number.isNaN(parsed.getTime()) ? null : startOfLocalDay(parsed);
+function dayNumberInZone(instant: Date, timeZone: string | null): number {
+    if (timeZone) {
+        try {
+            // 'en-CA' formats as YYYY-MM-DD, so the parts come back unambiguous.
+            const parts = new Intl.DateTimeFormat('en-CA', {
+                timeZone,
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit',
+            }).formatToParts(instant);
+            const get = (t: string) => Number(parts.find((p) => p.type === t)?.value);
+            const y = get('year');
+            const m = get('month');
+            const d = get('day');
+            if (Number.isFinite(y) && Number.isFinite(m) && Number.isFinite(d)) {
+                return Math.floor(Date.UTC(y, m - 1, d) / MS_PER_DAY);
+            }
+        } catch {
+            // Invalid/unknown IANA zone — fall through to the runtime's day.
+        }
+    }
+    return Math.floor(
+        Date.UTC(instant.getFullYear(), instant.getMonth(), instant.getDate()) / MS_PER_DAY,
+    );
 }
 
-/** Mirrors daysUntilTarget: whole days to the deadline, null when the target is
- *  undated, unparseable, due today or already overdue (an overdue target would
- *  otherwise try to reserve its entire remaining balance in a single day). */
-function daysUntilTarget(targetDate: string | null, now: Date): number | null {
-    const due = parseTargetDay(targetDate);
-    if (!due) return null;
-    const days = Math.ceil((due.getTime() - startOfLocalDay(now).getTime()) / MS_PER_DAY);
+/**
+ * Recover the calendar day a `target_date` was MEANT to be, without knowing the
+ * user's timezone — by rounding the stored instant to the nearest UTC midnight.
+ *
+ * Why this exists: `profiles.timezone` is populated for 2 of 229 profiles, so
+ * dayNumberInZone above almost always falls back to the runtime's day, which on
+ * this platform is UTC — reintroducing the exact off-by-one it was added to fix.
+ *
+ * But the row already carries the answer. The date picker writes the user's
+ * LOCAL midnight, so the stored instant sits exactly `offset` hours from a UTC
+ * midnight, and the nearest one is the day the user chose:
+ *
+ *     BST      +1     30 Jul local → 2026-07-29T23:00Z → nearest midnight 30 Jul ✓
+ *     JST      +9     30 Jul local → 2026-07-29T15:00Z → nearest midnight 30 Jul ✓
+ *     IST    +5:30    30 Jul local → 2026-07-29T18:30Z → nearest midnight 30 Jul ✓
+ *     EDT      −4     30 Jul local → 2026-07-30T04:00Z → nearest midnight 30 Jul ✓
+ *     HST     −10     30 Jul local → 2026-07-30T10:00Z → nearest midnight 30 Jul ✓
+ *
+ * Every real offset (−11…+14) is within 14h of the intended midnight, so the
+ * nearest is always the right one; the +12 tie rounds up, which is also right.
+ * A row genuinely stored AT UTC midnight is unchanged.
+ *
+ * Used only when the timezone is unknown — a known timezone is more principled
+ * (it is also correct for rows not written by the picker) and takes precedence.
+ */
+function intendedDayFromLocalMidnight(instant: Date): number {
+    return Math.round(instant.getTime() / MS_PER_DAY);
+}
+
+/**
+ * The user's UTC offset in milliseconds, recovered from their OWN dated goals.
+ *
+ * `daysLeft` is (deadline day − today). intendedDayFromLocalMidnight fixes the
+ * deadline, but "today" was still the UTC day — so a Tokyo user at 08:00 on the
+ * 30th (23:00Z on the 29th) had the server counting one day MORE than they do,
+ * under-reserving every target. Same bug, other operand.
+ *
+ * There is no data trick for "now" on its own — but there is for the offset.
+ * Every picker-written `target_date` IS a local midnight, so its distance from
+ * the nearest UTC midnight is exactly the user's offset at that moment. And this
+ * only has to work when it matters: the reservation only ever runs over dated
+ * goals, so if there is anything to reserve for, there is a row to read the
+ * offset from.
+ *
+ * Accuracy: a row written in winter and read in summer is off by the DST hour,
+ * which changes "today" only in the hour around local midnight. That is a far
+ * smaller error than the fixed 9–15 hours it replaces, and `profiles.timezone`
+ * takes precedence whenever it is set.
+ */
+function inferUtcOffsetMs(goals: ReserveGoalRow[]): number | null {
+    for (const goal of goals) {
+        const raw = goal.target_date;
+        // A bare date carries no offset information — skip it.
+        if (!raw || /^\d{4}-\d{2}-\d{2}$/.test(raw)) continue;
+        const parsed = new Date(raw);
+        if (Number.isNaN(parsed.getTime())) continue;
+
+        const intoDay = ((parsed.getTime() % MS_PER_DAY) + MS_PER_DAY) % MS_PER_DAY;
+        // Stored = local midnight = UTC midnight − offset. So a value late in the
+        // UTC day means a POSITIVE offset (23:00Z → +1h), and one early in the
+        // day means a negative one (04:00Z → −4h).
+        // `|| 0` normalises the -0 that `-intoDay` produces at exactly UTC midnight.
+        return (intoDay > MS_PER_DAY / 2 ? MS_PER_DAY - intoDay : -intoDay) || 0;
+    }
+    return null;
+}
+
+/** The user's "today" as a day number: their timezone when known, otherwise
+ *  shifted by the offset inferred from their own targets, otherwise the
+ *  runtime's day (UTC) as before. */
+function todayDayNumber(now: Date, timeZone: string | null, offsetMs: number | null): number {
+    if (timeZone) return dayNumberInZone(now, timeZone);
+    if (offsetMs != null) return Math.floor((now.getTime() + offsetMs) / MS_PER_DAY);
+    return dayNumberInZone(now, null);
+}
+
+/**
+ * Mirrors daysUntilTarget in lib/goalReserve.ts: whole days to the deadline,
+ * null when the target is undated, unparseable, due today or already overdue
+ * (an overdue target would otherwise try to reserve its entire remaining
+ * balance in a single day).
+ *
+ * A bare 'YYYY-MM-DD' is read from parts — it carries no zone to honour, and
+ * Date.parse would treat it as UTC midnight. Anything with a time is a real
+ * instant and is resolved to the user's calendar day (see dayNumberInZone).
+ */
+function daysUntilTarget(
+    targetDate: string | null,
+    now: Date,
+    timeZone: string | null,
+    /** Pre-resolved via todayDayNumber so every goal in one request is measured
+     *  against the SAME "today" — recomputing per goal could straddle midnight. */
+    todayNumber: number = todayDayNumber(now, timeZone, null),
+): number | null {
+    if (!targetDate) return null;
+
+    let dueDayNumber: number;
+    const dateOnly = targetDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (dateOnly) {
+        dueDayNumber = Math.floor(
+            Date.UTC(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3])) / MS_PER_DAY,
+        );
+    } else {
+        const parsed = new Date(targetDate);
+        if (Number.isNaN(parsed.getTime())) return null;
+        dueDayNumber = timeZone
+            ? dayNumberInZone(parsed, timeZone)
+            : intendedDayFromLocalMidnight(parsed);
+    }
+
+    const days = dueDayNumber - todayNumber;
     return days >= 1 ? days : null;
 }
 
@@ -737,8 +875,15 @@ function deriveGoalReserveMinor(
     now: Date,
     homeCurrency: string | null,
     allowanceMinor: number,
+    /** profiles.timezone — the zone the deadline's calendar day is resolved in
+     *  so a UTC runtime can't disagree with the user's client. */
+    timeZone: string | null,
 ): GoalReserveResult {
     if (goals.length === 0) return EMPTY_GOAL_RESERVE;
+
+    // Resolve "today" ONCE for the whole request: the user's timezone when set,
+    // otherwise the offset read off their own dated targets (see inferUtcOffsetMs).
+    const todayNumber = todayDayNumber(now, timeZone, timeZone ? null : inferUtcOffsetMs(goals));
 
     let requestedMinor = 0;
     for (const goal of goals) {
@@ -754,7 +899,7 @@ function deriveGoalReserveMinor(
         const remaining = Math.max(0, target - asNumber(goal.current_amount));
         if (remaining <= 0) continue;
 
-        const daysLeft = daysUntilTarget(goal.target_date, now);
+        const daysLeft = daysUntilTarget(goal.target_date, now, timeZone, todayNumber);
         if (daysLeft == null) continue;
 
         const weight = PRIORITY_RESERVE_WEIGHTS[resolveGoalPriority(goal, viewerPrefs)]
@@ -917,7 +1062,7 @@ Deno.serve(async (req: Request) => {
         const { data: profile, error: profileErr } = await ctx.serviceClient
             .from('profiles')
             .select(
-                'id, pay_day, next_payday, working_days_only, pay_frequency, monthly_income, stretch_horizon_days, currency_code',
+                'id, pay_day, next_payday, working_days_only, pay_frequency, monthly_income, stretch_horizon_days, currency_code, timezone',
             )
             .eq('id', ctx.user.id)
             .maybeSingle();
@@ -1053,6 +1198,7 @@ Deno.serve(async (req: Request) => {
                 now,
                 normalizeCurrency((profile as ProfileRow).currency_code),
                 preGoalPerDayMinor,
+                (profile as ProfileRow).timezone ?? null,
             );
 
         const safeToSpendPerDayMinor = preGoalPerDayMinor == null

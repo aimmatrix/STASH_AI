@@ -163,6 +163,23 @@ export function parseTargetDay(value: string | Date | null | undefined): Date | 
     return Number.isNaN(parsed.getTime()) ? null : startOfLocalDay(parsed);
 }
 
+/**
+ * A calendar day as a days-since-epoch integer, built from its Y/M/D parts.
+ *
+ * Subtracting two of these gives EXACT whole days. Subtracting two local Date
+ * objects does not: a DST transition makes one local day 23 or 25 hours long,
+ * so a straight (a − b) / 86400000 lands on 29.96 or 30.04 days and rounding
+ * decides the deadline. The reservation divides by this number, so an off-by-one
+ * here is a real change to how much money is held back.
+ *
+ * The server mirror computes the same integer, but resolves Y/M/D in the user's
+ * timezone rather than the runtime's (see dayNumberInZone in
+ * supabase/functions/cashflow-summary/index.ts) — the edge function runs in UTC.
+ */
+function dayNumberFromLocal(d: Date): number {
+    return Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / MS_PER_DAY);
+}
+
 /** Whole days from today until `target_date`, or null when the target has no
  *  usable future date (undated, unparseable, today, or already past). */
 export function daysUntilTarget(
@@ -171,7 +188,7 @@ export function daysUntilTarget(
 ): number | null {
     const due = parseTargetDay(targetDate);
     if (!due) return null;
-    const days = Math.ceil((due.getTime() - startOfLocalDay(now).getTime()) / MS_PER_DAY);
+    const days = dayNumberFromLocal(due) - dayNumberFromLocal(now);
     return days >= 1 ? days : null;
 }
 

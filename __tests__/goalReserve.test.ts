@@ -427,7 +427,10 @@ describe('client/server parity — the reservation is identical on both sides', 
         extract('asNumber'),
         extract('coerceGoalPriority'),
         extract('resolveGoalPriority'),
-        extract('parseTargetDay'),
+        extract('dayNumberInZone'),
+        extract('intendedDayFromLocalMidnight'),
+        extract('inferUtcOffsetMs'),
+        extract('todayDayNumber'),
         extract('daysUntilTarget'),
         extract('deriveGoalReserveMinor'),
     ].join('\n\n');
@@ -441,7 +444,7 @@ describe('client/server parity — the reservation is identical on both sides', 
 
     // eslint-disable-next-line no-new-func
     const server = new Function(
-        `${compiled}\nreturn { deriveGoalReserveMinor, PRIORITY_RESERVE_WEIGHTS, GOAL_RESERVE_MAX_FRACTION };`,
+        `${compiled}\nreturn { deriveGoalReserveMinor, daysUntilTarget, intendedDayFromLocalMidnight, inferUtcOffsetMs, todayDayNumber, PRIORITY_RESERVE_WEIGHTS, GOAL_RESERVE_MAX_FRACTION };`,
     )() as {
         deriveGoalReserveMinor: (
             goals: any[],
@@ -449,7 +452,13 @@ describe('client/server parity — the reservation is identical on both sides', 
             now: Date,
             homeCurrency: string | null,
             allowanceMinor: number,
+            timeZone: string | null,
         ) => { requestedMinor: number; appliedMinor: number; capMinor: number; capped: boolean };
+        daysUntilTargetWithToday?: unknown;
+        daysUntilTarget: (targetDate: string | null, now: Date, timeZone: string | null, todayNumber?: number) => number | null;
+        intendedDayFromLocalMidnight: (instant: Date) => number;
+        inferUtcOffsetMs: (goals: unknown[]) => number | null;
+        todayDayNumber: (now: Date, timeZone: string | null, offsetMs: number | null) => number;
         PRIORITY_RESERVE_WEIGHTS: Record<string, number>;
         GOAL_RESERVE_MAX_FRACTION: number;
     };
@@ -484,6 +493,10 @@ describe('client/server parity — the reservation is identical on both sides', 
             NOW,
             opts.homeCurrency ?? null,
             Math.round(allowance * 100),
+            // null = resolve the day in the runtime's own zone, which under jest
+            // IS the client's zone. The timezone-specific behaviour the server
+            // needs in production is asserted separately below.
+            null,
         );
         return { client, srv };
     }
@@ -557,6 +570,133 @@ describe('client/server parity — the reservation is identical on both sides', 
         },
     );
 
+    // ── The bug the fixture table above CANNOT catch ────────────────────────
+    //
+    // Every fixture runs both sides in one process, so both resolve "today" in
+    // the same zone and agree trivially. In production they do not: the edge
+    // function runs in UTC, the client runs wherever the user is, and
+    // `goals.target_date` is a TIMESTAMPTZ holding the user's LOCAL midnight.
+    // On this project 17 of 24 dated targets are stored that way, so for most
+    // users a UTC reader saw the PREVIOUS calendar day — collapsing a
+    // due-tomorrow target to 0 days (→ null → server reserves nothing) while
+    // the client reserved the full amount.
+    describe('the server resolves the deadline in the USER\'s timezone, not the runtime\'s', () => {
+        // 30 July 2026, 00:00 in London = 2026-07-29T23:00:00Z — exactly the
+        // shape the date picker writes for a BST user.
+        const LONDON_MIDNIGHT_30_JULY = '2026-07-29T23:00:00.000Z';
+        // 29 July 2026, 12:00 in London.
+        const NOW_UTC = new Date('2026-07-29T11:00:00.000Z');
+
+        it('reads a London-midnight deadline as the 30th when told the user is in London', () => {
+            expect(server.daysUntilTarget(LONDON_MIDNIGHT_30_JULY, NOW_UTC, 'Europe/London')).toBe(1);
+        });
+
+        it('WOULD have got it wrong reading the raw UTC day — this is the regression', () => {
+            // An explicit 'UTC' timezone means "this user really is on UTC", so
+            // 2026-07-29T23:00Z is still the 29th → today → target dropped.
+            // That is correct FOR A UTC USER; it is what must not happen to the
+            // London user, which the previous assertion covers.
+            expect(server.daysUntilTarget(LONDON_MIDNIGHT_30_JULY, NOW_UTC, 'UTC')).toBeNull();
+        });
+
+        // profiles.timezone is set for 2 of 229 profiles, so the no-timezone
+        // path is the one virtually every real request takes. It must recover
+        // the intended day from the stored instant itself.
+        it('recovers the intended day with NO timezone, for every real UTC offset', () => {
+            const cases: [string, string][] = [
+                ['BST +1',    '2026-07-29T23:00:00.000Z'],
+                ['JST +9',    '2026-07-29T15:00:00.000Z'],
+                ['IST +5:30', '2026-07-29T18:30:00.000Z'],
+                ['NZST +12',  '2026-07-29T12:00:00.000Z'],
+                ['UTC  0',    '2026-07-30T00:00:00.000Z'],
+                ['EDT -4',    '2026-07-30T04:00:00.000Z'],
+                ['HST -10',   '2026-07-30T10:00:00.000Z'],
+            ];
+            for (const [label, iso] of cases) {
+                // All of these mean "30 July" to the user who picked them, and
+                // NOW_UTC is 29 July — so every one is exactly 1 day out.
+                expect([label, server.daysUntilTarget(iso, NOW_UTC, null)]).toEqual([label, 1]);
+            }
+        });
+
+        it('leaves a genuine UTC-midnight row on its own day', () => {
+            expect(server.intendedDayFromLocalMidnight(new Date('2026-07-30T00:00:00.000Z')))
+                .toBe(Math.floor(Date.UTC(2026, 6, 30) / 86400000));
+        });
+
+        it('matches the client for a user whose device is in the same zone', () => {
+            // What a London client computes: local-midnight Date, local day diff.
+            const clientDays = daysUntilTarget(LONDON_MIDNIGHT_30_JULY, new Date('2026-07-29T11:00:00.000Z'));
+            const serverDays = server.daysUntilTarget(LONDON_MIDNIGHT_30_JULY, NOW_UTC, 'Europe/London');
+            // Only assert equality when this machine IS on London time; otherwise
+            // just prove the server used the zone it was given.
+            if (new Date('2026-07-29T23:00:00.000Z').getDate() === 30) {
+                expect(serverDays).toBe(clientDays);
+            }
+            expect(serverDays).toBe(1);
+        });
+
+        it('handles a zone WEST of UTC too (New York midnight is the next UTC day)', () => {
+            // 30 July 2026 00:00 in New York = 2026-07-30T04:00Z. A UTC reader
+            // happens to agree here, but the zone must still be honoured.
+            expect(server.daysUntilTarget('2026-07-30T04:00:00.000Z', NOW_UTC, 'America/New_York')).toBe(1);
+        });
+
+        it('falls back to the runtime day on a missing or bogus timezone rather than throwing', () => {
+            expect(() => server.daysUntilTarget(LONDON_MIDNIGHT_30_JULY, NOW_UTC, null)).not.toThrow();
+            expect(() => server.daysUntilTarget(LONDON_MIDNIGHT_30_JULY, NOW_UTC, 'Not/AZone')).not.toThrow();
+        });
+
+        // The other operand: "today". Fixing only the deadline left a Tokyo
+        // user's server counting one day MORE than they do, under-reserving
+        // every target. The offset is read off their own picker-written rows.
+        it('infers the user\'s UTC offset from their own dated targets', () => {
+            const row = (iso: string) => [{ target_date: iso }] as any[];
+            expect(server.inferUtcOffsetMs(row('2026-07-29T23:00:00.000Z'))).toBe(3600000);        // +1 BST
+            expect(server.inferUtcOffsetMs(row('2026-07-29T15:00:00.000Z'))).toBe(9 * 3600000);    // +9 JST
+            expect(server.inferUtcOffsetMs(row('2026-07-30T04:00:00.000Z'))).toBe(-4 * 3600000);   // -4 EDT
+            expect(server.inferUtcOffsetMs(row('2026-07-30T00:00:00.000Z'))).toBe(0);              //  0 UTC
+            expect(server.inferUtcOffsetMs(row('2026-07-29T18:30:00.000Z'))).toBe(5.5 * 3600000);  // +5:30 IST
+        });
+
+        it('ignores bare-date and unparseable rows when inferring the offset', () => {
+            expect(server.inferUtcOffsetMs([{ target_date: '2026-08-28' }] as any[])).toBeNull();
+            expect(server.inferUtcOffsetMs([{ target_date: 'nonsense' }] as any[])).toBeNull();
+            expect(server.inferUtcOffsetMs([] as any[])).toBeNull();
+            // A bare date is skipped, the real instant behind it still counts.
+            expect(server.inferUtcOffsetMs(
+                [{ target_date: '2026-08-28' }, { target_date: '2026-07-29T23:00:00.000Z' }] as any[],
+            )).toBe(3600000);
+        });
+
+        it('gives a Tokyo user the SAME days-left they would count themselves', () => {
+            // 30 July 08:00 in Tokyo = 2026-07-29T23:00Z. To that user it is the
+            // 30th; a raw UTC server thinks it is still the 29th.
+            const tokyoNow = new Date('2026-07-29T23:00:00.000Z');
+            // Their target: 5 Aug local midnight in Tokyo = 2026-08-04T15:00Z.
+            const target = '2026-08-04T15:00:00.000Z';
+            const offset = server.inferUtcOffsetMs([{ target_date: target }] as any[]);
+            const today = server.todayDayNumber(tokyoNow, null, offset);
+
+            expect(server.daysUntilTarget(target, tokyoNow, null, today)).toBe(6);
+            // The regression, isolated to the "today" operand: the deadline is
+            // recovered correctly (5 Aug local) but "today" is read as the UTC
+            // day (29 Jul, while the user is already on the 30th), so the server
+            // counted 7 — a full extra day to spread the money over, holding back
+            // too little. The UTC day is pinned literally so this does not depend
+            // on the test machine's timezone.
+            const utcToday = Math.floor(Date.UTC(2026, 6, 29) / 86400000);
+            expect(server.daysUntilTarget(target, tokyoNow, null, utcToday)).toBe(7);
+        });
+
+        it('reads a bare date-only deadline identically in every zone', () => {
+            // No zone to honour — '2026-08-28' is the 28th for everyone.
+            for (const tz of ['Europe/London', 'America/New_York', 'Asia/Tokyo', 'UTC', null]) {
+                expect(server.daysUntilTarget('2026-08-28', NOW_UTC, tz)).toBe(30);
+            }
+        });
+    });
+
     it('agrees on the final daily figure, not just the reservation', () => {
         // £120/day allowance, one HIGH £1000 target 30 days out → £33.33/day held
         // back → £86.67/day left. Both sides must land on the same pennies.
@@ -568,6 +708,7 @@ describe('client/server parity — the reservation is identical on both sides', 
             NOW,
             null,
             allowanceMinor,
+            null,
         );
         const client = deriveGoalReserve({ goals, now: NOW, allowancePerDay: 120 });
 
