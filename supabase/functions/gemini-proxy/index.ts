@@ -12,7 +12,24 @@ const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
 // Cheaper tier (~3x input / ~6x output) for mechanical classification/summary
 // actions that need no flash-tier reasoning. Persona chat, verdicts, vision
 // scans and the strategic audit stay on DEFAULT_GEMINI_MODEL.
-const LITE_GEMINI_MODEL = 'gemini-2.5-flash-lite';
+//
+// ⚠️ DELIBERATELY THE `-latest` ALIAS, NOT A PINNED VERSION.
+//
+// This was pinned to 'gemini-2.5-flash-lite' until 2026-07-30, when Google
+// retired it: every call started returning 404 "no longer available to new
+// users". Because each caller below swallows its own errors and degrades
+// silently, that took out FOUR production features at once — chat (AI Whisper),
+// categorize_transactions, product_discovery and personality_summary — with no
+// alert and no user-visible cause. 'gemini-2.0-flash-lite' is retired too;
+// verified by direct generateContent calls that only the alias and
+// 'gemini-3.5-flash-lite' still answer.
+//
+// A pinned lite model WILL be retired again — that is the pattern for this
+// tier. The alias is the resilient choice precisely because the work here is
+// mechanical (classify, summarise, extract): small behavioural drift between
+// lite generations costs far less than another silent four-feature outage.
+// Anything where exact model behaviour matters must use DEFAULT_GEMINI_MODEL.
+const LITE_GEMINI_MODEL = 'gemini-flash-lite-latest';
 
 const AUDIT_CURRENCY_LOCALES: Record<string, string> = {
     GBP: 'en-GB',
@@ -1854,13 +1871,12 @@ Return ONLY valid JSON — no markdown fences, no extra text:
 {"verdict":string,"bands":[{"label":string,"from":number,"to":number,"what_you_get":string,"look_for":string,"compromise":string}],"avoid":string}`;
 
                 const wgModel = genAI.getGenerativeModel({
-                    // NOT LITE_GEMINI_MODEL ('gemini-2.5-flash-lite'): confirmed
-                    // live in production (2026-07-30) that Google retired it —
-                    // "no longer available to new users", 404 on every call. That
-                    // breaks every LITE_GEMINI_MODEL action in this file, not just
-                    // this one (see product_discovery below); scoped to
-                    // DEFAULT_GEMINI_MODEL here rather than touching the shared
-                    // constant, which is a separate fix outside this change.
+                    // Flash tier, NOT the lite tier the other free/metered actions
+                    // use. The lite tier is sized for mechanical work (classify,
+                    // extract, summarise); this action has to weigh a budget
+                    // against a category and articulate a real trade-off ("what
+                    // gives at this price"), which is judgement, not extraction.
+                    // Bounded instead by the 15/day server-side meter above.
                     model: DEFAULT_GEMINI_MODEL,
                     generationConfig: {
                         temperature: 0.4,
