@@ -32,6 +32,7 @@ import {
     resolveMarketplace,
     SUPPORTED_MARKETPLACES,
 } from '../supabase/functions/_shared/ebayMarketplace';
+import { EbaySearchCache } from '../supabase/functions/_shared/ebaySearchCache';
 
 const BAND = { minPrice: 100, maxPrice: 500, currency: 'GBP' };
 
@@ -243,6 +244,97 @@ describe('search queries are the only thing the model contributes', () => {
         expect(toSearchQuery('https://example.com')).toBeNull();
         expect(toSearchQuery(null)).toBeNull();
         expect(toSearchQuery(42)).toBeNull();
+    });
+});
+
+describe('search cache never reports a band it did not check', () => {
+    const T0 = 1_700_000_000_000;
+    const KEY = EbaySearchCache.key('EBAY_GB', 'seiko watch', 250, 1250);
+
+    function cache() {
+        return new EbaySearchCache({ ttlMs: 10 * 60 * 1000, maxEntries: 3 });
+    }
+
+    /** Products priced ascending, as normalizeEbayItems returns them. */
+    function priced(...values: number[]) {
+        return values.map((priceValue, i) => ({
+            itemId: `id-${i}`,
+            title: 'Seiko',
+            priceValue,
+            priceCurrency: 'GBP',
+            imageUrl: null,
+            buyUrl: 'https://www.ebay.co.uk/itm/1',
+            affiliate: true,
+            condition: null,
+        }));
+    }
+
+    it('serves any sub-band from a complete result', () => {
+        const c = cache();
+        c.write(KEY, priced(300, 400), { complete: true, bucketHi: 1250, now: T0 });
+        // Complete means we hold the whole bucket, so a high sub-band is a
+        // genuine empty rather than an unchecked one.
+        expect(c.read(KEY, 1250, T0)).toHaveLength(2);
+        expect(c.read(KEY, 500, T0)).toHaveLength(2);
+    });
+
+    it('refuses a sub-band above what a truncated page actually saw', () => {
+        const c = cache();
+        // A full page came back and the cheapest 50 were all under £500. We know
+        // nothing about £500–£1250 — reusing this entry there would tell the
+        // user their range is empty when we never looked.
+        c.write(KEY, priced(260, 310, 480), { complete: false, bucketHi: 1250, now: T0 });
+
+        expect(c.read(KEY, 1250, T0)).toBeNull();
+        expect(c.read(KEY, 481, T0)).toBeNull();
+        // At or below the observed ceiling the entry is a genuine superset.
+        expect(c.read(KEY, 480, T0)).toHaveLength(3);
+        expect(c.read(KEY, 400, T0)).toHaveLength(3);
+    });
+
+    it('never serves a truncated empty result', () => {
+        const c = cache();
+        c.write(KEY, [], { complete: false, bucketHi: 1250, now: T0 });
+        expect(c.read(KEY, 100, T0)).toBeNull();
+    });
+
+    it('serves a complete empty result — that is a real answer', () => {
+        const c = cache();
+        c.write(KEY, [], { complete: true, bucketHi: 1250, now: T0 });
+        expect(c.read(KEY, 1250, T0)).toEqual([]);
+    });
+
+    it('expires entries after the TTL so prices are never shown stale', () => {
+        const c = cache();
+        c.write(KEY, priced(300), { complete: true, bucketHi: 1250, now: T0 });
+        expect(c.read(KEY, 1250, T0 + 9 * 60 * 1000)).toHaveLength(1);
+        expect(c.read(KEY, 1250, T0 + 11 * 60 * 1000)).toBeNull();
+    });
+
+    it('evicts the oldest entry past maxEntries', () => {
+        const c = cache();
+        for (let i = 0; i < 5; i++) {
+            c.write(`k${i}`, priced(300), { complete: true, bucketHi: 1250, now: T0 });
+        }
+        expect(c.size).toBe(3);
+        expect(c.read('k0', 1250, T0)).toBeNull();
+        expect(c.read('k4', 1250, T0)).toHaveLength(1);
+    });
+
+    it('buckets bands outward so near-identical projections share a key', () => {
+        // Two users whose realistic figures differ by a few pounds must land on
+        // one key, or the cache never hits and every search costs a call.
+        expect(EbaySearchCache.bucket(120, 287)).toEqual({ lo: 100, hi: 300 });
+        expect(EbaySearchCache.bucket(122, 291)).toEqual({ lo: 100, hi: 300 });
+        // And the bucket always contains the requested band.
+        const { lo, hi } = EbaySearchCache.bucket(122, 291);
+        expect(lo).toBeLessThanOrEqual(122);
+        expect(hi).toBeGreaterThanOrEqual(291);
+    });
+
+    it('normalizes query casing and spacing into the key', () => {
+        expect(EbaySearchCache.key('EBAY_GB', '  Seiko   Watch ', 100, 300))
+            .toBe(EbaySearchCache.key('EBAY_GB', 'seiko watch', 100, 300));
     });
 });
 

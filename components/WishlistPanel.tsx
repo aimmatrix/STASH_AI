@@ -6,7 +6,7 @@
 //
 // Mounted on the personal goal detail screen when goals.kind = 'wishlist'.
 
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { MessageCircle, Sparkles } from 'lucide-react-native';
@@ -15,6 +15,7 @@ import { Text } from './Text';
 import { WishlistRealityCheck } from './WishlistRealityCheck';
 import { WishlistProducts } from './WishlistProducts';
 import { useTranslation } from '../context/LanguageContext';
+import { useUserRegion } from '../hooks/useUserRegion';
 import { useWishlistProjection } from '../hooks/useWishlistProjection';
 import { getWishlistGuidance, type WishlistGuidance } from '../lib/wishlistGuidance';
 import { getWishlistProducts, type WishlistProductsResult } from '../lib/wishlistProducts';
@@ -50,6 +51,20 @@ export function WishlistPanel({
     const { t, language } = useTranslation();
     const router = useRouter();
 
+    /**
+     * The user's ISO country code.
+     *
+     * Resolved from the hook rather than taken solely from the `region` prop:
+     * the prop is optional and the goal-detail screen does not pass it, which
+     * silently made every EUR user look like an unsupported market
+     * (resolveMarketplace('EUR', undefined) → null) and suppressed the whole
+     * listings card in Germany, France, Ireland, Italy, Spain and the
+     * Netherlands. Sourcing it here means no caller can forget it; an explicit
+     * prop still wins where one is passed.
+     */
+    const { region: resolvedRegion } = useUserRegion();
+    const effectiveRegion = region ?? resolvedRegion;
+
     const focus = useMemo(() => ({
         id: goalId,
         targetAmount,
@@ -73,9 +88,25 @@ export function WishlistPanel({
         ? projection.projectedAmount
         : targetAmount;
 
+    /**
+     * Drop everything item-specific when the panel is pointed at a different
+     * target. Without this, a component instance reused across goals (expo-
+     * router does not guarantee a remount) would keep showing the previous
+     * item's guidance and — worse — its listings and prices.
+     */
+    useEffect(() => {
+        setGuidance(null);
+        setGuidanceFailed(false);
+        setProducts(null);
+    }, [goalId]);
+
     const handleSuggest = useCallback(async () => {
         setGuidanceLoading(true);
         setGuidanceFailed(false);
+        // Clear last run's listings up front. A second press that fails, or one
+        // whose guidance yields no usable query, must not leave the previous
+        // run's prices on screen next to fresh guidance they no longer match.
+        setProducts(null);
         Analytics.wishlistAiSuggested({
             reachable: projection?.reachable ?? null,
             basis: projection?.basis ?? null,
@@ -88,7 +119,7 @@ export function WishlistPanel({
             realisticAmount,
             currencyCode,
             targetDate,
-            region,
+            region: effectiveRegion,
             language,
         });
 
@@ -114,7 +145,7 @@ export function WishlistPanel({
             // dismantled two cards further up the screen.
             maxPrice: realisticAmount,
             currencyCode,
-            region,
+            region: effectiveRegion,
         });
 
         Analytics.wishlistProductsFetched({
@@ -124,7 +155,7 @@ export function WishlistPanel({
             currency: found.currency,
         });
         setProducts(found);
-    }, [name, itemNote, targetAmount, realisticAmount, currencyCode, targetDate, region, language, projection]);
+    }, [name, itemNote, targetAmount, realisticAmount, currencyCode, targetDate, effectiveRegion, language, projection]);
 
     /**
      * Hand the whole situation to Atlas, pre-seeded, so the user's first message

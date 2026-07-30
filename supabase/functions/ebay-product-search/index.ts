@@ -52,6 +52,7 @@ import {
 } from '../_shared/auth.ts';
 import { resolveMarketplace } from '../_shared/ebayMarketplace.ts';
 import { normalizeEbayItems, type EbayProduct } from '../_shared/ebayItem.ts';
+import { EbaySearchCache } from '../_shared/ebaySearchCache.ts';
 
 const ALLOWED_ORIGINS = [
     'https://stashai.app',
@@ -179,50 +180,10 @@ async function getEbayToken(clientId: string, clientSecret: string): Promise<str
 
 // ── Result cache (per query, never per user) ─────────────────────────────────
 
-const searchCache = new Map<string, { at: number; products: EbayProduct[] }>();
-
-/**
- * Round the band outward to a coarse bucket so that users with near-identical
- * projections share a cache entry. Without this, every user's band is unique to
- * the penny and the cache would never hit.
- *
- * Rounds OUTWARD (floor the min, ceil the max) so the cached upstream result is
- * always a superset of what any user in the bucket needs; the exact per-user
- * band is then applied locally by normalizeEbayItems, which re-checks every
- * price. So bucketing widens the FETCH, never the answer the user sees.
- */
-function bucketBand(min: number, max: number): { lo: number; hi: number } {
-    const step = max <= 100 ? 10 : max <= 1000 ? 50 : 250;
-    return {
-        lo: Math.max(0, Math.floor(min / step) * step),
-        hi: Math.ceil(max / step) * step,
-    };
-}
-
-function cacheKey(marketplace: string, query: string, lo: number, hi: number): string {
-    return `${marketplace}|${query.toLowerCase().replace(/\s+/g, ' ').trim()}|${lo}-${hi}`;
-}
-
-function readCache(key: string): EbayProduct[] | null {
-    const hit = searchCache.get(key);
-    if (!hit) return null;
-    if (Date.now() - hit.at > SEARCH_TTL_MS) {
-        searchCache.delete(key);
-        return null;
-    }
-    return hit.products;
-}
-
-function writeCache(key: string, products: EbayProduct[]): void {
-    // Cheapest possible eviction: drop the oldest inserted key. Map preserves
-    // insertion order, and this cache is a latency/quota optimisation rather
-    // than a correctness mechanism, so exact LRU is not worth the bookkeeping.
-    if (searchCache.size >= SEARCH_CACHE_MAX_ENTRIES) {
-        const oldest = searchCache.keys().next().value;
-        if (oldest !== undefined) searchCache.delete(oldest);
-    }
-    searchCache.set(key, { at: Date.now(), products });
-}
+const searchCache = new EbaySearchCache({
+    ttlMs: SEARCH_TTL_MS,
+    maxEntries: SEARCH_CACHE_MAX_ENTRIES,
+});
 
 // ── Browse call ──────────────────────────────────────────────────────────────
 
@@ -348,12 +309,12 @@ Deno.serve(async (req: Request) => {
             return json(payload, 200, req);
         }
 
-        const { lo, hi } = bucketBand(minPrice, maxPrice);
-        const key = cacheKey(marketplace.id, query, lo, hi);
+        const { lo, hi } = EbaySearchCache.bucket(minPrice, maxPrice);
+        const key = EbaySearchCache.key(marketplace.id, query, lo, hi);
 
         // A cache hit costs eBay nothing, so it must not cost the user one of
         // their 20 daily searches either — checked before the meter.
-        const cached = readCache(key);
+        const cached = searchCache.read(key, maxPrice, Date.now());
         if (cached) {
             const payload: SearchResponse = {
                 status: cached.length > 0 ? 'ok' : 'empty',
@@ -362,7 +323,7 @@ Deno.serve(async (req: Request) => {
                 products: cached
                     .filter((p) => p.priceValue >= minPrice && p.priceValue <= maxPrice)
                     .slice(0, limit),
-                fetchedAt: new Date(searchCache.get(key)?.at ?? Date.now()).toISOString(),
+                fetchedAt: new Date(searchCache.fetchedAt(key) ?? Date.now()).toISOString(),
                 minPrice,
                 maxPrice,
                 currency: marketplace.currency,
@@ -443,7 +404,14 @@ Deno.serve(async (req: Request) => {
             maxPrice: hi,
             limit: EBAY_PAGE_SIZE,
         });
-        writeCache(key, bucketProducts);
+        // A short page means we have the whole bucket; a full one means eBay had
+        // more and we only hold the cheapest slice.
+        const rawCount = Array.isArray(summaries) ? summaries.length : 0;
+        searchCache.write(key, bucketProducts, {
+            complete: rawCount < EBAY_PAGE_SIZE,
+            bucketHi: hi,
+            now: Date.now(),
+        });
 
         const products = bucketProducts
             .filter((p) => p.priceValue >= minPrice && p.priceValue <= maxPrice)
