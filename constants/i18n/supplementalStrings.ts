@@ -66,6 +66,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Turn on nearby recommendations": "تفعيل التوصيات القريبة",
     "Turn off nearby recommendations": "إيقاف التوصيات القريبة",
     "Nearby recommendations — Pro feature": "توصيات قريبة — ميزة Pro",
+    // Map mode banner + destination currency conversion (2026-07-30)
+    "Map mode on": "وضع الخريطة مفعّل",
+    "Anything you send goes to Atlas, who will suggest places near you.": "كل ما ترسله يذهب إلى Atlas، الذي سيقترح أماكن قريبة منك.",
+    "Map mode on — Atlas will suggest places near you.": "وضع الخريطة مفعّل — سيقترح Atlas أماكن قريبة منك.",
+    "Turn off": "إيقاف",
+    "Here are some nearby spots that fit.": "إليك بعض الأماكن القريبة التي تناسبك.",
+    "Live exchange rate unavailable — budget shown as you typed it.": "سعر الصرف المباشر غير متاح — الميزانية معروضة كما كتبتها.",
     // ── Friends redesign (app/(tabs)/friends.tsx) ──
     "Accept request from {username}": "قبول الطلب من {username}",
     "Add": "إضافة",
@@ -1947,6 +1954,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Turn on nearby recommendations": "Empfehlungen in der Nähe einschalten",
     "Turn off nearby recommendations": "Empfehlungen in der Nähe ausschalten",
     "Nearby recommendations — Pro feature": "Empfehlungen in der Nähe — Pro-Funktion",
+    // Map mode banner + destination currency conversion (2026-07-30)
+    "Map mode on": "Kartenmodus aktiv",
+    "Anything you send goes to Atlas, who will suggest places near you.": "Alles, was du sendest, geht an Atlas, der dir Orte in deiner Nähe vorschlägt.",
+    "Map mode on — Atlas will suggest places near you.": "Kartenmodus aktiv — Atlas schlägt dir Orte in deiner Nähe vor.",
+    "Turn off": "Ausschalten",
+    "Here are some nearby spots that fit.": "Hier sind ein paar Orte in der Nähe, die passen.",
+    "Live exchange rate unavailable — budget shown as you typed it.": "Live-Wechselkurs nicht verfügbar — Budget wird so angezeigt, wie du es eingegeben hast.",
     // ── Friends redesign (app/(tabs)/friends.tsx) ──
     "Accept request from {username}": "Anfrage von {username} annehmen",
     "Add": "Hinzufügen",
@@ -3833,6 +3847,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Turn on nearby recommendations": "Activer les recommandations à proximité",
     "Turn off nearby recommendations": "Désactiver les recommandations à proximité",
     "Nearby recommendations — Pro feature": "Recommandations à proximité — fonctionnalité Pro",
+    // Map mode banner + destination currency conversion (2026-07-30)
+    "Map mode on": "Mode carte activé",
+    "Anything you send goes to Atlas, who will suggest places near you.": "Tout ce que vous envoyez va à Atlas, qui vous proposera des adresses près de vous.",
+    "Map mode on — Atlas will suggest places near you.": "Mode carte activé — Atlas vous proposera des adresses près de vous.",
+    "Turn off": "Désactiver",
+    "Here are some nearby spots that fit.": "Voici quelques adresses à proximité qui correspondent.",
+    "Live exchange rate unavailable — budget shown as you typed it.": "Taux de change en direct indisponible — budget affiché tel que vous l'avez saisi.",
     // ── Friends redesign (app/(tabs)/friends.tsx) ──
     "Accept request from {username}": "Accepter la demande de {username}",
     "Add": "Ajouter",
@@ -5720,6 +5741,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Turn on nearby recommendations": "Activar recomendaciones cercanas",
     "Turn off nearby recommendations": "Desactivar recomendaciones cercanas",
     "Nearby recommendations — Pro feature": "Recomendaciones cercanas — función Pro",
+    // Map mode banner + destination currency conversion (2026-07-30)
+    "Map mode on": "Modo mapa activado",
+    "Anything you send goes to Atlas, who will suggest places near you.": "Todo lo que envíes irá a Atlas, que te sugerirá sitios cerca de ti.",
+    "Map mode on — Atlas will suggest places near you.": "Modo mapa activado — Atlas te sugerirá sitios cerca de ti.",
+    "Turn off": "Desactivar",
+    "Here are some nearby spots that fit.": "Aquí tienes algunos sitios cercanos que encajan.",
+    "Live exchange rate unavailable — budget shown as you typed it.": "Tipo de cambio en vivo no disponible — el presupuesto se muestra tal como lo escribiste.",
     // ── Friends redesign (app/(tabs)/friends.tsx) ──
     "Accept request from {username}": "Aceptar solicitud de {username}",
     "Add": "Añadir",
@@ -7607,6 +7635,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Turn on nearby recommendations": "Attiva i consigli nelle vicinanze",
     "Turn off nearby recommendations": "Disattiva i consigli nelle vicinanze",
     "Nearby recommendations — Pro feature": "Consigli nelle vicinanze — funzione Pro",
+    // Map mode banner + destination currency conversion (2026-07-30)
+    "Map mode on": "Modalità mappa attiva",
+    "Anything you send goes to Atlas, who will suggest places near you.": "Tutto ciò che invii va ad Atlas, che ti suggerirà posti vicino a te.",
+    "Map mode on — Atlas will suggest places near you.": "Modalità mappa attiva — Atlas ti suggerirà posti vicino a te.",
+    "Turn off": "Disattiva",
+    "Here are some nearby spots that fit.": "Ecco alcuni posti nelle vicinanze che rientrano nel budget.",
+    "Live exchange rate unavailable — budget shown as you typed it.": "Tasso di cambio in tempo reale non disponibile — budget mostrato come l'hai digitato.",
     // ── Friends redesign (app/(tabs)/friends.tsx) ──
     "Accept request from {username}": "Accetta la richiesta di {username}",
     "Add": "Aggiungi",
@@ -9493,6 +9528,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Turn on nearby recommendations": "Aanbevelingen in de buurt inschakelen",
     "Turn off nearby recommendations": "Aanbevelingen in de buurt uitschakelen",
     "Nearby recommendations — Pro feature": "Aanbevelingen in de buurt — Pro-functie",
+    // Map mode banner + destination currency conversion (2026-07-30)
+    "Map mode on": "Kaartmodus aan",
+    "Anything you send goes to Atlas, who will suggest places near you.": "Alles wat je stuurt gaat naar Atlas, die plekken bij jou in de buurt voorstelt.",
+    "Map mode on — Atlas will suggest places near you.": "Kaartmodus aan — Atlas stelt plekken bij jou in de buurt voor.",
+    "Turn off": "Uitschakelen",
+    "Here are some nearby spots that fit.": "Hier zijn een paar plekken in de buurt die passen.",
+    "Live exchange rate unavailable — budget shown as you typed it.": "Live wisselkoers niet beschikbaar — budget wordt getoond zoals je het hebt ingevoerd.",
     // ── Friends redesign (app/(tabs)/friends.tsx) ──
     "Accept request from {username}": "Verzoek van {username} accepteren",
     "Add": "Toevoegen",
@@ -11380,6 +11422,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Turn on nearby recommendations": "Yakındaki önerileri aç",
     "Turn off nearby recommendations": "Yakındaki önerileri kapat",
     "Nearby recommendations — Pro feature": "Yakındaki öneriler — Pro özelliği",
+    // Map mode banner + destination currency conversion (2026-07-30)
+    "Map mode on": "Harita modu açık",
+    "Anything you send goes to Atlas, who will suggest places near you.": "Gönderdiğin her şey Atlas'a gider; sana yakın mekanlar önerir.",
+    "Map mode on — Atlas will suggest places near you.": "Harita modu açık — Atlas sana yakın mekanlar önerecek.",
+    "Turn off": "Kapat",
+    "Here are some nearby spots that fit.": "İşte bütçene uyan yakınlardaki bazı mekanlar.",
+    "Live exchange rate unavailable — budget shown as you typed it.": "Canlı döviz kuru kullanılamıyor — bütçe yazdığın gibi gösteriliyor.",
     // ── Friends redesign (app/(tabs)/friends.tsx) ──
     "Accept request from {username}": "{username} kullanıcısından gelen isteği kabul et",
     "Add": "Ekle",
