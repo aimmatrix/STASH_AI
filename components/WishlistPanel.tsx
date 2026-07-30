@@ -136,7 +136,10 @@ export function WishlistPanel({
 
     return (
         <View style={styles.wrap}>
-            {loading && !projection ? (
+            {/* `loading` alone, not `loading && !projection`: the projection is
+                now withheld until the data is in, so the old form could never
+                pick the spinner and the card rendered a premature verdict. */}
+            {loading ? (
                 <View style={styles.loadingCard}>
                     <ActivityIndicator color="#10B981" />
                 </View>

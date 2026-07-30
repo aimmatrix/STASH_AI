@@ -177,11 +177,18 @@ export default function NewGoalScreen() {
     // no question to answer, and a card that says "we don't know" while the
     // user is still typing reads as a fault rather than as a prompt.
     const parsedAmount = parseMoneyInput(targetAmount);
+    // Wait for a COMPLETE question before answering one. The date toggle
+    // defaults on for a want, so between opening the form and picking a day
+    // `hasDate` is true while `targetDate` is still empty — which reads as an
+    // undated target, judged against the five-year horizon instead of a
+    // deadline, and answers "you can get there" about a date the user has not
+    // chosen yet. Withhold the preview until the input it depends on exists.
+    const awaitingDate = hasDate && !targetDate;
     const projectionFocus = useMemo(
-        () => (isWishlist && Number.isFinite(parsedAmount) && parsedAmount > 0
+        () => (isWishlist && !awaitingDate && Number.isFinite(parsedAmount) && parsedAmount > 0
             ? { id: null, targetAmount: parsedAmount, currentAmount: 0, targetDate: hasDate ? targetDate : null, priority }
             : null),
-        [isWishlist, parsedAmount, hasDate, targetDate, priority],
+        [isWishlist, awaitingDate, parsedAmount, hasDate, targetDate, priority],
     );
     const { projection } = useWishlistProjection(projectionFocus);
 
@@ -712,7 +719,16 @@ export default function NewGoalScreen() {
                         />
                     </View>
 
-                    {/* Shared Goal Toggle */}
+                    {/* Shared Goal Toggle — hidden for a want.
+                        A shared row opens SharedGoalDetailScreen, and WishlistPanel
+                        mounts only on the personal one, so sharing a want silently
+                        threw away the entire feature it was created for: no reality
+                        check, no AI Suggest, no Atlas handoff. Offering a toggle
+                        that quietly deletes the point of the screen is worse than
+                        not offering it — and "I want a watch" is a personal
+                        statement anyway. Shared wants can come back when the shared
+                        detail screen can host the panel. */}
+                    {!isWishlist && (
                     <View style={styles.section}>
                         <View style={styles.toggleRow}>
                             <View style={styles.toggleLabelGroup}>
@@ -743,6 +759,7 @@ export default function NewGoalScreen() {
                             </View>
                         )}
                     </View>
+                    )}
 
                     {/* The honest answer, live, before they commit to it.
                         Same component the item itself renders, so the verdict
