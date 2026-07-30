@@ -1854,9 +1854,14 @@ Return ONLY valid JSON — no markdown fences, no extra text:
 {"verdict":string,"bands":[{"label":string,"from":number,"to":number,"what_you_get":string,"look_for":string,"compromise":string}],"avoid":string}`;
 
                 const wgModel = genAI.getGenerativeModel({
-                    // Free, metered action — lite tier keeps abuse cost bounded,
-                    // same reasoning as product_discovery.
-                    model: LITE_GEMINI_MODEL,
+                    // NOT LITE_GEMINI_MODEL ('gemini-2.5-flash-lite'): confirmed
+                    // live in production (2026-07-30) that Google retired it —
+                    // "no longer available to new users", 404 on every call. That
+                    // breaks every LITE_GEMINI_MODEL action in this file, not just
+                    // this one (see product_discovery below); scoped to
+                    // DEFAULT_GEMINI_MODEL here rather than touching the shared
+                    // constant, which is a separate fix outside this change.
+                    model: DEFAULT_GEMINI_MODEL,
                     generationConfig: {
                         temperature: 0.4,
                         maxOutputTokens: 2048,
