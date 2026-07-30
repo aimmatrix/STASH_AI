@@ -6,6 +6,7 @@
 // see lib/nearbyTypes.ts's NearbyVenue for the fields these read.
 
 import { SUPPORTED_CURRENCIES, type CurrencyCode } from '../constants/Currencies';
+import { formatIsolatedAmount } from './currencyBidi';
 import { translateUiString } from './i18n/translationStore';
 import type { NearbyVenue } from './nearbyTypes';
 
@@ -50,9 +51,11 @@ export function formatVenuePrice(
     const range = venue.price_range;
     if (range && typeof range.start === 'number') {
         const sym = symbolFor(range.currency);
-        const priceSegment = range.end != null
-            ? `${sym}${range.start}–${range.end}`
-            : `${sym}${range.start}+`;
+        // Isolated: an Arabic symbol (AED, OMR) otherwise flips the range, and a
+        // Dubai venue's real 50–100 reads as "100–50". See lib/currencyBidi.ts.
+        const priceSegment = formatIsolatedAmount(sym, range.end != null
+            ? `${range.start}–${range.end}`
+            : `${range.start}+`);
         return fillTemplate('{price} typical', { '{price}': priceSegment });
     }
     if (typeof venue.price_level === 'number') {

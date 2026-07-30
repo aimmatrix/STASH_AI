@@ -20,11 +20,20 @@
 import {
     buildNearbyFx,
     currencyForDestination,
-    describeNearbyFx,
+    describeNearbyFx as describeNearbyFxRaw,
     nearbyFxUnavailableNote,
     roundConvertedAmount,
 } from '../lib/nearbyFx';
 import { resolveGroupNearbyBudget } from '../lib/groupNearbyBudget';
+import { stripIsolates } from '../lib/currencyBidi';
+
+// The conversion line's two amounts carry invisible LTR isolates so an Arabic
+// destination symbol can't render the line inside out (lib/currencyBidi.ts).
+// These assertions are about the figures, so they read the VISIBLE text.
+const describeNearbyFx: typeof describeNearbyFxRaw = (data, fallbackSymbol) => {
+    const out = describeNearbyFxRaw(data, fallbackSymbol);
+    return out == null ? out : stripIsolates(out);
+};
 
 jest.mock('../lib/i18n/translationStore', () => ({
     // Identity translation — these assertions are about the maths and the

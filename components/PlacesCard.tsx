@@ -46,7 +46,7 @@ export const PlacesCard = ({ data, currencySymbol, containerStyle, testID }: Pla
                 </Text>
                 {budgetLabel ? (
                     <View style={styles.budgetChip}>
-                        <Text style={styles.budgetChipText} numberOfLines={1}>
+                        <Text style={styles.budgetChipText} numberOfLines={1} testID="places-card-budget">
                             {budgetLabel}
                         </Text>
                     </View>

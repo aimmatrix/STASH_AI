@@ -225,6 +225,18 @@ jest.mock('../lib/supabase', () => {
 
 // ---------- IMPORT under test (after mocks!) ----------
 import GoalChatScreen, { deriveDisplayName, deriveInitials } from '../app/goal-chat/[id]';
+import { stripIsolates } from '../lib/currencyBidi';
+
+/**
+ * Read what the user actually SEES from a rendered node. Currency amounts carry
+ * invisible bidi marks (lib/currencyBidi.ts) so an Arabic symbol can't flip
+ * them; an exact-text query would miss on characters nobody can read.
+ */
+const visibleTextOf = (element: any): string => {
+    const children = element?.props?.children;
+    const raw = Array.isArray(children) ? children.join('') : String(children ?? '');
+    return stripIsolates(raw);
+};
 
 function resetMockGoalChat() {
     mockGoalChat.messages = [];
@@ -475,7 +487,7 @@ describe('GoalChatScreen — Nearby venue card', () => {
         // Venue names and the budget chip come from the payload, never the prose.
         await findByText('Patty Place');
         await findByText('Bun & Co');
-        await findByText('£50 for 3 · £16.67 each');
+        expect(visibleTextOf(await findByTestId('places-card-budget'))).toBe('£50 for 3 · £16.67 each');
     });
 
     // Destination search: the conversion line is echoed from the server's fx
@@ -495,9 +507,8 @@ describe('GoalChatScreen — Nearby venue card', () => {
                 },
             },
         ];
-        const { findByTestId, findByText } = render(<GoalChatScreen />);
-        await findByTestId('places-card-fx');
-        await findByText('£20 ≈ €23 · Paris, France');
+        const { findByTestId } = render(<GoalChatScreen />);
+        expect(visibleTextOf(await findByTestId('places-card-fx'))).toBe('£20 ≈ €23 · Paris, France');
     });
 
     it('renders no conversion line on an ordinary nearby card', async () => {

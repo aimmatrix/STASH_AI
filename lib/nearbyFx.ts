@@ -9,14 +9,16 @@
 // lib/groupNearbyBudget.ts ↔ nearby.ts::resolveNearbyBudget and
 // lib/splitMath.ts ↔ _shared/splitMath.ts. Change one, change the other.
 //
-// Only the PURE helpers are mirrored. fetchNearbyFxRate is server-only on
-// purpose: the client's own FX provider (open.er-api.com, used for display) must
-// not creep into server money maths, and vice versa.
+// Only the PURE helpers are mirrored. Rate FETCHING is server-only on purpose —
+// the client never sources a rate for a Nearby budget, it renders the one the
+// server echoed. (The server tries Frankfurter first, then open.er-api.com,
+// which has the Gulf/North-African pairs ECB doesn't publish.)
 //
 // describeNearbyFx is client-only — it turns the server's echoed figures into
 // the card's conversion line and never recomputes a rate or an amount.
 
 import { SUPPORTED_CURRENCIES, type CurrencyCode } from '../constants/Currencies';
+import { formatIsolatedAmount } from './currencyBidi';
 import { translateUiString } from './i18n/translationStore';
 import type { NearbyFx, NearbyPlacesData } from './nearbyTypes';
 
@@ -174,8 +176,11 @@ export function describeNearbyFx(
     const fromSym = fx.from_currency && SUPPORTED_CURRENCIES[fx.from_currency as CurrencyCode]
         ? symbolFor(fx.from_currency)
         : fallbackFromSymbol;
-    const left = `${fromSym}${trimAmount(fx.original_amount)}`;
-    const right = `${symbolFor(fx.to_currency)}${trimAmount(fx.converted_amount)}`;
+    // Each side isolated: a destination with an Arabic symbol (Dubai's AED)
+    // otherwise renders the whole line inside out — "122د.إ ≈ £25 · Dubai"
+    // instead of "£25 ≈ د.إ122 · Dubai". See lib/currencyBidi.ts.
+    const left = formatIsolatedAmount(fromSym, trimAmount(fx.original_amount));
+    const right = formatIsolatedAmount(symbolFor(fx.to_currency), trimAmount(fx.converted_amount));
     const conversion = `${left} ≈ ${right}`;
     return destination ? `${conversion} · ${destination}` : conversion;
 }

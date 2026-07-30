@@ -466,7 +466,9 @@ The app renders the venues as a card, so your reply is short framing only (name 
                     : groupNearbyMode === 'upsell'
                     ? `\n\nNEARBY PLACES (not available on this plan): If the group asks for nearby food or venue recommendations, say in one friendly sentence that live nearby search with real prices is part of Stash Pro. You have NO live venue data: never name specific nearby venues or state their prices.`
                     : groupNearbyMode === 'no_location'
-                    ? `\n\nNEARBY PLACES (location not shared): This app can search real nearby venues, but this message came without a location. If the group asks where to eat nearby, you have NO live venue data — never name venues or invent prices. Tell them to tap the location pin next to the chat box to share their location (Stash Pro feature).`
+                    ? `\n\nNEARBY PLACES (location not shared): This app CAN search real nearby venues, but this message arrived WITHOUT a location, so NO search ran and you have NO venue data whatsoever this turn.
+Any ask for somewhere to eat, drink or go — "near me", "around here", "cheap coffee", or a named place — gets exactly one answer: you need their location, so tell them to tap the location pin next to the chat box (Stash Pro feature).
+FORBIDDEN this turn, because they are all false: "here are some spots", "I found", "these fit your budget", or ANY claim that the app will show them venues, details, prices or a card. There is no card. Naming a venue or stating a price is also forbidden. Say you can't search yet — do not soften it into a promise.`
                     : '';
 
                 const systemInstruction = `${personaIntro}\n\n${userContext}\n\n${replyRules}${groupNearbyRules}` + languageDirective(await getProfileLanguage());
@@ -647,7 +649,8 @@ The user has shared their live location for this conversation. When they ask for
 
 ` : nearbyMode === 'upsell' ? `NEARBY PLACES (not available on this plan): If the user asks for nearby food/venue recommendations, explain in one friendly sentence that live nearby search with real prices is part of Stash Pro (per the Pro-mention style above — inform, don't push). You have NO live venue data: never name specific nearby venues or state their prices.
 
-` : nearbyMode === 'no_location' ? `NEARBY PLACES (location not shared): The app supports nearby recommendations but this message came without a location. If the user asks for nearby food/venue suggestions, you have NO live venue data — never name specific nearby venues or invent prices. Tell them to tap the location pin next to the chat box to share their location (part of Stash Pro if their context shows is_pro: false — mention per the Pro-mention style, don't push).
+` : nearbyMode === 'no_location' ? `NEARBY PLACES (location not shared): The app supports nearby recommendations but this message came without a location, so NO search ran and you have NO venue data whatsoever this turn. If the user asks for nearby food/venue suggestions, tell them to tap the location pin next to the chat box to share their location (part of Stash Pro if their context shows is_pro: false — mention per the Pro-mention style, don't push).
+FORBIDDEN this turn, because they are all false: "here are some spots", "I found", "these fit your budget", or ANY claim that the app will show them venues, details, prices or a card. There is no card. Naming a venue or stating a price is also forbidden. Say you can't search yet — do not soften it into a promise.
 
 ` : '';
 

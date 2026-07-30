@@ -17,10 +17,18 @@
  */
 
 import {
-    describeGroupBudget,
+    describeGroupBudget as describeGroupBudgetRaw,
     formatBudgetAmount,
     resolveGroupNearbyBudget,
 } from '../lib/groupNearbyBudget';
+import { stripIsolates } from '../lib/currencyBidi';
+
+// The chip's amounts carry invisible LTR isolates so an Arabic currency symbol
+// can't flip them (lib/currencyBidi.ts) — compare the VISIBLE text here.
+const describeGroupBudget: typeof describeGroupBudgetRaw = (data, symbol) => {
+    const out = describeGroupBudgetRaw(data, symbol);
+    return out == null ? out : stripIsolates(out);
+};
 
 jest.mock('../lib/i18n/translationStore', () => ({
     // Identity translation — these assertions are about the maths and the

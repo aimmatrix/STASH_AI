@@ -161,36 +161,83 @@ export function buildNearbyFx(params: {
 
 const FX_TIMEOUT_MS = 6000;
 
-/**
- * Live rate via Frankfurter — the SAME provider the `fetch_exchange_rate`
- * action already uses, deliberately not the client's open.er-api.com (client
- * for display, server for server maths). Never throws: any failure returns null
- * and the caller falls back to an unconverted search.
- */
-export async function fetchNearbyFxRate(from: string, to: string): Promise<number | null> {
-    const f = from.trim().toUpperCase();
-    const t = to.trim().toUpperCase();
-    if (f.length !== 3 || t.length !== 3 || f === t) return null;
+/** A rate is only usable if it's a real positive number. */
+function usableRate(rate: unknown): number | null {
+    return typeof rate === 'number' && Number.isFinite(rate) && rate > 0 ? rate : null;
+}
 
+/** Frankfurter's shape: `{ rates: { EUR: 1.17 } }`. Pure — tested directly. */
+export function parseFrankfurterRate(data: any, to: string): number | null {
+    return usableRate(data?.rates?.[to]);
+}
+
+/**
+ * open.er-api.com's shape: `{ result: "success", rates: { AED: 4.67 } }`. A
+ * non-success envelope is discarded even when it carries a rates object — pure,
+ * tested directly.
+ */
+export function parseErApiRate(data: any, to: string): number | null {
+    if (data?.result !== 'success') return null;
+    return usableRate(data?.rates?.[to]);
+}
+
+/**
+ * One JSON GET under its own abort timeout. Never throws: a non-2xx, a parse
+ * failure, or an abort all resolve to null so the caller can try the next
+ * provider (or give up) without a try/catch of its own.
+ */
+async function fetchFxJson(url: string, label: string): Promise<any | null> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), FX_TIMEOUT_MS);
     try {
-        const res = await fetch(`https://api.frankfurter.app/latest?from=${f}&to=${t}`, {
-            signal: controller.signal,
-        });
+        const res = await fetch(url, { signal: controller.signal });
         if (!res.ok) {
-            console.warn('[gemini-proxy] nearby fx rate HTTP error', { status: res.status, from: f, to: t });
+            console.warn('[gemini-proxy] nearby fx HTTP error', { provider: label, status: res.status });
             return null;
         }
-        const data = await res.json();
-        const rate = data?.rates?.[t];
-        return typeof rate === 'number' && Number.isFinite(rate) && rate > 0 ? rate : null;
+        return await res.json();
     } catch (e) {
-        console.warn('[gemini-proxy] nearby fx rate fetch failed', {
+        console.warn('[gemini-proxy] nearby fx fetch failed', {
+            provider: label,
             message: e instanceof Error ? e.message : String(e),
         });
         return null;
     } finally {
         clearTimeout(timer);
     }
+}
+
+/**
+ * Live rate, Frankfurter first and open.er-api.com second.
+ *
+ * Frankfurter is ECB-derived and simply has no AED, SAR, QAR, MAD, EGP or VND —
+ * which silently made every Dubai/Riyadh/Doha/Marrakech/Cairo/Hanoi search
+ * unconvertible no matter how well the rest of the path worked. The fallback is
+ * the same provider the client already uses for display; it is consulted ONLY
+ * when the primary yields nothing, so ECB stays the source of truth for the
+ * pairs it covers.
+ *
+ * Never throws. Worst case is two sequential timeouts (~12s) when both providers
+ * hang; the common fallback case — Frankfurter answering "no such pair"
+ * promptly — costs one fast round trip. A null return means the caller runs an
+ * unconverted search and flags `fx_unavailable`: FX never blocks venues.
+ */
+export async function fetchNearbyFxRate(from: string, to: string): Promise<number | null> {
+    const f = from.trim().toUpperCase();
+    const t = to.trim().toUpperCase();
+    // Strictly alphabetic, not merely 3 characters: `to` can originate in
+    // Google's own priceRange.currency, and the fallback interpolates the code
+    // into a URL PATH segment where "../" would be a 3-character surprise.
+    if (!/^[A-Z]{3}$/.test(f) || !/^[A-Z]{3}$/.test(t) || f === t) return null;
+
+    const primary = await fetchFxJson(`https://api.frankfurter.app/latest?from=${f}&to=${t}`, 'frankfurter');
+    const primaryRate = primary ? parseFrankfurterRate(primary, t) : null;
+    if (primaryRate != null) return primaryRate;
+
+    const fallback = await fetchFxJson(`https://open.er-api.com/v6/latest/${f}`, 'open.er-api');
+    const fallbackRate = fallback ? parseErApiRate(fallback, t) : null;
+    if (fallbackRate != null) return fallbackRate;
+
+    console.warn('[gemini-proxy] nearby fx rate unavailable from both providers', { from: f, to: t });
+    return null;
 }
