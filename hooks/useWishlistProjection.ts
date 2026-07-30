@@ -186,6 +186,16 @@ export function useWishlistProjection(
     const projection = useMemo(() => {
         if (!focus) return null;
         if (!(Number(focus.targetAmount) > 0)) return null;
+        // NOTHING until the inputs are actually in. `capacity` is null until the
+        // profile read returns, and a null capacity means basis
+        // 'unknown_capacity' — so emitting a projection here made the card flash
+        // "we need one more thing, add your income and budget" at a user whose
+        // income is on file, before correcting itself a beat later. A money
+        // answer that is briefly and confidently wrong is worse than one that is
+        // briefly absent, and it also let AI Suggest fire against the asking
+        // price instead of the realistic figure. The caller renders its spinner
+        // while this is null.
+        if (loading) return null;
 
         const focusId = focus.id ?? PROSPECTIVE_TARGET_ID;
         const focusRow: ProjectionTarget = {
@@ -209,7 +219,7 @@ export function useWishlistProjection(
             targets,
             focusId,
         });
-    }, [focus, competing, capacity]);
+    }, [focus, competing, capacity, loading]);
 
     return { projection, capacity, loading, refresh };
 }
