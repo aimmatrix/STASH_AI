@@ -1634,6 +1634,24 @@ export default function DashboardScreen() {
   // that same result to explain the number; deriving a second opinion here, or
   // subtracting again, would double-count the reserve and show wrong money.
   const goalReserve = data?.goalReserve;
+  // Optimistic so the toggle feels instant; reverted on failure and reconciled
+  // by the refetch, which re-derives the number through the same gate.
+  const [reserveOverride, setReserveOverride] = useState<boolean | null>(null);
+  const goalReserveApplied = reserveOverride ?? data?.goalReserveApplied ?? true;
+
+  const handleToggleGoalReserve = useCallback(async (next: boolean) => {
+    if (!user?.id) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    setReserveOverride(next);
+    const { error } = await supabase
+      .from('profiles')
+      .update({ sts_reserve_basis: next })
+      .eq('id', user.id);
+    if (error) { setReserveOverride(null); return; }
+    // The headline itself is derived in useDashboardData, so it only moves
+    // once the pipeline re-runs against the new flag.
+    refetch();
+  }, [user?.id, refetch]);
 
   // Start a Solon voice call from the dashboard. Mirrors chat.tsx startCall's
   // gating EXACTLY (Pro = unlimited; a free user gets ONE call in their first 7
@@ -2269,6 +2287,8 @@ export default function DashboardScreen() {
                 stretchHorizonDays={data.stretchHorizonDays}
                 safeToSpendPages={safeToSpendPages}
                 goalReserve={goalReserve}
+                goalReserveApplied={goalReserveApplied}
+                onToggleGoalReserve={handleToggleGoalReserve}
                 loggingStreak={loggingStreak}
                 leftAction={
                   !editMode ? (

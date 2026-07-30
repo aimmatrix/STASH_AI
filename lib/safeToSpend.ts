@@ -174,6 +174,19 @@ export interface SafeToSpendInputs {
      *  Shared-goal priority is per-viewer and is NOT on the goal row — always
      *  pass this alongside `goals` (see lib/goalPriority.resolveGoalPriority). */
     goalPriorityPrefs?: Map<string, GoalPriority> | Record<string, GoalPriority>;
+    /**
+     * `profiles.sts_reserve_basis` — whether targets may hold money back out of
+     * the daily number. Defaults to TRUE, which is both the column default and
+     * the behaviour before the column existed, so an omitted or unreadable
+     * value can never hand the user a bigger number to spend than the server
+     * believes they have.
+     *
+     * When false the reservation is still COMPUTED — the hero card shows what
+     * targets would ask for, so the choice is legible — it is simply not
+     * subtracted. The identical gate lives in the cashflow-summary edge
+     * function; change one, change both.
+     */
+    reserveForTargets?: boolean;
 }
 
 export interface SafeToSpendResult {
@@ -213,15 +226,22 @@ export interface SafeToSpendResult {
     upcomingBillsReserve: number;
     /**
      * Priority-weighted target reservation actually taken off the daily
-     * allowance (0 when no `goals` input was provided). Capped at
+     * allowance. 0 when no `goals` input was provided, AND 0 when the user has
+     * opted out via `reserveForTargets` — this is what was really subtracted,
+     * so it is always safe to reconcile the headline against it. Capped at
      * GOAL_RESERVE_MAX_FRACTION of the allowance — read `goalReserve.capped` to
      * find out whether the user's targets asked for more than they can have.
      */
     goalReservePerDay: number;
-    /** The full reservation breakdown: what each target asked for, what was
-     *  applied, whether the cap bound, and the per-target lines. Surfaces the
-     *  cap rather than silently clamping it. */
+    /** The full reservation breakdown: what each target asked for, what the cap
+     *  allowed, whether it bound, and the per-target lines. Computed even when
+     *  the user has opted out — `goalReserve.appliedPerDay` is then what WOULD
+     *  be held back, so the UI can show the cost of switching it back on.
+     *  Reconcile the headline with `goalReservePerDay`, never with this. */
     goalReserve: GoalReserveResult;
+    /** Whether `goalReserve` was actually subtracted. False when the user opted
+     *  out (`reserveForTargets: false`) or nothing qualified. */
+    goalReserveApplied: boolean;
     /** Which constraint produced the headline: 'budget' = budget pace,
      *  'cash' = the liquid-cash cap (or stretch mode, which is cash-based by
      *  definition), null = no cash input was provided so only budget pace ran. */
@@ -597,7 +617,12 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
         homeCurrency: inputs.homeCurrency,
         allowancePerDay: dailyAllowance,
     });
-    if (goalReserve.appliedPerDay > 0) {
+    // The opt-out gates only the SUBTRACTION, never the computation: the card
+    // still needs to show what targets would ask for so turning it back on is
+    // an informed choice. Undefined means reserve — see reserveForTargets.
+    const reserveForTargets = inputs.reserveForTargets !== false;
+    const goalReserveApplied = reserveForTargets && goalReserve.appliedPerDay > 0;
+    if (goalReserveApplied) {
         dailyAllowance = Math.max(0, dailyAllowance - goalReserve.appliedPerDay);
         safeToSpend = dailyAllowance <= 0 ? 0 : Math.max(0, dailyAllowance - todaySpending);
     }
@@ -615,8 +640,9 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
         cycleBudget,
         payCycle,
         upcomingBillsReserve,
-        goalReservePerDay: goalReserve.appliedPerDay,
+        goalReservePerDay: goalReserveApplied ? goalReserve.appliedPerDay : 0,
         goalReserve,
+        goalReserveApplied,
         limitingConstraint,
     };
 }

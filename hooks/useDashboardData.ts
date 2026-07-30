@@ -103,6 +103,11 @@ export interface DashboardData {
      *  reduce the allowance.
      *  Optional: absent on pre-existing cached snapshots and demo data. */
     goalReserve?: GoalReserveResult;
+    /** Whether that reservation was actually subtracted from safeToSpend /
+     *  dailyAllowance. False when the user opted out via
+     *  profiles.sts_reserve_basis — the breakdown above is then what WOULD be
+     *  held back. Optional: absent on cached snapshots and demo data. */
+    goalReserveApplied?: boolean;
 }
 
 export interface SafeToSpendPagerPage {
@@ -360,6 +365,24 @@ export function useDashboardData() {
             const now = new Date();
             const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
             const thirtyDaysAgoISO = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString();
+
+            // The reserve opt-out is fetched SEPARATELY, never folded into the
+            // profile select above. That select falls back to a much smaller
+            // column list on any error — so if sts_reserve_basis were in it and
+            // the migration had not been applied yet, every user would silently
+            // drop to the fallback and lose next_payday / pay_day /
+            // working_days_only / stretch_horizon_days, changing their
+            // safe-to-spend. Isolated here, a missing column costs nothing: the
+            // flag reads undefined and the reservation stays on.
+            const reserveFlagPromise = (async () => {
+                const { data, error } = await supabase
+                    .from('profiles')
+                    .select('sts_reserve_basis')
+                    .eq('id', user.id)
+                    .maybeSingle();
+                if (error) return undefined;
+                return (data as { sts_reserve_basis?: boolean | null } | null)?.sts_reserve_basis ?? undefined;
+            })();
 
             // Profile fetch runs concurrently with profile-independent queries.
             const profilePromise = (async () => {
@@ -659,6 +682,10 @@ export function useDashboardData() {
                 // wallet above is never charged a second time.
                 goals: goalReserveInputs.goals,
                 goalPriorityPrefs: goalReserveInputs.prefs,
+                // Anything but an explicit false reserves, so a profile row
+                // predating the column keeps today's (smaller, truthful)
+                // number rather than silently gaining spending money.
+                reserveForTargets: (await reserveFlagPromise) !== false,
             });
 
             // Calculate Total Spent This Month (sum of real outflows).
@@ -1087,6 +1114,7 @@ export function useDashboardData() {
                 safeToSpendDisplayTotal,
                 upcomingBillsReserve: sts.upcomingBillsReserve,
                 goalReserve: sts.goalReserve,
+                goalReserveApplied: sts.goalReserveApplied,
             };
 
             // Cache the server snapshot WITHOUT offline overlay so a later

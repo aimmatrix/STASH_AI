@@ -11,6 +11,7 @@
 
 import React, { memo, useEffect, useRef, useState } from 'react';
 import { Animated, Easing, StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { useTranslation } from '../context/LanguageContext';
@@ -27,9 +28,16 @@ interface Props {
     expanded: boolean;
     reserve: GoalReserveResult;
     currencyCode: string;
-    /** Today's allowance AFTER the reservation — i.e. what deriveSafeToSpend
-     *  already netted off. Rendered as "leaves you"; never re-subtracted. */
+    /** Today's allowance AFTER whatever was actually reserved — i.e. what
+     *  deriveSafeToSpend already netted off. Rendered as "leaves you"; never
+     *  re-subtracted here. */
     netAllowancePerDay: number;
+    /** Whether the reservation is actually being subtracted. When false the
+     *  lines below are what WOULD be held back if it were switched on. */
+    applied: boolean;
+    /** Flips profiles.sts_reserve_basis. Explicit action only — never fired by
+     *  expanding the card. */
+    onToggleApplied: (next: boolean) => void;
     /** Honour the OS reduce-motion switch: snap instead of animating. */
     reduceMotion: boolean;
 }
@@ -71,6 +79,8 @@ const SafeToSpendBreakdownImpl = ({
     reserve,
     currencyCode,
     netAllowancePerDay,
+    applied,
+    onToggleApplied,
     reduceMotion,
 }: Props) => {
     const { t } = useTranslation();
@@ -134,9 +144,11 @@ const SafeToSpendBreakdownImpl = ({
                 ) : null}
 
                 <View style={styles.totalRow}>
-                    <Text style={styles.totalLabel}>{t('sts_total_reserved')}</Text>
-                    <Text style={styles.totalAmount}>
-                        {`−${formatMoney(reserve.appliedPerDay, currencyCode as CurrencyCode)}${t('sts_per_day_suffix')}`}
+                    <Text style={styles.totalLabel}>
+                        {applied ? t('sts_total_reserved') : t('sts_would_reserve')}
+                    </Text>
+                    <Text style={[styles.totalAmount, applied ? null : styles.totalAmountMuted]}>
+                        {`${applied ? '−' : ''}${formatMoney(reserve.appliedPerDay, currencyCode as CurrencyCode)}${t('sts_per_day_suffix')}`}
                     </Text>
                 </View>
                 <View style={styles.totalRow}>
@@ -145,6 +157,22 @@ const SafeToSpendBreakdownImpl = ({
                         {`${formatMoney(Math.max(0, netAllowancePerDay), currencyCode as CurrencyCode)}${t('sts_per_day_suffix')}`}
                     </Text>
                 </View>
+
+                <Pressable
+                    onPress={() => onToggleApplied(!applied)}
+                    style={[styles.toggleBtn, applied ? styles.toggleBtnOff : styles.toggleBtnOn]}
+                    hitSlop={6}
+                    accessibilityRole="button"
+                    accessibilityState={{ checked: applied }}
+                    accessibilityLabel={applied ? t('sts_stop_reserving') : t('sts_start_reserving')}
+                >
+                    <Text style={[styles.toggleText, applied ? styles.toggleTextOff : styles.toggleTextOn]}>
+                        {applied ? t('sts_stop_reserving') : t('sts_start_reserving')}
+                    </Text>
+                </Pressable>
+                <Text style={styles.toggleHint}>
+                    {applied ? t('sts_stop_reserving_hint') : t('sts_start_reserving_hint')}
+                </Text>
 
             </View>
         </Animated.View>
@@ -234,6 +262,41 @@ const styles = StyleSheet.create({
         fontSize: 12.5,
         fontFamily: 'Inter_600SemiBold',
         color: '#E5E7EB',
+    },
+    totalAmountMuted: {
+        color: '#9CA3AF',
+    },
+    toggleBtn: {
+        marginTop: 14,
+        borderRadius: 12,
+        paddingVertical: 11,
+        alignItems: 'center',
+    },
+    toggleBtnOn: {
+        backgroundColor: '#10B981',
+    },
+    toggleBtnOff: {
+        backgroundColor: '#1F2937',
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: '#374151',
+    },
+    toggleText: {
+        fontSize: 13.5,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    toggleTextOn: {
+        color: '#04231A',
+    },
+    toggleTextOff: {
+        color: '#E5E7EB',
+    },
+    toggleHint: {
+        fontSize: 11,
+        fontFamily: 'Inter_400Regular',
+        color: '#6B7280',
+        textAlign: 'center',
+        marginTop: 7,
+        lineHeight: 15,
     },
     resultAmount: {
         fontSize: 15,

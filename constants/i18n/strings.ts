@@ -414,6 +414,11 @@ export const EN_STRINGS = {
     sts_capped_note: 'Your targets ask for more than half the day’s allowance, so the reserve is held at',
     sts_total_reserved: 'Reserved for targets',
     sts_leaves_you: 'Leaves you',
+    sts_would_reserve: 'Targets would hold back',
+    sts_stop_reserving: 'Stop holding this back',
+    sts_start_reserving: 'Hold this back again',
+    sts_stop_reserving_hint: 'Your daily number goes back up, and targets stop reserving. You stay responsible for pacing them.',
+    sts_start_reserving_hint: 'Targets go back to reserving their share, and your daily number drops again.',
 } as const;
 
 export type StringKey = keyof typeof EN_STRINGS;
@@ -428,6 +433,11 @@ type PartialStrings = Partial<Record<StringKey, string>>;
 export const STRINGS: Record<LanguageCode, PartialStrings> & { en: typeof EN_STRINGS } = {
     en: EN_STRINGS,
     de: {
+        sts_would_reserve: 'Ziele würden zurücklegen',
+        sts_stop_reserving: 'Nicht mehr zurücklegen',
+        sts_start_reserving: 'Wieder zurücklegen',
+        sts_stop_reserving_hint: 'Deine Tageszahl steigt wieder, Ziele legen nichts mehr zurück. Du behältst das Tempo selbst im Blick.',
+        sts_start_reserving_hint: 'Ziele legen wieder ihren Anteil zurück, und deine Tageszahl sinkt erneut.',
         sts_why_heading: 'Warum diese Zahl',
         sts_expand_hint: 'Zeigt, welche Ziele Geld zurücklegen',
         sts_untitled_target: 'Unbenanntes Ziel',
@@ -759,6 +769,11 @@ export const STRINGS: Record<LanguageCode, PartialStrings> & { en: typeof EN_STR
         target_reserve_atlas_seed_flag: 'Ich habe gerade ein Ziel gesetzt: {goal} — {target} bis {date}, {remaining} fehlen noch. Dafür bräuchte ich {needed} pro Tag, kann aber nur etwa {spare} pro Tag entbehren, mir fehlen also {gap} pro Tag. Was sollte ich ändern: das Datum, den Betrag oder meine Ausgaben?',
 },
     fr: {
+        sts_would_reserve: 'Les objectifs réserveraient',
+        sts_stop_reserving: 'Arrêter de réserver',
+        sts_start_reserving: 'Réserver à nouveau',
+        sts_stop_reserving_hint: 'Ton montant quotidien remonte et les objectifs ne réservent plus rien. C’est à toi de gérer le rythme.',
+        sts_start_reserving_hint: 'Les objectifs réservent de nouveau leur part, et ton montant quotidien rebaisse.',
         sts_why_heading: 'Pourquoi ce montant',
         sts_expand_hint: 'Montre quels objectifs réservent de l’argent',
         sts_untitled_target: 'Objectif sans nom',
@@ -1090,6 +1105,11 @@ export const STRINGS: Record<LanguageCode, PartialStrings> & { en: typeof EN_STR
         target_reserve_atlas_seed_flag: 'Je viens de créer un objectif : {goal} — {target} d’ici le {date}, il reste {remaining}. Il me faudrait {needed} par jour, mais je ne peux dégager qu’environ {spare} par jour, soit {gap} de moins. Que dois-je changer : la date, le montant ou mes dépenses ?',
 },
     es: {
+        sts_would_reserve: 'Los objetivos reservarían',
+        sts_stop_reserving: 'Dejar de reservar',
+        sts_start_reserving: 'Volver a reservar',
+        sts_stop_reserving_hint: 'Tu cifra diaria vuelve a subir y los objetivos dejan de reservar. El ritmo queda en tus manos.',
+        sts_start_reserving_hint: 'Los objetivos vuelven a reservar su parte y tu cifra diaria baja otra vez.',
         sts_why_heading: 'Por qué esta cifra',
         sts_expand_hint: 'Muestra qué objetivos reservan dinero',
         sts_untitled_target: 'Objetivo sin nombre',
@@ -1421,6 +1441,11 @@ export const STRINGS: Record<LanguageCode, PartialStrings> & { en: typeof EN_STR
         target_reserve_atlas_seed_flag: 'Acabo de crear un objetivo: {goal} — {target} para el {date}, aún faltan {remaining}. Necesitaría {needed} al día, pero solo puedo apartar unos {spare} al día, así que me faltan {gap} al día. ¿Qué debería cambiar: la fecha, el importe o mis gastos?',
 },
     it: {
+        sts_would_reserve: 'Gli obiettivi riserverebbero',
+        sts_stop_reserving: 'Smetti di riservare',
+        sts_start_reserving: 'Riserva di nuovo',
+        sts_stop_reserving_hint: 'La tua cifra giornaliera risale e gli obiettivi non riservano più nulla. Il ritmo lo gestisci tu.',
+        sts_start_reserving_hint: 'Gli obiettivi tornano a riservare la loro quota e la cifra giornaliera scende di nuovo.',
         sts_why_heading: 'Perché questa cifra',
         sts_expand_hint: 'Mostra quali obiettivi riservano denaro',
         sts_untitled_target: 'Obiettivo senza nome',
@@ -1752,6 +1777,11 @@ export const STRINGS: Record<LanguageCode, PartialStrings> & { en: typeof EN_STR
         target_reserve_atlas_seed_flag: 'Ho appena creato un obiettivo: {goal} — {target} entro il {date}, mancano ancora {remaining}. Mi servirebbero {needed} al giorno, ma posso destinarne solo circa {spare} al giorno, quindi mi mancano {gap} al giorno. Cosa dovrei cambiare: la data, l’importo o le mie spese?',
 },
     nl: {
+        sts_would_reserve: 'Doelen zouden reserveren',
+        sts_stop_reserving: 'Stop met reserveren',
+        sts_start_reserving: 'Weer reserveren',
+        sts_stop_reserving_hint: 'Je dagbedrag gaat weer omhoog en doelen reserveren niets meer. Het tempo houd je zelf bij.',
+        sts_start_reserving_hint: 'Doelen reserveren weer hun deel en je dagbedrag daalt opnieuw.',
         sts_why_heading: 'Waarom dit bedrag',
         sts_expand_hint: 'Laat zien welke doelen geld reserveren',
         sts_untitled_target: 'Naamloos doel',
@@ -2083,6 +2113,11 @@ export const STRINGS: Record<LanguageCode, PartialStrings> & { en: typeof EN_STR
         target_reserve_atlas_seed_flag: 'Ik heb net een doel ingesteld: {goal} — {target} vóór {date}, nog {remaining} te gaan. Ik zou {needed} per dag nodig hebben, maar kan er maar ongeveer {spare} per dag missen, dus ik kom {gap} per dag tekort. Wat moet ik veranderen: de datum, het bedrag of mijn uitgaven?',
 },
     tr: {
+        sts_would_reserve: 'Hedefler şu kadar ayırırdı',
+        sts_stop_reserving: 'Ayırmayı bırak',
+        sts_start_reserving: 'Yeniden ayır',
+        sts_stop_reserving_hint: 'Günlük rakamın tekrar yükselir, hedefler para ayırmayı bırakır. Tempoyu sen takip edersin.',
+        sts_start_reserving_hint: 'Hedefler yeniden payını ayırır ve günlük rakamın tekrar düşer.',
         sts_why_heading: 'Bu rakam neden böyle',
         sts_expand_hint: 'Hangi hedeflerin para ayırdığını gösterir',
         sts_untitled_target: 'Adsız hedef',
@@ -2414,6 +2449,11 @@ export const STRINGS: Record<LanguageCode, PartialStrings> & { en: typeof EN_STR
         target_reserve_atlas_seed_flag: 'Az önce bir hedef belirledim: {goal} — {date} tarihine kadar {target}, hâlâ {remaining} kaldı. Bunun için günde {needed} gerekiyor ama günde ancak {spare} ayırabiliyorum, yani günde {gap} eksiğim var. Neyi değiştirmeliyim: tarihi mi, tutarı mı, yoksa harcamalarımı mı?',
 },
     ar: {
+        sts_would_reserve: 'ما كانت الأهداف ستحجزه',
+        sts_stop_reserving: 'أوقف الحجز',
+        sts_start_reserving: 'استأنف الحجز',
+        sts_stop_reserving_hint: 'يعود رقمك اليومي إلى الارتفاع وتتوقف الأهداف عن الحجز. تبقى وتيرتها مسؤوليتك.',
+        sts_start_reserving_hint: 'تعود الأهداف إلى حجز نصيبها، وينخفض رقمك اليومي من جديد.',
         sts_why_heading: 'لماذا هذا الرقم',
         sts_expand_hint: 'يوضح أي الأهداف تحجز المال',
         sts_untitled_target: 'هدف بلا اسم',

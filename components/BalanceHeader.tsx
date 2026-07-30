@@ -188,6 +188,12 @@ interface BalanceHeaderProps {
      * and expands to explain itself. Omit to keep the plain, inert hero.
      */
     goalReserve?: GoalReserveResult | null;
+    /** Whether that reservation is actually being subtracted from the figure
+     *  above (profiles.sts_reserve_basis). */
+    goalReserveApplied?: boolean;
+    /** Flips the reservation on/off. Explicit action from inside the expanded
+     *  panel only — expanding to read it never changes the user's money. */
+    onToggleGoalReserve?: (next: boolean) => void;
 }
 
 const BalanceHeaderImpl = ({
@@ -206,6 +212,8 @@ const BalanceHeaderImpl = ({
     leftAction,
     rightAction,
     goalReserve,
+    goalReserveApplied = true,
+    onToggleGoalReserve,
 }: BalanceHeaderProps) => {
     const [isBalanceHidden, setIsBalanceHidden] = useState(false);
     const [pageIdx, setPageIdx] = useState(0);
@@ -612,6 +620,8 @@ const BalanceHeaderImpl = ({
                     reserve={goalReserve}
                     currencyCode={currencyCode}
                     netAllowancePerDay={dailyBudget ?? 0}
+                    applied={goalReserveApplied}
+                    onToggleApplied={next => onToggleGoalReserve?.(next)}
                     reduceMotion={reduceMotion}
                 />
             ) : null}

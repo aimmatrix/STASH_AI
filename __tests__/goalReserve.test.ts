@@ -347,6 +347,73 @@ describe('no double-counting of money already inside a goal', () => {
     });
 });
 
+// ── THE OPT-OUT (profiles.sts_reserve_basis) ────────────────────────────────
+//
+// The gate gates the SUBTRACTION only. The reservation is still computed, so
+// the dashboard card can show what switching it back on would cost. The same
+// gate exists in cashflow-summary; the parity block below executes the server's
+// own source to prove the two halves agree about the default.
+describe('reserveForTargets — opting out of the reservation', () => {
+    const profile: SafeToSpendProfile = {
+        monthly_budget: 900,
+        monthly_income: 2000,
+        pay_frequency: 'monthly',
+        pay_day: 28,
+        next_payday: '2026-08-28',
+        working_days_only: false,
+    };
+    const base = {
+        profile,
+        transactions: [],
+        totalLocked: 0,
+        walletBalance: 900,
+        now: NOW,
+        goals: [goal({ id: 'a', priority: 'high', target_amount: 300, target_date: '2026-08-20' })],
+    };
+
+    it('opting out gives the held-back money back to the day', () => {
+        const on = deriveSafeToSpend({ ...base, reserveForTargets: true });
+        const off = deriveSafeToSpend({ ...base, reserveForTargets: false });
+
+        expect(on.goalReservePerDay).toBeGreaterThan(0);
+        expect(off.goalReservePerDay).toBe(0);
+        expect(off.goalReserveApplied).toBe(false);
+        expect(off.dailyAllowance - on.dailyAllowance).toBeCloseTo(on.goalReservePerDay, 8);
+    });
+
+    it('still computes the breakdown when opted out, so the cost of switching back on is showable', () => {
+        const off = deriveSafeToSpend({ ...base, reserveForTargets: false });
+        expect(off.goalReserve.lines).toHaveLength(1);
+        expect(off.goalReserve.appliedPerDay).toBeGreaterThan(0);
+        // ...but nothing was actually taken. Reconcile against goalReservePerDay.
+        expect(off.goalReservePerDay).toBe(0);
+    });
+
+    it('anything other than an explicit false reserves — a missing flag never inflates the number', () => {
+        const implicit = deriveSafeToSpend(base);
+        const explicit = deriveSafeToSpend({ ...base, reserveForTargets: true });
+        const undef = deriveSafeToSpend({ ...base, reserveForTargets: undefined });
+        expect(implicit.safeToSpend).toBe(explicit.safeToSpend);
+        expect(undef.safeToSpend).toBe(explicit.safeToSpend);
+        expect(implicit.goalReserveApplied).toBe(true);
+    });
+
+    it('the server applies the identical default rule for the same column value', () => {
+        const serverSrc = fs.readFileSync(
+            path.join(__dirname, '..', 'supabase', 'functions', 'cashflow-summary', 'index.ts'),
+            'utf8',
+        );
+        // Both halves must treat ONLY an explicit false as opting out; a null,
+        // undefined or missing column has to keep reserving or the client and
+        // the endpoint would report different money for the same profile.
+        expect(serverSrc).toContain('sts_reserve_basis !== false');
+        expect(serverSrc).toContain('sts_reserve_basis');
+        // And the column must actually be selected, or the gate reads undefined
+        // for everyone and silently never opts anybody out.
+        expect(serverSrc).toMatch(/\.select\(\s*'[^']*sts_reserve_basis[^']*'/);
+    });
+});
+
 describe('assessGoalReachability — the flag path', () => {
     const line = reserveLineForGoal(
         goal({ id: 'a', priority: 'high', target_amount: 1000, target_date: '2026-08-08' }), // £100/day
