@@ -36,6 +36,7 @@ import {
 } from '../../lib/challenges';
 import { errorKeyFor } from '../../lib/challengeErrors';
 import { createChallenge, notifyChallengeInvite } from '../../lib/challengeStore';
+import { dismissModal, leaveModalTo } from '../../lib/navigation';
 import { fetchActiveRunway } from '../../lib/runwayStore';
 import { fillTemplate } from '../../lib/runway';
 
@@ -50,6 +51,9 @@ const COLORS = {
     emerald: '#10B981',
     danger: '#EF4444',
 };
+
+// The challenges hub — the screen this modal always dismisses back onto.
+const HUB_ROUTE = '/challenges' as const;
 
 export default function NewChallengeScreen() {
     const { t } = useTranslation();
@@ -132,13 +136,17 @@ export default function NewChallengeScreen() {
     // This screen is a modal INSIDE the challenges stack (see _layout). Pushing
     // or replacing from in here lands the target screen *behind* the modal — the
     // modal stays up, nothing appears to happen, and the app reads as frozen.
-    // Every exit therefore dismisses first and navigates on the parent after.
-    // Order matters: dismiss, then go.
-    const leaveModal = useCallback((go?: () => void) => {
-        if (router.canDismiss()) router.dismiss();
-        else router.replace('/challenges');
-        go?.();
-    }, [router]);
+    // Every exit therefore dismisses the modal first and navigates after; see
+    // lib/navigation.ts for why no await is needed.
+
+    // Back arrow: pop exactly this modal, so the user returns wherever they came
+    // from — the hub, or the challenge they tapped "run it back" on.
+    const closeModal = useCallback(() => dismissModal(HUB_ROUTE), []);
+
+    // Exits that go somewhere else afterwards. Anchor on the hub rather than
+    // popping one screen: a challenge you just created belongs on top of the
+    // hub, not on top of the old one you cloned it from.
+    const leaveModalThen = useCallback((go: () => void) => leaveModalTo(HUB_ROUTE, go), []);
 
     const submit = useCallback(async () => {
         if (submitting) return;
@@ -158,57 +166,67 @@ export default function NewChallengeScreen() {
 
         setSubmitting(true);
         setError(null);
-        const result = await createChallenge({
-            template,
-            name,
-            currency: currencyCode,
-            startDate,
-            endDate,
-            capAmount: def.needsCap ? Number(cap) : null,
-            category: def.needsCategory ? category : null,
-            runwayId: def.needsRunway ? runwayId : null,
-        });
-        if (!result.ok) {
-            setSubmitting(false);
-            // The server's own cap check is the authority; if it fired, show the
-            // paywall rather than a dead-end error.
-            if (result.code === 'free_challenge_limit') {
-                openPaywall('challengeSlots');
+        // try/finally, not a bare await chain: `submitting` disables the submit
+        // Pressable, so ANY throw between here and the end would leave the button
+        // dead for the life of the screen. createChallenge and
+        // notifyChallengeInvite both swallow their own failures today, but the
+        // Analytics calls and the date maths do not — and a dead button is a
+        // worse bug than the one that caused it.
+        try {
+            const result = await createChallenge({
+                template,
+                name,
+                currency: currencyCode,
+                startDate,
+                endDate,
+                capAmount: def.needsCap ? Number(cap) : null,
+                category: def.needsCategory ? category : null,
+                runwayId: def.needsRunway ? runwayId : null,
+            });
+            if (!result.ok) {
+                // The server's own cap check is the authority; if it fired, show
+                // the paywall rather than a dead-end error.
+                if (result.code === 'free_challenge_limit') {
+                    openPaywall('challengeSlots');
+                    return;
+                }
+                setError(t(errorKeyFor(result.code)));
                 return;
             }
-            setError(t(errorKeyFor(result.code)));
-            return;
+
+            const challenge = result.data;
+            const days = Math.max(
+                1,
+                Math.round(
+                    ((parseChallengeDate(endDate)?.getTime() ?? 0) -
+                        (parseChallengeDate(startDate)?.getTime() ?? 0)) / 86_400_000,
+                ) + 1,
+            );
+            Analytics.challengeCreated({
+                template,
+                days,
+                member_target: invitees.length + 1,
+                cap_amount: def.needsCap ? Number(cap) : null,
+            });
+
+            if (invitees.length > 0) {
+                await notifyChallengeInvite(challenge.id, invitees);
+                Analytics.challengeInviteShared({ channel: 'friends', count: invitees.length });
+            }
+
+            // Dismiss first, then push the detail onto the hub: backing out of a
+            // challenge you just made should land on the hub, not on a create
+            // form with stale values.
+            leaveModalThen(() => router.push(`/challenges/${challenge.id}`));
+        } catch {
+            setError(t(errorKeyFor('network_error')));
+        } finally {
+            setSubmitting(false);
         }
-
-        const challenge = result.data;
-        const days = Math.max(
-            1,
-            Math.round(
-                ((parseChallengeDate(endDate)?.getTime() ?? 0) -
-                    (parseChallengeDate(startDate)?.getTime() ?? 0)) / 86_400_000,
-            ) + 1,
-        );
-        Analytics.challengeCreated({
-            template,
-            days,
-            member_target: invitees.length + 1,
-            cap_amount: def.needsCap ? Number(cap) : null,
-        });
-
-        if (invitees.length > 0) {
-            await notifyChallengeInvite(challenge.id, invitees);
-            Analytics.challengeInviteShared({ channel: 'friends', count: invitees.length });
-        }
-
-        setSubmitting(false);
-        // Dismiss first, then push the detail onto the hub: backing out of a
-        // challenge you just made should land on the hub, not on a create form
-        // with stale values.
-        leaveModal(() => router.push(`/challenges/${challenge.id}`));
     }, [
         submitting, canCreate, draft, needsRunwaySetup, template, name, currencyCode,
         startDate, endDate, cap, category, runwayId, def, invitees, openPaywall, router,
-        leaveModal, t,
+        leaveModalThen, t,
     ]);
 
     const toggleInvitee = useCallback((userId: string) => {
@@ -239,7 +257,7 @@ export default function NewChallengeScreen() {
             {/* Every pushed screen renders its OWN back button. */}
             <View style={styles.header}>
                 <Pressable
-                    onPress={() => leaveModal()}
+                    onPress={closeModal}
                     hitSlop={12}
                     accessibilityRole="button"
                     accessibilityLabel={t('cancel')}
@@ -347,7 +365,7 @@ export default function NewChallengeScreen() {
                                     // /runway lives on the ROOT stack — pushing
                                     // it from inside this modal hides it behind
                                     // the modal. Dismiss out to the hub first.
-                                    onPress={() => leaveModal(() => router.push('/runway'))}
+                                    onPress={() => leaveModalThen(() => router.push('/runway'))}
                                     accessibilityRole="button"
                                     accessibilityLabel={t('challenge_new_runway_cta')}
                                     style={styles.linkBtn}
