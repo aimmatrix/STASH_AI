@@ -188,12 +188,6 @@ interface BalanceHeaderProps {
      * and expands to explain itself. Omit to keep the plain, inert hero.
      */
     goalReserve?: GoalReserveResult | null;
-    /** True when the user has adopted the reserved figure as their basis. */
-    reserveBasisConfirmed?: boolean;
-    /** Fired only from the explicit confirm inside the expanded panel — never
-     *  from the expand tap itself. Changing the user's money basis is a
-     *  deliberate act, not a side effect of looking at it. */
-    onConfirmReserveBasis?: () => void;
 }
 
 const BalanceHeaderImpl = ({
@@ -212,8 +206,6 @@ const BalanceHeaderImpl = ({
     leftAction,
     rightAction,
     goalReserve,
-    reserveBasisConfirmed = false,
-    onConfirmReserveBasis,
 }: BalanceHeaderProps) => {
     const [isBalanceHidden, setIsBalanceHidden] = useState(false);
     const [pageIdx, setPageIdx] = useState(0);
@@ -619,9 +611,7 @@ const BalanceHeaderImpl = ({
                     expanded={isExpanded}
                     reserve={goalReserve}
                     currencyCode={currencyCode}
-                    allowancePerDay={dailyBudget ?? 0}
-                    basisConfirmed={reserveBasisConfirmed}
-                    onConfirm={() => onConfirmReserveBasis?.()}
+                    netAllowancePerDay={dailyBudget ?? 0}
                     reduceMotion={reduceMotion}
                 />
             ) : null}

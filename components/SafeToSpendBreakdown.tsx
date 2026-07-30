@@ -11,8 +11,6 @@
 
 import React, { memo, useEffect, useRef, useState } from 'react';
 import { Animated, Easing, StyleSheet, View } from 'react-native';
-import { Check } from 'lucide-react-native';
-import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { useTranslation } from '../context/LanguageContext';
@@ -29,11 +27,9 @@ interface Props {
     expanded: boolean;
     reserve: GoalReserveResult;
     currencyCode: string;
-    /** The allowance BEFORE targets are held back — the collapsed headline. */
-    allowancePerDay: number;
-    /** True when the user has already adopted the reserved figure as the basis. */
-    basisConfirmed: boolean;
-    onConfirm: () => void;
+    /** Today's allowance AFTER the reservation — i.e. what deriveSafeToSpend
+     *  already netted off. Rendered as "leaves you"; never re-subtracted. */
+    netAllowancePerDay: number;
     /** Honour the OS reduce-motion switch: snap instead of animating. */
     reduceMotion: boolean;
 }
@@ -74,9 +70,7 @@ const SafeToSpendBreakdownImpl = ({
     expanded,
     reserve,
     currencyCode,
-    allowancePerDay,
-    basisConfirmed,
-    onConfirm,
+    netAllowancePerDay,
     reduceMotion,
 }: Props) => {
     const { t } = useTranslation();
@@ -101,7 +95,6 @@ const SafeToSpendBreakdownImpl = ({
     // size instead of stretching. Collapsed it is height 0 with overflow
     // hidden and pointerEvents 'none', so it has no touch surface at all and
     // cannot swallow a tap meant for the dashboard.
-    const remainingAfter = Math.max(0, allowancePerDay - reserve.appliedPerDay);
 
     return (
         <Animated.View
@@ -149,26 +142,10 @@ const SafeToSpendBreakdownImpl = ({
                 <View style={styles.totalRow}>
                     <Text style={styles.resultLabel}>{t('sts_leaves_you')}</Text>
                     <Text style={styles.resultAmount}>
-                        {`${formatMoney(remainingAfter, currencyCode as CurrencyCode)}${t('sts_per_day_suffix')}`}
+                        {`${formatMoney(Math.max(0, netAllowancePerDay), currencyCode as CurrencyCode)}${t('sts_per_day_suffix')}`}
                     </Text>
                 </View>
 
-                {basisConfirmed ? (
-                    <View style={styles.confirmedRow}>
-                        <Check size={14} color="#10B981" />
-                        <Text style={styles.confirmedText}>{t('sts_basis_active')}</Text>
-                    </View>
-                ) : (
-                    <Pressable
-                        onPress={onConfirm}
-                        style={styles.confirmBtn}
-                        hitSlop={6}
-                        accessibilityRole="button"
-                        accessibilityLabel={t('sts_use_as_basis')}
-                    >
-                        <Text style={styles.confirmText}>{t('sts_use_as_basis')}</Text>
-                    </Pressable>
-                )}
             </View>
         </Animated.View>
     );
@@ -262,30 +239,5 @@ const styles = StyleSheet.create({
         fontSize: 15,
         fontFamily: 'Inter_700Bold',
         color: '#34D399',
-    },
-    confirmBtn: {
-        marginTop: 12,
-        borderRadius: 12,
-        paddingVertical: 11,
-        alignItems: 'center',
-        backgroundColor: '#10B981',
-    },
-    confirmText: {
-        fontSize: 13.5,
-        fontFamily: 'Inter_600SemiBold',
-        color: '#04231A',
-    },
-    confirmedRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 6,
-        marginTop: 12,
-        paddingVertical: 10,
-    },
-    confirmedText: {
-        fontSize: 12.5,
-        fontFamily: 'Inter_600SemiBold',
-        color: '#10B981',
     },
 });

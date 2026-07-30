@@ -24,6 +24,7 @@ import { supabase } from '../lib/supabase';
 import { isCountableIncome, isCountableSpend, isForeignLinkedTxn } from '../lib/transactionFilters';
 import { calculateDailySafeToSpend, daysUntilPayday, getPayCycle } from '../utils/payCycle';
 import { deriveLiquidCash, deriveSafeToSpend } from '../lib/safeToSpend';
+import type { GoalReserveResult } from '../lib/goalReserve';
 import { loadGoalReserveInputs } from '../lib/goalReserveLoader';
 import { manualWalletFromProfile } from '../lib/wallet';
 
@@ -95,6 +96,13 @@ export interface DashboardData {
      *  the horizon) already reserved out of safeToSpend/dailyAllowance.
      *  Optional: absent on pre-existing cached snapshots and demo data. */
     upcomingBillsReserve?: number;
+    /** The priority-weighted target reservation ALREADY taken off
+     *  safeToSpend/dailyAllowance, with its per-target breakdown. Surfaced so
+     *  the hero card can explain the number it is showing instead of deriving
+     *  a second opinion — this is the very object deriveSafeToSpend used to
+     *  reduce the allowance.
+     *  Optional: absent on pre-existing cached snapshots and demo data. */
+    goalReserve?: GoalReserveResult;
 }
 
 export interface SafeToSpendPagerPage {
@@ -1078,6 +1086,7 @@ export function useDashboardData() {
                 safeToSpendPages,
                 safeToSpendDisplayTotal,
                 upcomingBillsReserve: sts.upcomingBillsReserve,
+                goalReserve: sts.goalReserve,
             };
 
             // Cache the server snapshot WITHOUT offline overlay so a later
