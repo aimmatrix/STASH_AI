@@ -9,12 +9,19 @@
 import { supabase } from './supabase';
 import { getManualWalletBalance } from './wallet';
 import { deriveSafeToSpend } from './safeToSpend';
+import { loadGoalReserveInputs } from './goalReserveLoader';
 import { getPayCycle, type PaydayProfile } from '../utils/payCycle';
 import type { Goal } from './goals';
 
 export interface DayPulseInputsResult {
     todaySpending: number;
+    /** The daily allowance AFTER the priority-weighted target reservation. */
     dailyAllowance: number;
+    /** What dated targets already hold back per day. Add it to dailyAllowance
+     *  to recover the PRE-reservation allowance — which is what the
+     *  create-target flow must judge a brand-new target against
+     *  (lib/targetReserveNotice.ts). */
+    goalReservePerDay: number;
     /** profile.currency_code — the home currency used to score/label goals. */
     currencyCode: string | null;
 }
@@ -86,6 +93,7 @@ export async function loadDayPulseInputs(userId: string): Promise<DayPulseInputs
     // Same single source of truth (lib/safeToSpend.ts) as the dashboard and
     // Solon so the Today card's score never disagrees with what the user
     // sees elsewhere in the app.
+    const goalReserveInputs = await loadGoalReserveInputs(userId);
     const result = deriveSafeToSpend({
         profile: p,
         transactions: all,
@@ -93,12 +101,18 @@ export async function loadDayPulseInputs(userId: string): Promise<DayPulseInputs
         walletBalance,
         now,
         homeCurrency: p.currency_code,
+        // Priority-weighted target reservation — the same goals and
+        // priorities the dashboard reserves for (lib/goalReserveLoader.ts),
+        // so this surface can never quote a different daily figure.
+        goals: goalReserveInputs.goals,
+        goalPriorityPrefs: goalReserveInputs.prefs,
         subscriptions: activeSubsRows ?? [],
     });
 
     return {
         todaySpending: result.todaySpending,
         dailyAllowance: result.dailyAllowance,
+        goalReservePerDay: result.goalReservePerDay,
         currencyCode: p.currency_code ?? null,
     };
 }

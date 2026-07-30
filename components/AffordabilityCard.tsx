@@ -11,7 +11,8 @@ import Animated, {
 } from 'react-native-reanimated';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
-import { translateUiString } from '../lib/i18n/translationStore';
+import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
+import { useTranslation } from '../context/LanguageContext';
 import type { AffordabilityResult } from '../lib/affordability';
 import type { ProductPick } from '../lib/productSuggestions';
 
@@ -82,6 +83,8 @@ export const AffordabilityCard = ({
   onAddPlannedExpense,
 }: AffordabilityCardProps) => {
   const [collapsed, setCollapsed] = useState(false);
+  // tm() picks the __nosalary wording for users whose money doesn't arrive as pay.
+  const { tm } = useTranslation();
   const { verdict } = result;
   const accentColor = VERDICT_COLOR[verdict] ?? '#10B981';
   const sym = currencySymbol;
@@ -110,8 +113,8 @@ export const AffordabilityCard = ({
   // ─── Headline sentence ────────────────────────────────────────────
   let headline: string;
   if (verdict === 'green') {
-    headline = fill(
-      "Yes — you'll still have about {symbol}{newDaily}/day until payday.",
+    headline = fillTokens(
+      tm('afford_yes_headline'),
       { '{symbol}': sym, '{newDaily}': fmt(result.newDailySafeToSpend) },
     );
   } else if (verdict === 'amber') {
@@ -125,8 +128,8 @@ export const AffordabilityCard = ({
       },
     );
   } else {
-    headline = fill(
-      "Not right now — that's about {symbol}{shortfall} more than you can comfortably spare before payday.",
+    headline = fillTokens(
+      tm('afford_no_headline'),
       { '{symbol}': sym, '{shortfall}': fmt(result.shortfall ?? 0) },
     );
   }
@@ -195,8 +198,8 @@ export const AffordabilityCard = ({
             <View style={styles.redOptionRow}>
               <View style={styles.redOptionBullet} />
               <Text style={styles.redOptionText}>
-                {fill(
-                  "Wait {days} days — at payday you'll have about {symbol}{availableAfter}.",
+                {fillTokens(
+                  tm('afford_wait_option'),
                   {
                     '{days}': String(result.waitUntilPayday.days),
                     '{symbol}': sym,

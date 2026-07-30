@@ -9,6 +9,7 @@ import { Text } from './Text';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { CategoryBudgetStatus } from '../hooks/useDashboardData';
 import { Goal } from '../hooks/useGoals';
+import { sortGoalsByPriority } from '../lib/goalPriority';
 import { Analytics } from '../lib/analytics';
 import { DEMO_AI_INSIGHT, USE_DEMO_DATA } from '../lib/demoData';
 import { hasSeenNudge, markNudgeSeen, NUDGE_KEYS } from '../lib/featureNudges';
@@ -387,9 +388,11 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
             // Build goals context for AI
             let goalsContext = '';
             if (goals.length > 0) {
-                const goalLines = goals.slice(0, 3).map(g => {
+                // Priority order, so the three goals the model actually sees are
+                // the three that matter most — not just the three most recent.
+                const goalLines = sortGoalsByPriority(goals).slice(0, 3).map(g => {
                     const remaining = g.target_amount - g.current_amount;
-                    let line = `- ${g.emoji} ${g.name}: ${g.percentage.toFixed(0)}% done, ${formatMoney(remaining, currencyCode as CurrencyCode)} remaining`;
+                    let line = `- ${g.emoji} ${g.name} [${(g.priority ?? 'medium').toUpperCase()} priority]: ${g.percentage.toFixed(0)}% done, ${formatMoney(remaining, currencyCode as CurrencyCode)} remaining`;
                     if (g.target_date) {
                         const weeksLeft = Math.max(1, Math.ceil(
                             (new Date(g.target_date).getTime() - Date.now()) / (1000 * 60 * 60 * 24 * 7)
@@ -430,7 +433,7 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
             // First-impression whisper only for brand-new users with a real onboarding goal
             // and no spending yet. Pro users (and anyone with transactions) get spending insights.
             if (meaningfulIntent && !spendingData && !isPro) {
-                contextToUse = `User joined with the goal "${primaryIntent}" and a weekly allowance of ${formatMoney(weeklyAllowance, currencyCode as CurrencyCode)}.`;
+                contextToUse = `User joined with the goal "${primaryIntent}" and a weekly limit of ${formatMoney(weeklyAllowance, currencyCode as CurrencyCode)}.`;
                 prompt = `
                             Act as a minimalist financial coach.
                             The user just joined Stash AI.
@@ -478,7 +481,7 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                             Instructions:
                             1. Lead with a concrete insight about THIS user's spending — category pace, recent purchases, or budget headroom. Do not give generic onboarding advice.
                             2. If a specific category is >80% spent and it is mid-week (Wed-Fri), call it out specifically.
-                            3. If they are well under budget, suggest moving the surplus to a "Pot" or towards their top goal.
+                            3. If they are well under budget, suggest moving the surplus to a "Pot" or towards their HIGHEST-PRIORITY unfinished goal (the first one listed). Never suggest putting money towards, or chase them about, a LOW-priority goal.
                             4. If the user has savings goals with deadlines, occasionally give a practical tip on how much to save per week to hit their target on time.
                             5. Keep it to exactly ONE witty sentence.
                             6. Use the user's currency symbol (${currencySymbol}).

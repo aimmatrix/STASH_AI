@@ -87,3 +87,19 @@ entrypoint = "./functions/sync-entitlement/index.ts"
 enabled = true
 verify_jwt = false
 entrypoint = "./functions/net-worth/index.ts"
+
+# Cron-secret protected (assertCronAuth on CHALLENGE_DAILY_EVAL_CRON_SECRET), so
+# verify_jwt MUST be off — the caller sends the cron secret as the Bearer token,
+# which the gateway would reject as an invalid JWT. Declared here rather than
+# relying on a deploy flag, for the reason spelled out above net-worth: an
+# undeclared function silently deploys with the default `true`.
+[functions.challenge-daily-eval]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/challenge-daily-eval/index.ts"
+
+# User-authenticated (requireAuthenticatedUser) and handles its own OPTIONS/CORS.
+[functions.notify-challenge-invite]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/notify-challenge-invite/index.ts"

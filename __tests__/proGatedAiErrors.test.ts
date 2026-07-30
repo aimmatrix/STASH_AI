@@ -33,6 +33,14 @@ jest.mock('@supabase/supabase-js', () => ({
 jest.mock('../lib/financialPersonality', () => ({
     getAtlasPersonalityContext: jest.fn().mockResolvedValue(null),
 }));
+// gemini_v2 also imports goalDeadlines (event pace for the AI context), which
+// reaches paydayLogic → expo-calendar and hits the same load crash.
+jest.mock('expo-calendar', () => ({
+    requestCalendarPermissionsAsync: jest.fn(),
+    getCalendarsAsync: jest.fn(),
+    getEventsAsync: jest.fn(),
+    EntityTypes: { EVENT: 'event' },
+}));
 
 import { generateAIInsights } from '../lib/gemini_v2';
 import { getUkTaxChatResponse } from '../lib/tax/ukTaxChat';

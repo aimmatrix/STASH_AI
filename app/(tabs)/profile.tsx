@@ -85,7 +85,11 @@ import { LEGAL_URLS } from '../../constants/Legal';
 
 import { CURRENCY_LIST, COUNTRIES, countryByValue, formatMoney, type CurrencyCode } from '../../constants/Currencies';
 import { LANGUAGES, getLanguage } from '../../constants/i18n/languages';
-import { useLanguage } from '../../context/LanguageContext';
+import { useLanguage, useTranslation } from '../../context/LanguageContext';
+import { useIncomeMode } from '../../hooks/useIncomeMode';
+import IncomeSourceSheet from '../../components/IncomeSourceSheet';
+import type { IncomeMode } from '../../lib/incomeMode';
+import type { StringKey } from '../../constants/i18n/strings';
 
 
 const PAY_FREQUENCIES = [
@@ -235,6 +239,16 @@ const cardStyles = StyleSheet.create({
     },
 });
 
+/** Summary line for the "How money reaches you" row. */
+const INCOME_MODE_SUMMARY_KEY: Record<IncomeMode, StringKey> = {
+    salary: 'income_mode_summary_salary',
+    irregular: 'income_mode_summary_irregular',
+    allowance: 'income_mode_summary_allowance',
+    student: 'income_mode_summary_student',
+    none: 'income_mode_summary_none',
+    unset: 'income_mode_summary_unset',
+};
+
 export default function Profile() {
     const { user, username, usernameLastChangedAt, nickname, nicknameLastChangedAt, avatarUrl, isVerified } = useAuth();
     const { viewerIsPro } = useProStatus();
@@ -244,9 +258,14 @@ export default function Profile() {
     const nicknameCooldownUnlocksAt = nicknameLastChangedAt
         ? new Date(new Date(nicknameLastChangedAt).getTime() + 7 * 24 * 60 * 60 * 1000).toISOString()
         : null;
-    const { setCurrency: setCurrencyContext } = useCurrency();
+    const { setCurrency: setCurrencyContext, conversionVersion } = useCurrency();
     const { isUk, regionResolved } = useUserRegion();
     const { language, setLanguage, t } = useLanguage();
+    // tm() = mode-aware translate (see context/LanguageContext.tsx): payday-shaped
+    // copy is swapped for "money lands" wording when the user has no paycheck.
+    const { tm } = useTranslation();
+    const { incomeMode, hidePaydayFeatures } = useIncomeMode();
+    const incomeModeSummary = t(INCOME_MODE_SUMMARY_KEY[incomeMode]);
     const { jurisdiction: taxJurisdiction } = useRegionTax();
     const router = useRouter();
     const [incomeAmount, setIncomeAmount] = useState('');
@@ -289,6 +308,7 @@ export default function Profile() {
 
     const [regionModalVisible, setRegionModalVisible] = useState(false);
     const [currencyModalVisible, setCurrencyModalVisible] = useState(false);
+    const [incomeSourceSheetVisible, setIncomeSourceSheetVisible] = useState(false);
     const [languageModalVisible, setLanguageModalVisible] = useState(false);
     const [savingRegional, setSavingRegional] = useState(false);
     const [addCashModalVisible, setAddCashModalVisible] = useState(false);
@@ -399,6 +419,30 @@ export default function Profile() {
         }
         fetchProfile();
     }, [user]);
+
+    // A currency conversion re-denominates profiles.income_amount (the RAW
+    // per-paycheck figure this screen's income input edits), but `incomeAmount`
+    // is local state loaded once on mount — so the input would keep showing the
+    // old number under the new symbol. Worse, the next "Save income" re-derives
+    // monthly_income from that stale raw amount and silently reverts the
+    // converted value in the DB. Re-read it whenever a conversion actually
+    // happens. Keyed on conversionVersion (not on every regional save) so
+    // declining the conversion offer leaves an unsaved edit in the field alone.
+    useEffect(() => {
+        if (conversionVersion === 0 || !user) return;
+        let cancelled = false;
+        (async () => {
+            const { data } = await supabase
+                .from('profiles')
+                .select('income_amount')
+                .eq('id', user.id)
+                .single();
+            if (!cancelled && data?.income_amount != null) {
+                setIncomeAmount(String(data.income_amount));
+            }
+        })();
+        return () => { cancelled = true; };
+    }, [conversionVersion, user]);
 
     useEffect(() => {
         let cancelled = false;
@@ -634,7 +678,7 @@ export default function Profile() {
         // when entered, or activates stretch mode when blank). Regular users
         // still need a positive amount.
         if (!isIrregular && rawAmount <= 0) {
-            Alert.alert('Error', 'Please enter a valid income amount');
+            Alert.alert(translateUiString('Error'), translateUiString('Please enter a valid amount'));
             return;
         }
 
@@ -677,21 +721,24 @@ export default function Profile() {
                 .upsert(upsertPayload, { onConflict: 'id' });
 
             if (error) {
-                Alert.alert('Something went wrong', 'We couldn\'t save your income. Please try again.');
+                Alert.alert(translateUiString('Something went wrong'), translateUiString('We couldn\'t save that. Please try again.'));
                 setLoading(false);
                 return;
             }
 
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
-            if (isIrregular) {
+            // hidePaydayFeatures covers users whose money doesn't arrive on a
+            // schedule at all (gigs, pocket money, nothing regular) — they get no
+            // payday push and no "Next Payday" line, whatever pay_frequency says.
+            if (isIrregular || hidePaydayFeatures) {
                 // Cancel any previously-scheduled payday push — there's no payday now.
                 cancelPaydayMidnightNotification().catch(() => {});
                 Alert.alert(
-                    'Income Updated',
+                    translateUiString('Saved'),
                     rawAmount > 0
-                        ? `Saved as ${formatMoney(rawAmount, currencyCode as CurrencyCode)}/month estimate\nLog actual income via Add Cash`
-                        : `Saved — wallet stretches across ${stretchHorizonDays} days\nLog income via Add Cash when received`,
+                        ? `${translateUiString('Saved as')} ${formatMoney(rawAmount, currencyCode as CurrencyCode)}${translateUiString('/month estimate')}\n${translateUiString('Log money in via Add Cash')}`
+                        : `${translateUiString('Saved — your wallet stretches across')} ${stretchHorizonDays} ${translateUiString('days')}\n${translateUiString('Log money in via Add Cash when it arrives')}`,
                 );
             } else {
                 // Schedule the OS-level midnight notification for the next payday.
@@ -701,8 +748,8 @@ export default function Profile() {
                     currencySymbol,
                 ).catch(() => {});
                 Alert.alert(
-                    'Income Updated',
-                    `Saved as ${formatMoney(normalizedValue, currencyCode as CurrencyCode)}/month\nNext Payday: ${nextPayday.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}`,
+                    translateUiString('Saved'),
+                    `${translateUiString('Saved as')} ${formatMoney(normalizedValue, currencyCode as CurrencyCode)}${translateUiString('/month')}\n${tm('profile_next_payday_label')}: ${nextPayday.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}`,
                 );
             }
 
@@ -1144,27 +1191,64 @@ export default function Profile() {
                 <CollapsibleCard
                     icon={<Banknote size={18} color="#10B981" />}
                     iconBg="rgba(16, 185, 129, 0.13)"
-                    title="Income"
+                    title={t('profile_income_card_title')}
                     summary={
                         isIrregularFrequency(payFrequency)
-                            ? 'Irregular · log income via Add Cash'
+                            ? translateUiString('Irregular · log money in via Add Cash')
                             : normalizedMonthly > 0
                                 ? <>
                                     <Text style={profileStyles.summaryAccent}>
                                         {formatMoney(normalizedMonthly, currencyCode as CurrencyCode)}/mo
                                     </Text>
-                                    {isShortCycle
-                                        ? ` · paid ${nextPayday.toLocaleDateString('en-GB', { weekday: 'long' })}s`
-                                        : ` · paid ${getOrdinalSuffix(payDay)}`}
+                                    {hidePaydayFeatures
+                                        ? null
+                                        : isShortCycle
+                                            ? ` · paid ${nextPayday.toLocaleDateString('en-GB', { weekday: 'long' })}s`
+                                            : ` · paid ${getOrdinalSuffix(payDay)}`}
                                 </>
-                                : 'Set how often you get paid'
+                                : tm('profile_income_summary_empty')
                     }
                     expanded={expandedCard === 'income'}
                     onToggle={() => toggleCard('income')}
                 >
+                    {/* How money reaches you — the income mode. Editable here so a
+                        user whose situation changes (job → gigs) can re-shape the app. */}
+                    <View style={styles.inputGroup}>
+                        <Text style={styles.label}>{t('income_mode_settings_row')}</Text>
+                        <Pressable
+                            style={styles.dropdown}
+                            onPress={() => setIncomeSourceSheetVisible(true)}
+                            accessible={true}
+                            accessibilityRole="button"
+                            accessibilityLabel={t('income_mode_settings_title')}
+                            testID="income-mode-row"
+                        >
+                            <Text style={styles.dropdownText}>{incomeModeSummary}</Text>
+                            <ChevronDown size={20} color="#9CA3AF" />
+                        </Pressable>
+                    </View>
+
+                    {/* "Get money in" hub — the inflow side. The dashboard card
+                        only appears for non-salary modes and is dismissible, so
+                        this is the permanent entry point for everyone. */}
+                    <View style={styles.inputGroup}>
+                        <Text style={styles.label}>{t('get_money_profile_row')}</Text>
+                        <Pressable
+                            style={styles.dropdown}
+                            onPress={() => router.push('/get-money?source=profile')}
+                            accessible={true}
+                            accessibilityRole="button"
+                            accessibilityLabel={t('get_money_profile_row')}
+                            testID="get-money-row"
+                        >
+                            <Text style={styles.dropdownText}>{t('get_money_profile_desc')}</Text>
+                            <ChevronDown size={20} color="#9CA3AF" />
+                        </Pressable>
+                    </View>
+
                     {/* Frequency Selector */}
                     <View style={styles.inputGroup}>
-                        <Text style={styles.label}>Pay Frequency</Text>
+                        <Text style={styles.label}>{tm('profile_pay_frequency_label')}</Text>
                         <View style={styles.frequencyRow}>
                             {PAY_FREQUENCIES.map((freq) => (
                                 <Pressable
@@ -1229,11 +1313,11 @@ export default function Profile() {
                                     onSubmitEditing={() => Keyboard.dismiss()}
                                     inputAccessoryViewID={Platform.OS === 'ios' ? inputAccessoryViewID : undefined}
                                     accessible={true}
-                                    accessibilityLabel="Enter income amount"
+                                    accessibilityLabel={translateUiString('Enter amount')}
                                 />
                             </View>
                         </View>
-                        {!isIrregularFrequency(payFrequency) && !isShortCycle && (
+                        {!isIrregularFrequency(payFrequency) && !isShortCycle && !hidePaydayFeatures && (
                             <View style={{ flex: 1 }}>
                                 <Text style={styles.label}>Pay Day</Text>
                                 <Pressable
@@ -1241,14 +1325,14 @@ export default function Profile() {
                                     onPress={() => setPayDayModalVisible(true)}
                                     accessible={true}
                                     accessibilityRole="button"
-                                    accessibilityLabel="Select pay day"
+                                    accessibilityLabel={tm('profile_a11y_select_pay_day')}
                                 >
                                     <Text style={styles.dropdownText}>{getOrdinalSuffix(payDay)}</Text>
                                     <ChevronDown size={20} color="#9CA3AF" />
                                 </Pressable>
                             </View>
                         )}
-                        {isShortCycle && (
+                        {isShortCycle && !hidePaydayFeatures && (
                             <View style={{ flex: 1 }}>
                                 <Text style={styles.label}>Next Payday</Text>
                                 <Pressable
@@ -1259,7 +1343,7 @@ export default function Profile() {
                                     }}
                                     accessible={true}
                                     accessibilityRole="button"
-                                    accessibilityLabel="Select your next payday date"
+                                    accessibilityLabel={tm('profile_a11y_select_next_payday')}
                                 >
                                     <Text style={styles.dropdownText}>
                                         {nextPayday.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}
@@ -1290,7 +1374,7 @@ export default function Profile() {
                                     onPress={() => setAnchorPickerVisible(false)}
                                     accessible={true}
                                     accessibilityRole="button"
-                                    accessibilityLabel="Confirm payday date"
+                                    accessibilityLabel={tm('profile_a11y_confirm_payday')}
                                 >
                                     <Text style={profileStyles.anchorPickerDoneText}>Confirm Date</Text>
                                 </Pressable>
@@ -1338,8 +1422,9 @@ export default function Profile() {
                         </View>
                     )}
 
-                    {/* Working Days Toggle — hidden for irregular */}
-                    {!isIrregularFrequency(payFrequency) && (
+                    {/* Working Days Toggle — hidden for irregular, and for any
+                        income mode where money doesn't land on a schedule. */}
+                    {!isIrregularFrequency(payFrequency) && !hidePaydayFeatures && (
                         <View style={styles.toggleRow}>
                             <View style={{ flex: 1 }}>
                                 <Text style={styles.toggleLabel}>Only on Working Days</Text>
@@ -1357,8 +1442,9 @@ export default function Profile() {
                         </View>
                     )}
 
-                    {/* Next Payday callout — hidden for irregular */}
-                    {!isIrregularFrequency(payFrequency) && (
+                    {/* Next Payday callout — hidden for irregular, and for any
+                        income mode with no scheduled payday. */}
+                    {!isIrregularFrequency(payFrequency) && !hidePaydayFeatures && (
                         <View style={styles.nextPaydayCard}>
                             <View style={{ flex: 1 }}>
                                 <Text style={styles.nextPaydayLabel}>Next Payday</Text>
@@ -1389,12 +1475,12 @@ export default function Profile() {
                         disabled={loading}
                         accessible={true}
                         accessibilityRole="button"
-                        accessibilityLabel="Save income settings"
+                        accessibilityLabel={translateUiString('Save money-in settings')}
                     >
                         {loading ? (
                             <ActivityIndicator color="#000000" />
                         ) : (
-                            <Text style={styles.saveButtonText}>Save Income</Text>
+                            <Text style={styles.saveButtonText}>{t('save')}</Text>
                         )}
                     </Pressable>
                 </CollapsibleCard>
@@ -1962,7 +2048,7 @@ export default function Profile() {
                         <View style={{ flex: 1 }}>
                             <Text style={styles.siriShortcutTitle}>{translateUiString('Auto-save & Round-ups')}</Text>
                             <Text style={styles.siriShortcutHint}>
-                                {translateUiString('Round up spare change into a pot and sweep money automatically on payday.')}
+                                {tm('profile_autosave_hint')}
                             </Text>
                         </View>
                     </Pressable>
@@ -2266,6 +2352,14 @@ export default function Profile() {
                         </View>
                     </Pressable>
                 </Modal>
+
+                {/* Income sources sheet — same chips as onboarding and the
+                    dashboard catch-up card. Saves through useIncomeMode. */}
+                <IncomeSourceSheet
+                    visible={incomeSourceSheetVisible}
+                    onClose={() => setIncomeSourceSheetVisible(false)}
+                    surface="profile"
+                />
 
                 {/* Currency Modal */}
                 <Modal

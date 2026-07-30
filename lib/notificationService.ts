@@ -474,7 +474,7 @@ export function buildWeeklyPushBody(s: WeeklyPushSummary): string | null {
             );
         } else {
             parts.push(
-                translateUiString("You're {amount} over budget.").replace(
+                translateUiString("You're {amount} past what you planned.").replace(
                     '{amount}',
                     formatMoney(Math.abs(delta), s.currencyCode),
                 ),

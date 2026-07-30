@@ -77,3 +77,6 @@ scripts/i18n/out/
 
 # Google Play service account key (never commit)
 google-play-service-account.json
+
+# Office lock files (~$ prefix) — never commit
+~$*

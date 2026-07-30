@@ -122,7 +122,7 @@ export const buildFallbackBudget = (profile: StashBudgetRequest): StashBudgetRes
                 { category: 'Savings', amount: Math.max(0, savingsTotal) },
             ],
         },
-        advice: `Based on the 50/30/20 rule, here's a starting point for your ${profile.currency_symbol}${income.toLocaleString()}/month income. Tap any category to adjust — you can always refine this later.`,
+        advice: `Based on the 50/30/20 rule, here's a starting point for the ${profile.currency_symbol}${income.toLocaleString()}/month you're working with. Tap any category to adjust — you can always refine this later.`,
     };
 };
 

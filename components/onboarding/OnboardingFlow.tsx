@@ -30,7 +30,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { KeyboardDoneBar } from '../../components/KeyboardDoneBar';
 import { useAuth } from '../../context/AuthContext';
 import { useCurrency } from '../../context/CurrencyContext';
-import { useLanguage } from '../../context/LanguageContext';
+import { useLanguage, useTranslation } from '../../context/LanguageContext';
 import { LANGUAGES } from '../../constants/i18n/languages';
 import { generateStashBudget, StashBudgetResponse } from '../../lib/aiService';
 import { foldBudgetLinesToCanonical } from '../../lib/budgetCategories';
@@ -41,6 +41,14 @@ import { getSubscriptionStatus } from '../../lib/subscription';
 import { isOnboardingPaywallDeferred } from '../../lib/featureFlags';
 import { cancelPaydayMidnightNotification, schedulePaydayMidnightNotification } from '../../lib/notificationService';
 import { Analytics, markActivatedOnce } from '../../lib/analytics';
+import IncomeSourceChips from '../IncomeSourceChips';
+import { useIncomeMode } from '../../hooks/useIncomeMode';
+import {
+    deriveIncomeMode,
+    normalizeIncomeSources,
+    suppressesPaydayFeatures,
+    type IncomeSource,
+} from '../../lib/incomeMode';
 import {
     resolveReferralCode,
     capturePendingReferralCode,
@@ -108,8 +116,14 @@ const STEPS: Step[] = [
         type: 'age_input',
     },
     {
+        id: 'money_sources',
+        title: 'How does money reach you?',
+        subtitle: 'No wrong answers — pick everything that applies.',
+        type: 'money_sources',
+    },
+    {
         id: 'income_details',
-        title: 'Let\'s set up your income',
+        title: 'Let\'s set up your money',
         subtitle: 'This helps us predict your cash flow.',
         type: 'custom_income',
     },
@@ -339,7 +353,7 @@ const ANALYSIS_ERROR_MESSAGES = {
 // bare spinner with cycling status copy + pulsing skeleton cards so the wait
 // feels fast and intentional instead of like dead air.
 const PLAN_LOADING_MESSAGES = [
-    'Reading your income & goals…',
+    'Reading your money & goals…',
     'Balancing needs, wants & savings…',
     'Tailoring it to your life stage…',
     'Finalising your plan…',
@@ -374,7 +388,10 @@ function BudgetGeneratingLoader() {
 export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps) {
     const { user, refreshProfile } = useAuth();
     const { refreshCurrency } = useCurrency();
+    const { refresh: refreshIncomeMode } = useIncomeMode();
     const { language, setLanguage } = useLanguage();
+    // tm() = mode-aware translate: no-paycheck users never see payday wording.
+    const { tm } = useTranslation();
     const insets = useSafeAreaInsets();
     const [currentStepIndex, setCurrentStepIndex] = useState(0);
     const [loading, setLoading] = useState(false);
@@ -401,8 +418,16 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         currency_code: defaultCurrency.code,
         currency_symbol: defaultCurrency.symbol,
         stretch_horizon_days: 30,
+        income_sources: [] as IncomeSource[],
         ...initialData,
     });
+
+    // Derived income mode for the current selection. Drives which income fields the
+    // `income_details` step asks for — users who don't get a paycheck are never
+    // asked for a monthly salary figure.
+    const incomeSources = normalizeIncomeSources(formData.income_sources);
+    const derivedIncomeMode = deriveIncomeMode(incomeSources);
+    const hideSalaryFields = incomeSources.length > 0 && suppressesPaydayFeatures(derivedIncomeMode);
 
     // Username availability check state — drives the inline hint on the
     // identity step and gates the Continue button. Cooldown / cache uses
@@ -952,6 +977,14 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
         // Step-level onboarding funnel: record the step the user just completed.
         try { Analytics.onboardingStepCompleted(STEPS[currentStepIndex]?.id ?? `step_${currentStepIndex}`); } catch {}
+        if (STEPS[currentStepIndex]?.id === 'money_sources') {
+            try {
+                Analytics.onboardingMoneySourcesSelected({
+                    sources: incomeSources,
+                    derived_mode: derivedIncomeMode,
+                });
+            } catch {}
+        }
         // Brief tap-lock to swallow double-taps — the step itself advances
         // instantly; the old 300ms pre-advance wait read as lag, not polish.
         setIsNavigating(true);
@@ -1054,22 +1087,20 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 // which is exactly what the user reported when "save plans"
                 // didn't work on a different browser. Use the browser's
                 // native confirm so the choice resolves synchronously.
-                const alreadyIn = window.confirm(
-                    "🎉 It's your payday!\n\nHave you already received your pay today?\n\nOK = Yes, it's in my account\nCancel = Not yet, getting paid later",
-                );
+                const alreadyIn = window.confirm(tm('onboarding_money_landed_body'));
                 currentBalance = alreadyIn ? baseBalance : baseBalance + income;
             } else {
                 currentBalance = await new Promise<number>((resolve) => {
                     Alert.alert(
-                        "🎉 It's your payday!",
-                        "Have you already received your pay today?",
+                        tm('onboarding_money_landed_title'),
+                        tm('onboarding_money_landed_question'),
                         [
                             {
-                                text: "Yes, it's in my account",
+                                text: translateUiString("Yes, it's in my account"),
                                 onPress: () => resolve(baseBalance),
                             },
                             {
-                                text: "Not yet, getting paid later",
+                                text: translateUiString('Not yet, later today'),
                                 onPress: () => resolve(baseBalance + income),
                             },
                         ],
@@ -1203,6 +1234,10 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     // the Profile → Income "Only on Working Days" toggle overrides it.
                     working_days_only: isIrregular ? false : (regionCode === 'GB' || regionCode === 'EU'),
                     stretch_horizon_days: formData.stretch_horizon_days ?? 30,
+                    // How money actually reaches this user. Drives payday-feature
+                    // suppression and the AI's framing app-wide.
+                    income_sources: incomeSources,
+                    income_mode: derivedIncomeMode,
                     manual_wallet_balance: currentBalance,
                     primary_goal,
                     currency_code: formData.currency_code,
@@ -1220,11 +1255,15 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
 
             if (profileError) throw profileError;
 
+            // The root provider fetched before this row existed — pull the answer in
+            // so the dashboard adapts immediately instead of after a relaunch.
+            refreshIncomeMode().catch(() => {});
+
             // ── Payday notification ───────────────────────────────────────────
             // Only schedule for users with a real payday. Irregular users get
             // any previously-scheduled push cancelled (defensive — covers users
             // re-doing onboarding after switching to irregular).
-            if (isIrregular) {
+            if (isIrregular || hideSalaryFields) {
                 cancelPaydayMidnightNotification().catch(() => {});
             } else if (formData.next_payday instanceof Date && income > 0) {
                 schedulePaydayMidnightNotification(
@@ -1437,7 +1476,14 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             return !isNaN(age) && age >= 13 && age <= 120;
         }
 
+        if (currentStep.type === 'money_sources') {
+            return incomeSources.length > 0;
+        }
+
         if (currentStep.type === 'custom_income') {
+            // No-paycheck users are never asked for income or a payday, so only the
+            // balance can gate them.
+            if (hideSalaryFields) return parseFloat(formData.current_balance) >= 0;
             const isIrregular = isIrregularFrequency(formData.pay_frequency);
             const incomeOK = isIrregular || parseFloat(formData.monthly_income) > 0;
             const paydayOK = isIrregular || formData.next_payday instanceof Date;
@@ -1795,6 +1841,35 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     </View>
                 );
 
+            case 'money_sources':
+                return (
+                    <View style={{ gap: 24 }}>
+                        <IncomeSourceChips
+                            value={incomeSources}
+                            onChange={(next) => {
+                                setFormData((prev: typeof formData) => {
+                                    const prevSources = normalizeIncomeSources(prev.income_sources);
+                                    const prevHid = prevSources.length > 0
+                                        && suppressesPaydayFeatures(deriveIncomeMode(prevSources));
+                                    const nextHides = next.length > 0
+                                        && suppressesPaydayFeatures(deriveIncomeMode(next));
+
+                                    if (nextHides) {
+                                        // No paycheck: treat as irregular so every downstream
+                                        // payday assumption (inputs, safe-to-spend, pushes) is off.
+                                        return { ...prev, income_sources: next, pay_frequency: 'Irregular', monthly_income: '' };
+                                    }
+                                    if (prevHid) {
+                                        // Switched back to a paycheck — undo the forced Irregular.
+                                        return { ...prev, income_sources: next, pay_frequency: 'Monthly' };
+                                    }
+                                    return { ...prev, income_sources: next };
+                                });
+                            }}
+                        />
+                    </View>
+                );
+
             case 'custom_income':
                 return (
                     <View style={{ gap: 32 }}>
@@ -1834,11 +1909,13 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             </ScrollView>
                         </View>
 
+                        {/* Never ask a no-paycheck user for a monthly income figure. */}
+                        {!hideSalaryFields && (
                         <View>
                             <Text style={styles.fieldLabel}>
                                 {isIrregularFrequency(formData.pay_frequency)
                                     ? 'Rough monthly estimate (optional)'
-                                    : 'Monthly Income'}
+                                    : tm('onboarding_income_monthly_label')}
                             </Text>
                             <View style={styles.inputWrapper}>
                                 <Text style={styles.currencyPrefix}>{currencySymbol}</Text>
@@ -1864,6 +1941,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 />
                             </View>
                         </View>
+                        )}
 
                         {/* Stretch Horizon — only when irregular AND no estimate */}
                         {isIrregularFrequency(formData.pay_frequency) && (parseFloat(formData.monthly_income) || 0) <= 0 && (
@@ -1923,6 +2001,8 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             </View>
                         </View>
 
+                        {/* Pay frequency is meaningless without a paycheck — forced to Irregular. */}
+                        {!hideSalaryFields && (
                         <View>
                             <Text style={styles.fieldLabel}>Pay Frequency</Text>
                             <View style={styles.segmentedControl}>
@@ -1944,6 +2024,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 ))}
                             </View>
                         </View>
+                        )}
 
                         {!isIrregularFrequency(formData.pay_frequency) && (
                             <View>
@@ -2320,8 +2401,15 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                     {'Nice to meet you, '}{(formData.nickname as string).trim()}{' 👋'}
                                 </Text>
                             )}
+                            {/* The step title is now neutral for everyone
+                                ("Let's set up your money"), so only the subtitle
+                                still needs a no-paycheck variant. */}
                             <Text style={styles.question}>{currentStep.title}</Text>
-                            <Text style={styles.subtitle}>{currentStep.subtitle}</Text>
+                            <Text style={styles.subtitle}>
+                                {currentStep.type === 'custom_income' && hideSalaryFields
+                                    ? 'No income figure needed — just tell us what you have right now and how long it needs to last.'
+                                    : currentStep.subtitle}
+                            </Text>
                             <View style={styles.inputContainer}>
                                 {renderInput()}
                             </View>

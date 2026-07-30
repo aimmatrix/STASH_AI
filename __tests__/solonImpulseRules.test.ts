@@ -140,3 +140,80 @@ describe('Solon impulse rules', () => {
         expect(RULE_VELOCITY_24H_COUNT).toBe(3);
     });
 });
+
+describe('nearest HIGH event — a purchase weighed against a fixed date', () => {
+    const now = new Date('2026-05-10T14:00:00.000Z');
+    const event = { name: 'Reading Fest', daysAway: 24, perWeek: 15, remaining: 60 };
+
+    it('flags a purchase worth half a week of the event, even inside safe-to-spend', () => {
+        const r = evaluatePreSpendRules(20, 'Shopping', {
+            safeToSpendToday: 400, // comfortable — the amount rule stays silent
+            recentOutflows: [],
+            now,
+            nearestHighEvent: event,
+        });
+
+        expect(r.shouldFlag).toBe(true);
+        expect(r.reason).toContain('Reading Fest');
+        expect(r.reason).toContain('24 days');
+        // An event alone is a nudge, not a klaxon.
+        expect(r.severity).toBe('caution');
+    });
+
+    it('prices the purchase in weeks of the event', () => {
+        const r = evaluatePreSpendRules(45, 'Shopping', {
+            safeToSpendToday: 400,
+            recentOutflows: [],
+            now,
+            nearestHighEvent: event,
+        });
+        expect(r.reason).toContain("3 weeks' saving");
+    });
+
+    it('stays quiet below half a week of saving', () => {
+        const r = evaluatePreSpendRules(6, 'Coffee', {
+            safeToSpendToday: 400,
+            recentOutflows: [],
+            now,
+            nearestHighEvent: event,
+        });
+        expect(r.shouldFlag).toBe(false);
+    });
+
+    it('stays quiet for a funded event, a passed one, or one beyond the horizon', () => {
+        const cases = [
+            { ...event, remaining: 0, perWeek: 0 },
+            { ...event, daysAway: -1 },
+            { ...event, daysAway: 120 },
+        ];
+        cases.forEach((nearestHighEvent) => {
+            const r = evaluatePreSpendRules(50, 'Shopping', {
+                safeToSpendToday: 400,
+                recentOutflows: [],
+                now,
+                nearestHighEvent,
+            });
+            expect(r.shouldFlag).toBe(false);
+        });
+    });
+
+    it('does not soften a purchase that already trips the amount rule', () => {
+        const r = evaluatePreSpendRules(80, 'Shopping', {
+            safeToSpendToday: 100,
+            recentOutflows: [],
+            now,
+            nearestHighEvent: event,
+        });
+        expect(r.severity).toBe('critical');
+        expect(r.reason).toContain('Reading Fest');
+    });
+
+    it('changes nothing for callers that pass no event', () => {
+        const r = evaluatePreSpendRules(20, 'Shopping', {
+            safeToSpendToday: 400,
+            recentOutflows: [],
+            now,
+        });
+        expect(r.shouldFlag).toBe(false);
+    });
+});

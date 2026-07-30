@@ -87,6 +87,10 @@ export function RegionTaxCard({ gross }: RegionTaxCardProps) {
               <Text style={styles.heroLabel}>TAKE-HOME</Text>
               <View style={styles.heroAmountWrap}>
                 <Text
+                  // Remount on content change: an in-place text swap on an
+                  // adjustsFontSizeToFit Text re-fits against the stale box and
+                  // over-shrinks past minimumFontScale (RN 0.81 Fabric).
+                  key={fmt(result.takeHome)}
                   style={styles.heroAmount}
                   numberOfLines={1}
                   adjustsFontSizeToFit
@@ -150,6 +154,8 @@ export function RegionTaxCard({ gross }: RegionTaxCardProps) {
             <Text style={styles.heroLabel}>TAKE-HOME</Text>
             <View style={styles.heroAmountWrap}>
               <Text
+                // See the no-income-tax branch above — remount forces a clean re-fit.
+                key={fmt(result.takeHome)}
                 style={styles.heroAmount}
                 numberOfLines={1}
                 adjustsFontSizeToFit
@@ -290,6 +296,11 @@ const styles = StyleSheet.create({
   heroAmountWrap: {
     alignSelf: 'stretch',
     alignItems: 'center',
+    justifyContent: 'center',
+    // Holds the row height that `heroAmount`'s old fixed lineHeight used to
+    // provide. The height must NOT live on the Text: a fixed lineHeight under
+    // adjustsFontSizeToFit makes the fitter shrink against a stale box.
+    minHeight: 36,
     marginTop: 6,
     marginBottom: 2,
     paddingHorizontal: 4,
@@ -300,7 +311,6 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     fontFamily: 'Inter_700Bold',
     letterSpacing: -0.4,
-    lineHeight: 36,
     includeFontPadding: false,
     textAlign: 'center',
   },

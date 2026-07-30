@@ -375,6 +375,9 @@ export const ReviewQueue = () => {
                 snapPoints={['70%']}
                 enablePanDownToClose
                 backgroundStyle={styles.bottomSheetBackground}
+                keyboardBehavior="interactive"
+                keyboardBlurBehavior="restore"
+                android_keyboardInputMode="adjustResize"
             >
                 <BottomSheetView style={styles.sheetContent}>
                     <Text style={styles.sheetTitle}>Create a Rule</Text>

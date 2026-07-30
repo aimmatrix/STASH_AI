@@ -65,7 +65,7 @@ export function buildAtlasSeed(title: string, summary?: string): string {
     return 'Analyse my food and dining spending over the last 3 months. Where am I overspending and what are 2-3 concrete cuts?';
   }
   if (/goal|saving|fund|save up/i.test(text)) {
-    return 'Review my savings goals — am I on track given my income and spending? Suggest monthly contribution adjustments.';
+    return "Review my savings goals — am I on track given what's coming in and going out? Suggest monthly contribution adjustments.";
   }
   if (/budget|overspend|category|spending/i.test(text)) {
     return 'Break down my last 30 days by category, find the biggest leak, and tell me exactly how to fix it.';

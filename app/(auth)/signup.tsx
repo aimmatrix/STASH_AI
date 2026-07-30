@@ -1,305 +1,200 @@
-import { Link, useRouter } from 'expo-router';
-import { useCallback, useRef, useState } from 'react';
-import { ActivityIndicator, Image, Keyboard, KeyboardAvoidingView, Linking, Platform, StyleSheet, TouchableWithoutFeedback, View } from 'react-native';
-import { Pressable } from '../../components/Pressable';
+// Sign-up — the first screen a fresh install sees.
+//
+// This flow is auth-first: the account exists before the eight-question
+// onboarding funnel runs, so the answers have somewhere to be saved and a
+// half-finished funnel can be resumed on another device. Email sign-ups go to
+// verify-email; Apple/Google land straight in the funnel via the root router.
+//
+// Design: "Onboarding Batch 1 — Entry & System". All primitives and tokens come
+// from components/auth/AuthUI + constants/designTokens.
+
+import { useRouter } from 'expo-router';
+import { Lock, Mail } from 'lucide-react-native';
+import { useMemo, useRef, useState } from 'react';
+import { Linking, StyleSheet, View } from 'react-native';
+import {
+    AuthBrandMark,
+    AuthButton,
+    AuthCheckbox,
+    AuthDivider,
+    AuthError,
+    AuthField,
+    AuthFieldValid,
+    AuthFooter,
+    AuthInlineLink,
+    AuthScreen,
+    AuthSocialButtons,
+    AuthSpacer,
+    AuthSubtitle,
+    AuthTitle,
+} from '../../components/auth/AuthUI';
 import { TextInput } from '../../components/TextInput';
-import { Text } from '../../components/Text';
-import { Check } from 'lucide-react-native';
 import { LEGAL_URLS } from '../../constants/Legal';
-import { SocialAuthButtons } from '../../components/SocialAuthButtons';
+import { spacing } from '../../constants/designTokens';
 import { useAuth } from '../../context/AuthContext';
+import { describePassword, isValidEmail, isValidPassword } from '../../lib/authValidation';
 import { markSignUpOnce } from '../../lib/analytics';
-import { authStyles } from '../../styles/authStyles';
 
 export default function SignupScreen() {
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
-    const [confirmPassword, setConfirmPassword] = useState('');
+    const [agreed, setAgreed] = useState(false);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
-    const [hidePassword, setHidePassword] = useState(true);
-    const [hideConfirmPassword, setHideConfirmPassword] = useState(true);
-    const [agreedToTerms, setAgreedToTerms] = useState(false);
-    const { signUp } = useAuth();
+    const { signUp, signInWithGoogle, signInWithApple } = useAuth();
     const router = useRouter();
     const passwordRef = useRef<TextInput>(null);
-    const confirmPasswordRef = useRef<TextInput>(null);
 
-    const onEmailChange = useCallback((text: string) => setEmail(text), []);
-    const onPasswordChange = useCallback((text: string) => setPassword(text), []);
-    const onConfirmChange = useCallback((text: string) => setConfirmPassword(text), []);
+    const emailValid = isValidEmail(email);
+    const passwordHint = useMemo(() => describePassword(password), [password]);
+    const canSubmit = emailValid && isValidPassword(password) && agreed;
 
     const handleSignup = async () => {
-        setError(''); // Clear previous errors
-        if (!email || !password || !confirmPassword) {
-            setError('Please fill in all fields');
-            return;
-        }
-
-        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-        if (!emailRegex.test(email)) {
-            setError('Please enter a valid email address');
-            return;
-        }
-
-        if (password.length < 8) {
-            setError('Password must be at least 8 characters long.');
-            return;
-        }
-
-        if (!/[A-Z]/.test(password)) {
-            setError('Password must contain at least one uppercase letter.');
-            return;
-        }
-
-        if (!/[0-9]/.test(password)) {
-            setError('Password must contain at least one number.');
-            return;
-        }
-
-        if (!/[^A-Za-z0-9]/.test(password)) {
-            setError('Password must contain at least one special character.');
-            return;
-        }
-
-        if (password !== confirmPassword) {
-            setError('Passwords do not match');
-            return;
-        }
-
-        if (!agreedToTerms) {
-            setError('You must agree to the Terms of Service and Privacy Policy to continue.');
-            return;
-        }
-
+        if (!canSubmit || loading) return;
+        setError('');
         setLoading(true);
-        const { error: signUpError } = await signUp(email, password);
-        setLoading(false);
-
-        if (signUpError) {
-            setError(signUpError.message);
-        } else {
+        try {
+            const { error: signUpError } = await signUp(email.trim(), password);
+            if (signUpError) {
+                setError(signUpError.message);
+                return;
+            }
             // Fire-and-forget; the once-per-install guard dedupes against the
             // central OAuth path. Email tracks here (at submit) because email
             // verification delays the first sign-in past the new-user window.
             void markSignUpOnce('email');
-            // Redirect to email verification screen
-            router.replace({ pathname: '/(auth)/verify-email', params: { email } });
+            router.replace({ pathname: '/(auth)/verify-email', params: { email: email.trim() } });
+        } catch (e) {
+            setError(e instanceof Error ? e.message : 'Something went wrong. Please try again.');
+        } finally {
+            // signUp can throw rather than return { error }, so loading is reset
+            // here or the button stays spinning forever on a thrown failure.
+            setLoading(false);
+        }
+    };
+
+    const handleSocial = async (provider: 'apple' | 'google') => {
+        setError('');
+        try {
+            const { error: socialError } =
+                provider === 'apple' ? await signInWithApple() : await signInWithGoogle();
+            if (socialError) setError(socialError.message);
+        } catch (e) {
+            setError(e instanceof Error ? e.message : 'Something went wrong. Please try again.');
         }
     };
 
     return (
-        <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-            style={authStyles.container}
-        >
-            <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
-                <View style={authStyles.inner}>
-                    {/* Logo */}
-                    <View style={authStyles.logoContainer}>
-                        <Image
-                            source={require('../../assets/images/logo-mark.png')}
-                            style={authStyles.logo}
-                        />
-                        <Text style={styles.title}>Create Account</Text>
-                        <Text style={authStyles.subtitle}>Join Stash AI today</Text>
-                    </View>
+        <AuthScreen>
+            <AuthBrandMark />
+            <View style={styles.header}>
+                <AuthTitle>A budget that keeps up with you</AuthTitle>
+                <AuthSubtitle>
+                    Eight questions, about ninety seconds. Stash builds the plan and keeps it
+                    current.
+                </AuthSubtitle>
+            </View>
 
-                    {/* Social Sign-In */}
-                    <SocialAuthButtons onError={setError} />
+            <View style={styles.form}>
+                <AuthField
+                    label="Email"
+                    icon={Mail}
+                    placeholder="you@email.com"
+                    value={email}
+                    onChangeText={setEmail}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    autoComplete="email"
+                    textContentType="emailAddress"
+                    keyboardType="email-address"
+                    returnKeyType="next"
+                    submitBehavior="submit"
+                    onSubmitEditing={() => passwordRef.current?.focus()}
+                    trailing={emailValid ? <AuthFieldValid /> : null}
+                />
+                <AuthField
+                    ref={passwordRef}
+                    label="Password"
+                    icon={Lock}
+                    secure
+                    placeholder="At least 8 characters"
+                    value={password}
+                    onChangeText={setPassword}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    spellCheck={false}
+                    autoComplete="new-password"
+                    textContentType="newPassword"
+                    passwordRules="minlength: 8; required: upper; required: digit; required: special;"
+                    returnKeyType="go"
+                    onSubmitEditing={handleSignup}
+                    helper={passwordHint.message}
+                    helperSatisfied={passwordHint.satisfied}
+                />
+                <AuthCheckbox
+                    checked={agreed}
+                    onToggle={() => setAgreed((v) => !v)}
+                    label="I agree to the Terms and Privacy Policy"
+                >
+                    I agree to the{' '}
+                    <AuthInlineLink onPress={() => Linking.openURL(LEGAL_URLS.terms)}>
+                        Terms
+                    </AuthInlineLink>{' '}
+                    and{' '}
+                    <AuthInlineLink onPress={() => Linking.openURL(LEGAL_URLS.privacy)}>
+                        Privacy Policy
+                    </AuthInlineLink>
+                    .
+                </AuthCheckbox>
+            </View>
 
-                    {/* Form */}
-                    <View style={authStyles.form}>
-                        <TextInput
-                            style={authStyles.input}
-                            placeholder="Email"
-                            placeholderTextColor="#666666"
-                            value={email}
-                            onChangeText={onEmailChange}
-                            autoCapitalize="none"
-                            keyboardType="email-address"
-                            autoCorrect={false}
-                            returnKeyType="next"
-                            submitBehavior="submit"
-                            onSubmitEditing={() => passwordRef.current?.focus()}
-                            accessible={true}
-                            accessibilityLabel="Email address"
-                        />
-                        <View style={authStyles.inputRow}>
-                            <TextInput
-                                ref={passwordRef}
-                                style={authStyles.inputField}
-                                placeholder="Password"
-                                placeholderTextColor="#666666"
-                                value={password}
-                                onChangeText={onPasswordChange}
-                                secureTextEntry={hidePassword}
-                                autoCorrect={false}
-                                autoCapitalize="none"
-                                spellCheck={false}
-                                autoComplete="new-password"
-                                textContentType="newPassword"
-                                passwordRules="minlength: 8; required: lower; required: upper; required: digit; required: special;"
-                                keyboardType={hidePassword ? 'default' : 'visible-password'}
-                                returnKeyType="next"
-                                submitBehavior="submit"
-                                onSubmitEditing={() => confirmPasswordRef.current?.focus()}
-                                accessible={true}
-                                accessibilityLabel="Password"
-                            />
-                            <Pressable
-                                style={authStyles.inputToggle}
-                                onPress={() => setHidePassword((prev) => !prev)}
-                                accessible={true}
-                                accessibilityRole="button"
-                                accessibilityLabel={hidePassword ? 'Show password' : 'Hide password'}
-                            >
-                                <Text style={authStyles.inputToggleText}>
-                                    {hidePassword ? 'Show' : 'Hide'}
-                                </Text>
-                            </Pressable>
-                        </View>
-                        <View style={authStyles.inputRow}>
-                            <TextInput
-                                ref={confirmPasswordRef}
-                                style={authStyles.inputField}
-                                placeholder="Confirm Password"
-                                placeholderTextColor="#666666"
-                                value={confirmPassword}
-                                onChangeText={onConfirmChange}
-                                secureTextEntry={hideConfirmPassword}
-                                autoCorrect={false}
-                                autoCapitalize="none"
-                                spellCheck={false}
-                                autoComplete="new-password"
-                                textContentType="newPassword"
-                                keyboardType={hideConfirmPassword ? 'default' : 'visible-password'}
-                                returnKeyType="go"
-                                onSubmitEditing={handleSignup}
-                                accessible={true}
-                                accessibilityLabel="Confirm password"
-                            />
-                            <Pressable
-                                style={authStyles.inputToggle}
-                                onPress={() => setHideConfirmPassword((prev) => !prev)}
-                                accessible={true}
-                                accessibilityRole="button"
-                                accessibilityLabel={hideConfirmPassword ? 'Show confirm password' : 'Hide confirm password'}
-                            >
-                                <Text style={authStyles.inputToggleText}>
-                                    {hideConfirmPassword ? 'Show' : 'Hide'}
-                                </Text>
-                            </Pressable>
-                        </View>
-
-                        {/* Terms & Privacy Consent */}
-                        <Pressable
-                            style={styles.consentRow}
-                            onPress={() => setAgreedToTerms((v) => !v)}
-                            accessible={true}
-                            accessibilityRole="checkbox"
-                            accessibilityState={{ checked: agreedToTerms }}
-                            accessibilityLabel="Agree to Terms of Service and Privacy Policy"
-                        >
-                            <View style={[styles.checkbox, agreedToTerms && styles.checkboxChecked]}>
-                                {agreedToTerms ? <Check size={14} color="#000" strokeWidth={3} /> : null}
-                            </View>
-                            <Text style={styles.consentText}>
-                                I agree to the{' '}
-                                <Text
-                                    style={styles.consentLink}
-                                    onPress={() => Linking.openURL(LEGAL_URLS.terms)}
-                                >
-                                    Terms of Service
-                                </Text>
-                                {' '}and{' '}
-                                <Text
-                                    style={styles.consentLink}
-                                    onPress={() => Linking.openURL(LEGAL_URLS.privacy)}
-                                >
-                                    Privacy Policy
-                                </Text>
-                                .
-                            </Text>
-                        </Pressable>
-
-                        {error ? (
-                            <View style={authStyles.errorContainer}>
-                                <Text style={authStyles.errorText}>{error}</Text>
-                            </View>
-                        ) : null}
-
-                        <Pressable
-                            style={[authStyles.button, (loading || !agreedToTerms) && authStyles.buttonDisabled]}
-                            onPress={handleSignup}
-                            disabled={loading || !agreedToTerms}
-                            accessible={true}
-                            accessibilityRole="button"
-                            accessibilityLabel="Sign up"
-                        >
-                            {loading ? (
-                                <ActivityIndicator color="#000000" />
-                            ) : (
-                                <Text style={authStyles.buttonText}>Create Account</Text>
-                            )}
-                        </Pressable>
-                    </View>
-
-                    {/* Footer */}
-                    <View style={authStyles.footer}>
-                        <Text style={authStyles.footerText}>Already have an account? </Text>
-                        <Link href="/(auth)/login" asChild>
-                            <Pressable
-                                accessible={true}
-                                accessibilityRole="link"
-                                accessibilityLabel="Sign in to existing account"
-                            >
-                                <Text style={authStyles.link}>Sign In</Text>
-                            </Pressable>
-                        </Link>
-                    </View>
+            {error ? (
+                <View style={styles.errorSlot}>
+                    <AuthError message={error} />
                 </View>
-            </TouchableWithoutFeedback>
-        </KeyboardAvoidingView>
+            ) : null}
+
+            <AuthButton
+                title="Create account"
+                onPress={handleSignup}
+                loading={loading}
+                disabled={!canSubmit}
+                style={error ? styles.actionAfterError : styles.action}
+            />
+
+            <AuthDivider />
+
+            <AuthSocialButtons
+                onApple={() => handleSocial('apple')}
+                onGoogle={() => handleSocial('google')}
+            />
+
+            <AuthSpacer />
+
+            <AuthFooter
+                prompt="Already have an account?"
+                action="Log in"
+                onPress={() => router.replace('/(auth)/login')}
+            />
+        </AuthScreen>
     );
 }
 
 const styles = StyleSheet.create({
-    title: {
-        fontSize: 28,
-        fontWeight: 'bold',
-        color: '#FFFFFF',
+    header: {
+        marginTop: spacing.markToTitle,
     },
-    consentRow: {
-        flexDirection: 'row',
-        alignItems: 'flex-start',
-        gap: 10,
-        marginTop: 4,
-        marginBottom: 8,
-        paddingHorizontal: 4,
+    form: {
+        marginTop: spacing.subtitleToForm,
+        gap: spacing.field,
     },
-    checkbox: {
-        width: 20,
-        height: 20,
-        borderRadius: 4,
-        borderWidth: 1.5,
-        borderColor: '#666666',
-        alignItems: 'center',
-        justifyContent: 'center',
-        marginTop: 2,
+    errorSlot: {
+        marginTop: spacing.formToAction,
     },
-    checkboxChecked: {
-        backgroundColor: '#10B981',
-        borderColor: '#10B981',
+    action: {
+        marginTop: spacing.formToAction,
     },
-    consentText: {
-        flex: 1,
-        fontSize: 13,
-        color: '#AAAAAA',
-        lineHeight: 18,
-    },
-    consentLink: {
-        color: '#10B981',
-        textDecorationLine: 'underline',
+    actionAfterError: {
+        marginTop: spacing.field,
     },
 });

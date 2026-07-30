@@ -410,7 +410,7 @@ export default function CashflowScreen() {
                                 invertTone
                             />
                             <ComparisonSpendRow
-                                label="Income"
+                                label="Money in"
                                 currentMinor={summary.income.actualMinor}
                                 previousMinor={summary.comparison.previousIncomeMinor}
                                 currency={summaryCurrency}

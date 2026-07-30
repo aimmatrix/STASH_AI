@@ -76,7 +76,7 @@ function pct(n: number): string {
 
 // ── Money Form ──────────────────────────────────────────────────────────────
 
-const FORM_WHAT = 'Money Form is a single 0–100 read on how your habits are working together right now. It blends three pillars: how much of your income stays with you (Savings), how predictable your money is (Stability), and how often triggers take over (Control).';
+const FORM_WHAT = 'Money Form is a single 0–100 read on how your habits are working together right now. It blends three pillars: how much of your money stays with you (Savings), how predictable your money is (Stability), and how often triggers take over (Control).';
 
 const FORM_MEANING = {
     peak: "At {score} you're in peak form. Saving, spending rhythm and impulse control are all pulling the same way — this is about protecting what works, not fixing it.",
@@ -87,13 +87,13 @@ const FORM_MEANING = {
     learning: "There isn't enough logged spending yet to score your Money Form. Keep logging for a few more weeks and it'll appear here.",
 } as const;
 
-const FORM_FOOTNOTE = 'Recalculated from your recent income, spending and impulse patterns every time you refresh this screen. Confidence right now: {confidence}.';
+const FORM_FOOTNOTE = 'Recalculated from your recent money in, spending and impulse patterns every time you refresh this screen. Confidence right now: {confidence}.';
 
 const FORM_SEED = "My Money Form score is {score} out of 100 ({band}), with pillars Savings {savings}, Stability {stability} and Control {control}. Walk me through why it's there and the one habit change that would raise it fastest.";
 const FORM_SEED_PENDING = "My Money Form score isn't ready yet — Stash says it needs more logged spending. What should I focus on in the meantime, and what would give it enough to work with?";
 
 const PILLAR_ROW_LABEL = {
-    savings: 'Savings — how much of your income stays with you',
+    savings: 'Savings — how much of your money stays with you',
     stability: 'Stability — how predictable your money is',
     control: 'Control — how often triggers take over',
 } as const;
@@ -142,13 +142,13 @@ export function buildFormInsight(input: {
 
 // ── Today ───────────────────────────────────────────────────────────────────
 
-const TODAY_WHAT_ALLOWANCE = 'Today is a live read on how the current day is holding up against your daily allowance — the same figure behind your safe-to-spend ring on the dashboard.';
+const TODAY_WHAT_ALLOWANCE = 'Today is a live read on how the current day is holding up against your daily limit — the same figure behind your safe-to-spend ring on the dashboard.';
 // Deliberately does NOT tell the user to set a budget: this reference is also
 // what a budgeted user falls back to once the cycle's allowance reaches zero
 // (deriveSafeToSpend floors it at 0), and telling them to set a budget they
 // already have would be both wrong and confusing.
-const TODAY_WHAT_TYPICAL = "Today is a live read on how the current day is holding up against your typical day — what you'd normally spend, learned from your own history. Stash falls back to this whenever there's no daily allowance left to measure against.";
-const TODAY_WHAT_NONE = "Today is a live read on how the current day is holding up against what you can afford to spend. There's no daily allowance or typical-day figure to compare against yet, so there's no score — only what you've spent.";
+const TODAY_WHAT_TYPICAL = "Today is a live read on how the current day is holding up against your typical day — what you'd normally spend, learned from your own history. Stash falls back to this whenever there's no daily limit left to measure against.";
+const TODAY_WHAT_NONE = "Today is a live read on how the current day is holding up against what you can afford to spend. There's no daily limit or typical-day figure to compare against yet, so there's no score — only what you've spent.";
 
 const TODAY_MEANING = {
     fresh: "Nothing spent yet today, so you're starting at {score}. The score eases down as you spend against your {reference} of {refAmount}.",
@@ -161,14 +161,14 @@ const TODAY_MEANING_NO_REFERENCE = "You've spent {used} today. There's nothing t
 const TODAY_MEANING_PENDING = "Today's read is still loading, or there's no spending data for today yet.";
 
 const TODAY_FOOTNOTE = 'Spending nothing scores 100 and using exactly your {reference} scores 70 — using what you have is fine, not a failure. Resets at midnight.';
-const TODAY_FOOTNOTE_NONE = 'Resets at midnight. A score appears as soon as there is a daily allowance or a learned typical day to compare against.';
+const TODAY_FOOTNOTE_NONE = 'Resets at midnight. A score appears as soon as there is a daily limit or a learned typical day to compare against.';
 
 const TODAY_SEED = "I've spent {used} so far today against a {reference} of {refAmount}, which Stash scores {score} out of 100. How is my day going, and what should I watch for the rest of it?";
-const TODAY_SEED_NO_REFERENCE = "I've spent {used} so far today and Stash has no daily allowance to score it against. Give me a quick read on my day and help me set a sensible daily number.";
+const TODAY_SEED_NO_REFERENCE = "I've spent {used} so far today and Stash has no daily limit to score it against. Give me a quick read on my day and help me set a sensible daily number.";
 const TODAY_SEED_PENDING = "My Money Profile has no read on today's spending yet. What does Stash need from me for a daily score, and what should I watch today?";
 
 const TODAY_REFERENCE_LABEL = {
-    allowance: 'daily allowance',
+    allowance: 'daily limit',
     typical: 'typical day',
 } as const;
 
@@ -189,7 +189,7 @@ const TODAY_STATUS_COLOR = {
 export function buildTodayInsight(input: {
     pulse: DayPulse | null;
     currencySymbol: string;
-    /** Full daily allowance from deriveSafeToSpend (0 when there is none). */
+    /** Full daily limit from deriveSafeToSpend (0 when there is none). */
     dailyAllowance: number;
     /** Learned typical daily spend, used when there is no allowance. */
     typicalDaily: number;
@@ -233,7 +233,7 @@ export function buildTodayInsight(input: {
     const rows: MetricRow[] = [{ label: t('Spent today'), value: spent }];
     if (pulse.reference) {
         rows.push({
-            label: pulse.reference === 'allowance' ? t('Daily allowance') : t('Your typical day'),
+            label: pulse.reference === 'allowance' ? t('Daily limit') : t('Your typical day'),
             value: refAmount,
         });
         rows.push({

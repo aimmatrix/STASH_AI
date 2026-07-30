@@ -111,17 +111,17 @@ describe('buildFormInsight', () => {
 describe('buildTodayInsight', () => {
     const cs = '£';
 
-    it('scores the day against a daily allowance', () => {
+    it('scores the day against a daily limit', () => {
         const pulse = computeDayPulse({ todaySpending: 12, dailyAllowance: 40, typicalDailySpend: 0 });
         const i = buildTodayInsight({ pulse, currencySymbol: cs, dailyAllowance: 40, typicalDaily: 0 });
         expect(i.score).toBe(pulse.score);
         expect(i.statusLabel).toBe('On track');
-        expect(i.whatItMeans).toContain('daily allowance');
+        expect(i.whatItMeans).toContain('daily limit');
         expect(i.scoreMeaning).toContain('£12');
         expect(i.scoreMeaning).toContain('£40');
         expect(i.rows).toEqual([
             { label: 'Spent today', value: '£12' },
-            { label: 'Daily allowance', value: '£40' },
+            { label: 'Daily limit', value: '£40' },
             { label: 'Left for today', value: '£28' },
             { label: 'Used so far', value: '30%' },
         ]);

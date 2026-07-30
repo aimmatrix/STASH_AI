@@ -320,6 +320,11 @@ export default function ForgotPasswordScreen() {
                         value={code}
                         onChangeText={(t) => setCode(t.replace(/[^0-9]/g, '').slice(0, CODE_MAX_LENGTH))}
                         keyboardType="number-pad"
+                        // Auth screens never take an accessory of ours (see
+                        // authScreensKeyboard.test.tsx). Nothing is lost: RN already
+                        // builds a native "Go" toolbar for a number pad whose
+                        // returnKeyType is in its own set, and that fires verifyCode.
+                        doneAccessory={false}
                         textContentType="oneTimeCode"
                         autoComplete="one-time-code"
                         maxLength={CODE_MAX_LENGTH}

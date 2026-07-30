@@ -42,6 +42,10 @@ interface ProfileRow {
     monthly_income: number | string | null;
     stretch_horizon_days: number | null;
     currency_code: string | null;
+    /** IANA zone. Server day math for the goal reservation resolves the user's
+     *  calendar day through this (see dayNumberInZone) — this function runs in
+     *  UTC, the user does not. */
+    timezone: string | null;
 }
 
 interface TransactionRow {
@@ -75,6 +79,17 @@ interface SubscriptionRow {
     next_billing_date: string | null;
 }
 
+/** The extra columns the upcoming-bill reserve needs. Mirrors
+ *  SafeToSpendSubscription in lib/safeToSpend.ts. */
+interface ReserveSubscriptionRow extends SubscriptionRow {
+    cycle: string | null;
+    is_sample: boolean | null;
+    currency_code: string | null;
+    is_bnpl: boolean | null;
+    bnpl_installment_count: number | null;
+    bnpl_installments_paid: number | null;
+}
+
 interface RecurringPaymentsModernRow {
     monthly_amount_minor: number | string | null;
     is_active: boolean | null;
@@ -93,6 +108,10 @@ interface BankAccountCurrencyRow {
 
 interface SubscriptionsSummary {
     monthlyEstMinor: number;
+    /** Committed subscription/BNPL charges still due between today and the next
+     *  payday — reserved off the top of safeToSpendPerDayMinor (see
+     *  sumUpcomingBillsMinor). */
+    upcomingReserveMinor: number;
     dueThisCycle: {
         id: string;
         name: string;
@@ -521,14 +540,465 @@ async function fetchSubscriptionsMonthlyEstimateMinor(
     }, 0);
 }
 
+const KNOWN_SUB_CYCLES = new Set(['weekly', 'biweekly', 'monthly', 'yearly']);
+
+/** Mirrors getNextCycleDate in lib/subscriptionCycle.ts. */
+function nextCycleDate(from: Date, cycle: string, billingDay: number): Date {
+    const next = new Date(from);
+    if (cycle === 'weekly') {
+        next.setDate(next.getDate() + 7);
+    } else if (cycle === 'biweekly') {
+        next.setDate(next.getDate() + 14);
+    } else if (cycle === 'yearly') {
+        next.setFullYear(next.getFullYear() + 1);
+    } else {
+        const nextMonth = next.getMonth() + 1;
+        const nextYear = nextMonth > 11 ? next.getFullYear() + 1 : next.getFullYear();
+        const lastDayOfNextMonth = new Date(nextYear, nextMonth % 12 + 1, 0).getDate();
+        next.setFullYear(nextYear, nextMonth % 12, Math.min(billingDay, lastDayOfNextMonth));
+    }
+    return next;
+}
+
+/**
+ * Committed subscription/BNPL charges due in [from, untilExclusive), in minor
+ * units. A line-for-line mirror of sumUpcomingBills in lib/safeToSpend.ts —
+ * same eligibility rules (no inactive, no first-run sample rows, no
+ * foreign-currency rows, finite BNPL plans capped at their remaining
+ * installments) and the same in-window cycle roll-forward, so the server and
+ * the app can never disagree about what a bill reserve is.
+ *
+ * WHY the per-day figure needs this (2026-07-29): without a reserve, a
+ * subscription is invisible until the day it charges, then lands entirely in
+ * totalExpense — so the per-day figure dropped by the full bill on charge day
+ * even though the money was always committed. Reserving it up front makes the
+ * handoff a no-op: before the charge the bill is in the reserve, after it the
+ * SAME amount is in totalExpense and out of the reserve, so
+ * (expected − expense − reserve) is unchanged across the boundary.
+ *
+ * Unlike the client, no charge-day exclusion pass is needed here: this endpoint
+ * spreads whole-cycle spend and has no separate "today's spend" drain, so a
+ * posted charge is only ever subtracted once.
+ */
+async function sumUpcomingBillsMinor(
+    serviceClient: ReturnType<typeof import('https://esm.sh/@supabase/supabase-js@2').createClient>,
+    userId: string,
+    from: Date,
+    untilExclusive: Date,
+    homeCurrency: string | null,
+): Promise<number> {
+    if (untilExclusive <= from) return 0;
+
+    // No date filter: a stale next_billing_date in the past still has billing
+    // dates inside the window once rolled forward (a weekly sub untouched for a
+    // month), exactly as the client handles it.
+    const { data, error } = await serviceClient
+        .from('subscriptions')
+        .select('id, name, merchant, amount, billing_day, next_billing_date, cycle, is_sample, currency_code, is_bnpl, bnpl_installment_count, bnpl_installments_paid')
+        .eq('user_id', userId)
+        .eq('is_active', true);
+
+    if (error) throw new Error(`Failed to fetch subscriptions for reserve: ${error.message}`);
+
+    let total = 0;
+    for (const sub of (data ?? []) as ReserveSubscriptionRow[]) {
+        if (sub.is_sample === true) continue;
+        if (homeCurrency && sub.currency_code
+            && sub.currency_code.toUpperCase() !== homeCurrency.toUpperCase()) continue;
+
+        const amount = asNumber(sub.amount);
+        if (amount <= 0) continue;
+
+        let due = parseDateOnly(sub.next_billing_date);
+        if (!due) continue;
+
+        const rawCycle = String(sub.cycle ?? 'monthly').toLowerCase();
+        const cycle = KNOWN_SUB_CYCLES.has(rawCycle) ? rawCycle : 'monthly';
+        const billingDayNum = Number(sub.billing_day);
+        const billingDay = Number.isFinite(billingDayNum) && billingDayNum >= 1
+            ? Math.min(31, Math.floor(billingDayNum))
+            : due.getDate();
+
+        const installmentsLeft = sub.is_bnpl === true && Number.isFinite(Number(sub.bnpl_installment_count))
+            ? Math.max(0, Number(sub.bnpl_installment_count) - (Number(sub.bnpl_installments_paid) || 0))
+            : Infinity;
+
+        let counted = 0;
+        for (let guard = 0; due < untilExclusive && counted < installmentsLeft && guard < 120; guard++) {
+            if (due >= from) {
+                total += Math.round(amount * 100);
+                counted++;
+            }
+            due = startOfLocalDay(nextCycleDate(due, cycle, billingDay));
+        }
+    }
+    return total;
+}
+
+// ── Priority-weighted target reservation ─────────────────────────────────────
+//
+// A line-for-line MIRROR of lib/goalReserve.ts. Both sides are a known drift
+// hazard, so __tests__/goalReserve.test.ts reads THIS FILE as text and asserts
+// the three constants below are byte-identical to the client's. If you change a
+// weight or the cap, change it in lib/goalReserve.ts in the same commit.
+//
+// Rationale for the weights (full version in lib/goalReserve.ts): HIGH reserves
+// the deadline's full required daily pace, MEDIUM — the default band — half of
+// it so an unconsidered target can never dominate the day, LOW a token fifth.
+//
+// Guardrails mirrored here too: reservation is derived from REMAINING
+// (target − current) ONLY so money already moved into a goal is never charged
+// twice; a fully funded, undated, overdue or foreign-currency target reserves
+// nothing; and the total can never exceed GOAL_RESERVE_MAX_FRACTION of the
+// pre-reservation allowance.
+const PRIORITY_RESERVE_WEIGHTS: Record<string, number> = {
+    high: 1,
+    medium: 0.5,
+    low: 0.2,
+};
+const DEFAULT_GOAL_PRIORITY = 'medium';
+const GOAL_RESERVE_MAX_FRACTION = 0.5;
+
+interface ReserveGoalRow {
+    id: string;
+    name: string | null;
+    target_amount: number | string | null;
+    current_amount: number | string | null;
+    target_date: string | null;
+    is_shared: boolean | null;
+    completed_at: string | null;
+    archived_at: string | null;
+    currency_code: string | null;
+    priority?: string | null;
+}
+
+interface GoalReserveResult {
+    requestedMinor: number;
+    appliedMinor: number;
+    capMinor: number;
+    capped: boolean;
+}
+
+const EMPTY_GOAL_RESERVE: GoalReserveResult = {
+    requestedMinor: 0,
+    appliedMinor: 0,
+    capMinor: 0,
+    capped: false,
+};
+
+/** Mirrors coerceGoalPriority in lib/goalPriority.ts. */
+function coerceGoalPriority(value: unknown): string {
+    return value === 'high' || value === 'medium' || value === 'low'
+        ? value
+        : DEFAULT_GOAL_PRIORITY;
+}
+
+/** Mirrors resolveGoalPriority: a SHARED goal's priority is per-viewer and
+ *  lives in goal_member_prefs, never on the goal row. */
+function resolveGoalPriority(goal: ReserveGoalRow, viewerPrefs: Map<string, string>): string {
+    if (goal.is_shared) {
+        const pref = viewerPrefs.get(goal.id);
+        if (pref === 'high' || pref === 'medium' || pref === 'low') return pref;
+    }
+    return coerceGoalPriority(goal.priority);
+}
+
+/**
+ * Which calendar day an instant falls on, IN THE USER'S TIMEZONE, as a
+ * days-since-epoch integer.
+ *
+ * THIS FUNCTION RUNS IN UTC. The client runs wherever the user is. Both must
+ * agree on the deadline's calendar day or the reservation drifts by a day —
+ * and `goals.target_date` is a TIMESTAMPTZ written as the user's LOCAL
+ * midnight, so a BST "30 July" is stored `2026-07-29T23:00:00+00:00` and a UTC
+ * reader sees the 29th. On this project that is the majority of dated targets,
+ * not an edge case, and for a target due tomorrow it collapses daysLeft to 0 →
+ * null → the server silently reserves NOTHING while the client reserves fully.
+ *
+ * So the day is resolved in `timeZone` (profiles.timezone) via Intl, matching
+ * how the rest of the app's server-side day math resolves a user's "today".
+ * Falls back to the runtime's own day when the profile has no timezone — the
+ * pre-existing behaviour, and no worse than it was.
+ *
+ * Returning a day NUMBER rather than a Date makes the subtraction exact: whole
+ * calendar days, immune to the 23/25-hour days a DST transition produces.
+ */
+function dayNumberInZone(instant: Date, timeZone: string | null): number {
+    if (timeZone) {
+        try {
+            // 'en-CA' formats as YYYY-MM-DD, so the parts come back unambiguous.
+            const parts = new Intl.DateTimeFormat('en-CA', {
+                timeZone,
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit',
+            }).formatToParts(instant);
+            const get = (t: string) => Number(parts.find((p) => p.type === t)?.value);
+            const y = get('year');
+            const m = get('month');
+            const d = get('day');
+            if (Number.isFinite(y) && Number.isFinite(m) && Number.isFinite(d)) {
+                return Math.floor(Date.UTC(y, m - 1, d) / MS_PER_DAY);
+            }
+        } catch {
+            // Invalid/unknown IANA zone — fall through to the runtime's day.
+        }
+    }
+    return Math.floor(
+        Date.UTC(instant.getFullYear(), instant.getMonth(), instant.getDate()) / MS_PER_DAY,
+    );
+}
+
+/**
+ * Recover the calendar day a `target_date` was MEANT to be, without knowing the
+ * user's timezone — by rounding the stored instant to the nearest UTC midnight.
+ *
+ * Why this exists: `profiles.timezone` is populated for 2 of 229 profiles, so
+ * dayNumberInZone above almost always falls back to the runtime's day, which on
+ * this platform is UTC — reintroducing the exact off-by-one it was added to fix.
+ *
+ * But the row already carries the answer. The date picker writes the user's
+ * LOCAL midnight, so the stored instant sits exactly `offset` hours from a UTC
+ * midnight, and the nearest one is the day the user chose:
+ *
+ *     BST      +1     30 Jul local → 2026-07-29T23:00Z → nearest midnight 30 Jul ✓
+ *     JST      +9     30 Jul local → 2026-07-29T15:00Z → nearest midnight 30 Jul ✓
+ *     IST    +5:30    30 Jul local → 2026-07-29T18:30Z → nearest midnight 30 Jul ✓
+ *     EDT      −4     30 Jul local → 2026-07-30T04:00Z → nearest midnight 30 Jul ✓
+ *     HST     −10     30 Jul local → 2026-07-30T10:00Z → nearest midnight 30 Jul ✓
+ *
+ * Every real offset (−11…+14) is within 14h of the intended midnight, so the
+ * nearest is always the right one; the +12 tie rounds up, which is also right.
+ * A row genuinely stored AT UTC midnight is unchanged.
+ *
+ * Used only when the timezone is unknown — a known timezone is more principled
+ * (it is also correct for rows not written by the picker) and takes precedence.
+ */
+function intendedDayFromLocalMidnight(instant: Date): number {
+    return Math.round(instant.getTime() / MS_PER_DAY);
+}
+
+/**
+ * The user's UTC offset in milliseconds, recovered from their OWN dated goals.
+ *
+ * `daysLeft` is (deadline day − today). intendedDayFromLocalMidnight fixes the
+ * deadline, but "today" was still the UTC day — so a Tokyo user at 08:00 on the
+ * 30th (23:00Z on the 29th) had the server counting one day MORE than they do,
+ * under-reserving every target. Same bug, other operand.
+ *
+ * There is no data trick for "now" on its own — but there is for the offset.
+ * Every picker-written `target_date` IS a local midnight, so its distance from
+ * the nearest UTC midnight is exactly the user's offset at that moment. And this
+ * only has to work when it matters: the reservation only ever runs over dated
+ * goals, so if there is anything to reserve for, there is a row to read the
+ * offset from.
+ *
+ * Accuracy: a row written in winter and read in summer is off by the DST hour,
+ * which changes "today" only in the hour around local midnight. That is a far
+ * smaller error than the fixed 9–15 hours it replaces, and `profiles.timezone`
+ * takes precedence whenever it is set.
+ */
+function inferUtcOffsetMs(goals: ReserveGoalRow[]): number | null {
+    for (const goal of goals) {
+        const raw = goal.target_date;
+        // A bare date carries no offset information — skip it.
+        if (!raw || /^\d{4}-\d{2}-\d{2}$/.test(raw)) continue;
+        const parsed = new Date(raw);
+        if (Number.isNaN(parsed.getTime())) continue;
+
+        const intoDay = ((parsed.getTime() % MS_PER_DAY) + MS_PER_DAY) % MS_PER_DAY;
+        // Stored = local midnight = UTC midnight − offset. So a value late in the
+        // UTC day means a POSITIVE offset (23:00Z → +1h), and one early in the
+        // day means a negative one (04:00Z → −4h).
+        // `|| 0` normalises the -0 that `-intoDay` produces at exactly UTC midnight.
+        return (intoDay > MS_PER_DAY / 2 ? MS_PER_DAY - intoDay : -intoDay) || 0;
+    }
+    return null;
+}
+
+/** The user's "today" as a day number: their timezone when known, otherwise
+ *  shifted by the offset inferred from their own targets, otherwise the
+ *  runtime's day (UTC) as before. */
+function todayDayNumber(now: Date, timeZone: string | null, offsetMs: number | null): number {
+    if (timeZone) return dayNumberInZone(now, timeZone);
+    if (offsetMs != null) return Math.floor((now.getTime() + offsetMs) / MS_PER_DAY);
+    return dayNumberInZone(now, null);
+}
+
+/**
+ * Mirrors daysUntilTarget in lib/goalReserve.ts: whole days to the deadline,
+ * null when the target is undated, unparseable, due today or already overdue
+ * (an overdue target would otherwise try to reserve its entire remaining
+ * balance in a single day).
+ *
+ * A bare 'YYYY-MM-DD' is read from parts — it carries no zone to honour, and
+ * Date.parse would treat it as UTC midnight. Anything with a time is a real
+ * instant and is resolved to the user's calendar day (see dayNumberInZone).
+ */
+function daysUntilTarget(
+    targetDate: string | null,
+    now: Date,
+    timeZone: string | null,
+    /** Pre-resolved via todayDayNumber so every goal in one request is measured
+     *  against the SAME "today" — recomputing per goal could straddle midnight. */
+    todayNumber: number = todayDayNumber(now, timeZone, null),
+): number | null {
+    if (!targetDate) return null;
+
+    let dueDayNumber: number;
+    const dateOnly = targetDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (dateOnly) {
+        dueDayNumber = Math.floor(
+            Date.UTC(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3])) / MS_PER_DAY,
+        );
+    } else {
+        const parsed = new Date(targetDate);
+        if (Number.isNaN(parsed.getTime())) return null;
+        dueDayNumber = timeZone
+            ? dayNumberInZone(parsed, timeZone)
+            : intendedDayFromLocalMidnight(parsed);
+    }
+
+    const days = dueDayNumber - todayNumber;
+    return days >= 1 ? days : null;
+}
+
+/**
+ * Total priority-weighted daily target reservation, in minor units.
+ *
+ * `allowanceMinor` is the pre-reservation daily figure the reservation is taken
+ * from; the cap is applied against it and `capped` reports whether it bound.
+ */
+function deriveGoalReserveMinor(
+    goals: ReserveGoalRow[],
+    viewerPrefs: Map<string, string>,
+    now: Date,
+    homeCurrency: string | null,
+    allowanceMinor: number,
+    /** profiles.timezone — the zone the deadline's calendar day is resolved in
+     *  so a UTC runtime can't disagree with the user's client. */
+    timeZone: string | null,
+): GoalReserveResult {
+    if (goals.length === 0) return EMPTY_GOAL_RESERVE;
+
+    // Resolve "today" ONCE for the whole request: the user's timezone when set,
+    // otherwise the offset read off their own dated targets (see inferUtcOffsetMs).
+    const todayNumber = todayDayNumber(now, timeZone, timeZone ? null : inferUtcOffsetMs(goals));
+
+    let requestedMinor = 0;
+    for (const goal of goals) {
+        if (goal.completed_at || goal.archived_at) continue;
+        if (homeCurrency && goal.currency_code
+            && goal.currency_code.toUpperCase() !== homeCurrency.toUpperCase()) continue;
+
+        const target = asNumber(goal.target_amount);
+        if (target <= 0) continue;
+        // REMAINING only — never the full target. current_amount has already
+        // left the spendable wallet, so reserving against it would charge the
+        // user a second time for money they've already moved.
+        const remaining = Math.max(0, target - asNumber(goal.current_amount));
+        if (remaining <= 0) continue;
+
+        const daysLeft = daysUntilTarget(goal.target_date, now, timeZone, todayNumber);
+        if (daysLeft == null) continue;
+
+        const weight = PRIORITY_RESERVE_WEIGHTS[resolveGoalPriority(goal, viewerPrefs)]
+            ?? PRIORITY_RESERVE_WEIGHTS[DEFAULT_GOAL_PRIORITY];
+        requestedMinor += Math.round(remaining * 100) / daysLeft * weight;
+    }
+
+    requestedMinor = Math.round(requestedMinor);
+    const capMinor = Math.max(0, allowanceMinor) * GOAL_RESERVE_MAX_FRACTION;
+    const appliedMinor = Math.round(Math.min(requestedMinor, capMinor));
+
+    return {
+        requestedMinor,
+        appliedMinor,
+        capMinor: Math.round(capMinor),
+        // Sub-penny overshoot is float noise, not a cap the user would see.
+        capped: requestedMinor - capMinor > 0.5,
+    };
+}
+
+/**
+ * Goals the reservation applies to: the ones the user OWNS plus the shared ones
+ * they've JOINED (goal_contributors) — mirrors lib/aiGoalsFetch.ts. Filtering on
+ * user_id alone would drop shared goals the user helped fund, so a shared HIGH
+ * target would silently reserve nothing here while the client reserved for it.
+ *
+ * Fails OPEN (empty list = no reservation): a missing goal fetch should give the
+ * old, slightly generous figure, never drop the whole summary.
+ */
+async function fetchGoalReserveInputs(
+    serviceClient: ReturnType<typeof import('https://esm.sh/@supabase/supabase-js@2').createClient>,
+    userId: string,
+): Promise<{ goals: ReserveGoalRow[]; viewerPrefs: Map<string, string> }> {
+    const empty = { goals: [] as ReserveGoalRow[], viewerPrefs: new Map<string, string>() };
+
+    try {
+        const [ownedRes, joinedRes, prefsRes] = await Promise.all([
+            serviceClient
+                .from('goals')
+                .select('id, name, target_amount, current_amount, target_date, is_shared, completed_at, archived_at, currency_code, priority')
+                .eq('user_id', userId)
+                .is('parent_goal_id', null),
+            serviceClient.from('goal_contributors').select('goal_id').eq('user_id', userId),
+            serviceClient.from('goal_member_prefs').select('goal_id, priority').eq('user_id', userId),
+        ]);
+
+        if (ownedRes.error) throw new Error(ownedRes.error.message);
+
+        const goals = (ownedRes.data ?? []) as ReserveGoalRow[];
+        const seen = new Set(goals.map((g) => g.id));
+
+        const joinedIds = ((joinedRes.data ?? []) as { goal_id: string }[])
+            .map((r) => r.goal_id)
+            .filter((id) => !seen.has(id));
+
+        if (joinedIds.length > 0) {
+            const joinedGoals = await serviceClient
+                .from('goals')
+                .select('id, name, target_amount, current_amount, target_date, is_shared, completed_at, archived_at, currency_code, priority')
+                .in('id', joinedIds)
+                .is('parent_goal_id', null);
+            if (!joinedGoals.error) goals.push(...((joinedGoals.data ?? []) as ReserveGoalRow[]));
+        }
+
+        const viewerPrefs = new Map<string, string>();
+        for (const row of ((prefsRes.data ?? []) as { goal_id: string; priority: string }[])) {
+            viewerPrefs.set(row.goal_id, row.priority);
+        }
+
+        return { goals, viewerPrefs };
+    } catch (err) {
+        logCashflowWarning(userId, 'goal reserve inputs failed', err);
+        return empty;
+    }
+}
+
 async function fetchSubscriptionsSummary(
     serviceClient: ReturnType<typeof import('https://esm.sh/@supabase/supabase-js@2').createClient>,
     userId: string,
     windowStart: Date,
     windowEnd: Date,
+    reserveFrom: Date,
+    reserveUntilExclusive: Date,
+    homeCurrency: string | null,
 ): Promise<SubscriptionsSummary> {
     let monthlyEstMinor = 0;
+    let upcomingReserveMinor = 0;
     let dueThisCycle: SubscriptionsSummary['dueThisCycle'] = [];
+
+    try {
+        upcomingReserveMinor = await sumUpcomingBillsMinor(
+            serviceClient, userId, reserveFrom, reserveUntilExclusive, homeCurrency,
+        );
+    } catch (err) {
+        // Fail OPEN to the pre-reserve behaviour: a missing reserve is the old,
+        // slightly generous figure; a thrown error would drop the whole summary.
+        logCashflowWarning(userId, 'upcoming-bill reserve failed', err);
+        upcomingReserveMinor = 0;
+    }
 
     try {
         monthlyEstMinor = await fetchSubscriptionsMonthlyEstimateMinor(serviceClient, userId);
@@ -563,7 +1033,7 @@ async function fetchSubscriptionsSummary(
         dueThisCycle = [];
     }
 
-    return { monthlyEstMinor, dueThisCycle };
+    return { monthlyEstMinor, upcomingReserveMinor, dueThisCycle };
 }
 
 function toCycleRequest(value: unknown): CycleRequest {
@@ -592,7 +1062,7 @@ Deno.serve(async (req: Request) => {
         const { data: profile, error: profileErr } = await ctx.serviceClient
             .from('profiles')
             .select(
-                'id, pay_day, next_payday, working_days_only, pay_frequency, monthly_income, stretch_horizon_days, currency_code',
+                'id, pay_day, next_payday, working_days_only, pay_frequency, monthly_income, stretch_horizon_days, currency_code, timezone',
             )
             .eq('id', ctx.user.id)
             .maybeSingle();
@@ -617,12 +1087,20 @@ Deno.serve(async (req: Request) => {
         const previousWindowStart = previousStart;
         const previousWindowEnd = previousEnd;
 
-        const [windowTxs, previousTxs, subscriptions] = await Promise.all([
+        const [windowTxs, previousTxs, subscriptions, goalReserveInputs] = await Promise.all([
             fetchWindowTransactions(ctx.serviceClient, ctx.user.id, windowStart, windowEnd),
             cycle === 'current'
                 ? fetchWindowTransactions(ctx.serviceClient, ctx.user.id, previousWindowStart, previousWindowEnd)
                 : Promise.resolve([] as TransactionRow[]),
-            fetchSubscriptionsSummary(ctx.serviceClient, ctx.user.id, windowStart, windowEnd),
+            fetchSubscriptionsSummary(
+                ctx.serviceClient, ctx.user.id, windowStart, windowEnd,
+                // Reserve window: today → next payday (exclusive), matching
+                // lib/safeToSpend.ts. A charge due ON payday is paid from the
+                // NEXT cycle's income, so it must not be reserved from this one.
+                currentToday, payCycle.nextPayday,
+                normalizeCurrency((profile as ProfileRow).currency_code),
+            ),
+            fetchGoalReserveInputs(ctx.serviceClient, ctx.user.id),
         ]);
 
         const incomeTxs = windowTxs.filter((tx) =>
@@ -697,9 +1175,35 @@ Deno.serve(async (req: Request) => {
                 };
             })();
 
-        const safeToSpendPerDayMinor = cycle === 'current' && expectedMinor > 0 && daysRemaining > 0
-            ? Math.max(0, Math.round((expectedMinor - totalExpenseMinor) / daysRemaining))
+        // Committed bills are reserved off the top before spreading, exactly as
+        // lib/safeToSpend.ts does — so the figure never offers money a known
+        // subscription will claim later in the cycle, and stays CONSTANT through
+        // a subscription charge (the bill simply moves from the reserve into
+        // totalExpenseMinor; the difference is unchanged).
+        const preGoalPerDayMinor = cycle === 'current' && expectedMinor > 0 && daysRemaining > 0
+            ? Math.max(0, Math.round(
+                (expectedMinor - totalExpenseMinor - subscriptions.upcomingReserveMinor) / daysRemaining,
+            ))
             : null;
+
+        // Priority-weighted target reservation — the server half of
+        // lib/goalReserve.ts. Applied to the SAME pre-reservation allowance the
+        // client uses, capped at the same fraction, and floored at 0 so the
+        // figure can never render as a negative daily number.
+        const goalReserve = preGoalPerDayMinor == null
+            ? EMPTY_GOAL_RESERVE
+            : deriveGoalReserveMinor(
+                goalReserveInputs.goals,
+                goalReserveInputs.viewerPrefs,
+                now,
+                normalizeCurrency((profile as ProfileRow).currency_code),
+                preGoalPerDayMinor,
+                (profile as ProfileRow).timezone ?? null,
+            );
+
+        const safeToSpendPerDayMinor = preGoalPerDayMinor == null
+            ? null
+            : Math.max(0, preGoalPerDayMinor - goalReserve.appliedMinor);
 
         return json({
             cycle,
@@ -721,10 +1225,20 @@ Deno.serve(async (req: Request) => {
             },
             subscriptions: {
                 monthlyEstMinor: subscriptions.monthlyEstMinor,
+                upcomingReserveMinor: subscriptions.upcomingReserveMinor,
                 dueThisCycle: subscriptions.dueThisCycle,
             },
             comparison,
             safeToSpendPerDayMinor,
+            // Surfaced, not silently clamped: when `capped` is true the user's
+            // targets asked for more per day than half the allowance, and the
+            // client can say so instead of quietly under-reserving.
+            goalReserve: {
+                perDayMinor: goalReserve.appliedMinor,
+                requestedPerDayMinor: goalReserve.requestedMinor,
+                capPerDayMinor: goalReserve.capMinor,
+                capped: goalReserve.capped,
+            },
         }, 200, req);
     } catch (err) {
         const logUserId = userIdForLog ?? userIdFromAuthHeader(req);

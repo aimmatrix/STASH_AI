@@ -30,11 +30,17 @@ import { invokeAuthedFunction } from '../../../lib/functionAuth';
 import {
     daysUntilArchive,
     emitGoalsChanged,
+    fetchGoalPriorityPrefs,
     GOALS_CHANGED_EVENT,
+    isMissingPriorityColumn,
+    setGoalPriority,
     setGoalRetention,
+    withPriorityColumn,
     type RetentionDays,
 } from '../../../lib/goals';
 import { RetentionInlineRow, RetentionPickerModal } from '../../../components/RetentionPicker';
+import { GoalPrioritySelector } from '../../../components/GoalPrioritySelector';
+import { coerceGoalPriority, type GoalPriority } from '../../../lib/goalPriority';
 import { buildInviteUrl } from '../../../lib/inviteLinks';
 import { maybeRequestReview } from '../../../lib/reviewPrompt';
 import { shareInvite } from '../../../lib/referral';
@@ -333,6 +339,11 @@ function SharedGoalDetailScreen() {
     // Name of the goal that JUST hit its target → drives the B6 celebration overlay (shared screen).
     const [goalReachedName, setGoalReachedName] = useState<string | null>(null);
 
+    // Priority on a SHARED goal is the VIEWER's own read of it — stored in
+    // goal_member_prefs, never on the shared row, so one member can't silently
+    // re-rank the goal for everyone else.
+    const [priority, setPriority] = useState<GoalPriority>('medium');
+
     // Goal's denominated currency, with a safe fallback for stale rows.
     const goalCurrency: CurrencyCode = (goal?.currency_code as CurrencyCode) || viewerCurrency;
     const isCrossCurrency = entryCurrency !== goalCurrency;
@@ -513,6 +524,37 @@ function SharedGoalDetailScreen() {
         setRetentionDays(value);
         await loadRetention();
     }, [goal?.id, loadRetention]);
+
+    // Load the viewer's own priority for this shared goal.
+    useEffect(() => {
+        let cancelled = false;
+        if (!id || !user?.id) return;
+        fetchGoalPriorityPrefs(user.id).then((prefs) => {
+            if (cancelled) return;
+            setPriority(coerceGoalPriority(prefs.get(id)));
+        });
+        return () => { cancelled = true; };
+    }, [id, user?.id]);
+
+    const handlePriorityChange = useCallback(async (next: GoalPriority) => {
+        if (!id || !user?.id || next === priority) return;
+        const previous = priority;
+        setPriority(next);
+
+        const ok = await setGoalPriority({ id, is_shared: true }, next, user.id);
+        if (!ok) {
+            setPriority(previous);
+            Alert.alert(
+                translateUiString('Could not update priority'),
+                translateUiString('Please try again.'),
+            );
+            return;
+        }
+
+        Analytics.goalPrioritySet({ priority: next, surface: 'goal_detail', at_creation: false });
+        Analytics.goalPriorityChanged({ from: previous, to: next, surface: 'goal_detail' });
+        emitGoalsChanged({ reason: 'updated', goalId: id });
+    }, [id, user?.id, priority]);
 
     // ── Actions ────────────────────────────────────────────────────────────
 
@@ -1021,6 +1063,12 @@ function SharedGoalDetailScreen() {
 
                     <SubGoalList parentGoalId={goal.id} currencySymbol={goalCurrency ?? '£'} onAddPress={() => subGoalSheetRef.current?.open()} />
 
+                    {/* Priority — YOUR read of this shared goal. Every member
+                        gets their own, so this row is not owner-gated. */}
+                    <View style={styles.prioritySection}>
+                        <GoalPrioritySelector value={priority} onChange={handlePriorityChange} />
+                    </View>
+
                     {/* Subtle retention row — owner only. Server enforces ownership
                         on `set_goal_retention` too. */}
                     <RetentionInlineRow
@@ -1482,6 +1530,8 @@ interface PersonalGoalRow {
     retention_after_completion_days?: RetentionDays;
     /** ISO timestamp when target was first reached; null while still saving. */
     completed_at?: string | null;
+    /** High/medium/low. Personal goals always read it straight off the row. */
+    priority: GoalPriority;
 }
 
 function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: () => void }) {
@@ -1545,12 +1595,42 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
         }
 
         try {
-            const { data, error } = await supabase
-                .from('goals')
-                .select('id, user_id, name, emoji, target_amount, current_amount, currency_code, target_date, created_at, is_top_goal, retention_after_completion_days, completed_at')
-                .eq('id', goalId)
-                .eq('user_id', user.id)
-                .maybeSingle();
+            const BASE_COLUMNS = 'id, user_id, name, emoji, target_amount, current_amount, currency_code, target_date, created_at, is_top_goal, retention_after_completion_days, completed_at';
+
+            // Dynamic column list, so the row type is declared rather than
+            // inferred (supabase-js can only infer from a literal select).
+            type GoalDetailRow = {
+                id: string;
+                user_id: string;
+                name: string | null;
+                emoji: string | null;
+                target_amount: number | string | null;
+                current_amount: number | string | null;
+                currency_code: string | null;
+                target_date: string | null;
+                created_at: string;
+                is_top_goal: boolean | null;
+                retention_after_completion_days?: number | null;
+                completed_at?: string | null;
+                priority?: string | null;
+            };
+
+            const loadRow = async (columns: string) => {
+                const res = await supabase
+                    .from('goals')
+                    .select(columns)
+                    .eq('id', goalId)
+                    .eq('user_id', user.id)
+                    .maybeSingle();
+                return { data: res.data as GoalDetailRow | null, error: res.error };
+            };
+
+            let { data, error } = await loadRow(withPriorityColumn(BASE_COLUMNS));
+            // Pre-migration DBs have no `priority` column — retry without it
+            // rather than telling the user their goal can't be loaded.
+            if (isMissingPriorityColumn(error)) {
+                ({ data, error } = await loadRow(BASE_COLUMNS));
+            }
 
             if (error || !data) {
                 if (silent) return;
@@ -1575,6 +1655,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                     (data as { retention_after_completion_days?: number | null }).retention_after_completion_days as RetentionDays | undefined,
                 completed_at:
                     (data as { completed_at?: string | null }).completed_at ?? null,
+                priority: coerceGoalPriority((data as { priority?: string | null }).priority),
             });
         } finally {
             if (!silent) {
@@ -1585,6 +1666,33 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
     }, [goalId, user?.id, onBack, viewerCurrency]);
 
     useEffect(() => { loadGoal(); }, [loadGoal]);
+
+    /**
+     * Change this goal's priority. Optimistic so the segmented control responds
+     * instantly; reverts and tells the user if the write fails, because a
+     * silently-wrong priority would quietly re-route their spare money.
+     */
+    const handlePriorityChange = useCallback(async (next: GoalPriority) => {
+        if (!goalRow || !user?.id) return;
+        const previous = goalRow.priority;
+        if (previous === next) return;
+
+        setGoalRow((row) => (row ? { ...row, priority: next } : row));
+
+        const ok = await setGoalPriority({ id: goalRow.id, is_shared: false }, next, user.id);
+        if (!ok) {
+            setGoalRow((row) => (row ? { ...row, priority: previous } : row));
+            Alert.alert(
+                translateUiString('Could not update priority'),
+                translateUiString('Please try again.'),
+            );
+            return;
+        }
+
+        Analytics.goalPrioritySet({ priority: next, surface: 'goal_detail', at_creation: false });
+        Analytics.goalPriorityChanged({ from: previous, to: next, surface: 'goal_detail' });
+        emitGoalsChanged({ reason: 'updated', goalId: goalRow.id });
+    }, [goalRow, user?.id]);
 
     // U1(a): cross-screen change notifications — silent refresh, no spinner flash.
     useEffect(() => {
@@ -1890,6 +1998,14 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                         <ChevronRight color="#6B7280" size={18} />
                     </Pressable>
 
+                    {/* Priority — editable any time, not just at creation. */}
+                    <View style={personalStyles.prioritySection}>
+                        <GoalPrioritySelector
+                            value={goalRow.priority}
+                            onChange={handlePriorityChange}
+                        />
+                    </View>
+
                     {/* Subtle retention row. Owner is implicit for personal goals. */}
                     <RetentionInlineRow
                         currentValue={
@@ -2168,6 +2284,14 @@ const personalStyles = StyleSheet.create({
         flexDirection: 'row',
         gap: 12,
     },
+    prioritySection: {
+        backgroundColor: '#1F2937',
+        borderRadius: 16,
+        padding: 16,
+        borderWidth: 1,
+        borderColor: '#374151',
+        marginTop: 16,
+    },
     journalRow: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -2251,6 +2375,14 @@ const styles = StyleSheet.create({
     container: {
         flex: 1,
         backgroundColor: '#111827',
+    },
+    prioritySection: {
+        backgroundColor: '#1F2937',
+        borderRadius: 16,
+        padding: 16,
+        borderWidth: 1,
+        borderColor: '#374151',
+        marginTop: 16,
     },
     loadingContainer: {
         flex: 1,

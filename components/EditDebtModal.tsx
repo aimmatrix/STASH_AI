@@ -1,6 +1,6 @@
 import { Check, Flame, Snowflake, Trash2, X } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
@@ -8,6 +8,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { supabase } from '../lib/supabase';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { confirmAction } from '../lib/webConfirm';
+import { useCurrency } from '../context/CurrencyContext';
 import type { DebtRow } from '../hooks/useDashboardData';
 
 type Strategy = 'avalanche' | 'snowball';
@@ -21,6 +22,7 @@ interface EditDebtModalProps {
 }
 
 export function EditDebtModal({ visible, debt, onClose, onSaved, onDeleted }: EditDebtModalProps) {
+    const { currencySymbol } = useCurrency();
     const [name, setName] = useState('');
     const [balance, setBalance] = useState('');
     const [rate, setRate] = useState('');
@@ -127,104 +129,109 @@ export function EditDebtModal({ visible, debt, onClose, onSaved, onDeleted }: Ed
                     <View style={{ width: 24 }} />
                 </View>
 
-                <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-                    <Text style={styles.label}>Name</Text>
-                    <TextInput
-                        value={name}
-                        onChangeText={setName}
-                        style={styles.input}
-                        placeholder="e.g. Barclaycard"
-                        placeholderTextColor="#6B7280"
-                    />
-
-                    <Text style={styles.label}>Outstanding balance</Text>
-                    <View style={styles.prefixedInput}>
-                        <Text style={styles.prefix}>£</Text>
+                <KeyboardAvoidingView
+                    behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                    style={styles.keyboardAvoider}
+                >
+                    <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+                        <Text style={styles.label}>Name</Text>
                         <TextInput
-                            value={balance}
-                            onChangeText={setBalance}
-                            keyboardType="decimal-pad"
-                            style={[styles.input, styles.flexInput]}
-                            placeholder="0.00"
+                            value={name}
+                            onChangeText={setName}
+                            style={styles.input}
+                            placeholder="e.g. Barclaycard"
                             placeholderTextColor="#6B7280"
                         />
-                    </View>
 
-                    <Text style={styles.label}>Annual interest rate</Text>
-                    <View style={styles.prefixedInput}>
-                        <TextInput
-                            value={rate}
-                            onChangeText={setRate}
-                            keyboardType="decimal-pad"
-                            style={[styles.input, styles.flexInput]}
-                            placeholder="0.0"
-                            placeholderTextColor="#6B7280"
-                        />
-                        <Text style={[styles.prefix, styles.suffix]}>% APR</Text>
-                    </View>
+                        <Text style={styles.label}>Outstanding balance</Text>
+                        <View style={styles.prefixedInput}>
+                            <Text style={styles.prefix}>{currencySymbol}</Text>
+                            <TextInput
+                                value={balance}
+                                onChangeText={setBalance}
+                                keyboardType="decimal-pad"
+                                style={[styles.input, styles.flexInput]}
+                                placeholder="0.00"
+                                placeholderTextColor="#6B7280"
+                            />
+                        </View>
 
-                    <Text style={styles.label}>Minimum monthly payment</Text>
-                    <View style={styles.prefixedInput}>
-                        <Text style={styles.prefix}>£</Text>
-                        <TextInput
-                            value={minPayment}
-                            onChangeText={setMinPayment}
-                            keyboardType="decimal-pad"
-                            style={[styles.input, styles.flexInput]}
-                            placeholder="0.00"
-                            placeholderTextColor="#6B7280"
-                        />
-                    </View>
+                        <Text style={styles.label}>Annual interest rate</Text>
+                        <View style={styles.prefixedInput}>
+                            <TextInput
+                                value={rate}
+                                onChangeText={setRate}
+                                keyboardType="decimal-pad"
+                                style={[styles.input, styles.flexInput]}
+                                placeholder="0.0"
+                                placeholderTextColor="#6B7280"
+                            />
+                            <Text style={[styles.prefix, styles.suffix]}>% APR</Text>
+                        </View>
 
-                    <Text style={styles.label}>Payoff strategy</Text>
-                    <View style={styles.strategyRow}>
-                        {(['avalanche', 'snowball'] as const).map(s => {
-                            const active = strategy === s;
-                            const Icon = s === 'avalanche' ? Flame : Snowflake;
-                            const label = s === 'avalanche' ? 'Avalanche' : 'Snowball';
-                            return (
-                                <Pressable
-                                    key={s}
-                                    onPress={() => setStrategy(s)}
-                                    style={[styles.strategyBtn, active && (s === 'avalanche' ? styles.strategyBtnAvalanche : styles.strategyBtnSnowball)]}
-                                    accessibilityRole="button"
-                                    accessibilityState={{ selected: active }}
-                                >
-                                    <Icon size={13} color={active ? '#FFFFFF' : '#888888'} />
-                                    <Text style={[styles.strategyText, active && styles.strategyTextActive]}>
-                                        {label}
-                                    </Text>
-                                    {active ? <Check size={13} color="#FFFFFF" /> : null}
-                                </Pressable>
-                            );
-                        })}
-                    </View>
+                        <Text style={styles.label}>Minimum monthly payment</Text>
+                        <View style={styles.prefixedInput}>
+                            <Text style={styles.prefix}>{currencySymbol}</Text>
+                            <TextInput
+                                value={minPayment}
+                                onChangeText={setMinPayment}
+                                keyboardType="decimal-pad"
+                                style={[styles.input, styles.flexInput]}
+                                placeholder="0.00"
+                                placeholderTextColor="#6B7280"
+                            />
+                        </View>
 
-                    <Pressable
-                        onPress={handleSave}
-                        disabled={saving}
-                        style={[styles.submit, saving && styles.submitDisabled]}
-                        accessibilityRole="button"
-                        accessibilityLabel="Save changes"
-                    >
-                        {saving ? <ActivityIndicator color="#000000" /> : <Text style={styles.submitText}>Save changes</Text>}
-                    </Pressable>
+                        <Text style={styles.label}>Payoff strategy</Text>
+                        <View style={styles.strategyRow}>
+                            {(['avalanche', 'snowball'] as const).map(s => {
+                                const active = strategy === s;
+                                const Icon = s === 'avalanche' ? Flame : Snowflake;
+                                const label = s === 'avalanche' ? 'Avalanche' : 'Snowball';
+                                return (
+                                    <Pressable
+                                        key={s}
+                                        onPress={() => setStrategy(s)}
+                                        style={[styles.strategyBtn, active && (s === 'avalanche' ? styles.strategyBtnAvalanche : styles.strategyBtnSnowball)]}
+                                        accessibilityRole="button"
+                                        accessibilityState={{ selected: active }}
+                                    >
+                                        <Icon size={13} color={active ? '#FFFFFF' : '#888888'} />
+                                        <Text style={[styles.strategyText, active && styles.strategyTextActive]}>
+                                            {label}
+                                        </Text>
+                                        {active ? <Check size={13} color="#FFFFFF" /> : null}
+                                    </Pressable>
+                                );
+                            })}
+                        </View>
 
-                    <Pressable
-                        onPress={handleDelete}
-                        disabled={deleting}
-                        style={[styles.deleteBtn, deleting && styles.submitDisabled]}
-                        accessibilityRole="button"
-                        accessibilityLabel="Delete debt"
-                    >
-                        {deleting ? <ActivityIndicator color="#EF4444" /> : (
-                            <>
-                                <Trash2 color="#EF4444" size={16} />
-                                <Text style={styles.deleteText}>Delete debt</Text>
-                            </>
-                        )}
-                    </Pressable>
-                </ScrollView>
+                        <Pressable
+                            onPress={handleSave}
+                            disabled={saving}
+                            style={[styles.submit, saving && styles.submitDisabled]}
+                            accessibilityRole="button"
+                            accessibilityLabel="Save changes"
+                        >
+                            {saving ? <ActivityIndicator color="#000000" /> : <Text style={styles.submitText}>Save changes</Text>}
+                        </Pressable>
+
+                        <Pressable
+                            onPress={handleDelete}
+                            disabled={deleting}
+                            style={[styles.deleteBtn, deleting && styles.submitDisabled]}
+                            accessibilityRole="button"
+                            accessibilityLabel="Delete debt"
+                        >
+                            {deleting ? <ActivityIndicator color="#EF4444" /> : (
+                                <>
+                                    <Trash2 color="#EF4444" size={16} />
+                                    <Text style={styles.deleteText}>Delete debt</Text>
+                                </>
+                            )}
+                        </Pressable>
+                    </ScrollView>
+                </KeyboardAvoidingView>
             </SafeAreaView>
         </Modal>
     );
@@ -232,6 +239,7 @@ export function EditDebtModal({ visible, debt, onClose, onSaved, onDeleted }: Ed
 
 const styles = StyleSheet.create({
     container: { flex: 1, backgroundColor: '#0F1116' },
+    keyboardAvoider: { flex: 1 },
     headerRow: {
         flexDirection: 'row',
         alignItems: 'center',

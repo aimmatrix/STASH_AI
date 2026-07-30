@@ -1,0 +1,177 @@
+// lib/targetReserveNotice.ts
+//
+// What to TELL the user the moment they create a dated target.
+//
+// Creating a target now silently changes the biggest number on their dashboard
+// (lib/goalReserve.ts reserves a priority-weighted slice of every day for it).
+// Changing someone's daily spending figure without saying so is the kind of
+// thing that reads as a bug, so every create with a date produces one of two
+// messages:
+//
+//   'accepted'    — "we're holding back £X/day for this, here's why, here's
+//                    your new daily number."
+//   'unreachable' — the target needs more per day than the user can spare.
+//                   We do NOT quietly clamp and move on: we say the real
+//                   numbers ("you'd need £X/day, you have £Y/day spare"), keep
+//                   the target, and offer to work it out with Atlas.
+//
+// Pure — the decision, the numbers and the i18n keys are all derived here, so
+// the modal is a dumb renderer and the whole thing is unit-testable. The Atlas
+// seed is built here too, for the same reason the reservation is: the sentence
+// Atlas receives must carry the SAME numbers the user just read.
+
+import {
+    assessGoalReachability,
+    reserveLineForGoal,
+    type GoalReachability,
+    type GoalReserveLine,
+    type ReservableGoal,
+} from './goalReserve';
+import type { GoalPriority } from './goalPriority';
+import type { StringKey } from '../constants/i18n';
+
+export type TargetReserveOutcome = 'accepted' | 'unreachable';
+
+export interface TargetReserveNotice {
+    outcome: TargetReserveOutcome;
+    /** The reservation line for this target — the numbers every string below
+     *  interpolates. */
+    line: GoalReserveLine;
+    reachability: GoalReachability;
+    /** What we can actually hold back today: the ask, or the spare capacity
+     *  when the ask doesn't fit. This is the honest number. */
+    appliedPerDay: number;
+    /** The daily safe-to-spend the user is left with once this target's
+     *  reservation comes off. Never negative. */
+    newDailyAllowance: number;
+    /** Localisation keys the modal renders. Values are interpolated with
+     *  `vars` via fillTemplate. */
+    titleKey: StringKey;
+    bodyKey: StringKey;
+    /** Priority explanation — only present for an accepted target (an
+     *  unreachable one has a bigger problem than which band it is in). */
+    whyKey: StringKey | null;
+    footnoteKey: StringKey | null;
+    acceptKey: StringKey;
+    atlasKey: StringKey;
+    /** Interpolation values, already formatted as money/date strings. */
+    vars: Record<string, string>;
+    /** Pre-seeded Atlas question, carrying the same numbers the user just saw. */
+    atlasSeedKey: StringKey;
+}
+
+const WHY_KEY_BY_PRIORITY: Record<GoalPriority, StringKey> = {
+    high: 'target_reserve_why_high',
+    medium: 'target_reserve_why_medium',
+    low: 'target_reserve_why_low',
+};
+
+export interface TargetReserveNoticeInputs {
+    /** The target that was just created. */
+    goal: ReservableGoal;
+    priority: GoalPriority;
+    /**
+     * The daily allowance BEFORE this target's reservation — i.e. what the
+     * dashboard was offering a moment ago. null/undefined when there's no
+     * budget or income to judge against, which downgrades the flag path to
+     * "we can't tell" rather than a false accusation.
+     */
+    allowancePerDay: number | null | undefined;
+    /** What the user's OTHER targets already claim per day, so the second
+     *  ambitious target is judged against what's left. */
+    existingReservePerDay?: number;
+    now?: Date;
+    homeCurrency?: string | null;
+    /** Formats a number as money in the user's currency (e.g. "£12.34"). */
+    formatMoney: (amount: number) => string;
+    /** Formats the target date for display (e.g. "28 Aug"). */
+    formatDate: (iso: string) => string;
+}
+
+/**
+ * Build the create-time notice, or null when there is nothing to say — an
+ * undated, already-funded or otherwise non-reserving target changes no numbers,
+ * so interrupting the user would be noise.
+ */
+export function buildTargetReserveNotice(
+    inputs: TargetReserveNoticeInputs,
+): TargetReserveNotice | null {
+    const line = reserveLineForGoal(inputs.goal, {
+        priority: inputs.priority,
+        now: inputs.now,
+        homeCurrency: inputs.homeCurrency,
+    });
+    if (!line || line.reservedPerDay <= 0) return null;
+
+    const reachability = assessGoalReachability({
+        line,
+        allowancePerDay: inputs.allowancePerDay,
+        existingReservePerDay: inputs.existingReservePerDay,
+    });
+
+    // "unknown" (no budget/income set) is treated as accepted: we reserve what
+    // the target asks and say so. Telling a user with no budget that their
+    // target is unreachable would be a guess dressed as a fact.
+    const outcome: TargetReserveOutcome = reachability.reachable ? 'accepted' : 'unreachable';
+
+    const appliedPerDay = outcome === 'accepted'
+        ? line.reservedPerDay
+        : reachability.sparePerDay;
+
+    const allowance = Number(inputs.allowancePerDay);
+    const newDailyAllowance = Number.isFinite(allowance)
+        ? Math.max(0, allowance - appliedPerDay)
+        : 0;
+
+    const money = inputs.formatMoney;
+    const vars: Record<string, string> = {
+        goal: (inputs.goal.name ?? '').trim() || 'this target',
+        target: money(Number(inputs.goal.target_amount) || 0),
+        remaining: money(line.remaining),
+        date: typeof inputs.goal.target_date === 'string' ? inputs.formatDate(inputs.goal.target_date) : '',
+        days: String(line.daysLeft),
+        // What we hold back per day, and what the deadline truly costs per day.
+        // Both are shown for an unreachable target — the gap between them IS
+        // the message.
+        amount: money(appliedPerDay),
+        needed: money(line.requiredPerDay),
+        weighted: money(line.reservedPerDay),
+        spare: money(reachability.sparePerDay),
+        gap: money(reachability.shortfallPerDay),
+        daily: money(newDailyAllowance),
+    };
+
+    if (outcome === 'unreachable') {
+        return {
+            outcome,
+            line,
+            reachability,
+            appliedPerDay,
+            newDailyAllowance,
+            titleKey: 'target_reserve_flag_title',
+            bodyKey: 'target_reserve_flag_body',
+            whyKey: null,
+            footnoteKey: 'target_reserve_flag_note',
+            acceptKey: 'target_reserve_flag_accept',
+            atlasKey: 'target_reserve_flag_cta',
+            atlasSeedKey: 'target_reserve_atlas_seed_flag',
+            vars,
+        };
+    }
+
+    return {
+        outcome,
+        line,
+        reachability,
+        appliedPerDay,
+        newDailyAllowance,
+        titleKey: 'target_reserve_title',
+        bodyKey: 'target_reserve_body',
+        whyKey: WHY_KEY_BY_PRIORITY[line.priority],
+        footnoteKey: Number.isFinite(allowance) ? 'target_reserve_new_daily' : null,
+        acceptKey: 'target_reserve_accept',
+        atlasKey: 'target_reserve_talk_atlas',
+        atlasSeedKey: 'target_reserve_atlas_seed_ok',
+        vars,
+    };
+}

@@ -128,7 +128,7 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             // any write that touches profiles.currency_code.
             const { data: profile } = await supabase
                 .from('profiles')
-                .select('currency_code, manual_wallet_balance, monthly_income, monthly_budget, budget_limits')
+                .select('currency_code, manual_wallet_balance, monthly_income, income_amount, monthly_budget, budget_limits')
                 .eq('id', user.id)
                 .single();
 
@@ -239,13 +239,15 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
      *  - Shared goals (goals.currency_code != oldCode): they carry their own snapshot currency.
      *  - Split bills: each bill has its own per-bill `currency` field, settlement is currency-aware.
      *  - goal_contributions / goal_withdrawals: exchange_rate is frozen at the time of the transfer.
+     *  - Finished (completed/abandoned) runways: historic records that render in their own
+     *    frozen `currency`, like contributions. Only the ACTIVE runway converts below.
      */
     async function convertAllBalances(
         userId: string,
         oldCode: CurrencyCode,
         newCode: CurrencyCode,
         rate: number,
-        profile: { manual_wallet_balance?: number | null; monthly_income?: number | null; monthly_budget?: number | null; budget_limits?: any } | null,
+        profile: { manual_wallet_balance?: number | null; monthly_income?: number | null; income_amount?: number | null; monthly_budget?: number | null; budget_limits?: any } | null,
     ): Promise<void> {
         // ── profiles ────────────────────────────────────────────────────────
         const walletBalance = Number(profile?.manual_wallet_balance ?? 0);
@@ -256,6 +258,14 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }
         if (profile?.monthly_income) {
             profileUpdate.monthly_income = roundTo(Number(profile.monthly_income) * rate, newCode);
+        }
+        // income_amount is the RAW per-paycheck figure the user typed (weekly /
+        // biweekly users store e.g. 500/wk here while monthly_income holds the
+        // normalized monthly). It must convert in lockstep with monthly_income:
+        // the Settings income input renders it, the next income save re-derives
+        // monthly_income from it, and paydayTrigger credits paychecks from it.
+        if (profile?.income_amount) {
+            profileUpdate.income_amount = roundTo(Number(profile.income_amount) * rate, newCode);
         }
         if (profile?.monthly_budget) {
             profileUpdate.monthly_budget = roundTo(Number(profile.monthly_budget) * rate, newCode);
@@ -389,6 +399,49 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             );
         };
 
+        // The ACTIVE runway. A runway is single-currency by design (see
+        // CreateRunwayInput in lib/runwayStore.ts) and its spend is derived from
+        // `transactions`, which convertTransactions() re-denominates above — so
+        // leaving the runway alone left a GBP starting_amount being drawn down by
+        // NGN spend, and the widget rendered £ forever off its frozen `currency`.
+        // Finished runways are deliberately untouched: they are historic records,
+        // like goal_contributions.
+        const convertActiveRunway = async () => {
+            const { data: runways, error: selErr } = await supabase
+                .from('runways')
+                .select('id, starting_amount, currency, topups')
+                .eq('user_id', userId)
+                .eq('status', 'active');
+            if (selErr) throw selErr;
+            if (!runways || runways.length === 0) return;
+            await Promise.all(
+                runways
+                    // Guard against a runway already tracking another currency, the
+                    // same way convertGoals skips foreign-currency shared goals.
+                    .filter((r: any) => {
+                        const rc = String(r.currency || '').trim().toUpperCase();
+                        return !rc || rc === oldCode;
+                    })
+                    .map(async (r: any) => {
+                        const topups = Array.isArray(r.topups)
+                            ? r.topups.map((t: any) => ({
+                                ...t,
+                                amount: roundTo(Number(t?.amount || 0) * rate, newCode),
+                            }))
+                            : [];
+                        const { error } = await supabase
+                            .from('runways')
+                            .update({
+                                starting_amount: roundTo(Number(r.starting_amount || 0) * rate, newCode),
+                                topups,
+                                currency: newCode,
+                            })
+                            .eq('id', r.id);
+                        if (error) throw error;
+                    }),
+            );
+        };
+
         await Promise.all([
             convertSimple('pots', 'amount_locked'),
             convertGoals(),
@@ -404,6 +457,11 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             }),
             convertTransactions(),
             convertManualAccounts(),
+            // `runways` is user-applied too (migration 20260728140000), so tolerate a
+            // truly-absent table exactly as recurring_payments does — nothing else.
+            convertActiveRunway().catch((err: any) => {
+                if (err?.code !== '42P01' && err?.code !== 'PGRST205') throw err;
+            }),
         ]);
     }
 

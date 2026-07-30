@@ -2,14 +2,40 @@ import { supabase } from '../supabase';
 import { isCountableSpend, isForeignLinkedTxn } from '../transactionFilters';
 import { getManualWalletBalance } from '../wallet';
 import { deriveSafeToSpend } from '../safeToSpend';
+import { loadGoalReserveInputs } from '../goalReserveLoader';
 import { getPayCycle, type PaydayProfile } from '../../utils/payCycle';
-import type { OutflowTxnLike } from './impulseRules';
+import type { NearbyEvent, OutflowTxnLike } from './impulseRules';
+import { computeEventPace } from '../goalDeadlines';
+import { isMissingEventColumn } from '../goalEvents';
+import { fetchGoalPriorityPrefs } from '../goals';
+import { resolveGoalPriority } from '../goalPriority';
+import { loadActiveRunwayState } from '../runwayStore';
+import type { RunwayState } from '../runway';
 
 export interface SolonSpendContext {
     safeToSpendToday: number;
     recentOutflows: OutflowTxnLike[];
     /** Profile currency — lets callers exclude foreign-currency rows and format pushes. */
     homeCurrency: string | null;
+    /**
+     * The user's active lump-sum runway, or null.
+     *
+     * When one exists it is the number that actually constrains the day — a
+     * student making £120 last 11 days has £8.40, whatever the budget-derived
+     * safe-to-spend says. evaluatePreSpendRules weighs the purchase against the
+     * TIGHTER of the two so Solon can never wave through a purchase that blows
+     * the runway.
+     */
+    runway: RunwayState | null;
+    /**
+     * The soonest HIGH-priority event that still needs money, or null.
+     *
+     * evaluatePreSpendRules weighs a purchase against this: an event is a fixed
+     * date with a fixed bill, so "this is two weeks of Reading Fest" is often
+     * the truest thing that can be said about a tap, even when today's
+     * safe-to-spend is comfortable.
+     */
+    nearestHighEvent: NearbyEvent | null;
 }
 
 type ProfileRow = PaydayProfile & {
@@ -76,6 +102,7 @@ export async function loadSolonSpendContext(userId: string): Promise<SolonSpendC
     // Daily safe-to-spend — THE single source of truth (lib/safeToSpend.ts),
     // identical to the dashboard and the Atlas context builders so Solon's
     // pre-check / reactive rules never disagree with what the user sees.
+    const goalReserveInputs = await loadGoalReserveInputs(userId);
     const safeToSpendToday = deriveSafeToSpend({
         profile: p,
         transactions: all,
@@ -84,6 +111,11 @@ export async function loadSolonSpendContext(userId: string): Promise<SolonSpendC
         now,
         homeCurrency: p.currency_code,
         subscriptions: activeSubsRows ?? [],
+        // Priority-weighted target reservation — the same goals and
+        // priorities the dashboard reserves for (lib/goalReserveLoader.ts),
+        // so this surface can never quote a different daily figure.
+        goals: goalReserveInputs.goals,
+        goalPriorityPrefs: goalReserveInputs.prefs,
     }).safeToSpend;
 
     const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
@@ -104,5 +136,83 @@ export async function loadSolonSpendContext(userId: string): Promise<SolonSpendC
             amount: Number(t.amount),
         }));
 
-    return { safeToSpendToday, recentOutflows, homeCurrency: p.currency_code ?? null };
+    // Best-effort: a failed/absent runway leaves the existing behaviour intact.
+    const runway = await loadActiveRunwayState(userId);
+    const nearestHighEvent = await loadNearestHighEvent(userId, now);
+
+    return {
+        safeToSpendToday,
+        recentOutflows,
+        homeCurrency: p.currency_code ?? null,
+        runway,
+        nearestHighEvent,
+    };
+}
+
+/**
+ * The soonest upcoming HIGH-priority DATED goal that still needs money.
+ *
+ * No longer filtered to `kind = 'event'`. The rule this feeds exists because a
+ * fixed date with a fixed bill attached can't be rescheduled around a purchase —
+ * and that is true of any goal with a target_date, not only the ones that
+ * happened to be created through the old event form. Filtering on `kind` meant
+ * an identical HIGH-priority goal due the same week was invisible to the
+ * impulse check purely because of which door the user walked through.
+ *
+ * Best-effort throughout: any failure (including a database that predates the
+ * events migration) returns null, which simply switches the rule off rather
+ * than blocking the pre-check the user is waiting on.
+ */
+async function loadNearestHighEvent(userId: string, now: Date): Promise<NearbyEvent | null> {
+    try {
+        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        const pad = (n: number) => String(n).padStart(2, '0');
+        const todayStr = `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`;
+
+        const { data, error } = await supabase
+            .from('goals')
+            .select('id, name, target_amount, current_amount, target_date, currency_code, is_shared, priority, kind, archived_at')
+            .eq('user_id', userId)
+            .is('archived_at', null)
+            .gte('target_date', todayStr)
+            .order('target_date', { ascending: true })
+            // Widened from 5: dropping the kind filter means dated goals of every
+            // priority now share this window, so a HIGH one can sit further down
+            // the date-ordered page than it used to.
+            .limit(12);
+
+        // Pre-migration DB (or any other failure): no dated goals, no rule.
+        if (error || !data?.length) {
+            if (error && !isMissingEventColumn(error)) {
+                console.warn('[solon] nearest event lookup failed', error.message);
+            }
+            return null;
+        }
+
+        // Shared events read the viewer's own priority pref, same as everywhere.
+        const prefs = await fetchGoalPriorityPrefs(userId);
+
+        for (const row of data as any[]) {
+            if (resolveGoalPriority(row, prefs) !== 'high') continue;
+            const pace = computeEventPace({
+                target_amount: Number(row.target_amount) || 0,
+                current_amount: Number(row.current_amount) || 0,
+                target_date: row.target_date,
+                currency_code: row.currency_code,
+            }, now);
+            if (pace.funded || pace.passed) continue;
+            return {
+                name: row.name ?? 'your goal',
+                daysAway: pace.daysLeft,
+                // Inside the final week there is no weekly figure — the whole
+                // remaining amount is what's owed, so that's the yardstick.
+                perWeek: pace.showWeekly ? pace.perWeek : pace.remaining,
+                remaining: pace.remaining,
+            };
+        }
+        return null;
+    } catch (e) {
+        console.warn('[solon] nearest event lookup threw', e);
+        return null;
+    }
 }

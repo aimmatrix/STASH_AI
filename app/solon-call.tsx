@@ -22,9 +22,9 @@
 import * as Haptics from 'expo-haptics';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useNavigation } from '@react-navigation/native';
-import { Mic, MicOff, PhoneOff, Send, Volume2 } from 'lucide-react-native';
+import { Mic, MicOff, MoreVertical, PhoneOff, Send, Volume2 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, AppState, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, Alert, AppState, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from '../components/Pressable';
 import Animated, { FadeIn, FadeInDown, LinearTransition } from 'react-native-reanimated';
 import { Text } from '../components/Text';
@@ -77,6 +77,9 @@ import {
 import { makeSpeakable } from '../lib/voice/speakableText';
 import { getVoiceString } from '../lib/voice/voiceStrings';
 
+/** One rendered row of the call transcript. `you` is null for Solon's greeting. */
+type TranscriptEntry = { id: string; you: string | null; solon: string };
+
 const MAX_CONSECUTIVE_ERRORS = 3;
 const RETRY_BACKOFF_MS = 800;
 const BACKGROUND_END_MS = 3 * 60 * 1000;
@@ -93,6 +96,11 @@ export default function SolonCall() {
     const [gatePaywallVisible, setGatePaywallVisible] = useState(false);
     const [state, setState] = useState<CallState>('connecting');
     const [lastTurn, setLastTurn] = useState<VoiceTurnResult | null>(null);
+    // Full on-screen conversation. `lastTurn` still drives the live turn tally /
+    // karaoke fallback, but the transcript itself is now the whole call so the
+    // user can scroll back through it (previously only the last turn rendered,
+    // truncated to a couple of lines with no way to read the rest).
+    const [entries, setEntries] = useState<TranscriptEntry[]>([]);
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
     const [fatalErrorKind, setFatalErrorKind] = useState<VoiceErrorKind | null>(null);
     const [recoveryVisible, setRecoveryVisible] = useState(false);
@@ -164,6 +172,13 @@ export default function SolonCall() {
     const listenGuardRef = useRef(false);
     // Unsubscriber for the one-shot playback-end listener armed per spoken turn.
     const playbackEndUnsubRef = useRef<(() => void) | null>(null);
+    // Monotonic id source for transcript rows (stable keys across re-renders).
+    const entrySeqRef = useRef(0);
+    // The transcript ScrollView, kept pinned to the newest turn.
+    const transcriptScrollRef = useRef<ScrollView | null>(null);
+    // Where to go once the call has torn down: back to wherever we came from
+    // (End call / swipe-down) or straight into the text chat (overflow menu).
+    const exitTargetRef = useRef<'back' | 'chat'>('back');
 
     // ── Forward declaration plumbing ─────────────────────────────────────────
     // beginListening, processTurn and speakTurn are mutually recursive (a turn
@@ -217,6 +232,24 @@ export default function SolonCall() {
         Haptics.selectionAsync().catch(() => {});
     }, []);
 
+    // Commit a row to the on-screen transcript. Called once per spoken reply
+    // (greeting included) at the moment Solon starts speaking it, so the row is
+    // already in the list while the karaoke reveal fills it in.
+    const appendEntry = useCallback((you: string | null, solon: string) => {
+        entrySeqRef.current += 1;
+        const id = `turn-${entrySeqRef.current}`;
+        setEntries((prev) => [...prev, { id, you, solon }]);
+    }, []);
+
+    // Single exit point for the screen. Routing through here means the overflow
+    // menu's "Open text chat" still lands in the chat when the exit is deferred
+    // behind the post-call value paywall.
+    const navigateOut = useCallback(() => {
+        allowExitRef.current = true;
+        if (exitTargetRef.current === 'chat') router.replace('/assistant/solon' as never);
+        else router.back();
+    }, []);
+
     const exitCallAfterRecovery = useCallback(async () => {
         setRecoveryVisible(false);
         setGatePaywallVisible(false);
@@ -228,9 +261,8 @@ export default function SolonCall() {
         ) {
             return;
         }
-        allowExitRef.current = true;
-        router.back();
-    }, [isFreeCall]);
+        navigateOut();
+    }, [isFreeCall, navigateOut]);
 
     // Fatal error → in-call recovery surface (no native Alert / immediate navigation).
     const hangUpFatal = useCallback(async (message: string, kind?: VoiceErrorKind) => {
@@ -403,6 +435,9 @@ export default function SolonCall() {
         if (!isPrompt) {
             setRevealedText('');
         }
+        // The greeting has no user side; real turns are appended by speakTurn
+        // (which also knows what the user said). Fillers/prompts never appear.
+        if (isGreeting) appendEntry(null, rawText);
         chunkPulseRef.current = 0;
         setState('speaking');
 
@@ -481,7 +516,7 @@ export default function SolonCall() {
             }
             scheduleReListen(RETRY_BACKOFF_MS);
         }
-    }, [clearPlaybackEndSub, hangUpFatal, onSolonChunkStart, scheduleReListen]);
+    }, [appendEntry, clearPlaybackEndSub, hangUpFatal, onSolonChunkStart, scheduleReListen]);
 
     useEffect(() => { speakTextRef.current = speakText; }, [speakText]);
 
@@ -501,11 +536,12 @@ export default function SolonCall() {
         historyRef.current = turn.history;
         if (!isGreeting) {
             setLastTurn(turn);
+            appendEntry(turn.transcript_in || null, turn.transcript_out);
             turnCountRef.current += 1;
             setTurnCount((n) => n + 1);
         }
         await speakText(turn.transcript_out, { isGreeting, resumeListeningOnEnd: true });
-    }, [speakText]);
+    }, [appendEntry, speakText]);
 
     // Run one turn: STT (once) → context-aware Solon → reply, then speak it. A
     // transient BRAIN failure retries the brain with the SAME transcript (no
@@ -818,11 +854,10 @@ export default function SolonCall() {
         await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
         await endCallTeardown();
         // If the warm value-moment paywall is shown, defer navigation until it's
-        // dismissed (its onClose / onSubscribe call router.back()).
+        // dismissed (its onClose / onSubscribe exit via navigateOut).
         if (await maybeShowSolonValuePaywall()) return;
-        allowExitRef.current = true;
-        router.back();
-    }, [clearPlaybackEndSub, clearRetryTimer, maybeShowSolonValuePaywall]);
+        navigateOut();
+    }, [clearPlaybackEndSub, clearRetryTimer, maybeShowSolonValuePaywall, navigateOut]);
 
     useEffect(() => { handleEndCallRef.current = handleEndCall; }, [handleEndCall]);
     useEffect(() => { maybeShowSolonValuePaywallRef.current = maybeShowSolonValuePaywall; }, [maybeShowSolonValuePaywall]);
@@ -879,6 +914,34 @@ export default function SolonCall() {
         speakerRef.current = next;
         setSpeakerOn(next);
     }, []);
+
+    // Overflow menu — "Open text chat" ends the call exactly like the End call
+    // button (teardown, analytics, free-call paywall) but exits into the text
+    // Solon chat instead of returning to wherever the call was started from.
+    const handleOpenTextChat = useCallback(() => {
+        exitTargetRef.current = 'chat';
+        void handleEndCallRef.current();
+    }, []);
+
+    // Visual only: Solon's rolling memory (historyRef) is deliberately untouched
+    // so clearing the screen doesn't silently amnesia him mid-call.
+    const handleClearTranscript = useCallback(() => {
+        setEntries([]);
+        setLastTurn(null);
+        setRevealedText('');
+    }, []);
+
+    const openHeaderMenu = useCallback(() => {
+        Alert.alert(
+            translateUiString('Call options'),
+            translateUiString('Clearing only hides the transcript — Solon still remembers the conversation.'),
+            [
+                { text: translateUiString('Open text chat'), onPress: handleOpenTextChat },
+                { text: translateUiString('Clear transcript'), onPress: handleClearTranscript },
+                { text: translateUiString('Cancel'), style: 'cancel' },
+            ],
+        );
+    }, [handleClearTranscript, handleOpenTextChat]);
 
     const handleSendNow = useCallback(async () => {
         // Guard on muted too: while muted, state==='listening' is a muted-idle
@@ -977,9 +1040,22 @@ export default function SolonCall() {
 
     return (
         <View style={[styles.container, { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 32 }]}>
-            <View style={styles.header}>
-                <Text style={styles.headerEyebrow}>VOICE CALL</Text>
-                <Text style={styles.headerTitle}>Solon</Text>
+            <View style={styles.headerRow}>
+                <View style={styles.headerSide} />
+                <View style={styles.header}>
+                    <Text style={styles.headerEyebrow}>VOICE CALL</Text>
+                    <Text style={styles.headerTitle}>Solon</Text>
+                </View>
+                <View style={styles.headerSide}>
+                    <Pressable
+                        onPress={openHeaderMenu}
+                        hitSlop={12}
+                        accessibilityRole="button"
+                        accessibilityLabel={translateUiString('Call options')}
+                    >
+                        <MoreVertical size={22} color="#F9FAFB" />
+                    </Pressable>
+                </View>
             </View>
 
             <View style={styles.orbWrapper}>
@@ -1031,43 +1107,59 @@ export default function SolonCall() {
                 />
             ) : null}
 
-            {(lastTurn || revealedText) && !connecting && !recoveryVisible && (
-                <Animated.View
-                    style={styles.transcriptCard}
-                    entering={reduceMotion ? undefined : FadeInDown.duration(320)}
-                    layout={reduceMotion ? undefined : LinearTransition.duration(180)}
-                >
-                    {!!lastTurn?.transcript_in && (
-                        <>
-                            <Text style={styles.transcriptCaption}>YOU SAID</Text>
-                            <Text style={styles.transcriptIn} numberOfLines={2}>
-                                {lastTurn.transcript_in}
+            {/* The whole conversation, scrollable, newest at the bottom. Nothing
+                is truncated any more — the list scrolls instead. A plain
+                ScrollView is fine inside the modal: it only claims the vertical
+                gesture once its own content overflows, so swipe-down-to-dismiss
+                (and the beforeRemove end-call hook) still work from the rest of
+                the screen. Doubles as the flex spacer above the controls. */}
+            <ScrollView
+                ref={transcriptScrollRef}
+                style={styles.transcriptScroll}
+                contentContainerStyle={styles.transcriptScrollContent}
+                showsVerticalScrollIndicator={false}
+                onContentSizeChange={() => {
+                    transcriptScrollRef.current?.scrollToEnd({ animated: !reduceMotion });
+                }}
+            >
+                {!connecting && !recoveryVisible && entries.map((entry, index) => {
+                    const isLast = index === entries.length - 1;
+                    return (
+                        <Animated.View
+                            key={entry.id}
+                            style={styles.transcriptCard}
+                            entering={reduceMotion ? undefined : FadeInDown.duration(320)}
+                            layout={reduceMotion ? undefined : LinearTransition.duration(180)}
+                        >
+                            {!!entry.you && (
+                                <>
+                                    <Text style={styles.transcriptCaption}>YOU SAID</Text>
+                                    <Text style={styles.transcriptIn}>{entry.you}</Text>
+                                </>
+                            )}
+                            <Text style={[styles.transcriptCaption, entry.you ? { marginTop: 10 } : undefined]}>
+                                SOLON
                             </Text>
-                        </>
-                    )}
-                    <Text style={[styles.transcriptCaption, lastTurn?.transcript_in ? { marginTop: 10 } : undefined]}>
-                        SOLON
+                            {/* Captions reveal sentence-by-sentence as each chunk
+                                plays; earlier rows always show the full reply. */}
+                            <Text style={styles.transcriptOut}>
+                                {(isLast ? revealedText : '') || entry.solon || '…'}
+                            </Text>
+                        </Animated.View>
+                    );
+                })}
+                {!connecting && !recoveryVisible && !!lastTurn && entries.length > 0 && (
+                    <Text style={styles.transcriptMeta}>
+                        {turnCount === 1
+                            ? translateUiString('1 turn')
+                            // F2 — "{n} turns" is a template key (mirrors the
+                            // "Send {n} invites" fillTemplate pattern); a plain
+                            // `${turnCount} turns` string never matches a table
+                            // key, so previously the plural case never translated.
+                            : translateUiString('{n} turns').split('{n}').join(String(turnCount))}
                     </Text>
-                    {/* Captions reveal sentence-by-sentence as each chunk plays;
-                        falls back to the full reply once the turn has finished. */}
-                    <Text style={styles.transcriptOut} numberOfLines={8}>
-                        {revealedText || lastTurn?.transcript_out || '…'}
-                    </Text>
-                    {!!lastTurn && (
-                        <Text style={styles.transcriptMeta}>
-                            {turnCount === 1
-                                ? translateUiString('1 turn')
-                                // F2 — "{n} turns" is a template key (mirrors the
-                                // "Send {n} invites" fillTemplate pattern); a plain
-                                // `${turnCount} turns` string never matches a table
-                                // key, so previously the plural case never translated.
-                                : translateUiString('{n} turns').split('{n}').join(String(turnCount))}
-                        </Text>
-                    )}
-                </Animated.View>
-            )}
-
-            <View style={{ flex: 1 }} />
+                )}
+            </ScrollView>
 
             {/* Listening level + dB readout — helps spot a dead mic */}
             {state === 'listening' && !muted && (
@@ -1156,7 +1248,7 @@ export default function SolonCall() {
                 visible={valuePaywallVisible}
                 trigger="value_moment"
                 variant="warm"
-                onClose={() => { setValuePaywallVisible(false); allowExitRef.current = true; router.back(); }}
+                onClose={() => { setValuePaywallVisible(false); navigateOut(); }}
             />
         </View>
     );
@@ -1164,7 +1256,15 @@ export default function SolonCall() {
 
 const styles = StyleSheet.create({
     container: { flex: 1, backgroundColor: '#070A12', alignItems: 'center', paddingHorizontal: 24 },
-    header: { alignItems: 'center', marginBottom: 32 },
+    headerRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        width: '100%',
+        marginBottom: 32,
+    },
+    headerSide: { width: 32, alignItems: 'flex-end' },
+    header: { alignItems: 'center', flex: 1 },
     headerEyebrow: { color: '#6B7280', fontSize: 11, letterSpacing: 2, fontWeight: '700' },
     headerTitle: { color: '#F9FAFB', fontSize: 32, fontWeight: '800', marginTop: 4 },
     orbWrapper: { alignItems: 'center', justifyContent: 'center', height: 240, width: 240 },
@@ -1172,8 +1272,14 @@ const styles = StyleSheet.create({
     stateBlock: { alignItems: 'center', marginTop: 28 },
     stateLabel: { fontSize: 22, fontWeight: '700' },
     stateSubtitle: { color: '#9CA3AF', fontSize: 13, marginTop: 6 },
+    transcriptScroll: { flex: 1, width: '100%', marginTop: 8 },
+    // Deliberately NO flexGrow/justifyContent here — the same pitfall the chat
+    // list documents: growing + bottom-aligning the content container makes the
+    // top of the transcript unreachable once it overflows. Top-anchored content
+    // plus scrollToEnd on growth gives the same "newest at the bottom" feel.
+    transcriptScrollContent: { paddingBottom: 8 },
     transcriptCard: {
-        marginTop: 24,
+        marginTop: 16,
         backgroundColor: '#111827',
         borderRadius: 16,
         padding: 16,

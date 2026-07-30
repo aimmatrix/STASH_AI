@@ -23,11 +23,18 @@ import type { AtlasFinancialContext } from './gemini_v2';
 import { currencyMinorUnitFactor } from '../constants/Currencies';
 import { supabase } from './supabase';
 import { fetchGoalsForAiContext } from './aiGoalsFetch';
+import { fetchGoalPriorityPrefs } from './goals';
+import { resolveGoalPriority } from './goalPriority';
+import { coerceGoalKind } from './goalEvents';
 import { isCountableSpend, isForeignLinkedTxn } from './transactionFilters';
 import { buildCategorySpendingHistory } from './categorySpendingHistory';
 import { getPayCycle } from '../utils/payCycle';
 import { hasIncomeEstimate, isIrregularFrequency } from '../utils/paydayLogic';
 import { deriveLiquidCash, deriveSafeToSpend } from './safeToSpend';
+import { loadGoalReserveInputs } from './goalReserveLoader';
+import { effectiveIncomeMode, incomeModeAiContextLine, type IncomeMode } from './incomeMode';
+import { runwayAiContextLine } from './runway';
+import { loadActiveRunwayState } from './runwayStore';
 import type { CashflowSummary } from '../hooks/useCashflowSummary';
 import type { NetWorthResponse } from '../hooks/useNetWorth';
 import { manualWalletFromProfile } from './wallet';
@@ -113,6 +120,9 @@ function minimalContext(
         is_irregular_income: false,
         has_income_estimate: false,
         stretch_horizon_days: 30,
+        income_mode: 'salary',
+        income_mode_note: null,
+        runway_note: null,
         total_credit_limit_minor: 0,
         total_credit_used_minor: 0,
         cards_with_payment_due_soon: 0,
@@ -174,7 +184,7 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
         const [profileRes, potsRes, goalsRes, obligationsRes, subsRes, cardsRes, alertsRes, cashAccountsRes, debitCardsRes] = await Promise.all([
             supabase
                 .from('profiles')
-                .select('monthly_income, monthly_budget, manual_wallet_balance, wallet_balance, currency_symbol, currency_code, region, full_name, pay_day, next_payday, working_days_only, pay_frequency, stretch_horizon_days')
+                .select('monthly_income, monthly_budget, manual_wallet_balance, wallet_balance, currency_symbol, currency_code, region, full_name, pay_day, next_payday, working_days_only, pay_frequency, stretch_horizon_days, income_mode')
                 .eq('id', userId)
                 .single(),
             supabase
@@ -185,9 +195,16 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
             // Owned + joined-shared goals (see lib/aiGoalsFetch). Querying
             // .eq('user_id') alone would drop goals the user contributes to but
             // doesn't own, hiding real commitments from Atlas.
-            fetchGoalsForAiContext<{ name: string; target_amount: number; current_amount: number; target_date: string | null }>(
+            // `priority` and `is_shared` come along so Atlas can lead with the
+            // goals the user marked HIGH — and stay quiet about LOW ones. Shared
+            // goals resolve against the viewer's goal_member_prefs below.
+            fetchGoalsForAiContext<{ id: string; name: string; target_amount: number; current_amount: number; target_date: string | null; is_shared: boolean | null; priority?: string | null; kind?: string | null }>(
                 userId,
-                'name, target_amount, current_amount, target_date',
+                'id, name, target_amount, current_amount, target_date, is_shared',
+                // `priority` and `kind` are requested separately so a
+                // pre-migration DB drops them instead of failing the whole goals
+                // fetch and leaving Atlas blind to the user's goals.
+                ['priority', 'kind'],
             ),
             supabase
                 .from('obligations')
@@ -252,7 +269,20 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
 
         const profile = profileRes.data;
         const pots = potsRes.data;
-        const goals = goalsRes;
+        // Resolve each goal's priority for THIS viewer (shared goals prefer
+        // their pref row) before it reaches the model.
+        const priorityPrefs = await fetchGoalPriorityPrefs(userId);
+        const goals = (goalsRes ?? []).map((g) => ({
+            name: g.name,
+            target_amount: g.target_amount,
+            current_amount: g.current_amount,
+            target_date: g.target_date,
+            is_shared: g.is_shared,
+            priority: resolveGoalPriority(g, priorityPrefs),
+            // Lets buildFinancialContext swap months-remaining for the
+            // countdown + per-week figure an event is actually judged on.
+            kind: coerceGoalKind(g.kind),
+        }));
         const obligations = obligationsRes.data;
         const subscriptions = subsRes.data ?? [];
         const cards = (cardsRes.data ?? []) as {
@@ -384,6 +414,7 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
         // app/assistant/[id].tsx) make, with the same subscription reserve,
         // foreign-currency exclusion and liquid-cash cap, so voice Solon can
         // never quote a different figure than the screen shows (audit F7).
+        const goalReserveInputs = await loadGoalReserveInputs(userId);
         const safeToSpend = deriveSafeToSpend({
             profile: profile as any,
             transactions: transactions ?? [],
@@ -396,7 +427,16 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
                 cashAccounts: cashAccountRows,
                 homeCurrency,
             }),
+            // Priority-weighted target reservation — the same goals and
+            // priorities the dashboard reserves for (lib/goalReserveLoader.ts),
+            // so this surface can never quote a different daily figure.
+            goals: goalReserveInputs.goals,
+            goalPriorityPrefs: goalReserveInputs.prefs,
         }).safeToSpend;
+
+        // Active lump-sum runway, if any. Best-effort and null-safe: a user
+        // without one (or before the migration is applied) is unaffected.
+        const runwayNote = runwayAiContextLine(await loadActiveRunwayState(userId));
 
         // Upcoming obligations (due within 30 days)
         const todayMidnight = new Date(); todayMidnight.setHours(0, 0, 0, 0);
@@ -645,6 +685,13 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
             is_irregular_income: isIrregularIncome,
             has_income_estimate: hasEstimate,
             stretch_horizon_days: stretchHorizonDays,
+            // How money actually reaches this user, so the assistant stops assuming
+            // a salary. `income_mode_note` is the instruction the prompt renders.
+            income_mode: effectiveIncomeMode(profile?.income_mode as IncomeMode | null | undefined),
+            income_mode_note: incomeModeAiContextLine(profile?.income_mode as IncomeMode | null | undefined),
+            // An active runway is the dominant frame for anyone running one:
+            // "can I afford this" becomes "does this fit in today's number".
+            runway_note: runwayNote,
             total_credit_limit_minor: totalCreditLimitMinor,
             total_credit_used_minor: totalCreditUsedMinor,
             cards_with_payment_due_soon: cardsWithPaymentDueSoon,

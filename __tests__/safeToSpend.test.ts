@@ -8,6 +8,9 @@ jest.mock('expo-calendar', () => ({
     EntityTypes: { EVENT: 'event' },
 }));
 
+import fs from 'fs';
+import path from 'path';
+
 import {
     deriveLiquidCash,
     deriveSafeToSpend,
@@ -532,5 +535,305 @@ describe('deriveSafeToSpend — edge cases', () => {
             now: NOW,
         });
         expect(r.todaySpending).toBeCloseTo(10, 2);
+    });
+});
+
+// ---------------------------------------------------------------------------
+// Charge-day smoothing (2026-07-29 feature request):
+// "If my daily safe-to-spend is £30 and two subscriptions totalling £40 charge
+//  today, I go red — even though those subscriptions were already accounted
+//  for."
+//
+// The reserve (sumUpcomingBills) already holds committed bills back all cycle.
+// The bug was the HANDOFF: on charge day billing inserts a real transaction and
+// advances next_billing_date, so the bill left the reserve AND drained the day's
+// headline — charged twice against the same day. These tests pin the invariant:
+// the figure must be continuous across that handoff, and the cycle total must
+// still reconcile to the penny.
+// ---------------------------------------------------------------------------
+describe('deriveSafeToSpend — subscription charge day (budget mode)', () => {
+    // £450 budget, 30 days to payday → £15/day before any bills exist.
+    const chargeDayProfile: SafeToSpendProfile = {
+        pay_frequency: 'monthly',
+        monthly_income: 900,
+        monthly_budget: 450,
+        pay_day: 22,
+        next_payday: '2026-07-22',
+        stretch_horizon_days: 30,
+    };
+
+    // BEFORE billing runs: the bill is still due today, so it sits in the reserve.
+    const subDueToday: SafeToSpendSubscription[] = [
+        { amount: 40, merchant: 'Netflix', cycle: 'monthly', billing_day: 22, next_billing_date: '2026-06-22' },
+    ];
+    // AFTER billing runs: next_billing_date advanced out of the window, and the
+    // charge exists as a real transaction (lib/subscriptionBilling.ts shape).
+    const subCharged: SafeToSpendSubscription[] = [
+        { amount: 40, merchant: 'Netflix', cycle: 'monthly', billing_day: 22, next_billing_date: '2026-07-22' },
+    ];
+    const chargeTxn: SafeToSpendTxn[] = [{
+        amount: -40,
+        merchant: 'Netflix',
+        description: 'Netflix – auto-billed subscription',
+        category: 'Subscriptions',
+        created_at: '2026-06-22T09:00:00Z',
+    }];
+
+    const base = { totalLocked: 0, walletBalance: 1000, now: NOW } as const;
+
+    it('is IDENTICAL before and after the reserve → spend handoff', () => {
+        const before = deriveSafeToSpend({ profile: chargeDayProfile, transactions: [], subscriptions: subDueToday, ...base });
+        const after = deriveSafeToSpend({ profile: chargeDayProfile, transactions: chargeTxn, subscriptions: subCharged, ...base });
+
+        expect(before.upcomingBillsReserve).toBeCloseTo(40, 2);
+        expect(after.upcomingBillsReserve).toBe(0);
+        // Same day, same money: the charge posting must not move the figure.
+        expect(after.dailyAllowance).toBeCloseTo(before.dailyAllowance, 6);
+        expect(after.safeToSpend).toBeCloseTo(before.safeToSpend, 6);
+        expect(after.safeToSpend).toBeCloseTo((450 - 40) / 30, 4);
+    });
+
+    it('does not go red — the headline survives a charge that exceeds a day of budget', () => {
+        // The reported case: two subs totalling £40 land on a ~£15/day figure.
+        const twoSubs: SafeToSpendSubscription[] = [
+            { amount: 25, merchant: 'Netflix', cycle: 'monthly', billing_day: 22, next_billing_date: '2026-07-22' },
+            { amount: 15, merchant: 'Spotify', cycle: 'monthly', billing_day: 22, next_billing_date: '2026-07-22' },
+        ];
+        const twoCharges: SafeToSpendTxn[] = [
+            { amount: -25, merchant: 'Netflix', description: 'Netflix – auto-billed subscription', category: 'Subscriptions', created_at: '2026-06-22T09:00:00Z' },
+            { amount: -15, merchant: 'Spotify', description: 'Spotify – auto-billed subscription', category: 'Subscriptions', created_at: '2026-06-22T09:05:00Z' },
+        ];
+        const r = deriveSafeToSpend({ profile: chargeDayProfile, transactions: twoCharges, subscriptions: twoSubs, ...base });
+
+        expect(r.todaySubscriptionCharges).toBeCloseTo(40, 2);
+        expect(r.todaySpending).toBe(0);          // nothing discretionary happened
+        expect(r.safeToSpend).toBeGreaterThan(0); // was 0 before this fix
+        expect(r.safeToSpend).toBeCloseTo((450 - 40) / 30, 4);
+    });
+
+    it('keeps the cycle total exact — the charge is spend, just not TODAY\'s spend', () => {
+        const r = deriveSafeToSpend({ profile: chargeDayProfile, transactions: chargeTxn, subscriptions: subCharged, ...base });
+        expect(r.cycleSpent).toBeCloseTo(40, 2);            // still real money out
+        expect(r.todayTotalSpending).toBeCloseTo(40, 2);    // still left the account today
+        expect(r.todaySubscriptionCharges).toBeCloseTo(40, 2);
+        expect(r.todaySpending).toBe(0);                    // but not discretionary
+        // Ring invariant preserved: allowance = headline + today's drain.
+        expect(r.dailyAllowance).toBeCloseTo(r.safeToSpend + r.todaySpending, 6);
+    });
+
+    it('reconciles to the penny across the day-before / day-after boundary', () => {
+        const dayBefore = new Date(2026, 5, 21, 12, 0, 0);
+        const before = deriveSafeToSpend({ profile: chargeDayProfile, transactions: [], subscriptions: subDueToday, ...base, now: dayBefore });
+        const after = deriveSafeToSpend({ profile: chargeDayProfile, transactions: chargeTxn, subscriptions: subCharged, ...base });
+
+        // Same envelope left (£450 − the £40 bill), only the days it spreads over
+        // changed. No money is created or destroyed by the charge posting.
+        expect(before.dailyAllowance * before.payCycle.daysRemaining).toBeCloseTo(410, 4);
+        expect(after.dailyAllowance * after.payCycle.daysRemaining).toBeCloseTo(410, 4);
+    });
+
+    it('drains discretionary spend on charge day exactly as usual', () => {
+        const withCoffee = [...chargeTxn, { amount: -4, merchant: 'Pret', category: 'Food', created_at: '2026-06-22T10:00:00Z' }];
+        const r = deriveSafeToSpend({ profile: chargeDayProfile, transactions: withCoffee, subscriptions: subCharged, ...base });
+        expect(r.todaySpending).toBeCloseTo(4, 2);
+        expect(r.safeToSpend).toBeCloseTo((450 - 40) / 30 - 4, 4);
+    });
+
+    // --- Cap protection: an ordinary purchase at a subscription merchant ------
+    it('reclassifies at most the subscription\'s own amount, never the whole purchase', () => {
+        const amazonSub: SafeToSpendSubscription[] = [
+            { amount: 8, merchant: 'Amazon', cycle: 'monthly', billing_day: 22, next_billing_date: '2026-07-22' },
+        ];
+        // A £200 Amazon order on the sub's billing day — NOT auto-billed.
+        const bigPurchase: SafeToSpendTxn[] = [
+            { amount: -200, merchant: 'Amazon', category: 'Shopping', created_at: '2026-06-22T09:00:00Z' },
+        ];
+        const r = deriveSafeToSpend({ profile: chargeDayProfile, transactions: bigPurchase, subscriptions: amazonSub, ...base });
+        expect(r.todaySubscriptionCharges).toBeCloseTo(8, 2);
+        expect(r.todaySpending).toBeCloseTo(192, 2);
+    });
+
+    it('gives the reserved amount to the REAL charge, not to a same-merchant purchase', () => {
+        const amazonSub: SafeToSpendSubscription[] = [
+            { amount: 8, merchant: 'Amazon', cycle: 'monthly', billing_day: 22, next_billing_date: '2026-07-22' },
+        ];
+        const both: SafeToSpendTxn[] = [
+            { amount: -200, merchant: 'Amazon', category: 'Shopping', created_at: '2026-06-22T09:00:00Z' },
+            { amount: -8, merchant: 'Amazon Prime', category: 'Subscriptions', created_at: '2026-06-22T06:00:00Z' },
+        ];
+        const r = deriveSafeToSpend({ profile: chargeDayProfile, transactions: both, subscriptions: amazonSub, ...base });
+        // The £8 row is consumed (closest amount); the £200 order drains in full.
+        expect(r.todaySubscriptionCharges).toBeCloseTo(8, 2);
+        expect(r.todaySpending).toBeCloseTo(200, 2);
+    });
+
+    it('never reclassifies spend at an untracked merchant', () => {
+        const r = deriveSafeToSpend({
+            profile: chargeDayProfile,
+            transactions: [{ amount: -40, merchant: 'Tesco', category: 'Food', created_at: '2026-06-22T09:00:00Z' }],
+            subscriptions: subCharged,
+            ...base,
+        });
+        expect(r.todaySubscriptionCharges).toBe(0);
+        expect(r.todaySpending).toBeCloseTo(40, 2);
+    });
+
+    it('never reclassifies a tracked merchant\'s charge that is off-schedule', () => {
+        // Netflix bills on the 22nd; a 22 June purchase is on-schedule, so shift
+        // the subscription's billing day well away from today instead.
+        const offSchedule: SafeToSpendSubscription[] = [
+            { amount: 40, merchant: 'Netflix', cycle: 'monthly', billing_day: 8, next_billing_date: '2026-07-08' },
+        ];
+        const r = deriveSafeToSpend({
+            profile: chargeDayProfile,
+            transactions: [{ amount: -40, merchant: 'Netflix', category: 'Entertainment', created_at: '2026-06-22T09:00:00Z' }],
+            subscriptions: offSchedule,
+            ...base,
+        });
+        expect(r.todaySubscriptionCharges).toBe(0);
+        expect(r.todaySpending).toBeCloseTo(40, 2);
+    });
+
+    it('still gates on the schedule when billing_day is missing', () => {
+        // A row with no billing_day must fall back to next_billing_date's day
+        // (what sumUpcomingBills does). Passing 0 straight through makes
+        // billingDateMatches substitute the charge's OWN day, which matches
+        // every date — an ordinary purchase would then absorb the sub's amount
+        // on any day of the cycle while the bill is still fully reserved.
+        const noBillingDay: SafeToSpendSubscription[] = [
+            { amount: 8, merchant: 'Amazon', cycle: 'monthly', billing_day: null, next_billing_date: '2026-07-08' },
+        ];
+        const r = deriveSafeToSpend({
+            profile: chargeDayProfile,
+            transactions: [{ amount: -120, merchant: 'Amazon', category: 'Shopping', created_at: '2026-06-22T09:00:00Z' }],
+            subscriptions: noBillingDay,
+            ...base,
+        });
+        expect(r.todaySubscriptionCharges).toBe(0);
+        expect(r.todaySpending).toBeCloseTo(120, 2);
+    });
+
+    it('ignores a row with no parseable billing date — the reserve held nothing for it', () => {
+        const undated: SafeToSpendSubscription[] = [
+            { amount: 40, merchant: 'Netflix', cycle: 'monthly', billing_day: 22, next_billing_date: null },
+        ];
+        const r = deriveSafeToSpend({ profile: chargeDayProfile, transactions: chargeTxn, subscriptions: undated, ...base });
+        expect(r.upcomingBillsReserve).toBe(0);
+        expect(r.todaySubscriptionCharges).toBe(0);
+        expect(r.todaySpending).toBeCloseTo(40, 2);
+    });
+
+    it('trusts our own auto-billed marker even when billing posts late', () => {
+        const offSchedule: SafeToSpendSubscription[] = [
+            { amount: 40, merchant: 'Netflix', cycle: 'monthly', billing_day: 8, next_billing_date: '2026-07-08' },
+        ];
+        const r = deriveSafeToSpend({ profile: chargeDayProfile, transactions: chargeTxn, subscriptions: offSchedule, ...base });
+        expect(r.todaySubscriptionCharges).toBeCloseTo(40, 2);
+    });
+
+    it('applies the SAME eligibility rules as the reserve (inactive / sample / foreign / finished BNPL)', () => {
+        const ineligible: SafeToSpendSubscription[] = [
+            { amount: 40, merchant: 'Netflix', cycle: 'monthly', billing_day: 22, next_billing_date: '2026-07-22', is_active: false },
+            { amount: 40, merchant: 'Spotify', cycle: 'monthly', billing_day: 22, next_billing_date: '2026-07-22', is_sample: true },
+            { amount: 40, merchant: 'Hulu', cycle: 'monthly', billing_day: 22, next_billing_date: '2026-07-22', currency_code: 'USD' },
+            // Finished BNPL plan: nothing was reserved, so nothing may be excluded.
+            { amount: 40, merchant: 'Klarna', cycle: 'monthly', billing_day: 22, next_billing_date: '2026-07-22', is_bnpl: true, bnpl_installment_count: 4, bnpl_installments_paid: 4 },
+        ];
+        const charges: SafeToSpendTxn[] = ['Netflix', 'Spotify', 'Hulu', 'Klarna'].map((m, i) => ({
+            amount: -40,
+            merchant: m,
+            description: `${m} – auto-billed subscription`,
+            category: 'Subscriptions',
+            created_at: `2026-06-22T0${i + 1}:00:00Z`,
+        }));
+        const r = deriveSafeToSpend({ profile: chargeDayProfile, transactions: charges, subscriptions: ineligible, homeCurrency: 'GBP', ...base });
+        expect(r.todaySubscriptionCharges).toBe(0);
+        expect(r.todaySpending).toBeCloseTo(160, 2);
+    });
+
+    it('reclassifies a BNPL installment while the plan still has payments left', () => {
+        const livePlan: SafeToSpendSubscription[] = [
+            { amount: 40, merchant: 'Klarna', cycle: 'monthly', billing_day: 22, next_billing_date: '2026-07-22', is_bnpl: true, bnpl_installment_count: 4, bnpl_installments_paid: 2 },
+        ];
+        const r = deriveSafeToSpend({
+            profile: chargeDayProfile,
+            transactions: [{ amount: -40, merchant: 'Klarna', category: 'Shopping', created_at: '2026-06-22T09:00:00Z' }],
+            subscriptions: livePlan,
+            ...base,
+        });
+        expect(r.todaySubscriptionCharges).toBeCloseTo(40, 2);
+    });
+
+    it('changes nothing for legacy callers (no subscriptions, or rows without a merchant)', () => {
+        const noSubs = deriveSafeToSpend({ profile: chargeDayProfile, transactions: chargeTxn, ...base });
+        const merchantless = deriveSafeToSpend({
+            profile: chargeDayProfile,
+            transactions: chargeTxn,
+            subscriptions: [{ amount: 40, cycle: 'monthly', billing_day: 22, next_billing_date: '2026-07-22' }],
+            ...base,
+        });
+        expect(noSubs.todaySubscriptionCharges).toBe(0);
+        expect(noSubs.todaySpending).toBeCloseTo(40, 2);
+        expect(merchantless.safeToSpend).toBeCloseTo(noSubs.safeToSpend, 6);
+    });
+
+    it('holds the cash cap steady across charge day too', () => {
+        // Cash is the binding constraint: £200 liquid, £40 bill.
+        const before = deriveSafeToSpend({ profile: chargeDayProfile, transactions: [], subscriptions: subDueToday, ...base, walletBalance: 200, liquidCash: 200 });
+        const after = deriveSafeToSpend({ profile: chargeDayProfile, transactions: chargeTxn, subscriptions: subCharged, ...base, walletBalance: 160, liquidCash: 160 });
+        expect(before.limitingConstraint).toBe('cash');
+        expect(after.limitingConstraint).toBe('cash');
+        expect(after.dailyAllowance).toBeCloseTo(before.dailyAllowance, 6);
+        expect(after.dailyAllowance).toBeCloseTo(160 / 30, 4);
+    });
+});
+
+describe('deriveSafeToSpend — subscription charge day (stretch mode)', () => {
+    const stretchProfile: SafeToSpendProfile = {
+        pay_frequency: 'ondemand',
+        monthly_income: 0,
+        stretch_horizon_days: 30,
+    };
+
+    it('keeps the stretch envelope flat across the handoff', () => {
+        const before = deriveSafeToSpend({
+            profile: stretchProfile,
+            transactions: [],
+            subscriptions: [{ amount: 40, merchant: 'Netflix', cycle: 'monthly', billing_day: 22, next_billing_date: '2026-06-22' }],
+            totalLocked: 0,
+            walletBalance: 600,
+            now: NOW,
+        });
+        const after = deriveSafeToSpend({
+            profile: stretchProfile,
+            // Wallet already down £40 (the balance trigger fired on insert).
+            transactions: [{ amount: -40, merchant: 'Netflix', description: 'Netflix – auto-billed subscription', category: 'Subscriptions', created_at: '2026-06-22T09:00:00Z' }],
+            subscriptions: [{ amount: 40, merchant: 'Netflix', cycle: 'monthly', billing_day: 22, next_billing_date: '2026-07-22' }],
+            totalLocked: 0,
+            walletBalance: 560,
+            now: NOW,
+        });
+        expect(before.dailyAllowance).toBeCloseTo((600 - 40) / 30, 4);
+        // The charge must NOT be added back to the start-of-day wallet: the
+        // reserve released it, so adding it back would jump the figure UP.
+        expect(after.dailyAllowance).toBeCloseTo(before.dailyAllowance, 6);
+        expect(after.safeToSpend).toBeCloseTo(before.safeToSpend, 6);
+    });
+});
+
+// Charge-day smoothing matches a posted transaction back to a tracked bill by
+// MERCHANT. Nothing in the type system makes that column mandatory —
+// SafeToSpendSubscription.merchant is optional so legacy callers still compile —
+// so a select that forgets it silently turns the whole feature off (every charge
+// falls back to being discretionary spend, which is exactly the bug it fixes).
+describe('safe-to-spend subscription fetches', () => {
+    it.each([
+        ['hooks/useDashboardData.ts'],
+        ['hooks/useChatContext.ts'],
+    ])('%s selects merchant with the subscription reserve columns', (file) => {
+        const source = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+        const selects = source.match(/\.select\('[^']*next_billing_date[^']*'\)/g) ?? [];
+        expect(selects.length).toBeGreaterThan(0);
+        for (const select of selects) expect(select).toContain('merchant');
     });
 });

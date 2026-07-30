@@ -8,9 +8,12 @@ import { SUPPORTED_CURRENCIES, currencyFractionDigits, currencyMinorUnitFactor }
 import { formatBalance } from './banking/trueLayer';
 import { invokeAuthedFunction } from './functionAuth';
 import { monthlyAmountOf } from './subscriptionMath';
+import { coerceGoalPriority, compareGoalsByPriority } from './goalPriority';
+import { computeEventPace } from './goalDeadlines';
+import { isDatedGoal } from './goalEvents';
 import { getAtlasPersonalityContext, type AtlasPersonality } from './financialPersonality';
 import type { CategorySpendingHistory } from './categorySpendingHistory';
-import type { NearbyPlacesData } from './nearbyTypes';
+import { normalizeNearbyPlacesData, type NearbyPlacesData } from './nearbyTypes';
 import type { MerchantAverage } from './merchantAverages';
 import {
     parseProxyErrorFields,
@@ -198,21 +201,53 @@ export const getFinancialAdvice = async (history: any[], userContext: string, us
 };
 
 export { buildGroupChatTranscript } from './groupChatTranscript';
+
+export interface GroupChatReply {
+    text: string;
+    /**
+     * Venue card payload — present ONLY when the nearby tool actually ran this
+     * turn (member shared location, caller is Pro, the group asked about food).
+     * Rendered verbatim by PlacesCard; the model's prose never carries prices.
+     */
+    places_data: NearbyPlacesData | null;
+}
+
 /** Atlas / Solon reply inside a shared goal group chat. Uses a single-shot prompt — no Gemini chat history. */
 export const getGroupChatAdvice = async (
     persona: AssistantPersona,
     userContext: string,
     userMessage: string,
     transcript: string,
-): Promise<string> => {
+    opts?: {
+        /**
+         * Device coords of the member who has the location pin on. Sent only
+         * when they're Pro and the toggle is live; the server re-checks
+         * entitlement before spending a Places call.
+         */
+        nearby?: { lat: number; lng: number } | null;
+        /** Chat member count — the default party size for a group venue search. */
+        memberCount?: number | null;
+        /** The asker's display currency symbol, used only for prompt examples. */
+        currencySymbol?: string | null;
+    },
+): Promise<GroupChatReply> => {
     try {
-        const raw = await invokeGeminiProxy('group_chat', {
+        // nearby_supported is sent on every turn so the server knows this client
+        // CAN render a venue card; coords ride along only when shared.
+        const { result, data } = await invokeGeminiProxyRaw('group_chat', {
             persona,
             userContext,
             userMessage,
             transcript,
+            nearby_supported: true,
+            ...(opts?.nearby ? { nearby: opts.nearby } : {}),
+            ...(opts?.memberCount ? { member_count: opts.memberCount } : {}),
+            ...(opts?.currencySymbol ? { currency_symbol: opts.currencySymbol } : {}),
         });
-        return sanitizeReplyText(raw);
+        return {
+            text: sanitizeReplyText(result),
+            places_data: normalizeNearbyPlacesData(data?.places_data),
+        };
     } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : '';
         // Fallback until gemini-proxy is redeployed with group_chat action.
@@ -221,7 +256,7 @@ export const getGroupChatAdvice = async (
                 ? `${userContext}\n\nRECENT GROUP CHAT (oldest first):\n${transcript.trim()}`
                 : userContext;
             const fallback = await getFinancialAdvice([], ctx, userMessage);
-            return sanitizeReplyText(fallback);
+            return { text: sanitizeReplyText(fallback), places_data: null };
         }
         throw error;
     }
@@ -635,7 +670,10 @@ export interface AtlasFinancialContext {
     total_locked_in_pots: number;
     upcoming_obligations_total: number;
     pots: { name: string; amount_locked: number }[];
-    goals: { name: string; target_amount: number; current_amount: number; target_date?: string | null; is_shared?: boolean | null }[];
+    // `priority` is the user's own high/medium/low ranking, already resolved for
+    // this viewer (shared goals read their goal_member_prefs row). Atlas leads
+    // with HIGH goals and must not nag about LOW ones.
+    goals: { name: string; target_amount: number; current_amount: number; target_date?: string | null; is_shared?: boolean | null; priority?: string | null; kind?: string | null }[];
     upcoming_obligations: { name: string; total_amount: number; next_due_date: string }[];
     all_obligations: { name: string; total_amount: number; next_due_date: string; frequency: string }[];
     subscriptions?: { merchant: string; amount: number; cycle: string }[];
@@ -644,6 +682,14 @@ export interface AtlasFinancialContext {
     is_irregular_income?: boolean;
     has_income_estimate?: boolean;
     stretch_horizon_days?: number;
+    // How money reaches the user (profiles.income_mode). `income_mode_note` is a
+    // ready-made instruction line — null for salaried users, so the prompt is unchanged.
+    income_mode?: string;
+    income_mode_note?: string | null;
+    // Active lump-sum runway ("day 6/11 of making £120 last"). A ready-made
+    // instruction line, null when the user has no runway — so the prompt is
+    // byte-identical for everyone who isn't running one.
+    runway_note?: string | null;
     // Credit-card summary (cards live in bank_accounts with account_type='CREDIT_CARD').
     // balance_minor on a credit-card row is DEBT (positive = owed), NOT cash.
     total_credit_limit_minor?: number;
@@ -838,59 +884,8 @@ function detectCurrencyQueryWithFallback(
     return null;
 }
 
-/**
- * Validates + narrows the raw `places_data` field from the gemini-proxy
- * response body into a real NearbyPlacesData, or null if it's missing or
- * malformed. Defensive by design — the server contract says this field is
- * only present when a Places search actually ran, but the response comes
- * off the wire as `any`, and PlacesCard renders exclusively from this shape,
- * so a malformed venue must never reach it.
- */
-function normalizeNearbyPlacesData(raw: any): NearbyPlacesData | null {
-    if (!raw || typeof raw !== 'object') return null;
-    if (!Array.isArray(raw.venues)) return null;
-
-    const venues = raw.venues
-        .filter((v: any) => v && typeof v.id === 'string' && typeof v.name === 'string'
-            && typeof v.lat === 'number' && typeof v.lng === 'number' && typeof v.distance_m === 'number')
-        .map((v: any) => ({
-            id: v.id,
-            name: v.name,
-            address: typeof v.address === 'string' ? v.address : null,
-            lat: v.lat,
-            lng: v.lng,
-            distance_m: v.distance_m,
-            rating: typeof v.rating === 'number' ? v.rating : null,
-            rating_count: typeof v.rating_count === 'number' ? v.rating_count : null,
-            price_level: typeof v.price_level === 'number' ? v.price_level : null,
-            // A range without a real currency code can't be rendered honestly
-            // ("? 6–9") — drop to null so the card shows the price-level/unknown
-            // fallback instead.
-            price_range: (v.price_range && typeof v.price_range === 'object'
-                && typeof v.price_range.start === 'number'
-                && typeof v.price_range.currency === 'string' && v.price_range.currency.length > 0)
-                ? {
-                    start: v.price_range.start,
-                    end: typeof v.price_range.end === 'number' ? v.price_range.end : null,
-                    currency: v.price_range.currency,
-                }
-                : null,
-            // https-only as defense-in-depth — this is the single choke point
-            // before Linking.openURL in PlacesCard.
-            maps_uri: typeof v.maps_uri === 'string' && v.maps_uri.startsWith('https://') ? v.maps_uri : null,
-        }));
-
-    if (venues.length === 0) return null;
-
-    return {
-        query: typeof raw.query === 'string' ? raw.query : '',
-        max_price: typeof raw.max_price === 'number' ? raw.max_price : null,
-        radius_m: typeof raw.radius_m === 'number' ? raw.radius_m : 0,
-        venues,
-        source: 'google_places',
-        fetched_at: typeof raw.fetched_at === 'string' ? raw.fetched_at : new Date().toISOString(),
-    };
-}
+// Lives in lib/nearbyTypes.ts so the goal-chat hook can validate persisted
+// places_data rows without importing this module's Gemini surface.
 
 export const getAtlasResponse = async (
     history: { role: string; parts: { text: string }[] }[],
@@ -943,6 +938,12 @@ export const getAtlasResponse = async (
         monthly_income: context.monthly_income > 0
             ? `${cs}${context.monthly_income.toFixed(2)}`
             : 'not provided',
+        // How money reaches this user. Omitted entirely for salaried users so the
+        // existing prompt is byte-identical for them.
+        ...(context.income_mode_note
+            ? { income_mode: context.income_mode, income_mode_instruction: context.income_mode_note }
+            : {}),
+        ...(context.runway_note ? { runway_instruction: context.runway_note } : {}),
         currency: context.currency_code,
         region: context.region,
         safe_to_spend_today: `${cs}${context.safe_to_spend_today.toFixed(2)}`,
@@ -967,17 +968,46 @@ export const getAtlasResponse = async (
             name: p.name,
             saved: `${cs}${p.amount_locked.toFixed(2)}`,
         })),
-        goals: context.goals.map(g => ({
-            name: g.name,
-            ...(g.is_shared ? { type: 'shared' } : {}),
-            target: `${cs}${g.target_amount.toFixed(2)}`,
-            saved: `${cs}${g.current_amount.toFixed(2)}`,
-            remaining: `${cs}${Math.max(0, g.target_amount - g.current_amount).toFixed(2)}`,
-            ...(g.target_date ? {
-                deadline: new Date(g.target_date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }),
-                months_remaining: Math.max(1, Math.ceil((new Date(g.target_date).getTime() - Date.now()) / (1000 * 60 * 60 * 24 * 30))),
-            } : {}),
-        })),
+        // Sorted HIGH → MEDIUM → LOW so the model reads the goals that matter
+        // first; `priority` is stated explicitly so it can say "your HIGH-priority
+        // concert fund" and leave LOW goals alone.
+        goals: [...context.goals]
+            .sort((a, b) => compareGoalsByPriority(
+                coerceGoalPriority(a.priority),
+                coerceGoalPriority(b.priority),
+            ))
+            .map(g => ({
+                name: g.name,
+                priority: coerceGoalPriority(g.priority),
+                ...(g.is_shared ? { type: 'shared' } : {}),
+                target: `${cs}${g.target_amount.toFixed(2)}`,
+                saved: `${cs}${g.current_amount.toFixed(2)}`,
+                remaining: `${cs}${Math.max(0, g.target_amount - g.current_amount).toFixed(2)}`,
+                ...(g.target_date ? {
+                    deadline: new Date(g.target_date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }),
+                    months_remaining: Math.max(1, Math.ceil((new Date(g.target_date).getTime() - Date.now()) / (1000 * 60 * 60 * 24 * 30))),
+                } : {}),
+                // A dated goal carries the two numbers the user is actually
+                // holding in their head — how many sleeps, and what it costs per
+                // week from here. Months-remaining is useless for something 24
+                // days away. Keyed on the date rather than `kind` so Atlas gets
+                // the same countdown the card shows, including for goals created
+                // before the date toggle existed.
+                ...(isDatedGoal(g) ? (() => {
+                    const pace = computeEventPace({
+                        target_amount: g.target_amount,
+                        current_amount: g.current_amount,
+                        target_date: g.target_date,
+                        currency_code: context.currency_code,
+                    });
+                    return {
+                        type: 'event',
+                        days_away: pace.daysLeft,
+                        needs_per_week: pace.showWeekly ? `${cs}${pace.perWeek.toFixed(2)}` : null,
+                        behind_pace: pace.behind,
+                    };
+                })() : {}),
+            })),
         active_subscriptions: (context.subscriptions ?? []).map(s => ({
             merchant: s.merchant,
             amount: `${cs}${s.amount.toFixed(2)}/${s.cycle}`,

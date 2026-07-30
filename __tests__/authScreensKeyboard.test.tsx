@@ -13,30 +13,42 @@
  * regardless of whether the native patch is compiled into the running binary.
  *
  * This test fails if any auth input ever re-adds `inputAccessoryViewID`, and it
- * verifies the return-key submit wiring still triggers the auth action.
+ * verifies the return-key submit wiring still triggers the auth action. It also
+ * covers the sign-up gate (valid email + password rules + consent) added with
+ * the "Onboarding Batch 1" redesign: the primary button is disabled until all
+ * three pass, and the return key has to respect the same gate.
  */
 import React from 'react';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 
 const mockSignIn = jest.fn(async () => ({ error: null }));
 const mockSignUp = jest.fn(async () => ({ error: null }));
+const mockSocial = jest.fn(async () => ({ error: null }));
 const mockReplace = jest.fn();
+const mockPush = jest.fn();
 
 jest.mock('expo-router', () => ({
     Link: ({ children }: { children: React.ReactNode }) => children,
-    useRouter: () => ({ replace: mockReplace }),
+    useRouter: () => ({ replace: mockReplace, push: mockPush }),
 }));
 
-jest.mock('lucide-react-native', () => ({
-    Check: () => null,
+jest.mock('expo-apple-authentication', () => ({
+    AppleAuthenticationButton: () => null,
+    AppleAuthenticationButtonType: { CONTINUE: 'CONTINUE' },
+    AppleAuthenticationButtonStyle: { WHITE: 'WHITE' },
 }));
 
-jest.mock('../components/SocialAuthButtons', () => ({
-    SocialAuthButtons: () => null,
+jest.mock('react-native-safe-area-context', () => ({
+    useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
 
 jest.mock('../context/AuthContext', () => ({
-    useAuth: () => ({ signIn: mockSignIn, signUp: mockSignUp }),
+    useAuth: () => ({
+        signIn: mockSignIn,
+        signUp: mockSignUp,
+        signInWithGoogle: mockSocial,
+        signInWithApple: mockSocial,
+    }),
 }));
 
 jest.mock('../lib/analytics', () => ({
@@ -55,14 +67,14 @@ beforeEach(() => {
 describe('auth screens keyboard behaviour', () => {
     it('login inputs do not attach an inputAccessoryViewID', () => {
         const { getByLabelText } = render(<LoginScreen />);
-        for (const label of ['Email address', 'Password']) {
+        for (const label of ['Email', 'Password']) {
             expect(getByLabelText(label).props.inputAccessoryViewID).toBeUndefined();
         }
     });
 
     it('login submits via the password return key', async () => {
         const { getByLabelText } = render(<LoginScreen />);
-        fireEvent.changeText(getByLabelText('Email address'), 'user@example.com');
+        fireEvent.changeText(getByLabelText('Email'), 'user@example.com');
         fireEvent.changeText(getByLabelText('Password'), 'secret123');
         fireEvent(getByLabelText('Password'), 'submitEditing');
         await waitFor(() =>
@@ -72,20 +84,36 @@ describe('auth screens keyboard behaviour', () => {
 
     it('signup inputs do not attach an inputAccessoryViewID', () => {
         const { getByLabelText } = render(<SignupScreen />);
-        for (const label of ['Email address', 'Password', 'Confirm password']) {
+        for (const label of ['Email', 'Password']) {
             expect(getByLabelText(label).props.inputAccessoryViewID).toBeUndefined();
         }
     });
 
-    it('signup submits via the confirm-password return key', async () => {
+    it('signup submits via the password return key once the gate passes', async () => {
         const { getByLabelText } = render(<SignupScreen />);
-        fireEvent.changeText(getByLabelText('Email address'), 'user@example.com');
+        fireEvent.changeText(getByLabelText('Email'), 'user@example.com');
         fireEvent.changeText(getByLabelText('Password'), 'Passw0rd!');
-        fireEvent.changeText(getByLabelText('Confirm password'), 'Passw0rd!');
-        fireEvent.press(getByLabelText('Agree to Terms of Service and Privacy Policy'));
-        fireEvent(getByLabelText('Confirm password'), 'submitEditing');
+        fireEvent.press(getByLabelText('I agree to the Terms and Privacy Policy'));
+        fireEvent(getByLabelText('Password'), 'submitEditing');
         await waitFor(() =>
             expect(mockSignUp).toHaveBeenCalledWith('user@example.com', 'Passw0rd!'),
         );
+    });
+
+    it('signup will not submit until email, password rules and consent all pass', async () => {
+        const { getByLabelText } = render(<SignupScreen />);
+
+        // Consent given, but the password fails the rules.
+        fireEvent.changeText(getByLabelText('Email'), 'user@example.com');
+        fireEvent.changeText(getByLabelText('Password'), 'short');
+        fireEvent.press(getByLabelText('I agree to the Terms and Privacy Policy'));
+        fireEvent(getByLabelText('Password'), 'submitEditing');
+
+        // Password fixed, consent withdrawn.
+        fireEvent.changeText(getByLabelText('Password'), 'Passw0rd!');
+        fireEvent.press(getByLabelText('I agree to the Terms and Privacy Policy'));
+        fireEvent(getByLabelText('Password'), 'submitEditing');
+
+        await waitFor(() => expect(mockSignUp).not.toHaveBeenCalled());
     });
 });

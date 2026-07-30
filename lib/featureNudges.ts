@@ -57,6 +57,20 @@ export const NUDGE_KEYS = {
     // Unlike the tips above this is also mirrored to a device-local flag — see
     // lib/proWelcome.ts for why the read can't simply fail closed.
     proWelcomeV1: 'proWelcomeV1',
+    // "Tell us how money reaches you" catch-up card for users who onboarded before
+    // income mode existed (profiles.income_mode = 'unset'). Retires once they answer
+    // or dismiss, and the card self-hides as soon as a mode is set.
+    incomeModeCatchUpV1: 'incomeModeCatchUpV1',
+    // Dashboard entry point to the "Get money in" hub (app/get-money.tsx).
+    // Shown only to the none / irregular / allowance / student modes — the
+    // cohort whose real problem is the inflow side. Dismissible, because the
+    // hub stays permanently reachable from Profile.
+    getMoneyHubV1: 'getMoneyHubV1',
+    // "New layout tuned for you — try it?" offer, shown once to a non-salary
+    // user who ALREADY has a saved dashboard layout. A customised layout is
+    // never reordered behind the user's back, so the mode-aware default is
+    // offered here instead. Retires on apply or dismiss.
+    modeLayoutSuggestV1: 'modeLayoutSuggestV1',
 } as const;
 
 export type NudgeKey = typeof NUDGE_KEYS[keyof typeof NUDGE_KEYS];

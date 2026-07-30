@@ -1,7 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { I18nManager } from 'react-native';
 import { DEFAULT_LANGUAGE, isRtlLanguage, type LanguageCode } from '../constants/i18n/languages';
-import { STRINGS, EN_STRINGS, type StringKey } from '../constants/i18n/strings';
+import { STRINGS, EN_STRINGS, hasStringKey, type StringKey } from '../constants/i18n/strings';
+import { useIncomeMode } from '../hooks/useIncomeMode';
 import {
     getCachedLanguage,
     onLanguageChange,
@@ -35,10 +36,28 @@ const LanguageContext = createContext<LanguageContextType>({
 
 export const useLanguage = () => useContext(LanguageContext);
 
-/** Convenience hook for components that only need the translate function + language. */
+/**
+ * Convenience hook for components that only need the translate function + language.
+ *
+ * `tm` is the mode-aware variant: for a key `k` it returns `t('k__nosalary')` when the
+ * user's income mode is non-salary AND that variant exists, otherwise plain `t(k)`.
+ * Deliberately boring — one naming convention, no nested dictionaries — so a key only
+ * needs a variant when the neutral rewrite genuinely can't serve both audiences.
+ */
 export const useTranslation = () => {
     const { t, language, isRtl } = useContext(LanguageContext);
-    return { t, language, isRtl };
+    const { isNonSalary } = useIncomeMode();
+
+    const tm = useCallback(
+        (key: StringKey) => {
+            if (!isNonSalary) return t(key);
+            const variant = `${key}__nosalary`;
+            return hasStringKey(variant) ? t(variant) : t(key);
+        },
+        [t, isNonSalary],
+    );
+
+    return { t, tm, language, isRtl };
 };
 
 export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {

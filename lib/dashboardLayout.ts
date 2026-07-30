@@ -5,8 +5,14 @@
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from './supabase';
-import { DASHBOARD_WIDGETS, DEFAULT_WIDGET_ORDER } from './dashboardWidgets';
+import {
+  DEFAULT_WIDGET_ORDER,
+  defaultHiddenWidgetsForIncomeMode,
+  defaultWidgetOrderForIncomeMode,
+} from './dashboardWidgets';
+import { effectiveIncomeMode } from './incomeMode';
 import type { DashboardWidgetId } from './dashboardWidgets';
+import type { IncomeMode } from './incomeMode';
 
 export interface DashboardLayout {
   order: DashboardWidgetId[];
@@ -100,12 +106,63 @@ export function sanitizeHidden(savedHidden: DashboardWidgetId[]): DashboardWidge
  * defaultLayout — pure, no side effects.
  *
  * Returns the out-of-box layout: canonical order, widgets with defaultHidden===true hidden.
+ *
+ * `incomeMode` tunes both the ORDER (non-salary users lead with runway + top
+ * goal) and the HIDDEN set (mode `none` also hides income-centric widgets).
+ * Omit it and the canonical salary layout stands — every existing call site is
+ * unaffected.
  */
-export function defaultLayout(): DashboardLayout {
+export function defaultLayout(incomeMode?: IncomeMode | null): DashboardLayout {
   return {
-    order: [...DEFAULT_WIDGET_ORDER],
-    hidden: DASHBOARD_WIDGETS.filter((w) => w.defaultHidden === true).map((w) => w.id),
+    order: defaultWidgetOrderForIncomeMode(incomeMode),
+    hidden: defaultHiddenWidgetsForIncomeMode(incomeMode),
   };
+}
+
+/**
+ * isModeDefaultOrder — pure.
+ *
+ * True when `order` already equals the mode-aware default. Used to decide
+ * whether re-applying the default would change anything at all.
+ */
+export function isModeDefaultOrder(
+  order: DashboardWidgetId[],
+  incomeMode?: IncomeMode | null,
+): boolean {
+  const target = defaultWidgetOrderForIncomeMode(incomeMode);
+  return order.length === target.length && order.every((id, i) => id === target[i]);
+}
+
+/**
+ * shouldSuggestModeLayout — pure.
+ *
+ * A customised layout is NEVER reordered behind the user's back. Instead, when
+ * a non-salary user has a saved layout that differs from the layout we'd have
+ * given them, the dashboard offers a one-time "try it?" card. This decides
+ * whether that card has anything to offer.
+ *
+ * `customized` must be true only when a saved layout was actually found —
+ * seeding the offer off a default layout would suggest the layout the user is
+ * already looking at.
+ */
+export function shouldSuggestModeLayout(opts: {
+  customized: boolean;
+  order: DashboardWidgetId[];
+  incomeMode?: IncomeMode | null;
+}): boolean {
+  if (!opts.customized) return false;
+  if (effectiveIncomeMode(opts.incomeMode) === 'salary') return false;
+  return !isModeDefaultOrder(opts.order, opts.incomeMode);
+}
+
+/** A loaded layout plus whether it came from a saved copy or from the defaults. */
+export interface LoadedDashboardLayout extends DashboardLayout {
+  /**
+   * true => a saved layout was found and used (the user has customised, or at
+   * least persisted, a layout). false => these are the mode-aware defaults.
+   * Corrupt stored JSON counts as NOT customised: we fell back to defaults.
+   */
+  customized: boolean;
 }
 
 /**
@@ -115,7 +172,10 @@ export function defaultLayout(): DashboardLayout {
  * Always calls resolveOrder + sanitizeHidden so the layout is valid even after a widget
  * registry change (e.g. new widget added in a future app version).
  */
-export async function loadDashboardLayout(userId: string | null): Promise<DashboardLayout> {
+export async function loadDashboardLayout(
+  userId: string | null,
+  incomeMode?: IncomeMode | null,
+): Promise<LoadedDashboardLayout> {
   try {
     let raw = await AsyncStorage.getItem(storageKey(userId));
 
@@ -132,7 +192,7 @@ export async function loadDashboardLayout(userId: string | null): Promise<Dashbo
       }
     }
 
-    if (!raw) return defaultLayout();
+    if (!raw) return { ...defaultLayout(incomeMode), customized: false };
 
     const parsed = JSON.parse(raw) as unknown;
     if (
@@ -141,15 +201,15 @@ export async function loadDashboardLayout(userId: string | null): Promise<Dashbo
       !Array.isArray((parsed as { order?: unknown }).order) ||
       !Array.isArray((parsed as { hidden?: unknown }).hidden)
     ) {
-      return defaultLayout();
+      return { ...defaultLayout(incomeMode), customized: false };
     }
 
     const candidate = parsed as { order: unknown[]; hidden: unknown[] };
     const order = resolveOrder(candidate.order as DashboardWidgetId[]);
     const hidden = sanitizeHidden(candidate.hidden as DashboardWidgetId[]);
-    return { order, hidden };
+    return { order, hidden, customized: true };
   } catch {
-    return defaultLayout();
+    return { ...defaultLayout(incomeMode), customized: false };
   }
 }
 

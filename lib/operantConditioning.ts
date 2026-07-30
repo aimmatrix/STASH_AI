@@ -177,13 +177,13 @@ function buildPunishment(s: BehaviorState): Reinforcement {
   if (over > 0) {
     const cost = s.formatMoney(over);
     const d = costInDays(over, s.dailyBudget);
-    const tail = d > 0 ? ` — about ${days(d)} of your allowance` : '';
+    const tail = d > 0 ? ` — about ${days(d)} of your limit` : '';
     const goalTail = s.topGoalName ? ` That's slower progress toward ${s.topGoalName}.` : '';
     return {
       ...base,
       active: true,
       signal: 'over_budget',
-      headline: `You're ${cost} over budget this week${tail}.`,
+      headline: `You're spending ${cost} faster than planned this week${tail}.`,
       detail: `Seeing the real cost up front makes the next impulse easier to skip.${goalTail}`,
     };
   }
@@ -192,7 +192,7 @@ function buildPunishment(s: BehaviorState): Reinforcement {
       ...base,
       active: true,
       signal: 'allowance_spent',
-      headline: "Today's allowance is spent — back tomorrow.",
+      headline: "Today's limit is spent — back tomorrow.",
       detail: 'A clean stop now protects the rest of your week.',
     };
   }

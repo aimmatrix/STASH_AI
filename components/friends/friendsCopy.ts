@@ -62,6 +62,14 @@ export function friendsScreenCopy() {
         inviteFriendAccessibility: t('Invite a friend to Stash AI'),
 
         yourFriends: t('Your friends'),
+
+        // Group challenges entry row. Lives here rather than reading a
+        // constants/i18n/strings.ts key through useTranslation() because that
+        // hook pulls LanguageContext → lib/analytics → expo-modules-core into
+        // this screen's module graph, which is exactly the load crash
+        // __tests__/friendsLoading.test.tsx exists to keep out.
+        groupChallenges: t('Group challenges'),
+        groupChallengesDesc: t('No-spend weekends, daily caps, make-it-last races'),
         moreOptionsFor: (username: string) =>
             fill('More options for {username}', { '{username}': username }),
 

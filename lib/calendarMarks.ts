@@ -12,7 +12,7 @@ import { parseLocalDate } from '../utils/paydayLogic';
  * around the date number rather than a dot, and `default` is a no-op kept for
  * callers that want to say "nothing here" explicitly.
  */
-export type MarkKind = 'payday' | 'intended' | 'goal' | 'subscription' | 'today' | 'default';
+export type MarkKind = 'payday' | 'intended' | 'goal' | 'event' | 'subscription' | 'today' | 'default';
 
 /** Marks keyed by `YYYY-MM-DD`, as produced by `toDateString`. */
 export type MarkMap = Record<string, MarkKind[]>;
@@ -27,7 +27,10 @@ export interface MonthCell {
  * Dots are drawn in this order and capped at MAX_DOTS, so a crowded day shows
  * its most consequential events first. Money arriving outranks money leaving.
  */
-export const DOT_PRIORITY: MarkKind[] = ['payday', 'goal', 'subscription', 'intended'];
+// Events rank above plain goal deadlines: an event is a fixed date in the real
+// world (the festival happens whether you saved or not), a goal deadline is a
+// target the user set and can move.
+export const DOT_PRIORITY: MarkKind[] = ['payday', 'event', 'goal', 'subscription', 'intended'];
 
 export const MAX_DOTS = 3;
 
@@ -98,6 +101,8 @@ export function describeDay(dateStr: string, kinds: MarkKind[]): string {
                     return 'intended payday';
                 case 'goal':
                     return 'goal deadline';
+                case 'event':
+                    return 'event';
                 case 'subscription':
                     return 'subscription billing';
                 case 'today':

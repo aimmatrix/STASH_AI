@@ -9,6 +9,7 @@ import { invokeAuthedFunction } from '../lib/functionAuth';
 import { checkAndProcessPayday, PaydayResult } from '../lib/paydayTrigger';
 import { PaydaySuccessModal } from './PaydaySuccessModal';
 import { getBiometricLockEnabled, onBiometricLockChange } from '../lib/biometricPrefs';
+import { useIncomeMode } from '../hooks/useIncomeMode';
 
 interface BiometricVaultProps {
     children: React.ReactNode;
@@ -20,6 +21,7 @@ interface BiometricVaultProps {
 export function BiometricVault({ children, splashFinished, onUnlock }: BiometricVaultProps) {
     const [isLocked, setIsLocked] = useState(true);
     const [hasBiometrics, setHasBiometrics] = useState(false);
+    const { hidePaydayFeatures, loading: incomeModeLoading } = useIncomeMode();
     // FIX (BUG-26-8): user preference for biometric lock. When false, the
     // vault never locks even if hardware + enrolment are available.
     const [lockPrefEnabled, setLockPrefEnabled] = useState<boolean>(true);
@@ -128,13 +130,16 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [splashFinished, hasBiometrics, lockPrefEnabled]);
 
-    // Trigger payday check + onUnlock callback when vault unlocks
+    // Trigger payday check + onUnlock callback when vault unlocks.
+    // The payday credit + reveal only make sense for users whose money arrives on a
+    // schedule — wait for the income mode to resolve so a no-paycheck user never
+    // sees the reveal flash before we know their mode. `onUnlock` is unaffected.
     useEffect(() => {
         if (!isLocked) {
-            runPaydayCheck();
+            if (!incomeModeLoading && !hidePaydayFeatures) runPaydayCheck();
             onUnlock?.();
         }
-    }, [isLocked, runPaydayCheck, onUnlock]);
+    }, [isLocked, runPaydayCheck, onUnlock, incomeModeLoading, hidePaydayFeatures]);
 
     // AppState listener for background/foreground
     useEffect(() => {

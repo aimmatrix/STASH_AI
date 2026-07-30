@@ -15,6 +15,12 @@ export default function GoalsLayout() {
                     presentation: 'modal',
                 }}
             />
+            <Stack.Screen
+                name="new-event"
+                options={{
+                    presentation: 'modal',
+                }}
+            />
             <Stack.Screen name="[id]" />
         </Stack>
     );

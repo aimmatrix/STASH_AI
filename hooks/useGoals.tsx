@@ -4,7 +4,19 @@ import { type CurrencyCode } from '../constants/Currencies';
 import { DEMO_GOALS, USE_DEMO_DATA } from '../lib/demoData';
 import { Analytics } from '../lib/analytics';
 import { convertAmount } from '../lib/exchangeRates';
-import { GOALS_CHANGED_EVENT, emitGoalsChanged, type RetentionDays } from '../lib/goals';
+import {
+    GOALS_CHANGED_EVENT,
+    emitGoalsChanged,
+    fetchGoalPriorityPrefs,
+    setGoalPriority,
+    type RetentionDays,
+} from '../lib/goals';
+import {
+    resolveGoalPriority,
+    sortGoalsByPriority,
+    type GoalPriority,
+} from '../lib/goalPriority';
+import { coerceGoalKind, type GoalKind } from '../lib/goalEvents';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { scheduleGoalReachedNotification } from '../lib/notificationService';
 import { supabase } from '../lib/supabase';
@@ -27,6 +39,19 @@ export interface Goal {
     retention_after_completion_days?: RetentionDays;
     /** ISO timestamp the goal was marked complete; null until target is hit. */
     completed_at?: string | null;
+    /**
+     * High/medium/low, already RESOLVED for the current viewer (shared goals
+     * read the viewer's `goal_member_prefs` row, owned goals read the column).
+     * See lib/goalPriority.ts.
+     */
+    priority: GoalPriority;
+    /**
+     * 'goal' (default) or 'event'. An event is this same row with a date and
+     * event framing — see lib/goalEvents.ts. Pre-migration rows read as 'goal'.
+     */
+    kind: GoalKind;
+    /** Set when the user archives the goal by hand (post-event recap). */
+    archived_at?: string | null;
 }
 
 const IS_DEMO = __DEV__ && USE_DEMO_DATA;
@@ -54,6 +79,9 @@ interface GoalRow {
     currency_code?: string | null;
     retention_after_completion_days?: number | null;
     completed_at?: string | null;
+    priority?: string | null;
+    kind?: string | null;
+    archived_at?: string | null;
 }
 
 interface GoalMembershipRow {
@@ -89,6 +117,13 @@ function useGoalsStore(enabled: boolean) {
      * genuine account change in the auth listener below.
      */
     const authUserIdRef = useRef<string | null | undefined>(undefined);
+
+    /**
+     * Latest goals, readable from callbacks that must not re-create on every
+     * fetch (addSavings would otherwise churn its identity and re-render every
+     * memoized card). Only used to read the already-resolved priority.
+     */
+    const goalsRef = useRef<Goal[]>(IS_DEMO ? DEMO_GOALS : []);
 
     const calculatePercentage = (current: number | null | undefined, target: number | null | undefined): number => {
         const t = Number(target) || 0;
@@ -132,6 +167,7 @@ function useGoalsStore(enabled: boolean) {
                 { data: profile },
                 { data: ownedGoals, error: ownedGoalsError },
                 { data: contributorRows, error: contributorError },
+                priorityPrefs,
             ] = await Promise.all([
                 supabase
                     .from('profiles')
@@ -148,6 +184,9 @@ function useGoalsStore(enabled: boolean) {
                     .from('goal_contributors')
                     .select('goal_id, joined_at')
                     .eq('user_id', user.id),
+                // Per-viewer priority for SHARED goals. Owned goals answer from
+                // goals.priority (already in the `select('*')` above).
+                fetchGoalPriorityPrefs(user.id),
             ]);
 
             // STEP 2: joined-shared goals (goals viewer contributes to but does not own).
@@ -237,9 +276,24 @@ function useGoalsStore(enabled: boolean) {
                         ? undefined
                         : (goal.retention_after_completion_days as RetentionDays),
                 completed_at: goal.completed_at ?? null,
-            }));
+                // Resolved for THIS viewer — shared goals prefer their pref row.
+                priority: resolveGoalPriority(
+                    { id: goal.id, priority: goal.priority, is_shared: goal.is_shared },
+                    priorityPrefs,
+                ),
+                kind: coerceGoalKind(goal.kind),
+                archived_at: goal.archived_at ?? null,
+            }))
+            // Archived goals (an event the user wrapped up after the day) stay
+            // in the database with their history but leave the list. Filtered
+            // client-side rather than with `.is('archived_at', null)` so a
+            // pre-migration database — where the column doesn't exist yet —
+            // still returns the user's goals instead of erroring.
+            .filter((goal) => !goal.archived_at);
 
-            setGoals(goalsWithPercentage);
+            // High → Medium → Low, then the recency order established above.
+            // Array#sort is stable, so this groups without reshuffling bands.
+            setGoals(sortGoalsByPriority(goalsWithPercentage));
 
             // STEP 3: sub-goal counts per parent (single follow-up query).
             // Small N, no need for a view/computed column.
@@ -423,6 +477,8 @@ function useGoalsStore(enabled: boolean) {
                 is_shared: !!goal.is_shared,
                 source: 'quick_add',
                 amount_bucket: amountBucket(amount),
+                // Already resolved for this viewer by fetchGoals.
+                priority: goalsRef.current.find((g) => g.id === goalId)?.priority,
             });
 
             await fetchGoals(true);
@@ -466,6 +522,37 @@ function useGoalsStore(enabled: boolean) {
         }
     }, [fetchGoals]);
 
+    /**
+     * Change a goal's priority for the current viewer. Optimistic: the list
+     * re-sorts immediately, then a refetch reconciles (and reverts on failure).
+     * Analytics is fired by the CALLER, which knows the surface it came from.
+     */
+    const updateGoalPriority = useCallback(async (
+        goalId: string,
+        priority: GoalPriority,
+    ): Promise<boolean> => {
+        const { data: { session } } = await supabase.auth.getSession();
+        const userId = session?.user?.id;
+        const target = goals.find((g) => g.id === goalId);
+        if (!userId || !target) return false;
+        if (target.priority === priority) return true;
+
+        setGoals((prev) => sortGoalsByPriority(
+            prev.map((g) => (g.id === goalId ? { ...g, priority } : g)),
+        ));
+
+        const ok = await setGoalPriority(
+            { id: target.id, is_shared: target.is_shared, priority: target.priority },
+            priority,
+            userId,
+        );
+
+        // Reconcile either way: on success to pick up any server-side change,
+        // on failure to undo the optimistic re-sort.
+        await fetchGoals(true);
+        return ok;
+    }, [goals, fetchGoals]);
+
     const setTopGoal = useCallback(async (goalId: string): Promise<boolean> => {
         try {
             const { data: { user } } = await supabase.auth.getUser();
@@ -502,6 +589,8 @@ function useGoalsStore(enabled: boolean) {
             return false;
         }
     }, [fetchGoals]);
+
+    useEffect(() => { goalsRef.current = goals; }, [goals]);
 
     useEffect(() => {
         fetchGoals();
@@ -639,8 +728,8 @@ function useGoalsStore(enabled: boolean) {
     const refetch = useCallback(() => fetchGoals(true), [fetchGoals]);
 
     return useMemo(
-        () => ({ goals, loading, refreshing, currencySymbol, currencyCode, refetch, addSavings, deleteGoal, setTopGoal, subGoalCounts }),
-        [goals, loading, refreshing, currencySymbol, currencyCode, refetch, addSavings, deleteGoal, setTopGoal, subGoalCounts],
+        () => ({ goals, loading, refreshing, currencySymbol, currencyCode, refetch, addSavings, deleteGoal, setTopGoal, updateGoalPriority, subGoalCounts }),
+        [goals, loading, refreshing, currencySymbol, currencyCode, refetch, addSavings, deleteGoal, setTopGoal, updateGoalPriority, subGoalCounts],
     );
 }
 

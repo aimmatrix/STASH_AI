@@ -46,6 +46,12 @@ jest.mock('../lib/supabase', () => ({
     },
 }));
 
+// The screen reads the income mode to decide whether a scheduled payday exists
+// at all. Mocked here so the test doesn't pull lib/analytics → expo-constants.
+jest.mock('../hooks/useIncomeMode', () => ({
+    useIncomeMode: () => ({ hidePaydayFeatures: false }),
+}));
+
 jest.mock('../context/CurrencyContext', () => ({
     useCurrency: () => ({ currencyCode: 'GBP' }),
 }));

@@ -18,6 +18,9 @@ import { JoinGoalSheet, JoinGoalSheetRef } from '../../../components/JoinGoalShe
 import { ProPaywallModal } from '../../../components/ProPaywallModal';
 import GoalsListSkeleton from '../../../components/skeletons/GoalsListSkeleton';
 import { Goal, useGoals } from '../../../hooks/useGoals';
+import { GoalPaceRiskCard } from '../../../components/GoalPaceRiskCard';
+import { EventRecapCard } from '../../../components/EventRecapCard';
+import { compareGoalsByPriority } from '../../../lib/goalPriority';
 import { getManualWalletBalance } from '../../../lib/wallet';
 import { canCreateGoal, FREE_LIMITS, getSubscriptionStatus } from '../../../lib/subscription';
 import { useAuth } from '../../../context/AuthContext';
@@ -276,10 +279,39 @@ export default function GoalsScreen() {
     const soloGoals = goals.filter((g) => !g.is_shared);
     const sharedGoals = goals.filter((g) => g.is_shared);
 
-    // Design: the top goal always leads the list; everything else keeps the
-    // order useGoals returned (Array#sort is stable, so this is a pure hoist).
+    // ONE list, both kinds — dated goals and open-ended ones interleave by the
+    // only thing that can order them against each other.
+    //
+    // A date is a harder constraint than a priority: a festival on the 8th does
+    // not move, whereas a HIGH-priority open-ended goal is a preference the user
+    // can act on any week. So dated goals sort FIRST, soonest day leading —
+    // that is what "urgent" means once a deadline exists — and everything
+    // undated follows on priority (High → Medium → Low), which is the only
+    // signal those rows carry.
+    //
+    // Deliberately NOT a segmented control: splitting the list back into
+    // "goals" and "events" would restore exactly the two-things-to-choose-between
+    // model this change removes.
     const orderedGoals = useMemo(
-        () => [...goals].sort((a, b) => Number(!!b.is_top_goal) - Number(!!a.is_top_goal)),
+        () => [...goals].sort((a, b) => {
+            const aDate = a.target_date ? new Date(a.target_date).getTime() : null;
+            const bDate = b.target_date ? new Date(b.target_date).getTime() : null;
+            const aDated = aDate !== null && Number.isFinite(aDate);
+            const bDated = bDate !== null && Number.isFinite(bDate);
+
+            if (aDated !== bDated) return aDated ? -1 : 1;
+            // Both dated: soonest first. A day already passed sorts to the very
+            // top — it is waiting on the recap card, so it is the most overdue
+            // thing on the screen, not the least.
+            if (aDated && bDated && aDate !== bDate) return aDate! - bDate!;
+
+            // Same day, or both undated: fall back to priority, then the star.
+            // The star deliberately does NOT jump priority bands — priority is
+            // the stronger, more recent statement about what matters, and the
+            // dashboard's top-goal tile resolves it the same way.
+            return compareGoalsByPriority(a.priority, b.priority)
+                || Number(!!b.is_top_goal) - Number(!!a.is_top_goal);
+        }),
         [goals]
     );
 
@@ -379,16 +411,23 @@ export default function GoalsScreen() {
                                             </Text>
                                             <Text style={styles.subtitle}>Tap a goal to track or top up</Text>
                                         </View>
-                                        <Pressable
-                                            onPress={() => joinGoalSheetRef.current?.open()}
-                                            style={({ pressed }) => [styles.joinLink, pressed && styles.joinLinkPressed]}
-                                            accessible={true}
-                                            accessibilityRole="button"
-                                            accessibilityLabel="Join a shared goal"
-                                        >
-                                            <Plus color="#34D399" size={15} strokeWidth={2.2} />
-                                            <Text style={styles.joinLinkText}>Join a goal</Text>
-                                        </Pressable>
+                                        <View style={styles.headerActions}>
+                                            {/* One create door only. "Event" used
+                                                to sit here as a second entry
+                                                point; a goal that happens on a
+                                                day is now the date toggle inside
+                                                the one new-goal form. */}
+                                            <Pressable
+                                                onPress={() => joinGoalSheetRef.current?.open()}
+                                                style={({ pressed }) => [styles.joinLink, pressed && styles.joinLinkPressed]}
+                                                accessible={true}
+                                                accessibilityRole="button"
+                                                accessibilityLabel="Join a shared goal"
+                                            >
+                                                <Plus color="#34D399" size={15} strokeWidth={2.2} />
+                                                <Text style={styles.joinLinkText}>Join</Text>
+                                            </Pressable>
+                                        </View>
                                     </View>
                                 </View>
 
@@ -401,6 +440,23 @@ export default function GoalsScreen() {
                                         </Text>
                                     </View>
                                 )}
+
+                                {/* An event whose day has passed — recap,
+                                    archive, and route whatever is left to the
+                                    top-priority goal. Renders nothing when no
+                                    event is waiting. */}
+                                <EventRecapCard
+                                    goals={goals}
+                                    currencyCode={currencyCode}
+                                    viewerUserId={user?.id}
+                                    onArchived={refetch}
+                                />
+
+                                {/* Deadline risk — a HIGH-priority goal that won't
+                                    land on time at its current pace. Renders
+                                    nothing unless one qualifies AND its priority
+                                    nudge cadence allows it. */}
+                                <GoalPaceRiskCard goals={goals} currencyCode={currencyCode} />
 
                                 {/* Save-with-friends nudge — shown once per user when they have a
                                     solo goal but no shared goals yet. */}
@@ -529,6 +585,11 @@ const styles = StyleSheet.create({
         color: '#7C8D9A',
         marginTop: 5,
         fontFamily: 'Inter_400Regular',
+    },
+    headerActions: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
     },
     joinLink: {
         flexDirection: 'row',

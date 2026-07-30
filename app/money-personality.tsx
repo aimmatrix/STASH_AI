@@ -86,12 +86,12 @@ const MONEY_FORM_HEADLINE: Record<string, string> = {
 const PILLAR_META = {
     savings: {
         label: 'Savings',
-        description: 'How much of your income stays with you.',
-        missing: 'Add income to unlock',
+        description: 'How much of your money stays with you.',
+        missing: 'Add money in to unlock',
     },
     stability: {
         label: 'Stability',
-        description: 'How predictable your spending and income are.',
+        description: 'How predictable your spending and money in are.',
         missing: 'Still learning',
     },
     control: {
@@ -111,7 +111,7 @@ const TODAY_STATUS_META: Record<DayPulseStatus, { label: string; color: string }
 };
 
 const TODAY_SUBCOPY = {
-    allowance: "{spent} spent · {remaining} left of today's allowance",
+    allowance: "{spent} spent · {remaining} left of today's limit",
     typical: '{spent} spent · your typical day is {typical}',
     none: '{spent} spent today',
 } as const;
@@ -125,7 +125,7 @@ const GOALS_SUMMARY_OTHER_CURRENCY_TEMPLATE = ' · +{n} in other currencies';
 // (The hero-ring seed moved to lib/moneyMetricInsight.ts when the rings gained
 // their explainer sheet — its "Analyse with Atlas" CTA seeds it from there.)
 export const ATLAS_SEED = {
-    todayAllowance: "I've spent {spent} so far today against a daily allowance of {allowance}. How is my day going, and what should I watch for the rest of it?",
+    todayAllowance: "I've spent {spent} so far today against a daily limit of {allowance}. How is my day going, and what should I watch for the rest of it?",
     todayGeneric: "I've spent {spent} so far today. Give me a quick read on my day and what to watch this evening.",
     identity: 'My money personality is {archetype}. What does that mean for how I should budget, save and spend?',
     pillars: 'My Money Form pillars are Savings {savings}, Stability {stability} and Control {control}, each out of 100. Which one should I work on first, and how?',

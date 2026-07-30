@@ -305,4 +305,108 @@ describe('useGoalChat', () => {
         expect(r3.current.capped).toBe(false);
         u3();
     });
+
+    // ── Group Nearby: the venue card must live on the ROW ────────────────────
+    // An @atlas reply is read by every member, so the card has to be persisted
+    // rather than held in the asking device's memory.
+    describe('sendAiReply — places_data', () => {
+        const placesData = {
+            query: 'burger restaurant',
+            max_price: 16.67,
+            party_size: 3,
+            total_budget: 50,
+            budget_currency_symbol: '£',
+            radius_m: 3000,
+            venues: [{
+                id: 'v1', name: 'Patty Place', address: null, lat: 51.5, lng: -0.1,
+                distance_m: 300, rating: 4.4, rating_count: 120, price_level: 1,
+                price_range: { start: 10, end: 15, currency: 'GBP' },
+                maps_uri: 'https://maps.google.com/?cid=1',
+            }],
+            source: 'google_places' as const,
+            fetched_at: '2026-07-29T12:00:00.000Z',
+        };
+
+        function mockAiInsertOnce(impl: (row: Record<string, unknown>) => Promise<{ error: { message: string; code?: string } | null }>) {
+            // sendAiReply does a bare .insert() (no .select()) — a different
+            // chain shape from send()'s.
+            fromMock.mockImplementationOnce(() => ({
+                insert: jest.fn((row: Record<string, unknown>) => impl(row)),
+            }));
+        }
+
+        it('writes places_data on the inserted row when a search ran', async () => {
+            rpcMock.mockResolvedValueOnce({ data: { messages: [], capped: false }, error: null });
+            const rows: Record<string, unknown>[] = [];
+            mockAiInsertOnce(async (row) => { rows.push(row); return { error: null }; });
+
+            const { result } = renderHook(() => useGoalChat('g-1'));
+            await waitFor(() => expect(result.current.loading).toBe(false));
+
+            await act(async () => {
+                await result.current.sendAiReply('Three spots near you.', 'atlas', null, placesData);
+            });
+
+            expect(rows).toHaveLength(1);
+            expect(rows[0].places_data).toEqual(placesData);
+            expect(rows[0].ai_persona).toBe('atlas');
+        });
+
+        it('omits the column entirely for an ordinary reply with no search', async () => {
+            rpcMock.mockResolvedValueOnce({ data: { messages: [], capped: false }, error: null });
+            const rows: Record<string, unknown>[] = [];
+            mockAiInsertOnce(async (row) => { rows.push(row); return { error: null }; });
+
+            const { result } = renderHook(() => useGoalChat('g-1'));
+            await waitFor(() => expect(result.current.loading).toBe(false));
+
+            await act(async () => {
+                await result.current.sendAiReply('Keep saving.', 'solon');
+            });
+
+            expect(rows).toHaveLength(1);
+            expect('places_data' in rows[0]).toBe(false);
+        });
+
+        it('retries without places_data when the column does not exist yet', async () => {
+            // A client that ships ahead of its migration must still post the
+            // reply — losing the whole AI message over a bonus card is worse.
+            rpcMock.mockResolvedValueOnce({ data: { messages: [], capped: false }, error: null });
+            const rows: Record<string, unknown>[] = [];
+            mockAiInsertOnce(async (row) => {
+                rows.push({ ...row });
+                return { error: { message: "Could not find the 'places_data' column of 'goal_chat_messages' in the schema cache", code: 'PGRST204' } };
+            });
+            mockAiInsertOnce(async (row) => { rows.push({ ...row }); return { error: null }; });
+
+            const { result } = renderHook(() => useGoalChat('g-1'));
+            await waitFor(() => expect(result.current.loading).toBe(false));
+
+            await act(async () => {
+                await result.current.sendAiReply('Three spots near you.', 'atlas', null, placesData);
+            });
+
+            expect(rows).toHaveLength(2);
+            expect(rows[0].places_data).toEqual(placesData);
+            expect('places_data' in rows[1]).toBe(false);
+            expect(rows[1].body).toBe('Three spots near you.');
+            expect(result.current.error).toBeNull();
+        });
+
+        it('still surfaces a genuine insert failure rather than swallowing it', async () => {
+            rpcMock.mockResolvedValueOnce({ data: { messages: [], capped: false }, error: null });
+            mockAiInsertOnce(async () => ({ error: { message: 'new row violates row-level security policy', code: '42501' } }));
+
+            const { result } = renderHook(() => useGoalChat('g-1'));
+            await waitFor(() => expect(result.current.loading).toBe(false));
+
+            await act(async () => {
+                await expect(
+                    result.current.sendAiReply('Three spots near you.', 'atlas', null, placesData),
+                ).rejects.toBeTruthy();
+            });
+
+            expect(result.current.error).toContain('row-level security');
+        });
+    });
 });

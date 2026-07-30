@@ -22,6 +22,14 @@ import type { Subscription } from '../lib/subscriptionDetector';
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
 /** Returns an ISO date string N days ago from today */
+/** Local `YYYY-MM-DD`, n days out — `goals.target_date` is a DATE, not a timestamp. */
+function daysFromNow(n: number): string {
+    const d = new Date();
+    d.setDate(d.getDate() + n);
+    const pad = (v: number) => String(v).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
 function daysAgo(n: number): string {
     const d = new Date();
     d.setDate(d.getDate() - n);
@@ -145,6 +153,8 @@ export const DEMO_GOALS: Goal[] = [
         target_date: null,
         is_shared: false,
         invite_code: null,
+        priority: 'high',
+        kind: 'goal',
     },
     {
         id: 'demo-goal-2',
@@ -159,6 +169,8 @@ export const DEMO_GOALS: Goal[] = [
         target_date: null,
         is_shared: false,
         invite_code: null,
+        priority: 'high',
+        kind: 'goal',
     },
     {
         id: 'demo-goal-3',
@@ -173,6 +185,27 @@ export const DEMO_GOALS: Goal[] = [
         target_date: null,
         is_shared: false,
         invite_code: null,
+        priority: 'low',
+        kind: 'goal',
+    },
+    // An EVENT — same row shape, `kind: 'event'` plus a date. Present in the
+    // demo set so the event card (countdown + weekly gap) has something to
+    // render on the marketing account.
+    {
+        id: 'demo-goal-4',
+        user_id: 'demo-user',
+        name: 'Reading Fest',
+        emoji: '🎪',
+        target_amount: 240,
+        current_amount: 180,
+        created_at: daysAgo(45),
+        percentage: (180 / 240) * 100,
+        is_top_goal: false,
+        target_date: daysFromNow(24),
+        is_shared: false,
+        invite_code: null,
+        priority: 'high',
+        kind: 'event',
     },
 ];
 

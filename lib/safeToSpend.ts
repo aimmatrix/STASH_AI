@@ -22,6 +22,22 @@
 //      dates fall before the next payday (or within the stretch horizon) are
 //      reserved off the top before spreading. Callers pass their fetched
 //      `subscriptions` rows; omitting the input preserves the old behaviour.
+// 2026-07-29: charge-day smoothing. The reserve above holds a bill back all
+// cycle, but the day it posted the real transaction ALSO drained the day's
+// headline — so £40 of subscriptions zeroed a £15/day figure that had already
+// accounted for them. Tracked subscription charges are now folded into
+// spend-before-today instead of today's drain (sumTrackedSubscriptionCharges),
+// so the daily figure is continuous across the reserve→spend handoff while the
+// cycle total stays exact to the penny.
+//
+// 2026-07-29: priority-weighted TARGET RESERVATION. Until now `goals.priority`
+// had zero effect on this number — a goal only reduced spendable money after
+// cash was physically moved into it, so a HIGH target due in 60 days changed
+// nothing about today. Every active DATED target now computes the daily
+// contribution its deadline needs, weights it by priority (1 / 0.5 / 0.2 — see
+// lib/goalReserve.ts for the rationale) and reserves it off the allowance,
+// capped at half the day and NEVER double-counting money already in the goal.
+//
 //   2. Stretch-mode envelope — stretch users now get a start-of-day allowance
 //      that their spending drains to zero, exactly like budget mode, instead
 //      of a figure that barely moved when they spent (spend £50 → old figure
@@ -37,8 +53,11 @@ import {
 import { shouldUseStretchMode } from '../utils/paydayLogic';
 import { isCountableSpend, isForeignLinkedTxn } from './transactionFilters';
 import { getNextCycleDate, type SubscriptionCycle } from './subscriptionCycle';
+import { billingDateMatches, merchantsMatchReconcile } from './subscriptionReconcile';
 import { currencyMinorUnitFactor } from '../constants/Currencies';
 import { manualWalletFromProfile } from './walletMath';
+import { deriveGoalReserve, type GoalReserveResult, type ReservableGoal } from './goalReserve';
+import type { GoalPriority } from './goalPriority';
 
 export interface SafeToSpendProfile extends PaydayProfile {
     monthly_budget?: number | string | null;
@@ -68,6 +87,9 @@ export interface SafeToSpendTxn {
  */
 export interface SafeToSpendSubscription {
     amount: number | string | null | undefined;
+    /** Used to match a posted charge back to this tracked bill on charge day
+     *  (see sumTrackedSubscriptionCharges). Absent = never matchable. */
+    merchant?: string | null;
     /** 'weekly' | 'biweekly' | 'monthly' | 'yearly' — defaults to monthly. */
     cycle?: string | null;
     billing_day?: number | string | null;
@@ -134,6 +156,24 @@ export interface SafeToSpendInputs {
      * surface must derive this with deriveLiquidCash so they can't diverge.
      */
     liquidCash?: number | null;
+    /**
+     * Owned + joined-shared goals. When provided, each active DATED target's
+     * required daily contribution is weighted by its priority and reserved off
+     * the daily allowance (lib/goalReserve.ts) — this is what makes
+     * `goals.priority` change the headline instead of only routing spare money.
+     * Omit to preserve the legacy behaviour (goals affect nothing until money
+     * is physically moved into them).
+     *
+     * The reservation is computed on REMAINING (target − current) only, so money
+     * already transferred into a goal — which has ALREADY left the wallet and
+     * the liquid-cash figure this function is derived from — is never charged
+     * twice. See guardrail 1 in lib/goalReserve.ts.
+     */
+    goals?: ReservableGoal[] | null;
+    /** goal_id → the VIEWER's priority, for SHARED goals (goal_member_prefs).
+     *  Shared-goal priority is per-viewer and is NOT on the goal row — always
+     *  pass this alongside `goals` (see lib/goalPriority.resolveGoalPriority). */
+    goalPriorityPrefs?: Map<string, GoalPriority> | Record<string, GoalPriority>;
 }
 
 export interface SafeToSpendResult {
@@ -142,10 +182,22 @@ export interface SafeToSpendResult {
     /** The full per-day allowance the safe-to-spend ring drains against
      *  (= safeToSpend + todaySpending, unless the day is overspent). */
     dailyAllowance: number;
-    /** Real spend since `payCycle.cycleStart` (excludes transfers/adjustments). */
+    /** Real spend since `payCycle.cycleStart` (excludes transfers/adjustments).
+     *  INCLUDES tracked subscription charges — they are real money out of the
+     *  cycle; they are only excluded from the DAY's headline. */
     cycleSpent: number;
-    /** Real spend since local midnight today. */
+    /** DISCRETIONARY spend since local midnight today: real spend minus tracked
+     *  subscription charges (`todaySubscriptionCharges`). This is the figure the
+     *  headline drains against, so `dailyAllowance = safeToSpend + todaySpending`
+     *  still holds for the ring. Use `todayTotalSpending` for "what left my
+     *  account today". */
     todaySpending: number;
+    /** Every real outflow since local midnight, subscriptions included. */
+    todayTotalSpending: number;
+    /** The part of today's spend that matched an active tracked subscription and
+     *  was therefore treated as pre-committed (folded into spend-before-today
+     *  rather than drained from today's headline). */
+    todaySubscriptionCharges: number;
     isStretchMode: boolean;
     stretchHorizonDays: number;
     monthlyBudget: number;
@@ -159,6 +211,17 @@ export interface SafeToSpendResult {
      *  payday, or the stretch horizon) that were reserved off the top. 0 when
      *  no `subscriptions` input was provided. */
     upcomingBillsReserve: number;
+    /**
+     * Priority-weighted target reservation actually taken off the daily
+     * allowance (0 when no `goals` input was provided). Capped at
+     * GOAL_RESERVE_MAX_FRACTION of the allowance — read `goalReserve.capped` to
+     * find out whether the user's targets asked for more than they can have.
+     */
+    goalReservePerDay: number;
+    /** The full reservation breakdown: what each target asked for, what was
+     *  applied, whether the cap bound, and the per-target lines. Surfaces the
+     *  cap rather than silently clamping it. */
+    goalReserve: GoalReserveResult;
     /** Which constraint produced the headline: 'budget' = budget pace,
      *  'cash' = the liquid-cash cap (or stretch mode, which is cash-based by
      *  definition), null = no cash input was provided so only budget pace ran. */
@@ -205,11 +268,13 @@ const KNOWN_CYCLES: ReadonlySet<string> = new Set(['weekly', 'biweekly', 'monthl
  *   - a charge due TODAY still counts: when billing processes it
  *     (lib/subscriptionBilling.ts, run on dashboard load), next_billing_date
  *     advances out of the window and the real transaction takes over in
- *     cycleSpent/todaySpending. The double-count window is therefore transient
- *     (charge posted → next app open). Known residual: a linked-card charge
- *     whose merchant never fuzzy-matches the tracked sub leaves a stale
- *     next_billing_date, which conservatively UNDERSTATES safe-to-spend until
- *     billing/reconcile advances the row.
+ *     cycleSpent. The double-count window is therefore transient (charge
+ *     posted → next app open), and the handoff no longer moves the headline:
+ *     sumTrackedSubscriptionCharges keeps the charge out of the DAY's drain so
+ *     the daily figure is continuous across charge day. Known residual: a
+ *     linked-card charge whose merchant never fuzzy-matches the tracked sub
+ *     leaves a stale next_billing_date, which conservatively UNDERSTATES
+ *     safe-to-spend until billing/reconcile advances the row.
  */
 function sumUpcomingBills(
     subscriptions: SafeToSpendSubscription[] | null | undefined,
@@ -256,6 +321,139 @@ function sumUpcomingBills(
         }
     }
     return total;
+}
+
+/** The marker lib/subscriptionBilling.ts writes on every auto-billed row
+ *  (`${merchant} – auto-billed subscription`). Matched case-insensitively and
+ *  dash-agnostically so a copy written with a hyphen still reads as auto-billed. */
+const AUTO_BILLED_MARKER = /auto-?billed subscription/i;
+
+/** Local calendar day of a transaction as 'YYYY-MM-DD' — the shape
+ *  billingDateMatches expects (it re-reads the string at 12:00Z, so the day can
+ *  never slip across a timezone boundary). */
+function localDateISO(value: string | Date): string {
+    const d = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(d.getTime())) return '';
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    return `${d.getFullYear()}-${mm}-${dd}`;
+}
+
+/** Same eligibility rules sumUpcomingBills applies, so a bill can never be
+ *  reserved by one side and refused by the other. */
+function isReservableSub(sub: SafeToSpendSubscription, homeCurrency?: string | null): boolean {
+    if (sub.is_active === false || sub.is_sample === true) return false;
+    if (homeCurrency && sub.currency_code
+        && sub.currency_code.toUpperCase() !== homeCurrency.toUpperCase()) return false;
+    const amount = Number(sub.amount);
+    if (!Number.isFinite(amount) || amount <= 0) return false;
+    // No parseable billing date = sumUpcomingBills reserved nothing for this row
+    // (`if (!due) continue`), so a charge at that merchant is fresh spending.
+    if (!parseBillingDay(sub.next_billing_date)) return false;
+    // A finished BNPL plan reserves nothing, so a later charge at that merchant
+    // is fresh spending — reclassifying it would jump the headline UP.
+    if (sub.is_bnpl === true && Number.isFinite(Number(sub.bnpl_installment_count))) {
+        const left = Number(sub.bnpl_installment_count) - (Number(sub.bnpl_installments_paid) || 0);
+        if (left <= 0) return false;
+    }
+    return true;
+}
+
+/** Does this posted charge look like it came from `sub`? Merchant must match
+ *  (fuzzy, the same rule scan reconciliation uses), and the date must sit on
+ *  the subscription's schedule — unless our own biller wrote the row, which is
+ *  proof of origin and may legitimately post late after a catch-up. */
+function chargeBelongsToSub(t: SafeToSpendTxn, sub: SafeToSpendSubscription): boolean {
+    if (!sub.merchant || !t.merchant) return false;
+    if (!merchantsMatchReconcile(t.merchant, sub.merchant)) return false;
+    if (AUTO_BILLED_MARKER.test(t.description ?? '')) return true;
+
+    const dateISO = localDateISO(t.created_at);
+    if (!dateISO) return false;
+    // Same fallback sumUpcomingBills uses: a missing/zero billing_day is read
+    // off next_billing_date. Passing 0 through instead would make
+    // billingDateMatches substitute the CHARGE's own day, which matches every
+    // date — turning the schedule gate off and letting an ordinary purchase at
+    // the merchant absorb the subscription's amount on any day of the cycle.
+    const billingDayNum = Number(sub.billing_day);
+    const dueDay = parseBillingDay(sub.next_billing_date);
+    return billingDateMatches(
+        {
+            id: '',
+            merchant: sub.merchant,
+            amount: Number(sub.amount),
+            billing_day: Number.isFinite(billingDayNum) && billingDayNum >= 1
+                ? Math.min(31, Math.floor(billingDayNum))
+                : (dueDay ? dueDay.getDate() : 0),
+            cycle: (String(sub.cycle ?? 'monthly').toLowerCase() as SubscriptionCycle),
+            next_billing_date: typeof sub.next_billing_date === 'string'
+                ? sub.next_billing_date
+                : (sub.next_billing_date instanceof Date ? sub.next_billing_date.toISOString() : ''),
+        },
+        dateISO,
+    );
+}
+
+/**
+ * How much of `txns` is a TRACKED subscription charge rather than discretionary
+ * spending — i.e. money the budget had already reserved via sumUpcomingBills
+ * before the charge posted.
+ *
+ * Charge day is the handoff: billing inserts a real transaction and advances
+ * next_billing_date, so the bill leaves the reserve and lands in spend. Without
+ * this split the full bill is subtracted from the DAY's headline as if it were
+ * impulse spend (£40 of subs zeroes a £15/day allowance), even though the
+ * budget had accounted for it all cycle. The amount returned here is folded
+ * into `spentBeforeToday` instead — it still reduces the cycle's remaining
+ * money to the penny, it just doesn't hit today's figure.
+ *
+ * Bounded by construction (cap protection): each eligible subscription can
+ * absorb AT MOST its own `amount`, and only once. So an extra £200 Amazon
+ * purchase on the day the £8 Amazon sub bills reclassifies £8, never £200 —
+ * and the closest-amount charge wins the match, so the real sub charge takes
+ * the budget ahead of an unrelated purchase at the same merchant.
+ *
+ * `manual` is the portion that came from manual (non-linked) rows: those left
+ * the manual wallet via the balance trigger, so the start-of-day cash rebuild
+ * must NOT add them back — the money genuinely went to the bill.
+ */
+function sumTrackedSubscriptionCharges(
+    txns: SafeToSpendTxn[],
+    subscriptions: SafeToSpendSubscription[] | null | undefined,
+    homeCurrency?: string | null,
+): { total: number; manual: number } {
+    if (!subscriptions?.length || !txns.length) return { total: 0, manual: 0 };
+
+    const consumed = new Set<SafeToSpendTxn>();
+    let total = 0;
+    let manual = 0;
+
+    for (const sub of subscriptions) {
+        if (!isReservableSub(sub, homeCurrency)) continue;
+        const subAmount = Number(sub.amount);
+
+        let best: SafeToSpendTxn | null = null;
+        let bestDelta = Infinity;
+        for (const t of txns) {
+            if (consumed.has(t)) continue;
+            const amt = Math.abs(Number(t.amount));
+            if (!Number.isFinite(amt) || amt <= 0) continue;
+            if (!chargeBelongsToSub(t, sub)) continue;
+            const delta = Math.abs(amt - subAmount);
+            if (delta < bestDelta) {
+                best = t;
+                bestDelta = delta;
+            }
+        }
+        if (!best) continue;
+
+        consumed.add(best);
+        const take = Math.min(Math.abs(Number(best.amount)), subAmount);
+        total += take;
+        if (!best.bank_account_id) manual += take;
+    }
+
+    return { total, manual };
 }
 
 /**
@@ -308,7 +506,18 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
         countsTowardHomeSpend(t, inputs.homeCurrency),
     );
     const cycleSpent = sumAbsSince(realSpend, payCycle.cycleStart);
-    const todaySpending = sumAbsSince(realSpend, todayStart);
+    const todayTotalSpending = sumAbsSince(realSpend, todayStart);
+
+    // Charge-day smoothing: a bill the reserve has been holding back all cycle
+    // must not ALSO drain the day it finally posts. Split today's spend into
+    // discretionary vs already-committed; the committed part is folded into
+    // spend-before-today below, so the cycle total stays exact.
+    const todaySubCharges = sumTrackedSubscriptionCharges(
+        realSpend.filter(t => new Date(t.created_at) >= todayStart),
+        inputs.subscriptions,
+        inputs.homeCurrency,
+    );
+    const todaySpending = Math.max(0, todayTotalSpending - todaySubCharges.total);
 
     const isStretchMode = shouldUseStretchMode({
         pay_frequency: profile?.pay_frequency ?? null,
@@ -324,7 +533,14 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
     // Manual spend already left the wallet via the balance trigger; linked
     // (bank_account_id) spend never touches the manual wallet. Adding back
     // only the manual portion reconstructs a start-of-day cash figure.
-    const todayManualSpending = sumAbsSince(realSpend.filter(t => !t.bank_account_id), todayStart);
+    //
+    // Tracked subscription charges are deliberately NOT added back: yesterday
+    // the bill sat in the reserve, so the cash constraint was already
+    // (cash − bill) ÷ days. Rebuilding the wallet as if the bill hadn't been
+    // paid, now that the reserve has released it, would jump the figure UP on
+    // charge day — the mirror image of the drop this fix removes.
+    const todayManualSpending = Math.max(0,
+        sumAbsSince(realSpend.filter(t => !t.bank_account_id), todayStart) - todaySubCharges.manual);
 
     let safeToSpend: number;
     let dailyAllowance: number;
@@ -365,17 +581,42 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
         safeToSpend = dailyAllowance <= 0 ? 0 : Math.max(0, dailyAllowance - todaySpending);
     }
 
+    // Priority-weighted target reservation (lib/goalReserve.ts). Applied LAST,
+    // to the allowance both modes have already produced, so it composes with the
+    // bill reserve and the cash cap instead of racing them: bills come off the
+    // pot first (they're contractual), the cash cap decides what the day can
+    // honestly offer, and targets then claim a bounded share of what's left.
+    //
+    // Money already inside a goal is NOT re-charged here: the reservation is
+    // derived from REMAINING only, and the wallet/liquidCash inputs above are
+    // already net of every transfer that produced `current_amount`.
+    const goalReserve = deriveGoalReserve({
+        goals: inputs.goals,
+        viewerPrefs: inputs.goalPriorityPrefs,
+        now,
+        homeCurrency: inputs.homeCurrency,
+        allowancePerDay: dailyAllowance,
+    });
+    if (goalReserve.appliedPerDay > 0) {
+        dailyAllowance = Math.max(0, dailyAllowance - goalReserve.appliedPerDay);
+        safeToSpend = dailyAllowance <= 0 ? 0 : Math.max(0, dailyAllowance - todaySpending);
+    }
+
     return {
         safeToSpend,
         dailyAllowance,
         cycleSpent,
         todaySpending,
+        todayTotalSpending,
+        todaySubscriptionCharges: todaySubCharges.total,
         isStretchMode,
         stretchHorizonDays,
         monthlyBudget,
         cycleBudget,
         payCycle,
         upcomingBillsReserve,
+        goalReservePerDay: goalReserve.appliedPerDay,
+        goalReserve,
         limitingConstraint,
     };
 }

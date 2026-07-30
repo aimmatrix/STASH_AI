@@ -17,6 +17,7 @@ import { isForeignLinkedTxn } from '../lib/transactionFilters';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { translateUiString } from '../lib/i18n/translationStore';
+import { useTranslation } from '../context/LanguageContext';
 
 interface EditBudgetModalProps {
     visible: boolean;
@@ -40,6 +41,9 @@ interface EditBudgetModalProps {
 
 export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbol, currencyCode, onUpdateBudget, proposedCategoryLimits, proposalRationale, onSaved, goals = [] }: EditBudgetModalProps) {
     const { user } = useAuth();
+    // Mode-aware copy: a no-paycheck user sees "How far does your money need to
+    // stretch?" instead of "Edit Monthly Budget".
+    const { tm } = useTranslation();
     const [categoryLimits, setCategoryLimits] = useState<Record<string, number>>({});
     // Legacy freeform rows (pre-canonicalizer AI budgets, e.g. "Rent/Mortgage")
     // found on load. Their values are folded into the canonical inputs above;
@@ -378,7 +382,7 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
         >
             <View style={styles.container}>
                 <View style={styles.header}>
-                    <Text style={styles.title}>Edit Monthly Budget</Text>
+                    <Text style={styles.title}>{tm('budget_edit_title')}</Text>
                     <Pressable onPress={onClose} hitSlop={20}>
                         <X size={24} color="#666" />
                     </Pressable>
@@ -478,7 +482,7 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
                                         </View>
                                     )}
                                     <View style={styles.totalRow}>
-                                        <Text style={styles.totalLabel}>Monthly budget to spend</Text>
+                                        <Text style={styles.totalLabel}>{tm('budget_total_to_spend')}</Text>
                                         <Text style={styles.totalAmount}>{formatMoney(spendableBudget, currencyCode as CurrencyCode)}</Text>
                                     </View>
                                     <Pressable

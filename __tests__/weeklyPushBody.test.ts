@@ -107,9 +107,11 @@ describe('buildWeeklyPushBody', () => {
         expect(body).toContain('Tap to see your full recap.');
     });
 
-    it('shows "over budget" clause with abs delta when budgetedSpent > budgetLimit', () => {
+    it('shows the past-plan clause with abs delta when budgetedSpent > budgetLimit', () => {
         const body = buildWeeklyPushBody(summary({ budgetLimit: 200, budgetedSpent: 260, stashed: 0 }));
-        expect(body).toContain('over budget');
+        // Copy is mode-neutral (Prompt 2): no "over budget" shaming wording.
+        expect(body).toContain('past what you planned');
+        expect(body).not.toContain('over budget');
         expect(body).toContain('£60.00');
         expect(body).not.toContain('under budget');
         expect(body).not.toContain('🎯');
@@ -118,7 +120,7 @@ describe('buildWeeklyPushBody', () => {
     it('omits budget clause when budgetLimit is 0', () => {
         const body = buildWeeklyPushBody(summary({ budgetLimit: 0, budgetedSpent: 100 }));
         expect(body).not.toContain('under budget');
-        expect(body).not.toContain('over budget');
+        expect(body).not.toContain('past what you planned');
         // Still has the spent part and CTA
         expect(body).toContain('This week you spent');
         expect(body).toContain('Tap to see your full recap.');

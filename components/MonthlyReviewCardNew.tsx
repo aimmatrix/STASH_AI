@@ -64,6 +64,12 @@ interface MonthlyReviewCardProps {
     weeklySurplus: number;
     goals: any[];
     conversionVersion?: number;
+    /**
+     * True when the user's income mode is 'none' — money doesn't arrive as a
+     * countable monthly figure, so the "Money in" column would show a meaningless
+     * 0 and the Net figure would read as a loss. Drop to a spend-only framing.
+     */
+    hideIncomeFraming?: boolean;
 }
 
 // Category colors imported from constants/Categories.ts
@@ -78,6 +84,7 @@ export const MonthlyReviewCardNew = React.memo(function MonthlyReviewCardNew({
     weeklySurplus,
     goals,
     conversionVersion = 0,
+    hideIncomeFraming = false,
 }: MonthlyReviewCardProps) {
     const isFocused = useIsFocused();
     const [auditContext, setAuditContext] = React.useState<string | null>(null);
@@ -223,14 +230,18 @@ export const MonthlyReviewCardNew = React.memo(function MonthlyReviewCardNew({
 
             {/* Income vs Expenses Summary */}
             <View style={styles.summaryRow}>
-                <View style={styles.summaryItem}>
-                    <View style={styles.summaryLabelRow}>
-                        <TrendingUp color="#10B981" size={14} />
-                        <Text style={styles.summaryLabel}>Income</Text>
-                    </View>
-                    <Text style={styles.incomeAmount} adjustsFontSizeToFit numberOfLines={1}>{formatMoney(monthlyIncome, currencyCode as CurrencyCode)}</Text>
-                </View>
-                <View style={styles.summaryDivider} />
+                {!hideIncomeFraming && (
+                    <>
+                        <View style={styles.summaryItem}>
+                            <View style={styles.summaryLabelRow}>
+                                <TrendingUp color="#10B981" size={14} />
+                                <Text style={styles.summaryLabel}>Money in</Text>
+                            </View>
+                            <Text style={styles.incomeAmount} adjustsFontSizeToFit numberOfLines={1}>{formatMoney(monthlyIncome, currencyCode as CurrencyCode)}</Text>
+                        </View>
+                        <View style={styles.summaryDivider} />
+                    </>
+                )}
                 <View style={styles.summaryItem}>
                     <View style={styles.summaryLabelRow}>
                         <TrendingDown color="#9CA3AF" size={14} />
@@ -241,7 +252,7 @@ export const MonthlyReviewCardNew = React.memo(function MonthlyReviewCardNew({
                 <View style={styles.summaryDivider} />
                 <View style={styles.summaryItem}>
                     <View style={[styles.summaryLabelRow, { justifyContent: 'center' }]}>
-                        <Text style={styles.summaryLabel}>Net</Text>
+                        <Text style={styles.summaryLabel}>{hideIncomeFraming ? 'Left over' : 'Net'}</Text>
                     </View>
                     <Text style={[
                         styles.netAmount,

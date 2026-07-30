@@ -197,9 +197,17 @@ export default function UkTaxScreen() {
           ) : null}
 
           <View style={styles.summaryBand}>
-            <View>
+            <View style={styles.summaryTakeHome}>
               <Text style={styles.summaryLabel}>Take-home</Text>
-              <Text style={styles.summaryAmount} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.65}>
+              <Text
+                // Remount on content change so the auto-fitter measures afresh
+                // instead of shrinking against the stale box.
+                key={formatPenceAsPounds(takeHomePence)}
+                style={styles.summaryAmount}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.65}
+              >
                 {formatPenceAsPounds(takeHomePence)}
               </Text>
             </View>
@@ -477,6 +485,7 @@ function BreakdownRow({ label, value, strong = false, accent = false }: Breakdow
     <View style={styles.breakdownRow}>
       <Text style={[styles.breakdownLabel, strong && styles.breakdownStrong]}>{label}</Text>
       <Text
+        key={value}
         style={[styles.breakdownValue, strong && styles.breakdownStrong, accent && styles.breakdownAccent]}
         numberOfLines={1}
         adjustsFontSizeToFit
@@ -569,6 +578,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 16,
+  },
+  // Take-home column. Needs a real width constraint so the auto-fitting amount
+  // measures against a stable box rather than an unbounded row slot.
+  summaryTakeHome: {
+    flex: 1,
+    minWidth: 0,
   },
   summaryLabel: {
     color: '#94A3B8',

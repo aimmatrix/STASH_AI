@@ -17,7 +17,7 @@ import {
     ChevronRight
 } from 'lucide-react-native';
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, Modal, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
@@ -738,181 +738,186 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                                 </Pressable>
                             </View>
 
-                            <ScrollView
-                                style={styles.sheetScroll}
-                                contentContainerStyle={styles.formContent}
-                                showsVerticalScrollIndicator={false}
-                                keyboardShouldPersistTaps="handled"
+                            <KeyboardAvoidingView
+                                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                                style={styles.keyboardAvoider}
                             >
-                                <Text style={styles.addLabel}>Name</Text>
-                                <TextInput
-                                    style={styles.addInput}
-                                    value={editMerchant}
-                                    onChangeText={setEditMerchant}
-                                    placeholder="e.g. Netflix"
-                                    placeholderTextColor="#4B5563"
-                                    inputAccessoryViewID={INPUT_ACCESSORY_ID}
-                                />
-
-                                <Text style={styles.addLabel}>Amount</Text>
-                                <View style={styles.editInputContainer}>
-                                    {/* Store-billed rows keep their own currency —
-                                        show its code so editing ₦9,900 doesn't look
-                                        like editing £9,900. */}
-                                    <Text style={styles.editPrefix}>
-                                        {selectedSub?.currency_code && selectedSub.currency_code !== currencyCode
-                                            ? selectedSub.currency_code.toUpperCase()
-                                            : currencySymbol}
-                                    </Text>
+                                <ScrollView
+                                    style={styles.sheetScroll}
+                                    contentContainerStyle={styles.formContent}
+                                    showsVerticalScrollIndicator={false}
+                                    keyboardShouldPersistTaps="handled"
+                                >
+                                    <Text style={styles.addLabel}>Name</Text>
                                     <TextInput
-                                        style={styles.editInput}
-                                        value={editAmount}
-                                        onChangeText={setEditAmount}
-                                        keyboardType="decimal-pad"
-                                        placeholder="0.00"
+                                        style={styles.addInput}
+                                        value={editMerchant}
+                                        onChangeText={setEditMerchant}
+                                        placeholder="e.g. Netflix"
                                         placeholderTextColor="#4B5563"
                                         inputAccessoryViewID={INPUT_ACCESSORY_ID}
                                     />
-                                </View>
 
-                                <Text style={styles.addLabel}>Category</Text>
-                                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll}>
+                                    <Text style={styles.addLabel}>Amount</Text>
+                                    <View style={styles.editInputContainer}>
+                                        {/* Store-billed rows keep their own currency —
+                                            show its code so editing ₦9,900 doesn't look
+                                            like editing £9,900. */}
+                                        <Text style={styles.editPrefix}>
+                                            {selectedSub?.currency_code && selectedSub.currency_code !== currencyCode
+                                                ? selectedSub.currency_code.toUpperCase()
+                                                : currencySymbol}
+                                        </Text>
+                                        <TextInput
+                                            style={styles.editInput}
+                                            value={editAmount}
+                                            onChangeText={setEditAmount}
+                                            keyboardType="decimal-pad"
+                                            placeholder="0.00"
+                                            placeholderTextColor="#4B5563"
+                                            inputAccessoryViewID={INPUT_ACCESSORY_ID}
+                                        />
+                                    </View>
+
+                                    <Text style={styles.addLabel}>Category</Text>
+                                    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll}>
+                                        <View style={styles.chipRow}>
+                                            {CATEGORY_OPTIONS.map(cat => (
+                                                <Pressable
+                                                    key={cat}
+                                                    style={[styles.chip, editCategory === cat && styles.chipActive]}
+                                                    onPress={() => setEditCategory(cat)}
+                                                >
+                                                    <Text style={[styles.chipText, editCategory === cat && styles.chipTextActive]}>
+                                                        {cat}
+                                                    </Text>
+                                                </Pressable>
+                                            ))}
+                                        </View>
+                                    </ScrollView>
+
+                                    <Text style={styles.addLabel}>Next Billing Date</Text>
+                                    <Pressable
+                                        style={styles.datePickerBtn}
+                                        onPress={() => setShowEditDatePicker(!showEditDatePicker)}
+                                    >
+                                        <Calendar size={16} color="#10B981" />
+                                        <Text style={styles.datePickerBtnText}>
+                                            {editNextDate.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
+                                        </Text>
+                                    </Pressable>
+                                    {showEditDatePicker && (
+                                        <View style={styles.datePickerContainer}>
+                                            <DateTimePicker
+                                                value={editNextDate}
+                                                mode="date"
+                                                display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                                                onChange={(_event: any, date?: Date) => {
+                                                    if (Platform.OS === 'android') setShowEditDatePicker(false);
+                                                    if (date) setEditNextDate(date);
+                                                }}
+                                                minimumDate={new Date()}
+                                                themeVariant="dark"
+                                            />
+                                        </View>
+                                    )}
+
+                                    <Text style={styles.addLabel}>Billing Cycle</Text>
                                     <View style={styles.chipRow}>
-                                        {CATEGORY_OPTIONS.map(cat => (
+                                        {CYCLE_OPTIONS.map(c => (
                                             <Pressable
-                                                key={cat}
-                                                style={[styles.chip, editCategory === cat && styles.chipActive]}
-                                                onPress={() => setEditCategory(cat)}
+                                                key={c}
+                                                style={[styles.chip, editCycle === c && styles.chipActive]}
+                                                onPress={() => setEditCycle(c)}
                                             >
-                                                <Text style={[styles.chipText, editCategory === cat && styles.chipTextActive]}>
-                                                    {cat}
+                                                <Text style={[styles.chipText, editCycle === c && styles.chipTextActive]}>
+                                                    {c.charAt(0).toUpperCase() + c.slice(1)}
                                                 </Text>
                                             </Pressable>
                                         ))}
                                     </View>
-                                </ScrollView>
 
-                                <Text style={styles.addLabel}>Next Billing Date</Text>
-                                <Pressable
-                                    style={styles.datePickerBtn}
-                                    onPress={() => setShowEditDatePicker(!showEditDatePicker)}
-                                >
-                                    <Calendar size={16} color="#10B981" />
-                                    <Text style={styles.datePickerBtnText}>
-                                        {editNextDate.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
-                                    </Text>
-                                </Pressable>
-                                {showEditDatePicker && (
-                                    <View style={styles.datePickerContainer}>
-                                        <DateTimePicker
-                                            value={editNextDate}
-                                            mode="date"
-                                            display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-                                            onChange={(_event: any, date?: Date) => {
-                                                if (Platform.OS === 'android') setShowEditDatePicker(false);
-                                                if (date) setEditNextDate(date);
-                                            }}
-                                            minimumDate={new Date()}
-                                            themeVariant="dark"
-                                        />
-                                    </View>
-                                )}
-
-                                <Text style={styles.addLabel}>Billing Cycle</Text>
-                                <View style={styles.chipRow}>
-                                    {CYCLE_OPTIONS.map(c => (
-                                        <Pressable
-                                            key={c}
-                                            style={[styles.chip, editCycle === c && styles.chipActive]}
-                                            onPress={() => setEditCycle(c)}
-                                        >
-                                            <Text style={[styles.chipText, editCycle === c && styles.chipTextActive]}>
-                                                {c.charAt(0).toUpperCase() + c.slice(1)}
-                                            </Text>
-                                        </Pressable>
-                                    ))}
-                                </View>
-
-                                <View style={styles.trialCard}>
-                                    <View style={styles.trialHeaderRow}>
-                                        <View style={styles.trialHeaderLeft}>
-                                            <Gift size={15} color="#10B981" />
-                                            <View style={{ flex: 1 }}>
-                                                <Text style={styles.trialTitle}>Free trial</Text>
-                                                <Text style={styles.trialHint}>Reminders 3 days and 1 day before it ends.</Text>
-                                            </View>
-                                        </View>
-                                        <Switch
-                                            value={editIsFreeTrial}
-                                            onValueChange={setEditIsFreeTrial}
-                                            trackColor={{ false: '#1F2937', true: '#10B981' }}
-                                            thumbColor={Platform.OS === 'android' ? (editIsFreeTrial ? '#FFFFFF' : '#9CA3AF') : undefined}
-                                        />
-                                    </View>
-                                    {editIsFreeTrial && (
-                                        <>
-                                            <Pressable
-                                                style={styles.trialDateBtn}
-                                                onPress={() => setShowEditTrialDatePicker(v => !v)}
-                                            >
-                                                <Calendar size={14} color="#10B981" />
-                                                <Text style={styles.trialDateText}>
-                                                    Trial ends {editTrialEndDate.toLocaleDateString('en-GB', {
-                                                        day: 'numeric',
-                                                        month: 'short',
-                                                        year: 'numeric',
-                                                    })}
-                                                </Text>
-                                            </Pressable>
-                                            {showEditTrialDatePicker && (
-                                                <View style={styles.trialDatePickerContainer}>
-                                                    <DateTimePicker
-                                                        value={editTrialEndDate}
-                                                        mode="date"
-                                                        display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-                                                        onChange={(_event: any, date?: Date) => {
-                                                            if (Platform.OS === 'android') setShowEditTrialDatePicker(false);
-                                                            if (date) setEditTrialEndDate(date);
-                                                        }}
-                                                        minimumDate={new Date()}
-                                                        themeVariant="dark"
-                                                    />
+                                    <View style={styles.trialCard}>
+                                        <View style={styles.trialHeaderRow}>
+                                            <View style={styles.trialHeaderLeft}>
+                                                <Gift size={15} color="#10B981" />
+                                                <View style={{ flex: 1 }}>
+                                                    <Text style={styles.trialTitle}>Free trial</Text>
+                                                    <Text style={styles.trialHint}>Reminders 3 days and 1 day before it ends.</Text>
                                                 </View>
-                                            )}
-                                        </>
-                                    )}
-                                </View>
-
-                                <View style={[styles.editActions, { marginTop: 20 }]}>
-                                    <Pressable
-                                        style={styles.editCancel}
-                                        onPress={() => setModalMode('list')}
-                                    >
-                                        <Text style={styles.editCancelText}>Cancel</Text>
-                                    </Pressable>
-                                    <Pressable
-                                        style={[styles.editSave, saving && styles.editSaveDisabled]}
-                                        onPress={handleSaveEdit}
-                                        disabled={saving}
-                                    >
-                                        {saving ? (
-                                            <ActivityIndicator size="small" color="#000000" />
-                                        ) : (
-                                            <Text style={styles.editSaveText}>Save</Text>
+                                            </View>
+                                            <Switch
+                                                value={editIsFreeTrial}
+                                                onValueChange={setEditIsFreeTrial}
+                                                trackColor={{ false: '#1F2937', true: '#10B981' }}
+                                                thumbColor={Platform.OS === 'android' ? (editIsFreeTrial ? '#FFFFFF' : '#9CA3AF') : undefined}
+                                            />
+                                        </View>
+                                        {editIsFreeTrial && (
+                                            <>
+                                                <Pressable
+                                                    style={styles.trialDateBtn}
+                                                    onPress={() => setShowEditTrialDatePicker(v => !v)}
+                                                >
+                                                    <Calendar size={14} color="#10B981" />
+                                                    <Text style={styles.trialDateText}>
+                                                        Trial ends {editTrialEndDate.toLocaleDateString('en-GB', {
+                                                            day: 'numeric',
+                                                            month: 'short',
+                                                            year: 'numeric',
+                                                        })}
+                                                    </Text>
+                                                </Pressable>
+                                                {showEditTrialDatePicker && (
+                                                    <View style={styles.trialDatePickerContainer}>
+                                                        <DateTimePicker
+                                                            value={editTrialEndDate}
+                                                            mode="date"
+                                                            display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                                                            onChange={(_event: any, date?: Date) => {
+                                                                if (Platform.OS === 'android') setShowEditTrialDatePicker(false);
+                                                                if (date) setEditTrialEndDate(date);
+                                                            }}
+                                                            minimumDate={new Date()}
+                                                            themeVariant="dark"
+                                                        />
+                                                    </View>
+                                                )}
+                                            </>
                                         )}
-                                    </Pressable>
-                                </View>
+                                    </View>
 
-                                <Pressable
-                                    style={styles.deleteBtn}
-                                    onPress={() => {
-                                        setModalMode('list');
-                                        if (selectedSub) handleRemove(selectedSub);
-                                    }}
-                                >
-                                    <Text style={styles.deleteBtnText}>Delete Subscription</Text>
-                                </Pressable>
-                            </ScrollView>
+                                    <View style={[styles.editActions, { marginTop: 20 }]}>
+                                        <Pressable
+                                            style={styles.editCancel}
+                                            onPress={() => setModalMode('list')}
+                                        >
+                                            <Text style={styles.editCancelText}>Cancel</Text>
+                                        </Pressable>
+                                        <Pressable
+                                            style={[styles.editSave, saving && styles.editSaveDisabled]}
+                                            onPress={handleSaveEdit}
+                                            disabled={saving}
+                                        >
+                                            {saving ? (
+                                                <ActivityIndicator size="small" color="#000000" />
+                                            ) : (
+                                                <Text style={styles.editSaveText}>Save</Text>
+                                            )}
+                                        </Pressable>
+                                    </View>
+
+                                    <Pressable
+                                        style={styles.deleteBtn}
+                                        onPress={() => {
+                                            setModalMode('list');
+                                            if (selectedSub) handleRemove(selectedSub);
+                                        }}
+                                    >
+                                        <Text style={styles.deleteBtnText}>Delete Subscription</Text>
+                                    </Pressable>
+                                </ScrollView>
+                            </KeyboardAvoidingView>
                         </>
                     )}
 
@@ -928,250 +933,255 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                                 </Pressable>
                             </View>
 
-                            <ScrollView
-                                style={styles.sheetScroll}
-                                contentContainerStyle={styles.formContent}
-                                showsVerticalScrollIndicator={false}
-                                keyboardShouldPersistTaps="handled"
+                            <KeyboardAvoidingView
+                                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                                style={styles.keyboardAvoider}
                             >
-                                <Text style={styles.addLabel}>Merchant</Text>
-                                <TextInput
-                                    style={styles.addInput}
-                                    value={addMerchant}
-                                    onChangeText={setAddMerchant}
-                                    placeholder="e.g. Netflix"
-                                    placeholderTextColor="#4B5563"
-                                    autoFocus
-                                    inputAccessoryViewID={INPUT_ACCESSORY_ID}
-                                />
-
-                                <Text style={styles.addLabel}>{addIsBnpl ? translateUiString('Amount per payment') : 'Amount'}</Text>
-                                <View style={styles.editInputContainer}>
-                                    <Text style={styles.editPrefix}>{currencySymbol}</Text>
+                                <ScrollView
+                                    style={styles.sheetScroll}
+                                    contentContainerStyle={styles.formContent}
+                                    showsVerticalScrollIndicator={false}
+                                    keyboardShouldPersistTaps="handled"
+                                >
+                                    <Text style={styles.addLabel}>Merchant</Text>
                                     <TextInput
-                                        style={styles.editInput}
-                                        value={addAmount}
-                                        onChangeText={setAddAmount}
-                                        keyboardType="decimal-pad"
-                                        placeholder="0.00"
+                                        style={styles.addInput}
+                                        value={addMerchant}
+                                        onChangeText={setAddMerchant}
+                                        placeholder="e.g. Netflix"
                                         placeholderTextColor="#4B5563"
+                                        autoFocus
                                         inputAccessoryViewID={INPUT_ACCESSORY_ID}
                                     />
-                                </View>
 
-                                <Text style={styles.addLabel}>Category</Text>
-                                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll}>
+                                    <Text style={styles.addLabel}>{addIsBnpl ? translateUiString('Amount per payment') : 'Amount'}</Text>
+                                    <View style={styles.editInputContainer}>
+                                        <Text style={styles.editPrefix}>{currencySymbol}</Text>
+                                        <TextInput
+                                            style={styles.editInput}
+                                            value={addAmount}
+                                            onChangeText={setAddAmount}
+                                            keyboardType="decimal-pad"
+                                            placeholder="0.00"
+                                            placeholderTextColor="#4B5563"
+                                            inputAccessoryViewID={INPUT_ACCESSORY_ID}
+                                        />
+                                    </View>
+
+                                    <Text style={styles.addLabel}>Category</Text>
+                                    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll}>
+                                        <View style={styles.chipRow}>
+                                            {CATEGORY_OPTIONS.map(cat => (
+                                                <Pressable
+                                                    key={cat}
+                                                    style={[styles.chip, addCategory === cat && styles.chipActive]}
+                                                    onPress={() => setAddCategory(cat)}
+                                                >
+                                                    <Text style={[styles.chipText, addCategory === cat && styles.chipTextActive]}>
+                                                        {cat}
+                                                    </Text>
+                                                </Pressable>
+                                            ))}
+                                        </View>
+                                    </ScrollView>
+
+                                    <Text style={styles.addLabel}>Next Billing Date</Text>
+                                    <Pressable
+                                        style={styles.datePickerBtn}
+                                        onPress={() => setShowAddDatePicker(!showAddDatePicker)}
+                                    >
+                                        <Calendar size={16} color="#10B981" />
+                                        <Text style={styles.datePickerBtnText}>
+                                            {addNextDate.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
+                                        </Text>
+                                    </Pressable>
+                                    {showAddDatePicker && (
+                                        <View style={styles.datePickerContainer}>
+                                            <DateTimePicker
+                                                value={addNextDate}
+                                                mode="date"
+                                                display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                                                onChange={(_event: any, date?: Date) => {
+                                                    if (Platform.OS === 'android') setShowAddDatePicker(false);
+                                                    if (date) setAddNextDate(date);
+                                                }}
+                                                minimumDate={new Date()}
+                                                themeVariant="dark"
+                                            />
+                                        </View>
+                                    )}
+
+                                    <Text style={styles.addLabel}>Billing Cycle</Text>
                                     <View style={styles.chipRow}>
-                                        {CATEGORY_OPTIONS.map(cat => (
+                                        {CYCLE_OPTIONS.map(c => (
                                             <Pressable
-                                                key={cat}
-                                                style={[styles.chip, addCategory === cat && styles.chipActive]}
-                                                onPress={() => setAddCategory(cat)}
+                                                key={c}
+                                                style={[styles.chip, addCycle === c && styles.chipActive]}
+                                                onPress={() => setAddCycle(c)}
                                             >
-                                                <Text style={[styles.chipText, addCategory === cat && styles.chipTextActive]}>
-                                                    {cat}
+                                                <Text style={[styles.chipText, addCycle === c && styles.chipTextActive]}>
+                                                    {c.charAt(0).toUpperCase() + c.slice(1)}
                                                 </Text>
                                             </Pressable>
                                         ))}
                                     </View>
-                                </ScrollView>
 
-                                <Text style={styles.addLabel}>Next Billing Date</Text>
-                                <Pressable
-                                    style={styles.datePickerBtn}
-                                    onPress={() => setShowAddDatePicker(!showAddDatePicker)}
-                                >
-                                    <Calendar size={16} color="#10B981" />
-                                    <Text style={styles.datePickerBtnText}>
-                                        {addNextDate.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
-                                    </Text>
-                                </Pressable>
-                                {showAddDatePicker && (
-                                    <View style={styles.datePickerContainer}>
-                                        <DateTimePicker
-                                            value={addNextDate}
-                                            mode="date"
-                                            display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-                                            onChange={(_event: any, date?: Date) => {
-                                                if (Platform.OS === 'android') setShowAddDatePicker(false);
-                                                if (date) setAddNextDate(date);
-                                            }}
-                                            minimumDate={new Date()}
-                                            themeVariant="dark"
-                                        />
-                                    </View>
-                                )}
-
-                                <Text style={styles.addLabel}>Billing Cycle</Text>
-                                <View style={styles.chipRow}>
-                                    {CYCLE_OPTIONS.map(c => (
-                                        <Pressable
-                                            key={c}
-                                            style={[styles.chip, addCycle === c && styles.chipActive]}
-                                            onPress={() => setAddCycle(c)}
-                                        >
-                                            <Text style={[styles.chipText, addCycle === c && styles.chipTextActive]}>
-                                                {c.charAt(0).toUpperCase() + c.slice(1)}
-                                            </Text>
-                                        </Pressable>
-                                    ))}
-                                </View>
-
-                                <View style={styles.trialCard}>
-                                    <View style={styles.trialHeaderRow}>
-                                        <View style={styles.trialHeaderLeft}>
-                                            <Gift size={15} color="#10B981" />
-                                            <View style={{ flex: 1 }}>
-                                                <Text style={styles.trialTitle}>Free trial</Text>
-                                                <Text style={styles.trialHint}>Reminders 3 days and 1 day before it ends.</Text>
-                                            </View>
-                                        </View>
-                                        <Switch
-                                            value={addIsFreeTrial}
-                                            onValueChange={setAddIsFreeTrial}
-                                            trackColor={{ false: '#1F2937', true: '#10B981' }}
-                                            thumbColor={Platform.OS === 'android' ? (addIsFreeTrial ? '#FFFFFF' : '#9CA3AF') : undefined}
-                                        />
-                                    </View>
-                                    {addIsFreeTrial && (
-                                        <>
-                                            <Pressable
-                                                style={styles.trialDateBtn}
-                                                onPress={() => setShowAddTrialDatePicker(v => !v)}
-                                            >
-                                                <Calendar size={14} color="#10B981" />
-                                                <Text style={styles.trialDateText}>
-                                                    Trial ends {addTrialEndDate.toLocaleDateString('en-GB', {
-                                                        day: 'numeric',
-                                                        month: 'short',
-                                                        year: 'numeric',
-                                                    })}
-                                                </Text>
-                                            </Pressable>
-                                            {showAddTrialDatePicker && (
-                                                <View style={styles.trialDatePickerContainer}>
-                                                    <DateTimePicker
-                                                        value={addTrialEndDate}
-                                                        mode="date"
-                                                        display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-                                                        onChange={(_event: any, date?: Date) => {
-                                                            if (Platform.OS === 'android') setShowAddTrialDatePicker(false);
-                                                            if (date) setAddTrialEndDate(date);
-                                                        }}
-                                                        minimumDate={new Date()}
-                                                        themeVariant="dark"
-                                                    />
+                                    <View style={styles.trialCard}>
+                                        <View style={styles.trialHeaderRow}>
+                                            <View style={styles.trialHeaderLeft}>
+                                                <Gift size={15} color="#10B981" />
+                                                <View style={{ flex: 1 }}>
+                                                    <Text style={styles.trialTitle}>Free trial</Text>
+                                                    <Text style={styles.trialHint}>Reminders 3 days and 1 day before it ends.</Text>
                                                 </View>
-                                            )}
-                                        </>
-                                    )}
-                                </View>
-
-                                {/* BNPL toggle */}
-                                <View style={styles.trialCard}>
-                                    <View style={styles.trialHeaderRow}>
-                                        <View style={styles.trialHeaderLeft}>
-                                            <CreditCard color="#F59E0B" size={15} />
-                                            <View style={{ flex: 1 }}>
-                                                <Text style={styles.trialTitle}>{translateUiString('Buy Now, Pay Later')}</Text>
-                                                <Text style={styles.trialHint}>Klarna, Clearpay, Paidy, etc.</Text>
                                             </View>
+                                            <Switch
+                                                value={addIsFreeTrial}
+                                                onValueChange={setAddIsFreeTrial}
+                                                trackColor={{ false: '#1F2937', true: '#10B981' }}
+                                                thumbColor={Platform.OS === 'android' ? (addIsFreeTrial ? '#FFFFFF' : '#9CA3AF') : undefined}
+                                            />
                                         </View>
-                                        <Switch
-                                            value={addIsBnpl}
-                                            onValueChange={setAddIsBnpl}
-                                            trackColor={{ false: '#1F2937', true: '#F59E0B' }}
-                                            thumbColor={Platform.OS === 'android' ? (addIsBnpl ? '#FFFFFF' : '#9CA3AF') : undefined}
-                                        />
-                                    </View>
-                                    {addIsBnpl && (
-                                        <>
-                                            <TextInput
-                                                style={styles.addInput}
-                                                placeholder={translateUiString('BNPL provider (optional)')}
-                                                placeholderTextColor="#555555"
-                                                value={addBnplProvider}
-                                                onChangeText={setAddBnplProvider}
-                                                returnKeyType="next"
-                                                inputAccessoryViewID={INPUT_ACCESSORY_ID}
-                                                maxLength={40}
-                                            />
-                                            <TextInput
-                                                style={[styles.addInput, { marginTop: 8 }]}
-                                                placeholder={translateUiString('Number of payments (e.g. 4)')}
-                                                placeholderTextColor="#555555"
-                                                value={addBnplInstallments}
-                                                onChangeText={(t) => setAddBnplInstallments(t.replace(/[^0-9]/g, ''))}
-                                                keyboardType="number-pad"
-                                                returnKeyType="done"
-                                                inputAccessoryViewID={INPUT_ACCESSORY_ID}
-                                                maxLength={3}
-                                            />
-                                            {(() => {
-                                                const count = parseInt(addBnplInstallments, 10);
-                                                const per = parseMoneyInput(addAmount);
-                                                const ready = Number.isFinite(count) && count >= 1 && Number.isFinite(per) && per > 0;
-                                                const override = parseMoneyInput(addBnplTotal);
-                                                const hasOverride = Number.isFinite(override) && override > 0;
-                                                const total = ready ? resolveBnplTotal(per, count, hasOverride ? override : 0, currencyCode) : 0;
-                                                const extra = ready ? bnplExtraOverSimpleSum(per, count, total, currencyCode) : 0;
-                                                return (
-                                                    <>
-                                                        <TextInput
-                                                            style={[styles.addInput, { marginTop: 8 }]}
-                                                            placeholder={ready
-                                                                ? `${translateUiString('Total to repay')} (${currencySymbol}${planTotal(per, count, currencyCode).toFixed(2)})`
-                                                                : translateUiString('Total to repay — optional, if it includes interest')}
-                                                            placeholderTextColor="#555555"
-                                                            value={addBnplTotal}
-                                                            onChangeText={setAddBnplTotal}
-                                                            keyboardType="decimal-pad"
-                                                            returnKeyType="done"
-                                                            inputAccessoryViewID={INPUT_ACCESSORY_ID}
+                                        {addIsFreeTrial && (
+                                            <>
+                                                <Pressable
+                                                    style={styles.trialDateBtn}
+                                                    onPress={() => setShowAddTrialDatePicker(v => !v)}
+                                                >
+                                                    <Calendar size={14} color="#10B981" />
+                                                    <Text style={styles.trialDateText}>
+                                                        Trial ends {addTrialEndDate.toLocaleDateString('en-GB', {
+                                                            day: 'numeric',
+                                                            month: 'short',
+                                                            year: 'numeric',
+                                                        })}
+                                                    </Text>
+                                                </Pressable>
+                                                {showAddTrialDatePicker && (
+                                                    <View style={styles.trialDatePickerContainer}>
+                                                        <DateTimePicker
+                                                            value={addTrialEndDate}
+                                                            mode="date"
+                                                            display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                                                            onChange={(_event: any, date?: Date) => {
+                                                                if (Platform.OS === 'android') setShowAddTrialDatePicker(false);
+                                                                if (date) setAddTrialEndDate(date);
+                                                            }}
+                                                            minimumDate={new Date()}
+                                                            themeVariant="dark"
                                                         />
-                                                        {ready ? (
-                                                            <>
-                                                                <Text style={styles.bnplTotalText}>
-                                                                    {count} × {currencySymbol}{per.toFixed(2)}{hasOverride ? ' → ' : ' = '}{currencySymbol}{total.toFixed(2)} {translateUiString('total')}
-                                                                </Text>
-                                                                {extra > 0 && (
-                                                                    <Text style={styles.trialHint}>
-                                                                        {translateUiString('Includes')} {currencySymbol}{extra.toFixed(2)} {translateUiString('in interest or fees')}
-                                                                    </Text>
-                                                                )}
-                                                            </>
-                                                        ) : (
-                                                            <Text style={styles.trialHint}>
-                                                                {translateUiString('We track each installment and remove this once the plan is paid off.')}
-                                                            </Text>
-                                                        )}
-                                                    </>
-                                                );
-                                            })()}
-                                        </>
-                                    )}
-                                </View>
-
-                                <View style={[styles.editActions, { marginTop: 20 }]}>
-                                    <Pressable
-                                        style={styles.editCancel}
-                                        onPress={() => setModalMode('list')}
-                                    >
-                                        <Text style={styles.editCancelText}>Cancel</Text>
-                                    </Pressable>
-                                    <Pressable
-                                        style={[styles.editSave, addSaving && styles.editSaveDisabled]}
-                                        onPress={handleAddSubscription}
-                                        disabled={addSaving}
-                                    >
-                                        {addSaving ? (
-                                            <ActivityIndicator size="small" color="#000000" />
-                                        ) : (
-                                            <Text style={styles.editSaveText}>Add</Text>
+                                                    </View>
+                                                )}
+                                            </>
                                         )}
-                                    </Pressable>
-                                </View>
-                            </ScrollView>
+                                    </View>
+
+                                    {/* BNPL toggle */}
+                                    <View style={styles.trialCard}>
+                                        <View style={styles.trialHeaderRow}>
+                                            <View style={styles.trialHeaderLeft}>
+                                                <CreditCard color="#F59E0B" size={15} />
+                                                <View style={{ flex: 1 }}>
+                                                    <Text style={styles.trialTitle}>{translateUiString('Buy Now, Pay Later')}</Text>
+                                                    <Text style={styles.trialHint}>Klarna, Clearpay, Paidy, etc.</Text>
+                                                </View>
+                                            </View>
+                                            <Switch
+                                                value={addIsBnpl}
+                                                onValueChange={setAddIsBnpl}
+                                                trackColor={{ false: '#1F2937', true: '#F59E0B' }}
+                                                thumbColor={Platform.OS === 'android' ? (addIsBnpl ? '#FFFFFF' : '#9CA3AF') : undefined}
+                                            />
+                                        </View>
+                                        {addIsBnpl && (
+                                            <>
+                                                <TextInput
+                                                    style={styles.addInput}
+                                                    placeholder={translateUiString('BNPL provider (optional)')}
+                                                    placeholderTextColor="#555555"
+                                                    value={addBnplProvider}
+                                                    onChangeText={setAddBnplProvider}
+                                                    returnKeyType="next"
+                                                    inputAccessoryViewID={INPUT_ACCESSORY_ID}
+                                                    maxLength={40}
+                                                />
+                                                <TextInput
+                                                    style={[styles.addInput, { marginTop: 8 }]}
+                                                    placeholder={translateUiString('Number of payments (e.g. 4)')}
+                                                    placeholderTextColor="#555555"
+                                                    value={addBnplInstallments}
+                                                    onChangeText={(t) => setAddBnplInstallments(t.replace(/[^0-9]/g, ''))}
+                                                    keyboardType="number-pad"
+                                                    returnKeyType="done"
+                                                    inputAccessoryViewID={INPUT_ACCESSORY_ID}
+                                                    maxLength={3}
+                                                />
+                                                {(() => {
+                                                    const count = parseInt(addBnplInstallments, 10);
+                                                    const per = parseMoneyInput(addAmount);
+                                                    const ready = Number.isFinite(count) && count >= 1 && Number.isFinite(per) && per > 0;
+                                                    const override = parseMoneyInput(addBnplTotal);
+                                                    const hasOverride = Number.isFinite(override) && override > 0;
+                                                    const total = ready ? resolveBnplTotal(per, count, hasOverride ? override : 0, currencyCode) : 0;
+                                                    const extra = ready ? bnplExtraOverSimpleSum(per, count, total, currencyCode) : 0;
+                                                    return (
+                                                        <>
+                                                            <TextInput
+                                                                style={[styles.addInput, { marginTop: 8 }]}
+                                                                placeholder={ready
+                                                                    ? `${translateUiString('Total to repay')} (${currencySymbol}${planTotal(per, count, currencyCode).toFixed(2)})`
+                                                                    : translateUiString('Total to repay — optional, if it includes interest')}
+                                                                placeholderTextColor="#555555"
+                                                                value={addBnplTotal}
+                                                                onChangeText={setAddBnplTotal}
+                                                                keyboardType="decimal-pad"
+                                                                returnKeyType="done"
+                                                                inputAccessoryViewID={INPUT_ACCESSORY_ID}
+                                                            />
+                                                            {ready ? (
+                                                                <>
+                                                                    <Text style={styles.bnplTotalText}>
+                                                                        {count} × {currencySymbol}{per.toFixed(2)}{hasOverride ? ' → ' : ' = '}{currencySymbol}{total.toFixed(2)} {translateUiString('total')}
+                                                                    </Text>
+                                                                    {extra > 0 && (
+                                                                        <Text style={styles.trialHint}>
+                                                                            {translateUiString('Includes')} {currencySymbol}{extra.toFixed(2)} {translateUiString('in interest or fees')}
+                                                                        </Text>
+                                                                    )}
+                                                                </>
+                                                            ) : (
+                                                                <Text style={styles.trialHint}>
+                                                                    {translateUiString('We track each installment and remove this once the plan is paid off.')}
+                                                                </Text>
+                                                            )}
+                                                        </>
+                                                    );
+                                                })()}
+                                            </>
+                                        )}
+                                    </View>
+
+                                    <View style={[styles.editActions, { marginTop: 20 }]}>
+                                        <Pressable
+                                            style={styles.editCancel}
+                                            onPress={() => setModalMode('list')}
+                                        >
+                                            <Text style={styles.editCancelText}>Cancel</Text>
+                                        </Pressable>
+                                        <Pressable
+                                            style={[styles.editSave, addSaving && styles.editSaveDisabled]}
+                                            onPress={handleAddSubscription}
+                                            disabled={addSaving}
+                                        >
+                                            {addSaving ? (
+                                                <ActivityIndicator size="small" color="#000000" />
+                                            ) : (
+                                                <Text style={styles.editSaveText}>Add</Text>
+                                            )}
+                                        </Pressable>
+                                    </View>
+                                </ScrollView>
+                            </KeyboardAvoidingView>
                         </>
                     )}
                 </View>
@@ -1190,6 +1200,9 @@ export const SubscriptionCarousel = React.memo(SubscriptionCarouselBase);
 const styles = StyleSheet.create({
     container: {
         marginBottom: 8,
+    },
+    keyboardAvoider: {
+        flex: 1,
     },
     containerCompact: {
         marginBottom: 0,

@@ -18,10 +18,27 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
+import type { NearbyPlacesData } from '../lib/nearbyTypes';
 
 // reply_to_message_id is a UUID column — guard against sentinel ids
 // (`prompt-…`) the screen uses when the original row id isn't known yet.
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * True when an insert failed purely because the column doesn't exist yet —
+ * Postgres reports 42703, PostgREST's schema cache reports PGRST204, and older
+ * stacks only ever surface the message text. Lets a client that ships ahead of
+ * its migration degrade to the pre-migration behaviour instead of erroring.
+ */
+function isUndefinedColumnError(
+    err: { code?: string | null; message?: string | null } | null,
+    column: string,
+): boolean {
+    if (!err) return false;
+    if (err.code === '42703' || err.code === 'PGRST204') return true;
+    const msg = (err.message ?? '').toLowerCase();
+    return msg.includes(column) && (msg.includes('column') || msg.includes('schema cache'));
+}
 
 // Snapshot of the message a reply is attached to. Frozen at send time so the
 // quote survives deletion of the original.
@@ -61,6 +78,11 @@ export interface ChatMessage {
     reply_to_snapshot?: ReplySnapshot | null;
     // Uploaded image/file attachments. Empty/absent for text-only messages.
     attachments?: ChatAttachment[] | null;
+    // Nearby venue card for an AI reply that ran a Places search. Persisted on
+    // the row (not held in the asking device's memory) because an @atlas reply
+    // is read by every member — they all need the same card. Rendered verbatim
+    // by PlacesCard; validate with normalizeNearbyPlacesData before use.
+    places_data?: NearbyPlacesData | null;
 }
 
 export interface SendReplyContext {
@@ -97,6 +119,7 @@ interface UseGoalChatReturn {
         body: string,
         persona: 'atlas' | 'solon' | 'simulator',
         replyTo?: SendReplyContext | null,
+        placesData?: NearbyPlacesData | null,
     ) => Promise<void>;
 }
 
@@ -261,7 +284,12 @@ export function useGoalChat(goalId: string | null | undefined): UseGoalChatRetur
     );
 
     const sendAiReply = useCallback(
-        async (body: string, persona: 'atlas' | 'solon' | 'simulator', replyTo?: SendReplyContext | null) => {
+        async (
+            body: string,
+            persona: 'atlas' | 'solon' | 'simulator',
+            replyTo?: SendReplyContext | null,
+            placesData?: NearbyPlacesData | null,
+        ) => {
             const trimmed = (body ?? '').trim();
             // Cap AI replies to body limit; truncate gracefully.
             const safeBody = trimmed.length > 2000 ? `${trimmed.slice(0, 1990)}…` : trimmed;
@@ -274,6 +302,10 @@ export function useGoalChat(goalId: string | null | undefined): UseGoalChatRetur
                 ai_persona: persona,
                 invoked_by_user_id: userId,
             };
+            // Only set when a Places search actually ran this turn — the column
+            // is absent on clients talking to a pre-migration database, and
+            // writing an unknown column would 42703 the whole reply.
+            if (placesData) insertRow.places_data = placesData;
             if (replyTo) {
                 // The screen passes a `prompt-…` sentinel id when the AI quotes
                 // the user's just-sent message (the real row id isn't known yet).
@@ -287,9 +319,20 @@ export function useGoalChat(goalId: string | null | undefined): UseGoalChatRetur
                 }
                 insertRow.reply_to_snapshot = replyTo.snapshot;
             }
-            const { error: insErr } = await supabase
+            let { error: insErr } = await supabase
                 .from('goal_chat_messages')
                 .insert(insertRow);
+
+            // Pre-migration databases have no places_data column (42703 /
+            // PGRST204). The venue card is a bonus on top of the reply — losing
+            // the whole AI message over it would be far worse — so drop the
+            // column and re-insert the text.
+            if (insErr && placesData && isUndefinedColumnError(insErr, 'places_data')) {
+                delete insertRow.places_data;
+                ({ error: insErr } = await supabase
+                    .from('goal_chat_messages')
+                    .insert(insertRow));
+            }
 
             if (!mountedRef.current) return;
             if (insErr) {

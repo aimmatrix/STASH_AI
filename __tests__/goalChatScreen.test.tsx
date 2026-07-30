@@ -93,8 +93,10 @@ jest.mock('../hooks/useGoalChat', () => ({
 // The screen imports useProStatus; the real module pulls ProPaywallModal →
 // expo-linear-gradient → expo-modules-core, which throws under the jest preset.
 // Mock it so the suite can load.
+const mockOpenPaywall = jest.fn();
+const mockProStatus: { viewerIsPro: boolean | null } = { viewerIsPro: false };
 jest.mock('../context/ProStatusContext', () => ({
-    useProStatus: () => ({ openPaywall: jest.fn() }),
+    useProStatus: () => ({ openPaywall: mockOpenPaywall, viewerIsPro: mockProStatus.viewerIsPro }),
 }));
 
 // ---------- chat attachments ----------
@@ -123,7 +125,16 @@ jest.mock('../hooks/useGoalChatReceipts', () => ({
 // lib/banking/trueLayer → expo-linking → expo-modules-core, which throws under
 // the jest preset.
 jest.mock('../lib/gemini_v2', () => ({
-    getGroupChatAdvice: jest.fn().mockResolvedValue(''),
+    getGroupChatAdvice: jest.fn().mockResolvedValue({ text: '', places_data: null }),
+}));
+
+// ---------- location ----------
+// The Nearby pin's coords lookup — the real module imports expo-location →
+// expo-modules-core, which throws under the jest preset. No test here arms the
+// pin, so a null fix (permission unavailable) is the right stand-in.
+jest.mock('../lib/locationService', () => ({
+    getNearbyCoords: jest.fn().mockResolvedValue(null),
+    hasLocationPermission: jest.fn().mockResolvedValue(false),
 }));
 
 // ---------- reanimated-backed bubble chrome ----------
@@ -203,6 +214,7 @@ beforeEach(() => {
     resetMockGoalChat();
     mockAuth.current = { id: 'me' };
     mockCanScrollFull = false;
+    mockProStatus.viewerIsPro = false;
     jest.clearAllMocks();
 });
 
@@ -382,5 +394,105 @@ describe('GoalChatScreen — send-error rollback', () => {
         expect(refreshedInput.props.value).toBe('hello world');
 
         alertSpy.mockRestore();
+    });
+});
+
+// ── Group Nearby ────────────────────────────────────────────────────────────
+// The venue card is persisted on the message row so EVERY member sees the same
+// picks, and the composer pin is Pro-gated on the way in.
+
+const NEARBY_PLACES = {
+    query: 'burger restaurant',
+    max_price: 16.67,
+    party_size: 3,
+    total_budget: 50,
+    budget_currency_symbol: '£',
+    radius_m: 3000,
+    venues: [
+        {
+            id: 'v1', name: 'Patty Place', address: '1 High St', lat: 51.5, lng: -0.1,
+            distance_m: 320, rating: 4.4, rating_count: 118, price_level: 1,
+            price_range: { start: 10, end: 15, currency: 'GBP' },
+            maps_uri: 'https://maps.google.com/?cid=1',
+        },
+        {
+            id: 'v2', name: 'Bun & Co', address: null, lat: 51.51, lng: -0.11,
+            distance_m: 780, rating: 4.1, rating_count: 40, price_level: 2,
+            price_range: null, maps_uri: null,
+        },
+    ],
+    source: 'google_places' as const,
+    fetched_at: '2026-07-29T12:00:00.000Z',
+};
+
+describe('GoalChatScreen — Nearby venue card', () => {
+    it('renders the card under an AI reply that carries places_data', async () => {
+        mockGoalChat.messages = [
+            {
+                id: 'm1', goal_id: 'goal-1', sender_id: 'me', body: 'Three spots that fit.',
+                created_at: '2026-07-29T12:00:00Z', ai_persona: 'atlas',
+                places_data: NEARBY_PLACES,
+            },
+        ];
+        const { findByTestId, findByText } = render(<GoalChatScreen />);
+
+        await findByTestId('group-places-card');
+        // Venue names and the budget chip come from the payload, never the prose.
+        await findByText('Patty Place');
+        await findByText('Bun & Co');
+        await findByText('£50 for 3 · £16.67 each');
+    });
+
+    it('does not render a card for an AI reply with no search', async () => {
+        mockGoalChat.messages = [
+            {
+                id: 'm1', goal_id: 'goal-1', sender_id: 'me', body: 'Keep saving.',
+                created_at: '2026-07-29T12:00:00Z', ai_persona: 'atlas',
+            },
+        ];
+        const { queryByTestId, findByTestId } = render(<GoalChatScreen />);
+        await findByTestId('bubble-ai');
+        expect(queryByTestId('group-places-card')).toBeNull();
+    });
+
+    it('drops a malformed payload instead of rendering half a card', async () => {
+        mockGoalChat.messages = [
+            {
+                id: 'm1', goal_id: 'goal-1', sender_id: 'me', body: 'Spots.',
+                created_at: '2026-07-29T12:00:00Z', ai_persona: 'atlas',
+                // No usable venue: missing coordinates.
+                places_data: { ...NEARBY_PLACES, venues: [{ id: 'v1', name: 'Nowhere' }] } as never,
+            },
+        ];
+        const { queryByTestId, findByTestId } = render(<GoalChatScreen />);
+        await findByTestId('bubble-ai');
+        expect(queryByTestId('group-places-card')).toBeNull();
+    });
+});
+
+describe('GoalChatScreen — Nearby pin gating', () => {
+    it('opens the paywall instead of asking a free member for location', async () => {
+        mockProStatus.viewerIsPro = false;
+        const { getNearbyCoords } = require('../lib/locationService');
+        const { findByTestId } = render(<GoalChatScreen />);
+
+        const pin = await findByTestId('chat-nearby-button');
+        await act(async () => { fireEvent.press(pin); });
+
+        expect(mockOpenPaywall).toHaveBeenCalledWith('nearbyRecommendations');
+        expect(getNearbyCoords).not.toHaveBeenCalled();
+    });
+
+    it('asks a Pro member for coordinates and never opens the paywall', async () => {
+        mockProStatus.viewerIsPro = true;
+        const { getNearbyCoords } = require('../lib/locationService');
+        (getNearbyCoords as jest.Mock).mockResolvedValueOnce({ lat: 51.5, lng: -0.1 });
+
+        const { findByTestId } = render(<GoalChatScreen />);
+        const pin = await findByTestId('chat-nearby-button');
+        await act(async () => { fireEvent.press(pin); });
+
+        expect(getNearbyCoords).toHaveBeenCalledTimes(1);
+        expect(mockOpenPaywall).not.toHaveBeenCalled();
     });
 });

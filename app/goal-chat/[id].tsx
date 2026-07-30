@@ -1,6 +1,7 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useFocusEffect, useIsFocused } from '@react-navigation/native';
-import { CornerUpLeft, Crown, Plus, Send, Sparkles, X } from 'lucide-react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { CornerUpLeft, Crown, Lock, MapPin, Plus, Send, Sparkles, X } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, AppState, FlatList, Keyboard, KeyboardAvoidingView, NativeScrollEvent, NativeSyntheticEvent, Platform, StyleSheet, TextInputSelectionChangeEventData, View } from 'react-native';
 import { Pressable } from '../../components/Pressable';
@@ -27,6 +28,9 @@ import {
     type MentionPersona,
 } from '../../lib/groupChatMentions';
 import { getGroupChatAdvice, type AssistantPersona } from '../../lib/gemini_v2';
+import { getNearbyCoords, type NearbyCoords } from '../../lib/locationService';
+import { normalizeNearbyPlacesData } from '../../lib/nearbyTypes';
+import { PlacesCard } from '../../components/PlacesCard';
 import { GroupTypingIndicator } from '../../components/GroupTypingIndicator';
 import { AiThinkingDots } from '../../components/animations/AiThinkingDots';
 import { SwipeToReply } from '../../components/SwipeToReply';
@@ -113,6 +117,11 @@ function detectMention(body: string): AssistantPersona | null {
 }
 
 // Small purple/amber badge prefixing an AI sender label ("Atlas • AI").
+// Group Nearby — device-persisted toggle. Deliberately not per-user: this is a
+// UI affordance, and the Pro check + server entitlement re-check are what
+// actually gate the (billable) Places call.
+const GROUP_NEARBY_ENABLED_KEY = 'groupChatNearbyEnabled';
+
 function AiBadge({ persona }: { persona: 'atlas' | 'solon' | 'simulator' | null | undefined }) {
     const color = persona === 'solon' ? C.solonAccent : persona === 'simulator' ? C.simAccent : C.aiAccent;
     const bg = persona === 'solon'
@@ -132,7 +141,7 @@ export default function GoalChatScreen() {
     const goalId = (params?.id as string) || '';
     const router = useRouter();
     const { user, nickname: authNickname, username: authUsername } = useAuth();
-    const { openPaywall } = useProStatus();
+    const { openPaywall, viewerIsPro } = useProStatus();
 
     const {
         messages,
@@ -194,6 +203,14 @@ export default function GoalChatScreen() {
     const aiInFlightRef = useRef<Set<AssistantPersona>>(new Set());
     /** Ephemeral banner shown only to the summoner on AI quota/errors — never posted to the group. */
     const [aiSummonerBanner, setAiSummonerBanner] = useState<string | null>(null);
+    // Group Nearby — device-persisted toggle, mirroring the Atlas chat's pin
+    // (app/assistant/[id].tsx). Pro-gated: a free member sees a locked pin that
+    // opens the paywall, and their coordinates never leave the device.
+    // lastNearbyCoordsRef caches the most recent fix so a turn whose fresh
+    // lookup times out still searches instead of silently losing the location.
+    const [nearbyEnabled, setNearbyEnabled] = useState(false);
+    const [nearbyRequesting, setNearbyRequesting] = useState(false);
+    const lastNearbyCoordsRef = useRef<NearbyCoords | null>(null);
     // Attachments staged in the composer but not yet sent. Uploaded eagerly on
     // pick (so send is instant), rendered as a thumbnail tray above the input.
     const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
@@ -413,6 +430,50 @@ export default function GoalChatScreen() {
             });
     }, [idsToFetch, profiles]);
 
+    // Group Nearby toggle — device-persisted, so a member who shared location
+    // for last night's dinner plan doesn't have to re-arm it every visit. Same
+    // storage-key pattern as the Atlas chat's own pin.
+    useEffect(() => {
+        let cancelled = false;
+        AsyncStorage.getItem(GROUP_NEARBY_ENABLED_KEY)
+            .then((saved) => {
+                if (!cancelled && saved === 'true') setNearbyEnabled(true);
+            })
+            .catch(() => { /* storage unavailable — pin just starts off */ });
+        return () => { cancelled = true; };
+    }, []);
+
+    // Free members hit the paywall; Pro members arm/disarm live location. The
+    // permission prompt fires here (on an explicit tap) rather than mid-send.
+    const handleNearbyTogglePress = useCallback(async () => {
+        if (viewerIsPro !== true) {
+            openPaywall('nearbyRecommendations');
+            return;
+        }
+        if (nearbyEnabled) {
+            setNearbyEnabled(false);
+            void AsyncStorage.setItem(GROUP_NEARBY_ENABLED_KEY, 'false').catch(() => { /* best-effort */ });
+            return;
+        }
+        if (nearbyRequesting) return;
+        setNearbyRequesting(true);
+        try {
+            const coords = await getNearbyCoords();
+            if (!coords) {
+                Alert.alert(
+                    translateUiString('Location access needed'),
+                    translateUiString('Turn on location for Stash in Settings so your group can get nearby recommendations.'),
+                );
+                return;
+            }
+            lastNearbyCoordsRef.current = coords;
+            setNearbyEnabled(true);
+            void AsyncStorage.setItem(GROUP_NEARBY_ENABLED_KEY, 'true').catch(() => { /* best-effort */ });
+        } finally {
+            setNearbyRequesting(false);
+        }
+    }, [nearbyEnabled, nearbyRequesting, openPaywall, viewerIsPro]);
+
     // Build a compact group-context blob for AI mentions. The group brings its
     // own scoped fields (goal name, target, deadline, members, contributions).
     // We also load the calling user's profile so the AI can use proper currency
@@ -522,12 +583,38 @@ export default function GoalChatScreen() {
                 })();
                 const promptForAi = `${callerName || 'A group member'} asked: ${stripped}`;
 
-                const replyText = (await getGroupChatAdvice(
+                // Group Nearby — a fresh fix for this turn, falling back to the
+                // last-known coords from this session when the lookup times out.
+                // Guarded on Pro: a free member's coordinates must never leave
+                // the device (the server would only refuse to search anyway).
+                let nearbyForSend: NearbyCoords | null = null;
+                if (nearbyEnabled && viewerIsPro === true) {
+                    nearbyForSend = await getNearbyCoords();
+                    if (!nearbyForSend) nearbyForSend = lastNearbyCoordsRef.current;
+                    else lastNearbyCoordsRef.current = nearbyForSend;
+                }
+
+                // get_shared_goal_detail's roster is the real headcount (senderIds
+                // only covers members who have actually spoken), so "£50 between
+                // us" splits across the whole group, not just the talkative half.
+                const memberCount = contributors.length > 0 ? contributors.length : null;
+
+                const reply = await getGroupChatAdvice(
                     persona,
                     userContext,
                     promptForAi,
                     transcript,
-                ))?.trim() ?? '';
+                    {
+                        nearby: nearbyForSend,
+                        memberCount,
+                        // The asker's own symbol — it's the currency they typed
+                        // their budget in, and it gets frozen into the card so
+                        // every other member reads back the same figures.
+                        currencySymbol: groupCtx.profile?.currency_symbol
+                            ?? symbolForCurrency(goalMeta?.currency_code),
+                    },
+                );
+                const replyText = reply.text?.trim() ?? '';
 
                 if (!replyText) {
                     setAiSummonerBanner(
@@ -542,7 +629,9 @@ export default function GoalChatScreen() {
                     .replace(/```\s*$/, '')
                     .trim();
 
-                await sendAiReply(cleaned, persona, replyTarget);
+                // The venue card rides on the row, not this device — every
+                // member reads the same picks and prices.
+                await sendAiReply(cleaned, persona, replyTarget, reply.places_data);
                 // Count this against the free user's daily Atlas quota.
                 await incrementAtlasCount();
             } catch (err) {
@@ -570,7 +659,10 @@ export default function GoalChatScreen() {
                 });
             }
         },
-        [fetchGroupContext, goalName, messages, profiles, sendAiReply, senderIds, user?.id],
+        [
+            contributors.length, fetchGroupContext, goalMeta?.currency_code, goalName, messages,
+            nearbyEnabled, profiles, sendAiReply, senderIds, user?.id, viewerIsPro,
+        ],
     );
 
     // Active @mention token under the caret — drives the autocomplete popup.
@@ -935,6 +1027,10 @@ export default function GoalChatScreen() {
             const headline = isAi && item.body ? pickHeadlineAmount(item.body, currencySymbol) : null;
             const hasBody = !!item.body && item.body.length > 0;
             const hasAttachments = !!item.attachments && item.attachments.length > 0;
+            // Nearby venue card — validated on every render because this jsonb
+            // blob is read straight out of the row, and PlacesCard renders the
+            // prices verbatim.
+            const placesData = isAi ? normalizeNearbyPlacesData(item.places_data) : null;
 
             // Date divider above the OLDEST message of each day. The list is
             // inverted + sorted DESC, so messages[index+1] is the next-older
@@ -1064,6 +1160,14 @@ export default function GoalChatScreen() {
                                     {headline ? <TransactionChip amount={headline} /> : null}
                                     {item.pending ? <Text style={styles.pending}>sending…</Text> : null}
                                 </Pressable>
+                                {placesData ? (
+                                    <PlacesCard
+                                        data={placesData}
+                                        currencySymbol={currencySymbol}
+                                        containerStyle={styles.placesCard}
+                                        testID="group-places-card"
+                                    />
+                                ) : null}
                                 {showReceipt ? (
                                     <Text style={styles.receipt} testID="message-receipt">
                                         {receiptLabel}
@@ -1352,6 +1456,36 @@ export default function GoalChatScreen() {
                     >
                         <Plus size={22} color={C.muted} />
                     </Pressable>
+                    {/* Group Nearby pin — Pro members arm live location so
+                        @atlas can search real venues for the whole table; free
+                        members see a locked pin that opens the paywall. */}
+                    <Pressable
+                        onPress={handleNearbyTogglePress}
+                        disabled={nearbyRequesting}
+                        style={[styles.nearbyBtn, viewerIsPro === true && nearbyEnabled && styles.nearbyBtnActive]}
+                        accessibilityRole="button"
+                        accessibilityLabel={translateUiString(
+                            viewerIsPro === true
+                                ? (nearbyEnabled ? 'Turn off nearby recommendations' : 'Turn on nearby recommendations')
+                                : 'Nearby recommendations — Pro feature',
+                        )}
+                        testID="chat-nearby-button"
+                    >
+                        {nearbyRequesting ? (
+                            <ActivityIndicator size="small" color={C.muted} />
+                        ) : (
+                            <MapPin
+                                size={20}
+                                color={viewerIsPro === true && nearbyEnabled ? C.mint : C.muted}
+                                strokeWidth={2}
+                            />
+                        )}
+                        {viewerIsPro !== true && !nearbyRequesting && (
+                            <View style={styles.nearbyLockBadge}>
+                                <Lock size={9} color={C.bg} strokeWidth={3} />
+                            </View>
+                        )}
+                    </Pressable>
                     <TextInput
                         ref={inputRef}
                         value={input}
@@ -1587,6 +1721,41 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
         backgroundColor: C.surfaceHigh,
+    },
+    // Group Nearby pin — same 38pt round chrome as the attach button so the
+    // composer reads as one row of affordances.
+    nearbyBtn: {
+        width: 38,
+        height: 38,
+        borderRadius: 19,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: C.surfaceHigh,
+        borderWidth: 1,
+        borderColor: 'transparent',
+    },
+    nearbyBtnActive: {
+        borderColor: C.mint,
+        backgroundColor: 'rgba(78, 222, 163, 0.12)',
+    },
+    nearbyLockBadge: {
+        position: 'absolute',
+        right: 2,
+        bottom: 2,
+        width: 14,
+        height: 14,
+        borderRadius: 7,
+        backgroundColor: C.amber,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    // The venue card sits under the AI bubble and fills the message column —
+    // PlacesCard's own 90% default is sized for the full-width Atlas list.
+    placesCard: {
+        width: '100%',
+        alignSelf: 'stretch',
+        marginTop: 6,
+        marginBottom: 0,
     },
     composerInput: {
         flex: 1,

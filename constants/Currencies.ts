@@ -101,7 +101,10 @@ export function countryByValue(value: string | null | undefined) {
 
 /** Region-aware currency for UK-specific surfaces (monthly review, strategic audit). */
 export function getReviewCurrencyCode(walletCurrency: CurrencyCode, isUk: boolean): CurrencyCode {
-    return isUk ? 'GBP' : walletCurrency;
+    // The UK pin only holds while the wallet itself is GBP. A UK-region user who
+    // explicitly switched their wallet to another currency must see the review in
+    // that currency — pinning to GBP here rendered £ next to converted numbers.
+    return isUk && walletCurrency === 'GBP' ? 'GBP' : walletCurrency;
 }
 
 // Each supported region has a unique currency, so the chosen currency uniquely

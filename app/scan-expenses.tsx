@@ -13,7 +13,7 @@ import {
     ScanLine, ShieldCheck, Sparkles, TriangleAlert, Users, X,
 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Keyboard, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from '../components/Pressable';
 import { TextInput } from '../components/TextInput';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -363,142 +363,147 @@ export default function ScanExpensesScreen() {
 
                 {(step === 'review' || step === 'saving') && (
                     <>
-                        <ScrollView
-                            contentContainerStyle={styles.reviewContent}
-                            keyboardShouldPersistTaps="handled"
-                            showsVerticalScrollIndicator={false}
+                        <KeyboardAvoidingView
+                            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                            style={styles.keyboardAvoider}
                         >
-                            <Text style={styles.reviewCount}>
-                                Found {rows.length} transaction{rows.length === 1 ? '' : 's'} — tap any detail to edit.
-                            </Text>
+                            <ScrollView
+                                contentContainerStyle={styles.reviewContent}
+                                keyboardShouldPersistTaps="handled"
+                                showsVerticalScrollIndicator={false}
+                            >
+                                <Text style={styles.reviewCount}>
+                                    Found {rows.length} transaction{rows.length === 1 ? '' : 's'} — tap any detail to edit.
+                                </Text>
 
-                            {/* Default account applied to all expense rows */}
-                            {bankAccounts.length > 0 && (
-                                <View style={styles.allAccountsBlock}>
-                                    <Text style={styles.label}>Pay everything from</Text>
-                                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.accountChipRow} keyboardShouldPersistTaps="handled">
-                                        <Pressable style={styles.accountChip} onPress={() => setAllAccounts(null)} accessibilityRole="button">
-                                            <Text style={styles.accountChipText}>Wallet</Text>
-                                        </Pressable>
-                                        {bankAccounts.map((account) => (
-                                            <Pressable key={account.id} style={styles.accountChip} onPress={() => setAllAccounts(account.id)} accessibilityRole="button">
-                                                <Text style={styles.accountChipText} numberOfLines={1}>{accountDisplayLabel(account)}</Text>
+                                {/* Default account applied to all expense rows */}
+                                {bankAccounts.length > 0 && (
+                                    <View style={styles.allAccountsBlock}>
+                                        <Text style={styles.label}>Pay everything from</Text>
+                                        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.accountChipRow} keyboardShouldPersistTaps="handled">
+                                            <Pressable style={styles.accountChip} onPress={() => setAllAccounts(null)} accessibilityRole="button">
+                                                <Text style={styles.accountChipText}>Wallet</Text>
                                             </Pressable>
-                                        ))}
-                                    </ScrollView>
-                                    <Text style={styles.allAccountsHint}>Sets every expense at once — you can still change rows individually below.</Text>
-                                </View>
-                            )}
+                                            {bankAccounts.map((account) => (
+                                                <Pressable key={account.id} style={styles.accountChip} onPress={() => setAllAccounts(account.id)} accessibilityRole="button">
+                                                    <Text style={styles.accountChipText} numberOfLines={1}>{accountDisplayLabel(account)}</Text>
+                                                </Pressable>
+                                            ))}
+                                        </ScrollView>
+                                        <Text style={styles.allAccountsHint}>Sets every expense at once — you can still change rows individually below.</Text>
+                                    </View>
+                                )}
 
-                            {rows.map((row) => {
-                                const categoryDef = CATEGORIES.find((c) => c.name === row.category);
-                                return (
-                                    <View key={row.id} style={[styles.rowCard, !row.included && styles.rowCardExcluded]}>
-                                        <View style={styles.rowTop}>
-                                            <Pressable
-                                                onPress={() => {
-                                                    updateRow(row.id, { included: !row.included });
-                                                    Haptics.selectionAsync().catch(() => {});
-                                                }}
-                                                style={[styles.includeToggle, row.included && styles.includeToggleOn]}
-                                                accessibilityRole="checkbox"
-                                                accessibilityState={{ checked: row.included }}
-                                                accessibilityLabel={`${translateUiString('Include')} ${row.merchant}`}
-                                                hitSlop={8}
-                                            >
-                                                {row.included && <Check size={14} color="#000000" strokeWidth={3} />}
-                                            </Pressable>
-                                            <TextInput
-                                                style={styles.merchantInput}
-                                                value={row.merchant}
-                                                onChangeText={(text) => updateRow(row.id, { merchant: text })}
-                                                maxLength={60}
-                                                placeholder="Name"
-                                                placeholderTextColor={COLORS.textFaint}
-                                                editable={step === 'review'}
-                                            />
-                                            <View style={styles.amountWrap}>
-                                                {/* Tap the sign to flip expense ↔ income when the AI misreads direction. */}
+                                {rows.map((row) => {
+                                    const categoryDef = CATEGORIES.find((c) => c.name === row.category);
+                                    return (
+                                        <View key={row.id} style={[styles.rowCard, !row.included && styles.rowCardExcluded]}>
+                                            <View style={styles.rowTop}>
                                                 <Pressable
-                                                    style={[styles.signToggle, row.direction === 'income' && styles.signToggleIncome]}
                                                     onPress={() => {
-                                                        updateRow(row.id, { direction: row.direction === 'income' ? 'expense' : 'income' });
+                                                        updateRow(row.id, { included: !row.included });
                                                         Haptics.selectionAsync().catch(() => {});
                                                     }}
-                                                    disabled={step !== 'review'}
+                                                    style={[styles.includeToggle, row.included && styles.includeToggleOn]}
+                                                    accessibilityRole="checkbox"
+                                                    accessibilityState={{ checked: row.included }}
+                                                    accessibilityLabel={`${translateUiString('Include')} ${row.merchant}`}
                                                     hitSlop={8}
-                                                    accessibilityRole="button"
-                                                    accessibilityLabel={row.direction === 'income'
-                                                        ? `${row.merchant}: money in. Tap to mark as money out`
-                                                        : `${row.merchant}: money out. Tap to mark as money in`}
                                                 >
-                                                    <Text style={[styles.amountSign, row.direction === 'income' && styles.amountSignIncome]}>
-                                                        {row.direction === 'income' ? '+' : '−'}{currencySymbol}
-                                                    </Text>
+                                                    {row.included && <Check size={14} color="#000000" strokeWidth={3} />}
                                                 </Pressable>
                                                 <TextInput
-                                                    style={styles.amountInput}
-                                                    value={row.amountText}
-                                                    onChangeText={(text) => updateRow(row.id, { amountText: text })}
-                                                    keyboardType="decimal-pad"
+                                                    style={styles.merchantInput}
+                                                    value={row.merchant}
+                                                    onChangeText={(text) => updateRow(row.id, { merchant: text })}
+                                                    maxLength={60}
+                                                    placeholder="Name"
+                                                    placeholderTextColor={COLORS.textFaint}
                                                     editable={step === 'review'}
                                                 />
+                                                <View style={styles.amountWrap}>
+                                                    {/* Tap the sign to flip expense ↔ income when the AI misreads direction. */}
+                                                    <Pressable
+                                                        style={[styles.signToggle, row.direction === 'income' && styles.signToggleIncome]}
+                                                        onPress={() => {
+                                                            updateRow(row.id, { direction: row.direction === 'income' ? 'expense' : 'income' });
+                                                            Haptics.selectionAsync().catch(() => {});
+                                                        }}
+                                                        disabled={step !== 'review'}
+                                                        hitSlop={8}
+                                                        accessibilityRole="button"
+                                                        accessibilityLabel={row.direction === 'income'
+                                                            ? `${row.merchant}: money in. Tap to mark as money out`
+                                                            : `${row.merchant}: money out. Tap to mark as money in`}
+                                                    >
+                                                        <Text style={[styles.amountSign, row.direction === 'income' && styles.amountSignIncome]}>
+                                                            {row.direction === 'income' ? '+' : '−'}{currencySymbol}
+                                                        </Text>
+                                                    </Pressable>
+                                                    <TextInput
+                                                        style={styles.amountInput}
+                                                        value={row.amountText}
+                                                        onChangeText={(text) => updateRow(row.id, { amountText: text })}
+                                                        keyboardType="decimal-pad"
+                                                        editable={step === 'review'}
+                                                    />
+                                                </View>
                                             </View>
-                                        </View>
 
-                                        <View style={styles.rowMeta}>
-                                            <Pressable
-                                                style={styles.metaPill}
-                                                onPress={() => setPickerRow({ id: row.id, kind: 'category' })}
-                                                accessibilityRole="button"
-                                                accessibilityLabel={`${translateUiString('Category:')} ${row.category}. ${translateUiString('Tap to change')}`}
-                                            >
-                                                <Text style={styles.metaPillText}>{categoryDef?.emoji ?? '📦'} {row.category}</Text>
-                                                <ChevronDown size={12} color={COLORS.textMuted} />
-                                            </Pressable>
-                                            {row.direction === 'expense' && (
+                                            <View style={styles.rowMeta}>
                                                 <Pressable
                                                     style={styles.metaPill}
-                                                    onPress={() => setPickerRow({ id: row.id, kind: 'account' })}
+                                                    onPress={() => setPickerRow({ id: row.id, kind: 'category' })}
                                                     accessibilityRole="button"
-                                                    accessibilityLabel={`${translateUiString('Pay from:')} ${accountLabelFor(row.bankAccountId)}. ${translateUiString('Tap to change')}`}
+                                                    accessibilityLabel={`${translateUiString('Category:')} ${row.category}. ${translateUiString('Tap to change')}`}
                                                 >
-                                                    <Text style={styles.metaPillText} numberOfLines={1}>{accountLabelFor(row.bankAccountId)}</Text>
+                                                    <Text style={styles.metaPillText}>{categoryDef?.emoji ?? '📦'} {row.category}</Text>
                                                     <ChevronDown size={12} color={COLORS.textMuted} />
                                                 </Pressable>
-                                            )}
-                                            <Pressable
-                                                style={styles.metaPill}
-                                                onPress={() => setPickerRow({ id: row.id, kind: 'date' })}
-                                                disabled={step !== 'review'}
-                                                accessibilityRole="button"
-                                                accessibilityLabel={`${translateUiString('Date:')} ${row.dateISO}. ${translateUiString('Tap to change')}`}
-                                            >
-                                                <Text style={styles.metaPillText}>{row.dateISO}</Text>
-                                                <ChevronDown size={12} color={COLORS.textMuted} />
-                                            </Pressable>
-                                        </View>
+                                                {row.direction === 'expense' && (
+                                                    <Pressable
+                                                        style={styles.metaPill}
+                                                        onPress={() => setPickerRow({ id: row.id, kind: 'account' })}
+                                                        accessibilityRole="button"
+                                                        accessibilityLabel={`${translateUiString('Pay from:')} ${accountLabelFor(row.bankAccountId)}. ${translateUiString('Tap to change')}`}
+                                                    >
+                                                        <Text style={styles.metaPillText} numberOfLines={1}>{accountLabelFor(row.bankAccountId)}</Text>
+                                                        <ChevronDown size={12} color={COLORS.textMuted} />
+                                                    </Pressable>
+                                                )}
+                                                <Pressable
+                                                    style={styles.metaPill}
+                                                    onPress={() => setPickerRow({ id: row.id, kind: 'date' })}
+                                                    disabled={step !== 'review'}
+                                                    accessibilityRole="button"
+                                                    accessibilityLabel={`${translateUiString('Date:')} ${row.dateISO}. ${translateUiString('Tap to change')}`}
+                                                >
+                                                    <Text style={styles.metaPillText}>{row.dateISO}</Text>
+                                                    <ChevronDown size={12} color={COLORS.textMuted} />
+                                                </Pressable>
+                                            </View>
 
-                                        {row.duplicate && (
-                                            <View style={styles.dupeStrip}>
-                                                <TriangleAlert size={13} color={COLORS.amber} />
-                                                <Text style={styles.dupeText}>
-                                                    {row.duplicateReason === 'history'
-                                                        ? 'Looks like something you already logged — excluded for now.'
-                                                        : 'Appears twice in your screenshots — excluded for now.'}
-                                                </Text>
-                                            </View>
-                                        )}
-                                        {!row.duplicate && row.confidence < 0.6 && (
-                                            <View style={styles.dupeStrip}>
-                                                <TriangleAlert size={13} color={COLORS.amber} />
-                                                <Text style={styles.dupeText}>Hard to read — double-check the name and amount.</Text>
-                                            </View>
-                                        )}
-                                    </View>
-                                );
-                            })}
-                        </ScrollView>
+                                            {row.duplicate && (
+                                                <View style={styles.dupeStrip}>
+                                                    <TriangleAlert size={13} color={COLORS.amber} />
+                                                    <Text style={styles.dupeText}>
+                                                        {row.duplicateReason === 'history'
+                                                            ? 'Looks like something you already logged — excluded for now.'
+                                                            : 'Appears twice in your screenshots — excluded for now.'}
+                                                    </Text>
+                                                </View>
+                                            )}
+                                            {!row.duplicate && row.confidence < 0.6 && (
+                                                <View style={styles.dupeStrip}>
+                                                    <TriangleAlert size={13} color={COLORS.amber} />
+                                                    <Text style={styles.dupeText}>Hard to read — double-check the name and amount.</Text>
+                                                </View>
+                                            )}
+                                        </View>
+                                    );
+                                })}
+                            </ScrollView>
+                        </KeyboardAvoidingView>
 
                         {/* Sticky footer CTA */}
                         <View style={styles.footer}>
@@ -694,6 +699,7 @@ export default function ScanExpensesScreen() {
 
 const styles = StyleSheet.create({
     safe: { flex: 1, backgroundColor: COLORS.bg },
+    keyboardAvoider: { flex: 1 },
     header: {
         flexDirection: 'row',
         alignItems: 'center',

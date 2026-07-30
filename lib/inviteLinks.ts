@@ -13,7 +13,7 @@
 // Producers (the share sheet) should prefer the HTTPS form; consumers (the
 // deep-link handler) accept both.
 
-export type InviteKind = 'split' | 'goal';
+export type InviteKind = 'split' | 'goal' | 'challenge';
 
 const WEB_HOST = 'https://stash.astraai.co.uk';
 
@@ -34,9 +34,21 @@ export function buildInviteUrl(kind: InviteKind, code: string): string {
  */
 export function buildSchemeUrl(kind: InviteKind, code: string): string {
     const clean = code.trim().toUpperCase();
-    const path = kind === 'split' ? 'join-split' : 'join-goal';
+    const path = SCHEME_PATH[kind];
     return `stashai://${path}/${encodeURIComponent(clean)}`;
 }
+
+const SCHEME_PATH: Record<InviteKind, string> = {
+    split: 'join-split',
+    goal: 'join-goal',
+    challenge: 'join-challenge',
+};
+
+const KIND_LABEL: Record<InviteKind, string> = {
+    split: 'split bill',
+    goal: 'savings goal',
+    challenge: 'challenge',
+};
 
 /**
  * Compose the share-sheet message body. Includes both the HTTPS link
@@ -49,7 +61,7 @@ export function buildShareMessage(opts: {
     title: string;
 }): string {
     const url = buildInviteUrl(opts.kind, opts.code);
-    const kindLabel = opts.kind === 'split' ? 'split bill' : 'savings goal';
+    const kindLabel = KIND_LABEL[opts.kind];
     return [
         `Join my ${kindLabel} "${opts.title}" on Stash AI:`,
         url,
@@ -80,7 +92,8 @@ export function parseInviteUrl(rawUrl: string): ParsedInvite | null {
         const k = url.match(/[?&]k=([a-z]+)/i)?.[1]?.toLowerCase();
         // Default to 'split' — we'll route split codes to the split route
         // and the route file itself resolves whether the code is valid.
-        const kind: InviteKind = k === 'goal' ? 'goal' : 'split';
+        const kind: InviteKind =
+            k === 'goal' ? 'goal' : k === 'challenge' ? 'challenge' : 'split';
         return { kind, code };
     }
 
@@ -93,6 +106,10 @@ export function parseInviteUrl(rawUrl: string): ParsedInvite | null {
     const goalMatch = url.match(/^stashai:\/\/join-goal\/([A-Z0-9]{1,10})/i);
     if (goalMatch) return { kind: 'goal', code: goalMatch[1].toUpperCase() };
 
+    // stashai://join-challenge/<CODE>
+    const challengeMatch = url.match(/^stashai:\/\/join-challenge\/([A-Z0-9]{1,10})/i);
+    if (challengeMatch) return { kind: 'challenge', code: challengeMatch[1].toUpperCase() };
+
     return null;
 }
 
@@ -101,7 +118,5 @@ export function parseInviteUrl(rawUrl: string): ParsedInvite | null {
  * should `router.push()` once the user is authenticated.
  */
 export function routeForInvite(invite: ParsedInvite): string {
-    return invite.kind === 'split'
-        ? `/join-split/${invite.code}`
-        : `/join-goal/${invite.code}`;
+    return `/${SCHEME_PATH[invite.kind]}/${invite.code}`;
 }

@@ -1,180 +1,187 @@
-import { Link } from 'expo-router';
-import { useCallback, useRef, useState } from 'react';
-import { ActivityIndicator, Image, Keyboard, KeyboardAvoidingView, Platform, StyleSheet, TouchableWithoutFeedback, View } from 'react-native';
+// Sign-in — same canvas and primitives as sign-up, minus the brand mark.
+//
+// Returning users have already seen the mark; what they need here is the two
+// fields and a way out if they've forgotten the password. "Forgot password?"
+// sits under the password field, right-aligned, because it belongs to that
+// field rather than to the form as a whole.
+
+import { useRouter } from 'expo-router';
+import { Lock, Mail } from 'lucide-react-native';
+import { useRef, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
+import {
+    AuthButton,
+    AuthDivider,
+    AuthError,
+    AuthField,
+    AuthFieldValid,
+    AuthFooter,
+    AuthScreen,
+    AuthSocialButtons,
+    AuthSpacer,
+    AuthSubtitle,
+    AuthTitle,
+} from '../../components/auth/AuthUI';
 import { Pressable } from '../../components/Pressable';
-import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
-import { SocialAuthButtons } from '../../components/SocialAuthButtons';
+import { TextInput } from '../../components/TextInput';
+import { accent, spacing, type as typeScale } from '../../constants/designTokens';
 import { useAuth } from '../../context/AuthContext';
-import { authStyles } from '../../styles/authStyles';
+import { isValidEmail } from '../../lib/authValidation';
 
 export default function LoginScreen() {
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
-    const [hidePassword, setHidePassword] = useState(true);
-    const { signIn } = useAuth();
+    const { signIn, signInWithGoogle, signInWithApple } = useAuth();
+    const router = useRouter();
     const passwordRef = useRef<TextInput>(null);
 
-    const onEmailChange = useCallback((text: string) => setEmail(text), []);
-    const onPasswordChange = useCallback((text: string) => setPassword(text), []);
+    const emailValid = isValidEmail(email);
+    const canSubmit = emailValid && password.length > 0;
 
     const handleLogin = async () => {
+        if (loading) return;
         setError('');
-        if (!email || !password) {
-            setError('Please fill in all fields');
+        if (!canSubmit) {
+            setError(
+                emailValid ? 'Enter your password to continue.' : 'Enter a valid email address.',
+            );
             return;
         }
-
-        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-        if (!emailRegex.test(email)) {
-            setError('Please enter a valid email address');
-            return;
-        }
-
         setLoading(true);
-        const { error: signInError } = await signIn(email, password);
-        setLoading(false);
+        try {
+            const { error: signInError } = await signIn(email.trim(), password);
+            if (signInError) setError(signInError.message);
+        } catch (e) {
+            setError(e instanceof Error ? e.message : 'Something went wrong. Please try again.');
+        } finally {
+            // signInWithPassword rethrows non-AuthError failures (network, etc.)
+            // rather than returning { error }, so this has to be a finally.
+            setLoading(false);
+        }
+    };
 
-        if (signInError) {
-            setError(signInError.message);
+    const handleSocial = async (provider: 'apple' | 'google') => {
+        setError('');
+        try {
+            const { error: socialError } =
+                provider === 'apple' ? await signInWithApple() : await signInWithGoogle();
+            if (socialError) setError(socialError.message);
+        } catch (e) {
+            setError(e instanceof Error ? e.message : 'Something went wrong. Please try again.');
         }
     };
 
     return (
-        <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-            style={authStyles.container}
-        >
-            <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
-                <View style={authStyles.inner}>
-                    {/* Logo */}
-                    <View style={authStyles.logoContainer}>
-                        <Image
-                            source={require('../../assets/images/logo-mark.png')}
-                            style={authStyles.logo}
-                        />
-                        <Text style={styles.title}>Stash AI</Text>
-                        <Text style={authStyles.subtitle}>Welcome back</Text>
-                    </View>
+        <AuthScreen>
+            <View style={styles.header}>
+                <AuthTitle>Welcome back</AuthTitle>
+                <AuthSubtitle>Log in and your plan picks up where it left off.</AuthSubtitle>
+            </View>
 
-                    {/* Social Sign-In */}
-                    <SocialAuthButtons onError={setError} />
-
-                    {/* Form */}
-                    <View style={authStyles.form}>
-                        <TextInput
-                            style={authStyles.input}
-                            placeholder="Email"
-                            placeholderTextColor="#666666"
-                            value={email}
-                            onChangeText={onEmailChange}
-                            autoCapitalize="none"
-                            keyboardType="email-address"
-                            autoCorrect={false}
-                            returnKeyType="next"
-                            submitBehavior="submit"
-                            onSubmitEditing={() => passwordRef.current?.focus()}
-                            accessible={true}
-                            accessibilityLabel="Email address"
-                        />
-                        <View style={authStyles.inputRow}>
-                            <TextInput
-                                ref={passwordRef}
-                                style={authStyles.inputField}
-                                placeholder="Password"
-                                placeholderTextColor="#666666"
-                                value={password}
-                                onChangeText={onPasswordChange}
-                                secureTextEntry={hidePassword}
-                                autoCorrect={false}
-                                autoCapitalize="none"
-                                spellCheck={false}
-                                textContentType="password"
-                                autoComplete="password"
-                                keyboardType={hidePassword ? 'default' : 'visible-password'}
-                                returnKeyType="go"
-                                onSubmitEditing={handleLogin}
-                                accessible={true}
-                                accessibilityLabel="Password"
-                            />
-                            <Pressable
-                                style={authStyles.inputToggle}
-                                onPress={() => setHidePassword((prev) => !prev)}
-                                accessible={true}
-                                accessibilityRole="button"
-                                accessibilityLabel={hidePassword ? 'Show password' : 'Hide password'}
-                            >
-                                <Text style={authStyles.inputToggleText}>
-                                    {hidePassword ? 'Show' : 'Hide'}
-                                </Text>
-                            </Pressable>
-                        </View>
-
-                        {error ? (
-                            <View style={authStyles.errorContainer}>
-                                <Text style={authStyles.errorText}>{error}</Text>
-                            </View>
-                        ) : null}
-
-                        <Pressable
-                            style={[authStyles.button, loading && authStyles.buttonDisabled]}
-                            onPress={handleLogin}
-                            disabled={loading}
-                            accessible={true}
-                            accessibilityRole="button"
-                            accessibilityLabel="Sign in"
-                        >
-                            {loading ? (
-                                <ActivityIndicator color="#000000" />
-                            ) : (
-                                <Text style={authStyles.buttonText}>Sign In</Text>
-                            )}
-                        </Pressable>
-                    </View>
-
-                    {/* Forgot Password */}
-                    <View style={styles.forgotRow}>
-                        <Link href="/(auth)/forgot-password" asChild>
-                            <Pressable
-                                accessible={true}
-                                accessibilityRole="link"
-                                accessibilityLabel="Forgot password"
-                            >
-                                <Text style={authStyles.link}>Forgot Password?</Text>
-                            </Pressable>
-                        </Link>
-                    </View>
-
-                    {/* Footer */}
-                    <View style={authStyles.footer}>
-                        <Text style={authStyles.footerText}>Don&apos;t have an account? </Text>
-                        <Link href="/(auth)/signup" asChild>
-                            <Pressable
-                                accessible={true}
-                                accessibilityRole="link"
-                                accessibilityLabel="Create an account"
-                            >
-                                <Text style={authStyles.link}>Sign Up</Text>
-                            </Pressable>
-                        </Link>
-                    </View>
+            <View style={styles.form}>
+                <AuthField
+                    label="Email"
+                    icon={Mail}
+                    placeholder="you@email.com"
+                    value={email}
+                    onChangeText={setEmail}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    autoComplete="email"
+                    textContentType="emailAddress"
+                    keyboardType="email-address"
+                    returnKeyType="next"
+                    submitBehavior="submit"
+                    onSubmitEditing={() => passwordRef.current?.focus()}
+                    trailing={emailValid ? <AuthFieldValid /> : null}
+                />
+                <View>
+                    <AuthField
+                        ref={passwordRef}
+                        label="Password"
+                        icon={Lock}
+                        secure
+                        placeholder="Your password"
+                        value={password}
+                        onChangeText={setPassword}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        spellCheck={false}
+                        autoComplete="password"
+                        textContentType="password"
+                        returnKeyType="go"
+                        onSubmitEditing={handleLogin}
+                    />
+                    <Pressable
+                        style={styles.forgotRow}
+                        hitSlop={8}
+                        onPress={() => router.push('/(auth)/forgot-password')}
+                        accessibilityRole="link"
+                        accessibilityLabel="Forgot password"
+                    >
+                        <Text style={styles.forgotText}>Forgot password?</Text>
+                    </Pressable>
                 </View>
-            </TouchableWithoutFeedback>
-        </KeyboardAvoidingView>
+            </View>
+
+            {error ? (
+                <View style={styles.errorSlot}>
+                    <AuthError message={error} />
+                </View>
+            ) : null}
+
+            <AuthButton
+                title="Log in"
+                onPress={handleLogin}
+                loading={loading}
+                disabled={!canSubmit}
+                style={error ? styles.actionAfterError : styles.action}
+            />
+
+            <AuthDivider />
+
+            <AuthSocialButtons
+                onApple={() => handleSocial('apple')}
+                onGoogle={() => handleSocial('google')}
+            />
+
+            <AuthSpacer />
+
+            <AuthFooter
+                prompt="New to Stash?"
+                action="Create an account"
+                onPress={() => router.replace('/(auth)/signup')}
+            />
+        </AuthScreen>
     );
 }
 
 const styles = StyleSheet.create({
-    title: {
-        fontSize: 28,
-        fontWeight: 'bold',
-        color: '#FFFFFF',
-        textAlign: 'center',
+    header: {
+        marginTop: spacing.markToTitle,
+    },
+    form: {
+        marginTop: spacing.subtitleToForm,
+        gap: spacing.field,
     },
     forgotRow: {
-        alignItems: 'center',
-        marginTop: 12,
+        alignSelf: 'flex-end',
+        marginTop: 8,
+    },
+    forgotText: {
+        ...typeScale.label,
+        color: accent.light,
+    },
+    errorSlot: {
+        marginTop: spacing.formToAction,
+    },
+    action: {
+        marginTop: spacing.formToAction,
+    },
+    actionAfterError: {
+        marginTop: spacing.field,
     },
 });

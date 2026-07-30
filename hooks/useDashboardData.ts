@@ -24,6 +24,7 @@ import { supabase } from '../lib/supabase';
 import { isCountableIncome, isCountableSpend, isForeignLinkedTxn } from '../lib/transactionFilters';
 import { calculateDailySafeToSpend, daysUntilPayday, getPayCycle } from '../utils/payCycle';
 import { deriveLiquidCash, deriveSafeToSpend } from '../lib/safeToSpend';
+import { loadGoalReserveInputs } from '../lib/goalReserveLoader';
 import { manualWalletFromProfile } from '../lib/wallet';
 
 export interface DashboardData {
@@ -412,9 +413,14 @@ export function useDashboardData() {
                 // every surface reserves identically.
                 supabase
                     .from('subscriptions')
-                    .select('amount, cycle, billing_day, next_billing_date, is_active, is_sample, currency_code, is_bnpl, bnpl_installment_count, bnpl_installments_paid')
+                    .select('merchant, amount, cycle, billing_day, next_billing_date, is_active, is_sample, currency_code, is_bnpl, bnpl_installment_count, bnpl_installments_paid')
                     .eq('user_id', user.id)
                     .eq('is_active', true),
+                // Goals + the viewer's shared-goal priorities feed the
+                // priority-weighted target reservation (lib/goalReserve.ts).
+                // Shared via loadGoalReserveInputs so the dashboard, Atlas and
+                // Solon can never reserve for different targets.
+                loadGoalReserveInputs(user.id),
             ] as const);
 
             const [profile, independentResults] = await Promise.all([profilePromise, independentPromise]);
@@ -508,6 +514,7 @@ export function useDashboardData() {
                 { data: recentFeedRows },
                 { data: cardTx30dRaw },
                 { data: activeSubsRaw, error: subsError },
+                goalReserveInputs,
             ] = independentResults;
 
             const { data: transactions, error: txError } = await supabase
@@ -637,6 +644,13 @@ export function useDashboardData() {
                     cashAccounts: bankRows,
                     homeCurrency,
                 }),
+                // Priority-weighted target reservation: each active DATED goal's
+                // required daily contribution, weighted by its priority, comes
+                // off the allowance (capped — see lib/goalReserve.ts). Computed
+                // on REMAINING only, so goal money already moved out of the
+                // wallet above is never charged a second time.
+                goals: goalReserveInputs.goals,
+                goalPriorityPrefs: goalReserveInputs.prefs,
             });
 
             // Calculate Total Spent This Month (sum of real outflows).
@@ -816,7 +830,11 @@ export function useDashboardData() {
                 })
                 .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
             const isYesterdayInPayCycle = yesterday >= payCycle.cycleStart;
-            const spentBeforeYesterday = totalSpentThisPayCycle - todaySpending - yesterdaySpending;
+            // Gross (todayTotalSpending), not the discretionary `todaySpending`:
+            // a tracked subscription charge is still real money out of the
+            // cycle, so netting it out here would overstate spend-before-
+            // yesterday and fake a downward trend arrow on charge day.
+            const spentBeforeYesterday = totalSpentThisPayCycle - sts.todayTotalSpending - yesterdaySpending;
             const daysRemainingYesterday = daysUntilPayday(yesterday, payCycle.nextPayday);
             // Yesterday safe-to-spend is undefined for stretch-mode users — there's no cycle.
             const yesterdaySafeToSpend: number | undefined = isStretchMode

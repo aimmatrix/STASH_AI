@@ -2,6 +2,7 @@ import React from 'react';
 import { FlatList, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
+import { useCurrency } from '../context/CurrencyContext';
 
 // Dummy data for testing
 const DUMMY_TRANSACTIONS = [
@@ -11,6 +12,7 @@ const DUMMY_TRANSACTIONS = [
 ];
 
 export default function CompactTransactionList({ transactions = DUMMY_TRANSACTIONS }: { transactions?: typeof DUMMY_TRANSACTIONS }) {
+    const { formatMoney } = useCurrency();
 
     const renderItem = ({ item }: { item: typeof DUMMY_TRANSACTIONS[0] }) => {
         const isIncome = item.amount > 0;
@@ -33,7 +35,7 @@ export default function CompactTransactionList({ transactions = DUMMY_TRANSACTIO
                         <Text style={styles.badgeText}>{item.category}</Text>
                     </View>
                     <Text style={[styles.amount, isIncome ? styles.incomeText : styles.expenseText]}>
-                        {isIncome ? '+' : ''}£{Math.abs(item.amount).toFixed(2)}
+                        {isIncome ? '+' : ''}{formatMoney(Math.abs(item.amount))}
                     </Text>
                 </View>
             </Pressable>

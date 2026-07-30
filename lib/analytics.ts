@@ -48,6 +48,20 @@ export function identifyUser(
   });
 }
 
+/**
+ * Stamp `income_mode` as a person property so every funnel can be segmented by
+ * how money reaches the user. Called whenever the mode is resolved or changed
+ * (see hooks/useIncomeMode.ts) rather than at sign-in, because the mode lives on
+ * the profile and isn't known at identify time.
+ */
+export function setIncomeModeProperty(userId: string, incomeMode: string): void {
+  try {
+    identifyUser(userId, { income_mode: incomeMode });
+  } catch {
+    // Analytics must never crash the app
+  }
+}
+
 // ─── Track ───────────────────────────────────────────────────────────────────
 
 /**
@@ -81,6 +95,21 @@ export const Analytics = {
     track('onboarding_completed', props),
   onboardingStepCompleted: (step: string) =>
     track('onboarding_step_completed', { step }),
+  onboardingMoneySourcesSelected: (props: { sources: string[]; derived_mode: string }) =>
+    track('onboarding_money_sources_selected', {
+      sources: props.sources,
+      derived_mode: props.derived_mode,
+    }),
+
+  // Income mode — `surface` is where the change was made ('onboarding' | 'profile' | 'catch_up_card').
+  incomeModeChanged: (props: { from: string; to: string; surface: string }) =>
+    track('income_mode_changed', props),
+
+  // Which copy register the user is actually reading, fired once per session on
+  // first resolution of the mode. Lets retention be compared across copy modes
+  // (salary wording vs the __nosalary variants) rather than inferred.
+  copyModeActive: (props: { income_mode: string; non_salary_copy: boolean }) =>
+    track('copy_mode_active', props),
 
   // Activation — the first genuine value moment. Prefer markActivatedOnce()
   // (below) at call sites so this fires exactly once per install.
@@ -99,18 +128,138 @@ export const Analytics = {
     track('pot_deposited', { amount_band: amountBand(props.amount) }),
   potWithdrawn: (props: { amount: number; pot_name: string; reason?: string }) =>
     track('pot_withdrawn', { amount_band: amountBand(props.amount), reason: props.reason ?? null }),
-  goalCreated: (props?: { is_shared: boolean; has_target_date: boolean; target_amount: number }) =>
+  goalCreated: (props?: { is_shared: boolean; has_target_date: boolean; target_amount: number; priority?: string }) =>
     track(
       'goal_created',
       props && {
         is_shared: props.is_shared,
         has_target_date: props.has_target_date,
         target_amount_band: amountBand(props.target_amount),
+        priority: props.priority ?? 'medium',
       }
     ),
+
+  // Goal priority (high / medium / low). `surface` is where it was set
+  // ('create' | 'goal_detail'); `at_creation` distinguishes the value chosen on
+  // the new-goal form from a later edit. `goalPriorityChanged` fires only when
+  // an existing goal's priority actually moves.
+  goalPrioritySet: (props: { priority: string; surface: string; at_creation: boolean }) =>
+    track('goal_priority_set', props),
+  goalPriorityChanged: (props: { from: string; to: string; surface?: string }) =>
+    track('goal_priority_changed', props),
+  // Fired when a newly created DATED target changes the daily safe-to-spend.
+  // `outcome` is 'accepted' (we reserved what it asked for) or 'unreachable'
+  // (it needed more per day than the user could spare, and we said so). The
+  // ratio of the two is the read on whether people are setting targets they
+  // can actually hit.
+  goalReserveNotice: (props: {
+    outcome: string;
+    priority: string;
+    reserved_per_day: number;
+    required_per_day: number;
+    days_left: number;
+  }) => track('goal_reserve_notice', props),
+  goalReserveAtlasHandoff: (props: { outcome: string; priority: string }) =>
+    track('goal_reserve_atlas_handoff', props),
   goalInviteShared: (props: { invite_code: string }) =>
     track('goal_invite_shared', props),
+
+  // Events — a goal with a date and event framing (lib/goalEvents.ts).
+  //
+  // `weeks_out` is BANDED, not exact: the question worth answering is "do people
+  // plan near or far?", and an exact weeks-out plus a template name is a
+  // fingerprint of the user's calendar. Same reasoning as amountBand().
+  //
+  // Deliberately NOT tracked: `event_pace_recomputed`. The weekly figure is
+  // recomputed on every render of every event card, so an event would emit it
+  // dozens of times a session — pure noise that tells us nothing a
+  // contribution event doesn't already say, at real ingest cost.
+  eventCreated: (props: { template: string; weeks_out: string; amount: number; priority: string }) =>
+    track('event_created', {
+      template: props.template,
+      weeks_out: props.weeks_out,
+      amount_band: amountBand(props.amount),
+      priority: props.priority,
+    }),
+  /** Fired when the user wraps up a passed event from the recap card. */
+  eventCompleted: (props: { funded_pct: number; had_leftover: boolean }) =>
+    track('event_completed', {
+      // Rounded to 5% so it buckets in PostHog without pretending to precision.
+      funded_pct: Math.round(Math.max(0, Math.min(100, props.funded_pct)) / 5) * 5,
+      had_leftover: props.had_leftover,
+    }),
+
+  // Runways — lump-sum countdown budgeting ("£120 until the 15th").
+  // The starting amount is banded like every other figure; `days` and
+  // `pct_left` are shape, not money, so they ship as-is. `income_mode` rides
+  // along because this feature exists for the non-salary cohort and the
+  // adoption split between modes is the whole point of measuring it.
+  runwayCreated: (props: { amount: number; days: number; has_reason: boolean; income_mode: string }) =>
+    track('runway_created', {
+      amount_band: amountBand(props.amount),
+      days: props.days,
+      has_reason: props.has_reason,
+      income_mode: props.income_mode,
+    }),
+  runwayTopup: (props: { amount: number }) =>
+    track('runway_topup', { amount_band: amountBand(props.amount) }),
+  runwayCompleted: (props: { outcome: string; days: number; pct_left: number }) =>
+    track('runway_completed', props),
+  runwayAbandoned: (props: { days: number; day_index: number }) =>
+    track('runway_abandoned', props),
+  runwayWidgetViewed: (props: { pace: string; days_left: number }) =>
+    track('runway_widget_viewed', props),
   subscriptionDetected: () => track('subscription_detected'),
+
+  // Group challenges (lib/challenges.ts) — the engagement engine.
+  //
+  // No amount ever ships from this surface, banded or otherwise. `cap_amount`
+  // is the only money in the feature and it is another member's spending rule,
+  // so it goes through amountBand() like everything else — but note that the
+  // cross-user unit throughout challenges is ✅/❌ and %, never £, and these
+  // events keep that property.
+  //
+  // `via` on challenge_joined is the funnel we actually care about: a 'link'
+  // join from a fresh install is the invited-friend → signup conversion this
+  // feature is meant to drive, and it lines up with the referral events.
+  challengeCreated: (props: {
+    template: string;
+    days: number;
+    member_target: number;
+    cap_amount?: number | null;
+  }) =>
+    track('challenge_created', {
+      template: props.template,
+      days: props.days,
+      member_target: props.member_target,
+      ...(props.cap_amount != null ? { cap_band: amountBand(props.cap_amount) } : {}),
+    }),
+  challengeJoined: (props: { via: 'link' | 'code' | 'push' | 'hub'; template: string }) =>
+    track('challenge_joined', props),
+  challengeDayResult: (props: { passed: boolean; self_reported: boolean; template: string }) =>
+    track('challenge_day_result', props),
+  challengeCompleted: (props: { members: number; completion_rate: number; template: string }) =>
+    track('challenge_completed', props),
+  challengeLeft: (props: { day_index: number; template: string }) =>
+    track('challenge_left', props),
+  challengeInviteShared: (props: { channel: 'share_sheet' | 'friends'; count: number }) =>
+    track('challenge_invite_shared', props),
+
+  // "Get money in" hub (app/get-money.tsx) — the inflow side, for users whose
+  // real problem is that no money is arriving. No amounts leave the device:
+  // ideas carry hand-written content bands, and only their stable ids ship.
+  // `source` tells us whether the dashboard card or profile is doing the work.
+  getMoneyOpened: (props: { income_mode: string; source?: string }) =>
+    track('get_money_opened', {
+      income_mode: props.income_mode,
+      source: props.source ?? 'unknown',
+    }),
+  getMoneyIdeaTapped: (props: { section: string; idea_id: string }) =>
+    track('get_money_idea_tapped', props),
+  // Atlas "Find me money" quick action. `has_high_goal` records whether there
+  // was a HIGH-priority goal to tie the answer back to.
+  atlasFindMoneyUsed: (props: { income_mode: string; has_high_goal: boolean }) =>
+    track('atlas_find_money_used', props),
 
   // Atlas (AI)
   atlasChatOpened: (props?: { persona: 'atlas' | 'solon' }) => track('atlas_chat_opened', props),
@@ -154,9 +303,10 @@ export const Analytics = {
   firstRunHeroCompleted: () => track('first_run_hero_completed'),
   firstWinsCardShown: (props: { initial_progress: number }) =>
     track('first_wins_card_shown', props),
-  firstWinsRowTapped: (props: { row: 'read' | 'expense' }) =>
+  // 'runway' | 'goal' are the non-salary checklist's wins (see FirstWinsCard).
+  firstWinsRowTapped: (props: { row: 'read' | 'expense' | 'runway' | 'goal' }) =>
     track('first_wins_row_tapped', props),
-  firstWinsRowCompleted: (props: { row: 'read' | 'expense' | 'account' }) =>
+  firstWinsRowCompleted: (props: { row: 'read' | 'expense' | 'account' | 'runway' | 'goal' }) =>
     track('first_wins_row_completed', props),
   firstWinsCompleted: () => track('first_wins_completed'),
 
@@ -308,6 +458,15 @@ export const Analytics = {
     track('statement_exported', props),
   dashboardLayoutChanged: (props: { action: string }) =>
     track('dashboard_layout_changed', props),
+  /**
+   * The mode-aware dashboard layout landed for a non-salary user.
+   * was_default=true  → they had no saved layout, so they simply got it.
+   * was_default=false → they had a saved layout (kept intact); this fires when
+   *                     they accept the "try it?" offer, or as the negative
+   *                     case that shows how many customised users we skip.
+   */
+  dashboardLayoutModeApplied: (props: { income_mode: string; was_default: boolean }) =>
+    track('dashboard_layout_mode_applied', props),
   moneyPersonalityViewed: () => track('money_personality_viewed'),
   moneyFormScoreViewed: (props: { band: string; confidence: string }) =>
     track('money_form_score_viewed', props),
@@ -524,7 +683,9 @@ export const Analytics = {
     track('scan_subscription_declined', p),
 
   // Goals save/withdraw funnel — added 2026-07-01.
-  goalSavingsAdded: (p: { is_shared: boolean; source: 'quick_add' | 'custom' | 'detail'; amount_bucket: string }) =>
+  // `priority` is the goal's high/medium/low band, so contribution volume can be
+  // read per band (does marking a goal HIGH actually move money into it?).
+  goalSavingsAdded: (p: { is_shared: boolean; source: 'quick_add' | 'custom' | 'detail'; amount_bucket: string; priority?: string }) =>
     track('goal_savings_added', p),
   goalWithdrawn: (p: { is_shared: boolean }) =>
     track('goal_withdrawn', p),
