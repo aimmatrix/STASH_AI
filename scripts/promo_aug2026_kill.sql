@@ -11,9 +11,12 @@
 -- is_pro a couple of days later. This script exists only for the "we need to
 -- cut it short" case.
 
--- 1. Stop the top-up cron first so no more profiles get pulled into the
---    promo window while we're unwinding it.
+-- 1. Stop the intake paths first so no more profiles get pulled into the
+--    promo window while we're unwinding it: the top-up cron AND the
+--    signup-instant-grant trigger (20260731120000).
 select cron.unschedule('promo-all-pro-topup-aug2026');
+drop trigger if exists trg_promo_grant_on_signup on public.profiles;
+drop function if exists public.promo_grant_on_signup();
 
 -- 2. Conservative restore. Only touches rows whose CURRENT state is exactly
 --    what the promo grant set (i.e. untouched since the grant): restores
