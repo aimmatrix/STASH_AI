@@ -98,8 +98,32 @@ enabled = true
 verify_jwt = false
 entrypoint = "./functions/challenge-daily-eval/index.ts"
 
+# Cron-secret protected (assertCronAuth on LIFECYCLE_CRON_SECRET, falling back to
+# TRUELAYER_CRON_SECRET), so verify_jwt MUST be off — same reason as
+# challenge-daily-eval above. This function was NEVER declared here, and the
+# 2026-07-14 cronAuth redeploy (286962f0) dropped the `--no-verify-jwt` flag,
+# silently flipping it to `true`. Every hourly run 401'd at the gateway
+# (UNAUTHORIZED_INVALID_JWT_FORMAT) from then until 2026-07-31 — the drip was
+# dead for ~20 days and pg_cron still reported "succeeded", because that only
+# records that net.http_post was queued, not the HTTP status. Declared here so a
+# plain `supabase functions deploy lifecycle-push` can't reintroduce it.
+[functions.lifecycle-push]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/lifecycle-push/index.ts"
+
 # User-authenticated (requireAuthenticatedUser) and handles its own OPTIONS/CORS.
 [functions.notify-challenge-invite]
 enabled = true
 verify_jwt = false
 entrypoint = "./functions/notify-challenge-invite/index.ts"
+
+[functions.promo-announce]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/promo-announce/index.ts"
+
+[functions.promo-end-reconcile]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/promo-end-reconcile/index.ts"

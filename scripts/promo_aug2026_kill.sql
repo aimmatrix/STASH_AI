@@ -17,6 +17,11 @@
 select cron.unschedule('promo-all-pro-topup-aug2026');
 drop trigger if exists trg_promo_grant_on_signup on public.profiles;
 drop function if exists public.promo_grant_on_signup();
+-- End-of-promo automation (schedule + cleanup jobs) — not needed if we're
+-- killing early; the restore below does the same work immediately. The
+-- promo-end-reconcile edge function itself can stay deployed (harmless).
+select cron.unschedule('promo-end-reconcile-aug2026');
+select cron.unschedule('promo-cleanup-aug2026');
 
 -- 2. Conservative restore. Only touches rows whose CURRENT state is exactly
 --    what the promo grant set (i.e. untouched since the grant): restores
