@@ -15,6 +15,7 @@ import { Text } from '../../components/Text';
 import { Pressable, Pressable as StashPressable } from '../../components/Pressable';
 import { DashboardCustomizeModal } from '../../components/DashboardCustomizeModal';
 import { NudgeBanner } from '../../components/NudgeBanner';
+import { PromoBanner } from '../../components/PromoBanner';
 import { AddCashModal } from '../../components/AddCashModal';
 import { useDashboardLayout } from '../../hooks/useDashboardLayout';
 import { useFeatureNudge } from '../../hooks/useFeatureNudge';
@@ -2245,6 +2246,8 @@ export default function DashboardScreen() {
             {cardAlertsFetchFailed && cardAlerts.length > 0 ? (
               <ProTileRefreshBanner onRetry={retryCardAlerts} />
             ) : null}
+
+            <PromoBanner />
 
             {/* Hero Section — Wallet Balance + Safe-to-Spend */}
             <View ref={heroRef} collapsable={false} style={styles.hero}>
