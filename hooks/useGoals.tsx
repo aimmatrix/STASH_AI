@@ -106,6 +106,10 @@ function useGoalsStore(enabled: boolean) {
     const [goals, setGoals] = useState<Goal[]>(IS_DEMO ? DEMO_GOALS : []);
     const [loading, setLoading] = useState(!IS_DEMO);
     const [refreshing, setRefreshing] = useState(false);
+    // Single-flight coordination — see fetchGoals below.
+    const goalsInFlightRef = useRef<Promise<void> | null>(null);
+    const goalsRerunRef = useRef(false);
+    const goalsUserRefreshRef = useRef(false);
     const [currencySymbol, setCurrencySymbol] = useState(IS_DEMO ? '£' : '$');
     const [currencyCode, setCurrencyCode] = useState(IS_DEMO ? 'GBP' : 'USD');
     const [viewerUserId, setViewerUserId] = useState<string | null>(null);
@@ -134,13 +138,16 @@ function useGoalsStore(enabled: boolean) {
 
     // ... (rest of the code)
 
-    const fetchGoals = useCallback(async (isRefreshing = false) => {
+    const runFetchGoals = useCallback(async (mode: GoalsFetchMode) => {
         if (!enabled) return; // Inert fallback instance — a provider is supplying the real one.
         if (IS_DEMO) return; // Demo mode — skip all network calls
 
-        if (isRefreshing) {
-            setRefreshing(true);
-        } else {
+        // Only a USER pull drives `refreshing` (raised by fetchGoals, cleared
+        // when the coalesced chain drains); only the first load drives
+        // `loading`. Realtime/event-driven passes are silent — letting them
+        // drive the Goals tab's RefreshControl is the same defect that wedged
+        // the dashboard's (see hooks/useDashboardData.ts).
+        if (mode === 'initial') {
             setLoading(true);
         }
 
@@ -154,7 +161,6 @@ function useGoalsStore(enabled: boolean) {
                 authUserIdRef.current = null;
                 setGoals([]);
                 setLoading(false);
-                setRefreshing(false);
                 return;
             }
 
@@ -228,7 +234,6 @@ function useGoalsStore(enabled: boolean) {
             if (goalsError) {
                 console.error('Error fetching goals:', goalsError);
                 setLoading(false);
-                setRefreshing(false);
                 return;
             }
 
@@ -320,9 +325,47 @@ function useGoalsStore(enabled: boolean) {
             console.error('Error fetching goals:', error);
         } finally {
             setLoading(false);
-            setRefreshing(false);
         }
     }, [enabled]);
+
+    /**
+     * Serialised entry point for every goals refetch — mirrors
+     * hooks/useDashboardData.ts. At most one pass in flight (overlapping
+     * callers join it), one queued follow-up, and the user's spinner raised and
+     * lowered exactly once for the whole chain.
+     */
+    const fetchGoals = useCallback((mode: GoalsFetchMode = 'background'): Promise<void> => {
+        if (!enabled || IS_DEMO) return Promise.resolve();
+
+        if (mode === 'refresh' && !goalsUserRefreshRef.current) {
+            goalsUserRefreshRef.current = true;
+            setRefreshing(true);
+        }
+
+        if (goalsInFlightRef.current) {
+            goalsRerunRef.current = true;
+            return goalsInFlightRef.current;
+        }
+
+        const chain = (async () => {
+            await runFetchGoals(mode);
+            for (let extra = 0; extra < 2; extra += 1) {
+                if (!goalsRerunRef.current) break;
+                goalsRerunRef.current = false;
+                await runFetchGoals('background');
+            }
+            goalsRerunRef.current = false;
+        })().finally(() => {
+            goalsInFlightRef.current = null;
+            if (goalsUserRefreshRef.current) {
+                goalsUserRefreshRef.current = false;
+                setRefreshing(false);
+            }
+        });
+
+        goalsInFlightRef.current = chain;
+        return chain;
+    }, [enabled, runFetchGoals]);
 
     const addSavings = useCallback(async (goalId: string, amount: number): Promise<boolean> => {
         const alertFailure = (message = 'Please try again.'): false => {
@@ -481,7 +524,7 @@ function useGoalsStore(enabled: boolean) {
                 priority: goalsRef.current.find((g) => g.id === goalId)?.priority,
             });
 
-            await fetchGoals(true);
+            await fetchGoals('background');
             return true;
         } catch (error) {
             console.error('Error adding savings:', error);
@@ -514,7 +557,7 @@ function useGoalsStore(enabled: boolean) {
             // DELETE events don't carry user_id (no REPLICA IDENTITY FULL).
             emitGoalsChanged({ reason: 'deleted', goalId });
 
-            await fetchGoals(true);
+            await fetchGoals('background');
             return true;
         } catch (error) {
             console.error('Error deleting goal:', error);
@@ -549,7 +592,7 @@ function useGoalsStore(enabled: boolean) {
 
         // Reconcile either way: on success to pick up any server-side change,
         // on failure to undo the optimistic re-sort.
-        await fetchGoals(true);
+        await fetchGoals('background');
         return ok;
     }, [goals, fetchGoals]);
 
@@ -578,11 +621,11 @@ function useGoalsStore(enabled: boolean) {
 
             if (error) {
                 console.error('Error setting top goal:', error);
-                await fetchGoals(true);
+                await fetchGoals('background');
                 return false;
             }
 
-            await fetchGoals(true);
+            await fetchGoals('background');
             return true;
         } catch (error) {
             console.error('Error setting top goal:', error);
@@ -593,7 +636,7 @@ function useGoalsStore(enabled: boolean) {
     useEffect(() => { goalsRef.current = goals; }, [goals]);
 
     useEffect(() => {
-        fetchGoals();
+        fetchGoals('initial');
     }, [fetchGoals]);
 
     // This store is provided from the root and therefore does NOT unmount on
@@ -621,7 +664,7 @@ function useGoalsStore(enabled: boolean) {
             setSubGoalCounts({});
             setViewerUserId(null);
 
-            if (nextUserId) void fetchGoals();
+            if (nextUserId) void fetchGoals('initial');
         });
 
         return () => { data.subscription.unsubscribe(); };
@@ -632,7 +675,7 @@ function useGoalsStore(enabled: boolean) {
     useEffect(() => {
         if (IS_DEMO || !enabled) return;
         const sub = DeviceEventEmitter.addListener(GOALS_CHANGED_EVENT, () => {
-            fetchGoals(true);
+            fetchGoals('background');
         });
         return () => sub.remove();
     }, [fetchGoals, enabled]);
@@ -646,7 +689,7 @@ function useGoalsStore(enabled: boolean) {
         if (goalsRefetchTimerRef.current) clearTimeout(goalsRefetchTimerRef.current);
         goalsRefetchTimerRef.current = setTimeout(() => {
             goalsRefetchTimerRef.current = null;
-            fetchGoals(true);
+            fetchGoals('background');
         }, 400);
     }, [fetchGoals]);
 
@@ -720,12 +763,14 @@ function useGoalsStore(enabled: boolean) {
                 supabase.removeChannel(channel);
             });
         };
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: depends
-        // on the sorted id-set STRING, not `goals`, so refetches with an unchanged
-        // shared-goal set don't tear down/reopen these channels (see comment above).
+        // NB: intentionally keyed on the sorted id-set STRING, not `goals`, so
+        // refetches with an unchanged shared-goal set don't tear down/reopen
+        // these channels (see comment above). The rule is satisfied as written
+        // now that fetchGoals is stable, so no disable directive is needed.
     }, [scheduleGoalsRefetch, joinedSharedGoalIdsKey, viewerUserId]);
 
-    const refetch = useCallback(() => fetchGoals(true), [fetchGoals]);
+    /** User-visible pull-to-refresh on the Goals tab — owns the spinner. */
+    const refetch = useCallback(() => fetchGoals('refresh'), [fetchGoals]);
 
     return useMemo(
         () => ({ goals, loading, refreshing, currencySymbol, currencyCode, refetch, addSavings, deleteGoal, setTopGoal, updateGoalPriority, subGoalCounts }),
@@ -756,6 +801,13 @@ export function GoalsProvider({ children }: { children: React.ReactNode }) {
  * exactly as they did before. In the app the provider is always present, so the
  * fallback stays inert and costs nothing.
  */
+/**
+ * Who asked for a goals refetch — decides which spinner (if any) it may drive.
+ * 'initial' owns `loading`, 'refresh' owns `refreshing` (the Goals tab's
+ * RefreshControl), 'background' owns nothing and stays invisible.
+ */
+type GoalsFetchMode = 'initial' | 'refresh' | 'background';
+
 export function useGoals(): GoalsApi {
     const shared = useContext(GoalsContext);
     const fallback = useGoalsStore(shared === null);
