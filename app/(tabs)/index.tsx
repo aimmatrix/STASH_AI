@@ -16,6 +16,7 @@ import { Pressable, Pressable as StashPressable } from '../../components/Pressab
 import { DashboardCustomizeModal } from '../../components/DashboardCustomizeModal';
 import { NudgeBanner } from '../../components/NudgeBanner';
 import { PromoBanner } from '../../components/PromoBanner';
+import { FamilyCard } from '../../components/FamilyCard';
 import { AddCashModal } from '../../components/AddCashModal';
 import { useDashboardLayout } from '../../hooks/useDashboardLayout';
 import { useFeatureNudge } from '../../hooks/useFeatureNudge';
@@ -2271,6 +2272,7 @@ export default function DashboardScreen() {
             ) : null}
 
             <PromoBanner />
+            <FamilyCard />
 
             {/* Hero Section — Wallet Balance + Safe-to-Spend */}
             <View ref={heroRef} collapsable={false} style={styles.hero}>
