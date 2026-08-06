@@ -65,6 +65,20 @@ verify_jwt = false
 import_map = "./functions/notify-goal-contribution/deno.json"
 entrypoint = "./functions/notify-goal-contribution/index.ts"
 
+# User-authenticated (requireAuthenticatedUser); caller sends the sender's own
+# Supabase session JWT, so unlike notify-goal-contribution this one is deployed
+# with verify_jwt = true — confirmed against the live function (2026-08-06)
+# rather than assumed, per the incident pattern documented elsewhere in this
+# file (undeclared function -> silent flip on next deploy). Also cited as the
+# verify_jwt=true reference case in notify-challenge-invite/index.ts's own
+# header comment. Was undeclared here; declaring it now makes a plain
+# `supabase functions deploy notify-goal-invite` a no-op instead of a gamble.
+[functions.notify-goal-invite]
+enabled = true
+verify_jwt = true
+import_map = "./functions/notify-goal-invite/deno.json"
+entrypoint = "./functions/notify-goal-invite/index.ts"
+
 [functions.revenuecat-webhook]
 enabled = true
 verify_jwt = false
