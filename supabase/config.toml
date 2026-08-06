@@ -112,6 +112,57 @@ enabled = true
 verify_jwt = false
 entrypoint = "./functions/lifecycle-push/index.ts"
 
+# ─── Remaining cron-secret functions ─────────────────────────────────────────
+# All of these authenticate via assertCronAuth (a plain secret as the Bearer
+# token, NOT a JWT), so verify_jwt MUST be false or the gateway 401s every
+# scheduled run with UNAUTHORIZED_INVALID_JWT_FORMAT before the code executes.
+#
+# Declared 2026-07-31 during the lifecycle-push post-mortem. They had been kept
+# alive only by the `--no-verify-jwt` deploy flag; an audit that day found
+# personality-engine (broken by a 2026-07-26 deploy) and truelayer-cron-sync
+# (broken by a 2026-07-14 deploy) already silently dead for exactly this reason.
+# Declaring them here makes the setting survive a plain `supabase functions
+# deploy <name>`, which is the only durable fix.
+[functions.notify-runway-daily]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/notify-runway-daily/index.ts"
+
+[functions.notify-card-alerts]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/notify-card-alerts/index.ts"
+
+[functions.notify-card-payments]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/notify-card-payments/index.ts"
+
+[functions.notify-large-transaction]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/notify-large-transaction/index.ts"
+
+[functions.notify-merchant-nudge]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/notify-merchant-nudge/index.ts"
+
+[functions.payday-autosave]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/payday-autosave/index.ts"
+
+[functions.personality-engine]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/personality-engine/index.ts"
+
+[functions.truelayer-cron-sync]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/truelayer-cron-sync/index.ts"
+
 # User-authenticated (requireAuthenticatedUser) and handles its own OPTIONS/CORS.
 [functions.notify-challenge-invite]
 enabled = true
