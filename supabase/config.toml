@@ -178,3 +178,19 @@ entrypoint = "./functions/promo-announce/index.ts"
 enabled = true
 verify_jwt = false
 entrypoint = "./functions/promo-end-reconcile/index.ts"
+
+# Family Chores push fan-out. User-authenticated (requireAuthenticatedUser) and
+# handles its own OPTIONS/CORS, so verify_jwt stays false.
+[functions.notify-chore]
+enabled = true
+verify_jwt = false
+import_map = "./functions/notify-chore/deno.json"
+entrypoint = "./functions/notify-chore/index.ts"
+
+# Cron-called (Bearer LIFECYCLE_CRON_SECRET via assertCronAuth). MUST stay
+# declared here — an undeclared function deploys with verify_jwt = true and
+# the gateway then 401s every cron caller.
+[functions.family-pro-reconcile]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/family-pro-reconcile/index.ts"
