@@ -83,6 +83,28 @@ export const JoinFamilySheet = forwardRef<JoinFamilySheetRef, JoinFamilySheetPro
             if (focusTimeoutRef.current) clearTimeout(focusTimeoutRef.current);
         }, []);
 
+        // Fires whenever the sheet's snap index reaches -1 — Done, Cancel,
+        // swipe-down-to-dismiss, or backdrop tap all end here. The sheet stays
+        // MOUNTED for the app's lifetime (only its index toggles), so without
+        // this reset a stale success screen (joinedLinkId still set from a
+        // PRIOR join) can resurface the next time anything nudges the sheet's
+        // snap index back open — including an unrelated sibling overlay
+        // (e.g. the create-chore Modal) settling its own layout. Resetting
+        // here, on the sheet's own lifecycle event, is robust to all of those
+        // paths — resetting only inside the Done handler is not, since a
+        // swipe-to-dismiss never runs that handler at all.
+        const handleSheetChange = (index: number) => {
+            if (index !== -1) return;
+            setCode('');
+            setError(null);
+            setJoinedLinkId(null);
+            setJoinedInviterName(null);
+            setPreview(null);
+            setPreviewLoading(false);
+            setLoading(false);
+            cancelPendingPreview();
+        };
+
         useImperativeHandle(ref, () => ({
             open: (prefillCode?: string) => {
                 const initial = prefillCode
@@ -200,6 +222,7 @@ export const JoinFamilySheet = forwardRef<JoinFamilySheetRef, JoinFamilySheetPro
                 keyboardBehavior="extend"
                 keyboardBlurBehavior="restore"
                 android_keyboardInputMode="adjustResize"
+                onChange={handleSheetChange}
             >
                 <BottomSheetScrollView
                     contentContainerStyle={styles.content}

@@ -233,6 +233,18 @@ export default function FamilyScreen() {
         [chores, roleForChore, userId],
     );
 
+    // A chore the PARENT created and is still open — the member hasn't
+    // submitted proof yet. Without this bucket a freshly-created chore is
+    // invisible to the parent who made it until the member acts on it, which
+    // reads as "my chore vanished" (see needsReview/toDo/waiting — none of
+    // them cover kind='chore' && status='open' on the parent's own side).
+    const assigned = useMemo(
+        () => chores.filter((c) => roleForChore(c) === 'parent'
+            && c.kind === 'chore'
+            && c.status === 'open'),
+        [chores, roleForChore],
+    );
+
     const waiting = useMemo(
         () => chores.filter((c) => roleForChore(c) === 'member' && c.status === 'submitted'),
         [chores, roleForChore],
@@ -681,6 +693,13 @@ export default function FamilyScreen() {
                         </View>
                     )}
 
+                    {assigned.length > 0 && (
+                        <View style={styles.section}>
+                            <Text style={styles.sectionTitle}>Assigned — waiting on them</Text>
+                            {assigned.map((c) => <ChoreRow key={c.id} chore={c} currencyCode={currencyCode} />)}
+                        </View>
+                    )}
+
                     {waiting.length > 0 && (
                         <View style={styles.section}>
                             <Text style={styles.sectionTitle}>Waiting</Text>
@@ -695,7 +714,7 @@ export default function FamilyScreen() {
                         </View>
                     )}
 
-                    {needsReview.length === 0 && toDo.length === 0 && waiting.length === 0 && history.length === 0 && (
+                    {needsReview.length === 0 && toDo.length === 0 && assigned.length === 0 && waiting.length === 0 && history.length === 0 && (
                         <View style={styles.emptyChores}>
                             <Sparkles size={22} color={COLORS.textFaint} />
                             <Text style={styles.emptyChoresText}>
