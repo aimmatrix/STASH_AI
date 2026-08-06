@@ -65,6 +65,20 @@ verify_jwt = false
 import_map = "./functions/notify-goal-contribution/deno.json"
 entrypoint = "./functions/notify-goal-contribution/index.ts"
 
+# User-authenticated (requireAuthenticatedUser); caller sends the sender's own
+# Supabase session JWT, so unlike notify-goal-contribution this one is deployed
+# with verify_jwt = true — confirmed against the live function (2026-08-06)
+# rather than assumed, per the incident pattern documented elsewhere in this
+# file (undeclared function -> silent flip on next deploy). Also cited as the
+# verify_jwt=true reference case in notify-challenge-invite/index.ts's own
+# header comment. Was undeclared here; declaring it now makes a plain
+# `supabase functions deploy notify-goal-invite` a no-op instead of a gamble.
+[functions.notify-goal-invite]
+enabled = true
+verify_jwt = true
+import_map = "./functions/notify-goal-invite/deno.json"
+entrypoint = "./functions/notify-goal-invite/index.ts"
+
 [functions.revenuecat-webhook]
 enabled = true
 verify_jwt = false
@@ -178,6 +192,209 @@ entrypoint = "./functions/promo-announce/index.ts"
 enabled = true
 verify_jwt = false
 entrypoint = "./functions/promo-end-reconcile/index.ts"
+
+# ─── Blanket declaration sweep (2026-08-06) ─────────────────────────────────
+# Every remaining deployed function dir is declared below, so the repo
+# invariant is simple: every supabase/functions/* dir has a config.toml
+# block. Each verify_jwt value was read from the LIVE function via
+# `supabase functions list -o json` on 2026-08-06 — these declarations
+# codify current reality; none changes live behavior.
+#
+# First group: live verify_jwt = false. Each was one plain
+# `supabase functions deploy <name>` away from silently flipping to the
+# default true and 401ing its real callers at the gateway — the exact
+# failure that killed lifecycle-push / personality-engine /
+# truelayer-cron-sync for weeks (see the lifecycle-push comment above).
+# They self-authenticate in code (signed/HMAC URLs, webhook secrets, or
+# requireAuthenticatedUser) or are deliberately public redirect/preview
+# endpoints, so the gateway JWT check must stay off.
+
+[functions.enablebanking-redirect]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/enablebanking-redirect/index.ts"
+
+[functions.invite-preview]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/invite-preview/index.ts"
+
+[functions.lifecycle-unsubscribe]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/lifecycle-unsubscribe/index.ts"
+
+[functions.notify-goal-chat-message]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/notify-goal-chat-message/index.ts"
+
+[functions.notify-goal-payout]
+enabled = true
+verify_jwt = false
+import_map = "./functions/notify-goal-payout/deno.json"
+entrypoint = "./functions/notify-goal-payout/index.ts"
+
+[functions.truelayer-auth-url]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/truelayer-auth-url/index.ts"
+
+[functions.truelayer-pis-create]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/truelayer-pis-create/index.ts"
+
+[functions.truelayer-pis-status]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/truelayer-pis-status/index.ts"
+
+[functions.truelayer-pis-webhook]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/truelayer-pis-webhook/index.ts"
+
+[functions.tts-stream]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/tts-stream/index.ts"
+
+# Second group: live verify_jwt = true (user-authenticated; clients send a
+# real Supabase session JWT). For these an undeclared deploy already lands
+# on the same default, so nothing was at risk — declared anyway so the
+# invariant holds and any future change is an explicit diff here.
+
+[functions.card-insights]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/card-insights/index.ts"
+
+[functions.cashflow-summary]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/cashflow-summary/index.ts"
+
+[functions.enablebanking-auth-url]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/enablebanking-auth-url/index.ts"
+
+[functions.enablebanking-callback]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/enablebanking-callback/index.ts"
+
+[functions.enablebanking-sync]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/enablebanking-sync/index.ts"
+
+[functions.notify-friend-accepted]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/notify-friend-accepted/index.ts"
+
+[functions.notify-friend-request]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/notify-friend-request/index.ts"
+
+[functions.notify-referral]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/notify-referral/index.ts"
+
+[functions.notify-split-bill-invite]
+enabled = true
+verify_jwt = true
+import_map = "./functions/notify-split-bill-invite/deno.json"
+entrypoint = "./functions/notify-split-bill-invite/index.ts"
+
+[functions.solon-bench-elevenlabs]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/solon-bench-elevenlabs/index.ts"
+
+[functions.solon-bench-gemini]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/solon-bench-gemini/index.ts"
+
+[functions.solon-bench-groq]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/solon-bench-groq/index.ts"
+
+[functions.solon-bench-openai]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/solon-bench-openai/index.ts"
+
+[functions.splitbill-create]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/splitbill-create/index.ts"
+
+[functions.splitbill-finalize]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/splitbill-finalize/index.ts"
+
+[functions.splitbill-mark-paid]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/splitbill-mark-paid/index.ts"
+
+[functions.splitbill-respond]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/splitbill-respond/index.ts"
+
+[functions.splitbill-reveal-methods]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/splitbill-reveal-methods/index.ts"
+
+[functions.splitbill-save-handle]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/splitbill-save-handle/index.ts"
+
+[functions.splitbill-self-claim]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/splitbill-self-claim/index.ts"
+
+[functions.splitbill-submit-proof]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/splitbill-submit-proof/index.ts"
+
+[functions.truelayer-callback]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/truelayer-callback/index.ts"
+
+[functions.truelayer-disconnect]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/truelayer-disconnect/index.ts"
+
+[functions.truelayer-sync]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/truelayer-sync/index.ts"
+
+[functions.validate-avatar]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/validate-avatar/index.ts"
+
+[functions.whisper-stt]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/whisper-stt/index.ts"
 
 # Family Chores push fan-out. User-authenticated (requireAuthenticatedUser) and
 # handles its own OPTIONS/CORS, so verify_jwt stays false.
