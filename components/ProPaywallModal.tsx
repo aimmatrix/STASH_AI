@@ -6,7 +6,7 @@ import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { PACKAGE_TYPE, PurchasesPackage } from 'react-native-purchases';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { getCurrentOffering, hasEverSubscribed, isExpoGo, purchasePackage, restorePurchases } from '../lib/subscription';
+import { getCurrentOffering, hasEverSubscribed, isExpoGo, isFamilyPackage, purchasePackage, restorePurchases } from '../lib/subscription';
 import { Analytics } from '../lib/analytics';
 import { scheduleTrialEndingReminder } from '../lib/notificationService';
 import { LEGAL_URLS } from '../constants/Legal';
@@ -76,8 +76,17 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
             armRef.current = offering.identifier;
             const pkgs = offering.availablePackages;
             setPackages(pkgs);
-            // Default to monthly, fall back to first available
-            const monthly = pkgs.find(p => p.packageType === PACKAGE_TYPE.MONTHLY) ?? pkgs[0] ?? null;
+            // Default to monthly, fall back to first available.
+            // The Family plan is never the default — it must be chosen
+            // deliberately — so the default is picked from the INDIVIDUAL
+            // packages only. With no Family product configured this filter is a
+            // no-op and the selection is byte-for-byte the previous behaviour.
+            const individual = pkgs.filter(p => !isFamilyPackage(p));
+            const monthly =
+                individual.find(p => p.packageType === PACKAGE_TYPE.MONTHLY)
+                ?? individual[0]
+                ?? pkgs[0]
+                ?? null;
             setSelectedPkg(monthly);
             fireViewedOnce(offering.identifier);
         }).catch(() => {
@@ -144,10 +153,23 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [visible]);
 
+    // ── Family plan partition ────────────────────────────────────────────────
+    // The Family plan is an OPTIONAL extra product on the same offering. It must
+    // never leak into the individual monthly/annual maths (savings %, welcome
+    // offer, default selection) — a £9.99 family monthly would wreck the "save
+    // X% yearly" figure. When RevenueCat has no family product configured (the
+    // expected state until the dashboard is set up) `familyPackages` is empty,
+    // `individualPackages === packages`, and every code path below behaves
+    // exactly as it did before this partition existed.
+    const familyPackages = packages.filter(isFamilyPackage);
+    const individualPackages = packages.filter(p => !isFamilyPackage(p));
+    const familyPkg = familyPackages[0] ?? null;
+    const isFamilySelected = !!selectedPkg && isFamilyPackage(selectedPkg);
+
     // Compute yearly savings % vs monthly
     const savingsPercent = (() => {
-        const monthly = packages.find(p => p.packageType === PACKAGE_TYPE.MONTHLY);
-        const annual = packages.find(p => p.packageType === PACKAGE_TYPE.ANNUAL);
+        const monthly = individualPackages.find(p => p.packageType === PACKAGE_TYPE.MONTHLY);
+        const annual = individualPackages.find(p => p.packageType === PACKAGE_TYPE.ANNUAL);
         if (!monthly || !annual) return null;
         const monthlyAnnualised = monthly.product.price * 12;
         const annualPrice = annual.product.price;
@@ -162,14 +184,14 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
     //   2. otherwise the annual saving vs monthly → "save % with yearly"
     // Shown only to never-subscribed users (firstTimeBuyer === true).
     const firstPurchaseOffer = (() => {
-        for (const p of packages) {
+        for (const p of individualPackages) {
             const ip = p.product.introPrice;
             if (ip && ip.price > 0 && p.product.price > 0) {
                 const pct = Math.round((1 - ip.price / p.product.price) * 100);
                 if (pct > 0) return { kind: 'discount' as const, pct, pkg: p };
             }
         }
-        const annual = packages.find(p => p.packageType === PACKAGE_TYPE.ANNUAL);
+        const annual = individualPackages.find(p => p.packageType === PACKAGE_TYPE.ANNUAL);
         if (annual && savingsPercent && savingsPercent > 0) {
             return { kind: 'annual' as const, pct: savingsPercent, pkg: annual };
         }
@@ -187,7 +209,14 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                 );
                 return;
             }
-            const activePkg = selectedPkg ?? (await getCurrentOffering())?.availablePackages[0] ?? null;
+            // The fallback must stay partitioned like every other package read:
+            // `selectedPkg` is null only when the offering hasn't resolved, and
+            // an unfiltered [0] could hand the Family plan to someone who tapped
+            // Subscribe on an individual card — a real charge at the wrong price.
+            const pool = packages.length > 0
+                ? packages
+                : ((await getCurrentOffering())?.availablePackages ?? []);
+            const activePkg = selectedPkg ?? pool.find(p => !isFamilyPackage(p)) ?? pool[0] ?? null;
             if (!activePkg) {
                 Alert.alert(
                     'Not Available Yet',
@@ -262,9 +291,11 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
         if (unit === 'YEAR') return n * 365;
         return n; // DAY or unknown — use as-is
     })();
-    const ctaLabel = isMonthly
-        ? (trialDays ? `Start ${trialDays}-Day Free Trial` : 'Subscribe Monthly')
-        : 'Get Annual — Best Value';
+    const ctaLabel = isFamilySelected
+        ? (trialDays ? `Start ${trialDays}-Day Free Trial` : 'Get the Family Plan')
+        : isMonthly
+            ? (trialDays ? `Start ${trialDays}-Day Free Trial` : 'Subscribe Monthly')
+            : 'Get Annual — Best Value';
 
     return (
         <Modal
@@ -350,7 +381,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                             </View>
                         ) : packages.length > 0 ? (
                             <View style={styles.planRow}>
-                                {packages.map((p) => {
+                                {individualPackages.map((p) => {
                                     const isAnnual = p.packageType === PACKAGE_TYPE.ANNUAL;
                                     const isSelected = selectedPkg?.product.identifier === p.product.identifier;
                                     const pkgIntro = p.product.introPrice;
@@ -398,6 +429,33 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                             </View>
                         )}
 
+                        {/* ── Family plan (only when RevenueCat serves one) ── */}
+                        {!offeringsError && familyPkg && (
+                            <View style={styles.familyRow}>
+                                <Pressable
+                                    style={[
+                                        styles.planCard,
+                                        styles.familyCard,
+                                        isFamilySelected && styles.planCardSelected,
+                                    ]}
+                                    onPress={() => setSelectedPkg(familyPkg)}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Select the Family plan"
+                                >
+                                    <Text style={[styles.planLabel, isFamilySelected && styles.planLabelSelected]}>
+                                        Family
+                                    </Text>
+                                    <Text style={[styles.planPrice, isFamilySelected && styles.planPriceSelected]}>
+                                        {familyPkg.product.priceString}
+                                    </Text>
+                                    <Text style={styles.planPeriod}>
+                                        {familyPkg.packageType === PACKAGE_TYPE.ANNUAL ? '/ year' : '/ month'}
+                                    </Text>
+                                    <Text style={styles.familyBlurb}>You + 2 family members get Pro</Text>
+                                </Pressable>
+                            </View>
+                        )}
+
                         <View style={styles.cancelRow}>
                             <Text style={styles.cancelText}>Cancel anytime · No commitment</Text>
                         </View>
@@ -406,7 +464,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                         <View style={styles.disclosureBlock}>
                             <Text style={styles.disclosureTitle}>
                                 {selectedPkg
-                                    ? `Stash Pro — ${isMonthly ? 'Monthly' : 'Annual'} Subscription`
+                                    ? `${isFamilySelected ? 'Stash Pro Family' : 'Stash Pro'} — ${isMonthly ? 'Monthly' : 'Annual'} Subscription`
                                     : 'Stash Pro Subscription'}
                             </Text>
                             {selectedPkg ? (
@@ -669,6 +727,24 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_600SemiBold',
         fontWeight: '600',
         marginTop: 4,
+    },
+
+    // Family plan — same card tokens as planCard, laid out full-width on its
+    // own row beneath the monthly/annual pair.
+    familyRow: {
+        alignSelf: 'stretch',
+        marginBottom: 12,
+    },
+    familyCard: {
+        flex: 0,
+        alignSelf: 'stretch',
+    },
+    familyBlurb: {
+        fontSize: 12,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_400Regular',
+        textAlign: 'center',
+        marginTop: 6,
     },
     errorBox: {
         alignSelf: 'stretch',

@@ -53,6 +53,7 @@ export const PRO_FEATURES: ProFeature[] = [
   { key: 'splitBills', title: 'Split bills', blurb: 'Split and settle expenses with friends.', icon: 'Users', category: 'social' },
   { key: 'scanReceipt', title: 'Receipt scan for splits', blurb: 'Snap the receipt — AI itemises it and splits who-had-what for you.', icon: 'ReceiptText', category: 'ai' },
   { key: 'sharedGoals', title: 'Shared goals + sub-goals', blurb: 'Save together, with group chat and milestone sub-goals.', icon: 'Target', category: 'social' },
+  { key: 'familyChores', title: 'Family chores', blurb: 'Set paid chores for the family, approve them when done, and send the reward straight away.', icon: 'HandCoins', category: 'social' },
   { key: 'scanReceipts', title: 'Screenshot scan', blurb: 'Snap your bank app — AI logs every transaction for you.', icon: 'Camera', category: 'ai' },
   { key: 'insights', title: 'Live AI insights & audits', blurb: 'Monthly audits, reports and subscription audits, on demand.', icon: 'ScanLine', category: 'ai' },
   { key: 'moneyPersonality', title: 'Money Profile', blurb: 'Stash learns how you really spend, notices when your habits shift, and coaches you on it.', icon: 'Brain', category: 'ai' },
@@ -82,6 +83,7 @@ export const FREE_VS_PRO: { label: string; free: string; pro: string }[] = [
   { label: 'Screenshot transaction scan', free: '—', pro: '✓' },
   { label: 'Nearby food finder (real prices)', free: '—', pro: '✓' },
   { label: 'Group challenges', free: 'Join any · run 1', pro: 'Run unlimited' },
+  { label: 'Family chores & rewards', free: 'Join a family', pro: 'Create chores, approve & send money' },
 ];
 
 /** Per-feature copy for ProGate lock screens. */
@@ -110,6 +112,9 @@ export const GATE_COPY: Record<string, { title: string; description: string }> =
   // PRO_FEATURES — putting it on the paywall's headline list would imply the
   // feature itself is gated, which it is not.
   challengeSlots: { title: 'Run more than one challenge', description: 'Keep several group challenges going at once — with Stash Pro. Joining your friends’ challenges is free and always unlimited.' },
+  // Being IN a family and doing chores is free — only running one (creating
+  // chores, approving them, sending the reward) is Pro, mirroring challenges.
+  familyChores: { title: 'Family chores is a Pro feature', description: 'Set paid chores for your family, approve them when they are done, and send the reward straight from your balance — with Stash Pro. Joining a family and doing chores stays free.' },
 };
 
 export function getGateCopy(key?: string): { title: string; description: string } | null {

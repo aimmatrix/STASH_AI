@@ -25,6 +25,56 @@ const ENTITLEMENT_ID = 'stash_ai_pro';
 const LAST_KNOWN_PRO_KEY_PREFIX = '@stashai:last_known_pro';
 const LEGACY_LAST_KNOWN_PRO_KEY = '@stashai:last_known_pro';
 
+// ─── Family plan ─────────────────────────────────────────────────────────────
+//
+// The Family plan is a SEPARATE App Store product attached to the SAME
+// `stash_ai_pro` entitlement, so every existing Pro gate keeps working with no
+// changes — a Family subscriber simply *is* Pro. `familyPlan` is therefore a
+// purely additive, presentational signal ("which flavour of Pro is this?"), and
+// nothing may gate on it.
+//
+// Detection is substring-based on purpose: the exact product identifier is
+// owned by App Store Connect / RevenueCat and may not exist yet (the dashboard
+// may be unconfigured), so every helper here must degrade to `false` rather
+// than throw. RevenueCat may also expose a dedicated `family_pro` entitlement
+// later; we honour it when present without requiring it.
+
+/** Substring that marks a Family product/package id (e.g. `stash_ai_family_monthly`). */
+export const FAMILY_PRODUCT_MARKER = 'family';
+
+/** Optional dedicated entitlement, if the RC dashboard adds one alongside `stash_ai_pro`. */
+const FAMILY_ENTITLEMENT_ID = 'family_pro';
+
+function containsFamilyMarker(value: unknown): boolean {
+  return typeof value === 'string' && value.toLowerCase().includes(FAMILY_PRODUCT_MARKER);
+}
+
+/**
+ * True when a RevenueCat package is the Family plan. Checks the store product
+ * identifier first, then the RC package identifier (so it still works if the
+ * dashboard names the package `family` but the product something else).
+ */
+export function isFamilyPackage(pkg: PurchasesPackage): boolean {
+  if (!pkg) return false;
+  return containsFamilyMarker(pkg.product?.identifier) || containsFamilyMarker(pkg.identifier);
+}
+
+/**
+ * True when the customer's ACTIVE entitlements indicate a Family subscription:
+ * either any active entitlement was bought via a `*family*` product, or a
+ * dedicated `family_pro` entitlement is active. Null-safe throughout — an
+ * unconfigured dashboard or a partial CustomerInfo yields `false`.
+ */
+export function hasFamilyPlan(customerInfo: CustomerInfo): boolean {
+  const active = customerInfo?.entitlements?.active;
+  if (!active) return false;
+  if (active[FAMILY_ENTITLEMENT_ID]) return true;
+  for (const entitlement of Object.values(active)) {
+    if (containsFamilyMarker((entitlement as any)?.productIdentifier)) return true;
+  }
+  return false;
+}
+
 type ProSyncState = {
   userId: string;
   isPro: boolean;
@@ -45,6 +95,14 @@ type SubscriptionStatus = {
   expiresAt: Date | null;
   customerInfo: CustomerInfo | null;
   source: SubscriptionStatusSource;
+  /**
+   * Presentational only: this Pro entitlement came from the Family plan.
+   * ADDITIVE — `isPro` keeps its exact previous meaning, and no gate reads
+   * this. Always `false` on the DB/cache fallback paths (RevenueCat is the only
+   * place the purchased product is visible) and whenever RC has no Family
+   * product configured.
+   */
+  familyPlan: boolean;
 };
 
 // FIX E — BUG-7: robust billing-cycle detection that doesn't rely on
@@ -261,6 +319,8 @@ async function readFallbackSubscriptionStatus(): Promise<SubscriptionStatus> {
           expiresAt: periodEnd,
           customerInfo: null,
           source: 'profile',
+          // The DB knows nothing about which product was purchased.
+          familyPlan: false,
         };
       }
     } catch (e) {
@@ -270,14 +330,14 @@ async function readFallbackSubscriptionStatus(): Promise<SubscriptionStatus> {
     try {
       const cached = await AsyncStorage.getItem(getUserProCacheKey(userId));
       if (cached === '1') {
-        return { isPro: true, expiresAt: null, customerInfo: null, source: 'cache' };
+        return { isPro: true, expiresAt: null, customerInfo: null, source: 'cache', familyPlan: false };
       }
     } catch {
       // ignore cache failures
     }
   }
 
-  return { isPro: false, expiresAt: null, customerInfo: null, source: 'unavailable' };
+  return { isPro: false, expiresAt: null, customerInfo: null, source: 'unavailable', familyPlan: false };
 }
 
 // Coalesce concurrent getSubscriptionStatus calls that share compatible options.
@@ -308,7 +368,7 @@ async function resolveSubscriptionStatus(options: SubscriptionStatusOptions = {}
   if (isExpoGo) {
     return allowFallback
       ? readFallbackSubscriptionStatus()
-      : { isPro: false, expiresAt: null, customerInfo: null, source: 'unavailable' };
+      : { isPro: false, expiresAt: null, customerInfo: null, source: 'unavailable', familyPlan: false };
   }
 
   try {
@@ -362,7 +422,13 @@ async function resolveSubscriptionStatus(options: SubscriptionStatusOptions = {}
     if (!isPro && userId) {
       const grant = await readServerGrantedProWindow(userId);
       if (grant.isPro) {
-        return { isPro: true, expiresAt: grant.expiresAt, customerInfo, source: 'profile' };
+        return {
+          isPro: true,
+          expiresAt: grant.expiresAt,
+          customerInfo,
+          source: 'profile',
+          familyPlan: hasFamilyPlan(customerInfo),
+        };
       }
     }
 
@@ -371,6 +437,7 @@ async function resolveSubscriptionStatus(options: SubscriptionStatusOptions = {}
       expiresAt,
       customerInfo,
       source: 'revenuecat',
+      familyPlan: hasFamilyPlan(customerInfo),
     };
   } catch (e) {
     // Handled + falls back below; warn (not error) so it doesn't trigger a
@@ -378,7 +445,7 @@ async function resolveSubscriptionStatus(options: SubscriptionStatusOptions = {}
     if (__DEV__) console.warn('[RevenueCat] getSubscriptionStatus error (handled, using fallback):', e);
     return allowFallback
       ? readFallbackSubscriptionStatus()
-      : { isPro: false, expiresAt: null, customerInfo: null, source: 'unavailable' };
+      : { isPro: false, expiresAt: null, customerInfo: null, source: 'unavailable', familyPlan: false };
   }
 }
 

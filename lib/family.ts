@@ -1,0 +1,414 @@
+// lib/family.ts
+//
+// Client data layer for the Family Chores feature. Thin wrappers over the
+// SECURITY DEFINER RPCs + RLS-gated table reads described in the server
+// contract — no local caching/pub-sub (unlike lib/goalInviteStore.ts),
+// because hooks/useFamily.ts owns the realtime-driven refresh loop.
+//
+// RPC wrappers normalize `{data, error}` into a plain object: a Supabase
+// transport error becomes `{error: 'rpc_failed', message}`; a server-side
+// `{error, message}` payload is passed through as-is.
+
+import { roundMoney } from '../constants/Currencies';
+import { getExchangeRate } from './exchangeRates';
+import { supabase } from './supabase';
+
+export type FamilyRole = 'parent' | 'member';
+export type ChoreKind = 'chore' | 'request' | 'gift';
+export type ChoreStatus = 'open' | 'submitted' | 'approved' | 'declined' | 'cancelled';
+export type ChoreDestination = 'wallet' | 'goal';
+
+export type FamilyCounterpart = {
+    id: string;
+    name: string | null;
+    avatarUrl: string | null;
+};
+
+export type FamilyLink = {
+    id: string;
+    parentId: string;
+    memberId: string;
+    status: 'active' | 'removed';
+    createdAt: string;
+    myRole: FamilyRole;
+    counterpart: FamilyCounterpart;
+};
+
+export type FamilyChore = {
+    id: string;
+    linkId: string;
+    createdBy: string;
+    assigneeId: string;
+    kind: ChoreKind;
+    title: string;
+    note: string | null;
+    rewardAmount: number | null;
+    rewardCurrency: string;
+    destination: ChoreDestination;
+    goalId: string | null;
+    status: ChoreStatus;
+    proofPath: string | null;
+    proofSubmittedAt: string | null;
+    declineReason: string | null;
+    decidedAt: string | null;
+    createdAt: string;
+};
+
+export type FamilyRpcResult = {
+    success?: true;
+    error?: string;
+    message?: string;
+    [k: string]: unknown;
+};
+
+// ── Row shapes as they come off the wire (snake_case) ──────────────────────
+
+interface FamilyLinkRow {
+    id: string;
+    parent_id: string;
+    member_id: string;
+    status: 'active' | 'removed';
+    created_at: string;
+}
+
+interface FamilyChoreRow {
+    id: string;
+    link_id: string;
+    created_by: string;
+    assignee_id: string;
+    kind: ChoreKind;
+    title: string;
+    note: string | null;
+    reward_amount: number | null;
+    reward_currency: string;
+    destination: ChoreDestination;
+    goal_id: string | null;
+    status: ChoreStatus;
+    proof_path: string | null;
+    proof_submitted_at: string | null;
+    decline_reason: string | null;
+    decided_at: string | null;
+    created_at: string;
+}
+
+interface ProfileRow {
+    id: string;
+    nickname?: string | null;
+    username?: string | null;
+    full_name?: string | null;
+    avatar_url?: string | null;
+}
+
+function resolveName(p: ProfileRow | undefined): string | null {
+    if (!p) return null;
+    const candidates = [p.nickname, p.username, p.full_name];
+    for (const v of candidates) {
+        if (v && String(v).trim()) return String(v).trim();
+    }
+    return null;
+}
+
+function mapChoreRow(row: FamilyChoreRow): FamilyChore {
+    return {
+        id: row.id,
+        linkId: row.link_id,
+        createdBy: row.created_by,
+        assigneeId: row.assignee_id,
+        kind: row.kind,
+        title: row.title,
+        note: row.note,
+        rewardAmount: row.reward_amount,
+        rewardCurrency: row.reward_currency,
+        destination: row.destination,
+        goalId: row.goal_id,
+        status: row.status,
+        proofPath: row.proof_path,
+        proofSubmittedAt: row.proof_submitted_at,
+        declineReason: row.decline_reason,
+        decidedAt: row.decided_at,
+        createdAt: row.created_at,
+    };
+}
+
+/**
+ * Fetch the signed-in user's active family links, joined with the
+ * counterpart's profile (the parent, if the viewer is the member; the
+ * member, if the viewer is the parent).
+ *
+ * THROWS on a query error. `[]` means "genuinely no links" and nothing else —
+ * a fetcher that swallowed errors into `[]` made a flaky refresh on a real
+ * family indistinguishable from an empty one, flipping the hub to the invite
+ * empty state. hooks/useFamily.ts catches and keeps the previous state.
+ */
+export async function fetchFamilyLinks(): Promise<FamilyLink[]> {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return [];
+
+    const { data, error } = await supabase
+        .from('family_links')
+        .select('id, parent_id, member_id, status, created_at')
+        .eq('status', 'active')
+        .order('created_at', { ascending: false });
+
+    if (error) throw error;
+    if (!data || data.length === 0) return [];
+
+    const rows = data as FamilyLinkRow[];
+    const counterpartIds = Array.from(
+        new Set(
+            rows.map((row) => (row.parent_id === user.id ? row.member_id : row.parent_id)),
+        ),
+    );
+
+    let profilesById = new Map<string, ProfileRow>();
+    if (counterpartIds.length > 0) {
+        const { data: profiles } = await supabase
+            .from('profiles')
+            .select('id, nickname, username, full_name, avatar_url')
+            .in('id', counterpartIds);
+        profilesById = new Map((profiles ?? []).map((p: ProfileRow) => [p.id, p]));
+    }
+
+    return rows.map((row) => {
+        const myRole: FamilyRole = row.parent_id === user.id ? 'parent' : 'member';
+        const counterpartId = myRole === 'parent' ? row.member_id : row.parent_id;
+        const profile = profilesById.get(counterpartId);
+        return {
+            id: row.id,
+            parentId: row.parent_id,
+            memberId: row.member_id,
+            status: row.status,
+            createdAt: row.created_at,
+            myRole,
+            counterpart: {
+                id: counterpartId,
+                name: resolveName(profile),
+                avatarUrl: profile?.avatar_url ?? null,
+            },
+        };
+    });
+}
+
+/**
+ * Fetch chores across the given link ids, newest first.
+ *
+ * THROWS on a query error, for the same reason as fetchFamilyLinks: `[]` must
+ * mean "no chores", never "the fetch failed".
+ */
+export async function fetchFamilyChores(linkIds: string[]): Promise<FamilyChore[]> {
+    if (linkIds.length === 0) return [];
+    const { data, error } = await supabase
+        .from('family_chores')
+        .select('*')
+        .in('link_id', linkIds)
+        .order('created_at', { ascending: false });
+    if (error) throw error;
+    if (!data) return [];
+    return (data as FamilyChoreRow[]).map(mapChoreRow);
+}
+
+// ── FX ───────────────────────────────────────────────────────────────────
+
+export interface FamilyFx {
+    /** Debited from the parent, in `sourceCurrency`. */
+    sourceAmount: number;
+    /** The parent's own profile currency. */
+    sourceCurrency: string;
+    /** source → destination, i.e. `sourceAmount * exchangeRate = the credited amount`. */
+    exchangeRate: number;
+}
+
+/**
+ * Resolve the parent-side FX provenance for a family money move.
+ *
+ * The server credits the member `amount` in `destinationCurrency` and debits
+ * the parent `source_amount` in `source_currency` — so a cross-currency move
+ * with no rate would debit the raw destination number at 1:1. It therefore
+ * REJECTS that case with `{error:'fx_required'}` rather than moving money.
+ *
+ * Returns `{fx: null}` for a same-currency move (pass no fx), or `null` when
+ * the rate could not be fetched — callers MUST abort on `null` and say so,
+ * because the server would reject the call anyway.
+ */
+export async function resolveFamilyFx(
+    amount: number,
+    destinationCurrency: string,
+    parentCurrency: string,
+): Promise<{ fx: FamilyFx | null } | null> {
+    const dest = (destinationCurrency || '').trim().toUpperCase();
+    const src = (parentCurrency || '').trim().toUpperCase();
+    if (!dest || !src || dest === src) return { fx: null };
+
+    // ONE lookup, in the server's direction, and sourceAmount derived from that
+    // same rate: two independent conversions (src→dest and dest→src) can
+    // disagree, which would store provenance that doesn't reconstruct the
+    // credited amount.
+    const rate = await getExchangeRate(src, dest);
+    if (rate === null || !Number.isFinite(rate) || rate <= 0) return null;
+
+    return {
+        fx: {
+            sourceAmount: roundMoney(amount / rate, src),
+            sourceCurrency: src,
+            exchangeRate: rate,
+        },
+    };
+}
+
+// ── RPC wrappers ─────────────────────────────────────────────────────────
+
+async function callRpc(name: string, args?: Record<string, unknown>): Promise<FamilyRpcResult> {
+    const { data, error } = await supabase.rpc(name, args);
+    if (error) {
+        return { error: 'rpc_failed', message: error.message };
+    }
+    return (data ?? {}) as FamilyRpcResult;
+}
+
+export async function createFamilyInvite(role: FamilyRole): Promise<FamilyRpcResult & { code?: string }> {
+    return callRpc('create_family_invite', { p_role: role });
+}
+
+export async function getFamilyInvitePreview(
+    code: string,
+): Promise<{ inviterName: string; inviterRole: FamilyRole; avatarUrl: string | null } | { error: string }> {
+    const { data, error } = await supabase.rpc('get_family_invite_preview', { p_code: code });
+    if (error || !data) {
+        return { error: 'rpc_failed' };
+    }
+    const payload = data as {
+        error?: string;
+        inviter_name?: string | null;
+        inviter_role?: FamilyRole;
+        avatar_url?: string | null;
+    };
+    if (payload.error) {
+        return { error: payload.error };
+    }
+    return {
+        inviterName: payload.inviter_name ?? '',
+        inviterRole: payload.inviter_role ?? 'member',
+        avatarUrl: payload.avatar_url ?? null,
+    };
+}
+
+export async function joinFamily(code: string): Promise<FamilyRpcResult & { link_id?: string }> {
+    return callRpc('join_family', { p_code: code });
+}
+
+export async function createChore(args: {
+    linkId: string;
+    title: string;
+    note?: string;
+    rewardAmount: number;
+    rewardCurrency: string;
+    destination: ChoreDestination;
+    goalId?: string;
+}): Promise<FamilyRpcResult & { chore_id?: string }> {
+    return callRpc('create_family_chore', {
+        p_link_id: args.linkId,
+        p_title: args.title,
+        p_note: args.note ?? null,
+        p_reward_amount: args.rewardAmount,
+        p_reward_currency: args.rewardCurrency,
+        p_destination: args.destination,
+        p_goal_id: args.goalId ?? null,
+    });
+}
+
+export async function requestMoney(args: {
+    linkId: string;
+    amount: number;
+    currency: string;
+    destination: ChoreDestination;
+    goalId?: string;
+    note?: string;
+}): Promise<FamilyRpcResult & { chore_id?: string }> {
+    return callRpc('request_family_money', {
+        p_link_id: args.linkId,
+        p_amount: args.amount,
+        p_currency: args.currency,
+        p_destination: args.destination,
+        p_goal_id: args.goalId ?? null,
+        p_note: args.note ?? null,
+    });
+}
+
+export async function setChoreTask(args: {
+    choreId: string;
+    title: string;
+    note?: string;
+    rewardAmount: number;
+}): Promise<FamilyRpcResult> {
+    return callRpc('set_family_chore_task', {
+        p_chore_id: args.choreId,
+        p_title: args.title,
+        p_note: args.note ?? null,
+        p_reward_amount: args.rewardAmount,
+    });
+}
+
+export async function submitProof(choreId: string, proofPath: string): Promise<FamilyRpcResult> {
+    return callRpc('submit_family_chore_proof', { p_chore_id: choreId, p_proof_path: proofPath });
+}
+
+export async function approveChore(
+    choreId: string,
+    fx?: { sourceAmount?: number; sourceCurrency?: string; exchangeRate?: number },
+): Promise<FamilyRpcResult> {
+    return callRpc('approve_family_chore', {
+        p_chore_id: choreId,
+        p_source_amount: fx?.sourceAmount ?? null,
+        p_source_currency: fx?.sourceCurrency ?? null,
+        p_exchange_rate: fx?.exchangeRate ?? null,
+    });
+}
+
+export async function declineChore(choreId: string, reason: string): Promise<FamilyRpcResult> {
+    return callRpc('decline_family_chore', { p_chore_id: choreId, p_reason: reason });
+}
+
+export async function cancelChore(choreId: string): Promise<FamilyRpcResult> {
+    return callRpc('cancel_family_chore', { p_chore_id: choreId });
+}
+
+export async function sendMoney(args: {
+    linkId: string;
+    amount: number;
+    currency: string;
+    destination: ChoreDestination;
+    goalId?: string;
+    note?: string;
+    fx?: { sourceAmount?: number; sourceCurrency?: string; exchangeRate?: number };
+}): Promise<FamilyRpcResult & { chore_id?: string }> {
+    return callRpc('send_family_money', {
+        p_link_id: args.linkId,
+        p_amount: args.amount,
+        p_currency: args.currency,
+        p_destination: args.destination,
+        p_goal_id: args.goalId ?? null,
+        p_note: args.note ?? null,
+        p_source_amount: args.fx?.sourceAmount ?? null,
+        p_source_currency: args.fx?.sourceCurrency ?? null,
+        p_exchange_rate: args.fx?.exchangeRate ?? null,
+    });
+}
+
+export async function removeFamilyLink(linkId: string): Promise<FamilyRpcResult> {
+    return callRpc('remove_family_link', { p_link_id: linkId });
+}
+
+/**
+ * Fire-and-forget push notification for a chore lifecycle event. Never
+ * throws — a failed notify must not block the caller's own success path.
+ */
+export function notifyChore(
+    choreId: string,
+    event: 'created' | 'submitted' | 'approved' | 'declined' | 'requested' | 'gift',
+): void {
+    void supabase.functions
+        .invoke('notify-chore', { body: { chore_id: choreId, event } })
+        .catch((err) => {
+            console.warn('notifyChore failed', err);
+        });
+}
