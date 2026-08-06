@@ -28,7 +28,7 @@ import { safeParseGeminiResponse, scrubAtlasReply } from '../../lib/api/geminiWr
 import { NEW_CONVERSATION_INACTIVITY_MS, shouldResumeConversation } from '../../lib/chatSession';
 import { AtlasResponse, getAtlasResponse, isAtlasErrorReply } from '../../lib/gemini_v2';
 import { canCreateGoal, canCreatePot, canUseAtlas, canUseSolonCall, getSubscriptionStatus, ensureStashProSync, canCreateNewConversation, formatTimeUntilReset } from '../../lib/subscription';
-import { Analytics, markActivatedOnce } from '../../lib/analytics';
+import { Analytics, markActivatedOnce, track } from '../../lib/analytics';
 import { markFirstReadDone } from '../../lib/firstWins';
 import { hasSeenNudge, markNudgeSeen, NUDGE_KEYS } from '../../lib/featureNudges';
 import { redeemPendingReferral } from '../../lib/referral';
@@ -43,6 +43,7 @@ import { effectiveIncomeMode, incomeModeAiContextLine, type IncomeMode } from '.
 import { buildCategorySpendingHistory, type CategorySpendingHistory } from '../../lib/categorySpendingHistory';
 import { computeMerchantAverages, type MerchantAverage } from '../../lib/merchantAverages';
 import { getNearbyCoords, type NearbyCoords } from '../../lib/locationService';
+import { fetchHalalPreference, maybeOfferHalalPreference } from '../../lib/halalPreference';
 import { PlacesCard } from '../../components/PlacesCard';
 import { manualWalletFromProfile } from '../../lib/wallet';
 import { currencyMinorUnitFactor } from '../../constants/Currencies';
@@ -552,6 +553,12 @@ export default function Chat() {
     const [nearbyEnabled, setNearbyEnabled] = useState(false);
     const [nearbyRequesting, setNearbyRequesting] = useState(false);
     const lastNearbyCoordsRef = useRef<NearbyCoords | null>(null);
+    // Halal-only food search preference (profiles.dietary_halal). A REF, not
+    // state: executeSend is captured by the sendMessage useCallback, so state
+    // read there can go stale — the first search right after opting in would
+    // send halalOnly=false. Nothing renders from it. Refetched on focus so a
+    // Profile toggle applies without a remount.
+    const halalOnlyRef = useRef(false);
 
     // Load the persisted Atlas Nearby toggle once on mount (atlas persona only).
     useEffect(() => {
@@ -563,6 +570,19 @@ export default function Chat() {
             } catch { /* non-fatal — default off */ }
         })();
     }, [persona]);
+
+    // Load the halal-only preference on focus — covers both first mount and
+    // returning from the Profile toggle.
+    useFocusEffect(
+        useCallback(() => {
+            if (!user?.id) return;
+            let cancelled = false;
+            void fetchHalalPreference(user.id).then((value) => {
+                if (!cancelled) halalOnlyRef.current = value;
+            });
+            return () => { cancelled = true; };
+        }, [user?.id]),
+    );
 
     // Affordability engine — keyed by assistant message id so async product
     // discovery can settle independently without re-rendering the whole list.
@@ -1817,7 +1837,7 @@ export default function Chat() {
                     },
                     userMessage,
                     persona,
-                    { nearby: nearbyForSend },
+                    { nearby: nearbyForSend, halalOnly: halalOnlyRef.current },
                 ),
                 atlasTimeoutPromise,
             ]);
@@ -1838,6 +1858,10 @@ export default function Chat() {
                 setSending(false);
                 if (newlyCreatedConvId && stillCurrent()) setCurrentConversationId(newlyCreatedConvId);
                 return;
+            }
+
+            if (atlasResponse.places_data?.halal_filter === true) {
+                track('halal_search_shown', { surface: 'atlas' });
             }
 
             const savedAssistantMsg = await saveMessage('assistant', JSON.stringify(atlasResponse), convId!);
@@ -2282,10 +2306,11 @@ export default function Chat() {
             lastNearbyCoordsRef.current = coords;
             setNearbyEnabled(true);
             try { await AsyncStorage.setItem(ATLAS_NEARBY_ENABLED_KEY, 'true'); } catch { /* non-fatal */ }
+            if (user?.id) void maybeOfferHalalPreference(user.id, () => { halalOnlyRef.current = true; });
         } finally {
             setNearbyRequesting(false);
         }
-    }, [isPro, nearbyEnabled, nearbyRequesting]);
+    }, [isPro, nearbyEnabled, nearbyRequesting, user?.id]);
 
     const renderMessage = ({ item }: { item: Message }) => {
         const isUser = item.role === 'user';

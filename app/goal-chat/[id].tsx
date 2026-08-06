@@ -30,6 +30,8 @@ import {
 import { getGroupChatAdvice, type AssistantPersona } from '../../lib/gemini_v2';
 import { getNearbyCoords, type NearbyCoords } from '../../lib/locationService';
 import { normalizeNearbyPlacesData } from '../../lib/nearbyTypes';
+import { fetchHalalPreference, maybeOfferHalalPreference } from '../../lib/halalPreference';
+import { track } from '../../lib/analytics';
 import { PlacesCard } from '../../components/PlacesCard';
 import { GroupTypingIndicator } from '../../components/GroupTypingIndicator';
 import { AiThinkingDots } from '../../components/animations/AiThinkingDots';
@@ -211,6 +213,9 @@ export default function GoalChatScreen() {
     const [nearbyEnabled, setNearbyEnabled] = useState(false);
     const [nearbyRequesting, setNearbyRequesting] = useState(false);
     const lastNearbyCoordsRef = useRef<NearbyCoords | null>(null);
+    // Halal-only food search preference (profiles.dietary_halal). Loaded once
+    // per user; changed via the one-time nearby-pin offer or Profile settings.
+    const [halalOnly, setHalalOnly] = useState(false);
     // Attachments staged in the composer but not yet sent. Uploaded eagerly on
     // pick (so send is instant), rendered as a thumbnail tray above the input.
     const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
@@ -456,6 +461,19 @@ export default function GoalChatScreen() {
         return () => { cancelled = true; };
     }, []);
 
+    // Load the halal-only preference on focus — covers both first mount and
+    // returning from the Profile toggle.
+    useFocusEffect(
+        useCallback(() => {
+            if (!user?.id) return;
+            let cancelled = false;
+            void fetchHalalPreference(user.id).then((value) => {
+                if (!cancelled) setHalalOnly(value);
+            });
+            return () => { cancelled = true; };
+        }, [user?.id]),
+    );
+
     // Free members hit the paywall; Pro members arm/disarm live location. The
     // permission prompt fires here (on an explicit tap) rather than mid-send.
     const handleNearbyTogglePress = useCallback(async () => {
@@ -487,10 +505,11 @@ export default function GoalChatScreen() {
             lastNearbyCoordsRef.current = coords;
             setNearbyEnabled(true);
             void AsyncStorage.setItem(GROUP_NEARBY_ENABLED_KEY, 'true').catch(() => { /* best-effort */ });
+            if (user?.id) void maybeOfferHalalPreference(user.id, () => setHalalOnly(true));
         } finally {
             setNearbyRequesting(false);
         }
-    }, [nearbyEnabled, nearbyRequesting, openPaywall, proStatusLoading, viewerIsPro]);
+    }, [nearbyEnabled, nearbyRequesting, openPaywall, proStatusLoading, viewerIsPro, user?.id]);
 
     // "Map mode" — the pin is lit AND the viewer is actually entitled to it.
     // Drives the composer banner and the auto-route-to-Atlas in handleSend, so
@@ -648,9 +667,14 @@ export default function GoalChatScreen() {
                         currencyCode: groupCtx.profile?.currency_code
                             ?? goalMeta?.currency_code
                             ?? null,
+                        halalOnly,
                     },
                 );
                 const replyText = reply.text?.trim() ?? '';
+
+                if (reply.places_data?.halal_filter === true) {
+                    track('halal_search_shown', { surface: 'group' });
+                }
 
                 if (!replyText && !reply.places_data) {
                     setAiSummonerBanner(
@@ -702,7 +726,7 @@ export default function GoalChatScreen() {
             }
         },
         [
-            contributors.length, fetchGroupContext, goalMeta?.currency_code, goalName, messages,
+            contributors.length, fetchGroupContext, goalMeta?.currency_code, goalName, halalOnly, messages,
             nearbyEnabled, proStatusLoading, profiles, sendAiReply, senderIds, user?.id, viewerIsPro,
         ],
     );

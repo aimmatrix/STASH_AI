@@ -44,6 +44,13 @@ export const PlacesCard = ({ data, currencySymbol, containerStyle, testID }: Pla
                     {translateUiString('Nearby picks')}
                     {data.query ? ` · ${data.query}` : ''}
                 </Text>
+                {data.halal_filter ? (
+                    <View style={styles.halalChip}>
+                        <Text style={styles.halalChipText} numberOfLines={1} testID="places-card-halal">
+                            {translateUiString('Halal')}
+                        </Text>
+                    </View>
+                ) : null}
                 {budgetLabel ? (
                     <View style={styles.budgetChip}>
                         <Text style={styles.budgetChipText} numberOfLines={1} testID="places-card-budget">
@@ -68,6 +75,11 @@ export const PlacesCard = ({ data, currencySymbol, containerStyle, testID }: Pla
                 <VenueRow key={venue.id} venue={venue} index={idx} />
             ))}
 
+            {data.halal_filter ? (
+                <Text style={styles.disclosure} testID="places-card-halal-note">
+                    {translateUiString('Halal per Google listings — check certification with the venue')}
+                </Text>
+            ) : null}
             <Text style={styles.disclosure}>
                 {translateUiString('Prices via Google · typical ranges, not guaranteed')}
             </Text>
@@ -156,6 +168,18 @@ const styles = StyleSheet.create({
         maxWidth: '62%',
     },
     budgetChipText: {
+        color: '#3DDC97',
+        fontSize: 11,
+        fontWeight: '700',
+    },
+    halalChip: {
+        backgroundColor: '#1A2230',
+        borderRadius: 20,
+        paddingHorizontal: 10,
+        paddingVertical: 3,
+        flexShrink: 0,
+    },
+    halalChipText: {
         color: '#3DDC97',
         fontSize: 11,
         fontWeight: '700',

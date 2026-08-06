@@ -321,6 +321,7 @@ describe('useGoalChat', () => {
             destination_label: null,
             fx: null,
             fx_unavailable: false,
+            halal_filter: false,
             venues: [{
                 id: 'v1', name: 'Patty Place', address: null, lat: 51.5, lng: -0.1,
                 distance_m: 300, rating: 4.4, rating_count: 120, price_level: 1,

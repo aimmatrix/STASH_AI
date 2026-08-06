@@ -78,6 +78,13 @@ export interface NearbyPlacesData {
      * destination simply sharing the asker's currency.
      */
     fx_unavailable: boolean;
+    /**
+     * true when the venue search was halal-constrained (the asker's stored
+     * halal-only preference, or a typed "halal" in the query). Drives the
+     * PlacesCard Halal chip and its honesty microcopy — this is Google's halal
+     * signal, not certification. Absent on a pre-halal server → false.
+     */
+    halal_filter: boolean;
     venues: NearbyVenue[];
     source: 'google_places';
     fetched_at: string;
@@ -180,6 +187,7 @@ export function normalizeNearbyPlacesData(raw: any): NearbyPlacesData | null {
             : null,
         fx: normalizeNearbyFx(raw.fx),
         fx_unavailable: raw.fx_unavailable === true,
+        halal_filter: raw.halal_filter === true,
         venues,
         source: 'google_places',
         fetched_at: typeof raw.fetched_at === 'string' ? raw.fetched_at : new Date().toISOString(),

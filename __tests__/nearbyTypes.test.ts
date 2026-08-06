@@ -131,3 +131,18 @@ describe('normalizeNearbyPlacesData — fx block', () => {
         expect(normalizeNearbyPlacesData({ ...OLD_SERVER_PAYLOAD, destination_label: '   ' })!.destination_label).toBeNull();
     });
 });
+
+describe('normalizeNearbyPlacesData — halal_filter', () => {
+    it('reads a real true through', () => {
+        expect(normalizeNearbyPlacesData({ ...OLD_SERVER_PAYLOAD, halal_filter: true })!.halal_filter).toBe(true);
+    });
+
+    it('defaults to false when absent', () => {
+        expect(normalizeNearbyPlacesData(OLD_SERVER_PAYLOAD)!.halal_filter).toBe(false);
+    });
+
+    it('reads halal_filter strictly — only a real true flags it', () => {
+        expect(normalizeNearbyPlacesData({ ...OLD_SERVER_PAYLOAD, halal_filter: 'yes' })!.halal_filter).toBe(false);
+        expect(normalizeNearbyPlacesData({ ...OLD_SERVER_PAYLOAD, halal_filter: 1 })!.halal_filter).toBe(false);
+    });
+});

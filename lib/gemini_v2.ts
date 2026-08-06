@@ -235,6 +235,12 @@ export const getGroupChatAdvice = async (
          * FROM. Old servers ignore it, so sending it is always safe.
          */
         currencyCode?: string | null;
+        /**
+         * The ASKER's stored halal-only preference (profiles.dietary_halal).
+         * The server prefixes "halal" onto the venue search itself — see
+         * lib/halalPreference.ts. Old servers ignore it; safe to always send.
+         */
+        halalOnly?: boolean;
     },
 ): Promise<GroupChatReply> => {
     try {
@@ -250,6 +256,7 @@ export const getGroupChatAdvice = async (
             ...(opts?.memberCount ? { member_count: opts.memberCount } : {}),
             ...(opts?.currencySymbol ? { currency_symbol: opts.currencySymbol } : {}),
             ...(opts?.currencyCode ? { currency_code: opts.currencyCode } : {}),
+            ...(opts?.halalOnly === true ? { halal_only: true } : {}),
         });
         return {
             text: sanitizeReplyText(result),
@@ -910,6 +917,12 @@ export const getAtlasResponse = async (
         // caller passing this for solon/voice is a no-op by design, not an
         // error, so call sites don't need their own persona guard.
         nearby?: { lat: number; lng: number } | null;
+        /**
+         * The user's stored halal-only preference (profiles.dietary_halal).
+         * Rides along on atlas text turns; the server prefixes "halal" onto
+         * any venue search it runs. Old servers ignore it.
+         */
+        halalOnly?: boolean;
     },
 ): Promise<AtlasReply> => {
     const cs = context.currency_symbol;
@@ -1253,6 +1266,7 @@ export const getAtlasResponse = async (
             ...(context.currency_code ? { currency_code: context.currency_code } : {}),
             ...(isAtlasTextTurn ? { nearby_supported: true } : {}),
             ...(isAtlasTextTurn && opts?.nearby ? { nearby: opts.nearby } : {}),
+            ...(isAtlasTextTurn && opts?.halalOnly === true ? { halal_only: true } : {}),
         });
 
         // Robustly extract JSON — handles code fences, leading/trailing text, and nested braces

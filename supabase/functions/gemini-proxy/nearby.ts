@@ -78,6 +78,13 @@ export interface NearbyPlacesData {
      * card then says so rather than implying the figures were converted.
      */
     fx_unavailable: boolean;
+    /**
+     * true when the venue search was halal-constrained — either the asker's
+     * stored halal-only preference or a typed "halal" in the query. Drives the
+     * card's Halal chip. This is Google's halal signal (menus/reviews/business
+     * description), NOT certification — the card's microcopy says so.
+     */
+    halal_filter: boolean;
     venues: NearbyVenue[];
     source: 'google_places';
     fetched_at: string;
@@ -106,6 +113,8 @@ export const NEARBY_FOOD_TOOL = {
                 type: 'STRING',
                 description:
                     'Short venue search, e.g. "burger restaurant", "cheap lunch", "coffee shop". ' +
+                    'ALWAYS keep dietary words the user used — "halal", "vegan", "vegetarian", ' +
+                    '"kosher", "gluten free" — in the query; never drop them. ' +
                     'Do not include location words — put a place in `destination` instead, or leave ' +
                     'it out entirely to search around the user.',
             },
@@ -277,9 +286,21 @@ export async function executeNearbyFoodSearch(
         budgetCurrencySymbol?: string | null;
         /** ISO 4217 the asker typed their budget in — required for destination conversion. */
         askerCurrencyCode?: string | null;
+        /**
+         * The ASKER's stored halal-only preference. When true the server itself
+         * prefixes "halal" onto the Places text query — enforcement lives here,
+         * not in the model's query construction, so prompt drift can never
+         * silently drop the constraint.
+         */
+        halalOnly?: boolean;
     } = {},
 ): Promise<NearbySearchResult> {
-    const query = typeof args.query === 'string' && args.query.trim() ? args.query.trim().slice(0, 80) : 'food';
+    const rawQuery = typeof args.query === 'string' && args.query.trim() ? args.query.trim().slice(0, 80) : 'food';
+    // Halal filter: the stored preference OR a typed "halal" that survived into
+    // the model's query. The prefix is skipped when the word is already there.
+    const queryHasHalal = /halal/i.test(rawQuery);
+    const halalFilter = group.halalOnly === true || queryHasHalal;
+    const query = group.halalOnly === true && !queryHasHalal ? `halal ${rawQuery}` : rawQuery;
     const { maxPrice, partySize, totalBudget } = resolveNearbyBudget(args, group.defaultPartySize ?? null);
     const openNow = args.open_now === true;
     // A destination flips the search from "biased around the user's GPS" to
@@ -478,11 +499,14 @@ export async function executeNearbyFoodSearch(
                 venues: [],
                 ...(budgetPayload ? { budget: budgetPayload } : {}),
                 ...(destinationPayload ? { search_location: destinationPayload } : {}),
-                note: maxPrice != null
+                note: (maxPrice != null
                     ? `No venues matched "${query}" within the budget ${where}`
                         + (partySize != null ? ` (${maxPrice} per person for ${partySize})` : '')
                         + '. Say so honestly; you may suggest raising the budget. Do NOT invent venues.'
-                    : `No venues matched "${query}" ${where}. Say so honestly. Do NOT invent venues.`,
+                    : `No venues matched "${query}" ${where}. Say so honestly. Do NOT invent venues.`)
+                    + (halalFilter
+                        ? ' The search was halal-only (the user\'s preference) — mention that, and never suggest non-halal venues instead.'
+                        : ''),
             },
             places_data: null,
         };
@@ -499,6 +523,7 @@ export async function executeNearbyFoodSearch(
         destination_label: destination,
         fx,
         fx_unavailable: fxUnavailable,
+        halal_filter: halalFilter,
         venues: picked,
         source: 'google_places',
         fetched_at: new Date().toISOString(),
@@ -527,6 +552,11 @@ export async function executeNearbyFoodSearch(
                     : '')
                 + (destination
                     ? ` These venues are in ${destination}, not near the user, so do NOT mention distance or "nearby".`
+                    : '')
+                + (halalFilter
+                    ? ' The search was halal-filtered. These are venues Google lists as halal (menus/reviews/'
+                        + 'business description), not certified by the app — if asked about certification, say to '
+                        + 'check with the venue. Never present a venue as certified.'
                     : ''),
         },
         places_data: placesData,

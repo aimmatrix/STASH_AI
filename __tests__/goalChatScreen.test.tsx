@@ -154,6 +154,17 @@ jest.mock('../lib/locationService', () => ({
     hasLocationPermission: jest.fn().mockResolvedValue(false),
 }));
 
+// halalPreference transitively imports lib/analytics → posthog → expo-constants
+// (native). Mock the nearest lib, per the expo-modules-core jest gotcha.
+jest.mock('../lib/halalPreference', () => ({
+    fetchHalalPreference: jest.fn().mockResolvedValue(false),
+    updateHalalPreference: jest.fn().mockResolvedValue(true),
+    maybeOfferHalalPreference: jest.fn().mockResolvedValue(undefined),
+}));
+jest.mock('../lib/analytics', () => ({
+    track: jest.fn(),
+}));
+
 // ---------- reanimated-backed bubble chrome ----------
 // SwipeToReply just wraps each bubble; render its children straight through so
 // the bubble testIDs survive. GroupTypingIndicator only shows while typing.

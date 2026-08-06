@@ -394,7 +394,7 @@ RULES:
                     persona: rawPersona, userContext, userMessage, transcript,
                     nearby: rawGroupNearby, nearby_supported: groupNearbySupported,
                     member_count: rawMemberCount, currency_symbol: rawGroupCurrency,
-                    currency_code: rawGroupCurrencyCode,
+                    currency_code: rawGroupCurrencyCode, halal_only: rawGroupHalalOnly,
                 } = payload;
                 const persona = rawPersona === 'solon' ? 'solon' : rawPersona === 'simulator' ? 'simulator' : 'atlas';
                 const replyRules =
@@ -508,6 +508,9 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                                 defaultPartySize: groupMemberCount,
                                 budgetCurrencySymbol: groupCs,
                                 askerCurrencyCode: groupCurrencyCode,
+                                // The ASKER's stored preference drives the filter,
+                                // exactly like the asker's currency does above.
+                                halalOnly: rawGroupHalalOnly === true,
                             },
                         );
                         // Last successful search wins the card.
@@ -549,7 +552,7 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
 
             // ── Atlas Unified Chat (structured JSON — used by chat tab) ──────
             case 'atlas_chat': {
-                const { history, contextJSON, userMessage, currencySymbol, exchangeRateNote, persona: rawPersona, affordability: affordabilityEnabled, nearby: rawNearby, nearby_supported: nearbySupported, currency_code: rawAtlasCurrencyCode } = payload;
+                const { history, contextJSON, userMessage, currencySymbol, exchangeRateNote, persona: rawPersona, affordability: affordabilityEnabled, nearby: rawNearby, nearby_supported: nearbySupported, currency_code: rawAtlasCurrencyCode, halal_only: rawAtlasHalalOnly } = payload;
                 const persona = rawPersona === 'solon' ? 'solon' : 'atlas';
                 const cs = currencySymbol;
                 // ISO code (not the symbol) — only the destination conversion in
@@ -954,7 +957,7 @@ OUTPUT (always this exact shape):
                             nearbyReq.lat,
                             nearbyReq.lng,
                             placesApiKey,
-                            { askerCurrencyCode: atlasCurrencyCode },
+                            { askerCurrencyCode: atlasCurrencyCode, halalOnly: rawAtlasHalalOnly === true },
                         );
                         // Last successful search wins the card.
                         if (exec.places_data) atlasPlacesData = exec.places_data;

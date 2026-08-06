@@ -81,6 +81,7 @@ import { ReferralGrantedHost } from '../../components/referral/ReferralGrantedHo
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { Analytics } from '../../lib/analytics';
 import { getBiometricLockEnabled, setBiometricLockEnabled } from '../../lib/biometricPrefs';
+import { fetchHalalPreference, updateHalalPreference } from '../../lib/halalPreference';
 import { LEGAL_URLS } from '../../constants/Legal';
 
 import { CURRENCY_LIST, COUNTRIES, countryByValue, formatMoney, type CurrencyCode } from '../../constants/Currencies';
@@ -277,6 +278,7 @@ export default function Profile() {
     const [anchorPayday, setAnchorPayday] = useState<Date | null>(null);
     const [anchorPickerVisible, setAnchorPickerVisible] = useState(false);
     const [workingDaysOnly, setWorkingDaysOnly] = useState(false);
+    const [halalOnly, setHalalOnly] = useState(false);
     const [stretchHorizonDays, setStretchHorizonDays] = useState(30);
     const [holidays, setHolidays] = useState<Date[]>([]);
     const [payDayModalVisible, setPayDayModalVisible] = useState(false);
@@ -418,6 +420,17 @@ export default function Profile() {
             setHolidays(h);
         }
         fetchProfile();
+    }, [user]);
+
+    // Load the halal-only food search preference (profiles.dietary_halal).
+    useEffect(() => {
+        if (!user) return;
+        let cancelled = false;
+        (async () => {
+            const value = await fetchHalalPreference(user.id);
+            if (!cancelled) setHalalOnly(value);
+        })();
+        return () => { cancelled = true; };
     }, [user]);
 
     // A currency conversion re-denominates profiles.income_amount (the RAW
@@ -1582,6 +1595,32 @@ export default function Profile() {
                             <Text style={styles.saveButtonText}>{t('save_country_settings')}</Text>
                         )}
                     </Pressable>
+
+                    {/* Halal-only food search — saves immediately, independent
+                        of the country/currency/language "Save" button above. */}
+                    <View style={styles.toggleRow}>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.toggleLabel}>Halal only food</Text>
+                            <Text style={styles.toggleHint}>Only show halal spots in Atlas and group chat food searches.</Text>
+                        </View>
+                        <Switch
+                            value={halalOnly}
+                            onValueChange={async (v) => {
+                                if (!user) return;
+                                setHalalOnly(v);
+                                const ok = await updateHalalPreference(user.id, v, 'settings');
+                                if (!ok) {
+                                    setHalalOnly(!v);
+                                    Alert.alert(translateUiString("We couldn't save that. Please try again."));
+                                }
+                            }}
+                            trackColor={{ false: '#333333', true: '#10B981' }}
+                            thumbColor={halalOnly ? '#FFFFFF' : '#666666'}
+                            accessible={true}
+                            accessibilityRole="switch"
+                            accessibilityLabel="Halal only food"
+                        />
+                    </View>
                 </CollapsibleCard>
                 {/* /SECTION:REGION */}
 

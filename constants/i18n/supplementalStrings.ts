@@ -1900,6 +1900,14 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Yesterday": "أمس",
     "Your password": "كلمة المرور",
     "Your runway history": "سجل فترات الكفاية",
+    // Halal-only food search (2026-08-06)
+    "Halal only?": "حلال فقط؟",
+    "Want food suggestions to only show halal spots? You can change this anytime in your Profile settings.": "هل تريد أن تعرض اقتراحات الطعام أماكن حلال فقط؟ يمكنك تغيير ذلك في أي وقت من إعدادات ملفك الشخصي.",
+    "Halal only": "حلال فقط",
+    "Halal": "حلال",
+    "Halal per Google listings — check certification with the venue": "حلال وفق بيانات Google — تحقّق من الشهادة مع المكان",
+    "Halal only food": "طعام حلال فقط",
+    "Only show halal spots in Atlas and group chat food searches.": "اعرض أماكن حلال فقط في عمليات البحث عن الطعام في Atlas والدردشة الجماعية.",
   },
   "de": {
     // Income-mode neutral copy (Prompt 2, 2026-07-28)
@@ -3798,6 +3806,14 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Yesterday": "Gestern",
     "Your password": "Dein Passwort",
     "Your runway history": "Deine bisherigen Strecken",
+    // Halal-only food search (2026-08-06)
+    "Halal only?": "Nur Halal?",
+    "Want food suggestions to only show halal spots? You can change this anytime in your Profile settings.": "Sollen Essensvorschläge nur Halal-Orte zeigen? Das kannst du jederzeit in deinen Profil-Einstellungen ändern.",
+    "Halal only": "Nur Halal",
+    "Halal": "Halal",
+    "Halal per Google listings — check certification with the venue": "Halal laut Google-Einträgen — Zertifizierung bitte vor Ort prüfen",
+    "Halal only food": "Nur Halal-Essen",
+    "Only show halal spots in Atlas and group chat food searches.": "Zeigt bei Atlas und Essenssuchen im Gruppenchat nur Halal-Orte.",
   },
   "fr": {
     // Income-mode neutral copy (Prompt 2, 2026-07-28)
@@ -5697,6 +5713,14 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Yesterday": "Hier",
     "Your password": "Ton mot de passe",
     "Your runway history": "Ton historique de réserves",
+    // Halal-only food search (2026-08-06)
+    "Halal only?": "Halal uniquement ?",
+    "Want food suggestions to only show halal spots? You can change this anytime in your Profile settings.": "Tu veux que les suggestions de restos n'affichent que des adresses halal ? Tu peux changer ça à tout moment dans les réglages de ton profil.",
+    "Halal only": "Halal uniquement",
+    "Halal": "Halal",
+    "Halal per Google listings — check certification with the venue": "Halal selon les fiches Google — vérifie la certification sur place",
+    "Halal only food": "Nourriture halal uniquement",
+    "Only show halal spots in Atlas and group chat food searches.": "N'affiche que des adresses halal dans les recherches de restos d'Atlas et du chat de groupe.",
   },
   "es": {
     // Income-mode neutral copy (Prompt 2, 2026-07-28)
@@ -7596,6 +7620,14 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Yesterday": "Ayer",
     "Your password": "Tu contraseña",
     "Your runway history": "Tu historial de recorridos",
+    // Halal-only food search (2026-08-06)
+    "Halal only?": "¿Solo halal?",
+    "Want food suggestions to only show halal spots? You can change this anytime in your Profile settings.": "¿Quieres que las sugerencias de comida muestren solo sitios halal? Puedes cambiarlo cuando quieras en los ajustes de tu perfil.",
+    "Halal only": "Solo halal",
+    "Halal": "Halal",
+    "Halal per Google listings — check certification with the venue": "Halal según las fichas de Google — comprueba la certificación con el local",
+    "Halal only food": "Solo comida halal",
+    "Only show halal spots in Atlas and group chat food searches.": "Muestra solo sitios halal en las búsquedas de comida de Atlas y del chat de grupo.",
   },
   "it": {
     // Income-mode neutral copy (Prompt 2, 2026-07-28)
@@ -9494,6 +9526,14 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Yesterday": "Ieri",
     "Your password": "La tua password",
     "Your runway history": "Le tue autonomie passate",
+    // Halal-only food search (2026-08-06)
+    "Halal only?": "Solo halal?",
+    "Want food suggestions to only show halal spots? You can change this anytime in your Profile settings.": "Vuoi che i suggerimenti di cibo mostrino solo posti halal? Puoi cambiarlo in qualsiasi momento nelle impostazioni del tuo profilo.",
+    "Halal only": "Solo halal",
+    "Halal": "Halal",
+    "Halal per Google listings — check certification with the venue": "Halal secondo le schede Google — verifica la certificazione con il locale",
+    "Halal only food": "Solo cibo halal",
+    "Only show halal spots in Atlas and group chat food searches.": "Mostra solo posti halal nelle ricerche di cibo di Atlas e della chat di gruppo.",
   },
   "nl": {
     // Income-mode neutral copy (Prompt 2, 2026-07-28)
@@ -11393,6 +11433,14 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Yesterday": "Gisteren",
     "Your password": "Je wachtwoord",
     "Your runway history": "Je eerdere periodes",
+    // Halal-only food search (2026-08-06)
+    "Halal only?": "Alleen halal?",
+    "Want food suggestions to only show halal spots? You can change this anytime in your Profile settings.": "Wil je dat eetsuggesties alleen halal plekken laten zien? Je kunt dit altijd wijzigen in je profielinstellingen.",
+    "Halal only": "Alleen halal",
+    "Halal": "Halal",
+    "Halal per Google listings — check certification with the venue": "Halal volgens Google-vermeldingen — controleer de certificering bij de zaak",
+    "Halal only food": "Alleen halal eten",
+    "Only show halal spots in Atlas and group chat food searches.": "Toon alleen halal plekken bij eetzoekopdrachten in Atlas en de groepschat.",
   },
   "tr": {
     // Income-mode neutral copy (Prompt 2, 2026-07-28)
@@ -13292,5 +13340,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Yesterday": "Dün",
     "Your password": "Şifren",
     "Your runway history": "İdare geçmişin",
+    // Halal-only food search (2026-08-06)
+    "Halal only?": "Sadece helal mi?",
+    "Want food suggestions to only show halal spots? You can change this anytime in your Profile settings.": "Yemek önerilerinde sadece helal mekanlar mı görünsün? Bunu istediğin zaman profil ayarlarından değiştirebilirsin.",
+    "Halal only": "Sadece helal",
+    "Halal": "Helal",
+    "Halal per Google listings — check certification with the venue": "Google kayıtlarına göre helal — sertifikayı mekanla doğrula",
+    "Halal only food": "Sadece helal yemek",
+    "Only show halal spots in Atlas and group chat food searches.": "Atlas ve grup sohbetindeki yemek aramalarında sadece helal mekanları göster.",
   }
 };
