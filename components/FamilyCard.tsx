@@ -30,23 +30,41 @@ export const FamilyCard = React.memo(function FamilyCard() {
 
         (async () => {
             try {
-                const { count: linkCount } = await supabase
+                // Deliberately GET (no head:true): a HEAD request on a missing
+                // relation resolves as {count: null, error: null, status: 204} —
+                // verified against prod supabase-js — which would render the
+                // "get started" teaser for every user against a DB with no
+                // family tables, with every tap a dead end. A GET surfaces
+                // PGRST205 in `error`. Any error at all → render nothing, same
+                // discipline as PromoBanner — this card is never worth an error
+                // state. limit(1) keeps the payload one tiny row.
+                const { count: linkCount, error: linkError } = await supabase
                     .from('family_links')
-                    .select('id', { count: 'exact', head: true })
-                    .eq('status', 'active');
+                    .select('id', { count: 'exact' })
+                    .eq('status', 'active')
+                    .limit(1);
                 if (cancelled) return;
+                if (linkError) {
+                    setState(null);
+                    return;
+                }
 
-                const { count: actionableCount } = await supabase
+                const { count: actionableCount, error: choreError } = await supabase
                     .from('family_chores')
-                    .select('id', { count: 'exact', head: true })
-                    .in('status', ['open', 'submitted']);
+                    .select('id', { count: 'exact' })
+                    .in('status', ['open', 'submitted'])
+                    .limit(1);
                 if (cancelled) return;
+                if (choreError) {
+                    setState(null);
+                    return;
+                }
 
                 setState({ linkCount: linkCount ?? 0, actionableCount: actionableCount ?? 0 });
             } catch {
-                // Best-effort. A failed count read just falls back to the
-                // no-links teaser rather than blocking the dashboard.
-                if (!cancelled) setState({ linkCount: 0, actionableCount: 0 });
+                // Transport failure — stay a silent no-op rather than teasing a
+                // feature this client may not be able to reach.
+                if (!cancelled) setState(null);
             }
         })();
 

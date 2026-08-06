@@ -1,7 +1,7 @@
 import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
 import * as Haptics from 'expo-haptics';
 import { Users } from 'lucide-react-native';
-import { forwardRef, useImperativeHandle, useRef, useState } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Keyboard, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
@@ -38,6 +38,11 @@ export const JoinFamilySheet = forwardRef<JoinFamilySheetRef, JoinFamilySheetPro
         const [preview, setPreview] = useState<InvitePreview | null>(null);
         const [previewLoading, setPreviewLoading] = useState(false);
         const previewDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+        const focusTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+        // Monotonic id for the newest preview request. A slow lookup for an
+        // earlier code would otherwise land after a later one and paint the
+        // WRONG inviter — which then gets copied onto the success screen.
+        const previewRequestRef = useRef(0);
 
         const bottomSheetRef = useRef<BottomSheet>(null);
         const inputRef = useRef<any>(null);
@@ -45,26 +50,49 @@ export const JoinFamilySheet = forwardRef<JoinFamilySheetRef, JoinFamilySheetPro
             requestAnimationFrame(() => inputRef.current?.focus());
         };
 
+        /** Invalidate any in-flight preview and cancel a pending debounce. */
+        const cancelPendingPreview = () => {
+            previewRequestRef.current += 1;
+            if (previewDebounceRef.current) {
+                clearTimeout(previewDebounceRef.current);
+                previewDebounceRef.current = null;
+            }
+        };
+
         const fetchPreview = async (fullCode: string) => {
+            const requestId = ++previewRequestRef.current;
             setPreviewLoading(true);
             setPreview(null);
             try {
                 const result = await getFamilyInvitePreview(fullCode);
+                if (requestId !== previewRequestRef.current) return; // superseded
                 if (!('error' in result)) {
                     setPreview(result);
                 }
             } catch {
                 // Preview fetch failure is non-fatal — the join can still proceed.
             } finally {
-                setPreviewLoading(false);
+                if (requestId === previewRequestRef.current) setPreviewLoading(false);
             }
         };
+
+        // Timers outlive the component otherwise: the debounce can fire a fetch
+        // into an unmounted sheet, and the focus timeout can steal the keyboard.
+        useEffect(() => () => {
+            if (previewDebounceRef.current) clearTimeout(previewDebounceRef.current);
+            if (focusTimeoutRef.current) clearTimeout(focusTimeoutRef.current);
+        }, []);
 
         useImperativeHandle(ref, () => ({
             open: (prefillCode?: string) => {
                 const initial = prefillCode
                     ? prefillCode.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6)
                     : '';
+                cancelPendingPreview();
+                if (focusTimeoutRef.current) {
+                    clearTimeout(focusTimeoutRef.current);
+                    focusTimeoutRef.current = null;
+                }
                 setCode(initial);
                 setError(null);
                 setJoinedLinkId(null);
@@ -78,10 +106,16 @@ export const JoinFamilySheet = forwardRef<JoinFamilySheetRef, JoinFamilySheetPro
                 if (initial.length === 6) {
                     fetchPreview(initial);
                 } else if (!initial) {
-                    setTimeout(focusInput, 350);
+                    focusTimeoutRef.current = setTimeout(focusInput, 350);
                 }
             },
             close: () => {
+                cancelPendingPreview();
+                if (focusTimeoutRef.current) {
+                    clearTimeout(focusTimeoutRef.current);
+                    focusTimeoutRef.current = null;
+                }
+                setPreviewLoading(false);
                 Keyboard.dismiss();
                 bottomSheetRef.current?.close();
             },
@@ -92,7 +126,9 @@ export const JoinFamilySheet = forwardRef<JoinFamilySheetRef, JoinFamilySheetPro
             setCode(cleaned);
             if (error) setError(null);
 
-            if (previewDebounceRef.current) clearTimeout(previewDebounceRef.current);
+            // Bumps the request id too, so a preview already in flight for the
+            // PREVIOUS code can no longer paint over this one.
+            cancelPendingPreview();
             if (cleaned.length === 6) {
                 setPreview(null);
                 previewDebounceRef.current = setTimeout(() => fetchPreview(cleaned), 300);

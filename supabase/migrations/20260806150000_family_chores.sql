@@ -14,6 +14,8 @@
 --   3. family_chores    — chores / money requests / gifts. RPC-only writes.
 --   4. profiles.family_pro_until  — server-only Pro grant marker (mirrors the
 --                                   existing referral_pro_until machinery).
+--  4b. guard_profile_entitlement_columns() — re-created from the LIVE definition
+--                                   with family_pro_until pinned as well.
 --   5. trg_protect_family_pro_window — preserves an active family Pro window
 --                                   against later entitlement writes.
 --   6. Private storage bucket `family-chore-proofs` + member-scoped policies.
@@ -39,11 +41,17 @@
 --     because the balance trigger (update_balance_on_transaction) discriminates
 --     on it and no-ops without it.
 --
---   • profiles.family_pro_until is NOT column-granted to `authenticated`, which
---     is what keeps it server-only (profiles UPDATE is column-granted in this
---     project — RLS alone does not gate it). If a future migration ever grants
---     UPDATE on this column, it MUST also be added to
---     guard_profile_entitlement_columns() or a client could self-grant Pro.
+--   • profiles.family_pro_until is guarded TWICE. It is NOT column-granted to
+--     `authenticated` (profiles UPDATE is column-granted in this project — RLS
+--     alone does not gate it), AND section 4b re-creates
+--     guard_profile_entitlement_columns() so the column is pinned back to its
+--     old value for authenticated/anon writers. The second gate means a future
+--     migration that mistakenly GRANTs UPDATE on this column cannot hand a
+--     client the ability to self-grant Pro.
+--
+--   • Section 4b's function body is the LIVE production definition copied
+--     verbatim plus one line. Live drifts from the local migration history —
+--     re-pull the live definition (not an older migration file) before touching it.
 --
 -- Safe to re-run: IF NOT EXISTS / CREATE OR REPLACE / DROP POLICY IF EXISTS.
 -- ============================================================================
@@ -211,9 +219,52 @@ ALTER TABLE public.profiles
 
 COMMENT ON COLUMN public.profiles.family_pro_until IS
     'End of an active Family Pro grant. SERVER-ONLY: written by SECURITY DEFINER '
-    'RPCs / service_role. Deliberately NOT column-granted to authenticated — that '
-    'absence is the gate, not RLS. If a grant is ever added, also add this column '
-    'to guard_profile_entitlement_columns().';
+    'RPCs / service_role. Two independent gates: it is NOT column-granted to '
+    'authenticated (the primary gate — profiles UPDATE is column-granted in this '
+    'project, RLS alone does not stop it), AND guard_profile_entitlement_columns() '
+    'pins it back to its old value for authenticated/anon writers.';
+
+
+-- ============================================================================
+-- 4b. guard_profile_entitlement_columns — pin family_pro_until too
+--
+-- Defence in depth. The column grant is what actually stops a client writing
+-- this column today, but the guard is the belt to that braces: if any future
+-- migration ever GRANTs UPDATE on profiles.family_pro_until to authenticated,
+-- a client could otherwise self-grant Pro (the trigger in section 5 derives
+-- is_pro from this column). Pinning it here means that mistake is inert.
+--
+-- The body below is the LIVE PRODUCTION definition as of 2026-08-06, copied
+-- verbatim, with exactly ONE line appended (family_pro_until, after
+-- points_pro_until). Local migration files drift from live — do NOT reconstruct
+-- this body from an older migration; re-pull the live definition before editing.
+-- ============================================================================
+
+CREATE OR REPLACE FUNCTION public.guard_profile_entitlement_columns()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+begin
+  if current_user in ('authenticated', 'anon') then
+    new.is_pro                          := old.is_pro;
+    new.subscription_status             := old.subscription_status;
+    new.subscription_current_period_end := old.subscription_current_period_end;
+    new.subscription_tier               := old.subscription_tier;
+    new.subscription_expires_at         := old.subscription_expires_at;
+    new.solon_free_call_used            := old.solon_free_call_used;
+    new.solon_free_call_used_at         := old.solon_free_call_used_at;
+    new.referral_pro_until              := old.referral_pro_until;
+    new.referred_by                     := old.referred_by;
+    new.referral_reward_granted_at      := old.referral_reward_granted_at;
+    new.complaint_free_used             := old.complaint_free_used;
+    new.complaint_free_used_at          := old.complaint_free_used_at;
+    new.points_pro_until                := old.points_pro_until;
+    new.family_pro_until                := old.family_pro_until;
+  end if;
+  return new;
+end;
+$function$;
 
 
 -- ============================================================================
@@ -223,8 +274,24 @@ COMMENT ON COLUMN public.profiles.family_pro_until IS
 --   greatest(coalesce(period_end, family_until), family_until)
 -- which promotes a NULL period end (= open-ended lifetime / comped Pro) into a
 -- dated one, silently converting an unlimited entitlement into one that expires
--- with the family window. Here a NULL period end is only filled in when the user
--- was NOT already Pro; an existing open-ended Pro keeps its NULL.
+-- with the family window. Here a NULL period end is preserved ONLY for a
+-- pre-existing GENUINE open-ended Pro.
+--
+-- Why "genuine" needs three tests, not just old.is_pro: old.is_pro is ALSO true
+-- for a member whose Pro comes from the family grant itself. Keying only on
+-- old.is_pro therefore lets any writer that NULLs subscription_current_period_end
+-- on a granted member (the promo-end reconcile does exactly this on 2026-08-15;
+-- an RC webhook can too) leave is_pro = true with period_end = NULL — permanent
+-- Pro that no cleanup keys on, because every cleanup keys on a date.
+--
+-- The four cases, when family_pro_until is live and the incoming period end is NULL:
+--   a) genuine lifetime/comped Pro — old.is_pro, old period end NULL, no live
+--      prior family grant                                  → keep NULL (unlimited).
+--   b) family-granted member whose period end got NULLed by any writer
+--      (old.family_pro_until still live)                   → re-pin to the window.
+--   c) previously dated Pro (old period end NOT NULL) now being cleared
+--                                                          → re-pin to the window.
+--   d) not Pro before                                      → stamp the window.
 --
 -- NULL-inert: when family_pro_until is null or already past, this is a no-op, so
 -- every existing row and every unrelated profile update behaves exactly as before.
@@ -246,12 +313,17 @@ begin
     if new.subscription_current_period_end is not null then
       new.subscription_current_period_end :=
         greatest(new.subscription_current_period_end, new.family_pro_until);
-    elsif not coalesce(old.is_pro, false) then
-      -- Was not Pro before: safe to stamp the window end.
+    elsif not coalesce(old.is_pro, false)                                    -- case (d)
+       or old.subscription_current_period_end is not null                    -- case (c)
+       or coalesce(old.family_pro_until, '-infinity'::timestamptz) > now()   -- case (b)
+    then
+      -- Not a genuine pre-existing open-ended Pro: pin the period end to the
+      -- family window so the grant is dated and can lapse / be reconciled.
       new.subscription_current_period_end := new.family_pro_until;
     end if;
-    -- else: already Pro with a NULL period end = open-ended (lifetime/comped).
-    -- Leave it NULL — stamping a date here would EXPIRE an unlimited entitlement.
+    -- else: case (a) — already Pro, period end NULL, and no live family grant
+    -- explaining it = genuine open-ended (lifetime/comped) Pro. Leave it NULL;
+    -- stamping a date here would EXPIRE an unlimited entitlement.
 
     if coalesce(new.subscription_status, '') not in ('active', 'trialing', 'past_due') then
       new.subscription_status := 'active';
@@ -265,7 +337,10 @@ COMMENT ON FUNCTION public.protect_family_pro_window() IS
     'Preserves an active profiles.family_pro_until window against any later '
     'entitlement write (billing webhooks, reconcile crons). NULL-inert. Unlike '
     'protect_referral_pro_window it never fills a NULL subscription_current_period_end '
-    'for a user who is already Pro, so open-ended (lifetime/comped) Pro is not clobbered.';
+    'for a GENUINE open-ended (lifetime/comped) Pro — one that was already Pro, had no '
+    'period end, and had no live family grant explaining it. A family-granted member '
+    'whose period end is NULLed by any writer is re-pinned to the window instead, so '
+    'the grant always stays dated and can never become permanent Pro.';
 
 DROP TRIGGER IF EXISTS trg_protect_family_pro_window ON public.profiles;
 CREATE TRIGGER trg_protect_family_pro_window
@@ -386,7 +461,11 @@ COMMENT ON FUNCTION public._family_parent_is_pro(UUID) IS
 --
 -- CALLER CONTRACT: every precondition (authorisation, state, amounts, currency,
 -- destination resolution incl. "does the goal still exist and belong to the
--- member") MUST already be validated. This function only mutates. It raises on
+-- member") MUST already be validated. That explicitly includes the FX gate: a
+-- cross-currency move (p_currency <> the parent's profiles.currency_code) must
+-- arrive with a real p_exchange_rate — the callers return {'error':'fx_required'}
+-- rather than letting a defaulted rate of 1 reach this function, because by the
+-- time we are here the debit is unavoidable. This function only mutates. It raises on
 -- impossible input (missing profile) — which aborts the whole transaction
 -- before anything is committed — rather than returning a soft error, because a
 -- soft error here would leave a half-moved balance.
@@ -451,8 +530,11 @@ BEGIN
 
     IF p_destination = 'goal' THEN
         -- ── Credit the member's goal ────────────────────────────────────────
+        -- COALESCE, per every other goal-credit path in this repo: a NULL
+        -- current_amount would make the sum NULL and silently swallow the money
+        -- AFTER the parent has already been debited.
         UPDATE goals
-           SET current_amount = current_amount + p_amount
+           SET current_amount = COALESCE(current_amount, 0) + p_amount
          WHERE id = p_goal_id;
 
         -- goal_contributions has NOT NULL source_amount / source_currency /
@@ -910,6 +992,16 @@ $$;
 -- ── 8.6 set_family_chore_task ────────────────────────────────────────────────
 -- "Earn it instead": the parent converts an open money request into a chore the
 -- member has to complete. Assignee is unchanged (still the member).
+--
+-- The conversion rewrites reward_amount, so it must re-resolve reward_currency
+-- with it — the currency stored on the request was pinned by the MEMBER (to the
+-- goal they picked, or their own profile currency) and a parent who re-prices
+-- the chore is pricing it in their own money. Same resolution rule as
+-- create_family_chore: goal currency wins when the destination is still a live
+-- goal owned by the assignee, otherwise the parent's profile currency. The goal
+-- is re-validated here because it may have been deleted or reassigned since the
+-- request was made; if it has, the chore falls back to the member's wallet so
+-- approve_family_chore never meets a dangling goal_id.
 CREATE OR REPLACE FUNCTION public.set_family_chore_task(
     p_chore_id      UUID,
     p_title         TEXT,
@@ -922,10 +1014,14 @@ SECURITY DEFINER
 SET search_path TO 'public'
 AS $$
 DECLARE
-    v_caller UUID := auth.uid();
-    v_chore  RECORD;
-    v_link   RECORD;
-    v_title  TEXT := TRIM(COALESCE(p_title, ''));
+    v_caller   UUID := auth.uid();
+    v_chore    RECORD;
+    v_link     RECORD;
+    v_goal     RECORD;
+    v_title    TEXT := TRIM(COALESCE(p_title, ''));
+    v_dest     TEXT;
+    v_goal_id  UUID;
+    v_currency TEXT;
 BEGIN
     IF v_caller IS NULL THEN
         RETURN jsonb_build_object('error', 'not_authenticated', 'message', 'You must be signed in.');
@@ -957,14 +1053,52 @@ BEGIN
         RETURN jsonb_build_object('error', 'invalid_amount', 'message', 'Reward must be greater than zero.');
     END IF;
 
+    -- ── Re-resolve destination + currency alongside the new amount ──────────
+    -- Parent's own currency is the baseline for a parent-priced chore.
+    SELECT COALESCE(NULLIF(TRIM(currency_code), ''), 'GBP')
+      INTO v_currency
+      FROM profiles
+     WHERE id = v_caller;
+    v_currency := upper(COALESCE(NULLIF(v_currency, ''), 'GBP'));
+
+    v_dest    := v_chore.destination;
+    v_goal_id := v_chore.goal_id;
+
+    IF v_dest = 'goal' AND v_goal_id IS NOT NULL THEN
+        -- Re-validate: the goal must still exist AND still belong to the assignee.
+        SELECT * INTO v_goal
+          FROM goals
+         WHERE id = v_goal_id AND user_id = v_chore.assignee_id;
+
+        IF FOUND THEN
+            -- Goal currency wins, exactly as in create_family_chore.
+            v_currency := upper(COALESCE(NULLIF(TRIM(v_goal.currency_code), ''), v_currency));
+        ELSE
+            -- Goal gone or reassigned: fall back to the member's wallet in the
+            -- parent's currency rather than leaving a dangling goal_id behind.
+            v_dest    := 'wallet';
+            v_goal_id := NULL;
+        END IF;
+    ELSIF v_dest = 'goal' THEN
+        v_dest := 'wallet';
+    END IF;
+
     UPDATE family_chores
-       SET kind          = 'chore',
-           title         = v_title,
-           note          = NULLIF(TRIM(COALESCE(p_note, '')), ''),
-           reward_amount = p_reward_amount
+       SET kind            = 'chore',
+           title           = v_title,
+           note            = NULLIF(TRIM(COALESCE(p_note, '')), ''),
+           reward_amount   = p_reward_amount,
+           reward_currency = v_currency,
+           destination     = v_dest,
+           goal_id         = v_goal_id
      WHERE id = p_chore_id;
 
-    RETURN jsonb_build_object('success', true, 'chore_id', p_chore_id);
+    RETURN jsonb_build_object(
+        'success',     true,
+        'chore_id',    p_chore_id,
+        'destination', v_dest,
+        'currency',    v_currency
+    );
 END;
 $$;
 
@@ -1007,6 +1141,14 @@ BEGIN
         RETURN jsonb_build_object('error', 'invalid_proof', 'message', 'Upload a photo first.');
     END IF;
 
+    -- The storage policies gate on the FIRST path segment being this chore's id,
+    -- so a path outside <chore_id>/ can only point at another chore's folder (or
+    -- at nothing). Recording it would either leak a sibling chore's photo into
+    -- this row or leave a permanently unreadable proof. Reject it.
+    IF v_path NOT LIKE p_chore_id::text || '/%' THEN
+        RETURN jsonb_build_object('error', 'invalid_proof', 'message', 'That photo does not belong to this chore.');
+    END IF;
+
     UPDATE family_chores
        SET proof_path         = v_path,
            proof_submitted_at = now(),
@@ -1025,7 +1167,11 @@ $$;
 -- wallet instead of failing after the parent has already been debited.
 --
 -- FX: p_source_amount / p_source_currency / p_exchange_rate describe the PARENT
--- side of a cross-currency reward. All default to a 1:1 same-currency move.
+-- side of a cross-currency reward. They default to a 1:1 same-currency move —
+-- but ONLY when it really is same-currency. If the reward is in a currency other
+-- than the parent's own and no p_exchange_rate was supplied, this returns
+-- {'error':'fx_required'} before touching anything, rather than debiting the
+-- parent the reward's face value at an invented rate of 1.
 CREATE OR REPLACE FUNCTION public.approve_family_chore(
     p_chore_id        UUID,
     p_source_amount   NUMERIC DEFAULT NULL,
@@ -1047,6 +1193,8 @@ DECLARE
     v_src_amt  NUMERIC;
     v_src_cur  TEXT;
     v_rate     NUMERIC;
+    v_parent_cur TEXT;
+    v_reward_cur TEXT;
 BEGIN
     IF v_caller IS NULL THEN
         RETURN jsonb_build_object('error', 'not_authenticated', 'message', 'You must be signed in.');
@@ -1076,6 +1224,29 @@ BEGIN
 
     IF v_chore.reward_amount IS NULL OR v_chore.reward_amount <= 0 THEN
         RETURN jsonb_build_object('error', 'invalid_amount', 'message', 'Set a reward amount first.');
+    END IF;
+
+    -- ── FX gate — BEFORE any mutation ───────────────────────────────────────
+    -- Defaulting the rate to 1 is only honest when both sides are in the same
+    -- currency. Cross-currency with no rate would debit the parent the reward's
+    -- face value in the WRONG currency, so refuse and let the client re-call
+    -- with a real rate (the RPC signature is unchanged — this is a new refusal,
+    -- not a new parameter).
+    SELECT NULLIF(upper(TRIM(COALESCE(currency_code, ''))), '')
+      INTO v_parent_cur
+      FROM profiles
+     WHERE id = v_link.parent_id;
+    v_parent_cur := COALESCE(v_parent_cur, 'GBP');
+    v_reward_cur := COALESCE(NULLIF(upper(TRIM(COALESCE(v_chore.reward_currency, ''))), ''),
+                             v_parent_cur);
+
+    IF p_exchange_rate IS NULL AND v_reward_cur <> v_parent_cur THEN
+        RETURN jsonb_build_object(
+            'error',           'fx_required',
+            'message',         'This reward is in a different currency. Retry with an exchange rate.',
+            'reward_currency', v_reward_cur,
+            'parent_currency', v_parent_cur
+        );
     END IF;
 
     v_src_amt := COALESCE(p_source_amount, v_chore.reward_amount);
@@ -1240,6 +1411,8 @@ $$;
 -- Same validate-everything-first discipline as approve_family_chore: the
 -- family_chores row is written as already-approved and the money moves through
 -- the same helper, so a gift and an approval are indistinguishable downstream.
+-- Includes the same FX gate: cross-currency with no p_exchange_rate returns
+-- {'error':'fx_required'} instead of silently applying a rate of 1.
 CREATE OR REPLACE FUNCTION public.send_family_money(
     p_link_id         UUID,
     p_amount          NUMERIC,
@@ -1266,6 +1439,7 @@ DECLARE
     v_src_amt  NUMERIC;
     v_src_cur  TEXT;
     v_rate     NUMERIC;
+    v_parent_cur TEXT;
     v_chore_id UUID;
     v_title    CONSTANT TEXT := 'Gift';
 BEGIN
@@ -1313,6 +1487,26 @@ BEGIN
 
         v_goal_id  := p_goal_id;
         v_currency := COALESCE(NULLIF(TRIM(v_goal.currency_code), ''), v_currency);
+    END IF;
+    v_currency := upper(v_currency);
+
+    -- ── FX gate — BEFORE any mutation ───────────────────────────────────────
+    -- Same rule as approve_family_chore: a defaulted rate of 1 is only honest
+    -- for a same-currency move. Sending into a goal denominated in another
+    -- currency with no rate would debit the parent the face value at 1:1.
+    SELECT NULLIF(upper(TRIM(COALESCE(currency_code, ''))), '')
+      INTO v_parent_cur
+      FROM profiles
+     WHERE id = v_link.parent_id;
+    v_parent_cur := COALESCE(v_parent_cur, 'GBP');
+
+    IF p_exchange_rate IS NULL AND v_currency <> v_parent_cur THEN
+        RETURN jsonb_build_object(
+            'error',           'fx_required',
+            'message',         'This gift is in a different currency. Retry with an exchange rate.',
+            'reward_currency', v_currency,
+            'parent_currency', v_parent_cur
+        );
     END IF;
 
     v_src_amt := COALESCE(p_source_amount, p_amount);

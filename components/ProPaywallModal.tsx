@@ -209,7 +209,14 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                 );
                 return;
             }
-            const activePkg = selectedPkg ?? (await getCurrentOffering())?.availablePackages[0] ?? null;
+            // The fallback must stay partitioned like every other package read:
+            // `selectedPkg` is null only when the offering hasn't resolved, and
+            // an unfiltered [0] could hand the Family plan to someone who tapped
+            // Subscribe on an individual card — a real charge at the wrong price.
+            const pool = packages.length > 0
+                ? packages
+                : ((await getCurrentOffering())?.availablePackages ?? []);
+            const activePkg = selectedPkg ?? pool.find(p => !isFamilyPackage(p)) ?? pool[0] ?? null;
             if (!activePkg) {
                 Alert.alert(
                     'Not Available Yet',

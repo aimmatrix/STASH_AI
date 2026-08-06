@@ -4,8 +4,11 @@
 //   Authorization: Bearer ${LIFECYCLE_CRON_SECRET}   (assertCronAuth, same
 //                  mechanism + TRUELAYER_CRON_SECRET fallback as
 //                  promo-end-reconcile)
-//   Body/query:    { "offset": 0 } / ?offset=0   → pagination cursor over the
-//                  active-link rows, ordered by parent_id.
+//   Body/query:    { "offset": 0 } / ?offset=0   → STARTING pagination cursor
+//                  over the active-link rows, ordered by parent_id. One
+//                  invocation then walks batches internally until the tail is
+//                  exhausted or the per-run batch cap is hit — the caller never
+//                  has to re-invoke with next_offset for a normal-size estate.
 //
 // Design (grant-by-decay, never demote):
 //   The only column this function writes is profiles.family_pro_until, and it
@@ -31,18 +34,40 @@ import { assertCronAuth } from '../_shared/cronAuth.ts';
 
 const RC_ENTITLEMENT_ID = 'stash_ai_pro';
 const RC_FAMILY_ENTITLEMENT_ID = 'family_pro';
+/**
+ * The substring that marks an RC product/entitlement as the FAMILY plan. If the
+ * ASC / Play product is ever renamed without this token in it, every parent
+ * reads as not_family_active and members silently lapse — which is why a
+ * near-miss (active entitlements, none matching) is logged loudly below.
+ */
+const RC_FAMILY_PRODUCT_MARKER = 'family';
 const RC_TIMEOUT_MS = 6000;
 
 /** Hard product cap: a family plan covers at most 2 members. */
 const MAX_MEMBERS_PER_PARENT = 2;
-/** Max distinct parents probed per invocation (RC calls are serial + slow). */
+/** Max distinct parents probed per BATCH (RC calls are serial + slow). */
 const MAX_PARENTS_PER_RUN = 200;
-/** Link rows scanned per invocation to find those parents. */
+/** Link rows scanned per batch to find those parents. */
 const LINK_SCAN_ROWS = 1000;
+/**
+ * Batches walked inside a single invocation before we give up and report a
+ * partial run. 10 × 200 = 2000 parents/run, which is well inside the edge
+ * function wall clock at ~1 serial RC call per parent.
+ */
+const MAX_BATCHES_PER_RUN = 10;
 /** Grant window. Longer than the 6h cron interval, so a few failed runs are survivable. */
 const GRANT_WINDOW_MS = 72 * 60 * 60 * 1000;
 
-type RcVerdict = { state: 'family_active' } | { state: 'not_family_active' } | { state: 'unknown' };
+/** What RC actually returned, for the near-miss warning (FINDING 7). */
+interface RcDiagnostic {
+    entitlementKeys: string[];
+    productIdentifiers: string[];
+}
+
+type RcVerdict =
+    | { state: 'family_active' }
+    | { state: 'not_family_active'; diagnostic?: RcDiagnostic }
+    | { state: 'unknown' };
 
 interface RcEntitlement {
     expires_date?: string | null;
@@ -62,7 +87,7 @@ function entitlementIsActive(ent: RcEntitlement | undefined | null): boolean {
 }
 
 function looksLikeFamilyProduct(ent: RcEntitlement): boolean {
-    return (ent.product_identifier ?? '').toLowerCase().includes('family');
+    return (ent.product_identifier ?? '').toLowerCase().includes(RC_FAMILY_PRODUCT_MARKER);
 }
 
 /**
@@ -70,11 +95,12 @@ function looksLikeFamilyProduct(ent: RcEntitlement): boolean {
  * read as "not family" — and even that only stops a top-up, it never writes.
  * RC's GET /subscribers/{id} auto-creates missing subscribers and returns 200
  * with an empty entitlement map, which is a definitive "no".
+ *
+ * `apiKey` is passed in, not read here: a missing key is a hard misconfiguration
+ * that must fail the whole run once (see the handler), not degrade 200 parents
+ * to 'unknown' behind an HTTP 200.
  */
-async function probeFamilyPlan(parentId: string): Promise<RcVerdict> {
-    const apiKey = Deno.env.get('REVENUECAT_SECRET_API_KEY');
-    if (!apiKey) return { state: 'unknown' };
-
+async function probeFamilyPlan(parentId: string, apiKey: string): Promise<RcVerdict> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), RC_TIMEOUT_MS);
     try {
@@ -99,11 +125,25 @@ async function probeFamilyPlan(parentId: string): Promise<RcVerdict> {
         if (entitlementIsActive(entitlements[RC_FAMILY_ENTITLEMENT_ID])) return { state: 'family_active' };
 
         // 3. Any other active entitlement whose product is family-shaped.
-        for (const [key, ent] of Object.entries(entitlements)) {
-            if (!entitlementIsActive(ent)) continue;
-            if (key.toLowerCase().includes('family') || looksLikeFamilyProduct(ent)) {
+        const activeEntries = Object.entries(entitlements).filter(([, ent]) => entitlementIsActive(ent));
+        for (const [key, ent] of activeEntries) {
+            if (key.toLowerCase().includes(RC_FAMILY_PRODUCT_MARKER) || looksLikeFamilyProduct(ent)) {
                 return { state: 'family_active' };
             }
+        }
+
+        // Near miss: this parent IS paying for something, we just could not
+        // recognise it as the family plan. That is the exact shape of a
+        // misnamed / renamed ASC product, so hand the caller enough to diagnose
+        // it from logs alone (warned once per run, not once per parent).
+        if (activeEntries.length > 0) {
+            return {
+                state: 'not_family_active',
+                diagnostic: {
+                    entitlementKeys: activeEntries.map(([key]) => key),
+                    productIdentifiers: activeEntries.map(([, ent]) => ent.product_identifier ?? '(none)'),
+                },
+            };
         }
         return { state: 'not_family_active' };
     } catch {
@@ -140,23 +180,35 @@ function readOffset(req: Request, payload: { offset?: number }): number {
     return Number.isFinite(parsed) ? Math.max(0, Math.floor(parsed)) : 0;
 }
 
-Deno.serve(async (req) => {
-    const authFail = assertCronAuth(req, 'LIFECYCLE_CRON_SECRET');
-    if (authFail) return authFail;
+/** Aggregate counters for one INVOCATION (i.e. across every batch it walks). */
+interface RunStats {
+    parentsChecked: number;
+    familyActive: number;
+    membersToppedUp: number;
+    skippedOpenEnded: number;
+    unknown: number;
+    membersOverCap: number;
+    /** First "active entitlements but nothing family-shaped" shape seen this run. */
+    unmatchedDiagnostic: RcDiagnostic | null;
+    unmatchedParents: number;
+}
 
-    let payload: { offset?: number } = {};
-    try {
-        payload = await req.json();
-    } catch {
-        // empty body = run with defaults
-    }
-    const offset = readOffset(req, payload);
-
-    const serviceClient: SupabaseClient = createClient(
-        Deno.env.get('SUPABASE_URL')!,
-        Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
-    );
-
+/**
+ * One batch: scan up to LINK_SCAN_ROWS link rows from `offset`, top up the
+ * members of every parent in it that RC confirms holds a family plan.
+ *
+ * Returns the next offset when a tail remains, or null when the scan is done.
+ * Throws only on the link-row fetch — every per-parent / per-member failure is
+ * logged and skipped, because one bad row must not cost the rest of the estate
+ * its top-up.
+ */
+async function processBatch(
+    serviceClient: SupabaseClient,
+    apiKey: string,
+    offset: number,
+    untilIso: string,
+    stats: RunStats,
+): Promise<number | null> {
     // Distinct parents, the PostgREST way: ordering by parent_id groups the
     // rows, so a linear scan + dedupe is exact and the cursor stays a plain
     // row offset.
@@ -167,12 +219,7 @@ Deno.serve(async (req) => {
         .order('parent_id', { ascending: true })
         .range(offset, offset + LINK_SCAN_ROWS - 1);
 
-    if (linkErr) {
-        return new Response(JSON.stringify({ error: `link fetch failed: ${linkErr.message}` }), {
-            status: 500,
-            headers: { 'Content-Type': 'application/json' },
-        });
-    }
+    if (linkErr) throw new Error(`link fetch failed: ${linkErr.message}`);
 
     const rows = (linkRows ?? []) as { parent_id: string }[];
     const parents: string[] = [];
@@ -193,30 +240,25 @@ Deno.serve(async (req) => {
     // More to do if we stopped at the parent cap, or if the scan window filled.
     const moreLikely = capped || rows.length === LINK_SCAN_ROWS;
     const nextOffset = moreLikely ? offset + consumedRows : null;
-    if (moreLikely) {
-        console.warn(`[family-pro-reconcile] more parents remain — re-invoke with offset=${nextOffset}`);
-    }
 
-    const untilIso = new Date(Date.now() + GRANT_WINDOW_MS).toISOString();
-
-    let familyActive = 0;
-    let membersToppedUp = 0;
-    let skippedOpenEnded = 0;
-    let unknown = 0;
-    let membersOverCap = 0;
+    stats.parentsChecked += parents.length;
 
     for (const parentId of parents) {
-        const verdict = await probeFamilyPlan(parentId);
+        const verdict = await probeFamilyPlan(parentId, apiKey);
 
         if (verdict.state === 'unknown') {
-            unknown += 1;
+            stats.unknown += 1;
             continue; // fail-safe: no write, next run retries
         }
         if (verdict.state === 'not_family_active') {
+            if (verdict.diagnostic) {
+                stats.unmatchedParents += 1;
+                stats.unmatchedDiagnostic ??= verdict.diagnostic;
+            }
             continue; // existing grants decay within 72h on their own
         }
 
-        familyActive += 1;
+        stats.familyActive += 1;
 
         const { data: memberLinks, error: memberErr } = await serviceClient
             .from('family_links')
@@ -235,7 +277,7 @@ Deno.serve(async (req) => {
 
         const all = (memberLinks ?? []) as { id: string; member_id: string; created_at: string }[];
         if (all.length > MAX_MEMBERS_PER_PARENT) {
-            membersOverCap += all.length - MAX_MEMBERS_PER_PARENT;
+            stats.membersOverCap += all.length - MAX_MEMBERS_PER_PARENT;
             console.warn(
                 `[family-pro-reconcile] parent ${parentId} has ${all.length} active links; ` +
                 `only the first ${MAX_MEMBERS_PER_PARENT} by created_at are covered`,
@@ -260,7 +302,7 @@ Deno.serve(async (req) => {
             if (!profile) continue;
 
             if (isOpenEndedPro(profile as MemberProfile)) {
-                skippedOpenEnded += 1;
+                stats.skippedOpenEnded += 1;
                 continue;
             }
 
@@ -276,21 +318,137 @@ Deno.serve(async (req) => {
                 });
                 continue;
             }
-            membersToppedUp += 1;
+            stats.membersToppedUp += 1;
         }
     }
 
+    return nextOffset;
+}
+
+Deno.serve(async (req) => {
+    const authFail = assertCronAuth(req, 'LIFECYCLE_CRON_SECRET');
+    if (authFail) return authFail;
+
+    // Read the RC key ONCE, before any work. Without it every probe returns
+    // 'unknown', so the run would top nobody up and still answer HTTP 200 with
+    // a plausible-looking body — a silent, invisible outage. A misconfiguration
+    // has to fail loudly instead.
+    const apiKey = Deno.env.get('REVENUECAT_SECRET_API_KEY');
+    if (!apiKey) {
+        console.error('[family-pro-reconcile] REVENUECAT_SECRET_API_KEY is not set — refusing to run');
+        return new Response(
+            JSON.stringify({
+                error: 'missing_revenuecat_key',
+                message: 'REVENUECAT_SECRET_API_KEY is not set; family plans cannot be verified.',
+            }),
+            { status: 500, headers: { 'Content-Type': 'application/json' } },
+        );
+    }
+
+    let payload: { offset?: number } = {};
+    try {
+        payload = await req.json();
+    } catch {
+        // empty body = run with defaults
+    }
+    const startOffset = readOffset(req, payload);
+
+    const serviceClient: SupabaseClient = createClient(
+        Deno.env.get('SUPABASE_URL')!,
+        Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
+    );
+
+    const untilIso = new Date(Date.now() + GRANT_WINDOW_MS).toISOString();
+
+    const stats: RunStats = {
+        parentsChecked: 0,
+        familyActive: 0,
+        membersToppedUp: 0,
+        skippedOpenEnded: 0,
+        unknown: 0,
+        membersOverCap: 0,
+        unmatchedDiagnostic: null,
+        unmatchedParents: 0,
+    };
+
+    // Self-chaining: keep walking batches in-process until the tail runs out.
+    // The previous version computed a next_offset and returned it to a caller
+    // that never used it, so the same 200 lowest-UUID parents won every run and
+    // parent #201's members lapsed unnoticed. Looping here (rather than
+    // re-invoking over HTTP) keeps it one process, one set of counters.
+    let cursor: number | null = startOffset;
+    let batches = 0;
+    let stalled = false;
+
+    while (cursor !== null && batches < MAX_BATCHES_PER_RUN) {
+        let next: number | null;
+        try {
+            next = await processBatch(serviceClient, apiKey, cursor, untilIso, stats);
+        } catch (err) {
+            const message = err instanceof Error ? err.message : String(err);
+            console.error('[family-pro-reconcile] batch failed', { offset: cursor, message });
+            return new Response(
+                JSON.stringify({ error: 'batch_failed', message, next_offset: cursor, batches }),
+                { status: 500, headers: { 'Content-Type': 'application/json' } },
+            );
+        }
+        batches += 1;
+
+        // A cursor that fails to advance would spin this loop forever.
+        if (next !== null && next <= cursor) {
+            console.error(
+                `[family-pro-reconcile] cursor did not advance (offset=${cursor}, next=${next}) — aborting`,
+            );
+            stalled = true;
+            break;
+        }
+        cursor = next;
+    }
+
+    // FINDING 7: warn ONCE per run, with what RC actually returned, so a
+    // renamed store product is diagnosable straight from the function logs.
+    if (stats.unmatchedDiagnostic) {
+        console.warn(
+            `[family-pro-reconcile] ${stats.unmatchedParents} parent(s) hold ACTIVE RevenueCat entitlements ` +
+            `that do not match the '${RC_FAMILY_PRODUCT_MARKER}' marker, so their members were NOT topped up. ` +
+            `First example — entitlements: [${stats.unmatchedDiagnostic.entitlementKeys.join(', ')}], ` +
+            `products: [${stats.unmatchedDiagnostic.productIdentifiers.join(', ')}]. ` +
+            `If the family product was renamed in App Store Connect / Play, RC_FAMILY_PRODUCT_MARKER needs updating.`,
+        );
+    }
+
+    // Tail left over = the run did NOT cover every parent. That must not read as
+    // success, or it becomes the same silent lapse this fix removed: answer
+    // non-2xx so net._http_response surfaces it.
+    const tailRemains = cursor !== null;
+
     return new Response(
         JSON.stringify({
-            parents_checked: parents.length,
-            family_active: familyActive,
-            members_topped_up: membersToppedUp,
-            skipped_open_ended: skippedOpenEnded,
-            unknown,
-            members_over_cap: membersOverCap,
+            parents_checked: stats.parentsChecked,
+            family_active: stats.familyActive,
+            members_topped_up: stats.membersToppedUp,
+            skipped_open_ended: stats.skippedOpenEnded,
+            unknown: stats.unknown,
+            members_over_cap: stats.membersOverCap,
+            unmatched_entitlement_parents: stats.unmatchedParents,
             granted_until: untilIso,
-            next_offset: nextOffset,
+            start_offset: startOffset,
+            batches,
+            complete: !tailRemains,
+            next_offset: cursor,
+            ...(tailRemains
+                ? {
+                    error: stalled ? 'cursor_stalled' : 'batch_cap_reached',
+                    message: stalled
+                        ? 'Pagination cursor stopped advancing; run aborted with parents unprocessed.'
+                        : `Hit the ${MAX_BATCHES_PER_RUN}-batch cap with parents still unprocessed. ` +
+                          `Re-invoke with offset=${cursor}, or raise MAX_BATCHES_PER_RUN.`,
+                }
+                : {}),
         }),
-        { headers: { 'Content-Type': 'application/json' } },
+        {
+            status: tailRemains ? 207 : 200,
+            headers: { 'Content-Type': 'application/json' },
+        },
     );
 });

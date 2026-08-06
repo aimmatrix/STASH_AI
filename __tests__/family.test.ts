@@ -190,16 +190,17 @@ describe('fetchFamilyLinks', () => {
         expect(eqSpy).toHaveBeenCalledWith('status', 'active');
     });
 
-    it('returns [] and skips the profiles lookup when the links query errors', async () => {
+    it('THROWS (never returns []) and skips the profiles lookup when the links query errors', async () => {
+        // [] must mean "no links" and nothing else: swallowing the error here is
+        // what let a flaky refresh flip a real family to the invite empty state.
         getUserMock.mockResolvedValueOnce({ data: { user: { id: 'user-1' } } });
         fromMock.mockImplementation((table: string) => {
             if (table === 'family_links') return mockLinksQuery(null, { message: 'boom' });
             throw new Error(`unexpected table ${table}`);
         });
 
-        const result = await fetchFamilyLinks();
+        await expect(fetchFamilyLinks()).rejects.toEqual({ message: 'boom' });
 
-        expect(result).toEqual([]);
         // Only the family_links table should have been touched.
         expect(fromMock).toHaveBeenCalledTimes(1);
     });
@@ -290,7 +291,7 @@ describe('fetchFamilyChores', () => {
         expect(inSpy).toHaveBeenCalledWith('link_id', ['link-1', 'link-2']);
     });
 
-    it('returns [] when the query errors', async () => {
+    it('THROWS (never returns []) when the query errors', async () => {
         fromMock.mockImplementation((table: string) => {
             if (table === 'family_chores') {
                 return { select: jest.fn(() => ({ in: jest.fn(() => ({ order: jest.fn(async () => ({ data: null, error: { message: 'boom' } })) })) })) };
@@ -298,8 +299,18 @@ describe('fetchFamilyChores', () => {
             throw new Error(`unexpected table ${table}`);
         });
 
-        const result = await fetchFamilyChores(['link-1']);
-        expect(result).toEqual([]);
+        await expect(fetchFamilyChores(['link-1'])).rejects.toEqual({ message: 'boom' });
+    });
+
+    it('still returns [] when the query succeeds with a null payload', async () => {
+        fromMock.mockImplementation((table: string) => {
+            if (table === 'family_chores') {
+                return { select: jest.fn(() => ({ in: jest.fn(() => ({ order: jest.fn(async () => ({ data: null, error: null })) })) })) };
+            }
+            throw new Error(`unexpected table ${table}`);
+        });
+
+        await expect(fetchFamilyChores(['link-1'])).resolves.toEqual([]);
     });
 });
 

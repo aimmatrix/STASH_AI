@@ -21,6 +21,12 @@ interface UseFamilyReturn {
     loading: boolean;
     refresh: () => Promise<void>;
     myRole: FamilyRole | null;
+    /**
+     * True when the last completed refresh failed. Consumers must NOT render an
+     * "you have no family" empty state while this is set — the data is unknown,
+     * not empty.
+     */
+    error: boolean;
 }
 
 export function useFamily(): UseFamilyReturn {
@@ -30,6 +36,7 @@ export function useFamily(): UseFamilyReturn {
     const [links, setLinks] = useState<FamilyLink[]>([]);
     const [chores, setChores] = useState<FamilyChore[]>([]);
     const [loading, setLoading] = useState<boolean>(true);
+    const [error, setError] = useState<boolean>(false);
 
     const mountedRef = useRef(true);
     useEffect(() => {
@@ -39,25 +46,48 @@ export function useFamily(): UseFamilyReturn {
         };
     }, []);
 
+    // Single-flight + generation guard (same class of fix as the dashboard's
+    // af5a3c99): a pull-to-refresh and the 500ms realtime debounce can fire
+    // together, and without these a stale resolve clobbers newer state and the
+    // duplicated fetches thrash the RefreshControl.
+    //   - inFlightRef holds the userId of the running refresh, so a concurrent
+    //     refresh for the SAME account is dropped while an account switch is
+    //     still allowed straight through.
+    //   - generationRef makes any superseded resolve a no-op.
+    const inFlightRef = useRef<string | null>(null);
+    const generationRef = useRef(0);
+
     const refresh = useCallback(async () => {
         if (!userId) {
             setLinks([]);
             setChores([]);
+            setError(false);
             setLoading(false);
             return;
         }
+        if (inFlightRef.current === userId) return;
+        inFlightRef.current = userId;
+        const generation = ++generationRef.current;
+        const isCurrent = () => mountedRef.current && generation === generationRef.current;
+
         setLoading(true);
         try {
             const fetchedLinks = await fetchFamilyLinks();
-            if (!mountedRef.current) return;
+            const fetchedChores = await fetchFamilyChores(fetchedLinks.map((l) => l.id));
+            if (!isCurrent()) return;
+            // Commit links and chores together: publishing links first left a
+            // render where a real family showed zero chores.
             setLinks(fetchedLinks);
-
-            const linkIds = fetchedLinks.map((l) => l.id);
-            const fetchedChores = await fetchFamilyChores(linkIds);
-            if (!mountedRef.current) return;
             setChores(fetchedChores);
+            setError(false);
+        } catch {
+            // KEEP the previous links/chores. A flaky refresh must never demote a
+            // real family to the invite empty state — the screen gates that state
+            // on `!error`.
+            if (isCurrent()) setError(true);
         } finally {
-            if (mountedRef.current) setLoading(false);
+            if (inFlightRef.current === userId) inFlightRef.current = null;
+            if (isCurrent()) setLoading(false);
         }
     }, [userId]);
 
@@ -109,7 +139,7 @@ export function useFamily(): UseFamilyReturn {
     }, [links]);
 
     return useMemo(
-        () => ({ links, chores, loading, refresh, myRole }),
-        [links, chores, loading, refresh, myRole],
+        () => ({ links, chores, loading, refresh, myRole, error }),
+        [links, chores, loading, refresh, myRole, error],
     );
 }

@@ -51,6 +51,7 @@ import {
     createFamilyInvite,
     notifyChore,
     requestMoney,
+    resolveFamilyFx,
     sendMoney,
     type ChoreDestination,
     type FamilyChore,
@@ -169,7 +170,7 @@ export default function FamilyScreen() {
     const userId = user?.id ?? null;
     const { currencyCode, currencySymbol } = useCurrency();
     const { viewerIsPro, proStatusLoading, openPaywall } = useProStatus();
-    const { links, chores, loading, refresh, myRole } = useFamily();
+    const { links, chores, loading, refresh, myRole, error: familyError } = useFamily();
     const { goals } = useGoals();
 
     const [refreshing, setRefreshing] = useState(false);
@@ -313,6 +314,10 @@ export default function FamilyScreen() {
             openPaywall('familyChores');
             return false;
         }
+        if (res.error === 'fx_required') {
+            Alert.alert('Exchange rate unavailable', "Couldn't get an exchange rate — try again.");
+            return false;
+        }
         if (res.error) {
             Alert.alert('Something went wrong', res.message || 'Please try again.');
             return false;
@@ -388,14 +393,27 @@ export default function FamilyScreen() {
         }
         if (requirePro()) return;
 
+        // The send sheet quotes in the parent's own currency, so this resolves
+        // to "no fx" today. It is wired anyway because the amount the member is
+        // credited and the amount the parent is debited are separate server
+        // params: the moment they can diverge, an unset rate makes the server
+        // reject with 'fx_required' rather than debit the raw number at 1:1.
+        const sendCurrency = currencyCode;
+        const resolvedFx = await resolveFamilyFx(amount, sendCurrency, currencyCode);
+        if (!resolvedFx) {
+            Alert.alert('Exchange rate unavailable', "Couldn't get an exchange rate — try again.");
+            return;
+        }
+
         setSendSubmitting(true);
         try {
             const res = await sendMoney({
                 linkId: sendLinkId,
                 amount,
-                currency: currencyCode,
+                currency: sendCurrency,
                 destination: 'wallet',
                 note: sendNote.trim() || undefined,
+                fx: resolvedFx.fx ?? undefined,
             });
             if (!handleRpcResult(res)) return;
             if (res.chore_id) notifyChore(res.chore_id, 'gift');
@@ -538,7 +556,11 @@ export default function FamilyScreen() {
         </>
     );
 
-    const showEmptyState = !loading && links.length === 0;
+    // The invite empty state is only correct for GENUINELY empty data. When the
+    // last refresh failed, `links` is unknown-not-empty, so fall through to the
+    // linked layout (which keeps whatever was last loaded) instead of telling a
+    // real family they have no family.
+    const showEmptyState = !loading && !familyError && links.length === 0;
 
     return (
         <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>

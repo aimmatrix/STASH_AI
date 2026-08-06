@@ -34,12 +34,13 @@ import {
     cancelChore,
     declineChore,
     notifyChore,
+    resolveFamilyFx,
     setChoreTask,
     submitProof,
     type FamilyChore,
     type FamilyRpcResult,
 } from '../../../lib/family';
-import { getSignedProofUrl, pickProofImage, uploadChoreProof, type PickedProof } from '../../../lib/choreProofs';
+import { deleteChoreProof, getSignedProofUrl, pickProofImage, uploadChoreProof, type PickedProof } from '../../../lib/choreProofs';
 import { translateUiString } from '../../../lib/i18n/translationStore';
 import { safeGoBack } from '../../../lib/navigation';
 import { parseMoneyInput } from '../../../lib/parseMoneyInput';
@@ -161,18 +162,27 @@ export default function ChoreDetailScreen() {
     const handleSubmitProof = useCallback(async () => {
         if (!chore || !pickedProof) return;
         setUploadingProof(true);
+        // Tracked so a failure AFTER a successful upload can clean up the object
+        // it orphaned — otherwise every retry leaves another unreferenced copy
+        // in the bucket.
+        let uploadedPath: string | null = null;
         try {
             const { path } = await uploadChoreProof(chore.id, pickedProof);
+            uploadedPath = path;
             const res = await submitProof(chore.id, path);
             if (res.error) {
+                await deleteChoreProof(path);
+                uploadedPath = null;
                 Alert.alert('Could not submit proof', res.message || 'Please try again.');
                 return;
             }
+            uploadedPath = null;
             notifyChore(chore.id, 'submitted');
             setPickedProof(null);
             await refresh();
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         } catch (err) {
+            if (uploadedPath) await deleteChoreProof(uploadedPath);
             Alert.alert('Could not submit proof', err instanceof Error ? err.message : 'Please try again.');
         } finally {
             setUploadingProof(false);
@@ -190,6 +200,10 @@ export default function ChoreDetailScreen() {
     const handleRpcResult = useCallback((res: FamilyRpcResult): boolean => {
         if (res.error === 'pro_required') {
             openPaywall('familyChores');
+            return false;
+        }
+        if (res.error === 'fx_required') {
+            Alert.alert('Exchange rate unavailable', "Couldn't get an exchange rate — try again.");
             return false;
         }
         if (res.error) {
@@ -230,15 +244,46 @@ export default function ChoreDetailScreen() {
 
     // ── Approve (parent) ──────────────────────────────────────────────────
     const [approving, setApproving] = useState(false);
-    const handleApprove = useCallback(() => {
+    const handleApprove = useCallback(async () => {
         if (!chore) return;
+        const rewardCurrency = chore.rewardCurrency || currencyCode;
         const amountLabel = chore.rewardAmount != null
-            ? formatMoneyAnyCurrency(chore.rewardAmount, chore.rewardCurrency || currencyCode)
+            ? formatMoneyAnyCurrency(chore.rewardAmount, rewardCurrency)
             : '';
         const destLabel = chore.destination === 'goal' ? 'their goal' : 'their wallet';
+
+        // A request can be raised in the member's currency (or their goal's), so
+        // the reward currency is NOT necessarily the parent's. Resolve the rate
+        // BEFORE the confirm dialog: it lets the dialog show what the parent
+        // actually pays, and a dead rate fails here with an explanation instead
+        // of coming back as a server-side 'fx_required' after the tap.
+        let resolvedFx: Awaited<ReturnType<typeof resolveFamilyFx>> = { fx: null };
+        if (chore.rewardAmount != null) {
+            setApproving(true);
+            try {
+                resolvedFx = await resolveFamilyFx(chore.rewardAmount, rewardCurrency, currencyCode);
+            } catch {
+                resolvedFx = null;
+            } finally {
+                setApproving(false);
+            }
+        }
+        if (!resolvedFx) {
+            Alert.alert('Exchange rate unavailable', "Couldn't get an exchange rate — try again.");
+            return;
+        }
+        const fx = resolvedFx.fx;
+
+        // Destination amount is what the member gets — always shown. The
+        // parent-side debit is an approximation, so it's only added when the
+        // two currencies actually differ.
+        const message = fx
+            ? `${amountLabel} will be sent to ${destLabel}.\nAbout ${formatMoneyAnyCurrency(fx.sourceAmount, fx.sourceCurrency)} will come out of your wallet.`
+            : `${amountLabel} will be sent to ${destLabel}.`;
+
         Alert.alert(
             'Approve this?',
-            `${amountLabel} will be sent to ${destLabel}.`,
+            message,
             [
                 { text: 'Cancel', style: 'cancel' },
                 {
@@ -247,7 +292,7 @@ export default function ChoreDetailScreen() {
                         if (requirePro()) return;
                         setApproving(true);
                         try {
-                            const res = await approveChore(chore.id);
+                            const res = await approveChore(chore.id, fx ?? undefined);
                             if (!handleRpcResult(res)) return;
                             notifyChore(chore.id, 'approved');
                             await refresh();
@@ -328,7 +373,14 @@ export default function ChoreDetailScreen() {
         }
     }, [chore, taskTitle, taskAmount, requirePro, handleRpcResult, refresh]);
 
-    const canUploadProof = role === 'member' && chore?.status === 'open' && chore?.kind === 'chore' && chore?.assigneeId === userId;
+    // 'submitted' is included deliberately: submit_family_chore_proof allows
+    // re-submission while the chore is still awaiting a decision, so gating the
+    // UI on 'open' alone made a bad photo unfixable.
+    const canUploadProof = role === 'member'
+        && (chore?.status === 'open' || chore?.status === 'submitted')
+        && chore?.kind === 'chore'
+        && chore?.assigneeId === userId;
+    const isReplacingProof = !!chore?.proofPath || chore?.status === 'submitted';
     const canCancel = chore?.createdBy === userId && chore?.status === 'open';
     const canDecide = role === 'parent' && (chore?.status === 'submitted' || (chore?.kind === 'request' && chore?.status === 'open'));
     const canSetTask = role === 'parent' && chore?.kind === 'request' && chore?.status === 'open';
@@ -449,7 +501,7 @@ export default function ChoreDetailScreen() {
 
                 {canUploadProof ? (
                     <View style={styles.actionCard}>
-                        <Text style={styles.actionCardTitle}>Upload proof</Text>
+                        <Text style={styles.actionCardTitle}>{isReplacingProof ? 'Replace photo' : 'Upload proof'}</Text>
                         {pickedProof ? (
                             <>
                                 <Image source={{ uri: pickedProof.uri }} style={styles.proofImage} resizeMode="cover" />
@@ -474,11 +526,11 @@ export default function ChoreDetailScreen() {
                                 style={styles.pickPhotoBtn}
                                 onPress={handlePickProof}
                                 accessibilityRole="button"
-                                accessibilityLabel={translateUiString('Add a photo')}
+                                accessibilityLabel={translateUiString(isReplacingProof ? 'Replace photo' : 'Add a photo')}
                                 testID="chore-pick-proof"
                             >
                                 <ImagePlus size={18} color={COLORS.emerald} />
-                                <Text style={styles.pickPhotoBtnText}>Add a photo</Text>
+                                <Text style={styles.pickPhotoBtnText}>{isReplacingProof ? 'Replace photo' : 'Add a photo'}</Text>
                             </Pressable>
                         )}
                     </View>

@@ -9,6 +9,8 @@
 // transport error becomes `{error: 'rpc_failed', message}`; a server-side
 // `{error, message}` payload is passed through as-is.
 
+import { roundMoney } from '../constants/Currencies';
+import { getExchangeRate } from './exchangeRates';
 import { supabase } from './supabase';
 
 export type FamilyRole = 'parent' | 'member';
@@ -132,6 +134,11 @@ function mapChoreRow(row: FamilyChoreRow): FamilyChore {
  * Fetch the signed-in user's active family links, joined with the
  * counterpart's profile (the parent, if the viewer is the member; the
  * member, if the viewer is the parent).
+ *
+ * THROWS on a query error. `[]` means "genuinely no links" and nothing else —
+ * a fetcher that swallowed errors into `[]` made a flaky refresh on a real
+ * family indistinguishable from an empty one, flipping the hub to the invite
+ * empty state. hooks/useFamily.ts catches and keeps the previous state.
  */
 export async function fetchFamilyLinks(): Promise<FamilyLink[]> {
     const { data: { user } } = await supabase.auth.getUser();
@@ -143,7 +150,8 @@ export async function fetchFamilyLinks(): Promise<FamilyLink[]> {
         .eq('status', 'active')
         .order('created_at', { ascending: false });
 
-    if (error || !data || data.length === 0) return [];
+    if (error) throw error;
+    if (!data || data.length === 0) return [];
 
     const rows = data as FamilyLinkRow[];
     const counterpartIds = Array.from(
@@ -181,7 +189,12 @@ export async function fetchFamilyLinks(): Promise<FamilyLink[]> {
     });
 }
 
-/** Fetch chores across the given link ids, newest first. */
+/**
+ * Fetch chores across the given link ids, newest first.
+ *
+ * THROWS on a query error, for the same reason as fetchFamilyLinks: `[]` must
+ * mean "no chores", never "the fetch failed".
+ */
 export async function fetchFamilyChores(linkIds: string[]): Promise<FamilyChore[]> {
     if (linkIds.length === 0) return [];
     const { data, error } = await supabase
@@ -189,8 +202,57 @@ export async function fetchFamilyChores(linkIds: string[]): Promise<FamilyChore[
         .select('*')
         .in('link_id', linkIds)
         .order('created_at', { ascending: false });
-    if (error || !data) return [];
+    if (error) throw error;
+    if (!data) return [];
     return (data as FamilyChoreRow[]).map(mapChoreRow);
+}
+
+// ── FX ───────────────────────────────────────────────────────────────────
+
+export interface FamilyFx {
+    /** Debited from the parent, in `sourceCurrency`. */
+    sourceAmount: number;
+    /** The parent's own profile currency. */
+    sourceCurrency: string;
+    /** source → destination, i.e. `sourceAmount * exchangeRate = the credited amount`. */
+    exchangeRate: number;
+}
+
+/**
+ * Resolve the parent-side FX provenance for a family money move.
+ *
+ * The server credits the member `amount` in `destinationCurrency` and debits
+ * the parent `source_amount` in `source_currency` — so a cross-currency move
+ * with no rate would debit the raw destination number at 1:1. It therefore
+ * REJECTS that case with `{error:'fx_required'}` rather than moving money.
+ *
+ * Returns `{fx: null}` for a same-currency move (pass no fx), or `null` when
+ * the rate could not be fetched — callers MUST abort on `null` and say so,
+ * because the server would reject the call anyway.
+ */
+export async function resolveFamilyFx(
+    amount: number,
+    destinationCurrency: string,
+    parentCurrency: string,
+): Promise<{ fx: FamilyFx | null } | null> {
+    const dest = (destinationCurrency || '').trim().toUpperCase();
+    const src = (parentCurrency || '').trim().toUpperCase();
+    if (!dest || !src || dest === src) return { fx: null };
+
+    // ONE lookup, in the server's direction, and sourceAmount derived from that
+    // same rate: two independent conversions (src→dest and dest→src) can
+    // disagree, which would store provenance that doesn't reconstruct the
+    // credited amount.
+    const rate = await getExchangeRate(src, dest);
+    if (rate === null || !Number.isFinite(rate) || rate <= 0) return null;
+
+    return {
+        fx: {
+            sourceAmount: roundMoney(amount / rate, src),
+            sourceCurrency: src,
+            exchangeRate: rate,
+        },
+    };
 }
 
 // ── RPC wrappers ─────────────────────────────────────────────────────────

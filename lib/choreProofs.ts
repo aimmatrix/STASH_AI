@@ -124,6 +124,21 @@ export async function uploadChoreProof(choreId: string, file: PickedProof): Prom
     return { path };
 }
 
+/**
+ * Best-effort delete of a proof object. Called when the upload succeeded but
+ * `submit_family_chore_proof` did not: without this every retry leaves another
+ * orphaned copy in the bucket that nothing will ever reference or clean up.
+ * Mirrors deleteChatAttachment in lib/chatAttachments.ts.
+ */
+export async function deleteChoreProof(path: string): Promise<void> {
+    if (!path) return;
+    try {
+        await supabase.storage.from(BUCKET).remove([path]);
+    } catch {
+        // Best-effort — never block the error the caller is about to surface.
+    }
+}
+
 // ----------------------------------------------------------------------------
 // Signed URLs — the bucket is private, so proof photos render via
 // short-lived signed URLs. Cache per path and refresh well before the 1h

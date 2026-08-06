@@ -1,5 +1,28 @@
 -- STAGED CRON for the Family Chores member-Pro top-up.
 --
+-- ┌──────────────────────────────────────────────────────────────────────────┐
+-- │ WHICH SECRET MUST MATCH — READ BEFORE EDITING EITHER SIDE                │
+-- │                                                                          │
+-- │ The function calls assertCronAuth(req, 'LIFECYCLE_CRON_SECRET'), which   │
+-- │ resolves the expected token as:                                          │
+-- │     LIFECYCLE_CRON_SECRET  ??  TRUELAYER_CRON_SECRET                     │
+-- │                                                                          │
+-- │ TODAY only TRUELAYER_CRON_SECRET is set on this project, so the bearer   │
+-- │ below (`app.truelayer_cron_secret`) matches VIA THE FALLBACK — not       │
+-- │ because the names line up. That is a working accident, not a design.     │
+-- │                                                                          │
+-- │ THEREFORE: the moment LIFECYCLE_CRON_SECRET is set as an edge-function   │
+-- │ secret, the fallback stops being consulted and THIS JOB STARTS 401ing    │
+-- │ silently (pg_cron will still report "succeeded" — see VERIFY below).     │
+-- │ Setting that secret and updating the GUC + bearer here MUST happen in    │
+-- │ the SAME change:                                                         │
+-- │     ALTER DATABASE postgres SET app.lifecycle_cron_secret = '<value>';   │
+-- │     -- then swap current_setting('app.truelayer_cron_secret') below for  │
+-- │     --      current_setting('app.lifecycle_cron_secret')                 │
+-- │ The same applies to every other job in this repo that sends the          │
+-- │ truelayer secret to a LIFECYCLE_CRON_SECRET function.                    │
+-- └──────────────────────────────────────────────────────────────────────────┘
+--
 -- This is NOT a migration and is never auto-applied. Run it deliberately
 -- (Supabase SQL editor or psql, as postgres/service role) AFTER the
 -- `family-pro-reconcile` edge function has been deployed. It carries no
@@ -24,11 +47,24 @@
 --   FROM cron.job WHERE jobname = 'notify-merchant-nudge';
 --
 -- (notify-merchant-nudge already sends TRUELAYER_CRON_SECRET, which
--- assertCronAuth accepts as the fallback for LIFECYCLE_CRON_SECRET.)
+-- assertCronAuth accepts as the fallback for LIFECYCLE_CRON_SECRET. That clone
+-- also inherits notify-merchant-nudge's pg_net default timeout — add
+-- timeout_milliseconds by hand if you take this route.)
 --
 -- VERIFY after scheduling — pg_cron reporting "succeeded" only proves the HTTP
 -- request was QUEUED, not that it returned 2xx:
 --   SELECT status, content FROM net._http_response ORDER BY created DESC LIMIT 5;
+--
+-- Statuses to expect:
+--   200 → full pass, every family parent covered ("complete": true).
+--   207 → PARTIAL: hit the per-run batch cap with parents still unprocessed.
+--         The body carries next_offset. Not an outage, but members beyond that
+--         cursor got no top-up this run — raise MAX_BATCHES_PER_RUN in the
+--         function, or shorten the cron interval.
+--   500 → misconfiguration (missing REVENUECAT_SECRET_API_KEY) or a DB read
+--         failure. Nothing was verified; fix it, members lapse within 72h.
+--   401 → the bearer above does not match the function's expected secret. See
+--         the WHICH SECRET MUST MATCH box at the top of this file.
 
 CREATE EXTENSION IF NOT EXISTS pg_cron;
 CREATE EXTENSION IF NOT EXISTS pg_net;
@@ -57,7 +93,16 @@ SELECT cron.schedule(
             'job', 'family-pro-reconcile',
             'offset', 0,
             'scheduled_at', NOW()
-        )
+        ),
+        -- The function self-chains through up to 10 batches (2000 parents) with
+        -- one serial RevenueCat call per parent, so it can legitimately run for
+        -- minutes. pg_net's default timeout is 5s — far too short. Note this
+        -- timeout only governs how long pg_net WAITS for the response: the POST
+        -- is fire-and-forget from cron's point of view, and the function keeps
+        -- running (and keeps topping members up) even if pg_net stops listening.
+        -- The only cost of a timeout is that net._http_response records a
+        -- timeout instead of the run's real status, so raise it, don't rely on it.
+        timeout_milliseconds := 30000
     ) AS request_id;
     $$
 );
