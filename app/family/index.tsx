@@ -43,7 +43,7 @@ import { JoinFamilySheet, type JoinFamilySheetRef } from '../../components/JoinF
 import { useAuth } from '../../context/AuthContext';
 import { useCurrency } from '../../context/CurrencyContext';
 import { useProStatus } from '../../context/ProStatusContext';
-import { formatMoneyAnyCurrency } from '../../constants/Currencies';
+import { formatMoneyAnyCurrency, SUPPORTED_CURRENCIES, type CurrencyCode } from '../../constants/Currencies';
 import { useFamily } from '../../hooks/useFamily';
 import { useGoals } from '../../hooks/useGoals';
 import {
@@ -207,6 +207,21 @@ export default function FamilyScreen() {
 
     const parentLinks = useMemo(() => links.filter((l) => l.myRole === 'parent'), [links]);
     const memberLinks = useMemo(() => links.filter((l) => l.myRole === 'member'), [links]);
+
+    // The request RPC stores the amount in the GOAL's currency when the
+    // destination is a goal, so the amount field must be labelled in that same
+    // currency — not the profile's — or the member types "50" under £ and the
+    // parent gets asked for 50 د.إ. handleRequestMoney sends this exact value
+    // so label and stored request can't diverge.
+    const requestCurrencyCode = useMemo(() => {
+        if (requestDestination === 'goal') {
+            const goal = goals.find((g) => g.id === requestGoalId);
+            if (goal?.currency_code) return goal.currency_code;
+        }
+        return currencyCode;
+    }, [requestDestination, requestGoalId, goals, currencyCode]);
+    const requestCurrencySymbol =
+        SUPPORTED_CURRENCIES[requestCurrencyCode as CurrencyCode]?.symbol ?? requestCurrencyCode;
 
     const linksById = useMemo(() => new Map(links.map((l) => [l.id, l])), [links]);
     const roleForChore = useCallback(
@@ -471,7 +486,10 @@ export default function FamilyScreen() {
             const res = await requestMoney({
                 linkId: requestLinkId,
                 amount,
-                currency: selectedGoal?.currency_code || currencyCode,
+                // Same derivation the amount field's currency label uses —
+                // keep them in lockstep so what the member sees is what the
+                // parent is asked for.
+                currency: requestCurrencyCode,
                 destination: requestDestination,
                 goalId: selectedGoal?.id,
                 note: requestNote.trim() || undefined,
@@ -485,7 +503,7 @@ export default function FamilyScreen() {
         } finally {
             setRequestSubmitting(false);
         }
-    }, [requestLinkId, requestAmount, requestNote, requestDestination, requestGoalId, goals, currencyCode, handleRpcResult, refresh]);
+    }, [requestLinkId, requestAmount, requestNote, requestDestination, requestGoalId, goals, requestCurrencyCode, handleRpcResult, refresh]);
 
     // ── Shared invite block JSX (empty state + add-member modal) ────────
     const renderInviteBlock = () => (
@@ -639,9 +657,12 @@ export default function FamilyScreen() {
                         ))}
                     </View>
 
-                    {/* Primary actions */}
+                    {/* Primary actions — gated on LINKS, not the collapsed
+                        myRole: someone who is parent on one link and member on
+                        another needs BOTH sets (myRole prefers 'parent', which
+                        used to hide "Request money" from dual-role users). */}
                     <View style={styles.actionsRow}>
-                        {myRole === 'parent' && (
+                        {parentLinks.length > 0 && (
                             <>
                                 <Pressable
                                     style={styles.actionBtn}
@@ -665,9 +686,9 @@ export default function FamilyScreen() {
                                 </Pressable>
                             </>
                         )}
-                        {myRole === 'member' && (
+                        {memberLinks.length > 0 && (
                             <Pressable
-                                style={styles.actionBtn}
+                                style={[styles.actionBtn, parentLinks.length > 0 && styles.actionBtnFullRow]}
                                 onPress={openRequestMoney}
                                 accessibilityRole="button"
                                 accessibilityLabel={translateUiString('Request money')}
@@ -872,7 +893,7 @@ export default function FamilyScreen() {
                         <View style={styles.inputGroup}>
                             <Text style={styles.label}>Amount</Text>
                             <View style={styles.amountRow}>
-                                <Text style={styles.currencyPrefix}>{currencySymbol}</Text>
+                                <Text style={styles.currencyPrefix}>{requestCurrencySymbol}</Text>
                                 <TextInput
                                     style={[styles.input, styles.amountInput]}
                                     placeholder="0.00"
@@ -1003,7 +1024,12 @@ const styles = StyleSheet.create({
     linkChipName: { color: COLORS.text, fontSize: 13, fontFamily: 'Inter_700Bold' },
     linkChipRole: { color: COLORS.textFaint, fontSize: 10.5, fontFamily: 'Inter_400Regular', marginTop: 1 },
 
-    actionsRow: { flexDirection: 'row', gap: 10, marginBottom: 20 },
+    // flexWrap: dual-role users get all three buttons; the third wraps to its
+    // own line instead of crushing the labels.
+    actionsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 20 },
+    // flex:1 has flexBasis 0, so wrap alone never triggers — dual-role users
+    // force the request button onto its own full-width line with basis 100%.
+    actionBtnFullRow: { flexBasis: '100%' },
     actionBtn: {
         flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
         backgroundColor: COLORS.emerald, borderRadius: 14, paddingVertical: 13,

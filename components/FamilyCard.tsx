@@ -49,10 +49,33 @@ export const FamilyCard = React.memo(function FamilyCard() {
                     return;
                 }
 
+                // Count only chores waiting on THIS viewer, not everything
+                // visible on the link. assignee_id is always the member side
+                // (chore → member does it, request → member receives, gift →
+                // pre-approved), so with RLS limiting rows to my own links:
+                //   assignee = me  → I'm the member: actionable = chores I
+                //                    still have to do (chore/open). A request
+                //                    I sent or proof I submitted waits on the
+                //                    parent, not me.
+                //   assignee ≠ me  → I'm the parent: actionable = proof to
+                //                    review (chore/submitted) or a money
+                //                    request to decide (request/open). A
+                //                    chore I assigned that's still open waits
+                //                    on the member.
+                const { data: sessionData } = await supabase.auth.getSession();
+                const uid = sessionData.session?.user?.id;
+                if (!uid) {
+                    if (!cancelled) setState(null);
+                    return;
+                }
                 const { count: actionableCount, error: choreError } = await supabase
                     .from('family_chores')
                     .select('id', { count: 'exact' })
-                    .in('status', ['open', 'submitted'])
+                    .or(
+                        `and(assignee_id.eq.${uid},kind.eq.chore,status.eq.open),`
+                        + `and(assignee_id.neq.${uid},kind.eq.chore,status.eq.submitted),`
+                        + `and(assignee_id.neq.${uid},kind.eq.request,status.eq.open)`,
+                    )
                     .limit(1);
                 if (cancelled) return;
                 if (choreError) {
