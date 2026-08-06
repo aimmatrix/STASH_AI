@@ -327,6 +327,36 @@ export default function FamilyScreen() {
         setInviteResult(null);
     }, []);
 
+    // "I have a code" is rendered both in the empty state and INSIDE the
+    // add-member Modal. Opening the join sheet while that Modal is up mounts
+    // it BEHIND the Modal (nested-modal gotcha — sim-verified 2026-08-06:
+    // "Join a Family" visibly peeking behind the add-member sheet, dead until
+    // the modal was dismissed by hand). So from the modal context: close the
+    // modal first and open the sheet only after teardown — iOS signals that
+    // via the Modal's onDismiss; Android never fires onDismiss, so fall back
+    // to a short timer covering the slide-out animation.
+    const pendingJoinRef = useRef(false);
+    const openJoinSheet = useCallback(() => {
+        if (!addMemberVisible) {
+            joinSheetRef.current?.open();
+            return;
+        }
+        pendingJoinRef.current = true;
+        closeAddMember();
+        if (Platform.OS !== 'ios') {
+            setTimeout(() => {
+                if (!pendingJoinRef.current) return;
+                pendingJoinRef.current = false;
+                joinSheetRef.current?.open();
+            }, 350);
+        }
+    }, [addMemberVisible, closeAddMember]);
+    const handleAddMemberDismissed = useCallback(() => {
+        if (!pendingJoinRef.current) return;
+        pendingJoinRef.current = false;
+        joinSheetRef.current?.open();
+    }, []);
+
     // ── Pro gate + RPC result helpers ────────────────────────────────────
     const requirePro = useCallback((): boolean => {
         // Never punish a Pro member for tapping before entitlement resolves.
@@ -558,7 +588,7 @@ export default function FamilyScreen() {
 
                     <Pressable
                         style={styles.secondaryCta}
-                        onPress={() => joinSheetRef.current?.open()}
+                        onPress={openJoinSheet}
                         accessibilityRole="button"
                         accessibilityLabel={translateUiString('I have a code')}
                         testID="family-join-cta"
@@ -751,7 +781,14 @@ export default function FamilyScreen() {
             <JoinFamilySheet ref={joinSheetRef} onJoined={handleJoined} />
 
             {/* Add another family member */}
-            <Modal visible={addMemberVisible} animationType="slide" transparent statusBarTranslucent onRequestClose={closeAddMember}>
+            <Modal
+                visible={addMemberVisible}
+                animationType="slide"
+                transparent
+                statusBarTranslucent
+                onRequestClose={closeAddMember}
+                onDismiss={handleAddMemberDismissed}
+            >
                 <Pressable style={() => styles.backdrop} onPress={closeAddMember} />
                 <View style={styles.sheet}>
                     <View style={styles.handle} />
