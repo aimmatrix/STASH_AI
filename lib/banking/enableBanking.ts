@@ -148,7 +148,23 @@ export async function syncEnableBanking(connectionId?: string): Promise<SyncResu
  * providers the user never linked. Failures are per-provider and merged —
  * one provider erroring must not block the other.
  */
-export async function syncAllBankProviders(): Promise<SyncResult> {
+export function syncAllBankProviders(): Promise<SyncResult> {
+    // Single-flight. A provider sync takes 9–12s in practice, and the dashboard
+    // fires one on every pull-to-refresh; without this, N rapid pulls stacked N
+    // concurrent syncs, each writing rows that woke the realtime listener and
+    // triggered yet more dashboard refetches. Overlapping callers now share the
+    // one in-flight sync instead.
+    if (inFlightProviderSync) return inFlightProviderSync;
+    inFlightProviderSync = runSyncAllBankProviders().finally(() => {
+        inFlightProviderSync = null;
+    });
+    return inFlightProviderSync;
+}
+
+/** Shared promise while a provider sync is running — see syncAllBankProviders. */
+let inFlightProviderSync: Promise<SyncResult> | null = null;
+
+async function runSyncAllBankProviders(): Promise<SyncResult> {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { synced: 0, failed: 0, errors: [], totals: { accounts: 0, transactions: 0 } };
 

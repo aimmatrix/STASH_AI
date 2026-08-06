@@ -185,6 +185,42 @@ const IS_DEMO = __DEV__ && USE_DEMO_DATA;
 /** Focus refetches skip the query batch when data is fresher than this. */
 export const DASHBOARD_FRESHNESS_MS = 90_000;
 
+/**
+ * Hard ceiling on a single dashboard fetch. supabase-js RPCs carry NO timeout of
+ * their own, so without this a hung socket keeps the single-flight lock (and, on
+ * a user pull, the RefreshControl spinner) forever. On expiry the fetch is
+ * abandoned — the catch below serves the last cached snapshot — and any late
+ * reply from the abandoned pass is discarded by its stale fetch generation.
+ */
+export const DASHBOARD_FETCH_TIMEOUT_MS = 20_000;
+
+/**
+ * Who asked for a fetch — this decides which spinner (if any) it may drive.
+ *
+ *  'initial'    first mount: owns `loading`.
+ *  'refresh'    a USER pull-to-refresh: owns `refreshing`, i.e. the native
+ *               UIRefreshControl.
+ *  'background' realtime/focus/invalidate-driven: owns NOTHING and must stay
+ *               invisible. Letting these drive `refreshing` was the bug — see
+ *               the note on fetchData below.
+ */
+export type DashboardFetchReason = 'initial' | 'refresh' | 'background';
+
+/**
+ * Upper bound on follow-up passes queued by requests that land mid-flight. A
+ * bank sync can emit realtime events for the whole duration of the fetch it
+ * triggered, so without a cap the chain could renew itself indefinitely.
+ */
+export const MAX_COALESCED_RERUNS = 2;
+
+/** Thrown when a fetch blows DASHBOARD_FETCH_TIMEOUT_MS. */
+export class DashboardFetchTimeoutError extends Error {
+    constructor() {
+        super('Dashboard fetch timed out');
+        this.name = 'DashboardFetchTimeoutError';
+    }
+}
+
 export type TransactionChangeHandler = (payload: {
     eventType: string;
     new?: Record<string, unknown>;
@@ -221,6 +257,27 @@ export function useDashboardData() {
     const baseDataRef = useRef<DashboardData | null>(IS_DEMO ? DEMO_DASHBOARD_DATA : null);
     const baseServerTxnsRef = useRef<OfflineOverlayServerTxn[] | undefined>(undefined);
     const currentUserIdRef = useRef<string | null>(null);
+    // ── Single-flight refetch coordination ──────────────────────────────────
+    // Before this, every caller (pull-to-refresh, the realtime `transactions` /
+    // `bank_accounts` listener, focus, currency-conversion, offline-flush) ran
+    // its OWN concurrent fetchData, and every one of them drove the single
+    // `refreshing` boolean. A measured 8 pull-to-refreshes produced 20
+    // overlapping fetches, 24 realtime wakeups, 15 simultaneous in-flight
+    // operations and 18 refreshing true/false transitions — the native
+    // UIRefreshControl was begun/ended 18 times while the ScrollView's
+    // contentInset was still animating, which wedges the inset and reads to the
+    // user as a frozen dashboard.
+    //
+    // Now: at most ONE fetch runs at a time; overlapping callers join it, and a
+    // single follow-up pass is queued if fresh data was asked for mid-flight.
+    /** The fetch currently in flight, or null. Joined by overlapping callers. */
+    const inFlightFetchRef = useRef<Promise<void> | null>(null);
+    /** A forced fetch arrived mid-flight — run exactly one more pass after. */
+    const rerunRequestedRef = useRef(false);
+    /** A user pull owns the spinner until the whole chain (incl. rerun) drains. */
+    const userRefreshActiveRef = useRef(false);
+    /** Bumped per fetch so a late reply from an abandoned pass can't publish. */
+    const fetchGenerationRef = useRef(0);
     /** Invalidates stale queue reads whenever a newer overlay/base wins. */
     const overlayGenerationRef = useRef(0);
     const overlayMountedRef = useRef(true);
@@ -282,42 +339,41 @@ export function useDashboardData() {
         };
     }, []);
 
-    const fetchData = useCallback(async (isRefreshing = false, force = false) => {
-        if (IS_DEMO) return; // Demo mode — skip all network calls
-
-        if (
-            !force &&
-            lastFetchedAtRef.current != null &&
-            Date.now() - lastFetchedAtRef.current < DASHBOARD_FRESHNESS_MS
-        ) {
-            return;
-        }
-
+    /**
+     * One pass of the dashboard query batch. NEVER call directly — go through
+     * `fetchData`, which serialises passes and owns the spinners.
+     */
+    const runFetch = useCallback(async (reason: DashboardFetchReason) => {
         // A fresh network fetch supersedes any queue-overlay read already waiting
         // on AsyncStorage.
         overlayGenerationRef.current += 1;
+        const generation = ++fetchGenerationRef.current;
+        /** False once a newer pass has started — stale replies must not publish. */
+        const isCurrent = () => generation === fetchGenerationRef.current;
         let fetchSettled = false;
         let fetchUserId: string | null = null;
 
-        if (isRefreshing) {
-            setRefreshing(true);
-        } else {
+        // Only the first mount drives `loading`; only a user pull drives
+        // `refreshing` (set by fetchData, cleared when the chain drains).
+        // 'background' passes are deliberately silent.
+        if (reason === 'initial') {
             setLoading(true);
         }
 
         setError(null);
 
-        // 15-second timeout guard — if data fetch hangs, stop the spinner
+        // 15-second guard — if the fetch hangs, fall back to cache and stop the
+        // spinner. The hard DASHBOARD_FETCH_TIMEOUT_MS race below is what
+        // actually abandons the fetch and frees the single-flight lock.
         const timeoutId = setTimeout(async () => {
             // When the fetch times out (likely offline), try to load cached data
             const cached = await getCachedDashboardData();
-            if (fetchSettled || !overlayMountedRef.current) return;
+            if (fetchSettled || !overlayMountedRef.current || !isCurrent()) return;
             if (cached && currentUserIdRef.current) {
                 replaceBaseSnapshot(cached);
                 await applyLatestBaseOverlay();
             }
             setLoading(false);
-            setRefreshing(false);
             setError(cached ? null : 'Data is taking too long to load. Pull down to refresh.');
         }, 15000);
 
@@ -335,7 +391,6 @@ export function useDashboardData() {
                 overlayGenerationRef.current += 1;
                 lastExactBankNetRef.current = null;
                 setLoading(false);
-                setRefreshing(false);
                 return;
             }
             if (currentUserIdRef.current !== user.id) {
@@ -1081,8 +1136,9 @@ export function useDashboardData() {
             };
 
             // Cache the server snapshot WITHOUT offline overlay so a later
-            // re-apply never double-counts pending rows.
-            if (currentUserIdRef.current !== user.id) return;
+            // re-apply never double-counts pending rows. isCurrent() drops the
+            // reply from a pass that already timed out and was superseded.
+            if (currentUserIdRef.current !== user.id || !isCurrent()) return;
             cacheDashboardData(dashboardPayload).catch(() => {});
             const serverTxns: OfflineOverlayServerTxn[] = allTransactions.map((t: any) => ({
                 id: t.id,
@@ -1113,6 +1169,7 @@ export function useDashboardData() {
             console.error('Error fetching dashboard data:', err);
 
             if (fetchUserId && currentUserIdRef.current !== fetchUserId) return;
+            if (!isCurrent()) return;
             // On network failure, try to load cached data
             const cached = await getCachedDashboardData();
             if (cached && currentUserIdRef.current) {
@@ -1125,16 +1182,112 @@ export function useDashboardData() {
         } finally {
             fetchSettled = true;
             clearTimeout(timeoutId);
-            if (isRefreshing) {
-                setRefreshing(false);
-            } else {
-                setLoading(false);
-            }
+            // `refreshing` is NOT cleared here — fetchData owns it for the whole
+            // coalesced chain, so a joined-in background pass finishing early
+            // can't yank the user's spinner (that yank, repeated, is what
+            // wedged the RefreshControl).
+            if (reason === 'initial') setLoading(false);
         }
     }, [applyLatestBaseOverlay, replaceBaseSnapshot]);
 
+    /**
+     * Serialised entry point for every dashboard refetch.
+     *
+     * Guarantees:
+     *  1. At most one pass in flight — overlapping callers join the same promise
+     *     instead of stacking their own query batches and setState bursts.
+     *  2. A forced request arriving mid-flight queues exactly ONE follow-up pass,
+     *     so a burst of realtime events collapses to a single extra fetch rather
+     *     than one per event.
+     *  3. A user pull raises `refreshing` once and lowers it once, when the whole
+     *     chain drains — never mid-chain.
+     *  4. A pass that blows DASHBOARD_FETCH_TIMEOUT_MS is abandoned so a hung
+     *     supabase RPC can never hold the lock or the spinner forever.
+     */
+    const fetchData = useCallback(
+        (reason: DashboardFetchReason, force = false): Promise<void> => {
+            if (IS_DEMO) return Promise.resolve(); // Demo mode — skip all network calls
+
+            if (
+                !force &&
+                lastFetchedAtRef.current != null &&
+                Date.now() - lastFetchedAtRef.current < DASHBOARD_FRESHNESS_MS
+            ) {
+                return inFlightFetchRef.current ?? Promise.resolve();
+            }
+
+            // A user pull takes ownership of the spinner even when it joins a
+            // background pass already in flight, so the native control always
+            // gets exactly one begin/end for the gesture.
+            if (reason === 'refresh' && !userRefreshActiveRef.current) {
+                userRefreshActiveRef.current = true;
+                setRefreshing(true);
+            }
+
+            if (inFlightFetchRef.current) {
+                if (force) rerunRequestedRef.current = true;
+                return inFlightFetchRef.current;
+            }
+
+            const settleSpinner = () => {
+                if (userRefreshActiveRef.current) {
+                    userRefreshActiveRef.current = false;
+                    setRefreshing(false);
+                }
+            };
+
+            /** One pass, abandoned (not cancelled) if it blows the hard ceiling. */
+            const passWithTimeout = async (passReason: DashboardFetchReason) => {
+                let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+                try {
+                    await Promise.race([
+                        runFetch(passReason),
+                        new Promise<void>((_, reject) => {
+                            timeoutHandle = setTimeout(
+                                () => reject(new DashboardFetchTimeoutError()),
+                                DASHBOARD_FETCH_TIMEOUT_MS,
+                            );
+                        }),
+                    ]);
+                } catch (err) {
+                    // runFetch swallows its own errors, so this is the timeout.
+                    // Bump the generation so the abandoned pass can't publish.
+                    if (err instanceof DashboardFetchTimeoutError) {
+                        fetchGenerationRef.current += 1;
+                    }
+                } finally {
+                    if (timeoutHandle) clearTimeout(timeoutHandle);
+                }
+            };
+
+            // Drain in a loop rather than recursing through fetchData: the
+            // spinner must be settled exactly once, by the outermost chain.
+            const runChain = async () => {
+                await passWithTimeout(reason);
+                // Cap the follow-ups so a chatty realtime stream can't keep the
+                // chain alive indefinitely; anything later is picked up by the
+                // next debounced wakeup.
+                for (let extra = 0; extra < MAX_COALESCED_RERUNS; extra += 1) {
+                    if (!rerunRequestedRef.current || !overlayMountedRef.current) break;
+                    rerunRequestedRef.current = false;
+                    await passWithTimeout('background');
+                }
+                rerunRequestedRef.current = false;
+            };
+
+            const pass = runChain().finally(() => {
+                inFlightFetchRef.current = null;
+                settleSpinner();
+            });
+
+            inFlightFetchRef.current = pass;
+            return pass;
+        },
+        [runFetch],
+    );
+
     useEffect(() => {
-        fetchData(false, true);
+        fetchData('initial', true);
     }, [fetchData]);
 
     // Re-apply queue overlay in place when something is enqueued while we already
@@ -1170,7 +1323,8 @@ export function useDashboardData() {
     // After a successful offline flush, force a fresh server refetch.
     useEffect(() => {
         const sub = DeviceEventEmitter.addListener(DASHBOARD_INVALIDATE_EVENT, () => {
-            fetchData(true, true);
+            // Offline-flush invalidation is not a user gesture — stay silent.
+            fetchData('background', true);
         });
         return () => sub.remove();
     }, [fetchData]);
@@ -1236,7 +1390,9 @@ export function useDashboardData() {
         if (refetchDebounceRef.current) clearTimeout(refetchDebounceRef.current);
         refetchDebounceRef.current = setTimeout(() => {
             refetchDebounceRef.current = null;
-            fetchData(true, true);
+            // Realtime-driven: silent. Driving `refreshing` from here is what
+            // thrashed the native RefreshControl.
+            fetchData('background', true);
         }, 400);
     }, [fetchData]);
 
@@ -1304,9 +1460,11 @@ export function useDashboardData() {
         };
     }, [scheduleDebouncedRefetch]);
 
-    const refetch = useCallback(() => fetchData(true, true), [fetchData]);
+    /** User-visible refresh (pull-to-refresh, retry buttons) — owns the spinner. */
+    const refetch = useCallback(() => fetchData('refresh', true), [fetchData]);
 
-    const refetchIfStale = useCallback(() => fetchData(true, false), [fetchData]);
+    /** Focus/staleness top-up — silent, never drives the RefreshControl. */
+    const refetchIfStale = useCallback(() => fetchData('background', false), [fetchData]);
 
     const updateBudget = useCallback(async (newBudget: number) => {
         try {

@@ -197,8 +197,15 @@ export default function SpendingScreen() {
     const [refreshing, setRefreshing] = useState(false);
     const handleRefresh = useCallback(async () => {
         setRefreshing(true);
-        await fetchPots({ silent: true });
-        setRefreshing(false);
+        try {
+            await fetchPots({ silent: true });
+        } finally {
+            // try/finally is mandatory here: without it a rejected fetchPots
+            // leaves `refreshing` true forever, and a RefreshControl stuck
+            // spinning wedges the ScrollView's contentInset (same class as the
+            // dashboard pull-to-refresh freeze).
+            setRefreshing(false);
+        }
     }, [fetchPots]);
 
     const [paywallVisible, setPaywallVisible] = useState(false);

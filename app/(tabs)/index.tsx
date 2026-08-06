@@ -1283,7 +1283,12 @@ export default function DashboardScreen() {
     }
   }, [fetchCardAlerts, user?.id]);
 
-  const fetchCashflowSummary = useCallback(async (force = false) => {
+  // Single-flight (see useDashboardData): pull-to-refresh forces these edge
+  // functions, so rapid pulls used to stack duplicate cold-start invocations.
+  const cashflowInFlightRef = useRef<Promise<void> | null>(null);
+  const netWorthInFlightRef = useRef<Promise<void> | null>(null);
+
+  const runCashflowSummary = useCallback(async (force = false) => {
     if (!user?.id) {
       setCashflowSummary(null);
       setCashflowFetchResolved(true);
@@ -1329,6 +1334,13 @@ export default function DashboardScreen() {
     setCashflowFetchResolved(true);
   }, [user?.id]);
 
+  const fetchCashflowSummary = useCallback((force = false): Promise<void> => {
+    if (cashflowInFlightRef.current) return cashflowInFlightRef.current;
+    const p = runCashflowSummary(force).finally(() => { cashflowInFlightRef.current = null; });
+    cashflowInFlightRef.current = p;
+    return p;
+  }, [runCashflowSummary]);
+
   useEffect(() => {
     // Defer the cashflow-summary edge function (cold-start prone) until after the
     // first paint/interaction so it doesn't compete with the dashboard's initial render.
@@ -1336,7 +1348,7 @@ export default function DashboardScreen() {
     return () => task.cancel();
   }, [fetchCashflowSummary]);
 
-  const fetchNetWorth = useCallback(async (force = false) => {
+  const runNetWorth = useCallback(async (force = false) => {
     if (!user?.id) {
       setNetWorth(null);
       setNetWorthFetchResolved(true);
@@ -1383,6 +1395,13 @@ export default function DashboardScreen() {
     }
     setNetWorthFetchResolved(true);
   }, [user?.id]);
+
+  const fetchNetWorth = useCallback((force = false): Promise<void> => {
+    if (netWorthInFlightRef.current) return netWorthInFlightRef.current;
+    const p = runNetWorth(force).finally(() => { netWorthInFlightRef.current = null; });
+    netWorthInFlightRef.current = p;
+    return p;
+  }, [runNetWorth]);
 
   useEffect(() => {
     // Defer the net-worth edge function until after first paint/interaction (see above).
@@ -2200,7 +2219,7 @@ export default function DashboardScreen() {
     }
   }
 
-  return (
+  const dashboardTree = (
     <BottomSheetModalProvider>
       <View style={styles.container}>
         <ScrollView
@@ -2221,12 +2240,16 @@ export default function DashboardScreen() {
                   // when new rows arrive, so we don't need to await.
                   void syncAllBankProviders().catch(() => {});
                   refetch();
-                  void fetchCashflowSummary(true);
-                  void fetchNetWorth(true);
+                  // These two are single-flighted (see their definitions), so a
+                  // burst of pulls can't stack duplicate edge-function calls.
+                  void fetchCashflowSummary(true).catch(() => {});
+                  void fetchNetWorth(true).catch(() => {});
                   // FIX (BUG-26-4b): pull-to-refresh also regenerates the AI
                   // Whisper for Pro users. silent:true prevents the paywall
                   // from popping on swipe for free users.
-                  aiWhisperRef.current?.fetchAIWhisper(true, { silent: true });
+                  void Promise.resolve(
+                    aiWhisperRef.current?.fetchAIWhisper(true, { silent: true }),
+                  ).catch(() => {});
                 }}
                 tintColor="#10B981"
                 colors={['#10B981']}
@@ -3018,6 +3041,8 @@ export default function DashboardScreen() {
       </View>
     </BottomSheetModalProvider>
   );
+
+  return dashboardTree;
 }
 
 function NetWorthTile(props: {
