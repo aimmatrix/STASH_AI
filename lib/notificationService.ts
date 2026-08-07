@@ -89,6 +89,20 @@ export async function requestPermissionsOnStartup(): Promise<void> {
 }
 
 /**
+ * Set the app-icon badge number (iOS; a few Android launchers honour it
+ * too). Family pushes arrive with `badge` = the sender-side actionable
+ * count; this keeps the icon honest once the user acts in-app. Never
+ * throws — a badge is decoration, not state.
+ */
+export async function setAppBadgeCount(count: number): Promise<void> {
+    try {
+        await Notifications.setBadgeCountAsync(Math.max(0, count));
+    } catch {
+        // Missing permission or unsupported launcher — silently skip.
+    }
+}
+
+/**
  * Get the device's Expo push token and upsert it into the push_tokens table.
  * Call this once after the user is authenticated.
  *

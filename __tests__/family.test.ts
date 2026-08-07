@@ -34,7 +34,9 @@ import {
     joinFamily,
     declineChore,
     sendMoney,
+    countActionable,
     notifyChore,
+    notifyFamilyJoined,
 } from '../lib/family';
 
 const getUserMock = supabase.auth.getUser as jest.Mock;
@@ -508,6 +510,71 @@ describe('notifyChore', () => {
         // Flush microtasks so the internal .catch() has a chance to run before
         // the test ends (a real unhandled rejection would otherwise surface
         // as a global "unhandledRejection" and fail the run).
+        await new Promise((resolve) => setImmediate(resolve));
+    });
+
+    it('accepts the cancelled event', () => {
+        invokeMock.mockResolvedValueOnce({ data: null, error: null });
+
+        notifyChore('chore-4', 'cancelled');
+
+        expect(invokeMock).toHaveBeenCalledWith('notify-chore', {
+            body: { chore_id: 'chore-4', event: 'cancelled' },
+        });
+    });
+});
+
+// ── countActionable ─────────────────────────────────────────────────────
+
+describe('countActionable', () => {
+    const ME = 'user-me';
+    const THEM = 'user-them';
+    const chore = (assigneeId: string, kind: string, status: string) =>
+        ({ assigneeId, kind, status }) as Parameters<typeof countActionable>[0][number];
+
+    it('counts my open chores when I am the member (assignee)', () => {
+        expect(countActionable([chore(ME, 'chore', 'open')], ME)).toBe(1);
+        // Waiting on the parent, not me:
+        expect(countActionable([chore(ME, 'chore', 'submitted')], ME)).toBe(0);
+        expect(countActionable([chore(ME, 'request', 'open')], ME)).toBe(0);
+    });
+
+    it('counts proof to review and requests to decide when I am the parent', () => {
+        expect(countActionable([
+            chore(THEM, 'chore', 'submitted'),
+            chore(THEM, 'request', 'open'),
+        ], ME)).toBe(2);
+        // Waiting on the member, not me:
+        expect(countActionable([chore(THEM, 'chore', 'open')], ME)).toBe(0);
+    });
+
+    it('ignores decided rows entirely', () => {
+        expect(countActionable([
+            chore(ME, 'chore', 'approved'),
+            chore(THEM, 'chore', 'declined'),
+            chore(THEM, 'request', 'cancelled'),
+        ], ME)).toBe(0);
+    });
+});
+
+// ── notifyFamilyJoined ──────────────────────────────────────────────────
+
+describe('notifyFamilyJoined', () => {
+    it('calls functions.invoke("notify-chore", {body:{link_id, event:"joined"}})', () => {
+        invokeMock.mockResolvedValueOnce({ data: null, error: null });
+
+        notifyFamilyJoined('link-1');
+
+        expect(invokeMock).toHaveBeenCalledWith('notify-chore', {
+            body: { link_id: 'link-1', event: 'joined' },
+        });
+    });
+
+    it('does not throw or produce an unhandled rejection when invoke rejects', async () => {
+        invokeMock.mockReturnValueOnce(Promise.reject(new Error('network down')));
+
+        expect(() => notifyFamilyJoined('link-2')).not.toThrow();
+
         await new Promise((resolve) => setImmediate(resolve));
     });
 });

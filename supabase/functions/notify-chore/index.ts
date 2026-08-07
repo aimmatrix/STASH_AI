@@ -40,7 +40,16 @@ const json = (body: unknown, status = 200, req?: Request) =>
         headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' },
     });
 
-const CHORE_EVENTS = ['created', 'submitted', 'approved', 'declined', 'requested', 'gift'] as const;
+const CHORE_EVENTS = [
+    'created',
+    'submitted',
+    'approved',
+    'declined',
+    'requested',
+    'gift',
+    'cancelled',
+    'joined',
+] as const;
 type ChoreEvent = (typeof CHORE_EVENTS)[number];
 
 /** Events the PARENT fires; everything else is fired by the member. */
@@ -53,6 +62,7 @@ const PARENT_EVENTS: ReadonlySet<ChoreEvent> = new Set<ChoreEvent>([
 
 interface NotifyPayload {
     chore_id?: string;
+    link_id?: string;
     event?: string;
 }
 
@@ -105,7 +115,105 @@ function buildCopy(event: ChoreEvent, chore: ChoreRow): { title: string; body: s
             return { title: 'Money request 💸', body: `${reward} requested` };
         case 'gift':
             return { title: 'You got money 🎁', body: `${reward} from your family` };
+        case 'cancelled':
+            return {
+                title: chore.kind === 'request' ? 'Request cancelled' : 'Chore cancelled',
+                body: `${choreTitle} was cancelled`,
+            };
+        case 'joined':
+            // Unreachable — 'joined' takes the link-only path before buildCopy.
+            return { title: 'Family connected 🎉', body: 'Your invite was accepted' };
     }
+}
+
+/** Same precedence the client uses for a person's display name. */
+function displayName(p: { nickname?: string | null; username?: string | null; full_name?: string | null } | null): string {
+    for (const candidate of [p?.nickname, p?.username, p?.full_name]) {
+        const trimmed = (candidate ?? '').trim();
+        if (trimmed) return trimmed;
+    }
+    return 'Someone';
+}
+
+/**
+ * How many family items are waiting on THIS user — the same definition
+ * FamilyCard's "N waiting" badge uses (assignee_id is always the member
+ * seat): assignee=me → chores I still have to do; assignee≠me → proof to
+ * review or a request to decide. Best-effort: any failure counts as 0 so a
+ * badge hiccup never blocks the push itself.
+ */
+// deno-lint-ignore no-explicit-any
+async function actionableCountFor(serviceClient: any, userId: string): Promise<number> {
+    try {
+        const { data: links } = await serviceClient
+            .from('family_links')
+            .select('id')
+            .eq('status', 'active')
+            .or(`parent_id.eq.${userId},member_id.eq.${userId}`);
+
+        const linkIds = (links ?? []).map((l: { id: string }) => l.id);
+        if (linkIds.length === 0) return 0;
+
+        const { count } = await serviceClient
+            .from('family_chores')
+            .select('id', { count: 'exact', head: true })
+            .in('link_id', linkIds)
+            .or(
+                `and(assignee_id.eq.${userId},kind.eq.chore,status.eq.open),`
+                + `and(assignee_id.neq.${userId},kind.eq.chore,status.eq.submitted),`
+                + `and(assignee_id.neq.${userId},kind.eq.request,status.eq.open)`,
+            );
+        return count ?? 0;
+    } catch {
+        return 0;
+    }
+}
+
+/** Fan a single title/body out to every push token the recipient has. */
+// deno-lint-ignore no-explicit-any
+async function sendToRecipient(
+    serviceClient: any,
+    recipientId: string,
+    copy: { title: string; body: string },
+    data: Record<string, string>,
+    req: Request,
+): Promise<Response> {
+    const { data: tokens } = await serviceClient
+        .from('push_tokens')
+        .select('token')
+        .eq('user_id', recipientId);
+
+    if (!tokens || tokens.length === 0) return json({ sent: 0 }, 200, req);
+
+    // iOS app-icon badge = items waiting on the recipient right now. The
+    // triggering row is already committed (clients notify after RPC success),
+    // so this count includes it.
+    const badge = await actionableCountFor(serviceClient, recipientId);
+
+    const messages = (tokens ?? []).map((t: { token: string }) => ({
+        to: t.token,
+        sound: 'default' as const,
+        title: copy.title,
+        body: copy.body,
+        badge,
+        data,
+    }));
+
+    let sentCount = messages.length;
+    if (messages.length > 0) {
+        try {
+            const result = await sendPushAndReconcile(serviceClient, messages, 'notify-chore');
+            sentCount = result.okCount;
+            if (result.okCount === 0) {
+                console.error(`[notify-chore] no push ticket accepted (${result.deadTokens.length} dead token(s))`);
+            }
+        } catch (err) {
+            console.error('Expo push failed:', err instanceof Error ? err.message : String(err));
+            sentCount = 0;
+        }
+    }
+
+    return json({ sent: sentCount }, 200, req);
 }
 
 Deno.serve(async (req: Request) => {
@@ -116,13 +224,51 @@ Deno.serve(async (req: Request) => {
         const { user, serviceClient } = ctx;
 
         const body: NotifyPayload = await req.json();
-        const choreId = body?.chore_id?.trim();
-        if (!choreId) return json({ error: 'Missing chore_id' }, 400, req);
 
         const event = body?.event?.trim() as ChoreEvent | undefined;
         if (!event || !CHORE_EVENTS.includes(event)) {
             return json({ error: 'Invalid event' }, 400, req);
         }
+
+        // ── 'joined' is link-level: there is no chore row yet ─────────────
+        if (event === 'joined') {
+            const linkId = body?.link_id?.trim();
+            if (!linkId) return json({ error: 'Missing link_id' }, 400, req);
+
+            const { data: joinedLink } = await serviceClient
+                .from('family_links')
+                .select('id, parent_id, member_id, status')
+                .eq('id', linkId)
+                .maybeSingle();
+
+            if (!joinedLink) return json({ sent: 0 }, 200, req);
+            const jl = joinedLink as LinkRow;
+            if (jl.status !== 'active') return json({ sent: 0 }, 200, req);
+
+            const callerIsParent = jl.parent_id === user.id;
+            const callerIsMember = jl.member_id === user.id;
+            if (!callerIsParent && !callerIsMember) return json({ sent: 0 }, 200, req);
+
+            const { data: joiner } = await serviceClient
+                .from('profiles')
+                .select('nickname, username, full_name')
+                .eq('id', user.id)
+                .maybeSingle();
+
+            return sendToRecipient(
+                serviceClient,
+                callerIsParent ? jl.member_id : jl.parent_id,
+                {
+                    title: 'Family connected 🎉',
+                    body: `${displayName(joiner)} accepted your invite`,
+                },
+                { type: 'family_link', link_id: jl.id, event },
+                req,
+            );
+        }
+
+        const choreId = body?.chore_id?.trim();
+        if (!choreId) return json({ error: 'Missing chore_id' }, 400, req);
 
         const { data: chore } = await serviceClient
             .from('family_chores')
@@ -151,55 +297,32 @@ Deno.serve(async (req: Request) => {
         const isMember = linkRow.member_id === user.id;
         if (!isParent && !isMember) return json({ sent: 0 }, 200, req);
 
-        // …AND must be the expected actor for this event.
-        const expectsParent = PARENT_EVENTS.has(event);
-        if (expectsParent && !isParent) return json({ sent: 0 }, 200, req);
-        if (!expectsParent) {
-            if (!isMember) return json({ sent: 0 }, 200, req);
-            // When the chore names an assignee, only that assignee may submit /
-            // request against it.
-            if (choreRow.assignee_id && choreRow.assignee_id !== user.id) {
-                return json({ sent: 0 }, 200, req);
+        // …AND must be the expected actor for this event. 'cancelled' can be
+        // fired by either side, but only by whoever created the row — same
+        // rule cancel_family_chore enforces.
+        if (event === 'cancelled') {
+            if (choreRow.created_by !== user.id) return json({ sent: 0 }, 200, req);
+        } else {
+            const expectsParent = PARENT_EVENTS.has(event);
+            if (expectsParent && !isParent) return json({ sent: 0 }, 200, req);
+            if (!expectsParent) {
+                if (!isMember) return json({ sent: 0 }, 200, req);
+                // When the chore names an assignee, only that assignee may submit /
+                // request against it.
+                if (choreRow.assignee_id && choreRow.assignee_id !== user.id) {
+                    return json({ sent: 0 }, 200, req);
+                }
             }
         }
 
         // Recipient is always the other side of the link.
-        const recipientId = isParent ? linkRow.member_id : linkRow.parent_id;
-
-        const { data: tokens } = await serviceClient
-            .from('push_tokens')
-            .select('token')
-            .eq('user_id', recipientId);
-
-        const copy = buildCopy(event, choreRow);
-
-        const messages = (tokens ?? []).map((t: { token: string }) => ({
-            to: t.token,
-            sound: 'default' as const,
-            title: copy.title,
-            body: copy.body,
-            data: {
-                type: 'family_chore',
-                chore_id: choreRow.id,
-                event,
-            },
-        }));
-
-        let sentCount = messages.length;
-        if (messages.length > 0) {
-            try {
-                const result = await sendPushAndReconcile(serviceClient, messages, 'notify-chore');
-                sentCount = result.okCount;
-                if (result.okCount === 0) {
-                    console.error(`[notify-chore] no push ticket accepted (${result.deadTokens.length} dead token(s))`);
-                }
-            } catch (err) {
-                console.error('Expo push failed:', err instanceof Error ? err.message : String(err));
-                sentCount = 0;
-            }
-        }
-
-        return json({ sent: sentCount }, 200, req);
+        return sendToRecipient(
+            serviceClient,
+            isParent ? linkRow.member_id : linkRow.parent_id,
+            buildCopy(event, choreRow),
+            { type: 'family_chore', chore_id: choreRow.id, event },
+            req,
+        );
     } catch (err) {
         if (err instanceof AuthError) return authErrorResponse(err, getCorsHeaders(req));
         console.error('notify-chore error:', err);

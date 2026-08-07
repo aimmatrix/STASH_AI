@@ -399,16 +399,54 @@ export async function removeFamilyLink(linkId: string): Promise<FamilyRpcResult>
 }
 
 /**
+ * How many family items are waiting on THIS viewer — the number behind
+ * FamilyCard's "N waiting" badge and the app-icon badge. assignee_id is
+ * always the member seat, so:
+ *   assignee = me → I'm the member: chores I still have to do (chore/open).
+ *   assignee ≠ me → I'm the parent: proof to review (chore/submitted) or a
+ *                   money request to decide (request/open).
+ * The server computes the same number for the push `badge` field — keep the
+ * two in lockstep.
+ */
+export function countActionable(
+    chores: readonly Pick<FamilyChore, 'assigneeId' | 'kind' | 'status'>[],
+    userId: string,
+): number {
+    let count = 0;
+    for (const c of chores) {
+        if (c.assigneeId === userId) {
+            if (c.kind === 'chore' && c.status === 'open') count += 1;
+        } else if (c.assigneeId) {
+            if (c.kind === 'chore' && c.status === 'submitted') count += 1;
+            else if (c.kind === 'request' && c.status === 'open') count += 1;
+        }
+    }
+    return count;
+}
+
+/**
  * Fire-and-forget push notification for a chore lifecycle event. Never
  * throws — a failed notify must not block the caller's own success path.
  */
 export function notifyChore(
     choreId: string,
-    event: 'created' | 'submitted' | 'approved' | 'declined' | 'requested' | 'gift',
+    event: 'created' | 'submitted' | 'approved' | 'declined' | 'requested' | 'gift' | 'cancelled',
 ): void {
     void supabase.functions
         .invoke('notify-chore', { body: { chore_id: choreId, event } })
         .catch((err) => {
             console.warn('notifyChore failed', err);
+        });
+}
+
+/**
+ * Fire-and-forget push to the other side of a link when an invite is
+ * accepted. Same never-throws contract as notifyChore.
+ */
+export function notifyFamilyJoined(linkId: string): void {
+    void supabase.functions
+        .invoke('notify-chore', { body: { link_id: linkId, event: 'joined' } })
+        .catch((err) => {
+            console.warn('notifyFamilyJoined failed', err);
         });
 }

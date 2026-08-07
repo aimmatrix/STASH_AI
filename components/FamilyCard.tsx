@@ -16,6 +16,7 @@ import { StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { supabase } from '../lib/supabase';
+import { setAppBadgeCount } from '../lib/notificationService';
 
 interface FamilyCardState {
     linkCount: number;
@@ -84,6 +85,9 @@ export const FamilyCard = React.memo(function FamilyCard() {
                 }
 
                 setState({ linkCount: linkCount ?? 0, actionableCount: actionableCount ?? 0 });
+                // Dashboard is the first thing a returning user sees — sync the
+                // app-icon badge to the same count the card shows.
+                if ((linkCount ?? 0) > 0) void setAppBadgeCount(actionableCount ?? 0);
             } catch {
                 // Transport failure — stay a silent no-op rather than teasing a
                 // feature this client may not be able to reach.

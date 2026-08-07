@@ -6,7 +6,7 @@ import { ActivityIndicator, Image, Keyboard, StyleSheet, View } from 'react-nati
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
-import { getFamilyInvitePreview, joinFamily, type FamilyRole } from '../lib/family';
+import { getFamilyInvitePreview, joinFamily, notifyFamilyJoined, type FamilyRole } from '../lib/family';
 
 const JOIN_FAMILY_INPUT_ACCESSORY_ID = 'joinFamilyInput';
 
@@ -193,6 +193,7 @@ export const JoinFamilySheet = forwardRef<JoinFamilySheetRef, JoinFamilySheetPro
                     case 'rpc_failed':
                     default:
                         if (result.success && result.link_id) {
+                            notifyFamilyJoined(String(result.link_id));
                             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
                             setJoinedLinkId(String(result.link_id));
                             setJoinedInviterName(preview?.inviterName ?? null);
