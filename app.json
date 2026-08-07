@@ -2,7 +2,7 @@
   "expo": {
     "name": "Stash AI",
     "slug": "stash-ai",
-    "version": "2.1.2",
+    "version": "2.1.3",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "stashai",
@@ -149,7 +149,7 @@
       "predictiveBackGestureEnabled": false,
       "softwareKeyboardLayoutMode": "pan",
       "package": "com.ammadd04.stashai",
-      "versionCode": 1,
+      "versionCode": 11,
       "permissions": [
         "android.permission.READ_CALENDAR",
         "android.permission.WRITE_CALENDAR"
