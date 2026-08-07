@@ -230,6 +230,7 @@ export default function ChoreDetailScreen() {
                         try {
                             const res = await cancelChore(chore.id);
                             if (!handleRpcResult(res)) return;
+                            notifyChore(chore.id, 'cancelled');
                             await refresh();
                         } catch {
                             Alert.alert('Something went wrong', 'Please try again.');
@@ -364,6 +365,9 @@ export default function ChoreDetailScreen() {
         try {
             const res = await setChoreTask({ choreId: chore.id, title, rewardAmount: amount });
             if (!handleRpcResult(res)) return;
+            // The request just became an assigned chore — tell the member the
+            // same way a freshly created chore would.
+            notifyChore(chore.id, 'created');
             setSetTaskVisible(false);
             await refresh();
         } catch {

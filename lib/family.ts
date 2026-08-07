@@ -404,11 +404,23 @@ export async function removeFamilyLink(linkId: string): Promise<FamilyRpcResult>
  */
 export function notifyChore(
     choreId: string,
-    event: 'created' | 'submitted' | 'approved' | 'declined' | 'requested' | 'gift',
+    event: 'created' | 'submitted' | 'approved' | 'declined' | 'requested' | 'gift' | 'cancelled',
 ): void {
     void supabase.functions
         .invoke('notify-chore', { body: { chore_id: choreId, event } })
         .catch((err) => {
             console.warn('notifyChore failed', err);
+        });
+}
+
+/**
+ * Fire-and-forget push to the other side of a link when an invite is
+ * accepted. Same never-throws contract as notifyChore.
+ */
+export function notifyFamilyJoined(linkId: string): void {
+    void supabase.functions
+        .invoke('notify-chore', { body: { link_id: linkId, event: 'joined' } })
+        .catch((err) => {
+            console.warn('notifyFamilyJoined failed', err);
         });
 }

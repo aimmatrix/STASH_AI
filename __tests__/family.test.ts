@@ -35,6 +35,7 @@ import {
     declineChore,
     sendMoney,
     notifyChore,
+    notifyFamilyJoined,
 } from '../lib/family';
 
 const getUserMock = supabase.auth.getUser as jest.Mock;
@@ -508,6 +509,38 @@ describe('notifyChore', () => {
         // Flush microtasks so the internal .catch() has a chance to run before
         // the test ends (a real unhandled rejection would otherwise surface
         // as a global "unhandledRejection" and fail the run).
+        await new Promise((resolve) => setImmediate(resolve));
+    });
+
+    it('accepts the cancelled event', () => {
+        invokeMock.mockResolvedValueOnce({ data: null, error: null });
+
+        notifyChore('chore-4', 'cancelled');
+
+        expect(invokeMock).toHaveBeenCalledWith('notify-chore', {
+            body: { chore_id: 'chore-4', event: 'cancelled' },
+        });
+    });
+});
+
+// ── notifyFamilyJoined ──────────────────────────────────────────────────
+
+describe('notifyFamilyJoined', () => {
+    it('calls functions.invoke("notify-chore", {body:{link_id, event:"joined"}})', () => {
+        invokeMock.mockResolvedValueOnce({ data: null, error: null });
+
+        notifyFamilyJoined('link-1');
+
+        expect(invokeMock).toHaveBeenCalledWith('notify-chore', {
+            body: { link_id: 'link-1', event: 'joined' },
+        });
+    });
+
+    it('does not throw or produce an unhandled rejection when invoke rejects', async () => {
+        invokeMock.mockReturnValueOnce(Promise.reject(new Error('network down')));
+
+        expect(() => notifyFamilyJoined('link-2')).not.toThrow();
+
         await new Promise((resolve) => setImmediate(resolve));
     });
 });
