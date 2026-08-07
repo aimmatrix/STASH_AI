@@ -135,6 +135,40 @@ function displayName(p: { nickname?: string | null; username?: string | null; fu
     return 'Someone';
 }
 
+/**
+ * How many family items are waiting on THIS user — the same definition
+ * FamilyCard's "N waiting" badge uses (assignee_id is always the member
+ * seat): assignee=me → chores I still have to do; assignee≠me → proof to
+ * review or a request to decide. Best-effort: any failure counts as 0 so a
+ * badge hiccup never blocks the push itself.
+ */
+// deno-lint-ignore no-explicit-any
+async function actionableCountFor(serviceClient: any, userId: string): Promise<number> {
+    try {
+        const { data: links } = await serviceClient
+            .from('family_links')
+            .select('id')
+            .eq('status', 'active')
+            .or(`parent_id.eq.${userId},member_id.eq.${userId}`);
+
+        const linkIds = (links ?? []).map((l: { id: string }) => l.id);
+        if (linkIds.length === 0) return 0;
+
+        const { count } = await serviceClient
+            .from('family_chores')
+            .select('id', { count: 'exact', head: true })
+            .in('link_id', linkIds)
+            .or(
+                `and(assignee_id.eq.${userId},kind.eq.chore,status.eq.open),`
+                + `and(assignee_id.neq.${userId},kind.eq.chore,status.eq.submitted),`
+                + `and(assignee_id.neq.${userId},kind.eq.request,status.eq.open)`,
+            );
+        return count ?? 0;
+    } catch {
+        return 0;
+    }
+}
+
 /** Fan a single title/body out to every push token the recipient has. */
 // deno-lint-ignore no-explicit-any
 async function sendToRecipient(
@@ -149,11 +183,19 @@ async function sendToRecipient(
         .select('token')
         .eq('user_id', recipientId);
 
+    if (!tokens || tokens.length === 0) return json({ sent: 0 }, 200, req);
+
+    // iOS app-icon badge = items waiting on the recipient right now. The
+    // triggering row is already committed (clients notify after RPC success),
+    // so this count includes it.
+    const badge = await actionableCountFor(serviceClient, recipientId);
+
     const messages = (tokens ?? []).map((t: { token: string }) => ({
         to: t.token,
         sound: 'default' as const,
         title: copy.title,
         body: copy.body,
+        badge,
         data,
     }));
 

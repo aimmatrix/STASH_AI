@@ -399,6 +399,32 @@ export async function removeFamilyLink(linkId: string): Promise<FamilyRpcResult>
 }
 
 /**
+ * How many family items are waiting on THIS viewer — the number behind
+ * FamilyCard's "N waiting" badge and the app-icon badge. assignee_id is
+ * always the member seat, so:
+ *   assignee = me → I'm the member: chores I still have to do (chore/open).
+ *   assignee ≠ me → I'm the parent: proof to review (chore/submitted) or a
+ *                   money request to decide (request/open).
+ * The server computes the same number for the push `badge` field — keep the
+ * two in lockstep.
+ */
+export function countActionable(
+    chores: readonly Pick<FamilyChore, 'assigneeId' | 'kind' | 'status'>[],
+    userId: string,
+): number {
+    let count = 0;
+    for (const c of chores) {
+        if (c.assigneeId === userId) {
+            if (c.kind === 'chore' && c.status === 'open') count += 1;
+        } else if (c.assigneeId) {
+            if (c.kind === 'chore' && c.status === 'submitted') count += 1;
+            else if (c.kind === 'request' && c.status === 'open') count += 1;
+        }
+    }
+    return count;
+}
+
+/**
  * Fire-and-forget push notification for a chore lifecycle event. Never
  * throws — a failed notify must not block the caller's own success path.
  */

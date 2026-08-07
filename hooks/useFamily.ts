@@ -11,7 +11,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
-import { fetchFamilyChores, fetchFamilyLinks, type FamilyChore, type FamilyLink, type FamilyRole } from '../lib/family';
+import { countActionable, fetchFamilyChores, fetchFamilyLinks, type FamilyChore, type FamilyLink, type FamilyRole } from '../lib/family';
+import { setAppBadgeCount } from '../lib/notificationService';
 
 const REFRESH_DEBOUNCE_MS = 500;
 
@@ -80,6 +81,9 @@ export function useFamily(): UseFamilyReturn {
             setLinks(fetchedLinks);
             setChores(fetchedChores);
             setError(false);
+            // Every load path (mount, pull, realtime, post-action) lands here,
+            // so the icon badge tracks the same truth the screen shows.
+            void setAppBadgeCount(countActionable(fetchedChores, userId));
         } catch {
             // KEEP the previous links/chores. A flaky refresh must never demote a
             // real family to the invite empty state — the screen gates that state

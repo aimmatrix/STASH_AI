@@ -34,6 +34,7 @@ import {
     joinFamily,
     declineChore,
     sendMoney,
+    countActionable,
     notifyChore,
     notifyFamilyJoined,
 } from '../lib/family';
@@ -520,6 +521,39 @@ describe('notifyChore', () => {
         expect(invokeMock).toHaveBeenCalledWith('notify-chore', {
             body: { chore_id: 'chore-4', event: 'cancelled' },
         });
+    });
+});
+
+// ── countActionable ─────────────────────────────────────────────────────
+
+describe('countActionable', () => {
+    const ME = 'user-me';
+    const THEM = 'user-them';
+    const chore = (assigneeId: string, kind: string, status: string) =>
+        ({ assigneeId, kind, status }) as Parameters<typeof countActionable>[0][number];
+
+    it('counts my open chores when I am the member (assignee)', () => {
+        expect(countActionable([chore(ME, 'chore', 'open')], ME)).toBe(1);
+        // Waiting on the parent, not me:
+        expect(countActionable([chore(ME, 'chore', 'submitted')], ME)).toBe(0);
+        expect(countActionable([chore(ME, 'request', 'open')], ME)).toBe(0);
+    });
+
+    it('counts proof to review and requests to decide when I am the parent', () => {
+        expect(countActionable([
+            chore(THEM, 'chore', 'submitted'),
+            chore(THEM, 'request', 'open'),
+        ], ME)).toBe(2);
+        // Waiting on the member, not me:
+        expect(countActionable([chore(THEM, 'chore', 'open')], ME)).toBe(0);
+    });
+
+    it('ignores decided rows entirely', () => {
+        expect(countActionable([
+            chore(ME, 'chore', 'approved'),
+            chore(THEM, 'chore', 'declined'),
+            chore(THEM, 'request', 'cancelled'),
+        ], ME)).toBe(0);
     });
 });
 
