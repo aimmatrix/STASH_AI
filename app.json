@@ -151,11 +151,11 @@
       "package": "com.ammadd04.stashai",
       "versionCode": 11,
       "permissions": [
-        "android.permission.READ_CALENDAR",
-        "android.permission.WRITE_CALENDAR"
+        "android.permission.READ_CALENDAR"
       ],
       "blockedPermissions": [
-        "android.permission.ACTIVITY_RECOGNITION"
+        "android.permission.ACTIVITY_RECOGNITION",
+        "android.permission.WRITE_CALENDAR"
       ],
       "intentFilters": [
         {
@@ -213,7 +213,8 @@
       [
         "expo-calendar",
         {
-          "calendarPermission": "Stash AI analyzes your finance calendar to provide smarter budget insights."
+          "calendarPermission": "Stash AI analyzes your finance calendar to provide smarter budget insights.",
+          "remindersPermission": false
         }
       ],
       [
