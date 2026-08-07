@@ -14,16 +14,72 @@
 // Push-permission is the only opt-out that exists for pushes in this app —
 // users who declined notifications have no row in push_tokens and are
 // naturally excluded.
+//
+// Copy is localised per profiles.language, same convention as
+// _shared/lifecycleTouches.ts: normalise to a 2-letter key, fall back to
+// English for an unknown/absent language. The strings are the ones already
+// shipped for the in-app promo banner (constants/i18n/supplementalStrings.ts),
+// so push and banner say exactly the same thing in every locale.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { assertCronAuth } from '../_shared/cronAuth.ts';
 import { type ExpoPushMessage, sendPushAndReconcile } from '../_shared/expoPush.ts';
 
-const ANNOUNCE_ID = 'all_pro_aug2026';
+// Distinct from the original 'all_pro_aug2026' id: that broadcast was staged
+// but never fired, and this is the extended-window message.
+const ANNOUNCE_ID = 'all_pro_extended_aug2026';
 
-const TITLE = 'Everything just unlocked 🎉';
-const BODY =
-    'All Stash Pro features are free for everyone until 14 August — unlimited Atlas, Solon calls, bank linking, cashflow, net worth and more. Dive in.';
+type Copy = { title: string; body: string };
+
+const COPY: Record<string, Copy> = {
+    en: {
+        title: 'All Pro features are free 🎉',
+        body:
+            'Everything is unlocked for everyone until 31 August — unlimited Atlas, Solon calls, bank linking, cashflow and more.',
+    },
+    ar: {
+        title: 'جميع ميزات Pro مجانية 🎉',
+        body:
+            'كل شيء مُتاح للجميع حتى 31 أغسطس — Atlas غير محدود، مكالمات Solon، ربط البنك، التدفق النقدي والمزيد.',
+    },
+    de: {
+        title: 'Alle Pro-Funktionen sind kostenlos 🎉',
+        body:
+            'Für alle freigeschaltet bis zum 31. August — unbegrenztes Atlas, Solon-Anrufe, Bankverknüpfung, Cashflow und mehr.',
+    },
+    es: {
+        title: 'Todas las funciones Pro son gratis 🎉',
+        body:
+            'Todo está desbloqueado para todos hasta el 31 de agosto — Atlas ilimitado, llamadas Solon, vinculación bancaria, flujo de caja y más.',
+    },
+    fr: {
+        title: 'Toutes les fonctionnalités Pro sont gratuites 🎉',
+        body:
+            "Tout est débloqué pour tout le monde jusqu'au 31 août — Atlas illimité, appels Solon, connexion bancaire, flux de trésorerie et plus encore.",
+    },
+    it: {
+        title: 'Tutte le funzioni Pro sono gratuite 🎉',
+        body:
+            'Tutto è sbloccato per tutti fino al 31 agosto — Atlas illimitato, chiamate Solon, collegamento bancario, flusso di cassa e altro.',
+    },
+    nl: {
+        title: 'Alle Pro-functies zijn gratis 🎉',
+        body:
+            'Alles is voor iedereen ontgrendeld tot 31 augustus — onbeperkt Atlas, Solon-gesprekken, bankkoppeling, cashflow en meer.',
+    },
+    tr: {
+        title: 'Tüm Pro özellikleri ücretsiz 🎉',
+        body:
+            "31 Ağustos'a kadar herkes için her şeyin kilidi açık — sınırsız Atlas, Solon aramaları, banka bağlama, nakit akışı ve daha fazlası.",
+    },
+};
+
+/** Normalise a profiles.language value (e.g. "en-GB", "AR") to a copy key. */
+function normaliseLang(language: string | null | undefined): string {
+    if (!language) return 'en';
+    const key = language.toLowerCase().split('-')[0];
+    return key in COPY ? key : 'en';
+}
 
 Deno.serve(async (req) => {
     const authFail = assertCronAuth(req, 'LIFECYCLE_CRON_SECRET');
@@ -54,12 +110,47 @@ Deno.serve(async (req) => {
 
     // One push per device token; a user with two devices gets it on both, a
     // token shared across rows (shouldn't happen, but cheap to guard) once.
-    const tokens = [...new Set((rows ?? []).map((r) => r.token).filter(Boolean))];
+    const seen = new Set<string>();
+    const recipients: { token: string; userId: string }[] = [];
+    for (const row of rows ?? []) {
+        if (!row.token || seen.has(row.token)) continue;
+        seen.add(row.token);
+        recipients.push({ token: row.token as string, userId: row.user_id as string });
+    }
+
+    // ── Language per recipient ──────────────────────────────────────────────
+    const userIds = [...new Set(recipients.map((r) => r.userId).filter(Boolean))];
+    const langByUser = new Map<string, string>();
+    if (userIds.length > 0) {
+        const { data: profiles, error: profileError } = await serviceClient
+            .from('profiles')
+            .select('id, language')
+            .in('id', userIds);
+        if (profileError) {
+            // Language is a nicety, not a gate — fall through to English rather
+            // than failing a broadcast that is otherwise ready to go.
+            console.error('promo-announce: language lookup failed', profileError.message);
+        }
+        for (const p of profiles ?? []) langByUser.set(p.id as string, normaliseLang(p.language));
+    }
+
+    const langOf = (userId: string) => langByUser.get(userId) ?? 'en';
 
     if (payload.dry_run) {
-        return new Response(JSON.stringify({ dry_run: true, recipients: tokens.length }), {
-            headers: { 'Content-Type': 'application/json' },
-        });
+        const byLanguage: Record<string, number> = {};
+        for (const r of recipients) {
+            const lang = langOf(r.userId);
+            byLanguage[lang] = (byLanguage[lang] ?? 0) + 1;
+        }
+        return new Response(
+            JSON.stringify({
+                dry_run: true,
+                recipients: recipients.length,
+                by_language: byLanguage,
+                sample: COPY[Object.keys(byLanguage)[0] ?? 'en'],
+            }),
+            { headers: { 'Content-Type': 'application/json' } },
+        );
     }
 
     // ── Double-send guard (broadcast only — previews are repeatable) ────────
@@ -77,20 +168,23 @@ Deno.serve(async (req) => {
         }
     }
 
-    const messages: ExpoPushMessage[] = tokens.map((to) => ({
-        to,
-        sound: 'default',
-        title: TITLE,
-        body: BODY,
-        data: { type: 'promo_all_pro_aug2026' },
-    }));
+    const messages: ExpoPushMessage[] = recipients.map(({ token, userId }) => {
+        const copy = COPY[langOf(userId)];
+        return {
+            to: token,
+            sound: 'default',
+            title: copy.title,
+            body: copy.body,
+            data: { type: 'promo_all_pro_aug2026' },
+        };
+    });
 
     const result = await sendPushAndReconcile(serviceClient, messages, 'promo-announce');
 
     if (!payload.only_user_id) {
         await serviceClient
             .from('promo_announce_log')
-            .upsert({ id: ANNOUNCE_ID, sent_at: new Date().toISOString(), recipients: tokens.length });
+            .upsert({ id: ANNOUNCE_ID, sent_at: new Date().toISOString(), recipients: recipients.length });
     }
 
     return new Response(
@@ -98,7 +192,7 @@ Deno.serve(async (req) => {
             sent: result.okCount,
             failed: result.errorCount,
             dead_tokens_pruned: result.deadTokens.length,
-            recipients: tokens.length,
+            recipients: recipients.length,
             preview: !!payload.only_user_id,
         }),
         { headers: { 'Content-Type': 'application/json' } },

@@ -75,7 +75,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Live exchange rate unavailable — budget shown as you typed it.": "سعر الصرف المباشر غير متاح — الميزانية معروضة كما كتبتها.",
     // All-Pro promo banner (2026-07-31)
     "All Pro features are free 🎉": "جميع ميزات Pro مجانية 🎉",
-    "Everything is unlocked for everyone until 14 August — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "كل شيء مُتاح للجميع حتى 14 أغسطس — Atlas غير محدود، مكالمات Solon، ربط البنك، التدفق النقدي والمزيد.",
+    "Everything is unlocked for everyone until 31 August — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "كل شيء مُتاح للجميع حتى 31 أغسطس — Atlas غير محدود، مكالمات Solon، ربط البنك، التدفق النقدي والمزيد.",
     "{days} days left": "تبقّى {days} يومًا",
     "Dismiss promo banner": "إغلاق شريط العرض الترويجي",
     // ── Friends redesign (app/(tabs)/friends.tsx) ──
@@ -2069,7 +2069,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Live exchange rate unavailable — budget shown as you typed it.": "Live-Wechselkurs nicht verfügbar — Budget wird so angezeigt, wie du es eingegeben hast.",
     // All-Pro promo banner (2026-07-31)
     "All Pro features are free 🎉": "Alle Pro-Funktionen sind kostenlos 🎉",
-    "Everything is unlocked for everyone until 14 August — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "Für alle freigeschaltet bis zum 14. August — unbegrenztes Atlas, Solon-Anrufe, Bankverknüpfung, Cashflow und mehr.",
+    "Everything is unlocked for everyone until 31 August — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "Für alle freigeschaltet bis zum 31. August — unbegrenztes Atlas, Solon-Anrufe, Bankverknüpfung, Cashflow und mehr.",
     "{days} days left": "Noch {days} Tage",
     "Dismiss promo banner": "Promo-Banner schließen",
     // ── Friends redesign (app/(tabs)/friends.tsx) ──
@@ -4068,7 +4068,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Live exchange rate unavailable — budget shown as you typed it.": "Taux de change en direct indisponible — budget affiché tel que vous l'avez saisi.",
     // All-Pro promo banner (2026-07-31)
     "All Pro features are free 🎉": "Toutes les fonctionnalités Pro sont gratuites 🎉",
-    "Everything is unlocked for everyone until 14 August — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "Tout est débloqué pour tout le monde jusqu'au 14 août — Atlas illimité, appels Solon, connexion bancaire, flux de trésorerie et plus encore.",
+    "Everything is unlocked for everyone until 31 August — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "Tout est débloqué pour tout le monde jusqu'au 31 août — Atlas illimité, appels Solon, connexion bancaire, flux de trésorerie et plus encore.",
     "{days} days left": "Encore {days} jours",
     "Dismiss promo banner": "Fermer la bannière promo",
     // ── Friends redesign (app/(tabs)/friends.tsx) ──
@@ -6068,7 +6068,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Live exchange rate unavailable — budget shown as you typed it.": "Tipo de cambio en vivo no disponible — el presupuesto se muestra tal como lo escribiste.",
     // All-Pro promo banner (2026-07-31)
     "All Pro features are free 🎉": "Todas las funciones Pro son gratis 🎉",
-    "Everything is unlocked for everyone until 14 August — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "Todo está desbloqueado para todos hasta el 14 de agosto — Atlas ilimitado, llamadas Solon, vinculación bancaria, flujo de caja y más.",
+    "Everything is unlocked for everyone until 31 August — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "Todo está desbloqueado para todos hasta el 31 de agosto — Atlas ilimitado, llamadas Solon, vinculación bancaria, flujo de caja y más.",
     "{days} days left": "Quedan {days} días",
     "Dismiss promo banner": "Cerrar banner promocional",
     // ── Friends redesign (app/(tabs)/friends.tsx) ──
@@ -8068,7 +8068,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Live exchange rate unavailable — budget shown as you typed it.": "Tasso di cambio in tempo reale non disponibile — budget mostrato come l'hai digitato.",
     // All-Pro promo banner (2026-07-31)
     "All Pro features are free 🎉": "Tutte le funzioni Pro sono gratuite 🎉",
-    "Everything is unlocked for everyone until 14 August — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "Tutto è sbloccato per tutti fino al 14 agosto — Atlas illimitato, chiamate Solon, collegamento bancario, flusso di cassa e altro.",
+    "Everything is unlocked for everyone until 31 August — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "Tutto è sbloccato per tutti fino al 31 agosto — Atlas illimitato, chiamate Solon, collegamento bancario, flusso di cassa e altro.",
     "{days} days left": "Mancano {days} giorni",
     "Dismiss promo banner": "Chiudi il banner promozionale",
     // ── Friends redesign (app/(tabs)/friends.tsx) ──
@@ -10067,7 +10067,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Live exchange rate unavailable — budget shown as you typed it.": "Live wisselkoers niet beschikbaar — budget wordt getoond zoals je het hebt ingevoerd.",
     // All-Pro promo banner (2026-07-31)
     "All Pro features are free 🎉": "Alle Pro-functies zijn gratis 🎉",
-    "Everything is unlocked for everyone until 14 August — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "Alles is voor iedereen ontgrendeld tot 14 augustus — onbeperkt Atlas, Solon-gesprekken, bankkoppeling, cashflow en meer.",
+    "Everything is unlocked for everyone until 31 August — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "Alles is voor iedereen ontgrendeld tot 31 augustus — onbeperkt Atlas, Solon-gesprekken, bankkoppeling, cashflow en meer.",
     "{days} days left": "Nog {days} dagen",
     "Dismiss promo banner": "Promobanner sluiten",
     // ── Friends redesign (app/(tabs)/friends.tsx) ──
@@ -12067,7 +12067,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Live exchange rate unavailable — budget shown as you typed it.": "Canlı döviz kuru kullanılamıyor — bütçe yazdığın gibi gösteriliyor.",
     // All-Pro promo banner (2026-07-31)
     "All Pro features are free 🎉": "Tüm Pro özellikleri ücretsiz 🎉",
-    "Everything is unlocked for everyone until 14 August — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "14 Ağustos'a kadar herkes için her şeyin kilidi açık — sınırsız Atlas, Solon aramaları, banka bağlama, nakit akışı ve daha fazlası.",
+    "Everything is unlocked for everyone until 31 August — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "31 Ağustos'a kadar herkes için her şeyin kilidi açık — sınırsız Atlas, Solon aramaları, banka bağlama, nakit akışı ve daha fazlası.",
     "{days} days left": "{days} gün kaldı",
     "Dismiss promo banner": "Promosyon bannerini kapat",
     // ── Friends redesign (app/(tabs)/friends.tsx) ──
