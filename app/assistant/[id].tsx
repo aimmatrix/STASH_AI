@@ -2427,8 +2427,14 @@ export default function Chat() {
             // A fresh thread — a roast landing mid-conversation reads as a
             // non-sequitur. If the Pro/quota gate fired instead, the paywall is
             // already up: bail rather than seeding into the previous chat.
-            const started = await startNewChatInternal();
-            if (!started) return;
+            // The empty-thread chip is ALREADY on a fresh thread, so it skips
+            // the new-conversation gate entirely — a free user at their monthly
+            // conversation cap must not eat a paywall for a thread that needed
+            // no new conversation.
+            if (source !== 'chat_chip') {
+                const started = await startNewChatInternal();
+                if (!started) return;
+            }
 
             // Seed the opening message through the SAME one-shot auto-send the
             // ?ask= deep link uses — so the free-tier cap and paywall are handled

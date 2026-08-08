@@ -18,7 +18,7 @@
 // nothing changes until both are confirmed, which is what the success state
 // explains.
 
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
@@ -30,6 +30,10 @@ interface Props {
     visible: boolean;
     onClose: () => void;
     currentEmail: string | null;
+    /** False for OAuth-only accounts (Google/Apple) — they have no password to
+     *  re-verify and their sign-in email is managed by the provider, so the
+     *  sheet explains that instead of asking for a password they never set. */
+    hasPasswordIdentity: boolean;
 }
 
 // Deliberately loose — the real check is the confirmation email landing. This
@@ -49,10 +53,14 @@ function isRateLimited(code: string, msg: string, status?: number): boolean {
         || /rate limit|too many requests/i.test(msg);
 }
 
-export function ChangeEmailSheet({ visible, onClose, currentEmail }: Props) {
+export function ChangeEmailSheet({ visible, onClose, currentEmail, hasPasswordIdentity }: Props) {
     const [password, setPassword] = useState('');
     const [newEmail, setNewEmail] = useState('');
     const [submitting, setSubmitting] = useState(false);
+    // Synchronous twin of `submitting`: onSubmitEditing and a button tap in the
+    // same tick both read the stale state, double-firing the reauth + update
+    // (two pairs of confirmation emails). Same pattern as roastPreparingRef.
+    const submittingRef = useRef(false);
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
     const [done, setDone] = useState(false);
     // The address we actually asked Supabase for — shown in the success state,
@@ -80,7 +88,7 @@ export function ChangeEmailSheet({ visible, onClose, currentEmail }: Props) {
     }, [visible, resetFields]);
 
     const handleSave = useCallback(async () => {
-        if (submitting) return;
+        if (submitting || submittingRef.current) return;
         setErrorMsg(null);
 
         if (!currentEmail) {
@@ -106,6 +114,7 @@ export function ChangeEmailSheet({ visible, onClose, currentEmail }: Props) {
             return;
         }
 
+        submittingRef.current = true;
         setSubmitting(true);
         try {
             // 1. Prove the user knows the current password. This also refreshes
@@ -154,6 +163,7 @@ export function ChangeEmailSheet({ visible, onClose, currentEmail }: Props) {
         } catch (e) {
             setErrorMsg(e instanceof Error ? e.message : 'Something went wrong. Please try again.');
         } finally {
+            submittingRef.current = false;
             setSubmitting(false);
         }
     }, [currentEmail, newEmail, password, submitting]);
@@ -193,6 +203,31 @@ export function ChangeEmailSheet({ visible, onClose, currentEmail }: Props) {
                             <Text style={styles.mutedText}>
                                 Until then, keep signing in with your current email.
                             </Text>
+
+                            <Pressable
+                                onPress={handleClose}
+                                style={styles.primaryBtn}
+                                accessibilityRole="button"
+                                accessibilityLabel="Done"
+                            >
+                                <Text style={styles.primaryBtnText}>Done</Text>
+                            </Pressable>
+                        </View>
+                    ) : !hasPasswordIdentity ? (
+                        <View style={styles.formBox}>
+                            <Text style={styles.heading}>Change sign-in email</Text>
+                            <Text style={styles.subtext}>
+                                You sign in with Google or Apple, so your email is managed by that account and can&apos;t be changed here.
+                            </Text>
+
+                            {currentEmail ? (
+                                <View style={styles.emailBox}>
+                                    <Text style={styles.emailLabel}>Current email</Text>
+                                    <Text style={styles.emailValue} numberOfLines={1} translate={false}>
+                                        {currentEmail}
+                                    </Text>
+                                </View>
+                            ) : null}
 
                             <Pressable
                                 onPress={handleClose}

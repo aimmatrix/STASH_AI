@@ -5,9 +5,13 @@
 //
 // Keyed PER-USER (falls back to a shared anon bucket when no session is
 // available) — a single bare key would leak the PREVIOUS account's call
-// transcripts (which can contain real financial figures + shop-check
-// results) to the NEXT signed-in user on a shared device, the same class of
-// bug documented in env_root_provider_survives_signout.
+// transcripts (which can contain real financial figures) to the NEXT
+// signed-in user on a shared device, the same class of bug documented in
+// env_root_provider_survives_signout.
+//
+// The optional per-turn `suggestions` field is forward-compatibility for
+// shop-check (live product links during a call) — nothing on main writes it
+// yet; the history screen renders the links whenever a turn carries them.
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from './supabase';

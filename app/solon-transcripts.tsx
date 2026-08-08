@@ -1,9 +1,9 @@
 // app/solon-transcripts.tsx
 // Saved Solon voice-call transcripts. app/solon-call.tsx persists one entry
 // per call (via lib/solonTranscript.ts) on any exit with at least one turn.
-// This is a read-only history — including the shop-check suggestion links
-// from any "let me check options" turns, since those links never appear
-// anywhere else in the app once the call has ended.
+// This is a read-only history. The per-turn suggestion links render whenever
+// a turn carries them — today only transcripts saved by shop-check-capable
+// builds have any; nothing on main attaches them yet.
 
 import { useCallback, useEffect, useState } from 'react';
 import { FlatList, StyleSheet, View } from 'react-native';

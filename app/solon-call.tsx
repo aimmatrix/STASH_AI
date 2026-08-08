@@ -256,13 +256,17 @@ export default function SolonCall() {
     // handleEndCall can decide to land on the history screen.
     const transcriptTurnsRef = useRef<SolonTranscriptTurn[]>([]);
     const transcriptSavedRef = useRef(false);
-    const persistTranscript = useCallback((): boolean => {
+    // Async so handleEndCall can AWAIT the write before navigating to the
+    // history screen — a fire-and-forget save raced the screen's read and
+    // showed "No saved calls yet" for the call just hung up. The []-cleanup
+    // backstop still calls it fire-and-forget (nothing to sequence there).
+    const persistTranscript = useCallback(async (): Promise<boolean> => {
         const turns = transcriptTurnsRef.current;
         const hasUserTurn = turns.some((t) => t.role === 'user');
         if (transcriptSavedRef.current) return hasUserTurn;
         transcriptSavedRef.current = true;
         if (!hasUserTurn) return false;
-        void saveCallTranscript({
+        await saveCallTranscript({
             id: `call-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
             startedAt: callStartRef.current || Date.now(),
             endedAt: Date.now(),
@@ -270,6 +274,10 @@ export default function SolonCall() {
         });
         return true;
     }, []);
+    // True only for a tap on the explicit End-call button. A swipe-down
+    // dismissal must stay a plain "go back" — hijacking the gesture into the
+    // history screen makes back not mean back.
+    const hangUpButtonRef = useRef(false);
 
     // Single exit point for the screen. Routing through here means the overflow
     // menu's "Open text chat" still lands in the chat when the exit is deferred
@@ -747,7 +755,7 @@ export default function SolonCall() {
             // screen, so this []-cleanup is the one place that always runs once.
             // persistTranscript is idempotent — a user hang-up already saved in
             // handleEndCall; this catches back-gesture and fatal exits.
-            persistTranscript();
+            void persistTranscript();
             Analytics.solonCallEnded({
                 duration_sec: callStartRef.current
                     ? Math.round((Date.now() - callStartRef.current) / 1000)
@@ -886,18 +894,24 @@ export default function SolonCall() {
         clearPlaybackEndSub();
         await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
         await endCallTeardown();
-        // Save the transcript now (idempotent — []-cleanup is the backstop for
-        // non-hang-up exits) so a real conversation lands on the history screen.
-        const hasTranscript = persistTranscript();
+        // Save the transcript now, AWAITED so the history screen never reads
+        // storage before the write lands ([]-cleanup is the backstop for
+        // non-hang-up exits).
+        const hasTranscript = await persistTranscript();
+        const fromHangUpButton = hangUpButtonRef.current;
+        hangUpButtonRef.current = false;
         // If the warm value-moment paywall is shown, defer navigation until it's
         // dismissed (its onClose / onSubscribe exit via navigateOut).
         if (await maybeShowSolonValuePaywall()) return;
-        // A hang-up after a real conversation lands on the saved transcript —
-        // that's where the call's figures and any suggestion links live now.
-        // "Open text chat" exits still go to the chat as asked.
-        if (hasTranscript && exitTargetRef.current !== 'chat') {
+        // The explicit End-call tap after a real conversation lands on the saved
+        // transcript — that's where the call's figures live now. Swipe-down and
+        // "Open text chat" exits keep their own meaning. Dismiss the modal FIRST,
+        // then push (leaveModalTo pattern — pushing from inside a dismissing
+        // modal mounts the target behind it).
+        if (hasTranscript && fromHangUpButton && exitTargetRef.current !== 'chat') {
             allowExitRef.current = true;
-            router.replace('/solon-transcripts' as never);
+            router.back();
+            router.push('/solon-transcripts' as never);
             return;
         }
         navigateOut();
@@ -967,12 +981,15 @@ export default function SolonCall() {
         void handleEndCallRef.current();
     }, []);
 
-    // Visual only: Solon's rolling memory (historyRef) is deliberately untouched
-    // so clearing the screen doesn't silently amnesia him mid-call.
+    // Clears the screen AND the persisted-transcript mirror — what the user
+    // explicitly erased must not resurface on the history screen after hang-up.
+    // Solon's rolling memory (historyRef) is deliberately untouched so clearing
+    // doesn't silently amnesia him mid-call.
     const handleClearTranscript = useCallback(() => {
         setEntries([]);
         setLastTurn(null);
         setRevealedText('');
+        transcriptTurnsRef.current = [];
     }, []);
 
     const openHeaderMenu = useCallback(() => {
@@ -1247,7 +1264,10 @@ export default function SolonCall() {
 
                 <View style={styles.controlSlot}>
                     <Pressable
-                        onPress={handleEndCall}
+                        onPress={() => {
+                            hangUpButtonRef.current = true;
+                            void handleEndCall();
+                        }}
                         style={styles.endCallButton}
                         accessibilityRole="button"
                         accessibilityLabel={translateUiString('End call')}

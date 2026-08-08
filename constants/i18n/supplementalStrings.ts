@@ -9,6 +9,7 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    "You sign in with Google or Apple, so your email is managed by that account and can't be changed here.": "أنت تسجّل الدخول عبر Google أو Apple، لذا فإن بريدك الإلكتروني يُدار من خلال ذلك الحساب ولا يمكن تغييره هنا.",
     // Debt payoff plan section — DebtPayoffPlan.tsx (2026-08-08)
     "Your payoff plan": "خطة سدادك",
     "Debt-free by": "خالٍ من الديون بحلول",
@@ -2123,6 +2124,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "That email is already registered to another account.": "هذا البريد الإلكتروني مسجَّل بالفعل لحساب آخر.",
   },
   "de": {
+    "You sign in with Google or Apple, so your email is managed by that account and can't be changed here.": "Du meldest dich mit Google oder Apple an — deine E-Mail wird über dieses Konto verwaltet und kann hier nicht geändert werden.",
     // Debt payoff plan section — DebtPayoffPlan.tsx (2026-08-08)
     "Your payoff plan": "Dein Tilgungsplan",
     "Debt-free by": "Schuldenfrei bis",
@@ -4242,6 +4244,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "That email is already registered to another account.": "Diese E-Mail ist bereits bei einem anderen Konto registriert.",
   },
   "fr": {
+    "You sign in with Google or Apple, so your email is managed by that account and can't be changed here.": "Tu te connectes avec Google ou Apple, ton e-mail est donc géré par ce compte et ne peut pas être modifié ici.",
     // Debt payoff plan section — DebtPayoffPlan.tsx (2026-08-08)
     "Your payoff plan": "Ton plan de remboursement",
     "Debt-free by": "Sans dettes d'ici",
@@ -6362,6 +6365,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "That email is already registered to another account.": "Cet e-mail est déjà enregistré pour un autre compte.",
   },
   "es": {
+    "You sign in with Google or Apple, so your email is managed by that account and can't be changed here.": "Inicias sesión con Google o Apple, así que tu correo se gestiona desde esa cuenta y no se puede cambiar aquí.",
     // Debt payoff plan section — DebtPayoffPlan.tsx (2026-08-08)
     "Your payoff plan": "Tu plan de pago",
     "Debt-free by": "Sin deudas para",
@@ -8482,6 +8486,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "That email is already registered to another account.": "Ese correo ya está registrado en otra cuenta.",
   },
   "it": {
+    "You sign in with Google or Apple, so your email is managed by that account and can't be changed here.": "Accedi con Google o Apple, quindi la tua email è gestita da quell'account e non può essere modificata qui.",
     // Debt payoff plan section — DebtPayoffPlan.tsx (2026-08-08)
     "Your payoff plan": "Il tuo piano di rimborso",
     "Debt-free by": "Senza debiti entro",
@@ -10601,6 +10606,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "That email is already registered to another account.": "Questa email è già registrata su un altro account.",
   },
   "nl": {
+    "You sign in with Google or Apple, so your email is managed by that account and can't be changed here.": "Je logt in met Google of Apple, dus je e-mailadres wordt door dat account beheerd en kan hier niet worden gewijzigd.",
     // Debt payoff plan section — DebtPayoffPlan.tsx (2026-08-08)
     "Your payoff plan": "Jouw aflossingsplan",
     "Debt-free by": "Schuldenvrij tegen",
@@ -12721,6 +12727,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "That email is already registered to another account.": "Dit e-mailadres is al bij een ander account geregistreerd.",
   },
   "tr": {
+    "You sign in with Google or Apple, so your email is managed by that account and can't be changed here.": "Google veya Apple ile giriş yapıyorsun, bu yüzden e-postan o hesap üzerinden yönetiliyor ve burada değiştirilemez.",
     // Debt payoff plan section — DebtPayoffPlan.tsx (2026-08-08)
     "Your payoff plan": "Ödeme planın",
     "Debt-free by": "Borçsuz olacağın tarih",

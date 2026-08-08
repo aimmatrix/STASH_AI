@@ -216,6 +216,12 @@ export default function PersonalDetailsScreen() {
                 visible={emailSheetVisible}
                 onClose={() => setEmailSheetVisible(false)}
                 currentEmail={user?.email ?? null}
+                // OAuth-only accounts (Google/Apple) have no password to
+                // re-verify — the sheet explains instead of asking for one.
+                // Defaults to true when identities are missing (older cached
+                // sessions): a password user must never be locked out of the
+                // form, and a wrong-password error is the safe failure mode.
+                hasPasswordIdentity={user?.identities?.some((i) => i.provider === 'email') ?? true}
             />
 
             <ChangePasswordSheet
