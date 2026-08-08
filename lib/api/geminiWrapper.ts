@@ -147,7 +147,9 @@ const computeSafeParse = (rawResponse: string): AtlasResponse => {
         const cleaned = stripJsonEnvelope(rawResponse);
         return {
             type: 'chat',
-            text_reply: cleaned.length > 0 ? cleaned.slice(0, 800) : rawResponse,
+            // 2000 not 800: the tighter cap cut long legitimate replies (roasts)
+            // mid-word. Kept in sync with lib/gemini_v2.ts::sanitizeReplyText.
+            text_reply: cleaned.length > 0 ? cleaned.slice(0, 2000) : rawResponse,
             simulation_data: null,
         };
     }

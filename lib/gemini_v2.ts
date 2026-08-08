@@ -85,7 +85,12 @@ function sanitizeReplyText(raw: string): string {
         s = s.replace(/[{}\[\]"]/g, '').replace(/\s+/g, ' ').trim();
     }
 
-    const clean = s.slice(0, 800).trim();
+    // Anti-garbage bound, NOT a product length limit: 800 silently cut roast
+    // replies (2-3 paragraphs ≈ 900-1100 chars) mid-word — sim-verified
+    // 2026-08-08 via chat_history lengths. 2000 still stops runaway JSON leak
+    // debris while fitting every legitimate reply shape. Kept in sync with
+    // lib/api/geminiWrapper.ts.
+    const clean = s.slice(0, 2000).trim();
     return clean.length > 0 ? clean : "I hit a snag — try that again?";
 }
 
