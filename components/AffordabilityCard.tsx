@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import Animated, {
   Easing,
   FadeInDown,
@@ -12,6 +12,7 @@ import Animated, {
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
+import { formatIsolatedAmount } from '../lib/currencyBidi';
 import { useTranslation } from '../context/LanguageContext';
 import type { AffordabilityResult } from '../lib/affordability';
 import type { ProductPick } from '../lib/productSuggestions';
@@ -64,6 +65,10 @@ interface AffordabilityCardProps {
   products?: ProductPick[];
   sponsored?: ProductPick[];
   disclosure?: string;
+  /** Product discovery is still in flight — show the section with a spinner. */
+  productsLoading?: boolean;
+  /** Product discovery ran and came back with nothing (error or empty result). */
+  productsFailed?: boolean;
   onProductPress: (p: ProductPick) => void;
   onSavePlanPress?: (r: AffordabilityResult) => void;
   onRemindPress?: () => void;
@@ -77,6 +82,8 @@ export const AffordabilityCard = ({
   products,
   sponsored,
   disclosure,
+  productsLoading,
+  productsFailed,
   onProductPress,
   onSavePlanPress,
   onRemindPress,
@@ -101,7 +108,12 @@ export const AffordabilityCard = ({
   const glowStyle = useAnimatedStyle(() => ({ opacity: interpolate(glow.value, [0, 1], [0.18, 0.6]) }));
 
   const allProducts = [...(products ?? []), ...(sponsored ?? [])];
-  const showProducts = allProducts.length > 0;
+  const hasProducts = allProducts.length > 0;
+  // The section renders whenever discovery is happening or has happened — the
+  // original bug was that it only rendered on success, so every failure mode
+  // (quota 429, network, over-tight price filter) looked identical to "we
+  // never tried": a bare card with no explanation.
+  const showProducts = hasProducts || !!productsLoading || !!productsFailed;
 
   // ─── Verdict label ───────────────────────────────────────────────
   const verdictLabel = verdict === 'green'
@@ -245,9 +257,28 @@ export const AffordabilityCard = ({
       {showProducts ? (
         <View style={styles.productsSection}>
           <View style={styles.divider} />
+          {/* Not "Cheaper options" any more — a 'stretch' pick is deliberately
+              above the pool, so the old header would have been a lie. */}
           <Text style={styles.productsSectionHeader}>
-            {translateUiString('Cheaper options')}
+            {translateUiString('Options we found')}
           </Text>
+
+          {/* In flight — a quiet spinner, not a blank gap */}
+          {productsLoading ? (
+            <View style={styles.productsStatusRow}>
+              <ActivityIndicator size="small" color="#5A6475" />
+              <Text style={styles.productsStatusText}>
+                {translateUiString('Finding real options…')}
+              </Text>
+            </View>
+          ) : null}
+
+          {/* Settled with nothing to show — say so once, calmly */}
+          {!productsLoading && productsFailed && !hasProducts ? (
+            <Text style={styles.productsStatusText}>
+              {translateUiString("Couldn't fetch suggestions right now.")}
+            </Text>
+          ) : null}
 
           {/* Organic affiliate picks */}
           {(products ?? []).map((p, idx) => (
@@ -275,8 +306,8 @@ export const AffordabilityCard = ({
             </>
           )}
 
-          {/* Disclosure */}
-          {disclosure ? (
+          {/* Disclosure — only meaningful next to actual links */}
+          {hasProducts && disclosure ? (
             <Text style={styles.disclosure}>{disclosure}</Text>
           ) : null}
         </View>
@@ -304,21 +335,34 @@ const ProductCard = ({ product, sym, onPress, index = 0 }: ProductCardProps) => 
   const numeric = Number(product.estPrice);
   const isNum = String(product.estPrice ?? '').trim() !== '' && Number.isFinite(numeric);
   const shown = useCountUp(isNum ? numeric : 0);
+  // Bidi-safe money: the "~" rides INSIDE the isolate with the symbol so an
+  // Arabic-script symbol (AED "د.إ", OMR "ر.ع.") can't flip the token or, via
+  // bidi rule W2, reverse the digits themselves. Never hand-build sym + number.
+  const priceText = formatIsolatedAmount(
+    `~${sym}`,
+    isNum ? Math.round(shown).toLocaleString() : String(product.estPrice ?? ''),
+  );
+  // 'stretch' is the honest label for a real product above the pool — it is
+  // shown rather than dropped, which is the whole point of keeping it.
+  const isStretch = product.tier === 'stretch';
+  const tierLabel = isStretch
+    ? translateUiString('Stretch')
+    : translateUiString('Fits your budget');
   return (
     <Animated.View entering={FadeInDown.delay(120 + index * 70).duration(320)}>
       <Pressable style={styles.productCard} onPress={onPress}>
         <View style={styles.productCardTop}>
           <Text style={styles.productName} numberOfLines={1}>{product.name}</Text>
-          <Text style={styles.productPrice}>~{sym}{isNum ? Math.round(shown).toLocaleString() : product.estPrice}</Text>
+          <Text style={styles.productPrice}>{priceText}</Text>
         </View>
         <Text style={styles.productRetailer}>{product.retailer}</Text>
         <Text style={styles.productWhy} numberOfLines={1}>{product.whyItFits}</Text>
         <View style={styles.productChipRow}>
           <View style={[
             styles.fitChip,
-            { backgroundColor: product.fitTag === 'green' ? '#2FD98F' : '#F59E0B' },
+            { backgroundColor: isStretch ? '#F59E0B' : '#2FD98F' },
           ]}>
-            <Text style={styles.fitChipText}>{product.fitTag}</Text>
+            <Text style={styles.fitChipText}>{tierLabel}</Text>
           </View>
           {product.sponsored && (
             <View style={styles.sponsoredChip}>
@@ -465,6 +509,19 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
     marginBottom: 10,
   },
+  productsStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 8,
+  },
+  productsStatusText: {
+    color: '#5A6475',
+    fontSize: 12,
+    lineHeight: 18,
+    flexShrink: 1,
+    marginBottom: 4,
+  },
   productCard: {
     backgroundColor: '#1A2230',
     borderRadius: 8,
@@ -516,7 +573,8 @@ const styles = StyleSheet.create({
     color: '#FFF',
     fontSize: 10,
     fontWeight: '600',
-    textTransform: 'capitalize',
+    // No textTransform: the chip now carries a translated phrase, and
+    // 'capitalize' would title-case every word of it in de/fr/es/it/nl/tr.
   },
   sponsoredChip: {
     backgroundColor: '#374151',

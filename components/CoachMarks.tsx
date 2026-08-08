@@ -17,7 +17,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Modal, StyleSheet, useWindowDimensions, View, type View as RNView } from 'react-native';
 import { Text } from './Text';
 import { Pressable } from './Pressable';
-import { Analytics } from '../lib/analytics';
+import { Analytics, track } from '../lib/analytics';
 import { translateUiString } from '../lib/i18n/translationStore';
 
 const SEEN_KEY = 'stash_coach_walkthrough_v1';
@@ -47,9 +47,24 @@ interface Props {
     active: boolean;
     /** Fires when the walkthrough closes (finished, skipped, or already-seen). */
     onClose?: () => void;
+    /**
+     * AsyncStorage seen-key base; the user id is appended (`${seenKey}_${userId}`).
+     * Defaults to the dashboard walkthrough's key so existing usage is unchanged.
+     * Pass a distinct key to run an INDEPENDENT one-shot coach-mark elsewhere
+     * (e.g. 'atlas_history_coachmark_v1' in the Atlas chat header) without it
+     * being suppressed by — or suppressing — the dashboard tour.
+     */
+    seenKey?: string;
+    /**
+     * Analytics event prefix. Omitted → the dashboard walkthrough's existing
+     * `coach_walkthrough_*` events fire exactly as before. Set → `<prefix>_shown`
+     * / `_completed` / `_skipped` fire instead, so a secondary coach-mark can't
+     * pollute the onboarding funnel.
+     */
+    analyticsEvent?: string;
 }
 
-export function CoachMarks({ userId, steps, active, onClose }: Props) {
+export function CoachMarks({ userId, steps, active, onClose, seenKey = SEEN_KEY, analyticsEvent }: Props) {
     const { width: screenW, height: screenH } = useWindowDimensions();
     const [running, setRunning] = useState(false);
     const [stepIdx, setStepIdx] = useState(0);
@@ -63,13 +78,14 @@ export function CoachMarks({ userId, steps, active, onClose }: Props) {
         startedRef.current = true;
         (async () => {
             let seen = false;
-            try { seen = (await AsyncStorage.getItem(`${SEEN_KEY}_${userId}`)) === '1'; } catch { seen = false; }
+            try { seen = (await AsyncStorage.getItem(`${seenKey}_${userId}`)) === '1'; } catch { seen = false; }
             if (seen || steps.length === 0) { onClose?.(); return; }
             setStepIdx(0);
             setRunning(true);
-            Analytics.coachWalkthroughShown();
+            if (analyticsEvent) track(`${analyticsEvent}_shown`);
+            else Analytics.coachWalkthroughShown();
         })();
-    }, [active, userId, steps.length, onClose]);
+    }, [active, userId, steps.length, onClose, seenKey, analyticsEvent]);
 
     // Measure the active step's target (slight delay lets layout settle after a
     // step change / modal mount). w===0 → target not laid out; fall back to a
@@ -94,11 +110,12 @@ export function CoachMarks({ userId, steps, active, onClose }: Props) {
 
     const finish = useCallback((reason: 'completed' | 'skipped') => {
         setRunning(false);
-        AsyncStorage.setItem(`${SEEN_KEY}_${userId}`, '1').catch(() => {});
-        if (reason === 'completed') Analytics.coachWalkthroughCompleted();
+        AsyncStorage.setItem(`${seenKey}_${userId}`, '1').catch(() => {});
+        if (analyticsEvent) track(`${analyticsEvent}_${reason === 'completed' ? 'completed' : 'skipped'}`, reason === 'completed' ? undefined : { at_step: stepIdx });
+        else if (reason === 'completed') Analytics.coachWalkthroughCompleted();
         else Analytics.coachWalkthroughSkipped({ at_step: stepIdx });
         onClose?.();
-    }, [userId, stepIdx, onClose]);
+    }, [userId, stepIdx, onClose, seenKey, analyticsEvent]);
 
     const next = useCallback(() => {
         Haptics.selectionAsync();

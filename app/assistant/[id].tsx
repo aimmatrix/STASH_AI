@@ -3,11 +3,11 @@ import BottomSheet from '@gorhom/bottom-sheet';
 import { useFocusEffect } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
-import { ChevronLeft, Lock, MapPin, Menu, Phone, Plus, Send, Target, X } from 'lucide-react-native';
+import { ChevronLeft, Flame, Lock, MapPin, Menu, Phone, Plus, ScanLine, Send, Sparkles, Target, X } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ActivityIndicator, Alert, FlatList, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, View, type View as RNView } from 'react-native';
 import { Pressable } from '../../components/Pressable';
 import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
@@ -58,7 +58,9 @@ import { getProductSuggestions } from '../../lib/productSuggestions';
 import type { ProductPick } from '../../lib/productSuggestions';
 import { useTranslation } from '../../context/LanguageContext';
 import FindMoneyCard from '../../components/FindMoneyCard';
+import { CoachMarks, type CoachStep } from '../../components/CoachMarks';
 import { findMoney, isFindMoneyEmpty, type FindMoneyResult } from '../../lib/findMoney';
+import { checkRoastData } from '../../lib/roastMode';
 import type { CashflowSummary } from '../../hooks/useCashflowSummary';
 import type { NetWorthResponse } from '../../hooks/useNetWorth';
 
@@ -229,6 +231,17 @@ interface Message {
      * catalogue ids, never from the model's prose.
      */
     findMoney?: FindMoneyResult;
+    /**
+     * This assistant bubble is a ROAST reply — renders the follow-up CTAs
+     * (build me a budget / cheaper swaps) underneath. Set from the send that
+     * carried the roast flag, never inferred from the prose.
+     */
+    roast?: boolean;
+    /**
+     * Roast was requested but there isn't enough logged spend to be specific
+     * about. Local-only bubble that renders the statement-scanner CTA instead.
+     */
+    roastThin?: boolean;
 }
 
 function detectPlannerIntent(text: string): 'pot' | 'goal' | null {
@@ -506,7 +519,7 @@ const ThinkingLabel = memo(function ThinkingLabel({ labels }: { labels: readonly
 export default function Chat() {
     const { user } = useAuth();
     const { t } = useTranslation();
-    const params = useLocalSearchParams<{ id?: string; ask?: string; findMoney?: string }>();
+    const params = useLocalSearchParams<{ id?: string; ask?: string; findMoney?: string; roast?: string }>();
     const persona: Persona = useMemo(() => resolvePersona(params.id), [params.id]);
     const personaMeta = PERSONA_META[persona];
     const insets = useSafeAreaInsets();
@@ -559,6 +572,29 @@ export default function Chat() {
     // send halalOnly=false. Nothing renders from it. Refetched on focus so a
     // Profile toggle applies without a remount.
     const halalOnlyRef = useRef(false);
+    // ── "Roast Me" ─────────────────────────────────────────────────────────────
+    // A REF, not state, for exactly the same reason as halalOnlyRef: executeSend
+    // is captured by the sendMessage useCallback, so state read there can be one
+    // render stale — and a roast that silently sends as a normal turn is the
+    // whole feature failing. Set immediately before the seeded send and consumed
+    // (reset to false) on the first line of executeSend, so it can never leak
+    // into the user's NEXT message.
+    const roastModeRef = useRef(false);
+    // Seed text of a roast whose auto-send hasn't fired yet. The roast flag is
+    // armed in the SAME tick as that send (see the auto-ask effect); arming it
+    // when the seed is queued leaked it into the user's next manual message
+    // whenever the auto-send never fired (composer edited, context still null).
+    const pendingRoastSeedRef = useRef<string | null>(null);
+    // One-shot guard for the ?roast=1 deep link.
+    const roastFiredRef = useRef(false);
+    const [roastPreparing, setRoastPreparing] = useState(false);
+    // Synchronous twin of roastPreparing: the state value is captured in
+    // handleRoast's closure, so a double-tap re-entered and created a SECOND
+    // conversation before the first render landed.
+    const roastPreparingRef = useRef(false);
+    // Measured target for the one-time chat-history coach-mark.
+    const menuButtonRef = useRef<RNView>(null);
+    const [historyCoachActive, setHistoryCoachActive] = useState(false);
 
     // Load the persisted Atlas Nearby toggle once on mount (atlas persona only).
     useEffect(() => {
@@ -592,6 +628,11 @@ export default function Chat() {
         sponsored: ProductPick[];
         disclosure: string;
         itemLabel: string | null;
+        // Product discovery settles AFTER the card mounts, so its state lives
+        // on the entry: the card shows a spinner while true, and a single
+        // "couldn't fetch" line when it finishes with nothing.
+        productsLoading: boolean;
+        productsFailed: boolean;
     }>>({});
     // Message ids whose product-discovery fetch is still in flight — drives the
     // AffordabilitySearching placeholder (orb + skeleton rows) until the
@@ -1606,8 +1647,15 @@ export default function Chat() {
         return data;
     }, [user, persona]);
 
-    // Start a new chat
-    const startNewChat = useCallback(async () => {
+    // Start a new chat.
+    //
+    // The body lives here and reports whether a conversation was actually
+    // created, because the roast entry point needs to know: if the Pro / quota
+    // gate above surfaced the paywall instead, seeding a roast message into the
+    // OLD thread would be wrong. The exported `startNewChat` keeps its original
+    // `() => Promise<void>` shape so every existing call site (header +, drawer
+    // onNewChat) is untouched.
+    const startNewChatInternal = useCallback(async (): Promise<boolean> => {
         // Live Pro check before creating a new chat
         const { isPro: liveIsPro } = await getSubscriptionStatus({ forceSync: true });
         setIsPro(liveIsPro);
@@ -1620,7 +1668,7 @@ export default function Chat() {
             // paywall_viewed (with trigger + arm) is fired centrally by the modal.
             setPaywallTrigger('atlas_limit');
             setPaywallVisible(true);
-            return;
+            return false;
         }
 
         // Enforce per-month new conversation limit for free users
@@ -1628,7 +1676,7 @@ export default function Chat() {
         if (!convCheck.allowed) {
             setPaywallTrigger('conversation_limit');
             setPaywallVisible(true);
-            return;
+            return false;
         }
 
         await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -1638,8 +1686,14 @@ export default function Chat() {
             setCurrentConversationId(newConv.id);
             setMessages([]);
             hasFetchedOpener.current = false;
+            return true;
         }
+        return false;
     }, [createNewConversation]);
+
+    const startNewChat = useCallback(async () => {
+        await startNewChatInternal();
+    }, [startNewChatInternal]);
 
     // Select a conversation
     const selectConversation = useCallback((conversationId: string) => {
@@ -1680,6 +1734,11 @@ export default function Chat() {
     // Core send logic — called both by sendMessage and the last-message confirm modal
     const executeSend = async (userMessage: string) => {
         if (!context) { isSendingRef.current = false; return; } // Guard against null context
+        // Consume the roast flag SYNCHRONOUSLY on entry: this turn is (or isn't)
+        // a roast, and the next one must not inherit it — even if this send
+        // fails, times out, or the user navigates away mid-flight.
+        const roastTurn = roastModeRef.current;
+        roastModeRef.current = false;
         setSending(true);
         setInputText('');
 
@@ -1837,7 +1896,7 @@ export default function Chat() {
                     },
                     userMessage,
                     persona,
-                    { nearby: nearbyForSend, halalOnly: halalOnlyRef.current },
+                    { nearby: nearbyForSend, halalOnly: halalOnlyRef.current, roastMode: roastTurn },
                 ),
                 atlasTimeoutPromise,
             ]);
@@ -1886,8 +1945,11 @@ export default function Chat() {
                 if (stillCurrent()) {
                     setMessages(prev => {
                         if (prev.some(m => m.id === savedAssistantMsg.id)) return prev;
-                        return [{ ...savedAssistantMsg, plannerIntent: intent }, ...prev];
+                        return [{ ...savedAssistantMsg, plannerIntent: intent, roast: roastTurn || undefined }, ...prev];
                     });
+                }
+                if (roastTurn) {
+                    try { Analytics.roastCompleted(); } catch { /* best-effort */ }
                 }
 
                 // ── Affordability engine (A5) ──────────────────────────────
@@ -1997,15 +2059,28 @@ export default function Chat() {
                                 result.verdict === 'red' ||
                                 result.price == null;
 
-                            let sug: { products: ProductPick[]; sponsored: ProductPick[]; disclosure: string } = {
-                                products: [],
-                                sponsored: [],
-                                disclosure: '',
-                            };
+                            // Publish the card FIRST, with the product section
+                            // marked in-flight. Previously the card was only
+                            // written once discovery had settled, so a slow or
+                            // failed fetch was indistinguishable from one that
+                            // never ran — the bare-card bug.
+                            setAffordabilityById(prev => ({
+                                ...prev,
+                                [savedAssistantMsg.id]: {
+                                    result,
+                                    products: [],
+                                    sponsored: [],
+                                    disclosure: '',
+                                    itemLabel: affData?.item_label ?? null,
+                                    productsLoading: shouldFetchProducts,
+                                    productsFailed: false,
+                                },
+                            }));
 
                             if (shouldFetchProducts) {
                                 const query = affData?.item_query || affData?.item_label || 'gift';
-                                sug = await getProductSuggestions(
+                                // Never throws — reports failure via `failed`.
+                                const sug = await getProductSuggestions(
                                     {
                                         query,
                                         greenCeiling: result.greenCeiling,
@@ -2018,20 +2093,43 @@ export default function Chat() {
                                 if (sug.products.length > 0) {
                                     Analytics.productDiscoveryView({ query, count: sug.products.length });
                                 }
+                                setAffordabilityById(prev => {
+                                    const entry = prev[savedAssistantMsg.id];
+                                    if (!entry) return prev;
+                                    return {
+                                        ...prev,
+                                        [savedAssistantMsg.id]: {
+                                            ...entry,
+                                            products: sug.products,
+                                            sponsored: sug.sponsored,
+                                            disclosure: sug.disclosure,
+                                            productsLoading: false,
+                                            // An empty list is a failure the user
+                                            // can see, not a silent no-op.
+                                            productsFailed:
+                                                sug.failed
+                                                || (sug.products.length === 0 && sug.sponsored.length === 0),
+                                        },
+                                    };
+                                });
                             }
-
-                            setAffordabilityById(prev => ({
-                                ...prev,
-                                [savedAssistantMsg.id]: {
-                                    result,
-                                    products: sug.products,
-                                    sponsored: sug.sponsored,
-                                    disclosure: sug.disclosure,
-                                    itemLabel: affData?.item_label ?? null,
-                                },
-                            }));
-                        } catch {
-                            // Non-fatal — message still renders as plain text_reply bubble
+                        } catch (e) {
+                            // Non-fatal — the message still renders as a plain
+                            // text_reply bubble — but no longer silent: if a card
+                            // is already on screen, its product section says so.
+                            if (__DEV__) console.warn('[affordability] card/product flow failed', e);
+                            setAffordabilityById(prev => {
+                                const entry = prev[savedAssistantMsg.id];
+                                if (!entry) return prev;
+                                return {
+                                    ...prev,
+                                    [savedAssistantMsg.id]: {
+                                        ...entry,
+                                        productsLoading: false,
+                                        productsFailed: true,
+                                    },
+                                };
+                            });
                         } finally {
                             setAffSearchingIds(prev => {
                                 const next = new Set(prev);
@@ -2123,6 +2221,9 @@ export default function Chat() {
             setPaywallVisible(true);
             setAtlasRemaining(0);
             isSendingRef.current = false;
+            // This send is abandoned, so the roast flag must not survive into
+            // whatever the user types next.
+            roastModeRef.current = false;
             return;
         }
 
@@ -2178,7 +2279,14 @@ export default function Chat() {
     // the paywall rather than a silent send.
     useEffect(() => {
         if (autoAskRef.current && context && !sending && inputText.trim() === autoAskRef.current) {
+            const firing = autoAskRef.current;
             autoAskRef.current = null;
+            // Arm the roast flag in the SAME tick as the send it belongs to, and
+            // only when the text actually going out is the roast seed.
+            if (pendingRoastSeedRef.current !== null) {
+                roastModeRef.current = pendingRoastSeedRef.current === firing;
+                pendingRoastSeedRef.current = null;
+            }
             void sendMessage();
         }
     }, [context, sending, inputText, sendMessage]);
@@ -2274,6 +2382,145 @@ export default function Chat() {
         try { router.setParams({ findMoney: '' } as never); } catch { /* non-fatal */ }
         void handleFindMoney();
     }, [params.findMoney, persona, context, sending, handleFindMoney]);
+
+    // ── "Roast Me" ─────────────────────────────────────────────────────────────
+    //
+    // Entry point for stashai://assistant/atlas?roast=1 (dashboard invite) and
+    // for the in-chat retry after a statement scan. The roast is FREE — it runs
+    // through the normal gated send path like any other Atlas turn, so a free
+    // user over their daily cap sees the usual paywall rather than a dead button.
+    //
+    // Order matters: the thin-data check runs BEFORE any conversation is
+    // created. A free user's monthly new-conversation quota must not be spent
+    // just to be told "scan your statements first", and the redirect reads
+    // better inline in the thread they're already in.
+    const handleRoast = useCallback(async (source: 'dashboard_popup' | 'chat_retry') => {
+        if (!user?.id || roastPreparingRef.current || roastPreparing || isSendingRef.current) return;
+        roastPreparingRef.current = true;
+        setRoastPreparing(true);
+        // Any earlier attempt is abandoned the moment a new one starts, so no
+        // stale roast arming can survive into this (or a later) send.
+        pendingRoastSeedRef.current = null;
+        roastModeRef.current = false;
+        try {
+            try { Analytics.roastOpened({ source }); } catch { /* best-effort */ }
+
+            // Nothing to roast → point at the scanner instead of shipping a
+            // generic "you like coffee" roast that burns the joke. Local-only:
+            // it's a redirect, not a conversation turn worth replaying.
+            const check = await checkRoastData(user.id);
+            if (!check.enough) {
+                try { Analytics.roastTooThin({ transactions: check.transactions }); } catch { /* best-effort */ }
+                setMessages(prev => [{
+                    id: `roast-thin-${Date.now()}`,
+                    role: 'assistant',
+                    localOnly: true,
+                    roastThin: true,
+                    content: translateUiString("I'd love to roast you, but I can barely see your spending — there's almost nothing logged in the last few months. Scan a bank statement and I'll have plenty of material."),
+                    created_at: new Date().toISOString(),
+                    conversation_id: currentConversationId ?? undefined,
+                }, ...prev]);
+                await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => { });
+                return;
+            }
+
+            // A fresh thread — a roast landing mid-conversation reads as a
+            // non-sequitur. If the Pro/quota gate fired instead, the paywall is
+            // already up: bail rather than seeding into the previous chat.
+            const started = await startNewChatInternal();
+            if (!started) return;
+
+            // Seed the opening message through the SAME one-shot auto-send the
+            // ?ask= deep link uses — so the free-tier cap and paywall are handled
+            // exactly as for a typed message. The roast flag itself is armed by
+            // that effect, in the same tick as the send.
+            const seed = translateUiString('Roast my spending');
+            pendingRoastSeedRef.current = seed;
+            autoAskRef.current = seed;
+            setInputText(seed);
+        } finally {
+            roastPreparingRef.current = false;
+            setRoastPreparing(false);
+        }
+    }, [user?.id, roastPreparing, startNewChatInternal, currentConversationId]);
+
+    // Deep link: stashai://assistant/atlas?roast=1 (dashboard RoastMeModal).
+    // Fires once, and only once the financial context has loaded — a roast
+    // without the numbers is exactly the generic filler we're avoiding.
+    useEffect(() => {
+        if (roastFiredRef.current) return;
+        if (params.roast !== '1' || persona !== 'atlas') return;
+        if (!context || sending) return;
+        roastFiredRef.current = true;
+        try { router.setParams({ roast: '' } as never); } catch { /* non-fatal */ }
+        void handleRoast('dashboard_popup');
+    }, [params.roast, persona, context, sending, handleRoast]);
+
+    // Roast tail CTAs. No agentic actions system — these are plain navigations
+    // and one seeded follow-up question.
+    const handleRoastBudgetCta = useCallback(() => {
+        try { Analytics.roastBudgetCtaTapped(); } catch { /* best-effort */ }
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => { });
+        // Same hand-off the 'Adjust Budget' simulation CTA uses: the dashboard
+        // owns EditBudgetModal.
+        requestBudgetModalOpen();
+        router.navigate('/(tabs)');
+    }, []);
+
+    const handleRoastSwapsCta = useCallback(() => {
+        if (sending || isSendingRef.current) return;
+        try { Analytics.roastSwapsCtaTapped(); } catch { /* best-effort */ }
+        // Deliberately NOT a roast turn — the follow-up should be helpful, not
+        // another beating.
+        const text = translateUiString('Give me cheaper alternatives for my worst categories.');
+        autoAskRef.current = text;
+        setInputText(text);
+    }, [sending]);
+
+    const handleRoastScanCta = useCallback(() => {
+        try { Analytics.roastScanCtaTapped(); } catch { /* best-effort */ }
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => { });
+        // The scanner screen keeps its own <ProGate featureKey="scanReceipts">;
+        // nothing extra is gated here and the roast itself stays free.
+        router.push('/scan-expenses' as never);
+    }, []);
+
+    // ── Chat-history coach-mark ────────────────────────────────────────────────
+    //
+    // The single most common "where did my chat go?" confusion: users tap + for
+    // a new chat and assume the old thread is gone. One spotlight on the Menu
+    // icon fixes it. Shown ONCE per user (its own AsyncStorage key, independent
+    // of the dashboard walkthrough) and only when there is history worth
+    // pointing at — spotlighting an empty drawer teaches nothing.
+    const historyCoachSteps = useMemo<CoachStep[]>(() => [{
+        targetRef: menuButtonRef,
+        radius: 12,
+        title: translateUiString('Your past chats live here'),
+        body: translateUiString('Starting a new chat never deletes the old ones — tap the menu to jump back into any conversation.'),
+    }], []);
+
+    // Latches on the first activation so CoachMarks' onClose (which fires even
+    // when the seen-key already existed) can't bounce this back into a
+    // true→false→true render loop.
+    const historyCoachAttemptedRef = useRef(false);
+    useEffect(() => {
+        if (historyCoachActive || historyCoachAttemptedRef.current) return;
+        if (!user?.id || loading) return;
+        // ≥1 prior conversation besides the one currently open.
+        const priorCount = conversations.filter(c => c.id !== currentConversationId).length;
+        if (priorCount < 1) return;
+        // Never stack on top of a focus-capturing surface.
+        if (drawerVisible || paywallVisible || atlasIntroVisible || lastMessageConfirmVisible || sending) return;
+        const timer = setTimeout(() => {
+            historyCoachAttemptedRef.current = true;
+            setHistoryCoachActive(true);
+        }, 900);
+        return () => clearTimeout(timer);
+    }, [
+        user?.id, loading, conversations, currentConversationId,
+        drawerVisible, paywallVisible, atlasIntroVisible, lastMessageConfirmVisible,
+        sending, historyCoachActive,
+    ]);
 
     // Atlas Nearby toggle — free users hit the paywall; Pro users get the
     // permission request (and a clear denial path) right when they tap the
@@ -2391,6 +2638,8 @@ export default function Chat() {
                         products={affEntry.products}
                         sponsored={affEntry.sponsored}
                         disclosure={affEntry.disclosure}
+                        productsLoading={affEntry.productsLoading}
+                        productsFailed={affEntry.productsFailed}
                         onProductPress={(p) => {
                             try {
                                 Analytics.productCardTap({
@@ -2521,6 +2770,57 @@ export default function Chat() {
                     renders from the parsed payload, never from the prose. */}
                 {item.findMoney && <FindMoneyCard result={item.findMoney} />}
 
+                {/* Roast tail — the roast always ends by offering a budget or
+                    cheaper swaps, so the offer gets real buttons instead of
+                    asking the user to type it out. */}
+                {item.roast && (
+                    <View style={styles.roastCtaRow}>
+                        <Pressable
+                            style={styles.roastCtaPrimary}
+                            onPress={handleRoastBudgetCta}
+                            accessibilityRole="button"
+                            accessibilityLabel="Build me a budget"
+                        >
+                            <Target size={14} color="#0B1220" />
+                            <Text style={styles.roastCtaPrimaryText}>Build me a budget</Text>
+                        </Pressable>
+                        <Pressable
+                            style={styles.roastCtaSecondary}
+                            onPress={handleRoastSwapsCta}
+                            accessibilityRole="button"
+                            accessibilityLabel="Cheaper swaps"
+                        >
+                            <Sparkles size={14} color="#10B981" />
+                            <Text style={styles.roastCtaSecondaryText}>Cheaper swaps</Text>
+                        </Pressable>
+                    </View>
+                )}
+
+                {/* Not enough logged spend to roast — route to the existing
+                    screenshot/statement scanner, then they can ask again. */}
+                {item.roastThin && (
+                    <View style={styles.roastCtaRow}>
+                        <Pressable
+                            style={styles.roastCtaPrimary}
+                            onPress={handleRoastScanCta}
+                            accessibilityRole="button"
+                            accessibilityLabel="Scan my statements"
+                        >
+                            <ScanLine size={14} color="#0B1220" />
+                            <Text style={styles.roastCtaPrimaryText}>Scan my statements</Text>
+                        </Pressable>
+                        <Pressable
+                            style={styles.roastCtaSecondary}
+                            onPress={() => handleRoast('chat_retry')}
+                            accessibilityRole="button"
+                            accessibilityLabel="Try the roast again"
+                        >
+                            <Flame size={14} color="#10B981" />
+                            <Text style={styles.roastCtaSecondaryText}>Try the roast again</Text>
+                        </Pressable>
+                    </View>
+                )}
+
                 {/* Inline planner action card */}
                 {item.plannerIntent && !item.plannerDismissed && (
                     <View style={styles.plannerCard}>
@@ -2636,6 +2936,7 @@ export default function Chat() {
                         <ChevronLeft size={22} color="#10B981" />
                     </Pressable>
                     <Pressable
+                        ref={menuButtonRef}
                         onPress={() => setDrawerVisible(true)}
                         hitSlop={8}
                         style={styles.headerButton}
@@ -2924,6 +3225,20 @@ export default function Chat() {
             <KeyboardDoneBar nativeID={INPUT_ACCESSORY_ID} />
 
             {/* Conversation Drawer */}
+            {/* One-time chat-history coach-mark — points at the Menu icon so
+                users stop assuming a new chat wiped the old ones. Only mounted
+                once there is actually history to point at. */}
+            {user && (
+                <CoachMarks
+                    userId={user.id}
+                    steps={historyCoachSteps}
+                    active={historyCoachActive}
+                    seenKey="atlas_history_coachmark_v1"
+                    analyticsEvent="atlas_history_coachmark"
+                    onClose={() => setHistoryCoachActive(false)}
+                />
+            )}
+
             <ConversationDrawer
                 visible={drawerVisible}
                 onClose={() => setDrawerVisible(false)}
@@ -3395,6 +3710,45 @@ const styles = StyleSheet.create({
         borderWidth: 1,
         borderColor: 'rgba(239, 68, 68, 0.20)',
         color: '#EF4444',
+    },
+    // Roast tail CTAs — wrap so long translations (de/nl/tr run ~30% longer
+    // than English) drop to a second row instead of squashing.
+    roastCtaRow: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 8,
+        marginTop: 10,
+        maxWidth: 300,
+    },
+    roastCtaPrimary: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        backgroundColor: '#10B981',
+        borderRadius: 12,
+        paddingVertical: 10,
+        paddingHorizontal: 14,
+    },
+    roastCtaPrimaryText: {
+        color: '#0B1220',
+        fontSize: 13,
+        fontFamily: 'Inter_700Bold',
+    },
+    roastCtaSecondary: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        backgroundColor: 'rgba(16,185,129,0.10)',
+        borderWidth: 1,
+        borderColor: 'rgba(16,185,129,0.35)',
+        borderRadius: 12,
+        paddingVertical: 10,
+        paddingHorizontal: 14,
+    },
+    roastCtaSecondaryText: {
+        color: '#10B981',
+        fontSize: 13,
+        fontFamily: 'Inter_600SemiBold',
     },
     plannerCard: {
         backgroundColor: '#222222',

@@ -923,6 +923,15 @@ export const getAtlasResponse = async (
          * any venue search it runs. Old servers ignore it.
          */
         halalOnly?: boolean;
+        /**
+         * "Roast Me" — this ONE turn is a roast. Appends a ROAST MODE block to
+         * the Atlas system prompt server-side (brutally funny, grounded in the
+         * user's real category spend, ending with a budget / cheaper-swaps
+         * offer). Atlas TEXT turns only: never sent for solon or a voice call.
+         * Old servers ignore the field; old clients never send it, so the
+         * no-flag prompt is byte-identical to today's.
+         */
+        roastMode?: boolean;
     },
 ): Promise<AtlasReply> => {
     const cs = context.currency_symbol;
@@ -1267,6 +1276,10 @@ export const getAtlasResponse = async (
             ...(isAtlasTextTurn ? { nearby_supported: true } : {}),
             ...(isAtlasTextTurn && opts?.nearby ? { nearby: opts.nearby } : {}),
             ...(isAtlasTextTurn && opts?.halalOnly === true ? { halal_only: true } : {}),
+            // Roast Me — additive and strictly opt-in. Omitted (not `false`) on
+            // every other turn so the server's payload, and therefore the
+            // system prompt it builds, is unchanged for normal chat.
+            ...(isAtlasTextTurn && opts?.roastMode === true ? { roast_mode: true } : {}),
         });
 
         // Robustly extract JSON — handles code fences, leading/trailing text, and nested braces

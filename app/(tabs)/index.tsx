@@ -76,6 +76,7 @@ import { DebtPaidCelebration } from '../../components/DebtPaidCelebration';
 import { SplitBillCard } from '../../components/SplitBillCard';
 import { SolonImpulseModal } from '../../components/SolonImpulseModal';
 import { TransactionBottomSheet } from '../../components/TransactionBottomSheet';
+import { RoastMeModal } from '../../components/RoastMeModal';
 import { WeeklyRecapModal } from '../../components/WeeklyRecapModal';
 import { NotificationPrePrompt } from '../../components/NotificationPrePrompt';
 import { AsyncProTileError, ProTileRefreshBanner } from '../../components/dashboard/AsyncProTileError';
@@ -436,6 +437,11 @@ export default function DashboardScreen() {
   const [shakePromptVisible, setShakePromptVisible] = useState(false);
   const [weeklyRecapVisible, setWeeklyRecapVisible] = useState(false);
   const recapVisibleRef = useRef(false);
+  // "Roast Me" — one-time invite to the roast (components/RoastMeModal). The ref
+  // mirrors the state so getCurrentDashboardModalState() reads the live value
+  // inside setTimeout callbacks, same as the recap/tour flags above.
+  const [roastPromptVisible, setRoastPromptVisible] = useState(false);
+  const roastPromptVisibleRef = useRef(false);
   const [notifPromptVisible, setNotifPromptVisible] = useState(false);
   // Feature tour (welcome / what's-new) — once per tour version (lib/featureTour.ts).
   const [tourMode, setTourMode] = useState<FeatureTourMode | null>(null);
@@ -765,6 +771,7 @@ export default function DashboardScreen() {
     firstRunHeroVisible: firstRunHeroBlocking,
     walkthroughActive,
     shakePromptVisible,
+    roastPromptVisible,
   }), [
     paywallVisible,
     notifPromptVisible,
@@ -778,6 +785,7 @@ export default function DashboardScreen() {
     whatsNewSlides,
     weeklyRecapVisible,
     pmfVisible,
+    roastPromptVisible,
   ]);
 
   const getCurrentDashboardModalState = useCallback(
@@ -788,6 +796,7 @@ export default function DashboardScreen() {
       recapVisible: recapVisibleRef.current,
       pmfVisible: pmfVisibleRef.current,
       walkthroughActive: walkthroughActiveRef.current,
+      roastPromptVisible: roastPromptVisibleRef.current,
     }),
     [dashboardModalState],
   );
@@ -1161,6 +1170,73 @@ export default function DashboardScreen() {
       cancelled = true;
     };
   }, [user, data, hasBlockingDashboardModal, openWeeklyRecap]);
+
+  // ── "Roast Me" one-time invite ─────────────────────────────────────────────
+  //
+  // The roast is the most shareable thing Atlas does and nobody finds it by
+  // browsing the chat screen, so it gets exactly ONE dashboard invite per user
+  // (AsyncStorage key, per user id). Same discipline as every other secondary
+  // prompt: deferred behind the blocking-modal rules + the first-run chain, and
+  // staggered so it never lands on top of a freshly-painted dashboard.
+  //
+  // The seen-key is written when the popup is SHOWN, not when it's actioned —
+  // an invite the user ignored has already made its offer, and re-nagging is
+  // how a fun moment turns into an annoyance. The roast stays reachable from
+  // Atlas afterwards.
+  const roastPromptAttemptedUserRef = useRef<string | null>(null);
+  useEffect(() => {
+    const userId = user?.id;
+    if (!userId || !data) return;
+    if (roastPromptAttemptedUserRef.current === userId) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    (async () => {
+      try {
+        const key = `roastMeIntroSeen:${userId}`;
+        const seen = await AsyncStorage.getItem(key);
+        if (cancelled || seen === '1') return;
+        if (deferSecondaryPrompts()) return; // retry on a later render
+        timer = setTimeout(() => {
+          if (cancelled || deferSecondaryPrompts()) return;
+          // Latch only when the invite is actually SHOWN. Setting it before the
+          // timer meant the first-mount deps churn cancelled the pending timer
+          // while the latch stayed set, so the invite never appeared at all.
+          roastPromptAttemptedUserRef.current = userId;
+          AsyncStorage.setItem(key, '1').catch(() => {});
+          roastPromptVisibleRef.current = true;
+          setRoastPromptVisible(true);
+          try { Analytics.roastPromptShown(); } catch { /* best-effort */ }
+        }, 1800);
+      } catch {
+        // ignore — a storage failure just means no invite this session
+      }
+    })();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+    // deferSecondaryPrompts is re-created whenever any blocking surface changes,
+    // which is exactly when this should re-evaluate.
+  }, [user?.id, data, deferSecondaryPrompts]);
+
+  const closeRoastPrompt = useCallback(() => {
+    roastPromptVisibleRef.current = false;
+    setRoastPromptVisible(false);
+  }, []);
+
+  const handleRoastDismiss = useCallback(() => {
+    closeRoastPrompt();
+    try { Analytics.roastPromptDismissed(); } catch { /* best-effort */ }
+  }, [closeRoastPrompt]);
+
+  // Hand off to Atlas with ?roast=1 — the chat screen owns the rest (new
+  // conversation, thin-data check, seeded first message).
+  const handleRoastAccept = useCallback(() => {
+    closeRoastPrompt();
+    try { Analytics.roastOpened({ source: 'dashboard_popup' }); } catch { /* best-effort */ }
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    router.push('/assistant/atlas?roast=1' as Href);
+  }, [closeRoastPrompt, router]);
 
   useEffect(() => {
     if (data && data.todayWindfall > 0 && data.todayWindfall !== prevWindfall.current) {
@@ -2932,6 +3008,13 @@ export default function DashboardScreen() {
             }}
             userId={user?.id}
             currencyCode={currencyCode}
+          />
+
+          {/* "Roast Me" — one-time invite into the Atlas roast */}
+          <RoastMeModal
+            visible={roastPromptVisible}
+            onRoast={handleRoastAccept}
+            onDismiss={handleRoastDismiss}
           />
 
           {/* Pro Paywall */}

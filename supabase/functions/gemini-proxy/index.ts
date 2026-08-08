@@ -552,7 +552,7 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
 
             // ── Atlas Unified Chat (structured JSON — used by chat tab) ──────
             case 'atlas_chat': {
-                const { history, contextJSON, userMessage, currencySymbol, exchangeRateNote, persona: rawPersona, affordability: affordabilityEnabled, nearby: rawNearby, nearby_supported: nearbySupported, currency_code: rawAtlasCurrencyCode, halal_only: rawAtlasHalalOnly } = payload;
+                const { history, contextJSON, userMessage, currencySymbol, exchangeRateNote, persona: rawPersona, affordability: affordabilityEnabled, nearby: rawNearby, nearby_supported: nearbySupported, currency_code: rawAtlasCurrencyCode, halal_only: rawAtlasHalalOnly, roast_mode: rawRoastMode } = payload;
                 const persona = rawPersona === 'solon' ? 'solon' : 'atlas';
                 const cs = currencySymbol;
                 // ISO code (not the symbol) — only the destination conversion in
@@ -664,6 +664,29 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
 
 `
                     : '';
+
+                // ── ROAST MODE (client-flag gated, 2026-08-08) ───────────────
+                // "Roast Me" is one turn, requested explicitly by the user from
+                // the dashboard invite or the chat CTA. Old clients never send
+                // `roast_mode`, and the new client only sends it on the seeded
+                // roast turn, so `roastBlock` is '' for every other request and
+                // the assembled prompt is BYTE-IDENTICAL to today's.
+                //
+                // The roast reuses the context the proxy already assembles
+                // (contextJSON.spending_history, merchant_averages, categories)
+                // — no new data plumbing. Guardrails are part of the block, not
+                // an afterthought: it punches at the SPENDING, never the person,
+                // and never at anything the user didn't choose.
+                const roastMode = rawRoastMode === true && persona === 'atlas';
+                const roastBlock = roastMode ? `ROAST MODE — ACTIVE FOR THIS TURN ONLY:
+The user has explicitly asked to be roasted about their spending. They opted in; they want it funny and they want it to sting a little. Do NOT hedge, do NOT open with a disclaimer, and do NOT give a balanced financial review. This one turn overrides the usual "3-5 sentences of advice" shape and the usual gentle tone.
+→ BE SPECIFIC OR BE NOTHING. Every joke must land on a REAL number from their context: name the actual category, the actual total, the actual month, the actual merchant from merchant_averages. "You like coffee" is a failed roast; "${cs}214 on coffee in June — that's a habit with a subscription model" is a roast. Never invent a number, a merchant, or a category that isn't in the context. If a category is small, roast a big one instead.
+→ FORMAT: 2-3 SHORT paragraphs, maximum. Punchy. No bullet lists, no headings, no numbered steps.
+→ PLAYFUL, NOT CRUEL. You are the funny friend who has seen their bank statement, not a bully. Roast the SPENDING, never the person. HARD limits, no exceptions: never mock or reference their body, health, appearance, age, gender, race, religion, nationality, disability, sexuality, relationships, family, intelligence or job. Never imply they are a failure, hopeless, stupid, or beyond help. Never go anywhere near financial despair, debt shame, poverty, or "you'll never afford a house" territory — if their numbers are genuinely tight or their balance is low, drop the heat entirely and be warm and useful instead; there is nothing funny about someone struggling.
+→ END WITH THE OFFER. Close the last paragraph by offering BOTH, in one short natural sentence: a custom budget built around what you just roasted, or cheaper alternatives for their worst categories. The app renders buttons for these — so offer them, don't describe how to do it, and don't claim you've already built anything.
+→ ENVELOPE: this is still type "chat". simulation_data, cascade_data, and every other *_data field MUST be null. The roast goes in text_reply as prose.
+
+` : '';
 
                 const complaintRuleBlock = `Rule 6 — COMPLAINT (type: "complaint"):
 If the user describes a problem with a company/charge they want to dispute or complain about (e.g. "I was charged twice by X", "Netflix won't let me cancel", "I want a refund from Y", "this fee is unfair"), respond with type "complaint".
@@ -808,7 +831,7 @@ CRITICAL LIMITATION: You CANNOT directly create pots, goals, or transactions in 
 
 GOAL/POT CREATION FLOW: When a user wants to create a goal or pot, do NOT ask them multiple follow-up questions (target amount, timeline, etc). Instead, give your advice with a suggested amount and timeline in ONE message, and end with "Tap the button below to set it up". The app will show a pre-filled creation form where they can adjust the details. If the user confirms with "yes", "sure", "do it", etc., respond with a short encouraging message and remind them to "Tap the Set Goal button below". NEVER loop back asking for more details — the creation form handles that.
 
-${merchantAveragesNote}${affRuleBlock}${complaintRuleBlock}${nearbyRuleBlock}CRITICAL: Respond with ONLY a valid JSON object. No markdown, no code fences, zero extra text outside the JSON.
+${merchantAveragesNote}${affRuleBlock}${complaintRuleBlock}${nearbyRuleBlock}${roastBlock}CRITICAL: Respond with ONLY a valid JSON object. No markdown, no code fences, zero extra text outside the JSON.
 
 OUTPUT (always this exact shape):
 {
@@ -919,6 +942,7 @@ OUTPUT (always this exact shape):
                     persona,
                     regionCode,
                     includedUkTaxHelper,
+                    roastMode,
                 });
                 systemPromptDebug = {
                     persona,
@@ -1005,7 +1029,10 @@ OUTPUT (always this exact shape):
                     model: DEFAULT_GEMINI_MODEL,
                     systemInstruction: systemPrompt,
                     generationConfig: {
-                        temperature: 0.4,
+                        // Roast Me needs room to be funny; a 0.4 roast reads like
+                        // a compliance memo. Only the flag-gated roast turn is
+                        // affected — every other request keeps 0.4 exactly.
+                        temperature: roastMode ? 0.9 : 0.4,
                         maxOutputTokens: 2048,
                         responseMimeType: 'application/json',
                         // gemini-2.5-flash spends output tokens on hidden thinking
@@ -1768,6 +1795,28 @@ ${regionDocs || '(No reference material is available for this region. Refuse and
             }
 
             // ── Product Discovery (affordability engine — FREE) ───────────────
+            //
+            // GROUNDED. The previous version asked the lite model to recall
+            // "REAL, currently-purchasable products" from its weights: the
+            // prices were stale guesses, the retailers were plausible rather
+            // than checked, and the client then built a search URL because
+            // there was never a real link to open. Google Search grounding is
+            // what makes the picks real.
+            //
+            // Two rules bind this block:
+            //  1. URLs the model TYPES are hallucinated. The only trustworthy
+            //     links are groundingMetadata.groundingChunks[].web.uri (vertex
+            //     redirect URLs). We pass those through verbatim and never
+            //     accept a model-authored href — hence merchant_domain, not url,
+            //     in the JSON contract.
+            //  2. Grounding cannot be combined with responseMimeType
+            //     'application/json' — the API rejects tools + JSON mode — so
+            //     the JSON contract is enforced by prompt + brace slicing, the
+            //     same shape the ungrounded version already had to handle.
+            //
+            // Still free, still capped at FREE_METERED_ACTIONS.product_discovery
+            // (20/day). The tier moves lite → flash because the lite tier is not
+            // a dependable search-tool caller; the daily meter bounds the cost.
             case 'product_discovery': {
                 const {
                     query = '',
@@ -1783,41 +1832,150 @@ ${regionDocs || '(No reference material is available for this region. Refuse and
                     region?: string;
                 };
 
-                const pdPrompt = `You are a shopping research assistant for a budgeting app. Suggest 2–4 REAL, currently-purchasable products matching the user's request, suited to their budget and region.
+                const pdCurrency = String(currencyCode || 'GBP').toUpperCase();
+                const pdComfortable = Number(greenCeiling) || 0;
+                const pdPool = Number(amberCeiling) || 0;
+
+                // The budget is context for RANKING, never a hard price filter.
+                // A daily-safe-to-spend pool is routinely smaller than any real
+                // unit of the thing being asked about — telling the model to
+                // stay under it is how the list came back empty.
+                const pdBudgetLine = pdPool > 0
+                    ? `About ${pdComfortable} ${pdCurrency} is comfortable for the user; ${pdPool} ${pdCurrency} is a stretch. Use this to ORDER and describe the options, not to exclude real ones.`
+                    : `No budget figure available — cover a realistic spread of prices for this item.`;
+
+                const pdPrompt = `You are a shopping researcher for a budgeting app. Use Google Search to find 3–4 REAL products that are actually on sale right now and match the request.
 
 USER REQUEST: ${query}
-BUDGET: comfortable up to ${currencyCode}${greenCeiling}, stretch up to ${currencyCode}${amberCeiling}
 REGION: ${region || 'global'}
+CURRENCY: ${pdCurrency}
+BUDGET CONTEXT: ${pdBudgetLine}
 
 Rules:
-- Prices are APPROXIMATE; never exceed the stretch budget.
+- Search before answering. Every product must be one you found listed by a real retailer, at a price you actually saw on that listing.
+- Lead with options at or under the comfortable figure. If this item genuinely costs more than that, still include the real cheaper end of the market plus one better option — never invent a cheap product that does not exist, and never return an empty list because the budget looks small.
+- est_price: a plain number in ${pdCurrency}. No symbols, no ranges, no text.
+- merchant: the retailer's display name. merchant_domain: its bare domain (e.g. boots.com). Do NOT write product URLs — links are attached from the search results, and any URL you type will be discarded.
 - Exclude ANY financial product (loans, credit, BNPL, insurance).
-- Prefer well-known retailers available in the region.
-- "why_it_fits" must be 15 words or fewer.
+- why_it_fits: 15 words or fewer, concrete (size, quality, why it is worth it).
 
-Return ONLY valid JSON — no markdown fences, no extra text:
-{"products":[{"name":string,"est_price":number,"retailer":string,"why_it_fits":string,"fit_tag":"green"|"amber"}]}`;
+Return ONLY a JSON object — no markdown fences, no commentary before or after:
+{"products":[{"name":string,"merchant":string,"merchant_domain":string,"est_price":number,"currency":"${pdCurrency}","why_it_fits":string}]}`;
 
                 const pdModel = genAI.getGenerativeModel({
-                    // Free, unmetered action — lite tier keeps abuse cost bounded.
-                    model: LITE_GEMINI_MODEL,
+                    // Flash, not lite: grounding needs a dependable tool caller.
+                    model: DEFAULT_GEMINI_MODEL,
+                    // Google Search grounding. Cast because the pinned SDK's Tool
+                    // union predates the 2.x `googleSearch` field; it serializes
+                    // straight through to the v1beta request body.
+                    tools: [{ googleSearch: {} } as any],
                     generationConfig: {
-                        temperature: 0.5,
-                        maxOutputTokens: 2048,
-                        responseMimeType: 'application/json',
+                        temperature: 0.3,
+                        // No responseMimeType here (see note above), so leave
+                        // real headroom — a grounded answer can preamble before
+                        // the object and a truncated tail is an unparseable one.
+                        maxOutputTokens: 4096,
                         ...({ thinkingConfig: { thinkingBudget: 0 } } as any),
                     },
-                });
+                } as any);
 
                 const pdRes = await pdModel.generateContent(pdPrompt);
-                let pdRaw = pdRes.response.text()?.trim() ?? '';
+                const pdCandidate = (pdRes.response as any)?.candidates?.[0];
+                const pdMeta = pdCandidate?.groundingMetadata ?? {};
+
+                // The ONLY real URLs in a grounded response.
+                const pdChunks: { uri: string; title: string }[] = Array.isArray(pdMeta?.groundingChunks)
+                    ? pdMeta.groundingChunks
+                        .map((c: any) => ({
+                            uri: String(c?.web?.uri ?? ''),
+                            title: String(c?.web?.title ?? ''),
+                        }))
+                        .filter((c: { uri: string }) => /^https?:\/\//i.test(c.uri))
+                    : [];
+                const pdSupports: any[] = Array.isArray(pdMeta?.groundingSupports) ? pdMeta.groundingSupports : [];
+
+                const pdNorm = (s: string) => String(s ?? '').toLowerCase().replace(/^www\./, '').trim();
+
+                /**
+                 * Resolve a product to a real grounding-chunk URI, or null.
+                 * Domain match first (chunk titles are usually bare domains),
+                 * then the grounding support whose supported span mentions the
+                 * product name. Never falls back to "any chunk" — a wrong link
+                 * is worse than no link.
+                 */
+                const pdLinkFor = (name: string, domain: string): string | null => {
+                    const d = pdNorm(domain);
+                    if (d) {
+                        const hit = pdChunks.find((c) => {
+                            const t = pdNorm(c.title);
+                            if (!t) return false;
+                            return t.includes(d) || (t.length > 3 && d.includes(t));
+                        });
+                        if (hit) return hit.uri;
+                    }
+                    const n = pdNorm(name);
+                    if (n) {
+                        for (const s of pdSupports) {
+                            const seg = pdNorm(s?.segment?.text ?? '');
+                            if (!seg || !seg.includes(n)) continue;
+                            const idx = Array.isArray(s?.groundingChunkIndices) ? s.groundingChunkIndices[0] : undefined;
+                            if (typeof idx === 'number' && pdChunks[idx]) return pdChunks[idx].uri;
+                        }
+                    }
+                    return null;
+                };
+
+                let pdRaw = '';
+                try {
+                    pdRaw = pdRes.response.text()?.trim() ?? '';
+                } catch {
+                    // A candidate with no text part (safety block, tool-only turn).
+                    pdRaw = '';
+                }
                 pdRaw = pdRaw.replace(/```json?\s*/g, '').replace(/```/g, '').trim();
                 const pdFirst = pdRaw.indexOf('{');
                 const pdLast = pdRaw.lastIndexOf('}');
                 if (pdFirst !== -1 && pdLast > pdFirst) {
                     pdRaw = pdRaw.slice(pdFirst, pdLast + 1);
                 }
-                result = pdRaw || '{"products":[]}';
+
+                let pdParsed: any = null;
+                try {
+                    pdParsed = pdRaw ? JSON.parse(pdRaw) : null;
+                } catch {
+                    pdParsed = null;
+                }
+
+                const pdProducts = (Array.isArray(pdParsed?.products) ? pdParsed.products : [])
+                    .slice(0, 6)
+                    .map((it: any) => {
+                        const name = String(it?.name ?? '').trim();
+                        const merchant = String(it?.merchant ?? it?.retailer ?? '').trim();
+                        const domain = String(it?.merchant_domain ?? '').trim();
+                        const estPrice = Number(it?.est_price);
+                        const price = Number.isFinite(estPrice) && estPrice > 0 ? estPrice : 0;
+                        return {
+                            name,
+                            merchant,
+                            // Legacy key — app builds already in the store read
+                            // `retailer`, and this function serves them too.
+                            retailer: merchant,
+                            merchant_domain: domain,
+                            est_price: price,
+                            currency: String(it?.currency ?? pdCurrency).toUpperCase(),
+                            why_it_fits: String(it?.why_it_fits ?? '').trim(),
+                            // Legacy hint; current clients tier the list themselves.
+                            fit_tag: pdComfortable > 0 && price > 0 && price <= pdComfortable ? 'green' : 'amber',
+                            link: pdLinkFor(name, domain),
+                        };
+                    })
+                    .filter((p: any) => !!p.name);
+
+                result = JSON.stringify({
+                    products: pdProducts,
+                    grounded: pdChunks.length > 0,
+                    sources: pdChunks.slice(0, 8),
+                });
                 break;
             }
 

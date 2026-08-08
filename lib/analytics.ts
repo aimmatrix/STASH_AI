@@ -267,6 +267,23 @@ export const Analytics = {
     track('atlas_message_sent', props),
   atlasLimitReached: () => track('atlas_limit_reached'),
 
+  // ── "Roast Me" (2026-08-08) ────────────────────────────────────────────────
+  // The shareable Atlas moment: a brutally funny read of the user's real
+  // spending, offered once from the dashboard and re-runnable from chat. The
+  // funnel is prompt_shown → opened → (too_thin | completed) → CTA taps, so we
+  // can see both whether the invite converts and whether thin-data users come
+  // back after scanning.
+  roastPromptShown: () => track('roast_prompt_shown'),
+  roastPromptDismissed: () => track('roast_prompt_dismissed'),
+  /** `source` = 'dashboard_popup' | 'chat_retry'. */
+  roastOpened: (props: { source: string }) => track('roast_opened', props),
+  /** Fired instead of a roast when the trailing window is too thin to be specific. */
+  roastTooThin: (props: { transactions: number }) => track('roast_too_thin', props),
+  roastCompleted: () => track('roast_completed'),
+  roastScanCtaTapped: () => track('roast_scan_cta_tapped'),
+  roastBudgetCtaTapped: () => track('roast_budget_cta_tapped'),
+  roastSwapsCtaTapped: () => track('roast_swaps_cta_tapped'),
+
   // Solon (AI voice call) — the headline differentiator. Was completely
   // un-instrumented, so voice usage/retention was invisible. `solonCallStarted`
   // fires when the call screen opens (a call attempt); `solonCallEnded` fires

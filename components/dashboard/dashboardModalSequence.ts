@@ -17,6 +17,12 @@ export interface DashboardModalBlockingState {
     /** Coach-mark walkthrough requested or actively running. */
     walkthroughActive: boolean;
     shakePromptVisible: boolean;
+    /**
+     * One-time "Roast Me" invite (components/RoastMeModal). OPTIONAL so the
+     * existing callers/tests that predate it keep compiling and behaving
+     * identically — an absent flag reads as "not visible".
+     */
+    roastPromptVisible?: boolean;
 }
 
 /** True when any blocking overlay can capture focus above the dashboard. */
@@ -33,7 +39,8 @@ export function hasBlockingDashboardModal(state: DashboardModalBlockingState): b
         state.billedModalVisible ||
         state.firstRunHeroVisible ||
         state.walkthroughActive ||
-        state.shakePromptVisible
+        state.shakePromptVisible ||
+        state.roastPromptVisible === true
     );
 }
 
