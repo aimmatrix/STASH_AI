@@ -88,6 +88,8 @@ export const Analytics = {
   signUp: () => track('sign_up'),
   signIn: () => track('sign_in'),
   signOut: () => track('sign_out'),
+  /** Sign-in email change started from Personal details (both confirmations still pending). */
+  emailChangeRequested: () => track('email_change_requested'),
 
   // Onboarding
   onboardingStarted: () => track('onboarding_started'),

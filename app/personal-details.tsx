@@ -20,6 +20,7 @@ import { ChangeNameSheet } from '../components/ChangeNameSheet';
 import { ChangeUsernameSheet } from '../components/ChangeUsernameSheet';
 import { ChangeNicknameSheet } from '../components/ChangeNicknameSheet';
 import { ChangePasswordSheet } from '../components/ChangePasswordSheet';
+import { ChangeEmailSheet } from '../components/ChangeEmailSheet';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 import { HOME_ROUTE, safeGoBack } from '../lib/navigation';
@@ -80,6 +81,7 @@ export default function PersonalDetailsScreen() {
     const [usernameSheetVisible, setUsernameSheetVisible] = useState(false);
     const [nicknameSheetVisible, setNicknameSheetVisible] = useState(false);
     const [passwordSheetVisible, setPasswordSheetVisible] = useState(false);
+    const [emailSheetVisible, setEmailSheetVisible] = useState(false);
 
     return (
         <SafeAreaView style={styles.container} edges={['top']}>
@@ -152,7 +154,13 @@ export default function PersonalDetailsScreen() {
 
                     <View style={styles.divider} />
 
-                    <View style={styles.row} accessible={true} accessibilityLabel="Sign-in email">
+                    <Pressable
+                        style={styles.row}
+                        onPress={() => setEmailSheetVisible(true)}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Sign-in email"
+                    >
                         <View style={{ flex: 1, minWidth: 0 }}>
                             <Text style={styles.rowLabel}>Sign-in email</Text>
                             <Text style={styles.rowValue} numberOfLines={1} translate={false}>
@@ -160,7 +168,8 @@ export default function PersonalDetailsScreen() {
                             </Text>
                             <Text style={styles.rowHint}>This is the email you sign in with</Text>
                         </View>
-                    </View>
+                        <ChevronRight size={18} color="#6B7280" strokeWidth={2.5} />
+                    </Pressable>
 
                     <View style={styles.divider} />
 
@@ -201,6 +210,12 @@ export default function PersonalDetailsScreen() {
                 onClose={() => setNicknameSheetVisible(false)}
                 currentNickname={nickname}
                 cooldownUnlocksAt={nicknameCooldownUnlocksAt}
+            />
+
+            <ChangeEmailSheet
+                visible={emailSheetVisible}
+                onClose={() => setEmailSheetVisible(false)}
+                currentEmail={user?.email ?? null}
             />
 
             <ChangePasswordSheet
