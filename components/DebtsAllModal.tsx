@@ -9,6 +9,7 @@ import type { DebtRow, DebtSummary } from '../hooks/useDashboardData';
 import { supabase } from '../lib/supabase';
 import { DebtPaidCelebration } from './DebtPaidCelebration';
 import { DebtPaymentSheet, type DebtPaymentSheetRef } from './DebtPaymentSheet';
+import { DebtPayoffPlan } from './DebtPayoffPlan';
 import { EditDebtModal } from './EditDebtModal';
 
 interface DebtsAllModalProps {
@@ -205,6 +206,15 @@ export function DebtsAllModal({
                             </View>
                         ))
                     )}
+
+                    {/*
+                      The simulated snowball/avalanche plan. Lives below the
+                      list because it reads as the conclusion of it: here is
+                      what you owe, and here is the order it disappears in.
+                      Pro-gated and self-fetching — it only calls the server
+                      while this modal is actually open (`active`).
+                    */}
+                    <DebtPayoffPlan active={visible} debts={sorted} currencyCode={currencyCode} />
                 </ScrollView>
 
                 <DebtPaymentSheet

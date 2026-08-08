@@ -49,8 +49,18 @@ interface PayoffResult {
 interface SimulationOutput {
     payoff_schedule: PayoffResult[];
     total_interest_paid: number;
-    debt_free_date: string;
+    /** NULL when the simulation hit the cap with debt still outstanding. */
+    debt_free_date: string | null;
     total_months: number;
+    /**
+     * False when at least one debt never cleared inside maxMonths — e.g. a
+     * minimum payment of 0, or a minimum smaller than the monthly interest so
+     * the balance grows forever. Without this the caller would present a
+     * 50-years-out date as a real projection.
+     */
+    all_debts_cleared: boolean;
+    /** Names of the debts that never cleared, for an honest error message. */
+    unresolved_debts: string[];
 }
 
 // ── Amortization Engine ────────────────────────────────────────────────────
@@ -97,6 +107,7 @@ function runSimulation(
 
     const payoffSchedule: PayoffResult[] = [];
     let freedMinimums = 0; // Cumulative released minimums from fully-paid debts
+    let lastPayoffMonth = -1; // 0-indexed month the final debt cleared
 
     let month = 0;
 
@@ -107,14 +118,25 @@ function runSimulation(
         // ── Sort active debts by strategy each month ─────────────────────
         // Re-sorting every month correctly handles debts that finish out of
         // the expected order due to differing starting balances.
+        //
+        // Both comparators carry an explicit tie-break. Without one, equal
+        // balances (snowball) or equal APRs (avalanche — very common, since
+        // every 0 % debt ties with every other 0 % debt) fall back to whatever
+        // order Postgres happened to return the rows in, so the same inputs
+        // could produce different plans on different requests. Snowball breaks
+        // ties toward the costlier debt, avalanche toward the smaller one.
         activeDebts.sort((a, b) =>
             strategy === 'snowball'
-                ? a.balance - b.balance              // lowest balance first
-                : b.annual_rate - a.annual_rate      // highest rate first
+                ? (a.balance - b.balance) || (b.annual_rate - a.annual_rate)
+                : (b.annual_rate - a.annual_rate) || (a.balance - b.balance)
         );
 
-        const focusDebt = activeDebts[0];
-        const totalExtra = monthlyExtraPayment + freedMinimums;
+        // Extra cash for the month. It is a POOL, not a per-debt allowance:
+        // whatever is left after clearing the focus debt cascades to the next
+        // target in strategy order. Previously the surplus on a final payment
+        // was silently discarded, which understated the plan — paying £500
+        // extra into a £40 remaining balance threw away £460 that month.
+        let extraPool = monthlyExtraPayment + freedMinimums;
 
         for (const debt of activeDebts) {
             // Step 1: accrue monthly interest
@@ -126,10 +148,11 @@ function runSimulation(
             const actualMin = Math.min(debt.min_payment, debt.balance);
             debt.balance = round2(debt.balance - actualMin);
 
-            // Step 3: apply extra cash to the focus debt only
-            if (debt.id === focusDebt.id && totalExtra > 0) {
-                const extraApplied = Math.min(totalExtra, debt.balance);
+            // Step 3: apply extra cash, focus debt first, surplus cascading
+            if (extraPool > 0 && debt.balance > 0) {
+                const extraApplied = Math.min(extraPool, debt.balance);
                 debt.balance = round2(debt.balance - extraApplied);
+                extraPool = round2(extraPool - extraApplied);
             }
 
             // Step 4: mark as paid off when balance reaches pennies
@@ -153,6 +176,8 @@ function runSimulation(
                     total_interest_paid: debt.total_interest_paid,
                 });
 
+                lastPayoffMonth = month;
+
                 // Roll this debt's minimum into the freed pool for all future months
                 freedMinimums = round2(freedMinimums + debt.min_payment);
             }
@@ -163,16 +188,34 @@ function runSimulation(
         debts.reduce((sum, d) => sum + d.total_interest_paid, 0)
     );
 
-    // Debt-free date = the month after the last payoff
-    const absoluteFinalMonth = simStartMonth + month;
-    const debtFreeYear       = simStartYear + Math.floor(absoluteFinalMonth / 12);
-    const debtFreeMth        = absoluteFinalMonth % 12;
+    const unresolved = debts.filter(d => !d.is_paid_off);
+    const allCleared = unresolved.length === 0;
+
+    // Debt-free date = the month the LAST debt actually cleared, so it agrees
+    // with the final row of payoff_schedule. It previously used the loop's exit
+    // month, which is one past the last payoff — the schedule said "March 2027"
+    // while the headline said "April 2027".
+    //
+    // When the cap was hit with debt still outstanding there is no honest date
+    // to give: a minimum payment of 0, or one below the monthly interest, means
+    // the balance never amortises. Return null rather than a fictional
+    // 50-years-out month.
+    let debtFreeDate: string | null = null;
+    if (allCleared && lastPayoffMonth >= 0) {
+        const absoluteFinalMonth = simStartMonth + lastPayoffMonth;
+        debtFreeDate = formatMonthYear(
+            simStartYear + Math.floor(absoluteFinalMonth / 12),
+            absoluteFinalMonth % 12,
+        );
+    }
 
     return {
         payoff_schedule: payoffSchedule,
         total_interest_paid: totalInterest,
-        debt_free_date:  formatMonthYear(debtFreeYear, debtFreeMth),
-        total_months:    month,
+        debt_free_date: debtFreeDate,
+        total_months: month,
+        all_debts_cleared: allCleared,
+        unresolved_debts: unresolved.map(d => d.name),
     };
 }
 
@@ -243,22 +286,36 @@ Deno.serve(async (req: Request) => {
                     interest_saved_vs_minimum_only: 0,
                     months_saved_vs_minimum_only: 0,
                     debt_free_date: null,
+                    all_debts_cleared: true,
+                    unresolved_debts: [],
                 }),
                 { status: 200, headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' } },
             );
         }
 
         // ── 4. Shape into DebtPot objects ────────────────────────────────
-        const debtPots: DebtPot[] = potRows.map(row => ({
-            id:                 row.id,
-            name:               row.name,
-            balance:            round2(Number(row.amount_locked)),
-            annual_rate:        Number(row.interest_rate),
-            monthly_rate:       Number(row.interest_rate) / 100 / 12,
-            min_payment:        round2(Number(row.minimum_payment)),
-            total_interest_paid: 0,
-            is_paid_off:        false,
-        }));
+        // interest_rate and minimum_payment are both NULLABLE on pots. A NULL
+        // rate is a legitimate 0 % debt (BNPL, a friend loan) and must simulate
+        // cleanly; a NULL/absent value must never leak NaN into the arithmetic,
+        // which would poison every subsequent month with NaN balances and make
+        // the debt look "not paid off" forever.
+        const safeNumber = (v: unknown): number => {
+            const n = Number(v);
+            return Number.isFinite(n) ? n : 0;
+        };
+        const debtPots: DebtPot[] = potRows.map(row => {
+            const annualRate = Math.max(0, safeNumber(row.interest_rate));
+            return {
+                id:                 row.id,
+                name:               row.name,
+                balance:            round2(safeNumber(row.amount_locked)),
+                annual_rate:        annualRate,
+                monthly_rate:       annualRate / 100 / 12,
+                min_payment:        round2(Math.max(0, safeNumber(row.minimum_payment))),
+                total_interest_paid: 0,
+                is_paid_off:        false,
+            };
+        });
 
         const now        = new Date();
         const startYear  = now.getFullYear();
@@ -275,18 +332,36 @@ Deno.serve(async (req: Request) => {
 
         // ── 6. Run minimum-only baseline for the "interest saved" delta ──
         // Same strategy ordering, zero extra contribution, rollover still applies.
-        const minOnlyResult = runSimulation(
-            debtPots,
-            strategy as 'snowball' | 'avalanche',
-            0,              // no extra payment
-            startYear,
-            startMonth,
-        );
+        // With no extra contribution the baseline is IDENTICAL to the strategy
+        // run (same ordering, same 0 extra), so both deltas are always 0 — skip
+        // the second simulation entirely and report null (the client suppresses
+        // the "saved" line for null/0).
+        // NOTE: when another extra lever is added (one-off overpayments, a
+        // different focus order), this baseline should switch to neutral
+        // ordering so the comparison stays meaningful.
+        let interestSavedOut: number | null = null;
+        let monthsSaved: number | null = null;
+        if (monthlyExtra > 0) {
+            const minOnlyResult = runSimulation(
+                debtPots,
+                strategy as 'snowball' | 'avalanche',
+                0,              // no extra payment
+                startYear,
+                startMonth,
+            );
 
-        const interestSaved = round2(
-            minOnlyResult.total_interest_paid - stratResult.total_interest_paid
-        );
-        const monthsSaved = Math.max(0, minOnlyResult.total_months - stratResult.total_months);
+            const interestSaved = round2(
+                minOnlyResult.total_interest_paid - stratResult.total_interest_paid
+            );
+            // A capped baseline (minimums alone never clear the debt) makes the
+            // "months saved" delta meaningless — 600 minus anything is just the
+            // cap. Only report a saving when BOTH runs actually finished.
+            const bothFinished = stratResult.all_debts_cleared && minOnlyResult.all_debts_cleared;
+            interestSavedOut = bothFinished ? Math.max(0, interestSaved) : null;
+            monthsSaved = bothFinished
+                ? Math.max(0, minOnlyResult.total_months - stratResult.total_months)
+                : null;
+        }
 
         // ── 7. Return the full projection ────────────────────────────────
         return new Response(
@@ -298,8 +373,12 @@ Deno.serve(async (req: Request) => {
                 total_interest_paid:            stratResult.total_interest_paid,
                 debt_free_date:                 stratResult.debt_free_date,
                 total_months_to_debt_free:      stratResult.total_months,
-                interest_saved_vs_minimum_only: Math.max(0, interestSaved),
+                interest_saved_vs_minimum_only: interestSavedOut,
                 months_saved_vs_minimum_only:   monthsSaved,
+                // Additive honesty flags. `debt_free_date` is already nullable
+                // in the no-debts branch above, so clients handle null.
+                all_debts_cleared:              stratResult.all_debts_cleared,
+                unresolved_debts:               stratResult.unresolved_debts,
             }),
             { status: 200, headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' } },
         );
