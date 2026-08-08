@@ -4,6 +4,7 @@ import { ActivityIndicator, LayoutAnimation, Platform, ScrollView, StyleSheet, U
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { invokeAuthedFunction } from '../lib/functionAuth';
+import { useCurrency } from '../context/CurrencyContext';
 import { useProStatus } from '../context/ProStatusContext';
 import { ProGate } from './ProGate';
 
@@ -14,26 +15,45 @@ if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental
 
 export type DebtStrategy = 'snowball' | 'avalanche';
 
+// One entry of the edge function's payoff_schedule, mapped for display.
+// payoff_date and debt_free_date arrive as preformatted "March 2027" strings —
+// they are NOT parseable dates and must never go through `new Date()`.
 export interface DebtItem {
     id: string;
     name: string;
     balance: number;
     interest_rate: number;
-    minimum_payment: number;
-    payoff_order?: number;
+    payoff_date: string;
+    months_to_payoff: number;
+    total_interest_paid: number;
+}
+
+interface PayoffScheduleEntry {
+    pot_id: string;
+    name: string;
+    original_balance: number;
+    interest_rate: number;
+    payoff_date: string;
+    months_to_payoff: number;
+    total_interest_paid: number;
 }
 
 export const DebtPlanner = () => {
     const { viewerIsPro } = useProStatus();
+    const { formatMoney } = useCurrency();
     const [strategy, setStrategy] = useState<DebtStrategy>('snowball');
     const [debts, setDebts] = useState<DebtItem[]>([]);
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState(false);
     const [debtFreeDate, setDebtFreeDate] = useState<string | null>(null);
+    // Names of debts that never amortize at their current minimum payment
+    // (all_debts_cleared === false from the server). No honest date exists then.
+    const [unresolvedDebts, setUnresolvedDebts] = useState<string[]>([]);
 
     const fetchDebtStrategy = async (currentStrategy: DebtStrategy) => {
         setLoading(true);
+        setLoadError(false);
         try {
-            // Hit the edge function to calculate debt payoff
             const { data, error } = await invokeAuthedFunction('calculate-debt-payoff', {
                 body: { strategy: currentStrategy },
             });
@@ -41,49 +61,39 @@ export const DebtPlanner = () => {
             if (error) {
                 throw error;
             }
+            if (!data || !Array.isArray(data.payoff_schedule)) {
+                throw new Error('Unexpected calculate-debt-payoff response shape');
+            }
+
+            // payoff_schedule is emitted in chronological payoff order, which is
+            // the strategy's priority order — render it as-is.
+            const schedule: DebtItem[] = (data.payoff_schedule as PayoffScheduleEntry[]).map(entry => ({
+                id: entry.pot_id,
+                name: entry.name,
+                balance: entry.original_balance,
+                interest_rate: entry.interest_rate,
+                payoff_date: entry.payoff_date,
+                months_to_payoff: entry.months_to_payoff,
+                total_interest_paid: entry.total_interest_paid,
+            }));
 
             // Smoothly animate the reordering
             LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-
-            // Assuming the edge function returns { debts: DebtItem[], projected_payoff_date: string }
-            if (data && data.debts) {
-                setDebts(data.debts);
-            } else {
-                // Fallback mock data if edge function isn't fully wired yet
-                mockReorder(currentStrategy);
-            }
-
-            if (data && data.projected_payoff_date) {
-                const dateObj = new Date(data.projected_payoff_date);
-                setDebtFreeDate(dateObj.toLocaleDateString('en-US', { month: 'long', year: 'numeric' }));
-            } else {
-                setDebtFreeDate('October 2027'); // Mock date
-            }
+            setDebts(schedule);
+            setDebtFreeDate(data.debt_free_date ?? null);
+            setUnresolvedDebts(
+                data.all_debts_cleared === false && Array.isArray(data.unresolved_debts)
+                    ? data.unresolved_debts
+                    : []
+            );
         } catch (err) {
-            console.warn("Failed to fetch debt strategy from edge function. Using mock data.", err);
-            LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-            mockReorder(currentStrategy);
-            setDebtFreeDate('October 2027');
+            console.warn('[DebtPlanner] Failed to fetch debt strategy', err);
+            setDebts([]);
+            setDebtFreeDate(null);
+            setUnresolvedDebts([]);
+            setLoadError(true);
         } finally {
             setLoading(false);
-        }
-    };
-
-    // Temporary mock function to demonstrate UI if the DB is empty
-    const mockReorder = (strat: DebtStrategy) => {
-        const mockDebts: DebtItem[] = [
-            { id: '1', name: 'Chase Sapphire', balance: 4500, interest_rate: 22.9, minimum_payment: 150 },
-            { id: '2', name: 'Student Loan', balance: 12000, interest_rate: 5.5, minimum_payment: 200 },
-            { id: '3', name: 'Car Loan', balance: 8500, interest_rate: 7.2, minimum_payment: 350 },
-            { id: '4', name: 'Store Card', balance: 800, interest_rate: 26.9, minimum_payment: 45 },
-        ];
-
-        if (strat === 'snowball') {
-            // Smallest balance first
-            setDebts(mockDebts.sort((a, b) => a.balance - b.balance));
-        } else {
-            // Highest interest rate first
-            setDebts(mockDebts.sort((a, b) => b.interest_rate - a.interest_rate));
         }
     };
 
@@ -95,7 +105,6 @@ export const DebtPlanner = () => {
             return;
         }
         fetchDebtStrategy(strategy);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [strategy, viewerIsPro]);
 
     const toggleStrategy = (newStrategy: DebtStrategy) => {
@@ -121,8 +130,14 @@ export const DebtPlanner = () => {
             <View style={styles.headerContainer}>
                 <Text style={styles.headerSubtitle}>Projected Debt Free Date</Text>
                 <Text style={styles.headerTitle}>
-                    {loading && !debtFreeDate ? 'Calculating...' : debtFreeDate || 'TBD'}
+                    {loading && !debtFreeDate ? 'Calculating...' : debtFreeDate || '—'}
                 </Text>
+                {!loading && unresolvedDebts.length > 0 && (
+                    <Text style={styles.unresolvedWarning}>
+                        {unresolvedDebts.join(', ')} won't be paid off at the current minimum
+                        payment — increase the payment to get a projection.
+                    </Text>
+                )}
             </View>
 
             {/* Premium Toggle Switch */}
@@ -159,6 +174,21 @@ export const DebtPlanner = () => {
             <ScrollView style={styles.listContainer} showsVerticalScrollIndicator={false}>
                 {loading && debts.length === 0 ? (
                     <ActivityIndicator color="#10B981" style={{ marginTop: 40 }} />
+                ) : loadError ? (
+                    <View style={styles.emptyState}>
+                        <Text style={styles.emptyStateText}>
+                            Couldn't calculate your payoff plan. Check your connection and try again.
+                        </Text>
+                        <Pressable onPress={() => fetchDebtStrategy(strategy)} style={styles.retryButton}>
+                            <Text style={styles.retryButtonText}>Retry</Text>
+                        </Pressable>
+                    </View>
+                ) : debts.length === 0 ? (
+                    <View style={styles.emptyState}>
+                        <Text style={styles.emptyStateText}>
+                            No active debts to plan — add a debt payoff pot to see your strategy.
+                        </Text>
+                    </View>
                 ) : (
                     debts.map((item, index) => (
                         <View key={item.id} style={styles.debtCard}>
@@ -170,7 +200,7 @@ export const DebtPlanner = () => {
                                 <Text style={styles.debtName}>{item.name}</Text>
                                 <View style={styles.debtDetailsRow}>
                                     <Text style={styles.debtDetailText}>
-                                        Bal: <Text style={styles.debtDetailValue}>${item.balance.toLocaleString()}</Text>
+                                        Bal: <Text style={styles.debtDetailValue}>{formatMoney(item.balance)}</Text>
                                     </Text>
                                     <Text style={styles.debtDetailDivider}>•</Text>
                                     <Text style={styles.debtDetailText}>
@@ -180,8 +210,8 @@ export const DebtPlanner = () => {
                             </View>
 
                             <View style={styles.paymentInfo}>
-                                <Text style={styles.paymentLabel}>Min. Pay</Text>
-                                <Text style={styles.paymentValue}>${item.minimum_payment.toLocaleString()}</Text>
+                                <Text style={styles.paymentLabel}>Paid off</Text>
+                                <Text style={styles.paymentValue}>{item.payoff_date}</Text>
                             </View>
                         </View>
                     ))
@@ -329,8 +359,40 @@ const styles = StyleSheet.create({
     },
     paymentValue: {
         color: '#FFFFFF',
-        fontSize: 16,
+        fontSize: 14,
         fontWeight: '700',
         fontFamily: 'Inter_700Bold',
+    },
+    unresolvedWarning: {
+        color: '#F59E0B',
+        fontSize: 12,
+        textAlign: 'center',
+        marginTop: 8,
+        paddingHorizontal: 16,
+        fontFamily: 'Inter_400Regular',
+    },
+    emptyState: {
+        alignItems: 'center',
+        paddingVertical: 40,
+        paddingHorizontal: 24,
+    },
+    emptyStateText: {
+        color: '#888888',
+        fontSize: 14,
+        textAlign: 'center',
+        fontFamily: 'Inter_400Regular',
+        marginBottom: 16,
+    },
+    retryButton: {
+        backgroundColor: '#222222',
+        borderRadius: 8,
+        paddingVertical: 10,
+        paddingHorizontal: 24,
+    },
+    retryButtonText: {
+        color: '#FFFFFF',
+        fontSize: 14,
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
     },
 });
