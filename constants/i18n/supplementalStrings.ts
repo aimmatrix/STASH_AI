@@ -10,6 +10,7 @@ import type { LanguageCode } from './languages';
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
     "You sign in with Google or Apple, so your email is managed by that account and can't be changed here.": "أنت تسجّل الدخول عبر Google أو Apple، لذا فإن بريدك الإلكتروني يُدار من خلال ذلك الحساب ولا يمكن تغييره هنا.",
+    "You sign in with Google or Apple, so your account doesn't have a password to change — your sign-in is secured by that account.": "أنت تسجّل الدخول عبر Google أو Apple، لذا لا توجد كلمة مرور لحسابك لتغييرها — تسجيل دخولك مؤمَّن من خلال ذلك الحساب.",
     // Debt payoff plan section — DebtPayoffPlan.tsx (2026-08-08)
     "Your payoff plan": "خطة سدادك",
     "Debt-free by": "خالٍ من الديون بحلول",
@@ -2125,6 +2126,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
   },
   "de": {
     "You sign in with Google or Apple, so your email is managed by that account and can't be changed here.": "Du meldest dich mit Google oder Apple an — deine E-Mail wird über dieses Konto verwaltet und kann hier nicht geändert werden.",
+    "You sign in with Google or Apple, so your account doesn't have a password to change — your sign-in is secured by that account.": "Du meldest dich mit Google oder Apple an — dein Konto hat daher kein Passwort, das geändert werden könnte. Deine Anmeldung wird über dieses Konto gesichert.",
     // Debt payoff plan section — DebtPayoffPlan.tsx (2026-08-08)
     "Your payoff plan": "Dein Tilgungsplan",
     "Debt-free by": "Schuldenfrei bis",
@@ -4245,6 +4247,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
   },
   "fr": {
     "You sign in with Google or Apple, so your email is managed by that account and can't be changed here.": "Tu te connectes avec Google ou Apple, ton e-mail est donc géré par ce compte et ne peut pas être modifié ici.",
+    "You sign in with Google or Apple, so your account doesn't have a password to change — your sign-in is secured by that account.": "Tu te connectes avec Google ou Apple, ton compte n'a donc pas de mot de passe à modifier — ta connexion est sécurisée par ce compte.",
     // Debt payoff plan section — DebtPayoffPlan.tsx (2026-08-08)
     "Your payoff plan": "Ton plan de remboursement",
     "Debt-free by": "Sans dettes d'ici",
@@ -6366,6 +6369,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
   },
   "es": {
     "You sign in with Google or Apple, so your email is managed by that account and can't be changed here.": "Inicias sesión con Google o Apple, así que tu correo se gestiona desde esa cuenta y no se puede cambiar aquí.",
+    "You sign in with Google or Apple, so your account doesn't have a password to change — your sign-in is secured by that account.": "Inicias sesión con Google o Apple, así que tu cuenta no tiene una contraseña que cambiar: tu acceso está protegido por esa cuenta.",
     // Debt payoff plan section — DebtPayoffPlan.tsx (2026-08-08)
     "Your payoff plan": "Tu plan de pago",
     "Debt-free by": "Sin deudas para",
@@ -8487,6 +8491,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
   },
   "it": {
     "You sign in with Google or Apple, so your email is managed by that account and can't be changed here.": "Accedi con Google o Apple, quindi la tua email è gestita da quell'account e non può essere modificata qui.",
+    "You sign in with Google or Apple, so your account doesn't have a password to change — your sign-in is secured by that account.": "Accedi con Google o Apple, quindi il tuo account non ha una password da modificare: il tuo accesso è protetto da quell'account.",
     // Debt payoff plan section — DebtPayoffPlan.tsx (2026-08-08)
     "Your payoff plan": "Il tuo piano di rimborso",
     "Debt-free by": "Senza debiti entro",
@@ -10607,6 +10612,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
   },
   "nl": {
     "You sign in with Google or Apple, so your email is managed by that account and can't be changed here.": "Je logt in met Google of Apple, dus je e-mailadres wordt door dat account beheerd en kan hier niet worden gewijzigd.",
+    "You sign in with Google or Apple, so your account doesn't have a password to change — your sign-in is secured by that account.": "Je logt in met Google of Apple, dus je account heeft geen wachtwoord om te wijzigen — je aanmelding wordt door dat account beveiligd.",
     // Debt payoff plan section — DebtPayoffPlan.tsx (2026-08-08)
     "Your payoff plan": "Jouw aflossingsplan",
     "Debt-free by": "Schuldenvrij tegen",
@@ -12728,6 +12734,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
   },
   "tr": {
     "You sign in with Google or Apple, so your email is managed by that account and can't be changed here.": "Google veya Apple ile giriş yapıyorsun, bu yüzden e-postan o hesap üzerinden yönetiliyor ve burada değiştirilemez.",
+    "You sign in with Google or Apple, so your account doesn't have a password to change — your sign-in is secured by that account.": "Google veya Apple ile giriş yapıyorsun, bu yüzden hesabının değiştirilecek bir şifresi yok — girişin o hesap üzerinden güvence altında.",
     // Debt payoff plan section — DebtPayoffPlan.tsx (2026-08-08)
     "Your payoff plan": "Ödeme planın",
     "Debt-free by": "Borçsuz olacağın tarih",

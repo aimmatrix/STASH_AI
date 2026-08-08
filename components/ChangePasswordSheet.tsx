@@ -12,6 +12,15 @@
 // signInWithPassword RETHROWS anything that isn't an AuthError (network,
 // storage), so the whole flow lives in try/finally — without it a throw would
 // leave `submitting` true and permanently wedge the Update button.
+//
+// OAuth-only accounts (Google/Apple — most signups) have no password identity,
+// so the reauth above can never succeed for them; the sheet explains that
+// instead of asking for a password they never set. We deliberately do NOT
+// offer "set a password" here: with no credential to re-verify, it would run
+// on the bare session alone, and an unlocked phone would be enough for anyone
+// to mint themselves a password they know — exactly the takeover the reauth
+// step exists to prevent. A user who truly wants one has the email-verified
+// reset flow.
 
 import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, StyleSheet, View } from 'react-native';
@@ -25,12 +34,16 @@ import { supabase } from '../lib/supabase';
 interface Props {
     visible: boolean;
     onClose: () => void;
+    /** False for OAuth-only accounts (Google/Apple) — they have no password to
+     *  re-verify, so the sheet explains that instead of showing a form whose
+     *  reauth step can never succeed. */
+    hasPasswordIdentity: boolean;
 }
 
 // Matches signup (app/(auth)/signup.tsx) — the strictest rule in the app.
 const MIN_PASSWORD_LENGTH = 8;
 
-export function ChangePasswordSheet({ visible, onClose }: Props) {
+export function ChangePasswordSheet({ visible, onClose, hasPasswordIdentity }: Props) {
     const { user } = useAuth();
 
     const [currentPassword, setCurrentPassword] = useState('');
@@ -152,6 +165,22 @@ export function ChangePasswordSheet({ visible, onClose }: Props) {
                             <Text style={styles.subtext}>
                                 Your password has been changed. Use it the next time you sign in.
                             </Text>
+                            <Pressable
+                                onPress={onClose}
+                                style={styles.primaryBtn}
+                                accessibilityRole="button"
+                                accessibilityLabel="Done"
+                            >
+                                <Text style={styles.primaryBtnText}>Done</Text>
+                            </Pressable>
+                        </View>
+                    ) : !hasPasswordIdentity ? (
+                        <View style={styles.formBox}>
+                            <Text style={styles.heading}>Change password</Text>
+                            <Text style={styles.subtext}>
+                                You sign in with Google or Apple, so your account doesn&apos;t have a password to change — your sign-in is secured by that account.
+                            </Text>
+
                             <Pressable
                                 onPress={onClose}
                                 style={styles.primaryBtn}
