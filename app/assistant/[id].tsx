@@ -60,12 +60,26 @@ import { useTranslation } from '../../context/LanguageContext';
 import FindMoneyCard from '../../components/FindMoneyCard';
 import { CoachMarks, type CoachStep } from '../../components/CoachMarks';
 import { findMoney, isFindMoneyEmpty, type FindMoneyResult } from '../../lib/findMoney';
-import { checkRoastData } from '../../lib/roastMode';
+import {
+    checkRoastData,
+    DEFAULT_ROAST_LEVEL,
+    getLastRoastLevel,
+    hasSeenRoastHeatSheet,
+    isRoastLevel,
+    markRoastHeatSheetSeen,
+    setLastRoastLevel,
+    type RoastLevel,
+} from '../../lib/roastMode';
+import { RoastHeatSheet } from '../../components/RoastHeatSheet';
 import type { CashflowSummary } from '../../hooks/useCashflowSummary';
 import type { NetWorthResponse } from '../../hooks/useNetWorth';
 
 const INPUT_ACCESSORY_ID = 'chatInput';
 const ATLAS_INTRO_KEY = 'atlas_intro_shown';
+/** Where a roast was invited from. Only 'chat_chip' is already on a fresh thread. */
+type RoastSource = 'dashboard_popup' | 'chat_retry' | 'chat_chip';
+/** One-time coach-mark on the header persona pill (own key, independent of the tour). */
+const PERSONA_COACH_SEEN_KEY = 'atlas_persona_coachmark_v1';
 const FREE_ATLAS_LIMIT = 5;
 // Growth #8 — fire the warm "Want this every day?" soft paywall after this many
 // genuinely useful Atlas answers (a real value moment, kept clear of the 5/day
@@ -519,7 +533,22 @@ const ThinkingLabel = memo(function ThinkingLabel({ labels }: { labels: readonly
 export default function Chat() {
     const { user } = useAuth();
     const { t } = useTranslation();
-    const params = useLocalSearchParams<{ id?: string; ask?: string; findMoney?: string; roast?: string }>();
+    const params = useLocalSearchParams<{
+        id?: string;
+        ask?: string;
+        findMoney?: string;
+        roast?: string;
+        /**
+         * Heat picked upstream. NO producer passes this today — every current
+         * entry (dashboard RoastMeModal, deck CTA) sends bare ?roast=1 and this
+         * screen owns the slider. The param is the forward path for a caller
+         * that shows its own heat UI; note proceedRoast marks the sheet "seen"
+         * on every fire, so such a caller must show a slider, not skip it.
+         * Present+valid → fire at that level with no sheet. Absent → the
+         * deep-link effect decides whether to ask.
+         */
+        roast_level?: string;
+    }>();
     const persona: Persona = useMemo(() => resolvePersona(params.id), [params.id]);
     const personaMeta = PERSONA_META[persona];
     const insets = useSafeAreaInsets();
@@ -595,9 +624,30 @@ export default function Chat() {
     // handleRoast's closure, so a double-tap re-entered and created a SECOND
     // conversation before the first render landed.
     const roastPreparingRef = useRef(false);
+    // Heat of the roast currently going out. A ref for the SAME reason as
+    // roastModeRef (executeSend reads it from a captured closure), and read only
+    // when roastModeRef said this turn is a roast, so a stale value can never
+    // colour a normal message.
+    const roastLevelRef = useRef<RoastLevel>(DEFAULT_ROAST_LEVEL);
+    // Heat of a roast whose auto-send hasn't fired yet — armed onto
+    // roastLevelRef in the same tick as the send, exactly like the roast flag.
+    const pendingRoastLevelRef = useRef<RoastLevel | null>(null);
+    // RoastHeatSheet ("how hard?") — shown before the roast, never after a gate
+    // would have blocked it. The ref twin guards re-entry from a second tap in
+    // the same tick, since roastPreparing is released while the sheet is up.
+    const [heatSheetVisible, setHeatSheetVisible] = useState(false);
+    const heatSheetVisibleRef = useRef(false);
+    const [heatSheetInitialLevel, setHeatSheetInitialLevel] = useState<RoastLevel>(DEFAULT_ROAST_LEVEL);
+    // Which entry point is waiting on the sheet, so onConfirm resumes the right
+    // flow (only 'chat_chip' skips the new-conversation step).
+    const heatSheetSourceRef = useRef<RoastSource | null>(null);
     // Measured target for the one-time chat-history coach-mark.
     const menuButtonRef = useRef<RNView>(null);
     const [historyCoachActive, setHistoryCoachActive] = useState(false);
+    // Measured target for the one-time persona-switcher coach-mark (the
+    // ATLAS/SOLON header pill — tappable, but nothing said so).
+    const personaPillRef = useRef<RNView>(null);
+    const [personaCoachActive, setPersonaCoachActive] = useState(false);
 
     // Load the persisted Atlas Nearby toggle once on mount (atlas persona only).
     useEffect(() => {
@@ -1755,6 +1805,9 @@ export default function Chat() {
         // fails, times out, or the user navigates away mid-flight.
         const roastTurn = roastModeRef.current;
         roastModeRef.current = false;
+        // Heat only exists for a roast turn; undefined everywhere else so the
+        // request body omits roast_level entirely (server default = 3).
+        const roastLevelForTurn: RoastLevel | undefined = roastTurn ? roastLevelRef.current : undefined;
         setSending(true);
         setInputText('');
 
@@ -1912,7 +1965,12 @@ export default function Chat() {
                     },
                     userMessage,
                     persona,
-                    { nearby: nearbyForSend, halalOnly: halalOnlyRef.current, roastMode: roastTurn },
+                    {
+                        nearby: nearbyForSend,
+                        halalOnly: halalOnlyRef.current,
+                        roastMode: roastTurn,
+                        roastLevel: roastLevelForTurn,
+                    },
                 ),
                 atlasTimeoutPromise,
             ]);
@@ -2310,10 +2368,21 @@ export default function Chat() {
             const firing = autoAskRef.current;
             autoAskRef.current = null;
             // Arm the roast flag in the SAME tick as the send it belongs to, and
-            // only when the text actually going out is the roast seed.
+            // only when the text actually going out is the roast seed. The heat
+            // rides along on exactly the same condition — arming it any earlier
+            // would let it survive into a send that isn't the roast.
             if (pendingRoastSeedRef.current !== null) {
-                roastModeRef.current = pendingRoastSeedRef.current === firing;
+                const isRoastSeed = pendingRoastSeedRef.current === firing;
+                roastModeRef.current = isRoastSeed;
+                if (isRoastSeed) {
+                    // The pending level is always written alongside the seed; the
+                    // fallback only guards against a future caller breaking that
+                    // invariant — better a default heat than silently reusing the
+                    // previous roast's.
+                    roastLevelRef.current = pendingRoastLevelRef.current ?? DEFAULT_ROAST_LEVEL;
+                }
                 pendingRoastSeedRef.current = null;
+                pendingRoastLevelRef.current = null;
             }
             void sendMessage();
         }
@@ -2422,13 +2491,60 @@ export default function Chat() {
     // created. A free user's monthly new-conversation quota must not be spent
     // just to be told "scan your statements first", and the redirect reads
     // better inline in the thread they're already in.
-    const handleRoast = useCallback(async (source: 'dashboard_popup' | 'chat_retry' | 'chat_chip') => {
+    //
+    // Heat (RoastHeatSheet) sits between the gates and the send: every gate that
+    // could refuse this roast — thin data, the daily Atlas cap, the monthly
+    // new-conversation cap — is checked BEFORE the slider appears, so a user
+    // never picks "No Mercy" and gets a paywall for their trouble.
+
+    // The half of the flow that runs once the heat is known: remember it, get a
+    // fresh thread if needed, and seed the send.
+    const proceedRoast = useCallback(async (source: RoastSource, level: RoastLevel) => {
+        if (!user?.id || isSendingRef.current) return;
+        roastPreparingRef.current = true;
+        setRoastPreparing(true);
+        try {
+            // Fire-and-forget: pre-set next time's slider, and record that the
+            // sheet has done its teaching job so deep-link roasts stop asking.
+            void setLastRoastLevel(user.id, level);
+            void markRoastHeatSheetSeen(user.id);
+
+            // A fresh thread — a roast landing mid-conversation reads as a
+            // non-sequitur. If the Pro/quota gate fired instead, the paywall is
+            // already up: bail rather than seeding into the previous chat.
+            // The empty-thread chip is ALREADY on a fresh thread, so it skips
+            // the new-conversation gate entirely — a free user at their monthly
+            // conversation cap must not eat a paywall for a thread that needed
+            // no new conversation.
+            if (source !== 'chat_chip') {
+                const started = await startNewChatInternal();
+                if (!started) return;
+            }
+
+            // Seed the opening message through the SAME one-shot auto-send the
+            // ?ask= deep link uses — so the free-tier cap and paywall are handled
+            // exactly as for a typed message. The roast flag and its heat are
+            // armed by that effect, in the same tick as the send.
+            const seed = translateUiString('Roast my spending');
+            pendingRoastSeedRef.current = seed;
+            pendingRoastLevelRef.current = level;
+            autoAskRef.current = seed;
+            setInputText(seed);
+        } finally {
+            roastPreparingRef.current = false;
+            setRoastPreparing(false);
+        }
+    }, [user?.id, startNewChatInternal]);
+
+    const handleRoast = useCallback(async (source: RoastSource, levelOverride?: RoastLevel) => {
         if (!user?.id || roastPreparingRef.current || roastPreparing || isSendingRef.current) return;
+        if (heatSheetVisibleRef.current) return; // slider already up for this attempt
         roastPreparingRef.current = true;
         setRoastPreparing(true);
         // Any earlier attempt is abandoned the moment a new one starts, so no
         // stale roast arming can survive into this (or a later) send.
         pendingRoastSeedRef.current = null;
+        pendingRoastLevelRef.current = null;
         roastModeRef.current = false;
         try {
             try { Analytics.roastOpened({ source }); } catch { /* best-effort */ }
@@ -2452,43 +2568,104 @@ export default function Chat() {
                 return;
             }
 
-            // A fresh thread — a roast landing mid-conversation reads as a
-            // non-sequitur. If the Pro/quota gate fired instead, the paywall is
-            // already up: bail rather than seeding into the previous chat.
-            // The empty-thread chip is ALREADY on a fresh thread, so it skips
-            // the new-conversation gate entirely — a free user at their monthly
-            // conversation cap must not eat a paywall for a thread that needed
-            // no new conversation.
-            if (source !== 'chat_chip') {
-                const started = await startNewChatInternal();
-                if (!started) return;
+            // How hard? An explicit level (the 🔥 chip's own sheet already asked,
+            // or the dashboard passed ?roast_level=) skips straight to the roast.
+            if (levelOverride !== undefined) {
+                await proceedRoast(source, levelOverride);
+                return;
             }
 
-            // Seed the opening message through the SAME one-shot auto-send the
-            // ?ask= deep link uses — so the free-tier cap and paywall are handled
-            // exactly as for a typed message. The roast flag itself is armed by
-            // that effect, in the same tick as the send.
-            const seed = translateUiString('Roast my spending');
-            pendingRoastSeedRef.current = seed;
-            autoAskRef.current = seed;
-            setInputText(seed);
+            const lastLevel = await getLastRoastLevel(user.id);
+            // The chip ALWAYS asks (it's the deliberate "set the dial" entry
+            // point); a deep link asks only until the user has seen the sheet
+            // once, then trusts their last choice.
+            const needsSheet = source === 'chat_chip' || !(await hasSeenRoastHeatSheet(user.id));
+            if (!needsSheet) {
+                await proceedRoast(source, lastLevel);
+                return;
+            }
+
+            // Pre-gate BEFORE the slider: same checks the send (and, for the
+            // non-chip sources, startNewChatInternal) would apply, so the
+            // paywall lands instead of the sheet rather than after it. Both
+            // helpers are read-only — nothing is consumed by asking.
+            const atlasCheck = await canUseAtlas();
+            setAtlasResetAt(atlasCheck.resetAt);
+            if (!atlasCheck.allowed) {
+                setAtlasRemaining(0);
+                try { Analytics.atlasLimitReached(); } catch { /* best-effort */ }
+                setPaywallTrigger('atlas_limit');
+                setPaywallVisible(true);
+                return;
+            }
+            if (source !== 'chat_chip') {
+                const convCheck = await canCreateNewConversation();
+                if (!convCheck.allowed) {
+                    setPaywallTrigger('conversation_limit');
+                    setPaywallVisible(true);
+                    return;
+                }
+            }
+
+            heatSheetSourceRef.current = source;
+            setHeatSheetInitialLevel(lastLevel);
+            heatSheetVisibleRef.current = true;
+            setHeatSheetVisible(true);
+            // The flow resumes in handleHeatConfirm / handleHeatDismiss.
         } finally {
             roastPreparingRef.current = false;
             setRoastPreparing(false);
         }
-    }, [user?.id, roastPreparing, startNewChatInternal, currentConversationId]);
+    }, [user?.id, roastPreparing, proceedRoast, currentConversationId]);
 
-    // Deep link: stashai://assistant/atlas?roast=1 (dashboard RoastMeModal).
-    // Fires once, and only once the financial context has loaded — a roast
-    // without the numbers is exactly the generic filler we're avoiding.
+    // Slider confirmed → this IS a roast fire, at this heat.
+    const handleHeatConfirm = useCallback((level: RoastLevel) => {
+        if (!heatSheetVisibleRef.current) return; // second tap on the same CTA
+        const source = heatSheetSourceRef.current ?? 'chat_chip';
+        heatSheetSourceRef.current = null;
+        heatSheetVisibleRef.current = false;
+        setHeatSheetVisible(false);
+        try { Analytics.roastLevelChosen({ source, level }); } catch { /* best-effort */ }
+        void proceedRoast(source, level);
+    }, [proceedRoast]);
+
+    // Dismissed without confirming → the roast never happened. Nothing was
+    // seeded yet (proceedRoast is what seeds), so cancelling is just clearing
+    // the arming refs and releasing the preparing flag.
+    //
+    // roastFiredRef is deliberately left latched: it is per-mount, and the
+    // ?roast=1 param was already cleared, so this can't re-pop on this mount
+    // while a LATER visit still gets a fresh ref and a fresh invitation. The
+    // seen-flag stays unset too — a dismissed sheet taught nothing.
+    const handleHeatDismiss = useCallback(() => {
+        heatSheetSourceRef.current = null;
+        heatSheetVisibleRef.current = false;
+        setHeatSheetVisible(false);
+        pendingRoastSeedRef.current = null;
+        pendingRoastLevelRef.current = null;
+        roastModeRef.current = false;
+        roastPreparingRef.current = false;
+        setRoastPreparing(false);
+    }, []);
+
+    // Deep link: stashai://assistant/atlas?roast=1[&roast_level=N] (dashboard
+    // RoastMeModal). Fires once, and only once the financial context has loaded
+    // — a roast without the numbers is exactly the generic filler we're avoiding.
+    //
+    // roast_level is currently never sent (all producers push bare ?roast=1 —
+    // see the params doc); if a future caller passes a valid one we fire at
+    // that heat immediately, and without one handleRoast decides whether this
+    // user still needs to be asked.
     useEffect(() => {
         if (roastFiredRef.current) return;
         if (params.roast !== '1' || persona !== 'atlas') return;
         if (!context || sending) return;
         roastFiredRef.current = true;
-        try { router.setParams({ roast: '' } as never); } catch { /* non-fatal */ }
-        void handleRoast('dashboard_popup');
-    }, [params.roast, persona, context, sending, handleRoast]);
+        const linkedLevel = Number(params.roast_level);
+        const level = isRoastLevel(linkedLevel) ? linkedLevel : undefined;
+        try { router.setParams({ roast: '', roast_level: '' } as never); } catch { /* non-fatal */ }
+        void handleRoast('dashboard_popup', level);
+    }, [params.roast, params.roast_level, persona, context, sending, handleRoast]);
 
     // Roast tail CTAs. No agentic actions system — these are plain navigations
     // and one seeded follow-up question.
@@ -2543,8 +2720,10 @@ export default function Chat() {
         // ≥1 prior conversation besides the one currently open.
         const priorCount = conversations.filter(c => c.id !== currentConversationId).length;
         if (priorCount < 1) return;
-        // Never stack on top of a focus-capturing surface.
+        // Never stack on top of a focus-capturing surface — including the other
+        // coach-mark and the roast heat sheet.
         if (drawerVisible || paywallVisible || atlasIntroVisible || lastMessageConfirmVisible || sending) return;
+        if (personaCoachActive || heatSheetVisible) return;
         const timer = setTimeout(() => {
             historyCoachAttemptedRef.current = true;
             setHistoryCoachActive(true);
@@ -2553,8 +2732,62 @@ export default function Chat() {
     }, [
         user?.id, loading, conversations, currentConversationId,
         drawerVisible, paywallVisible, atlasIntroVisible, lastMessageConfirmVisible,
-        sending, historyCoachActive,
+        sending, historyCoachActive, personaCoachActive, heatSheetVisible,
     ]);
+
+    // ── Persona-switcher coach-mark ────────────────────────────────────────────
+    //
+    // The ATLAS/SOLON header pill is a button, and nothing says so: users who
+    // land in one coach never discover the other. One spotlight on the pill,
+    // once per user, on its own AsyncStorage key (independent of both the
+    // dashboard tour and the chat-history mark).
+    const personaCoachSteps = useMemo<CoachStep[]>(() => [{
+        targetRef: personaPillRef,
+        radius: 999,
+        title: translateUiString('Two coaches, one tap'),
+        body: translateUiString('Tap here to switch between Atlas and Solon anytime.'),
+    }], []);
+
+    // A roast entry in flight owns the screen — the deep-link param at mount, or
+    // the heat sheet on its way up. Captured at mount because the param is
+    // cleared as soon as the roast fires, and the roast itself continues well
+    // after that.
+    const roastEntryAtMountRef = useRef(params.roast === '1');
+
+    // Same latch discipline as the history mark: set only when we actually
+    // activate, so CoachMarks' already-seen onClose can't loop us.
+    const personaCoachAttemptedRef = useRef(false);
+    useEffect(() => {
+        if (personaCoachActive || personaCoachAttemptedRef.current) return;
+        if (!user?.id || loading) return;
+        // No stacked teaching moments: a roast is a whole moment of its own.
+        if (roastEntryAtMountRef.current || heatSheetVisible || roastPreparing) return;
+        // Never stack on top of a focus-capturing surface (the history mark
+        // wins if both are eligible — it fires on a shorter timer).
+        if (drawerVisible || paywallVisible || atlasIntroVisible || lastMessageConfirmVisible || sending) return;
+        // One teaching moment per mount: if the history mark fired (or is up),
+        // the persona mark waits for a future visit rather than queuing behind it.
+        if (personaMenuVisible || historyCoachActive || historyCoachAttemptedRef.current) return;
+        const timer = setTimeout(() => {
+            personaCoachAttemptedRef.current = true;
+            setPersonaCoachActive(true);
+        }, 1400);
+        return () => clearTimeout(timer);
+    }, [
+        user?.id, loading, heatSheetVisible, roastPreparing,
+        drawerVisible, paywallVisible, atlasIntroVisible, lastMessageConfirmVisible,
+        sending, personaMenuVisible, historyCoachActive, personaCoachActive,
+    ]);
+
+    // The user found the pill on their own → the lesson is learnt. Burn the
+    // seen-key directly (CoachMarks only writes it when IT closes) and pull the
+    // mark down if it happened to be up.
+    useEffect(() => {
+        if (!personaMenuVisible || !user?.id) return;
+        personaCoachAttemptedRef.current = true;
+        setPersonaCoachActive(false);
+        AsyncStorage.setItem(`${PERSONA_COACH_SEEN_KEY}_${user.id}`, '1').catch(() => { });
+    }, [personaMenuVisible, user?.id]);
 
     // Atlas Nearby toggle — free users hit the paywall; Pro users get the
     // permission request (and a clear denial path) right when they tap the
@@ -2983,6 +3216,7 @@ export default function Chat() {
                 </View>
                 <View style={styles.headerCenter} pointerEvents="box-none">
                     <Pressable
+                        ref={personaPillRef}
                         style={styles.headerTitlePill}
                         onPress={() => setPersonaMenuVisible((v) => !v)}
                         hitSlop={6}
@@ -3339,6 +3573,33 @@ export default function Chat() {
                     seenKey="atlas_history_coachmark_v1"
                     analyticsEvent="atlas_history_coachmark"
                     onClose={() => setHistoryCoachActive(false)}
+                />
+            )}
+
+            {/* One-time persona-switcher coach-mark — spotlights the ATLAS/SOLON
+                header pill so the second coach is discoverable at all. Own
+                seen-key; suppressed whenever a roast entry owns the screen. */}
+            {user && (
+                <CoachMarks
+                    userId={user.id}
+                    steps={personaCoachSteps}
+                    active={personaCoachActive}
+                    seenKey={PERSONA_COACH_SEEN_KEY}
+                    analyticsEvent="atlas_persona_coachmark"
+                    onClose={() => setPersonaCoachActive(false)}
+                />
+            )}
+
+            {/* "How hard?" heat slider — every gate that could refuse the roast
+                has already passed by the time this is visible. Conditionally
+                mounted so each open gets a fresh instance (level, drag and
+                flame-loop state must not leak across opens). */}
+            {heatSheetVisible && (
+                <RoastHeatSheet
+                    visible
+                    initialLevel={heatSheetInitialLevel}
+                    onConfirm={handleHeatConfirm}
+                    onDismiss={handleHeatDismiss}
                 />
             )}
 

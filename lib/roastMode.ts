@@ -16,6 +16,7 @@
 // isCountableSpend filter (so internal pot/goal transfers and manual
 // adjustments never inflate the count).
 
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { categoryWindowStart } from './categorySpendingHistory';
 import { supabase } from './supabase';
 import { isCountableSpend } from './transactionFilters';
@@ -79,5 +80,78 @@ export async function checkRoastData(
         return { transactions: count, enough: count >= ROAST_MIN_TRANSACTIONS };
     } catch {
         return { transactions: -1, enough: true };
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Roast heat — how hard the user asked to be roasted.
+//
+// The level is chosen on the RoastHeatSheet slider (components/RoastHeatSheet)
+// and sent to gemini-proxy as `roast_level` alongside the existing
+// `roast_mode` flag. Old clients omit it; the server treats missing/invalid
+// as level 3 (the pre-slider tone), so nothing here is load-bearing for
+// correctness — it's a comedy dial. Persistence is per-user AsyncStorage:
+// leaking a heat preference across reinstall is harmless, so local-only.
+
+export type RoastLevel = 1 | 2 | 3 | 4;
+
+/** Slider default for first-time roasters — cheeky but not scary. */
+export const DEFAULT_ROAST_LEVEL: RoastLevel = 2;
+
+/**
+ * English display copy per stop — UI layers translate via translateUiString.
+ * Labels are deliberately short (they sit on slider stops).
+ */
+export const ROAST_LEVEL_META: Record<RoastLevel, { label: string; tagline: string }> = {
+    1: { label: 'Mild', tagline: 'A gentle ribbing' },
+    2: { label: 'Medium', tagline: 'Cheeky, but fair' },
+    3: { label: 'Savage', tagline: 'No sugar-coating' },
+    4: { label: 'No Mercy', tagline: 'You asked for this' },
+};
+
+export function isRoastLevel(value: unknown): value is RoastLevel {
+    return value === 1 || value === 2 || value === 3 || value === 4;
+}
+
+const lastLevelKey = (userId: string) => `roast_last_level:${userId}`;
+const heatSheetSeenKey = (userId: string) => `roast_heat_sheet_seen:${userId}`;
+
+/** Last level the user roasted at, for pre-setting the slider. */
+export async function getLastRoastLevel(userId: string): Promise<RoastLevel> {
+    try {
+        const raw = await AsyncStorage.getItem(lastLevelKey(userId));
+        const parsed = raw ? Number(raw) : NaN;
+        return isRoastLevel(parsed) ? parsed : DEFAULT_ROAST_LEVEL;
+    } catch {
+        return DEFAULT_ROAST_LEVEL;
+    }
+}
+
+export async function setLastRoastLevel(userId: string, level: RoastLevel): Promise<void> {
+    try {
+        await AsyncStorage.setItem(lastLevelKey(userId), String(level));
+    } catch {
+        // best-effort — worst case the slider forgets its position.
+    }
+}
+
+/**
+ * Has this user ever seen the heat sheet? Deep-link roasts (?roast=1 without
+ * an explicit roast_level) show the sheet on the first roast only, then fire
+ * immediately at the last-used level.
+ */
+export async function hasSeenRoastHeatSheet(userId: string): Promise<boolean> {
+    try {
+        return (await AsyncStorage.getItem(heatSheetSeenKey(userId))) === '1';
+    } catch {
+        return false;
+    }
+}
+
+export async function markRoastHeatSheetSeen(userId: string): Promise<void> {
+    try {
+        await AsyncStorage.setItem(heatSheetSeenKey(userId), '1');
+    } catch {
+        // best-effort
     }
 }

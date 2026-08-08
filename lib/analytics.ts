@@ -281,6 +281,13 @@ export const Analytics = {
   roastOpened: (props: { source: string }) => track('roast_opened', props),
   /** Fired instead of a roast when the trailing window is too thin to be specific. */
   roastTooThin: (props: { transactions: number }) => track('roast_too_thin', props),
+  /**
+   * Heat picked on the RoastHeatSheet slider (1 Mild → 4 No Mercy). Fires once
+   * per confirmed slider, so the distribution tells us whether the dial earns
+   * its place or everyone just takes the default.
+   */
+  roastLevelChosen: (props: { source: string; level: number }) =>
+    track('roast_level_chosen', props),
   roastCompleted: () => track('roast_completed'),
   roastScanCtaTapped: () => track('roast_scan_cta_tapped'),
   roastBudgetCtaTapped: () => track('roast_budget_cta_tapped'),

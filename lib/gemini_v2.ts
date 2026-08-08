@@ -15,6 +15,7 @@ import { getAtlasPersonalityContext, type AtlasPersonality } from './financialPe
 import type { CategorySpendingHistory } from './categorySpendingHistory';
 import { normalizeNearbyPlacesData, type NearbyPlacesData } from './nearbyTypes';
 import type { MerchantAverage } from './merchantAverages';
+import type { RoastLevel } from './roastMode';
 import {
     parseProxyErrorFields,
     resolveProxyErrorSentinel,
@@ -937,6 +938,14 @@ export const getAtlasResponse = async (
          * no-flag prompt is byte-identical to today's.
          */
         roastMode?: boolean;
+        /**
+         * How hard the user asked to be roasted (RoastHeatSheet slider, 1-4).
+         * Only meaningful alongside `roastMode: true`; omitted entirely on every
+         * other turn. The server clamps to 1-4 and treats a missing/invalid
+         * value as 3 (the pre-slider tone), so an old client and a caller that
+         * skips this field behave identically.
+         */
+        roastLevel?: RoastLevel;
     },
 ): Promise<AtlasReply> => {
     const cs = context.currency_symbol;
@@ -1285,6 +1294,11 @@ export const getAtlasResponse = async (
             // every other turn so the server's payload, and therefore the
             // system prompt it builds, is unchanged for normal chat.
             ...(isAtlasTextTurn && opts?.roastMode === true ? { roast_mode: true } : {}),
+            // Heat slider. Rides ONLY on a roast turn — never sent on its own,
+            // so a non-roast payload is byte-identical to before.
+            ...(isAtlasTextTurn && opts?.roastMode === true && opts?.roastLevel !== undefined
+                ? { roast_level: opts.roastLevel }
+                : {}),
         });
 
         // Robustly extract JSON — handles code fences, leading/trailing text, and nested braces
