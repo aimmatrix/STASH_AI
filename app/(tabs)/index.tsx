@@ -66,7 +66,8 @@ import { translateUiString } from '../../lib/i18n/translationStore';
 import { useTranslation } from '../../context/LanguageContext';
 import { useIncomeMode } from '../../hooks/useIncomeMode';
 import { effectiveIncomeMode } from '../../lib/incomeMode';
-import { buildWhatsNew208Slides, buildWhatsNewSlides, FeatureTourModal, type FeatureTourCloseReason, type TourSlide } from '../../components/FeatureTourModal';
+import { FeatureTourModal, type FeatureTourCloseReason, type TourSlide } from '../../components/FeatureTourModal';
+import { buildWhatsStashDoesDeck, buildWhatsStashDoesSlides } from '../../lib/whatsStashDoesSlides';
 import { CreditCardDashboardCard } from '../../components/CreditCardDashboardCard';
 import HomeSkeleton from '../../components/skeletons/HomeSkeleton';
 import { Skeleton } from '../../components/Skeleton';
@@ -910,7 +911,7 @@ export default function DashboardScreen() {
           const includeFreeCall = await isSolonFreeCallEligible().catch(() => false);
           if (cancelled) return;
           const slides = mode === 'whatsnew'
-            ? buildWhatsNew208Slides({ includeFreeCall })
+            ? buildWhatsStashDoesSlides({ includeFreeCall })
             : null;
           setTimeout(() => {
             if (cancelled) return;
@@ -929,7 +930,7 @@ export default function DashboardScreen() {
         const version = currentAppVersion();
         const includeFreeCall = await isSolonFreeCallEligible().catch(() => false);
         if (cancelled) return;
-        const slides = buildWhatsNewSlides(version, { includeFreeCall });
+        const slides = buildWhatsStashDoesDeck({ includeFreeCall });
         // A deck with only the intro slide has nothing to show — stamp + skip.
         if (slides.length <= 1) {
           void markWhatsNewSeen();

@@ -1,0 +1,75 @@
+/**
+ * Evergreen "what can Stash do" capability deck tests (lib/whatsStashDoesSlides.ts).
+ */
+
+jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }));
+
+import { buildWhatsStashDoesDeck, buildWhatsStashDoesSlides } from '../lib/whatsStashDoesSlides';
+
+describe('buildWhatsStashDoesSlides', () => {
+    it('returns slides with unique ids', () => {
+        const slides = buildWhatsStashDoesSlides();
+        const ids = slides.map((s) => s.id);
+        expect(new Set(ids).size).toBe(ids.length);
+        expect(ids.length).toBeGreaterThan(0);
+    });
+
+    it('gives every capability slide a route starting with "/" and a ctaLabel', () => {
+        const slides = buildWhatsStashDoesSlides();
+        for (const slide of slides) {
+            expect(typeof slide.route).toBe('string');
+            expect(slide.route).toBeTruthy();
+            expect(slide.route?.startsWith('/')).toBe(true);
+            expect(typeof slide.ctaLabel).toBe('string');
+            expect(slide.ctaLabel).toBeTruthy();
+        }
+    });
+
+    it('does not include the evergreen intro slide', () => {
+        const slides = buildWhatsStashDoesSlides();
+        expect(slides.map((s) => s.id)).not.toContain('wsd_intro');
+    });
+
+    it('toggles the Solon free-call content with includeFreeCall', () => {
+        const withFree = buildWhatsStashDoesSlides({ includeFreeCall: true });
+        const withoutFree = buildWhatsStashDoesSlides({ includeFreeCall: false });
+
+        const solonWithFree = withFree.find((s) => s.id === 'wsd_solon');
+        const solonWithoutFree = withoutFree.find((s) => s.id === 'wsd_solon');
+
+        expect(solonWithFree).toBeDefined();
+        expect(solonWithoutFree).toBeDefined();
+        expect(solonWithFree?.body).not.toBe(solonWithoutFree?.body);
+        expect(solonWithFree?.body.toLowerCase()).toContain('free');
+        expect(solonWithoutFree?.body.toLowerCase()).not.toContain('free');
+    });
+
+    it('marks the nearby/places slide as Pro', () => {
+        const slides = buildWhatsStashDoesSlides();
+        const nearby = slides.find((s) => s.id === 'wsd_nearby');
+        expect(nearby?.pro).toBe(true);
+    });
+});
+
+describe('buildWhatsStashDoesDeck', () => {
+    it('prepends the intro slide before the capability slides', () => {
+        const deck = buildWhatsStashDoesDeck();
+        const slides = buildWhatsStashDoesSlides();
+
+        expect(deck[0]?.id).toBe('wsd_intro');
+        expect(deck.length).toBe(slides.length + 1);
+        expect(deck.slice(1).map((s) => s.id)).toEqual(slides.map((s) => s.id));
+    });
+
+    it('the intro slide has no route or ctaLabel', () => {
+        const deck = buildWhatsStashDoesDeck();
+        expect(deck[0]?.route).toBeUndefined();
+        expect(deck[0]?.ctaLabel).toBeUndefined();
+    });
+
+    it('forwards includeFreeCall through to the capability slides', () => {
+        const deck = buildWhatsStashDoesDeck({ includeFreeCall: true });
+        const solon = deck.find((s) => s.id === 'wsd_solon');
+        expect(solon?.body.toLowerCase()).toContain('free');
+    });
+});

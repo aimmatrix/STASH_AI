@@ -10,10 +10,11 @@
  * once is harmless (arguably welcome), so local-only is the right scope here;
  * we don't burn a DB nudge key per version.
  *
- * The deck CONTENT lives in lib/whatsNew208Slides.ts
- * (`buildWhatsNew208Slides` / `buildWhatsNewSlides`) — edit it before each release to describe what
- * shipped. The gate in this file is purely "has the running app version
- * changed since the user last saw What's New".
+ * The deck CONTENT lives in lib/whatsStashDoesSlides.ts — an evergreen
+ * "What Stash does" capability deck (not a per-release changelog), so every
+ * version bump re-shows the same deck until its content is refreshed. The
+ * gate in this file is purely "has the running app version changed since the
+ * user last saw What's New".
  *
  * Brand-new users don't get release notes for features they just onboarded
  * into: onboarding completion stamps the current version seen

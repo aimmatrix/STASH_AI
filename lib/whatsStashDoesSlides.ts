@@ -1,0 +1,110 @@
+/**
+ * Evergreen "what can Stash do" capability deck — replaces the changelog-style
+ * What's New content on the update-day surfaces. Unlike lib/whatsNew208Slides.ts
+ * (a per-release changelog, frozen as history), this deck never goes stale: it
+ * sells outcomes ("get roasted", "find places to eat") rather than announcing
+ * what shipped, and every slide's CTA deep-links straight into trying the
+ * feature. Consumed by the one-time tour + per-version carousel in
+ * app/(tabs)/index.tsx, and by the manual "See what Stash can do" row in
+ * app/(tabs)/profile.tsx.
+ *
+ * Routes verified against the app/ directory at the time this was written:
+ * '/assistant/atlas' is the dynamic app/assistant/[id].tsx screen, which reads
+ * both `?roast=1` and `?ask=<question>` query params. '/family' is
+ * app/family/index.tsx (the chores hub). '/challenges/new' is
+ * app/challenges/new.tsx, which accepts `?template=<id>` to preselect a
+ * template — 'make_it_last' is a valid CHALLENGE_TEMPLATES id (lib/challenges.ts).
+ */
+
+import { Flame, PhoneCall, ShoppingBag, Sparkles, Timer, Users } from 'lucide-react-native';
+import type { WhatsNewSlide } from './whatsNew208Slides';
+
+export function buildWhatsStashDoesSlides(opts?: { includeFreeCall?: boolean }): WhatsNewSlide[] {
+    const slides: WhatsNewSlide[] = [
+        {
+            id: 'wsd_roast',
+            Icon: Flame,
+            tint: '#F97316',
+            kicker: 'Dare you',
+            title: 'Get roasted',
+            body: 'Atlas reads your real spending back to you — brutally, hilariously, with your actual numbers.',
+            route: '/assistant/atlas?roast=1',
+            ctaLabel: 'Roast me',
+        },
+        {
+            id: 'wsd_nearby',
+            Icon: ShoppingBag,
+            tint: '#10B981',
+            kicker: 'Out tonight?',
+            title: 'Find places to eat that fit your budget',
+            body: 'Ask Atlas and get nearby spots with real prices, matched to what you have left to spend this month.',
+            pro: true,
+            route: `/assistant/atlas?ask=${encodeURIComponent('Where should I eat tonight?')}`,
+            ctaLabel: 'Ask Atlas',
+        },
+        {
+            id: 'wsd_can_buy',
+            Icon: ShoppingBag,
+            tint: '#10B981',
+            kicker: 'Spend smart',
+            title: 'Ask what you can buy with your budget',
+            body: 'Get real product picks with prices that fit what is left this month — not vague advice.',
+            route: `/assistant/atlas?ask=${encodeURIComponent('What can I buy with my budget?')}`,
+            ctaLabel: 'Ask Atlas',
+        },
+        {
+            id: 'wsd_family_chores',
+            Icon: Users,
+            tint: '#10B981',
+            kicker: 'For families',
+            title: 'Kids earn pocket money with chores',
+            body: 'Assign chores, kids submit a photo as proof, and pocket money moves the moment you approve it.',
+            route: '/family',
+            ctaLabel: 'Set up chores',
+            // Running a family (assign/approve) is Pro (proFeatures.familyChores);
+            // the body sells exactly that half, so badge it.
+            pro: true,
+        },
+        {
+            id: 'wsd_make_it_last',
+            Icon: Timer,
+            tint: '#FBBF24',
+            kicker: 'Challenge yourself',
+            title: 'Make a set amount of money last',
+            body: 'Pick a budget and a deadline, then see how long you can stretch it — solo or racing friends in a shared challenge.',
+            route: '/challenges/new?template=make_it_last',
+            ctaLabel: 'Start a challenge',
+        },
+        {
+            id: 'wsd_solon',
+            Icon: PhoneCall,
+            tint: '#10B981',
+            kicker: 'Spend with intent',
+            title: 'Talk yourself out of an impulse buy',
+            body: opts?.includeFreeCall
+                ? 'Call Solon before you spend — a voice coach with your real numbers, ready in seconds. Your first call is free.'
+                : 'Call Solon before you spend — a voice coach with your real numbers, ready in seconds.',
+            route: '/solon-call',
+            ctaLabel: 'Call Solon',
+            // solonCall is Pro (one free taster call aside) — same badge the
+            // built-in tour deck gives it.
+            pro: true,
+        },
+    ];
+
+    return slides;
+}
+
+export function buildWhatsStashDoesDeck(opts?: { includeFreeCall?: boolean }): WhatsNewSlide[] {
+    return [
+        {
+            id: 'wsd_intro',
+            Icon: Sparkles,
+            tint: '#10B981',
+            kicker: 'Welcome to Stash',
+            title: 'What can Stash do?',
+            body: 'Swipe through and tap in — each card takes you straight to trying the feature for yourself.',
+        },
+        ...buildWhatsStashDoesSlides(opts),
+    ];
+}

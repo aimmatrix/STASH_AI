@@ -23,6 +23,7 @@ import {
     Settings2,
     Share as ShareIcon,
     Shield,
+    Sparkles,
     TrendingUp,
     UserPlus,
 } from 'lucide-react-native';
@@ -48,6 +49,8 @@ import { VerifiedBadge } from '../../components/VerifiedBadge';
 import { ExitSurveyModal, type ExitSurveyResult } from '../../components/ExitSurveyModal';
 import { resetAllNudges } from '../../lib/featureNudges';
 import { resetWhatsNew } from '../../lib/whatsNew';
+import { FeatureTourModal } from '../../components/FeatureTourModal';
+import { buildWhatsStashDoesDeck } from '../../lib/whatsStashDoesSlides';
 import { PRO_FEATURES } from '../../lib/proFeatures';
 import { ACCOUNT_DELETE_REASONS } from '../../lib/exitSurveyReasons';
 import { recordExitSurvey } from '../../lib/exitSurvey';
@@ -320,6 +323,8 @@ export default function Profile() {
     const [shakeToLogEnabled, setShakeToLogEnabled] = useState(false);
     const [biometricLockEnabled, setBiometricLockEnabledState] = useState(true);
     const [siriSheetOpen, setSiriSheetOpen] = useState(false);
+    const [stashDoesTourVisible, setStashDoesTourVisible] = useState(false);
+    const stashDoesSlides = useMemo(() => buildWhatsStashDoesDeck(), []);
 
     const [notifyStreakReminder, setNotifyStreakReminder] = useState(true);
     const [notifyCardDue, setNotifyCardDue] = useState(true);
@@ -2282,6 +2287,22 @@ export default function Profile() {
                             </Text>
                         </View>
                     </Pressable>
+
+                    <Pressable
+                        style={styles.siriShortcutCard}
+                        onPress={() => setStashDoesTourVisible(true)}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="See what Stash can do"
+                    >
+                        <Sparkles size={28} color="#10B981" />
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.siriShortcutTitle}>See what Stash can do</Text>
+                            <Text style={styles.siriShortcutHint}>
+                                A quick tour of what Stash can do for you — tap any card to try it.
+                            </Text>
+                        </View>
+                    </Pressable>
                 </CollapsibleCard>
                 {/* /SECTION:APPSETTINGS */}
 
@@ -2521,6 +2542,20 @@ export default function Profile() {
                     visible={siriSheetOpen}
                     onClose={() => setSiriSheetOpen(false)}
                 />
+
+                {/* "See what Stash can do" — manual replay of the evergreen capability
+                    deck. Does NOT call markWhatsNewSeen: a manual viewing here must not
+                    interfere with the per-version What's New gate in lib/whatsNew.ts. */}
+                {/* Conditionally mounted: FeatureTourModal latches closedRef and
+                    keeps its slide index for the life of the instance, so an
+                    always-mounted copy becomes un-closable on the second open. */}
+                {stashDoesTourVisible && (
+                    <FeatureTourModal
+                        visible
+                        slides={stashDoesSlides}
+                        onClose={() => setStashDoesTourVisible(false)}
+                    />
+                )}
 
                 {/* Logout Section */}
                 <View style={styles.logoutSection}>

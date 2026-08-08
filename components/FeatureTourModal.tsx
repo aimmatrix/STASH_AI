@@ -20,8 +20,6 @@ import { Pressable } from './Pressable';
 import type { FeatureTourMode } from '../lib/featureTour';
 import { Text } from './Text';
 
-export { buildWhatsNew208Slides, buildWhatsNewSlides } from '../lib/whatsNew208Slides';
-
 export type FeatureTourCloseReason = 'completed' | 'skipped' | 'cta';
 
 export interface TourSlide {
@@ -48,9 +46,10 @@ interface Props {
      */
     taxRoute?: string;
     /**
-     * Explicit deck to render. When provided (e.g. the per-version "What's New"
-     * deck from buildWhatsNewSlides), it replaces the built-in welcome/whatsnew
-     * deck entirely — the carousel chrome (dots, swipe, CTA, skip) is identical.
+     * Explicit deck to render. When provided (e.g. the evergreen "What Stash
+     * does" deck from lib/whatsStashDoesSlides), it replaces the built-in
+     * welcome/whatsnew deck entirely — the carousel chrome (dots, swipe, CTA,
+     * skip) is identical.
      */
     slides?: TourSlide[];
     /**
