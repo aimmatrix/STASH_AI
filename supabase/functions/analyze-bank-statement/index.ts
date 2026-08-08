@@ -26,6 +26,15 @@ function getCorsHeaders(req?: Request) {
 /** Maximum allowed size per file (10 MB) */
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+// Free statement scans allowed while has_completed_onboarding is false.
+// Small (>1) to absorb honest retries on unreadable files; the counter is
+// incremented BEFORE the Gemini call so failures also consume allowance.
+const ONBOARDING_FREE_SCANS = 3;
+
+// NOTE: the 0–100 Spending Score is computed CLIENT-SIDE via
+// lib/statementScore.computeStatementScore (the same scorer the dashboard Money
+// Scan uses) so both surfaces agree. This function used to also compute a
+// server-side score; that was removed to keep a single scoring source.
 
 const jsonResponse = (body: unknown, status = 200, req?: Request) =>
     new Response(JSON.stringify(body), {
@@ -139,7 +148,13 @@ async function callGemini(prompt: string, pdfBase64List: string[] = []): Promise
             // Cast to any — the @google/generative-ai@0.24.1 typings have not
             // yet caught up with the runtime-supported thinkingConfig field.
             generationConfig: {
-                temperature: 0.2,
+                // GREEDY. Anything above 0 samples, and sampling means the same
+                // statement can extract slightly differently on a re-run — which
+                // the user sees as "the same file gave me a different score".
+                // The client also content-addresses the response (see
+                // lib/statementAnalysisCache), so a repeat upload never re-runs
+                // extraction at all; this makes the FIRST run reproducible too.
+                temperature: 0,
                 // gemini-2.5-flash is a thinking model — thinking tokens eat
                 // into output budget. 24k gives headroom for thinking-model
                 // overhead on long/complex statements.
@@ -649,6 +664,94 @@ function computeNextDueDate(lastDate: Date, cycle: 'weekly' | 'biweekly' | 'mont
     return next;
 }
 
+/**
+ * What the user ACTUALLY spent, per canonical category, as a monthly average —
+ * the input the Spending Score is computed from client-side.
+ *
+ * Not the same thing as suggested_budget, and that difference is the point: the
+ * budget is a recommendation derived from income and capped to it, so scoring it
+ * made the savings pillar read back the cap rather than the user's real surplus.
+ * Sorted by category so ties in the client's ordering break the same way on
+ * every run.
+ */
+function observedSpendingFor(transactions: ParsedTransaction[]): { category: string; monthly_average: number }[] {
+    const months = monthCountFor(transactions);
+    const totals: Record<string, number> = {};
+    for (const tx of transactions) {
+        if (tx.amount >= 0) continue;
+        totals[tx.category] = (totals[tx.category] ?? 0) + Math.abs(tx.amount) / months;
+    }
+    return Object.entries(totals)
+        .map(([category, total]) => ({ category, monthly_average: Math.round(total * 100) / 100 }))
+        .filter((row) => row.monthly_average > 0)
+        .sort((a, b) => a.category.localeCompare(b.category));
+}
+
+const BUCKET_FOR_CATEGORY: Record<string, 'needs' | 'wants' | 'savings'> = {
+    Housing: 'needs',
+    Bills: 'needs',
+    Transport: 'needs',
+    Health: 'needs',
+    Food: 'needs',
+    Shopping: 'wants',
+    Entertainment: 'wants',
+    Subscriptions: 'wants',
+    Other: 'wants',
+    Savings: 'savings',
+};
+
+/** True when every per-category figure is zero/absent — a failed model split. */
+function budgetCategoriesAreEmpty(budget: any): boolean {
+    for (const bucket of ['needs', 'wants', 'savings'] as const) {
+        const categories = budget?.[bucket]?.categories ?? {};
+        for (const value of Object.values(categories)) {
+            if (Math.abs(Number(value) || 0) > 0) return false;
+        }
+    }
+    // No categories at all is just as unusable as all-zero ones.
+    return true;
+}
+
+/**
+ * Rebuild a zeroed budget from what was actually spent.
+ *
+ * Observed 2026-07-26: the model returned bucket TOTALS (1100/660/440 against a
+ * £2,200 income) with every category set to 0. Downstream that read as "spent
+ * nothing, saved everything" and produced a confident 98 with "100% kept" —
+ * a perfect-looking score computed from an empty object. Nothing validated it.
+ *
+ * This is derivation, not invention: the categories come from the statement's
+ * own observed spending, bucketed the same way the deterministic path buckets
+ * them, then scaled to income by the caller's existing rule.
+ */
+function budgetFromObservedSpending(observed: { category: string; monthly_average: number }[]) {
+    const budget: Record<'needs' | 'wants' | 'savings', { total: number; categories: Record<string, number> }> = {
+        needs: { total: 0, categories: {} },
+        wants: { total: 0, categories: {} },
+        savings: { total: 0, categories: {} },
+    };
+    for (const row of observed) {
+        const amount = Math.round(Math.abs(Number(row?.monthly_average) || 0));
+        if (!(amount > 0)) continue;
+        const bucket = BUCKET_FOR_CATEGORY[row.category] ?? 'wants';
+        budget[bucket].categories[row.category] = (budget[bucket].categories[row.category] ?? 0) + amount;
+        budget[bucket].total += amount;
+    }
+    return budget;
+}
+
+/** Monthly equivalent of one recurring charge. A £120/yr sub is £10/mo. */
+function monthlyEquivalent(amount: unknown, frequency: unknown): number {
+    const value = Math.abs(Number(amount) || 0);
+    if (!(value > 0)) return 0;
+    switch (String(frequency ?? 'monthly')) {
+        case 'weekly': return Math.round(value * (52 / 12) * 100) / 100;
+        case 'biweekly': return Math.round(value * (26 / 12) * 100) / 100;
+        case 'yearly': return Math.round((value / 12) * 100) / 100;
+        default: return value;
+    }
+}
+
 function buildDeterministicAnalysis(transactions: ParsedTransaction[], currencySymbol: string) {
     const monthCount = monthCountFor(transactions);
     const expenses = transactions.filter((tx) => tx.amount < 0);
@@ -786,10 +889,22 @@ function buildDeterministicAnalysis(transactions: ParsedTransaction[], currencyS
     }
 
     return {
-        subscriptions,
+        subscriptions: subscriptions.map((sub) => ({
+            ...sub,
+            // Monthly equivalent, so the subscription-load pillar can't be
+            // swung from full marks to zero by an annual plan read at its
+            // annual price.
+            monthly_amount: monthlyEquivalent(sub.amount, sub.frequency),
+        })),
         suggested_budget: suggestedBudget,
+        // What they actually spent — the score's real input.
+        observed_spending: observedSpendingFor(transactions),
         monthly_income_estimate: Math.round(income),
         monthly_spend_estimate: Math.round(monthlySpend),
+        // Evidence behind the number. Drives the confidence chip and the
+        // provisional presentation; never the maths.
+        months_covered: monthCount,
+        transaction_count: transactions.length,
         insights,
         warnings,
     };
@@ -885,25 +1000,65 @@ Deno.serve(async (req: Request) => {
             );
         }
 
-        // ── 1b. Gate: bank-statement analysis is a Pro-only feature ─────────
+        // ── 2. Parse request body ────────────────────────────────────────────
+        // Parsed BEFORE the Pro gate so the onboarding free-scan branch can see
+        // body.context. Old clients never send context and hit the Pro gate
+        // exactly as before — the reorder is behaviour-neutral for them.
+        const body = await req.json();
+
+        // ── 1b. Gate: bank-statement analysis is a Pro-only feature, with ONE
+        // free-scan window during onboarding ─────────────────────────────────
         // Client UI already gates this, but the anon key is extractable from
         // release builds so we verify server-side too — otherwise anyone with
         // a valid session could bypass the paywall and burn Gemini quota.
+        //
+        // Onboarding exception (feedback batch 2026-07-22): a user who has NOT
+        // completed onboarding gets up to ONBOARDING_FREE_SCANS free analyses
+        // (allowance covers honest retries on unreadable files). The counter is
+        // a service-role-only profiles column (no client grant), incremented
+        // BEFORE the Gemini call so failed parses still consume allowance —
+        // otherwise a looping client could burn quota on our key indefinitely.
+        // Once has_completed_onboarding flips true the window closes for good.
         //
         // reconcileProEntitlement is the shared gate: it trusts profiles.is_pro
         // (written by revenuecat-webhook / stripe-webhook / cron) and, when that
         // is still false, confirms directly against RevenueCat and backfills —
         // so an entitled trial user whose INITIAL_PURCHASE webhook hasn't landed
         // yet isn't wrongly rejected.
-        if (!(await reconcileProEntitlement(serviceClient, userId))) {
+        let usedFreeOnboardingScan = false;
+        if (body?.context === 'onboarding') {
+            const { data: prof } = await serviceClient
+                .from('profiles')
+                .select('has_completed_onboarding, onboarding_scan_count')
+                .eq('id', userId)
+                .single();
+            const scansUsed = Number(prof?.onboarding_scan_count ?? 0);
+            if (prof && !prof.has_completed_onboarding && scansUsed < ONBOARDING_FREE_SCANS) {
+                // Compare-and-swap increment: the .eq on the read value makes
+                // concurrent requests race for the same slot — exactly one wins,
+                // losers fall through to the Pro gate. Plain read-then-write
+                // would let parallel calls over-grant beyond the cap. (If the
+                // counter migration hasn't landed, the SELECT above errors →
+                // prof is null → fail-closed to the Pro gate, so deploy order
+                // is migration first, function second.)
+                const { data: bumped, error: countErr } = await serviceClient
+                    .from('profiles')
+                    .update({ onboarding_scan_count: scansUsed + 1 })
+                    .eq('id', userId)
+                    .eq('onboarding_scan_count', scansUsed)
+                    .select('id');
+                if (countErr) {
+                    console.warn('[analyze-bank-statement] onboarding_scan_count CAS failed:', countErr.message);
+                }
+                usedFreeOnboardingScan = !!bumped && bumped.length > 0;
+            }
+        }
+        if (!usedFreeOnboardingScan && !(await reconcileProEntitlement(serviceClient, userId))) {
             return errorResponse(
                 req,
                 new FunctionHttpError(402, 'Pro subscription required', 'PRO_REQUIRED'),
             );
         }
-
-        // ── 2. Parse request body ────────────────────────────────────────────
-        const body = await req.json();
         // Support both single file_text (legacy) and multiple file_texts array
         let fileTexts: string[] = [];
         if (body.file_texts && Array.isArray(body.file_texts)) {
@@ -1029,14 +1184,25 @@ TASKS:
    - billing_day: the day-of-month the merchant charges on (1-31), taken from last_transaction_date. For a charge on the 15th, billing_day is 15.
    - duplicate_count: if you see the SAME service charged more than once for the same amount within a single month (e.g. two separate Netflix charges of the same price in one month — the user is paying for it twice), set this to how many concurrent copies there are (2, 3, …). Otherwise omit it or set null. Do NOT set it for a normal weekly subscription that simply bills several times a month.
 
-2. **Spending Breakdown** using 50/30/20:
+2. **Observed spending** (observed_spending) — THE MOST IMPORTANT FIELD.
+   What they ACTUALLY spent, as an average per month, per category, read from
+   the statement rows. This is a measurement, not a recommendation: do NOT scale
+   it to income, do NOT apply 50/30/20 to it, do NOT cap it.
+   - Every category with any spend at all MUST appear with a monthly_average
+     greater than 0. A category list of all zeroes is a FAILED response.
+   - The values must add up to roughly monthly_spend_estimate.
+   - Use the same category names as below, one row per category.
+
+3. **Spending Breakdown** (suggested_budget) using 50/30/20 — this one IS a
+   recommendation derived from monthly_income_estimate:
    - Needs (50%): Housing, Bills, Food (groceries), Transport, Health
    - Wants (30%): Food (dining out), Entertainment, Shopping
    - Savings (20%): Savings (includes investments, emergency fund, extra debt payments)
+   - Its per-category figures must also be real numbers, never all zeroes.
 
-3. **Personalised Insights**: Return exactly 3 specific, actionable insights based on THEIR actual spending patterns. Keep each insight to one sentence. Be direct, mention real amounts and categories you see. Examples: "You spent ${currencySymbol}X on coffee this month — that's ${currencySymbol}Y/year", "Your dining spend is 40% above average for your income bracket".
+4. **Personalised Insights**: Return exactly 3 specific, actionable insights based on THEIR actual spending patterns. Keep each insight to one sentence. Be direct, mention real amounts and categories you see. Examples: "You spent ${currencySymbol}X on coffee this month — that's ${currencySymbol}Y/year", "Your dining spend is 40% above average for your income bracket".
 
-4. **Spending Warnings**: Return exactly 2 concise warnings about overspending or easy cutbacks. Keep each warning to one sentence and do not use markdown formatting.
+5. **Spending Warnings**: Return exactly 2 concise warnings about overspending or easy cutbacks. Keep each warning to one sentence and do not use markdown formatting.
 
 IMPORTANT BUDGET RULE: The total suggested_budget (needs + wants + savings) must NEVER exceed the monthly_income_estimate.
 - monthly_income_estimate should ONLY include regular recurring income (salary, wages, benefits) — NOT one-off deposits, transfers from other accounts, refunds, or irregular lump sums.
@@ -1055,6 +1221,10 @@ RESPOND IN VALID JSON ONLY. No markdown, no code fences, no explanatory text. Ke
 {
   "subscriptions": [
     { "name": "Netflix", "amount": 15.99, "frequency": "monthly", "last_transaction_date": "2026-03-15", "next_due_date": "2026-04-15", "billing_day": 15 }
+  ],
+  "observed_spending": [
+    { "category": "Housing", "monthly_average": 950.00 },
+    { "category": "Food", "monthly_average": 412.30 }
   ],
   "suggested_budget": {
     "needs":   { "total": 0, "categories": { "Housing": 0, "Bills": 0, "Food": 0, "Transport": 0 } },
@@ -1123,6 +1293,10 @@ RESPOND IN VALID JSON ONLY. No markdown, no code fences, no explanatory text. Ke
 Analyze ${fileCount > 1 ? `these ${fileCount} bank statements` : 'this bank statement'} and return:
 {
   "subscriptions": [{ "name": "", "amount": 0, "frequency": "monthly", "last_transaction_date": null, "next_due_date": null, "billing_day": null }],
+  "observed_spending": [
+    { "category": "Housing", "monthly_average": 950.00 },
+    { "category": "Food", "monthly_average": 412.30 }
+  ],
   "suggested_budget": {
     "needs":   { "total": 0, "categories": { "Housing": 0, "Bills": 0, "Food": 0, "Transport": 0 } },
     "wants":   { "total": 0, "categories": { "Food": 0, "Entertainment": 0, "Shopping": 0 } },
@@ -1253,6 +1427,72 @@ ${readableText ? `\nTRANSACTION DATA:\n${readableText.slice(0, 4000)}` : ''}`;
                     }
                 }
             }
+        }
+
+        // ── 6c. Scoring inputs + evidence ────────────────────────────────────
+        // Whenever we have real parsed rows (CSV/text imports), the score's
+        // input is computed HERE from the transactions rather than inferred by
+        // the model from its own budget — arithmetic over the same rows every
+        // time. A PDF-only run has no parsed rows, so these stay absent and the
+        // client falls back to folding suggested_budget and hides the confidence
+        // chip rather than inventing one.
+        if (parsedTransactions.length > 0) {
+            // Real rows beat anything the model inferred.
+            analysis.observed_spending = observedSpendingFor(parsedTransactions);
+            analysis.months_covered = monthCountFor(parsedTransactions);
+            analysis.transaction_count = parsedTransactions.length;
+        } else if (!Array.isArray(analysis.observed_spending) || analysis.observed_spending.length === 0) {
+            // PDF-only run and the model skipped observed_spending: fall back to
+            // its budget split, which is at least category-shaped.
+            const fallback: { category: string; monthly_average: number }[] = [];
+            for (const bucket of ['needs', 'wants', 'savings'] as const) {
+                for (const [category, amount] of Object.entries(analysis.suggested_budget?.[bucket]?.categories ?? {})) {
+                    const value = Math.abs(Number(amount) || 0);
+                    if (value > 0) fallback.push({ category, monthly_average: value });
+                }
+            }
+            if (fallback.length > 0) analysis.observed_spending = fallback;
+        }
+        // Normalise whatever we ended up with: one row per category, sorted.
+        if (Array.isArray(analysis.observed_spending)) {
+            const totals: Record<string, number> = {};
+            for (const row of analysis.observed_spending) {
+                const category = String(row?.category ?? '') || 'Other';
+                const amount = Math.abs(Number(row?.monthly_average) || 0);
+                if (amount > 0) totals[category] = (totals[category] ?? 0) + amount;
+            }
+            analysis.observed_spending = Object.entries(totals)
+                .map(([category, total]) => ({ category, monthly_average: Math.round(total * 100) / 100 }))
+                .sort((a, b) => a.category.localeCompare(b.category));
+        }
+
+        // Repair a zeroed category split rather than shipping it. Seen live
+        // 2026-07-26: bucket totals of 1100/660/440 with every category at 0,
+        // which downstream read as "spent nothing, saved everything" and scored
+        // a confident 98. Categories are re-derived from observed spending —
+        // the statement's own numbers — and then re-fitted to income exactly as
+        // the model was told to do.
+        const observedRows = Array.isArray(analysis.observed_spending) ? analysis.observed_spending : [];
+        if (budgetCategoriesAreEmpty(analysis.suggested_budget) && observedRows.length > 0) {
+            console.warn('[analyze-bank-statement] zeroed budget categories — rebuilding from observed_spending', {
+                categories: observedRows.length,
+            });
+            const rebuilt = budgetFromObservedSpending(observedRows);
+            const income = Number(analysis.monthly_income_estimate) || 0;
+            const total = rebuilt.needs.total + rebuilt.wants.total + rebuilt.savings.total;
+            if (income > 0 && total > income) {
+                const scale = income / total;
+                for (const bucket of ['needs', 'wants', 'savings'] as const) {
+                    rebuilt[bucket].total = Math.round(rebuilt[bucket].total * scale);
+                    for (const key of Object.keys(rebuilt[bucket].categories)) {
+                        rebuilt[bucket].categories[key] = Math.round(rebuilt[bucket].categories[key] * scale);
+                    }
+                }
+            }
+            analysis.suggested_budget = rebuilt;
+        }
+        for (const sub of analysis.subscriptions) {
+            (sub as Record<string, unknown>).monthly_amount = monthlyEquivalent(sub.amount, sub.frequency);
         }
 
         // ── 7. RETURN ANALYSIS TO FRONTEND ───────────────────────────────────

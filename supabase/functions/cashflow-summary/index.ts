@@ -46,6 +46,11 @@ interface ProfileRow {
      *  calendar day through this (see dayNumberInZone) — this function runs in
      *  UTC, the user does not. */
     timezone: string | null;
+    /** Whether targets may hold money back out of the daily number.
+     *  NULL/absent = reserve, matching the column default and the behaviour
+     *  before the column existed. The identical gate lives in
+     *  lib/safeToSpend.ts (`reserveForTargets`); change one, change both. */
+    sts_reserve_basis: boolean | null;
 }
 
 interface TransactionRow {
@@ -1062,7 +1067,7 @@ Deno.serve(async (req: Request) => {
         const { data: profile, error: profileErr } = await ctx.serviceClient
             .from('profiles')
             .select(
-                'id, pay_day, next_payday, working_days_only, pay_frequency, monthly_income, stretch_horizon_days, currency_code, timezone',
+                'id, pay_day, next_payday, working_days_only, pay_frequency, monthly_income, stretch_horizon_days, currency_code, timezone, sts_reserve_basis',
             )
             .eq('id', ctx.user.id)
             .maybeSingle();
@@ -1201,9 +1206,16 @@ Deno.serve(async (req: Request) => {
                 (profile as ProfileRow).timezone ?? null,
             );
 
+        // Gates only the SUBTRACTION, never the computation — the mirror of
+        // `reserveForTargets` in lib/safeToSpend.ts. Anything other than an
+        // explicit false reserves, so a missing column or an older row can
+        // never quietly inflate the number this endpoint reports.
+        const reserveForTargets = (profile as ProfileRow).sts_reserve_basis !== false;
+        const goalReserveAppliedMinor = reserveForTargets ? goalReserve.appliedMinor : 0;
+
         const safeToSpendPerDayMinor = preGoalPerDayMinor == null
             ? null
-            : Math.max(0, preGoalPerDayMinor - goalReserve.appliedMinor);
+            : Math.max(0, preGoalPerDayMinor - goalReserveAppliedMinor);
 
         return json({
             cycle,
@@ -1234,7 +1246,14 @@ Deno.serve(async (req: Request) => {
             // targets asked for more per day than half the allowance, and the
             // client can say so instead of quietly under-reserving.
             goalReserve: {
-                perDayMinor: goalReserve.appliedMinor,
+                // What was ACTUALLY subtracted — 0 when the user has opted out.
+                // Reconcile safeToSpendPerDayMinor against this, never against
+                // wouldApplyPerDayMinor. Mirrors goalReservePerDay on the client.
+                perDayMinor: goalReserveAppliedMinor,
+                // What the reservation WOULD hold back if switched back on, so
+                // the choice can be presented with its price attached.
+                wouldApplyPerDayMinor: goalReserve.appliedMinor,
+                applied: reserveForTargets && goalReserve.appliedMinor > 0,
                 requestedPerDayMinor: goalReserve.requestedMinor,
                 capPerDayMinor: goalReserve.capMinor,
                 capped: goalReserve.capped,

@@ -32,6 +32,27 @@ interface NotifyPayload {
     referee_display_name: string;
 }
 
+// Referrer reward tier — mirrors redeem_referral's 14/7/7 over three referrals
+// (see 20260724120000_referral_three_friend_tiered_cap.sql) and
+// REFERRAL_* in lib/referral.ts. Past the third referral the referrer earns
+// nothing, so the push drops the reward line rather than promising days.
+const MAX_REWARDED_REFERRALS = 3;
+const FIRST_REFERRAL_DAYS = 14;
+const EXTRA_REFERRAL_DAYS = 7;
+
+function rewardDaysForNthReferral(n: number): number {
+    if (n === 1) return FIRST_REFERRAL_DAYS;
+    if (n > 1 && n <= MAX_REWARDED_REFERRALS) return EXTRA_REFERRAL_DAYS;
+    return 0;
+}
+
+function referralPushBody(refereeName: string, rewardDays: number): string {
+    if (rewardDays <= 0) {
+        return `${refereeName} just joined from your invite — they're on Pro for 14 days.`;
+    }
+    return `${refereeName} just joined from your invite — that's ${rewardDays} more days of Pro for you.`;
+}
+
 // The DB trigger authenticates with the dedicated low-privilege
 // referral_notify_secret (system_config_secrets — same pattern as
 // notify-goal-chat-message); the service-role key is also accepted for
@@ -61,6 +82,16 @@ Deno.serve(async (req: Request) => {
 
         if (!referrerId) return json({ error: 'Missing referrer_id' }, 400);
 
+        // pg_net dispatches the trigger's POST after the referee's claim commits,
+        // so this count already includes them — it is the referral's 1-based
+        // position in the referrer's tier. A failed count falls back to 0 days,
+        // which yields the reward-free copy rather than an inflated promise.
+        const { count: referralCount } = await serviceClient
+            .from('profiles')
+            .select('id', { count: 'exact', head: true })
+            .eq('referred_by', referrerId);
+        const rewardDays = rewardDaysForNthReferral(referralCount ?? 0);
+
         const { data: tokens } = await serviceClient
             .from('push_tokens')
             .select('token')
@@ -70,7 +101,7 @@ Deno.serve(async (req: Request) => {
             to: t.token,
             sound: 'default',
             title: 'Your invite worked! 🎉',
-            body: `${refereeName} just joined from your invite — you both get 14 days of Pro.`,
+            body: referralPushBody(refereeName, rewardDays),
             data: {
                 type: 'referral_reward',
                 referrer_id: referrerId,
