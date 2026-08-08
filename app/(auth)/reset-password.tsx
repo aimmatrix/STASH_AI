@@ -172,34 +172,39 @@ export default function ResetPasswordScreen() {
             return;
         }
 
+        // try/finally: a throw (network drop, supabase-js rethrow) previously
+        // left `saving` stuck true and the button dead for the rest of the screen.
         setSaving(true);
-        const { error: updateErr } = await supabase.auth.updateUser({ password });
-        setSaving(false);
+        try {
+            const { error: updateErr } = await supabase.auth.updateUser({ password });
 
-        if (updateErr) {
-            // If the recovery session lapsed while the user sat on this screen,
-            // updateUser fails with a session/JWT error rather than a validation
-            // one. Surface the dedicated "expired" state (with a "Request a New
-            // Link" CTA) instead of a dead-end raw error. Validation errors
-            // (weak password, etc.) keep the user here with the message.
-            if (isRecoverySessionGone(updateErr)) {
-                endPasswordRecovery();
-                setPhase('invalid');
+            if (updateErr) {
+                // If the recovery session lapsed while the user sat on this screen,
+                // updateUser fails with a session/JWT error rather than a validation
+                // one. Surface the dedicated "expired" state (with a "Request a New
+                // Link" CTA) instead of a dead-end raw error. Validation errors
+                // (weak password, etc.) keep the user here with the message.
+                if (isRecoverySessionGone(updateErr)) {
+                    endPasswordRecovery();
+                    setPhase('invalid');
+                    return;
+                }
+                setError(updateErr.message);
                 return;
             }
-            setError(updateErr.message);
-            return;
-        }
 
-        // Password is set. Drop the recovery session FIRST, keeping the guard set
-        // across signOut so a concurrent TOKEN_REFRESHED can't be adopted as a
-        // login mid-teardown (SIGNED_OUT carries a null user, so it's processed
-        // normally regardless of the flag). Then release the guard. The user logs
-        // in fresh with the new password instead of landing in the app
-        // half-authenticated.
-        await supabase.auth.signOut().catch(() => {});
-        endPasswordRecovery();
-        setPhase('done');
+            // Password is set. Drop the recovery session FIRST, keeping the guard set
+            // across signOut so a concurrent TOKEN_REFRESHED can't be adopted as a
+            // login mid-teardown (SIGNED_OUT carries a null user, so it's processed
+            // normally regardless of the flag). Then release the guard. The user logs
+            // in fresh with the new password instead of landing in the app
+            // half-authenticated.
+            await supabase.auth.signOut().catch(() => {});
+            endPasswordRecovery();
+            setPhase('done');
+        } finally {
+            setSaving(false);
+        }
     };
 
     const renderBody = () => {

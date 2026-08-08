@@ -33,6 +33,14 @@
     {
       "source": "/no-job",
       "destination": "/no-job.html"
+    },
+    {
+      "source": "/reset-password",
+      "destination": "/reset-password.html"
+    },
+    {
+      "source": "/reset-password/(.*)",
+      "destination": "/reset-password.html"
     }
   ],
   "headers": [

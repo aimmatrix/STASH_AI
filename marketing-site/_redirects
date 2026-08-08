@@ -18,3 +18,9 @@
 
 # "No job? Perfect." landing page — the no-income positioning entry point.
 /no-job    /no-job.html    200
+
+# Password-recovery landing. HTTPS fallback for the Supabase reset email: the
+# page forwards the #access_token / ?code params into stashai://reset-password
+# and, failing that, explains the in-app 6-digit-code wizard.
+/reset-password      /reset-password.html    200
+/reset-password/*    /reset-password.html    200
