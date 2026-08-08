@@ -41,7 +41,8 @@ export default function PersonalDetailsScreen() {
     const { user, username, usernameLastChangedAt, nickname, nicknameLastChangedAt } = useAuth();
 
     // OAuth-only accounts (Google/Apple) have no password to re-verify — the
-    // email and password sheets explain that instead of asking for one.
+    // email sheet explains that, and the password sheet offers the emailed-code
+    // "set a password" flow instead.
     // Defaults to true when identities are missing (older cached sessions): a
     // password user must never be locked out of the form, and a wrong-password
     // error is the safe failure mode.
