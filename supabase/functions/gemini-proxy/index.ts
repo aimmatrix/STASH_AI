@@ -1035,10 +1035,12 @@ OUTPUT (always this exact shape):
                         // a compliance memo. Only the flag-gated roast turn is
                         // affected — every other request keeps 0.4 exactly.
                         temperature: roastMode ? 0.9 : 0.4,
-                        // Roast turns get headroom: a 3-paragraph roast inside the
-                        // JSON envelope was hitting 2048 and truncating text_reply
-                        // mid-word (sim-verified 2026-08-08). Non-roast unchanged.
-                        maxOutputTokens: roastMode ? 4096 : 2048,
+                        // Roast turns get headroom: at temp 0.9 the envelope was
+                        // still hitting MAX_TOKENS at 4096 (sim-verified twice,
+                        // 2026-08-08 — the client's bug-191 salvage then renders a
+                        // mid-word text_reply). 8192 matches every other JSON
+                        // action that had this failure mode. Non-roast unchanged.
+                        maxOutputTokens: roastMode ? 8192 : 2048,
                         responseMimeType: 'application/json',
                         // gemini-2.5-flash spends output tokens on hidden thinking
                         // first; with a JSON cap + large Atlas prompt it can hit
