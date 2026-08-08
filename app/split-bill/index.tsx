@@ -9,6 +9,7 @@ import {
     CheckCircle2,
     Clock,
     Crown,
+    HandCoins,
     Plus,
     Receipt,
     ScanLine,
@@ -41,6 +42,12 @@ export default function SplitBillsListScreen() {
     // Creating and settling a split bill is FREE. Only the AI receipt-scan is Pro.
     const handleCreatePress = () => {
         router.push('/split-bill/create');
+    };
+
+    // An IOU is just a one-person split bill — same table, same settle sheet,
+    // same payment history. This is only a shorter road to it.
+    const handleIouPress = () => {
+        router.push('/split-bill/iou' as any);
     };
 
     const handleScanPress = () => {
@@ -154,6 +161,24 @@ export default function SplitBillsListScreen() {
                     contentContainerStyle={styles.list}
                     refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={C.emerald} />}
                     ListHeaderComponent={
+                        <View>
+                        <Pressable
+                            onPress={handleIouPress}
+                            style={styles.iouCard}
+                            accessibilityRole="button"
+                            accessibilityLabel="Add a quick IOU"
+                        >
+                            <HandCoins size={18} color={C.emerald} />
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.iouTitle}>Quick IOU</Text>
+                                {/* No hardcoded currency in copy — this screen
+                                    serves every storefront. */}
+                                <Text style={styles.iouSub}>
+                                    One friend, one amount. Settle it in parts later.
+                                </Text>
+                            </View>
+                            <ArrowRight size={16} color={C.muted} />
+                        </Pressable>
                         <View style={styles.joinCard}>
                             <Text style={styles.joinLabel}>Have an invite code?</Text>
                             <View style={styles.joinRow}>
@@ -180,6 +205,7 @@ export default function SplitBillsListScreen() {
                                     <ArrowRight size={14} color={C.bg} />
                                 </Pressable>
                             </View>
+                        </View>
                         </View>
                     }
                     ListEmptyComponent={
@@ -261,6 +287,19 @@ const styles = StyleSheet.create({
         padding: 14,
         marginBottom: 16,
     },
+    iouCard: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        backgroundColor: C.surface,
+        borderRadius: 12,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: C.border,
+        padding: 14,
+        marginBottom: 12,
+    },
+    iouTitle: { color: C.text, fontSize: 15, fontWeight: '600' },
+    iouSub: { color: C.muted, fontSize: 12, marginTop: 2 },
     joinLabel: { color: C.muted, fontSize: 12, marginBottom: 8 },
     joinRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     joinInput: {

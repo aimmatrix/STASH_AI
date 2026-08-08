@@ -40,7 +40,7 @@ Deno.serve(async (req: Request) => {
     try {
         const ctx = await requireAuthenticatedUser(req);
         const body = await req.json();
-        const { participantId, method, paymentReference, action } = body;
+        const { participantId, method, paymentReference, action, amount, note, idempotencyKey } = body;
 
         if (!participantId || typeof participantId !== 'string') {
             throw new AuthError(400, 'participantId required');
@@ -48,7 +48,7 @@ Deno.serve(async (req: Request) => {
 
         const { data: row, error: fetchErr } = await ctx.serviceClient
             .from('split_bill_participants')
-            .select('id, split_bill_id, user_id, status, split_bills!inner(creator_id, status)')
+            .select('id, split_bill_id, user_id, status, pending_amount, split_bills!inner(creator_id, status)')
             .eq('id', participantId)
             .maybeSingle();
 
@@ -65,7 +65,9 @@ Deno.serve(async (req: Request) => {
 
             const { error: rejectErr } = await ctx.serviceClient
                 .from('split_bill_participants')
-                .update({ proof_status: 'rejected' })
+                // Clear the declared amount too — a rejected proof must not
+                // leave a pending figure behind for the next confirm to apply.
+                .update({ proof_status: 'rejected', pending_amount: null, pending_amount_local: null })
                 .eq('id', participantId);
 
             if (rejectErr) {
@@ -93,23 +95,65 @@ Deno.serve(async (req: Request) => {
             });
         }
 
+        // PARTIAL PAYMENTS: `amount` is optional and denominated in the BILL
+        // currency. Omit it to settle the whole remainder (legacy behaviour).
+        // The clamp to the outstanding balance happens server-side in
+        // apply_split_payment — we only reject values that aren't money.
+        let partialAmount: number | null = null;
+        if (amount !== undefined && amount !== null && amount !== '') {
+            const n = Number(amount);
+            if (!Number.isFinite(n) || n <= 0) {
+                throw new AuthError(400, 'amount must be a positive number');
+            }
+            partialAmount = n;
+        }
+
+        // When the creditor confirms a settle the debtor DECLARED (the
+        // no-screenshot handshake), honour the declared amount rather than
+        // silently settling the whole share. pending_amount is NULL for a
+        // plain full-settle, so this collapses to the legacy behaviour.
+        if (partialAmount === null) {
+            const declared = Number((row as { pending_amount?: number | null }).pending_amount ?? 0);
+            if (Number.isFinite(declared) && declared > 0) partialAmount = declared;
+        }
+
         const result = await markParticipantPaid(ctx.serviceClient, {
             participantId,
             method,
             paymentReference: paymentReference ?? null,
+            amount: partialAmount,
+            note: typeof note === 'string' && note.trim() ? note.trim().slice(0, 280) : null,
+            idempotencyKey: typeof idempotencyKey === 'string' && idempotencyKey
+                ? idempotencyKey.slice(0, 100)
+                : null,
+            createdBy: ctx.user.id,
         });
 
         if (result.alreadyPaid) {
-            return new Response(JSON.stringify({ ok: true, alreadyPaid: true }), {
-                status: 200,
-                headers: { ...cors, 'Content-Type': 'application/json' },
-            });
+            return new Response(
+                JSON.stringify({
+                    ok: true,
+                    alreadyPaid: true,
+                    amountPaid: result.amountPaid,
+                    remainingAmount: result.remainingAmount,
+                    fullyPaid: result.fullyPaid,
+                }),
+                { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } },
+            );
         }
 
-        return new Response(JSON.stringify({ ok: true }), {
-            status: 200,
-            headers: { ...cors, 'Content-Type': 'application/json' },
-        });
+        return new Response(
+            JSON.stringify({
+                ok: true,
+                appliedAmount: result.appliedAmount,
+                amountPaid: result.amountPaid,
+                remainingAmount: result.remainingAmount,
+                fullyPaid: result.fullyPaid,
+                billCompleted: result.billCompleted,
+                paymentId: result.paymentId,
+            }),
+            { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } },
+        );
     } catch (err) {
         console.error('[splitbill-mark-paid] error:', err instanceof Error ? err.message : err);
         if (err instanceof AuthError) return authErrorResponse(err, cors);

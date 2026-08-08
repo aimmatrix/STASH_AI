@@ -105,15 +105,26 @@ Deno.serve(async (req: Request) => {
     if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
     try {
         const ctx = await requireAuthenticatedUser(req);
-        const { participantId, proofPath, settleRail, reference } = await req.json();
+        const { participantId, proofPath, settleRail, reference, amountLocal, note } = await req.json();
         if (!participantId || typeof participantId !== 'string') throw new AuthError(400, 'participantId required');
+        // PARTIAL PAYMENTS: the settle sheet shows the debtor their share in
+        // THEIR currency, so the amount arrives denominated in currency_code.
+        // Converting to the bill currency stays server-side (fx_rate_locked is
+        // the frozen accept-time rate) — the client never does money math.
+        let declaredLocal: number | null = null;
+        if (amountLocal !== undefined && amountLocal !== null && amountLocal !== '') {
+            const n = Number(amountLocal);
+            if (!Number.isFinite(n) || n <= 0) throw new AuthError(400, 'amountLocal must be a positive number');
+            declaredLocal = n;
+        }
+        const trimmedNote = typeof note === 'string' && note.trim() ? note.trim().slice(0, 280) : null;
         const rail = settleRail && VALID_RAILS.has(settleRail) ? settleRail : 'bank';
         const ref = typeof reference === 'string' && reference.trim() ? reference.trim() : null;
         const haveProofPath = typeof proofPath === 'string' && !!proofPath.trim();
 
         const { data: row, error: fetchErr } = await ctx.serviceClient
             .from('split_bill_participants')
-            .select('id, split_bill_id, user_id, amount_owed, amount_owed_local, currency_code, status, payment_reference, split_bills!inner(creator_id, status, currency)')
+            .select('id, split_bill_id, user_id, amount_owed, amount_owed_local, amount_paid, amount_paid_local, fx_rate_locked, currency_code, status, payment_reference, split_bills!inner(creator_id, status, currency)')
             .eq('id', participantId)
             .maybeSingle();
         if (fetchErr || !row) throw new AuthError(404, 'Participant not found');
@@ -149,17 +160,56 @@ Deno.serve(async (req: Request) => {
             );
         }
 
+        // ── Remaining balance + the declared (partial) amount ───────────────
+        // Everything below works off what is STILL OUTSTANDING, not the full
+        // share, so a debtor paying the second of three instalments is judged
+        // against the right figure.
+        const fxRate = Number((row as { fx_rate_locked?: number | null }).fx_rate_locked ?? 1) || 1;
+        const owedTotalLocal = Number(
+            (row as { amount_owed_local?: number | null }).amount_owed_local ?? row.amount_owed,
+        );
+        const paidSoFarLocal = Number((row as { amount_paid_local?: number | null }).amount_paid_local ?? 0);
+        const remainingLocal = Math.max(0, owedTotalLocal - paidSoFarLocal);
+        // Clamp the declaration to what is left — the RPC clamps again, this
+        // is just so the OCR comparison and the stored pending amount agree.
+        const declaredLocalClamped =
+            declaredLocal !== null ? Math.min(declaredLocal, remainingLocal) : null;
+        // A declaration that clamps to <= 0 means there is nothing left to pay
+        // (e.g. the bill was edited down after an earlier instalment). Writing
+        // 0 would violate CHECK (pending_amount > 0), so treat it exactly like
+        // an already-settled share.
+        if (declaredLocal !== null && !(declaredLocalClamped !== null && declaredLocalClamped > 0)) {
+            return new Response(
+                JSON.stringify({ ok: true, proofStatus: 'verified', paid: true, alreadyPaid: true }),
+                { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } },
+            );
+        }
+        const declaredBill =
+            declaredLocalClamped !== null ? declaredLocalClamped / fxRate : null;
+
         const rec: Record<string, unknown> = { proof_status: 'submitted', settle_rail: rail };
         if (haveProofPath) rec.proof_url = proofPath;
         if (ref && !(row as { payment_reference?: string | null }).payment_reference) {
             rec.payment_reference = ref;
         }
+        // Carry the declared amount to the creditor's Confirm step. ALWAYS
+        // written (null on a full settle) — leaving the columns untouched let a
+        // stale declared amount from an earlier partial survive a later full
+        // settle, and splitbill-mark-paid would then apply that smaller figure.
+        rec.pending_amount = declaredBill;
+        rec.pending_amount_local = declaredLocalClamped;
         const { error: proofErr } = await ctx.serviceClient.from('split_bill_participants').update(rec).eq('id', participantId);
         if (proofErr) throw new AuthError(500, `Could not record proof: ${proofErr.message}`);
 
         if (!haveProofPath) {
             return new Response(
-                JSON.stringify({ ok: true, proofStatus: 'submitted', paid: false }),
+                JSON.stringify({
+                    ok: true,
+                    proofStatus: 'submitted',
+                    paid: false,
+                    declaredAmountLocal: declaredLocalClamped,
+                    remainingAmountLocal: remainingLocal,
+                }),
                 { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } },
             );
         }
@@ -187,7 +237,11 @@ Deno.serve(async (req: Request) => {
         const b64 = bytesToBase64(bytes);
         const ocr = await ocrPaymentScreenshot(b64, mime);
 
-        const owedLocal = Number((row as { amount_owed_local?: number }).amount_owed_local ?? row.amount_owed);
+        // Compare the OCR'd figure against what this payment CLAIMS to be:
+        // the declared partial amount when there is one, otherwise everything
+        // still outstanding. Judging a £10 instalment against a £30 share
+        // would fail every partial payment's auto-verify.
+        const owedLocal = declaredLocalClamped ?? (remainingLocal > 0 ? remainingLocal : Number(row.amount_owed));
         // owedLocal is in the participant's locked currency, so the OCR'd
         // currency must be compared against THAT, not the bill currency —
         // otherwise cross-currency debtors can never auto-verify.
@@ -203,15 +257,30 @@ Deno.serve(async (req: Request) => {
         if (verified) {
             const paymentMethod = rail === 'cash' ? 'cash' : 'pis';
             try {
-                await markParticipantPaid(ctx.serviceClient, {
+                const applied = await markParticipantPaid(ctx.serviceClient, {
                     participantId,
                     method: paymentMethod,
                     paymentReference: ref ?? (row as { payment_reference?: string | null }).payment_reference ?? null,
                     settleRail: rail,
                     proofStatus: 'verified',
+                    // null → settle the whole remainder (legacy full settle).
+                    amount: declaredBill,
+                    note: trimmedNote,
+                    // OCR verification is idempotent per proof: re-submitting
+                    // the same screenshot must not stack a second payment.
+                    idempotencyKey: `proof:${proofPath}`,
+                    createdBy: ctx.user.id,
                 });
                 return new Response(
-                    JSON.stringify({ ok: true, proofStatus: 'verified', paid: true }),
+                    JSON.stringify({
+                        ok: true,
+                        proofStatus: 'verified',
+                        // `paid` has always meant "this participant is settled",
+                        // so a partial payment must NOT report true.
+                        paid: applied.fullyPaid,
+                        appliedAmount: applied.appliedAmount,
+                        remainingAmount: applied.remainingAmount,
+                    }),
                     { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } },
                 );
             } catch (e) {

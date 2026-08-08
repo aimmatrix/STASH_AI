@@ -15,9 +15,11 @@ import {
     type SettleRail,
     type BankFieldKey,
 } from '../lib/settleRails';
-import { formatSplitAmount } from '../lib/splitBill';
+import { formatSplitAmount, formatSplitAmountIsolated } from '../lib/splitBill';
+import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { Analytics } from '../lib/analytics';
-import { translateUiString } from '../lib/i18n/translationStore';
+import { translateUiString, fillTokens } from '../lib/i18n/translationStore';
+import { TextInput } from './TextInput';
 
 const C = { bg: '#111827', surface: '#1F2937', border: '#374151', text: '#F9FAFB', muted: '#9CA3AF', emerald: '#10B981', amber: '#F59E0B' };
 
@@ -32,23 +34,53 @@ const RAIL_META: Record<Exclude<SettleRail, 'bank'>, { cta: string }> = {
 export interface SettleUpSheetRef { open: () => void; close: () => void; }
 interface Props {
     methods: SettleMethod[];
+    /**
+     * Amount still OUTSTANDING, in `currency`. This is what the sheet defaults
+     * the payment to and what a partial amount is clamped against — not the
+     * full share (see `totalOwed`).
+     */
     amount: number;
     currency: string;
     billCurrency: string;
     fxRateLocked: number;
     reference: string;
-    onPaid: (rail: SettleRail, proof?: { uri: string; mime: string }) => void | Promise<void>;
+    /** Full share, so the sheet can say "pay X of Y". Defaults to `amount`. */
+    totalOwed?: number;
+    /** Already settled on this share, in `currency`. */
+    alreadyPaid?: number;
+    /** Set false to hide the amount field entirely (forces a full settle). */
+    allowPartial?: boolean;
+    /**
+     * `amountLocal` is what the user chose to pay, in `currency`. It is
+     * undefined when they're settling the whole remainder, which keeps the
+     * legacy full-settle call shape intact.
+     */
+    onPaid: (
+        rail: SettleRail,
+        proof?: { uri: string; mime: string },
+        amountLocal?: number,
+    ) => void | Promise<void>;
     onPickProof?: () => Promise<{ uri: string; mime: string } | null>;
     submitting?: boolean;
 }
 
 export const SettleUpSheet = forwardRef<SettleUpSheetRef, Props>(function SettleUpSheet(
-    { methods, amount, currency, billCurrency, fxRateLocked, reference, onPaid, onPickProof, submitting }, ref) {
+    { methods, amount, currency, billCurrency, fxRateLocked, reference, totalOwed, alreadyPaid,
+      allowPartial = true, onPaid, onPickProof, submitting }, ref) {
     const sheetRef = useRef<BottomSheet>(null);
     const [chosenRail, setChosenRail] = useState<SettleRail | null>(null);
     const [proof, setProof] = useState<{ uri: string; mime: string } | null>(null);
     const [railWarning, setRailWarning] = useState<string | null>(null);
     const [equivalentNote, setEquivalentNote] = useState<string | null>(null);
+    // Empty string = "the whole remainder". We deliberately do NOT prefill the
+    // field with the remainder: a prefilled numeric input is a trap on mobile
+    // (tap to edit, keyboard opens at the end, user appends a digit). The
+    // placeholder shows the default instead, and the CTA states the figure.
+    const [amountText, setAmountText] = useState('');
+
+    const share = totalOwed && totalOwed > 0 ? totalOwed : amount;
+    const paidSoFar = alreadyPaid && alreadyPaid > 0 ? alreadyPaid : 0;
+    const partiallyPaid = paidSoFar > 0;
 
     useImperativeHandle(ref, () => ({
         open: () => {
@@ -56,11 +88,30 @@ export const SettleUpSheet = forwardRef<SettleUpSheetRef, Props>(function Settle
             setProof(null);
             setRailWarning(null);
             setEquivalentNote(null);
+            setAmountText('');
             Analytics.settleSheetOpened();
             sheetRef.current?.expand();
         },
         close: () => sheetRef.current?.close(),
     }));
+
+    // Parse via parseMoneyInput so a comma-decimal keyboard ("12,50" in
+    // de/fr/es/it/nl/tr) isn't silently truncated to 12 or inflated to 1250.
+    const typedAmount = useMemo(() => {
+        const trimmed = amountText.trim();
+        if (!trimmed) return null;
+        const n = parseMoneyInput(trimmed);
+        return Number.isFinite(n) ? n : NaN;
+    }, [amountText]);
+
+    const amountInvalid = typedAmount !== null && (Number.isNaN(typedAmount) || typedAmount <= 0);
+    // Clamp for display only — the server clamps authoritatively.
+    const payNow = typedAmount !== null && !amountInvalid
+        ? Math.min(typedAmount as number, amount)
+        : amount;
+    const overpaying = typedAmount !== null && !amountInvalid && (typedAmount as number) > amount;
+    const remainingAfter = Math.max(0, amount - payNow);
+    const isPartial = remainingAfter > 0;
 
     const snapPoints = useMemo(() => ['70%'], []);
     const renderBackdrop = useCallback((props: BottomSheetBackdropProps) => (
@@ -107,9 +158,18 @@ export const SettleUpSheet = forwardRef<SettleUpSheetRef, Props>(function Settle
     }, [onPickProof]);
 
     const handlePaid = useCallback(() => {
+        if (amountInvalid) {
+            Alert.alert(
+                translateUiString('Enter an amount'),
+                translateUiString('The amount to pay must be greater than zero.'),
+            );
+            return;
+        }
         Analytics.settleSubmitted({ has_proof: !!proof });
-        onPaid(chosenRail ?? 'bank', proof ?? undefined);
-    }, [chosenRail, proof, onPaid]);
+        // Only send an explicit amount when it isn't the full remainder —
+        // omitting it keeps the legacy "settle everything outstanding" path.
+        onPaid(chosenRail ?? 'bank', proof ?? undefined, isPartial ? payNow : undefined);
+    }, [chosenRail, proof, onPaid, amountInvalid, isPartial, payNow]);
 
     const linkMethods = methods.filter((m) => m.kind !== 'bank') as (SettleMethod & { kind: Exclude<SettleRail, 'bank'> })[];
     const bankMethods = methods.filter((m) => m.kind === 'bank');
@@ -119,7 +179,73 @@ export const SettleUpSheet = forwardRef<SettleUpSheetRef, Props>(function Settle
             backdropComponent={renderBackdrop} handleIndicatorStyle={{ backgroundColor: '#4B5563' }} backgroundStyle={{ backgroundColor: C.bg }}>
             <BottomSheetScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
                 <Text style={styles.title}>{translateUiString('Settle up')}</Text>
-                <Text style={styles.amount} translate={false}>{formatSplitAmount(amount, currency)}</Text>
+                <Text style={styles.amount} translate={false}>{formatSplitAmount(payNow, currency)}</Text>
+                {/* Every figure below sits inline with words, so each one goes
+                    through formatSplitAmountIsolated — an un-isolated symbol+
+                    number next to Arabic text reorders and reads backwards. */}
+                {partiallyPaid && (
+                    <Text style={styles.shareLine} translate={false}>
+                        {fillTokens(
+                            translateUiString('{paid} of {total} already paid · {left} left'),
+                            {
+                                '{paid}': formatSplitAmountIsolated(paidSoFar, currency),
+                                '{total}': formatSplitAmountIsolated(share, currency),
+                                '{left}': formatSplitAmountIsolated(amount, currency),
+                            },
+                        )}
+                    </Text>
+                )}
+                {allowPartial && amount > 0 && (
+                    <View style={styles.amountCard}>
+                        <Text style={styles.amountLabel}>{translateUiString('Amount to pay')}</Text>
+                        <View style={styles.amountInputRow}>
+                            <TextInput
+                                style={styles.amountInput}
+                                value={amountText}
+                                onChangeText={setAmountText}
+                                placeholder={formatSplitAmount(amount, currency)}
+                                placeholderTextColor={C.muted}
+                                keyboardType="decimal-pad"
+                                inputMode="decimal"
+                                returnKeyType="done"
+                                accessibilityLabel={translateUiString('Amount to pay')}
+                            />
+                            {amountText.trim().length > 0 && (
+                                <Pressable
+                                    onPress={() => setAmountText('')}
+                                    style={styles.payFullBtn}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={translateUiString('Pay the full remaining balance')}
+                                >
+                                    <Text style={styles.payFullText}>{translateUiString('Pay in full')}</Text>
+                                </Pressable>
+                            )}
+                        </View>
+                        {amountInvalid ? (
+                            <Text style={styles.warning}>
+                                {translateUiString('The amount to pay must be greater than zero.')}
+                            </Text>
+                        ) : overpaying ? (
+                            <Text style={styles.warning} translate={false}>
+                                {fillTokens(
+                                    translateUiString("That's more than you owe — we'll cap it at {left}."),
+                                    { '{left}': formatSplitAmountIsolated(amount, currency) },
+                                )}
+                            </Text>
+                        ) : (
+                            <Text style={styles.amountHint} translate={false}>
+                                {fillTokens(
+                                    translateUiString('Paying {pay} of {left} · {after} left after this'),
+                                    {
+                                        '{pay}': formatSplitAmountIsolated(payNow, currency),
+                                        '{left}': formatSplitAmountIsolated(amount, currency),
+                                        '{after}': formatSplitAmountIsolated(remainingAfter, currency),
+                                    },
+                                )}
+                            </Text>
+                        )}
+                    </View>
+                )}
                 <Pressable onPress={() => copy(reference, 'Reference')} style={styles.refRow} accessibilityRole="button" accessibilityLabel={`${translateUiString('Copy reference')} ${reference}`}>
                     <View style={{ flex: 1 }}>
                         <Text style={styles.refLabel}>{translateUiString('Payment reference')}</Text>
@@ -176,10 +302,25 @@ export const SettleUpSheet = forwardRef<SettleUpSheetRef, Props>(function Settle
                 <Pressable onPress={handlePaid} disabled={!!submitting}
                     style={({ pressed }) => [styles.ctaWrap, pressed && !submitting && styles.pressed]} accessibilityRole="button" accessibilityLabel={translateUiString("I've paid — mark awaiting confirmation")}>
                     <View style={[styles.cta, submitting && styles.ctaDisabled]}>
-                        {submitting ? <ActivityIndicator color="#051310" /> : <><Check size={16} color="#051310" strokeWidth={2.5} /><Text style={styles.ctaText}>{translateUiString("I've paid")}</Text></>}
+                        {submitting ? <ActivityIndicator color="#051310" /> : (
+                            <>
+                                <Check size={16} color="#051310" strokeWidth={2.5} />
+                                <Text style={styles.ctaText} translate={false}>
+                                    {isPartial
+                                        ? fillTokens(translateUiString("I've paid {pay}"), {
+                                            '{pay}': formatSplitAmountIsolated(payNow, currency),
+                                        })
+                                        : translateUiString("I've paid")}
+                                </Text>
+                            </>
+                        )}
                     </View>
                 </Pressable>
-                <Text style={styles.ctaSub}>{translateUiString("We'll mark this awaiting confirmation. The bill owner confirms when it lands.")}</Text>
+                <Text style={styles.ctaSub}>
+                    {isPartial
+                        ? translateUiString("We'll log this part-payment and keep the rest outstanding. The bill owner confirms when it lands.")
+                        : translateUiString("We'll mark this awaiting confirmation. The bill owner confirms when it lands.")}
+                </Text>
             </BottomSheetScrollView>
         </BottomSheet>
     );
@@ -193,6 +334,18 @@ const styles = StyleSheet.create({
     refLabel: { fontSize: 11, color: C.muted },
     refValue: { fontSize: 16, color: C.text, fontWeight: '700', letterSpacing: 1, marginTop: 2 },
     empty: { fontSize: 13, color: C.muted, lineHeight: 18, marginBottom: 12 },
+    shareLine: { fontSize: 12, color: C.muted, marginTop: -10, marginBottom: 12 },
+    amountCard: { backgroundColor: C.surface, borderRadius: 12, padding: 14, borderWidth: 1, borderColor: C.border, marginBottom: 14 },
+    amountLabel: { fontSize: 11, color: C.muted, marginBottom: 8 },
+    amountInputRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    amountInput: {
+        flex: 1, backgroundColor: C.bg, color: C.text, borderRadius: 10,
+        paddingHorizontal: 12, paddingVertical: 10, fontSize: 18, fontWeight: '700',
+        borderWidth: 1, borderColor: C.border,
+    },
+    payFullBtn: { paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10, borderWidth: 1, borderColor: C.emerald },
+    payFullText: { color: C.emerald, fontSize: 13, fontWeight: '700' },
+    amountHint: { fontSize: 11, color: C.muted, marginTop: 8, lineHeight: 16 },
     warning: { fontSize: 12, color: C.amber, lineHeight: 17, marginBottom: 10 },
     equivNote: { fontSize: 12, color: C.muted, lineHeight: 17, marginBottom: 10, fontStyle: 'italic' },
     methodWrap: { marginBottom: 10 },

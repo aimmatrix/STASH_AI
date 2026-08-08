@@ -13,6 +13,7 @@ import {
     FunctionsRelayError,
 } from '@supabase/supabase-js';
 import { supabase } from './supabase';
+import { formatIsolatedAmount } from './currencyBidi';
 import type { SettleRail } from './settleRails';
 
 export type SplitBillStatus = 'open' | 'completed' | 'cancelled';
@@ -83,6 +84,46 @@ export interface SplitBillParticipant {
     settle_rail: SettleRail | 'cash' | null;
     proof_url: string | null;
     proof_status: ProofStatus;
+    /**
+     * Amount the debtor DECLARED they paid (bill currency), awaiting the
+     * creditor's confirmation. NULL when there's no outstanding declaration —
+     * confirming then settles the whole remainder, as it always did.
+     *
+     * OPTIONAL because hooks/useSplitBills.ts uses an explicit column list; it
+     * is `undefined` until `pending_amount, pending_amount_local` are added to
+     * that select. Every read site guards with `Number(x || 0)`.
+     */
+    pending_amount?: number | null;
+    /** Same declaration in `currency_code`. Display only. */
+    pending_amount_local?: number | null;
+}
+
+/** One payment against a participant's share (split_payments ledger row). */
+export interface SplitPayment {
+    id: string;
+    participant_id: string;
+    /** Amount in the BILL's currency. */
+    amount: number;
+    currency: string;
+    /** Same payment in the payer's currency. */
+    amount_local: number;
+    currency_local: string;
+    settle_rail: SettleRail | 'cash' | null;
+    payment_method: PaymentMethod | null;
+    payment_reference: string | null;
+    note: string | null;
+    created_at: string;
+}
+
+/**
+ * How much of a participant's share is still outstanding, in the payer's own
+ * currency. Every partial-payment UI figure derives from this — never subtract
+ * `amount_owed - amount_paid` inline, the local/bill denominations differ.
+ */
+export function remainingOwedLocal(p: SplitBillParticipant): number {
+    const owed = Number(p.amount_owed_local || p.amount_owed || 0);
+    const paid = Number(p.amount_paid_local || 0);
+    return Math.max(0, owed - paid);
 }
 
 /**
@@ -269,12 +310,55 @@ export async function respondToSplitBill(input: {
     return invoke('splitbill-respond', input);
 }
 
+export interface MarkPaidResult {
+    ok: boolean;
+    alreadyPaid?: boolean;
+    /** Amount actually applied after server-side clamping (bill currency). */
+    appliedAmount?: number;
+    amountPaid?: number;
+    remainingAmount?: number;
+    fullyPaid?: boolean;
+    billCompleted?: boolean;
+    paymentId?: string | null;
+}
+
+/**
+ * Creditor-side confirm / cash settle.
+ *
+ * `amount` is optional and denominated in the BILL currency. Omit it and the
+ * server settles whatever is still outstanding — or, when the debtor already
+ * declared a partial amount (`pending_amount`), exactly that declaration. The
+ * server clamps in every case, so an over-payment is not expressible.
+ */
 export async function markParticipantPaid(input: {
     participantId: string;
     method: PaymentMethod;
     paymentReference?: string;
-}): Promise<{ ok: boolean }> {
+    amount?: number;
+    note?: string;
+    /** Dedup token — pass one for anything a double-tap could replay. */
+    idempotencyKey?: string;
+}): Promise<MarkPaidResult> {
     return invoke('splitbill-mark-paid', input);
+}
+
+/**
+ * Payment history for a bill. RLS decides the scope: the creator sees every
+ * participant's payments, a participant sees only their own rows.
+ */
+export async function fetchSplitPayments(billId: string): Promise<SplitPayment[]> {
+    const { data, error } = await supabase.rpc('get_split_payments', { p_bill_id: billId });
+    if (error) {
+        throw new EdgeFunctionError({
+            fn: 'get_split_payments',
+            message: error.message || 'Could not load payment history',
+        });
+    }
+    return ((data ?? []) as SplitPayment[]).map((r) => ({
+        ...r,
+        amount: Number(r.amount),
+        amount_local: Number(r.amount_local),
+    }));
 }
 
 export async function rejectParticipantProof(participantId: string): Promise<{ ok: boolean }> {
@@ -392,6 +476,20 @@ export function formatSplitAmount(amount: number, currency: string): string {
     }).format(amount);
 }
 
+/**
+ * `formatSplitAmount` wrapped in a bidi isolate.
+ *
+ * Use this ANY time a money figure sits inline with surrounding words — "£8.00
+ * of £24.00", "£16.00 left". In Arabic (and for AED/OMR symbols generally) an
+ * un-isolated symbol+number pair next to RTL text reorders on screen, which
+ * silently turns "8 of 24" into "24 of 8". The symbol is already inside the
+ * Intl string, so we pass an empty symbol and let currencyBidi supply the
+ * LRI…PDI wrapper only. Never hand-concatenate a symbol and a number.
+ */
+export function formatSplitAmountIsolated(amount: number, currency: string): string {
+    return formatIsolatedAmount('', formatSplitAmount(amount, currency));
+}
+
 // ── Proof of payment — upload a confirmation screenshot + best-effort OCR ──────
 const PROOF_BUCKET = 'split-bill-proofs';
 const MAX_PROOF_B64_CHARS = 7_000_000;
@@ -417,8 +515,16 @@ export async function pickProofScreenshot(): Promise<{ uri: string; mime: string
  */
 export async function settleParticipant(input: {
     billId: string; participantId: string; reference: string; settleRail?: SettleRail; image?: { uri: string; mime: string };
-}): Promise<{ proofStatus: ProofStatus; paid: boolean }> {
-    const { billId, participantId, reference, settleRail, image } = input;
+    /**
+     * PARTIAL PAYMENTS. Amount being settled, in the PAYER's currency (the
+     * figure the settle sheet shows). Omit to settle the whole remainder.
+     * The FX conversion to the bill currency and the clamp both happen
+     * server-side — never convert money on the client.
+     */
+    amountLocal?: number;
+    note?: string;
+}): Promise<{ proofStatus: ProofStatus; paid: boolean; appliedAmount?: number; remainingAmount?: number }> {
+    const { billId, participantId, reference, settleRail, image, amountLocal, note } = input;
     let proofPath: string | undefined;
     if (image) {
         const b64 = await FileSystem.readAsStringAsync(image.uri, { encoding: FileSystem.EncodingType.Base64 });
@@ -434,9 +540,73 @@ export async function settleParticipant(input: {
     // The edge fn downloads the image from storage itself (via proofPath) and
     // validates the path prefix server-side — it no longer accepts an inline
     // imageBase64 payload (see splitbill-submit-proof).
-    const res = await invoke<{ ok: boolean; proofStatus: ProofStatus; paid: boolean }>('splitbill-submit-proof',
-        { participantId, reference, settleRail: settleRail ?? 'bank', proofPath });
-    return { proofStatus: res.proofStatus, paid: res.paid };
+    const res = await invoke<{
+        ok: boolean; proofStatus: ProofStatus; paid: boolean;
+        appliedAmount?: number; remainingAmount?: number;
+    }>('splitbill-submit-proof',
+        { participantId, reference, settleRail: settleRail ?? 'bank', proofPath, amountLocal, note });
+    return {
+        proofStatus: res.proofStatus,
+        paid: res.paid,
+        appliedAmount: res.appliedAmount,
+        remainingAmount: res.remainingAmount,
+    };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// IOU quick-add
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * A one-line "Dan owes me £20" / "I owe Dan £20" IOU.
+ *
+ * Deliberately NOT a parallel table: an IOU is just the degenerate split bill
+ * — one counterparty, one amount — so it reuses `createSplitBill` and shows up
+ * in the same list, the same settle sheet and the same payment history as any
+ * other bill. The only shape difference is participant count.
+ *
+ *   'owed_to_me'   → the friend is the sole debtor; the creator's own share is
+ *                    zero, so no is_self row is sent at all.
+ *   'i_owe_them'   → the creator IS the debtor (is_self) and the friend is the
+ *                    off-app payee, exactly as create.tsx builds it.
+ */
+export async function createIouBill(input: {
+    friendName: string;
+    /** Optional — set when picked from the friend list, so they get a push. */
+    friendUserId?: string | null;
+    amount: number;
+    currency: string;
+    direction: SplitBillDirection;
+    note?: string;
+    /** Falls back to a generic IOU title when the note is empty. */
+    title?: string;
+}): Promise<{ billId: string; inviteCode: string }> {
+    const { friendName, friendUserId, amount, currency, direction, note, title } = input;
+    const name = friendName.trim();
+    const label = (title ?? note ?? '').trim() || (direction === 'owed_to_me' ? `IOU · ${name}` : `IOU · owed to ${name}`);
+
+    if (direction === 'i_owe_them') {
+        // The creator owes an off-app person: one is_self debtor row, and the
+        // friend is recorded as the payee who fronted the money.
+        return createSplitBill({
+            title: label,
+            totalAmount: amount,
+            currency,
+            payeeBankAccountId: null,
+            direction: 'i_owe_them',
+            payeeContactName: name,
+            participants: [{ contactName: 'You', amountOwed: amount, isSelf: true }],
+        });
+    }
+
+    return createSplitBill({
+        title: label,
+        totalAmount: amount,
+        currency,
+        payeeBankAccountId: null,
+        direction: 'owed_to_me',
+        participants: [{ contactName: name, amountOwed: amount, isSelf: false, userId: friendUserId ?? null }],
+    });
 }
 export async function getProofSignedUrl(proofPath: string): Promise<string | null> {
     if (!proofPath) return null;

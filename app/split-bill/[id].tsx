@@ -25,20 +25,24 @@ import { safeGoBack } from '../../lib/navigation';
 import { confirmAction } from '../../lib/webConfirm';
 import { useSplitBills, useSplitBillClaims } from '../../hooks/useSplitBills';
 import {
+    fetchSplitPayments,
     finalizeSplitBill,
     formatSplitAmount,
+    formatSplitAmountIsolated,
     getProofSignedUrl,
     markParticipantPaid,
     payParticipantViaBank,
     pickProofScreenshot,
     rejectParticipantProof,
+    remainingOwedLocal,
     settleParticipant,
     SplitBill,
     SplitBillParticipant,
+    type SplitPayment,
 } from '../../lib/splitBill';
 import { computeSplit, type SplitLineItem } from '../../lib/splitMath';
 import { Analytics, track } from '../../lib/analytics';
-import { translateUiString } from '../../lib/i18n/translationStore';
+import { translateUiString, fillTokens } from '../../lib/i18n/translationStore';
 import { buildShareMessage } from '../../lib/inviteLinks';
 import { supabase } from '../../lib/supabase';
 import { resolveDisplayName } from '../../lib/userDisplay';
@@ -61,10 +65,25 @@ export default function SplitBillDetailScreen() {
     const [settleTarget, setSettleTarget] = useState<SplitBillParticipant | null>(null);
     const [creditorMethods, setCreditorMethods] = useState<RevealedMethod[]>([]);
     const [settleSubmitting, setSettleSubmitting] = useState(false);
+    // Partial-payment history. RLS scopes it: the creator gets every
+    // participant's payments, a debtor only their own rows.
+    const [payments, setPayments] = useState<SplitPayment[]>([]);
+
+    const loadPayments = useCallback(async () => {
+        if (!id) return;
+        try {
+            setPayments(await fetchSplitPayments(String(id)));
+        } catch {
+            // History is additive detail — never block the screen on it.
+            setPayments([]);
+        }
+    }, [id]);
 
     useEffect(() => {
         supabase.auth.getUser().then(({ data: { user } }) => setViewerId(user?.id ?? null));
     }, []);
+
+    useEffect(() => { void loadPayments(); }, [loadPayments]);
 
     // Re-fetch every time the screen gains focus so back-navigation after a
     // delete (or any other mutation elsewhere) reflects the current state and
@@ -214,35 +233,59 @@ export default function SplitBillDetailScreen() {
                     // splitbill-mark-paid wrote for this bill before we drop
                     // the underlying transactions. Each affected user gets
                     // the negative of every amount we touched.
-                    const externalIdsToKill = [
-                        `split:${bill.id}:self`,
-                        ...participants.map((p) => `split:${p.id}:creator`),
-                        ...participants.map((p) => `split:${p.id}:payer`),
-                    ];
+                    // PREFIX match per participant, not an exact-id list. Under
+                    // partial payments each instalment writes its own ledger
+                    // pair keyed `split:<participant>:<side>:<paymentId>`, so an
+                    // `.in()` on the two bare keys orphans every instalment row
+                    // and under-reverses the wallet. Same pattern handleMarkUnpaid
+                    // uses; it covers the legacy unsuffixed ids too. The bill-level
+                    // `split:<billId>:self` key stays an exact match.
+                    const selfExternalId = `split:${bill.id}:self`;
+                    const participantPatterns = participants.map((p) => `split:${p.id}:%`);
                     const { data: { user: viewer } } = await supabase.auth.getUser();
                     if (viewer) {
-                        const { data: txnsToRollback } = await supabase
-                            .from('transactions')
-                            .select('user_id, amount')
-                            .in('external_id', externalIdsToKill)
-                            .eq('user_id', viewer.id);
-                        const myDelta = (txnsToRollback ?? []).reduce(
-                            (s, t: any) => s + Number(t.amount),
-                            0,
-                        );
-                        // Delete the split transactions FIRST and confirm they went;
-                        // only then reverse the viewer's wallet, atomically. This
-                        // ordering + the delete-error check close the old
+                        // Delete each group FIRST and only count the ones that
+                        // actually went, then reverse the viewer's wallet once.
+                        // This ordering + the delete-error check close the old
                         // repeatable-inflation bug: previously the wallet was
                         // credited via a stale read-then-write BEFORE an unchecked
                         // delete, so a failed delete left the rows in place while
                         // the wallet kept the credit, and re-running recomputed
                         // myDelta from the surviving rows and credited again.
-                        const { error: delErr } = await supabase
-                            .from('transactions')
-                            .delete()
-                            .in('external_id', externalIdsToKill);
+                        let myDelta = 0;
+                        let delErr: { message: string } | null = null;
+                        for (const key of [selfExternalId, ...participantPatterns]) {
+                            const isPattern = key.endsWith('%');
+                            const rowsQuery = supabase
+                                .from('transactions')
+                                .select('amount')
+                                .eq('user_id', viewer.id);
+                            const { data: groupRows } = await (isPattern
+                                ? rowsQuery.like('external_id', key)
+                                : rowsQuery.eq('external_id', key));
+                            const groupDelta = (groupRows ?? []).reduce(
+                                (s, t: any) => s + Number(t.amount),
+                                0,
+                            );
+                            const delQuery = supabase.from('transactions').delete();
+                            const { error: groupErr } = await (isPattern
+                                ? delQuery.like('external_id', key)
+                                : delQuery.eq('external_id', key));
+                            if (groupErr) {
+                                delErr = groupErr;
+                                break;
+                            }
+                            myDelta += groupDelta;
+                        }
                         if (delErr) {
+                            // Reverse whatever DID get deleted so the wallet
+                            // matches the rows that are actually gone, then stop.
+                            if (myDelta !== 0) {
+                                await supabase.rpc('adjust_wallet_balance', {
+                                    p_user_id: viewer.id,
+                                    p_delta: -myDelta,
+                                });
+                            }
                             setActingId(null);
                             Alert.alert('Could not delete', delErr.message);
                             return;
@@ -316,12 +359,21 @@ export default function SplitBillDetailScreen() {
                     style: 'destructive',
                     onPress: async () => {
                         setActingId(p.id);
+                        // Drop the split_payments rows FIRST so the ledger and
+                        // amount_paid can't disagree. SECURITY DEFINER, gated
+                        // on the caller being the bill creator.
+                        const { error: revErr } = await supabase.rpc('reverse_split_payments', {
+                            p_participant_id: p.id,
+                        });
+                        if (revErr) console.warn('[split-bill] reverse_split_payments failed:', revErr.message);
                         const { error } = await supabase
                             .from('split_bill_participants')
                             .update({
                                 status: 'pending',
                                 amount_paid: 0,
                                 amount_paid_local: 0,
+                                pending_amount: null,
+                                pending_amount_local: null,
                                 paid_at: null,
                                 payment_method: null,
                                 payment_reference: null,
@@ -346,16 +398,20 @@ export default function SplitBillDetailScreen() {
                         // viewer (the only user whose wallet we can update
                         // from the client without service-role privileges).
                         if (!error) {
-                            const exts = [
-                                `split:${p.id}:creator`,
-                                `split:${p.id}:payer`,
-                            ];
+                            // PREFIX match, not an exact-id list. Under partial
+                            // payments each instalment writes its own ledger
+                            // pair keyed `split:<participant>:<side>:<paymentId>`,
+                            // so an `.in()` on the two bare keys would leave
+                            // every instalment's rows (and wallet bump) behind.
+                            // The pattern covers both the legacy unsuffixed
+                            // ids and the new per-payment ones.
+                            const extPrefix = `split:${p.id}:%`;
                             const { data: { user: viewer } } = await supabase.auth.getUser();
                             if (viewer) {
                                 const { data: mine } = await supabase
                                     .from('transactions')
                                     .select('amount')
-                                    .in('external_id', exts)
+                                    .like('external_id', extPrefix)
                                     .eq('user_id', viewer.id);
                                 const myDelta = (mine ?? []).reduce(
                                     (s, t: any) => s + Number(t.amount),
@@ -369,7 +425,7 @@ export default function SplitBillDetailScreen() {
                                 const { error: delErr } = await supabase
                                     .from('transactions')
                                     .delete()
-                                    .in('external_id', exts);
+                                    .like('external_id', extPrefix);
                                 if (!delErr && myDelta !== 0) {
                                     const { error: walletErr } = await supabase.rpc('adjust_wallet_balance', {
                                         p_user_id: viewer.id,
@@ -443,12 +499,13 @@ export default function SplitBillDetailScreen() {
             });
             Analytics.settleConfirmed();
             await refresh();
+            await loadPayments();
         } catch (err) {
             Alert.alert('Failed', err instanceof Error ? err.message : 'Try again.');
         } finally {
             setActingId(null);
         }
-    }, [refresh]);
+    }, [refresh, loadPayments]);
 
     const handleViewProof = useCallback(async (proofPath: string) => {
         const u = await getProofSignedUrl(proofPath);
@@ -465,7 +522,11 @@ export default function SplitBillDetailScreen() {
         settleSheetRef.current?.open();
     }, [bill]);
 
-    const handleSettlePaid = useCallback(async (rail: SettleMethod['kind'], proof?: { uri: string; mime: string }) => {
+    const handleSettlePaid = useCallback(async (
+        rail: SettleMethod['kind'],
+        proof?: { uri: string; mime: string },
+        amountLocal?: number,
+    ) => {
         const p = settleTarget;
         if (!p || !bill) return;
         setSettleSubmitting(true);
@@ -473,15 +534,24 @@ export default function SplitBillDetailScreen() {
             // Always go through the service-role edge fn — a direct client
             // update on split_bill_participants is creator-only via RLS, so a
             // debtor settling their own row would silently no-op.
+            //
+            // amountLocal is undefined for a full settle (unchanged behaviour)
+            // and set for a part-payment. The FX conversion to the bill
+            // currency and the clamp to the outstanding balance both happen
+            // server-side — the client never does money math.
             const ref = p.payment_reference ?? paymentReference(bill.id, p.id);
-            await settleParticipant({ billId: bill.id, participantId: p.id, reference: ref, settleRail: rail, image: proof });
+            await settleParticipant({
+                billId: bill.id, participantId: p.id, reference: ref,
+                settleRail: rail, image: proof, amountLocal,
+            });
             settleSheetRef.current?.close();
             setSettleTarget(null);
             setCreditorMethods([]);
             await refresh();
+            await loadPayments();
         } catch (err) { Alert.alert('Could not update', err instanceof Error ? err.message : 'Try again.'); }
         finally { setSettleSubmitting(false); }
-    }, [settleTarget, bill, refresh]);
+    }, [settleTarget, bill, refresh, loadPayments]);
 
     const runFinalize = useCallback(async () => {
         if (!bill) return;
@@ -592,7 +662,10 @@ export default function SplitBillDetailScreen() {
         ? participants.filter((p) => !p.is_self)
         : participants;
     const paidCountable = countableParticipants.filter((p) => p.status === 'paid');
-    const paidSum = paidCountable.reduce((s, p) => s + p.amount_paid, 0);
+    // Sum EVERY row's amount_paid, not just fully-settled ones — a part-payment
+    // is real money collected and belongs in the header figure. (Fully-paid
+    // rows are still what "N of M paid" counts.)
+    const paidSum = countableParticipants.reduce((s, p) => s + Number(p.amount_paid || 0), 0);
 
     return (
         <SafeAreaView style={styles.container} edges={['top']}>
@@ -736,6 +809,32 @@ export default function SplitBillDetailScreen() {
                                         )}
                                         {' '}·{' '}<Text style={statusColor(p.status)}>{p.status}</Text>
                                     </Text>
+                                    {/* Part-paid progress. Only shown mid-way —
+                                        a fully settled or untouched share reads
+                                        fine from the status alone. */}
+                                    {Number(p.amount_paid || 0) > 0 && p.status !== 'paid' && (
+                                        <Text style={styles.partProgress} translate={false}>
+                                            {fillTokens(
+                                                translateUiString('{paid} of {total} paid · {left} left'),
+                                                {
+                                                    '{paid}': formatSplitAmountIsolated(Number(p.amount_paid), bill.currency),
+                                                    '{total}': formatSplitAmountIsolated(Number(p.amount_owed), bill.currency),
+                                                    '{left}': formatSplitAmountIsolated(
+                                                        Math.max(0, Number(p.amount_owed) - Number(p.amount_paid)),
+                                                        bill.currency,
+                                                    ),
+                                                },
+                                            )}
+                                        </Text>
+                                    )}
+                                    {pendingProof && isCreator && Number(p.pending_amount || 0) > 0 && (
+                                        <Text style={styles.pendingClaimBadge} translate={false}>
+                                            {fillTokens(
+                                                translateUiString('Says they paid {amount} — confirm to record it'),
+                                                { '{amount}': formatSplitAmountIsolated(Number(p.pending_amount), bill.currency) },
+                                            )}
+                                        </Text>
+                                    )}
                                     {pendingProof && isCreator && (
                                         <Text style={styles.pendingClaimBadge}>
                                             {translateUiString("Says they've paid via")}{' '}
@@ -818,12 +917,12 @@ export default function SplitBillDetailScreen() {
                                                     onPress={() => handleOpenSettle(p)}
                                                     disabled={isLoading}
                                                     accessibilityRole="button"
-                                                    accessibilityLabel={`${translateUiString('Settle up')} ${formatSplitAmount(p.amount_owed_local, p.currency_code)}`}
+                                                    accessibilityLabel={`${translateUiString('Settle up')} ${formatSplitAmount(remainingOwedLocal(p), p.currency_code)}`}
                                                 >
                                                     <Building2 size={14} color={C.bg} />
                                                     <Text style={styles.actionBtnPrimaryText}>
                                                         {translateUiString('Settle up')}{' '}
-                                                        {formatSplitAmount(p.amount_owed_local, p.currency_code)}
+                                                        {formatSplitAmount(remainingOwedLocal(p), p.currency_code)}
                                                     </Text>
                                                 </Pressable>
                                             )
@@ -871,11 +970,54 @@ export default function SplitBillDetailScreen() {
                         </View>
                     );
                 })}
+
+                {payments.length > 0 && (
+                    <View style={styles.historyCard}>
+                        <Text style={styles.historyTitle}>{translateUiString('Payment history')}</Text>
+                        {payments.map((pay) => {
+                            const who = participants.find((pp) => pp.id === pay.participant_id);
+                            const whoName = who ? resolveParticipantName(who) : translateUiString('Someone');
+                            // Show the payer's own currency when it differs
+                            // from the bill's — the two legs of the same
+                            // payment, never re-derived on the client.
+                            const crossCurrency =
+                                !!pay.currency_local &&
+                                pay.currency_local !== pay.currency &&
+                                Number(pay.amount_local) > 0;
+                            return (
+                                <View key={pay.id} style={styles.historyRow}>
+                                    <View style={{ flex: 1 }}>
+                                        <Text style={styles.historyWho} translate={false}>{whoName}</Text>
+                                        <Text style={styles.historyMeta} translate={false}>
+                                            {new Date(pay.created_at).toLocaleDateString()}
+                                            {pay.settle_rail ? ` · ${railDisplayName(pay.settle_rail)}` : ''}
+                                        </Text>
+                                        {!!pay.note && (
+                                            <Text style={styles.historyNote} translate={false}>{pay.note}</Text>
+                                        )}
+                                    </View>
+                                    <View style={styles.historyAmountWrap}>
+                                        <Text style={styles.historyAmount} translate={false}>
+                                            {formatSplitAmountIsolated(Number(pay.amount), pay.currency)}
+                                        </Text>
+                                        {crossCurrency && (
+                                            <Text style={styles.historyMeta} translate={false}>
+                                                {formatSplitAmountIsolated(Number(pay.amount_local), pay.currency_local)}
+                                            </Text>
+                                        )}
+                                    </View>
+                                </View>
+                            );
+                        })}
+                    </View>
+                )}
             </ScrollView>
             <SettleUpSheet
                 ref={settleSheetRef}
                 methods={creditorMethods}
-                amount={settleTarget?.amount_owed_local ?? 0}
+                amount={settleTarget ? remainingOwedLocal(settleTarget) : 0}
+                totalOwed={settleTarget?.amount_owed_local ?? settleTarget?.amount_owed ?? 0}
+                alreadyPaid={settleTarget?.amount_paid_local ?? 0}
                 currency={settleTarget?.currency_code ?? bill.currency}
                 billCurrency={bill.currency}
                 fxRateLocked={settleTarget?.fx_rate_locked ?? 1}
@@ -1074,6 +1216,24 @@ const styles = StyleSheet.create({
     partHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     partName: { color: C.text, fontSize: 15, fontWeight: '600' },
     partMeta: { color: C.muted, fontSize: 12, marginTop: 2 },
+    partProgress: { color: C.amber, fontSize: 12, marginTop: 4, fontWeight: '600' },
+    historyCard: {
+        backgroundColor: C.surface, borderRadius: 14, padding: 16, marginTop: 4, marginBottom: 12,
+        borderWidth: StyleSheet.hairlineWidth, borderColor: C.border,
+    },
+    historyTitle: {
+        color: C.muted, fontSize: 12, fontWeight: '700',
+        textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 10,
+    },
+    historyRow: {
+        flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingVertical: 10,
+        borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.border,
+    },
+    historyWho: { color: C.text, fontSize: 14, fontWeight: '600' },
+    historyMeta: { color: C.muted, fontSize: 11, marginTop: 2 },
+    historyNote: { color: C.muted, fontSize: 12, marginTop: 4, fontStyle: 'italic' },
+    historyAmountWrap: { alignItems: 'flex-end' },
+    historyAmount: { color: C.emerald, fontSize: 15, fontWeight: '700' },
     partMetaLive: { color: C.emerald, fontSize: 11, fontWeight: '600' },
     // ── Self-claim receipt ──
     receiptCard: {

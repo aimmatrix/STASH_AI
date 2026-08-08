@@ -63,10 +63,25 @@ export function useSplitBills() {
         let participants: SplitBillParticipant[] = [];
 
         if (billIds.length > 0) {
-            const { data: pData, error: pErr } = await supabase
+            const LEGACY_PARTICIPANT_COLS = 'id, split_bill_id, user_id, contact_name, amount_owed, amount_paid, status, payment_method, payment_reference, paid_at, is_self, created_at, currency_code, amount_owed_local, amount_paid_local, fx_rate_locked, settle_rail, proof_url, proof_status';
+            // pending_amount(_local) arrive with the split-partial-payments
+            // migration. If this client ever runs against a DB that predates
+            // it (42703 undefined column), fall back to the legacy column
+            // list rather than losing the whole participants fetch.
+            let { data: pData, error: pErr } = await supabase
                 .from('split_bill_participants')
-                .select('id, split_bill_id, user_id, contact_name, amount_owed, amount_paid, status, payment_method, payment_reference, paid_at, is_self, created_at, currency_code, amount_owed_local, amount_paid_local, fx_rate_locked, settle_rail, proof_url, proof_status')
+                .select(`${LEGACY_PARTICIPANT_COLS}, pending_amount, pending_amount_local`)
                 .in('split_bill_id', billIds);
+            if (pErr && (pErr.code === '42703' || /pending_amount/.test(pErr.message ?? ''))) {
+                const fallback = await supabase
+                    .from('split_bill_participants')
+                    .select(LEGACY_PARTICIPANT_COLS)
+                    .in('split_bill_id', billIds);
+                // Legacy rows simply lack the two pending fields; the type on
+                // SplitBillParticipant marks them optional for exactly this case.
+                pData = (fallback.data ?? null) as typeof pData;
+                pErr = fallback.error;
+            }
             if (pErr) {
                 console.error('[useSplitBills] participants fetch failed:', pErr);
             } else {

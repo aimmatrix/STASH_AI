@@ -10,6 +10,7 @@ import {
     requireProUser,
 } from '../_shared/auth.ts';
 import { getPaymentStatus } from '../_shared/trueLayerPisClient.ts';
+import { markParticipantPaid } from '../_shared/splitLedger.ts';
 
 const ALLOWED_ORIGINS = [
     'https://stashai.app',
@@ -81,27 +82,46 @@ function laterState(currentState: string | null, incomingState: string): string 
     return incomingRank >= currentRank ? incomingState : currentState ?? incomingState;
 }
 
-async function markParticipantPaid(
+// Settle through the shared ledger so a bank-settled split gets the same
+// amount_paid accumulation, split_payments row, and activity/wallet
+// transactions as every other settle path (previously this only flipped
+// `status`, leaving amount_paid at 0 and no ledger trail). The webhook and
+// this status poll can both land for the same payment — the
+// `pis:<paymentId>` idempotency key makes the second call a recorded no-op.
+async function settleParticipantViaLedger(
     serviceClient: ReturnType<typeof import('https://esm.sh/@supabase/supabase-js@2').createClient>,
     participantId: string,
-    paidAt: string,
+    paymentId: string,
 ): Promise<void> {
-    const { error: richUpdateErr } = await serviceClient
-        .from('split_bill_participants')
-        .update({ status: 'paid', paid_at: paidAt })
-        .eq('id', participantId);
-
-    if (!richUpdateErr) return;
-
-    console.error('[pis-status-failed] participant paid_at update failed:', richUpdateErr);
-    const { error: fallbackErr } = await serviceClient
-        .from('split_bill_participants')
-        .update({ status: 'paid' })
-        .eq('id', participantId);
-
-    if (fallbackErr) {
-        console.error('[pis-status-failed] participant status update failed:', fallbackErr);
-        throw new Error(`Failed to mark participant paid: ${fallbackErr.message}`);
+    try {
+        await markParticipantPaid(serviceClient, {
+            participantId,
+            method: 'pis',
+            paymentReference: paymentId,
+            idempotencyKey: `pis:${paymentId}`,
+        });
+    } catch (err) {
+        // "Bill is settled/cancelled" has TWO causes: a harmless replay of a
+        // payment already recorded, or a REAL bank payment that landed after
+        // the bill closed. Only the first is safe to swallow — check the
+        // participant's actual status before deciding.
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/^Bill is /.test(msg)) {
+            const { data: participant } = await serviceClient
+                .from('split_bill_participants')
+                .select('status')
+                .eq('id', participantId)
+                .maybeSingle();
+            if ((participant as { status?: string } | null)?.status === 'paid') {
+                console.warn('[pis-status] settle replay on closed bill ignored:', msg);
+                return;
+            }
+            console.error(
+                '[pis-unrecorded-payment] bank payment could not be recorded on a closed bill',
+                { participantId, paymentId, reason: msg },
+            );
+        }
+        throw err;
     }
 }
 
@@ -173,7 +193,7 @@ Deno.serve(async (req: Request) => {
         }
 
         if (isPaidState(nextState)) {
-            await markParticipantPaid(ctx.serviceClient, participantId, executedAt ?? new Date().toISOString());
+            await settleParticipantViaLedger(ctx.serviceClient, participantId, paymentId);
         }
 
         return new Response(JSON.stringify({

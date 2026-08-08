@@ -119,10 +119,11 @@ Deno.serve(async (req: Request) => {
         let targetId: string | null = null;
         let amountOwed = 0;
         let targetStatus: string | null = null;
+        let targetAmountPaid = 0;
         if (participantId) {
             const { data: p } = await ctx.serviceClient
                 .from('split_bill_participants')
-                .select('id, user_id, status, amount_owed')
+                .select('id, user_id, status, amount_owed, amount_paid')
                 .eq('id', participantId)
                 .eq('split_bill_id', bill.id)
                 .maybeSingle();
@@ -133,11 +134,12 @@ Deno.serve(async (req: Request) => {
             targetId = p.id;
             targetStatus = p.status;
             amountOwed = Number(p.amount_owed ?? 0);
+            targetAmountPaid = Number(p.amount_paid ?? 0);
         } else {
             // Claim the first unclaimed pending slot
             const { data: first } = await ctx.serviceClient
                 .from('split_bill_participants')
-                .select('id, amount_owed, status')
+                .select('id, amount_owed, status, amount_paid')
                 .eq('split_bill_id', bill.id)
                 .is('user_id', null)
                 .eq('status', 'pending')
@@ -148,9 +150,15 @@ Deno.serve(async (req: Request) => {
             targetId = first.id;
             targetStatus = first.status;
             amountOwed = Number(first.amount_owed ?? 0);
+            targetAmountPaid = Number(first.amount_paid ?? 0);
         }
 
-        if (response === 'decline' && targetStatus === 'paid') {
+        // A slot with recorded money on it can never be silently released: the
+        // reset below zeroes amount_paid, which would orphan split_payments
+        // ledger rows and the wallet/activity transactions that already moved.
+        // The organizer must "mark as unpaid" first (reverse_split_payments
+        // reverses the ledger atomically), then the slot can be declined.
+        if (response === 'decline' && (targetStatus === 'paid' || targetAmountPaid > 0)) {
             throw new AuthError(409, 'already settled — ask the organizer to change it');
         }
 
