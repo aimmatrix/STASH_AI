@@ -659,6 +659,16 @@ export default function Chat() {
     // currentConversationId change). Also used by A3/executeSend as a cheap
     // "has the visible thread changed since I started" generation check.
     const loadGenRef = useRef(0);
+    // CLIENT-ONLY message fields (roast CTA flag, planner intent) keyed by
+    // message id. These never persist to chat_history, so any DB reload —
+    // including the one triggered when executeSend's finally commits a newly
+    // created conversation id — would silently strip them from the on-screen
+    // objects. Every path that sets messages from DB rows re-applies this map.
+    const clientMetaRef = useRef<Map<string, { roast?: boolean; plannerIntent?: 'pot' | 'goal' }>>(new Map());
+    const applyClientMeta = useCallback((m: Message): Message => {
+        const meta = clientMetaRef.current.get(m.id);
+        return meta ? { ...m, ...meta } : m;
+    }, []);
     // Unit A3 — mirrors currentConversationId so executeSend (a plain async
     // function, not itself reactive) can read the *latest* value instead of
     // whatever was captured in its closure at call time.
@@ -1448,7 +1458,10 @@ export default function Chat() {
                     const dbIds = new Set(data.map((m: Message) => m.id));
                     // Keep any locally-added messages not yet in DB (shouldn't happen but safe)
                     const localOnly = prev.filter(m => !dbIds.has(m.id));
-                    return [...data, ...localOnly].sort(
+                    // Re-apply client-only fields (roast flag, planner intent) —
+                    // the DB rows never carry them, and this reload races the
+                    // send that recorded them.
+                    return [...data.map(applyClientMeta), ...localOnly].sort(
                         (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
                     );
                 });
@@ -1461,7 +1474,7 @@ export default function Chat() {
 
         if (gen !== loadGenRef.current) return;
         setLoading(false);
-    }, [user, currentConversationId]);
+    }, [user, currentConversationId, applyClientMeta]);
 
     // B1 — fetch the next 40 older messages once the user scrolls to the top
     // of the (inverted) thread. Appends to the END of `messages` — index 0 is
@@ -1945,21 +1958,20 @@ export default function Chat() {
                     intent = detectPlannerIntent(userMessage);
                 }
 
+                // Record the client-only fields FIRST, outside the generation
+                // guard: the reload triggered by committing a newly created
+                // conversation id (finally block below) rebuilds messages from
+                // DB rows, and applyClientMeta is what puts these back on.
+                if (roastTurn || intent) {
+                    clientMetaRef.current.set(savedAssistantMsg.id, {
+                        ...(roastTurn ? { roast: true } : null),
+                        ...(intent ? { plannerIntent: intent } : null),
+                    });
+                }
                 if (stillCurrent()) {
                     setMessages(prev => {
-                        const existing = prev.findIndex(m => m.id === savedAssistantMsg.id);
-                        if (existing >= 0) {
-                            // A concurrent history load can insert this row from
-                            // the DB first — without the CLIENT-ONLY fields
-                            // (roast flag, planner intent). Patch them on instead
-                            // of returning early, or the roast loses its CTAs.
-                            const next = [...prev];
-                            next[existing] = {
-                                ...next[existing],
-                                plannerIntent: next[existing].plannerIntent ?? intent ?? undefined,
-                                roast: (roastTurn || next[existing].roast) || undefined,
-                            };
-                            return next;
+                        if (prev.some(m => m.id === savedAssistantMsg.id)) {
+                            return prev.map(m => (m.id === savedAssistantMsg.id ? applyClientMeta(m) : m));
                         }
                         return [{ ...savedAssistantMsg, plannerIntent: intent, roast: roastTurn || undefined }, ...prev];
                     });
@@ -3014,7 +3026,11 @@ export default function Chat() {
                 Modal on purpose: sheets (paywall, goal) may present over this
                 screen, and a second native modal would fight them on iOS. */}
             {personaMenuVisible && (
-                <View style={[StyleSheet.absoluteFill, styles.personaMenuLayer]} pointerEvents="box-none">
+                <View
+                    style={[StyleSheet.absoluteFill, styles.personaMenuLayer]}
+                    pointerEvents="box-none"
+                    accessibilityViewIsModal={true}
+                >
                     <Pressable
                         style={styles.personaMenuBackdrop}
                         onPress={() => setPersonaMenuVisible(false)}

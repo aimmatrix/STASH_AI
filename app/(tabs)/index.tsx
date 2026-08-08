@@ -1761,22 +1761,43 @@ export default function DashboardScreen() {
   }, []);
 
   // Atlas "Adjust Budget" / roast "Build me a budget" CTA — open
-  // EditBudgetModal when routed from assistant. Focus-scoped on purpose:
-  // EditBudgetModal is a NATIVE pageSheet, and presenting it while the
-  // assistant screen is still on top mid-navigation gets silently dropped by
-  // iOS. Consuming the request on focus presents only once this screen is
-  // actually front-most; the subscription covers a request fired while the
-  // dashboard is already focused.
+  // EditBudgetModal when routed from assistant. Three ordering hazards, all
+  // real on iOS:
+  //  1. EditBudgetModal is a NATIVE pageSheet — presenting while the assistant
+  //     screen is still dismissing gets silently dropped, so the request is
+  //     consumed here (focus-scoped) rather than the moment it's fired.
+  //  2. `focus` fires at the START of the pop transition, so the present is
+  //     deferred via InteractionManager (same reason as the walkthrough above).
+  //  3. The modal only MOUNTS once `data` is loaded — consuming before that
+  //     would drop the request into a skeleton screen. The pending flag is left
+  //     alone until data exists; the data effect below retries it.
+  const budgetFocusedRef = useRef(false);
+  const maybeOpenBudgetModal = useCallback(() => {
+    if (!budgetFocusedRef.current || !dataRef.current) return;
+    const task = InteractionManager.runAfterInteractions(() => {
+      if (budgetFocusedRef.current && dataRef.current && consumeBudgetModalOpenRequest()) {
+        setBudgetModalVisible(true);
+      }
+    });
+    return task;
+  }, []);
   useFocusEffect(
     useCallback(() => {
-      const maybeOpen = () => {
-        if (consumeBudgetModalOpenRequest()) setBudgetModalVisible(true);
+      budgetFocusedRef.current = true;
+      const task = maybeOpenBudgetModal();
+      const unsub = subscribeBudgetModalOpen(() => { maybeOpenBudgetModal(); });
+      return () => {
+        budgetFocusedRef.current = false;
+        task?.cancel();
+        unsub();
       };
-      maybeOpen();
-      const unsub = subscribeBudgetModalOpen(maybeOpen);
-      return unsub;
-    }, [])
+    }, [maybeOpenBudgetModal])
   );
+  // Retry when data arrives after focus (cold mount: CTA fires while the
+  // skeleton is up; the request must survive until the modal can mount).
+  useEffect(() => {
+    if (data != null) maybeOpenBudgetModal();
+  }, [data != null, maybeOpenBudgetModal]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleTransactionAdded = () => {
     refetch();
