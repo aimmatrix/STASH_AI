@@ -2394,7 +2394,7 @@ export default function Chat() {
     // created. A free user's monthly new-conversation quota must not be spent
     // just to be told "scan your statements first", and the redirect reads
     // better inline in the thread they're already in.
-    const handleRoast = useCallback(async (source: 'dashboard_popup' | 'chat_retry') => {
+    const handleRoast = useCallback(async (source: 'dashboard_popup' | 'chat_retry' | 'chat_chip') => {
         if (!user?.id || roastPreparingRef.current || roastPreparing || isSendingRef.current) return;
         roastPreparingRef.current = true;
         setRoastPreparing(true);
@@ -3094,6 +3094,21 @@ export default function Chat() {
                                 {`💰 ${translateUiString('Find me money')}`}
                             </Text>
                         </Pressable>
+                        {/* Roast Me — the shareable one. Runs the same guarded
+                            flow as the dashboard popup (thin-data check, fresh
+                            thread, gated auto-send). */}
+                        <Pressable
+                            style={[styles.promptChip, styles.roastChip]}
+                            onPress={() => void handleRoast('chat_chip')}
+                            disabled={roastPreparing}
+                            accessibilityRole="button"
+                            accessibilityLabel={translateUiString('Roast my spending')}
+                            testID="atlas-roast-chip"
+                        >
+                            <Text style={[styles.promptChipText, styles.roastChipText]} numberOfLines={1}>
+                                {`🔥 ${translateUiString('Roast my spending')}`}
+                            </Text>
+                        </Pressable>
                         {coachPromptChips.map((chip, i) => (
                             <Pressable
                                 key={i}
@@ -3607,6 +3622,14 @@ const styles = StyleSheet.create({
     },
     findMoneyChipText: {
         color: '#F59E0B',
+        fontFamily: 'Inter_700Bold',
+    },
+    roastChip: {
+        backgroundColor: 'rgba(239,68,68,0.14)',
+        borderColor: 'rgba(239,68,68,0.45)',
+    },
+    roastChipText: {
+        color: '#EF4444',
         fontFamily: 'Inter_700Bold',
     },
     typingIndicator: {
