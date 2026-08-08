@@ -127,7 +127,7 @@ import { isSolonFreeCallEligible } from '../../lib/solonFreeCall';
 import { currentAppVersion, isWhatsNewDue, markWhatsNewSeen } from '../../lib/whatsNew';
 import { formatBalance } from '../../lib/banking/trueLayer';
 import { syncAllBankProviders } from '../../lib/banking/enableBanking';
-import { clearImportHistoryOpenRequest, subscribeToImportHistoryRequests, clearBudgetModalOpenRequest, subscribeBudgetModalOpen } from '../../lib/dashboardEvents';
+import { clearImportHistoryOpenRequest, subscribeToImportHistoryRequests, consumeBudgetModalOpenRequest, subscribeBudgetModalOpen } from '../../lib/dashboardEvents';
 import { getCachedTile, setCachedTile } from '../../lib/tileCache';
 
 interface CardAlert {
@@ -1760,14 +1760,23 @@ export default function DashboardScreen() {
     return unsub;
   }, []);
 
-  // Atlas "Adjust Budget" CTA — open EditBudgetModal when routed from assistant.
-  useEffect(() => {
-    const unsub = subscribeBudgetModalOpen(() => {
-      setBudgetModalVisible(true);
-      clearBudgetModalOpenRequest();
-    });
-    return unsub;
-  }, []);
+  // Atlas "Adjust Budget" / roast "Build me a budget" CTA — open
+  // EditBudgetModal when routed from assistant. Focus-scoped on purpose:
+  // EditBudgetModal is a NATIVE pageSheet, and presenting it while the
+  // assistant screen is still on top mid-navigation gets silently dropped by
+  // iOS. Consuming the request on focus presents only once this screen is
+  // actually front-most; the subscription covers a request fired while the
+  // dashboard is already focused.
+  useFocusEffect(
+    useCallback(() => {
+      const maybeOpen = () => {
+        if (consumeBudgetModalOpenRequest()) setBudgetModalVisible(true);
+      };
+      maybeOpen();
+      const unsub = subscribeBudgetModalOpen(maybeOpen);
+      return unsub;
+    }, [])
+  );
 
   const handleTransactionAdded = () => {
     refetch();

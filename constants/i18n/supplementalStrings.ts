@@ -9,6 +9,10 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    "Ask Solon...": "اسأل Solon...",
+    "Switch assistant": "تبديل المساعد",
+    "Money coach": "مدرب المال",
+    "Impulse-buy checks": "فحص المشتريات الاندفاعية",
     "You sign in with Google or Apple, so your email is managed by that account and can't be changed here.": "أنت تسجّل الدخول عبر Google أو Apple، لذا فإن بريدك الإلكتروني يُدار من خلال ذلك الحساب ولا يمكن تغييره هنا.",
     "You sign in with Google or Apple, so there's no current password to enter. We can email you a code to set one — you'll then be able to sign in either way.": "أنت تسجّل الدخول عبر Google أو Apple، لذا لا توجد كلمة مرور حالية لإدخالها. يمكننا إرسال رمز إلى بريدك الإلكتروني لتعيين كلمة مرور — وبعدها يمكنك تسجيل الدخول بأي من الطريقتين.",
     "Set a password": "تعيين كلمة مرور",
@@ -2136,6 +2140,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "That email is already registered to another account.": "هذا البريد الإلكتروني مسجَّل بالفعل لحساب آخر.",
   },
   "de": {
+    "Ask Solon...": "Frag Solon...",
+    "Switch assistant": "Assistent wechseln",
+    "Money coach": "Geld-Coach",
+    "Impulse-buy checks": "Impulskauf-Checks",
     "You sign in with Google or Apple, so your email is managed by that account and can't be changed here.": "Du meldest dich mit Google oder Apple an — deine E-Mail wird über dieses Konto verwaltet und kann hier nicht geändert werden.",
     "You sign in with Google or Apple, so there's no current password to enter. We can email you a code to set one — you'll then be able to sign in either way.": "Du meldest dich mit Google oder Apple an, daher gibt es kein aktuelles Passwort einzugeben. Wir können dir einen Code per E-Mail schicken, um eins festzulegen — danach kannst du dich auf beide Arten anmelden.",
     "Set a password": "Passwort festlegen",
@@ -4268,6 +4276,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "That email is already registered to another account.": "Diese E-Mail ist bereits bei einem anderen Konto registriert.",
   },
   "fr": {
+    "Ask Solon...": "Demande à Solon...",
+    "Switch assistant": "Changer d'assistant",
+    "Money coach": "Coach financier",
+    "Impulse-buy checks": "Contrôle des achats impulsifs",
     "You sign in with Google or Apple, so your email is managed by that account and can't be changed here.": "Tu te connectes avec Google ou Apple, ton e-mail est donc géré par ce compte et ne peut pas être modifié ici.",
     "You sign in with Google or Apple, so there's no current password to enter. We can email you a code to set one — you'll then be able to sign in either way.": "Tu te connectes avec Google ou Apple, il n'y a donc pas de mot de passe actuel à saisir. On peut t'envoyer un code par e-mail pour en définir un — tu pourras ensuite te connecter des deux façons.",
     "Set a password": "Définir un mot de passe",
@@ -6401,6 +6413,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "That email is already registered to another account.": "Cet e-mail est déjà enregistré pour un autre compte.",
   },
   "es": {
+    "Ask Solon...": "Pregúntale a Solon...",
+    "Switch assistant": "Cambiar de asistente",
+    "Money coach": "Coach de dinero",
+    "Impulse-buy checks": "Control de compras impulsivas",
     "You sign in with Google or Apple, so your email is managed by that account and can't be changed here.": "Inicias sesión con Google o Apple, así que tu correo se gestiona desde esa cuenta y no se puede cambiar aquí.",
     "You sign in with Google or Apple, so there's no current password to enter. We can email you a code to set one — you'll then be able to sign in either way.": "Inicias sesión con Google o Apple, así que no hay una contraseña actual que introducir. Podemos enviarte un código por correo para crear una: después podrás iniciar sesión de las dos formas.",
     "Set a password": "Crear una contraseña",
@@ -8534,6 +8550,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "That email is already registered to another account.": "Ese correo ya está registrado en otra cuenta.",
   },
   "it": {
+    "Ask Solon...": "Chiedi a Solon...",
+    "Switch assistant": "Cambia assistente",
+    "Money coach": "Coach del denaro",
+    "Impulse-buy checks": "Controllo acquisti impulsivi",
     "You sign in with Google or Apple, so your email is managed by that account and can't be changed here.": "Accedi con Google o Apple, quindi la tua email è gestita da quell'account e non può essere modificata qui.",
     "You sign in with Google or Apple, so there's no current password to enter. We can email you a code to set one — you'll then be able to sign in either way.": "Accedi con Google o Apple, quindi non c'è una password attuale da inserire. Possiamo inviarti un codice via email per impostarne una: poi potrai accedere in entrambi i modi.",
     "Set a password": "Imposta una password",
@@ -10666,6 +10686,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "That email is already registered to another account.": "Questa email è già registrata su un altro account.",
   },
   "nl": {
+    "Ask Solon...": "Vraag het Solon...",
+    "Switch assistant": "Wissel van assistent",
+    "Money coach": "Geldcoach",
+    "Impulse-buy checks": "Impulsaankoop-checks",
     "You sign in with Google or Apple, so your email is managed by that account and can't be changed here.": "Je logt in met Google of Apple, dus je e-mailadres wordt door dat account beheerd en kan hier niet worden gewijzigd.",
     "You sign in with Google or Apple, so there's no current password to enter. We can email you a code to set one — you'll then be able to sign in either way.": "Je logt in met Google of Apple, dus er is geen huidig wachtwoord om in te voeren. We kunnen je een code e-mailen om er een in te stellen — daarna kun je op beide manieren inloggen.",
     "Set a password": "Wachtwoord instellen",
@@ -12799,6 +12823,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "That email is already registered to another account.": "Dit e-mailadres is al bij een ander account geregistreerd.",
   },
   "tr": {
+    "Ask Solon...": "Solon'a sor...",
+    "Switch assistant": "Asistanı değiştir",
+    "Money coach": "Para koçu",
+    "Impulse-buy checks": "Anlık alışveriş kontrolü",
     "You sign in with Google or Apple, so your email is managed by that account and can't be changed here.": "Google veya Apple ile giriş yapıyorsun, bu yüzden e-postan o hesap üzerinden yönetiliyor ve burada değiştirilemez.",
     "You sign in with Google or Apple, so there's no current password to enter. We can email you a code to set one — you'll then be able to sign in either way.": "Google veya Apple ile giriş yapıyorsun, bu yüzden girilecek mevcut bir şifre yok. Şifre belirlemen için e-postana bir kod gönderebiliriz — sonrasında iki şekilde de giriş yapabilirsin.",
     "Set a password": "Şifre belirle",

@@ -3,7 +3,7 @@ import BottomSheet from '@gorhom/bottom-sheet';
 import { useFocusEffect } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
-import { ChevronLeft, Flame, Lock, MapPin, Menu, Phone, Plus, ScanLine, Send, Sparkles, Target, X } from 'lucide-react-native';
+import { Check, ChevronDown, ChevronLeft, Flame, Lock, MapPin, Menu, Phone, Plus, ScanLine, Send, Sparkles, Target, X } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -544,6 +544,9 @@ export default function Chat() {
     const [currentConversationId, setCurrentConversationId] = useState<string | null>(null);
     const [conversations, setConversations] = useState<Conversation[]>([]);
     const [drawerVisible, setDrawerVisible] = useState(false);
+    // Header persona switcher — tap the ATLAS/SOLON pill for a dropdown that
+    // swaps between the two coaches without going back to the chats list.
+    const [personaMenuVisible, setPersonaMenuVisible] = useState(false);
 
     // Modal state
     const bottomSheetRef = useRef<BottomSheet>(null);
@@ -1944,7 +1947,20 @@ export default function Chat() {
 
                 if (stillCurrent()) {
                     setMessages(prev => {
-                        if (prev.some(m => m.id === savedAssistantMsg.id)) return prev;
+                        const existing = prev.findIndex(m => m.id === savedAssistantMsg.id);
+                        if (existing >= 0) {
+                            // A concurrent history load can insert this row from
+                            // the DB first — without the CLIENT-ONLY fields
+                            // (roast flag, planner intent). Patch them on instead
+                            // of returning early, or the roast loses its CTAs.
+                            const next = [...prev];
+                            next[existing] = {
+                                ...next[existing],
+                                plannerIntent: next[existing].plannerIntent ?? intent ?? undefined,
+                                roast: (roastTurn || next[existing].roast) || undefined,
+                            };
+                            return next;
+                        }
                         return [{ ...savedAssistantMsg, plannerIntent: intent, roast: roastTurn || undefined }, ...prev];
                     });
                 }
@@ -2953,10 +2969,20 @@ export default function Chat() {
                         <Menu size={22} color="#10B981" />
                     </Pressable>
                 </View>
-                <View style={styles.headerCenter} pointerEvents="none">
-                    <View style={styles.headerTitlePill}>
+                <View style={styles.headerCenter} pointerEvents="box-none">
+                    <Pressable
+                        style={styles.headerTitlePill}
+                        onPress={() => setPersonaMenuVisible((v) => !v)}
+                        hitSlop={6}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityState={{ expanded: personaMenuVisible }}
+                        accessibilityLabel={translateUiString('Switch assistant')}
+                        testID="assistant-persona-pill"
+                    >
                         <Text style={styles.headerTitle}>{personaMeta.name}</Text>
-                    </View>
+                        <ChevronDown size={14} color="#10B981" strokeWidth={2.5} />
+                    </Pressable>
                 </View>
                 <View style={[styles.headerSide, styles.headerSideRight]}>
                     {persona === 'solon' && (
@@ -2983,6 +3009,46 @@ export default function Chat() {
                     </Pressable>
                 </View>
             </View>
+
+            {/* Persona dropdown — anchored under the header pill. Not a native
+                Modal on purpose: sheets (paywall, goal) may present over this
+                screen, and a second native modal would fight them on iOS. */}
+            {personaMenuVisible && (
+                <View style={[StyleSheet.absoluteFill, styles.personaMenuLayer]} pointerEvents="box-none">
+                    <Pressable
+                        style={styles.personaMenuBackdrop}
+                        onPress={() => setPersonaMenuVisible(false)}
+                        accessibilityRole="button"
+                        accessibilityLabel={translateUiString('Close')}
+                    />
+                    <View style={[styles.personaMenu, { top: insets.top + 58 }]}>
+                        {(['atlas', 'solon'] as const).map((p) => (
+                            <Pressable
+                                key={p}
+                                style={styles.personaMenuRow}
+                                onPress={() => {
+                                    setPersonaMenuVisible(false);
+                                    if (p !== persona) router.replace(`/assistant/${p}` as never);
+                                }}
+                                accessible={true}
+                                accessibilityRole="button"
+                                accessibilityState={{ selected: p === persona }}
+                                accessibilityLabel={PERSONA_META[p].name}
+                                testID={`assistant-persona-${p}`}
+                            >
+                                <Text style={styles.personaMenuEmoji}>{PERSONA_META[p].introEmoji}</Text>
+                                <View style={styles.personaMenuTextWrap}>
+                                    <Text style={styles.personaMenuName}>{PERSONA_META[p].name}</Text>
+                                    <Text style={styles.personaMenuRole}>
+                                        {p === 'atlas' ? 'Money coach' : 'Impulse-buy checks'}
+                                    </Text>
+                                </View>
+                                {p === persona && <Check size={16} color="#10B981" strokeWidth={2.5} />}
+                            </Pressable>
+                        ))}
+                    </View>
+                </View>
+            )}
 
             {/* Growth plan #7 — celebratory banner: a free user's one Solon call.
                 Tapping it starts the call (same gate as the Phone button). */}
@@ -3190,7 +3256,7 @@ export default function Chat() {
                 )}
                 <TextInput
                     style={[styles.input, (isPro === false && atlasRemaining === 0) && styles.inputLocked]}
-                    placeholder={translateUiString(isPro === false && atlasRemaining === 0 ? "Upgrade to Pro to keep chatting →" : "Ask Atlas...")}
+                    placeholder={translateUiString(isPro === false && atlasRemaining === 0 ? "Upgrade to Pro to keep chatting →" : persona === 'solon' ? "Ask Solon..." : "Ask Atlas...")}
                     placeholderTextColor={isPro === false && atlasRemaining === 0 ? "#EF4444" : "#6B7280"}
                     value={inputText}
                     onChangeText={setInputText}
@@ -3500,6 +3566,58 @@ const styles = StyleSheet.create({
         paddingVertical: 7,
         borderWidth: 1,
         borderColor: 'rgba(16,185,129,0.25)',
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 5,
+    },
+    personaMenuLayer: {
+        zIndex: 100,
+        elevation: 100,
+    },
+    personaMenuBackdrop: {
+        ...StyleSheet.absoluteFillObject,
+        backgroundColor: 'rgba(0,0,0,0.35)',
+    },
+    personaMenu: {
+        position: 'absolute',
+        alignSelf: 'center',
+        minWidth: 230,
+        backgroundColor: '#111827',
+        borderRadius: 16,
+        borderWidth: 1,
+        borderColor: '#1F2937',
+        paddingVertical: 6,
+        shadowColor: '#000',
+        shadowOpacity: 0.4,
+        shadowRadius: 16,
+        shadowOffset: { width: 0, height: 8 },
+        elevation: 12,
+    },
+    personaMenuRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        paddingHorizontal: 14,
+        paddingVertical: 11,
+    },
+    personaMenuEmoji: {
+        fontSize: 18,
+    },
+    personaMenuTextWrap: {
+        flex: 1,
+    },
+    personaMenuName: {
+        fontSize: 13,
+        fontWeight: '700',
+        color: '#F9FAFB',
+        fontFamily: 'Inter_700Bold',
+        letterSpacing: 1,
+    },
+    personaMenuRole: {
+        fontSize: 11,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_400Regular',
+        marginTop: 1,
     },
     headerTitle: {
         fontSize: 13,

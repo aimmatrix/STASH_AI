@@ -38,6 +38,19 @@ export function clearBudgetModalOpenRequest() {
     budgetModalPendingOpen = false;
 }
 
+/**
+ * Atomically read-and-clear the pending flag. The dashboard consumes the
+ * request from a focus effect rather than presenting the moment the event
+ * fires: EditBudgetModal is a NATIVE pageSheet, and presenting it while the
+ * assistant screen is still on top mid-navigation is silently dropped by iOS
+ * (the roast "Build me a budget" CTA landed on the dashboard with no modal).
+ */
+export function consumeBudgetModalOpenRequest(): boolean {
+    const pending = budgetModalPendingOpen;
+    budgetModalPendingOpen = false;
+    return pending;
+}
+
 export function subscribeBudgetModalOpen(listener: Listener) {
     budgetModalListeners.add(listener);
     if (budgetModalPendingOpen) {
