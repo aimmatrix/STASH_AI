@@ -40,6 +40,13 @@ const COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
 export default function PersonalDetailsScreen() {
     const { user, username, usernameLastChangedAt, nickname, nicknameLastChangedAt } = useAuth();
 
+    // OAuth-only accounts (Google/Apple) have no password to re-verify — the
+    // email and password sheets explain that instead of asking for one.
+    // Defaults to true when identities are missing (older cached sessions): a
+    // password user must never be locked out of the form, and a wrong-password
+    // error is the safe failure mode.
+    const hasPasswordIdentity = user?.identities?.some((i) => i.provider === 'email') ?? true;
+
     // AuthContext doesn't carry full_name (it only tracks username/nickname/
     // avatar/is_verified) — fetch it directly, same as other screens that
     // need it.
@@ -216,17 +223,13 @@ export default function PersonalDetailsScreen() {
                 visible={emailSheetVisible}
                 onClose={() => setEmailSheetVisible(false)}
                 currentEmail={user?.email ?? null}
-                // OAuth-only accounts (Google/Apple) have no password to
-                // re-verify — the sheet explains instead of asking for one.
-                // Defaults to true when identities are missing (older cached
-                // sessions): a password user must never be locked out of the
-                // form, and a wrong-password error is the safe failure mode.
-                hasPasswordIdentity={user?.identities?.some((i) => i.provider === 'email') ?? true}
+                hasPasswordIdentity={hasPasswordIdentity}
             />
 
             <ChangePasswordSheet
                 visible={passwordSheetVisible}
                 onClose={() => setPasswordSheetVisible(false)}
+                hasPasswordIdentity={hasPasswordIdentity}
             />
         </SafeAreaView>
     );
