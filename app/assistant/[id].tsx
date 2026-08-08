@@ -3246,6 +3246,9 @@ export default function Chat() {
                 currentConversationId={currentConversationId}
                 onSelectConversation={selectConversation}
                 onNewChat={startNewChat}
+                onOpenCallHistory={persona === 'solon'
+                    ? () => router.push('/solon-transcripts' as never)
+                    : undefined}
             />
 
             <GoalBottomSheet

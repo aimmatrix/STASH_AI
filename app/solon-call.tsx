@@ -76,6 +76,7 @@ import {
 } from '../lib/voice/tts';
 import { makeSpeakable } from '../lib/voice/speakableText';
 import { getVoiceString } from '../lib/voice/voiceStrings';
+import { saveCallTranscript, type SolonTranscriptTurn } from '../lib/solonTranscript';
 
 /** One rendered row of the call transcript. `you` is null for Solon's greeting. */
 type TranscriptEntry = { id: string; you: string | null; solon: string };
@@ -234,11 +235,40 @@ export default function SolonCall() {
 
     // Commit a row to the on-screen transcript. Called once per spoken reply
     // (greeting included) at the moment Solon starts speaking it, so the row is
-    // already in the list while the karaoke reveal fills it in.
+    // already in the list while the karaoke reveal fills it in. Each row is
+    // mirrored into transcriptTurnsRef so the finished call can be persisted
+    // (lib/solonTranscript.ts) from teardown, where `entries` state is stale.
     const appendEntry = useCallback((you: string | null, solon: string) => {
         entrySeqRef.current += 1;
         const id = `turn-${entrySeqRef.current}`;
         setEntries((prev) => [...prev, { id, you, solon }]);
+        const at = Date.now();
+        if (you != null && you.trim().length > 0) {
+            transcriptTurnsRef.current.push({ role: 'user', text: you, at });
+        }
+        transcriptTurnsRef.current.push({ role: 'solon', text: solon, at });
+    }, []);
+
+    // ── Persisted call transcript ─────────────────────────────────────────────
+    // Saved once per call (idempotent via transcriptSavedRef) from any exit
+    // path with at least one REAL user turn — the greeting alone is not a
+    // conversation worth keeping. Returns whether a transcript was saved so
+    // handleEndCall can decide to land on the history screen.
+    const transcriptTurnsRef = useRef<SolonTranscriptTurn[]>([]);
+    const transcriptSavedRef = useRef(false);
+    const persistTranscript = useCallback((): boolean => {
+        const turns = transcriptTurnsRef.current;
+        const hasUserTurn = turns.some((t) => t.role === 'user');
+        if (transcriptSavedRef.current) return hasUserTurn;
+        transcriptSavedRef.current = true;
+        if (!hasUserTurn) return false;
+        void saveCallTranscript({
+            id: `call-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+            startedAt: callStartRef.current || Date.now(),
+            endedAt: Date.now(),
+            turns,
+        });
+        return true;
     }, []);
 
     // Single exit point for the screen. Routing through here means the overflow
@@ -715,6 +745,9 @@ export default function SolonCall() {
             endCallTeardown().catch(() => {});
             // Every exit (hang-up button, fatal error, back-gesture) unmounts the
             // screen, so this []-cleanup is the one place that always runs once.
+            // persistTranscript is idempotent — a user hang-up already saved in
+            // handleEndCall; this catches back-gesture and fatal exits.
+            persistTranscript();
             Analytics.solonCallEnded({
                 duration_sec: callStartRef.current
                     ? Math.round((Date.now() - callStartRef.current) / 1000)
@@ -725,7 +758,7 @@ export default function SolonCall() {
                 is_free_call: isFreeCall,
             });
         };
-    }, [isFreeCall]);
+    }, [isFreeCall, persistTranscript]);
 
     // AppState: cancel in-flight listen while backgrounded; resume on return;
     // end gracefully after 3+ minutes away (with free-call paywall when applicable).
@@ -853,11 +886,22 @@ export default function SolonCall() {
         clearPlaybackEndSub();
         await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
         await endCallTeardown();
+        // Save the transcript now (idempotent — []-cleanup is the backstop for
+        // non-hang-up exits) so a real conversation lands on the history screen.
+        const hasTranscript = persistTranscript();
         // If the warm value-moment paywall is shown, defer navigation until it's
         // dismissed (its onClose / onSubscribe exit via navigateOut).
         if (await maybeShowSolonValuePaywall()) return;
+        // A hang-up after a real conversation lands on the saved transcript —
+        // that's where the call's figures and any suggestion links live now.
+        // "Open text chat" exits still go to the chat as asked.
+        if (hasTranscript && exitTargetRef.current !== 'chat') {
+            allowExitRef.current = true;
+            router.replace('/solon-transcripts' as never);
+            return;
+        }
         navigateOut();
-    }, [clearPlaybackEndSub, clearRetryTimer, maybeShowSolonValuePaywall, navigateOut]);
+    }, [clearPlaybackEndSub, clearRetryTimer, maybeShowSolonValuePaywall, navigateOut, persistTranscript]);
 
     useEffect(() => { handleEndCallRef.current = handleEndCall; }, [handleEndCall]);
     useEffect(() => { maybeShowSolonValuePaywallRef.current = maybeShowSolonValuePaywall; }, [maybeShowSolonValuePaywall]);

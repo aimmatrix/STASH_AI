@@ -1,4 +1,4 @@
-import { X } from 'lucide-react-native';
+import { PhoneCall, X } from 'lucide-react-native';
 import React, { useEffect, useRef } from 'react';
 import { Animated, Dimensions, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
@@ -18,6 +18,9 @@ interface ConversationDrawerProps {
     currentConversationId: string | null;
     onSelectConversation: (id: string) => void;
     onNewChat: () => void;
+    /** When set (Solon persona), renders a "Call history" row that opens the
+     *  saved voice-call transcripts. Undefined hides the row entirely. */
+    onOpenCallHistory?: () => void;
 }
 
 const DRAWER_WIDTH = Dimensions.get('window').width * 0.8;
@@ -29,6 +32,7 @@ export default function ConversationDrawer({
     currentConversationId,
     onSelectConversation,
     onNewChat,
+    onOpenCallHistory,
 }: ConversationDrawerProps) {
     const slideAnim = useRef(new Animated.Value(-DRAWER_WIDTH)).current;
     const fadeAnim = useRef(new Animated.Value(0)).current;
@@ -109,6 +113,23 @@ export default function ConversationDrawer({
                 >
                     <Text style={styles.newChatButtonText}>+ New Chat</Text>
                 </Pressable>
+
+                {/* Call history (Solon only) */}
+                {!!onOpenCallHistory && (
+                    <Pressable
+                        style={styles.callHistoryRow}
+                        onPress={() => {
+                            onClose();
+                            onOpenCallHistory();
+                        }}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Call history"
+                    >
+                        <PhoneCall size={16} color="#10B981" />
+                        <Text style={styles.callHistoryText}>Call history</Text>
+                    </Pressable>
+                )}
 
                 {/* Conversation List */}
                 <View style={styles.conversationList}>
@@ -207,6 +228,25 @@ const styles = StyleSheet.create({
         fontSize: 16,
         fontWeight: '600',
         color: '#000000',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    callHistoryRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        marginHorizontal: 20,
+        marginBottom: 12,
+        paddingVertical: 12,
+        paddingHorizontal: 14,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: '#1F2937',
+        backgroundColor: 'rgba(16, 185, 129, 0.06)',
+    },
+    callHistoryText: {
+        fontSize: 15,
+        fontWeight: '600',
+        color: '#10B981',
         fontFamily: 'Inter_600SemiBold',
     },
     conversationList: {
