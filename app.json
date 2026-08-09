@@ -26,7 +26,7 @@
         ]
       },
       "bundleIdentifier": "com.ammadd04.stashai",
-      "buildNumber": "96",
+      "buildNumber": "97",
       "associatedDomains": [
         "applinks:stash.astraai.co.uk"
       ],
@@ -255,7 +255,8 @@
         {
           "locationWhenInUsePermission": "Stash uses your location only when you ask Atlas for nearby recommendations, to find real places and prices around you."
         }
-      ]
+      ],
+      "./plugins/withBuildReactNativeFromSource"
     ],
     "experiments": {
       "typedRoutes": true

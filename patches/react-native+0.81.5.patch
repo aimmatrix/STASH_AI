@@ -22,3 +22,22 @@ index 577bebe..64392f5 100644
  }
  
  - (void)updateState:(const State::Shared &)state oldState:(const State::Shared &)oldState
+diff --git a/node_modules/react-native/ReactCommon/react/nativemodule/core/platform/ios/ReactCommon/RCTTurboModule.mm b/node_modules/react-native/ReactCommon/react/nativemodule/core/platform/ios/ReactCommon/RCTTurboModule.mm
+index 2a67797..746f9e1 100644
+--- a/node_modules/react-native/ReactCommon/react/nativemodule/core/platform/ios/ReactCommon/RCTTurboModule.mm
++++ b/node_modules/react-native/ReactCommon/react/nativemodule/core/platform/ios/ReactCommon/RCTTurboModule.mm
+@@ -435,7 +435,13 @@ TraceSection s(
+     @try {
+       [inv invokeWithTarget:strongModule];
+     } @catch (NSException *exception) {
+-      throw convertNSExceptionToJSError(runtime, exception, std::string{moduleName}, methodNameStr);
++      // Void methods are always async (see invokeAsync below), so converting to
++      // a JSError here would allocate JSI objects on this dispatch worker thread
++      // while the JS thread is running — corrupting the Hermes heap. Re-throw
++      // instead, matching the async branch of performMethodInvocation.
++      // Upstream fix: react-native PR #56265 (landed in 0.83.5; never
++      // backported to 0.81.x, hence this patch).
++      @throw exception;
+     } @finally {
+       [retainedObjectsForInvocation removeAllObjects];
+     }
