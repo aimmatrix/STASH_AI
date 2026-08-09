@@ -6,6 +6,21 @@
 // + lib/i18n/patchText.ts, which translate any <Text> whose string content
 // exactly matches an English source here. Dynamic data (names, amounts, numbers)
 // is never a key, so it always passes through untranslated.
+//
+// ── Why this is built PER LANGUAGE, ON DEMAND ────────────────────────────────
+// Each language's table is ~3,650 entries (≈1,300 bulk + ≈2,150 supplemental +
+// ≈190 dialog + curated), and there are 7 non-English languages. Building all of
+// them eagerly at module scope meant ≈25,000 property insertions during bundle
+// evaluation on every cold start — before the app drew a frame — to populate 7
+// dictionaries when translateUiString() only ever reads ONE of them
+// (translationStore.ts). For an English user it read none of them at all, since
+// translateUiString() short-circuits on DEFAULT_LANGUAGE.
+//
+// So: build a language's table the first time it's actually asked for, and cache
+// it. English never builds anything; a non-English user builds exactly one table
+// on their first translated string. A language switch builds the new table once.
+// This is a pure startup-cost change — the merge order, precedence and resulting
+// contents are identical to the previous eager version.
 
 import { LANGUAGES, type LanguageCode } from './languages';
 import { EN_STRINGS, STRINGS } from './strings';
@@ -13,45 +28,68 @@ import { BULK_TRANSLATIONS } from './bulkStrings';
 import { SUPPLEMENTAL_TRANSLATIONS } from './supplementalStrings';
 import { DIALOG_TRANSLATIONS } from './dialogStrings';
 
-function buildAutoTranslations(): Record<LanguageCode, Record<string, string>> {
-    const out = {} as Record<LanguageCode, Record<string, string>>;
-    const enKeys = Object.keys(EN_STRINGS) as (keyof typeof EN_STRINGS)[];
+/**
+ * Build ONE language's source→translation table. Precedence, lowest to highest:
+ * curated → bulk → supplemental → dialog (later Object.assign wins).
+ */
+function buildLanguageTable(code: LanguageCode): Record<string, string> {
+    // English is the source language: nothing to translate to.
+    if (code === 'en') return {};
 
-    for (const { code } of LANGUAGES) {
-        if (code === 'en') {
-            out[code] = {};
-            continue;
-        }
-        const table: Record<string, string> = {};
+    const table: Record<string, string> = {};
 
-        // 1. Curated dictionary, reverse-mapped from key→value to source→value.
-        const curated = STRINGS[code] || {};
-        for (const key of enKeys) {
-            const src = EN_STRINGS[key];
-            const translated = curated[key];
-            if (src && translated) table[src] = translated;
-        }
-
-        // 2. Bulk extracted translations (extend / override curated).
-        const bulk = BULK_TRANSLATIONS[code];
-        if (bulk) Object.assign(table, bulk);
-
-        // 3. Supplemental gap-fill translations (highest priority — win on conflict).
-        // Budget categories, home-screen safe-to-spend/daily-budget labels, and the
-        // interpolation fragments + UI strings the bulk extraction missed.
-        const supp = SUPPLEMENTAL_TRANSLATIONS[code];
-        if (supp) Object.assign(table, supp);
-
-        // 4. Dialog & placeholder translations (Alert titles/messages/buttons +
-        // TextInput placeholders) — same exact-match lookup, translated at the
-        // Alert call site / placeholder prop instead of <Text>.
-        const dialog = DIALOG_TRANSLATIONS[code];
-        if (dialog) Object.assign(table, dialog);
-
-        out[code] = table;
+    // 1. Curated dictionary, reverse-mapped from key→value to source→value.
+    const curated = STRINGS[code] || {};
+    for (const key of Object.keys(EN_STRINGS) as (keyof typeof EN_STRINGS)[]) {
+        const src = EN_STRINGS[key];
+        const translated = curated[key];
+        if (src && translated) table[src] = translated;
     }
 
-    return out;
+    // 2. Bulk extracted translations (extend / override curated).
+    const bulk = BULK_TRANSLATIONS[code];
+    if (bulk) Object.assign(table, bulk);
+
+    // 3. Supplemental gap-fill translations (highest priority — win on conflict).
+    // Budget categories, home-screen safe-to-spend/daily-budget labels, and the
+    // interpolation fragments + UI strings the bulk extraction missed.
+    const supp = SUPPLEMENTAL_TRANSLATIONS[code];
+    if (supp) Object.assign(table, supp);
+
+    // 4. Dialog & placeholder translations (Alert titles/messages/buttons +
+    // TextInput placeholders) — same exact-match lookup, translated at the
+    // Alert call site / placeholder prop instead of <Text>.
+    const dialog = DIALOG_TRANSLATIONS[code];
+    if (dialog) Object.assign(table, dialog);
+
+    return table;
 }
 
-export const AUTO_TRANSLATIONS: Record<LanguageCode, Record<string, string>> = buildAutoTranslations();
+const tableCache = new Map<LanguageCode, Record<string, string>>();
+
+/**
+ * The active language's translation table, built on first use and cached.
+ * This is the accessor the app should use — see translationStore.ts.
+ */
+export function getAutoTranslations(code: LanguageCode): Record<string, string> {
+    const cached = tableCache.get(code);
+    if (cached) return cached;
+    const built = buildLanguageTable(code);
+    tableCache.set(code, built);
+    return built;
+}
+
+/**
+ * Back-compatible map view: `AUTO_TRANSLATIONS[code]` still returns that
+ * language's full table, but each language is a lazy getter, so merely importing
+ * this module builds nothing. Kept because the i18n coverage tests index it
+ * directly; app code should call getAutoTranslations().
+ */
+export const AUTO_TRANSLATIONS = {} as Record<LanguageCode, Record<string, string>>;
+for (const { code } of LANGUAGES) {
+    Object.defineProperty(AUTO_TRANSLATIONS, code, {
+        get: () => getAutoTranslations(code),
+        enumerable: true,
+        configurable: true,
+    });
+}

@@ -5,7 +5,7 @@
 // up translations synchronously during render. LanguageContext keeps `activeLang`
 // in sync via setActiveTranslationLanguage().
 
-import { AUTO_TRANSLATIONS } from '../../constants/i18n/autoStrings';
+import { getAutoTranslations } from '../../constants/i18n/autoStrings';
 import { DEFAULT_LANGUAGE, type LanguageCode } from '../../constants/i18n/languages';
 
 let activeLang: LanguageCode = DEFAULT_LANGUAGE;
@@ -51,7 +51,7 @@ export function fillTokens(template: string, vars: Record<string, string>): stri
 
 export function translateUiString(text: string): string {
     if (activeLang === DEFAULT_LANGUAGE || !text) return text;
-    const table = AUTO_TRANSLATIONS[activeLang];
+    const table = getAutoTranslations(activeLang);
     if (!table) return text;
 
     const direct = table[text];
