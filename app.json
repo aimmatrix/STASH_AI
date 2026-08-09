@@ -26,7 +26,7 @@
         ]
       },
       "bundleIdentifier": "com.ammadd04.stashai",
-      "buildNumber": "97",
+      "buildNumber": "99",
       "associatedDomains": [
         "applinks:stash.astraai.co.uk"
       ],
@@ -229,7 +229,7 @@
         "expo-calendar",
         {
           "calendarPermission": "Stash AI analyzes your finance calendar to provide smarter budget insights.",
-          "remindersPermission": false
+          "remindersPermission": "Stash AI does not read or create reminders; iOS requires this notice because the calendar library can technically access them."
         }
       ],
       [
