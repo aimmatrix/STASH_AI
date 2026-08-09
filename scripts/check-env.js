@@ -1,0 +1,297 @@
+#!/usr/bin/env node
+/**
+ * scripts/check-env.js — build-time environment variable guard.
+ *
+ * WHY THIS EXISTS
+ * ---------------
+ * `EXPO_PUBLIC_*` vars are inlined into the JS bundle at build time. Local
+ * builds (`expo run:ios`) read them from .env on disk; EAS cloud builds cannot
+ * — .env is gitignored and never uploaded, so cloud builds read ONLY the EAS
+ * environment. A var that exists in .env but not on EAS therefore inlines as
+ * `undefined` in every store build, with no error and no crash: the feature
+ * just silently does nothing. That has now happened twice (affiliate links
+ * unmonetised, PostHog analytics disabled).
+ *
+ * The check derives the required names FROM THE SOURCE CODE rather than from a
+ * hand-maintained list, so adding `process.env.EXPO_PUBLIC_NEW_THING` to a
+ * component is enough to make this guard start demanding it.
+ *
+ * TWO MODES
+ * ---------
+ *   1. On an EAS builder (EAS_BUILD=true), wired in via the
+ *      `eas-build-pre-install` npm hook: asserts against the real injected
+ *      `process.env`. Fails the build immediately on a `production` profile,
+ *      warns on preview/development. This is the hard gate — it needs no
+ *      network, no auth, and nobody has to remember to run it.
+ *
+ *   2. Locally (`npm run check:env [profile]`): diffs the source-derived names
+ *      against `eas env:list <profile>` and against .env, so a gap can be seen
+ *      before burning a 20-minute cloud build.
+ *
+ * The guard must never break a build on its own account: any unexpected
+ * internal error degrades to a warning and exit 0. Only a confirmed missing
+ * variable is fatal. `STASH_SKIP_ENV_CHECK=1` disables it entirely.
+ */
+
+const fs = require('fs');
+const path = require('path');
+const { execFileSync } = require('child_process');
+
+const ROOT = path.resolve(__dirname, '..');
+
+/** Source roots scanned for `process.env.X` reads. */
+const SCAN_DIRS = ['app', 'lib', 'components', 'context', 'hooks', 'plugins'];
+const SCAN_FILES = ['app.config.js'];
+const SCAN_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.cjs', '.mjs']);
+const SKIP_DIRS = new Set(['node_modules', '__tests__', '__mocks__', '.expo', 'dist', 'build']);
+
+/**
+ * Names that appear as `process.env.X` in source but are supplied by the
+ * toolchain rather than by us — never require these of an environment.
+ */
+const TOOLCHAIN_NAMES = new Set([
+  'NODE_ENV',
+  'EAS_BUILD',
+  'EAS_BUILD_PROFILE',
+  'EAS_BUILD_PLATFORM',
+  'EXPO_OS',
+  'CI',
+]);
+
+/**
+ * Names the app reads that are genuinely allowed to be absent. Keep this list
+ * short and justified — every entry is a silent-failure exemption.
+ */
+const OPTIONAL_NAMES = new Set([
+  // Sentry only reports from release builds; a missing DSN degrades to "no
+  // crash reporting", which is acceptable in development/preview.
+  'EXPO_PUBLIC_SENTRY_DSN',
+]);
+
+const colour = process.stdout.isTTY;
+const red = (s) => (colour ? `\x1b[31m${s}\x1b[0m` : s);
+const yellow = (s) => (colour ? `\x1b[33m${s}\x1b[0m` : s);
+const green = (s) => (colour ? `\x1b[32m${s}\x1b[0m` : s);
+const dim = (s) => (colour ? `\x1b[2m${s}\x1b[0m` : s);
+
+/** Recursively collect scannable source files under `dir`. */
+function collectFiles(dir, out) {
+  let entries;
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const entry of entries) {
+    if (entry.name.startsWith('.') || SKIP_DIRS.has(entry.name)) continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) collectFiles(full, out);
+    else if (SCAN_EXTENSIONS.has(path.extname(entry.name))) out.push(full);
+  }
+  return out;
+}
+
+/**
+ * Scan the source tree for `process.env.NAME` reads.
+ * @returns {Map<string, string[]>} name -> repo-relative files that read it
+ */
+function deriveRequiredNames() {
+  const files = [];
+  for (const dir of SCAN_DIRS) collectFiles(path.join(ROOT, dir), files);
+  for (const file of SCAN_FILES) {
+    const full = path.join(ROOT, file);
+    if (fs.existsSync(full)) files.push(full);
+  }
+
+  const found = new Map();
+  const pattern = /process\.env\.([A-Z][A-Z0-9_]*)/g;
+  for (const file of files) {
+    let source;
+    try {
+      source = fs.readFileSync(file, 'utf8');
+    } catch {
+      continue;
+    }
+    for (const match of source.matchAll(pattern)) {
+      const name = match[1];
+      if (TOOLCHAIN_NAMES.has(name)) continue;
+      const rel = path.relative(ROOT, file);
+      const readers = found.get(name);
+      if (readers) {
+        if (!readers.includes(rel)) readers.push(rel);
+      } else {
+        found.set(name, [rel]);
+      }
+    }
+  }
+  return found;
+}
+
+/** Parse `NAME=value` lines out of a .env file. Returns a Set of names. */
+function readDotEnvNames() {
+  const file = path.join(ROOT, '.env');
+  if (!fs.existsSync(file)) return null;
+  const names = new Set();
+  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+    const match = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line);
+    if (match) names.add(match[1]);
+  }
+  return names;
+}
+
+/**
+ * Fetch the variable names defined in an EAS environment.
+ * Returns null when EAS cannot be reached (offline, not logged in) — an
+ * unverifiable environment is reported, never treated as empty.
+ */
+function readEasNames(environment) {
+  let output;
+  try {
+    output = execFileSync('npx', ['--yes', 'eas-cli', 'env:list', environment, '--format', 'short'], {
+      cwd: ROOT,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 120_000,
+    });
+  } catch {
+    return null;
+  }
+  const names = new Set();
+  for (const line of output.split('\n')) {
+    const match = /^([A-Za-z_][A-Za-z0-9_]*)=/.exec(line);
+    if (match) names.add(match[1]);
+  }
+  return names;
+}
+
+/**
+ * Compare the source-derived names against the names an environment defines.
+ * @returns {{missing: string[], orphaned: string[]}}
+ */
+function diff(required, defined) {
+  const missing = [...required.keys()]
+    .filter((name) => !OPTIONAL_NAMES.has(name) && !defined.has(name))
+    .sort();
+  const orphaned = [...defined]
+    .filter((name) => name.startsWith('EXPO_PUBLIC_') && !required.has(name))
+    .sort();
+  return { missing, orphaned };
+}
+
+/** Mode 1: running on an EAS builder, with the real environment injected. */
+function runOnBuilder(required) {
+  const profile = process.env.EAS_BUILD_PROFILE || 'unknown';
+  const defined = new Set(
+    Object.keys(process.env).filter((name) => (process.env[name] ?? '').trim() !== '')
+  );
+  const { missing, orphaned } = diff(required, defined);
+
+  if (missing.length === 0) {
+    console.log(green(`[check-env] OK — all ${required.size} source-read variables present (profile: ${profile}).`));
+    return 0;
+  }
+
+  const fatal = profile === 'production';
+  const label = fatal ? red('MISSING') : yellow('MISSING');
+  console.log('');
+  console.log(`[check-env] ${label} on the EAS "${profile}" environment:`);
+  for (const name of missing) {
+    console.log(`  - ${name}  ${dim(`read by ${required.get(name).join(', ')}`)}`);
+  }
+  if (orphaned.length > 0) {
+    console.log(`[check-env] ${yellow('unused')} on EAS (read by no source file): ${orphaned.join(', ')}`);
+  }
+  console.log('');
+  console.log('  These inline as `undefined` in the bundle — the features that read');
+  console.log('  them will silently no-op in the shipped app. Add them with:');
+  for (const name of missing) {
+    console.log(dim(`    eas env:set --environment ${profile} --name ${name} --value "<value>" --visibility plaintext --non-interactive`));
+  }
+  console.log('');
+
+  if (!fatal) {
+    console.log(yellow(`[check-env] Non-production profile — continuing.`));
+    return 0;
+  }
+  console.log(red('[check-env] Failing the production build rather than shipping dead config.'));
+  console.log(dim('  Override with STASH_SKIP_ENV_CHECK=1 if this is deliberate.'));
+  return 1;
+}
+
+/** Mode 2: running on a developer machine, querying EAS over the network. */
+function runLocally(required, environment) {
+  console.log(`[check-env] ${required.size} variables read by source. Checking EAS "${environment}"…`);
+
+  const dotEnv = readDotEnvNames();
+  if (dotEnv) {
+    const missingLocally = [...required.keys()].filter((n) => !dotEnv.has(n)).sort();
+    const unusedLocally = [...dotEnv].filter((n) => !required.has(n) && n.startsWith('EXPO_PUBLIC_')).sort();
+    if (missingLocally.length > 0) {
+      console.log(yellow(`[check-env] Not in .env (local builds affected): ${missingLocally.join(', ')}`));
+    }
+    if (unusedLocally.length > 0) {
+      console.log(yellow(`[check-env] In .env but read by nothing (dead): ${unusedLocally.join(', ')}`));
+    }
+  } else {
+    console.log(dim('[check-env] No .env here (worktree?) — skipping the local-file comparison.'));
+  }
+
+  const easNames = readEasNames(environment);
+  if (!easNames) {
+    console.log(yellow(`[check-env] Could not reach EAS — skipped. Run \`npx eas-cli login\` to check "${environment}".`));
+    console.log(dim('  The builder-side check in `eas-build-pre-install` still gates the real build.'));
+    return 0;
+  }
+
+  const { missing, orphaned } = diff(required, easNames);
+  if (orphaned.length > 0) {
+    console.log(yellow(`[check-env] On EAS "${environment}" but read by nothing (dead / renamed): ${orphaned.join(', ')}`));
+  }
+  if (missing.length === 0) {
+    console.log(green(`[check-env] OK — EAS "${environment}" defines every variable the app reads.`));
+    return 0;
+  }
+
+  console.log('');
+  console.log(red(`[check-env] MISSING from the EAS "${environment}" environment:`));
+  for (const name of missing) {
+    console.log(`  - ${name}  ${dim(`read by ${required.get(name).join(', ')}`)}`);
+  }
+  console.log('');
+  console.log('  Cloud builds will inline these as `undefined`. Add them with:');
+  for (const name of missing) {
+    console.log(dim(`    eas env:set --environment ${environment} --name ${name} --value "<value>" --visibility plaintext --non-interactive`));
+  }
+  console.log('');
+  return 1;
+}
+
+function main() {
+  if (process.env.STASH_SKIP_ENV_CHECK === '1') {
+    console.log(dim('[check-env] Skipped (STASH_SKIP_ENV_CHECK=1).'));
+    return 0;
+  }
+
+  const required = deriveRequiredNames();
+  if (required.size === 0) {
+    // A zero-name result means the scan itself failed (wrong cwd, moved dirs).
+    // Never gate a build on a check that clearly did not run.
+    console.log(yellow('[check-env] No `process.env` reads found — scan looks broken, skipping.'));
+    return 0;
+  }
+
+  if (process.env.EAS_BUILD === 'true') return runOnBuilder(required);
+
+  const environment = process.argv[2] || 'production';
+  return runLocally(required, environment);
+}
+
+let exitCode = 0;
+try {
+  exitCode = main();
+} catch (err) {
+  // The guard must never be the reason a build fails.
+  console.log(yellow(`[check-env] Guard errored, continuing: ${err && err.message}`));
+  exitCode = 0;
+}
+process.exit(exitCode);
