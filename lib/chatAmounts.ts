@@ -63,9 +63,16 @@ export function parseAmountSegments(text: string, extraSymbol?: string): AmountS
     let last = 0;
     let m: RegExpExecArray | null;
     while ((m = re.exec(text)) !== null) {
-        if (m.index > last) out.push({ text: text.slice(last, m.index), isAmount: false });
-        out.push({ text: m[0].trim(), isAmount: true });
-        last = m.index + m[0].length;
+        // The pattern allows a space before the glyph, so a match on
+        // "budget of £10" is " £10". That space belongs to the sentence, not
+        // the figure — hand it back to the preceding plain run, or it is lost
+        // and the body reads "budget of£10".
+        const raw = m[0];
+        const lead = /^\s+/.exec(raw)?.[0] ?? '';
+        const amountStart = m.index + lead.length;
+        if (amountStart > last) out.push({ text: text.slice(last, amountStart), isAmount: false });
+        out.push({ text: raw.slice(lead.length).trim(), isAmount: true });
+        last = m.index + raw.length;
         // Zero-length guard (defensive — the pattern always consumes ≥2 chars).
         if (m.index === re.lastIndex) re.lastIndex++;
     }

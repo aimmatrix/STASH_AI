@@ -45,6 +45,21 @@ const mockAuth: { current: { id: string } | null } = { current: { id: 'me' } };
 
 let mockCanScrollFull = false;
 
+// Rows the goal_contributions read returns (newest first, as the screen orders
+// it). Drives the inline "money moment" cards.
+let mockContributions: {
+    id: string;
+    amount: number;
+    created_at: string;
+    contributor_id: string;
+}[] = [];
+// goals row backing the header pot rail + the money-moment pot line.
+let mockGoalRow: Record<string, unknown> = {
+    name: 'Trip to Tokyo',
+    currency_code: 'GBP',
+    currency_symbol: '£',
+};
+
 // ---------- expo-router ----------
 jest.mock('expo-router', () => ({
     useLocalSearchParams: () => ({ id: 'goal-1' }),
@@ -190,7 +205,7 @@ jest.mock('../lib/supabase', () => {
     const goalsQuery = {
         select: jest.fn().mockReturnThis(),
         eq: jest.fn().mockReturnThis(),
-        maybeSingle: jest.fn().mockResolvedValue({ data: { name: 'Trip to Tokyo', currency_code: 'GBP', currency_symbol: '£' }, error: null }),
+        maybeSingle: jest.fn(() => Promise.resolve({ data: mockGoalRow, error: null })),
         // fetchGroupContext (the AI path) also pulls contributions and
         // sub-goals: .order(...).limit(...) and a bare .eq(...) that resolves.
         // Without these the whole @mention / map-mode turn throws before it
@@ -211,9 +226,21 @@ jest.mock('../lib/supabase', () => {
         unsubscribe: jest.fn().mockResolvedValue(undefined),
         send: jest.fn().mockResolvedValue(undefined),
     };
+    // goal_contributions needs its own chain: the screen reads it for the
+    // inline money moments, and the AI-context path reads it too.
+    const contribQuery = {
+        select: jest.fn().mockReturnThis(),
+        eq: jest.fn().mockReturnThis(),
+        order: jest.fn().mockReturnThis(),
+        limit: jest.fn(() => Promise.resolve({ data: mockContributions, error: null })),
+        then: (resolve: (v: unknown) => unknown) =>
+            Promise.resolve({ data: mockContributions, error: null }).then(resolve),
+    };
     return {
         supabase: {
-            from: jest.fn((_table: string) => goalsQuery),
+            from: jest.fn((table: string) =>
+                table === 'goal_contributions' ? contribQuery : goalsQuery,
+            ),
             // get_member_profiles RPC — chat screen calls this instead of querying
             // the profiles table directly (profiles RLS is owner-only).
             rpc: jest.fn((fn: string, _args: unknown) => {
@@ -269,6 +296,8 @@ beforeEach(async () => {
     const storage = require('@react-native-async-storage/async-storage');
     await (storage.default ?? storage).clear();
     resetMockGoalChat();
+    mockContributions = [];
+    mockGoalRow = { name: 'Trip to Tokyo', currency_code: 'GBP', currency_symbol: '£' };
     mockAuth.current = { id: 'me' };
     mockCanScrollFull = false;
     mockProStatus.viewerIsPro = false;
@@ -340,8 +369,9 @@ describe('GoalChatScreen — bubble alignment', () => {
 });
 
 describe('GoalChatScreen — sender name label', () => {
-    // The redesign drops per-message avatars: incoming bubbles now carry the
-    // sender's display name as a label above the bubble (no Image / initials).
+    // Incoming bubbles carry the sender's display name above the bubble, and an
+    // avatar in the left gutter — both only on the row that STARTS a run (see
+    // the run-grouping tests below).
     it('renders the first token of full_name above an incoming bubble', async () => {
         const supabaseMock = require('../lib/supabase').supabase;
         (supabaseMock.rpc as jest.Mock).mockImplementation((fn: string) => {
@@ -382,6 +412,139 @@ describe('GoalChatScreen — sender name label', () => {
         const screen = render(<GoalChatScreen />);
         await screen.findByTestId('bubble-other');
         await screen.findByText('sarahj');
+    });
+});
+
+describe('GoalChatScreen — header pot rail', () => {
+    it('renders saved-of-target once the goal has a target', async () => {
+        mockGoalRow = {
+            name: 'Trip to Tokyo',
+            currency_code: 'GBP',
+            current_amount: 2480,
+            target_amount: 6000,
+        };
+        mockGoalChat.messages = [
+            { id: 'm1', goal_id: 'goal-1', sender_id: 'them', body: 'hi', created_at: '2026-05-16T09:00:00Z' },
+        ];
+        const screen = render(<GoalChatScreen />);
+        await screen.findByTestId('header-progress');
+        await screen.findByText('£2,480');
+        await screen.findByText('£6,000');
+    });
+
+    it('falls back to the text subtitle when the goal has no target', async () => {
+        mockGoalChat.messages = [
+            { id: 'm1', goal_id: 'goal-1', sender_id: 'them', body: 'hi', created_at: '2026-05-16T09:00:00Z' },
+        ];
+        const screen = render(<GoalChatScreen />);
+        await screen.findByTestId('bubble-other');
+        expect(screen.queryByTestId('header-progress')).toBeNull();
+    });
+});
+
+describe('GoalChatScreen — money moments', () => {
+    // A contribution is rendered inline in the timeline, derived on the client
+    // from goal_contributions. The pot line is the part that has to be right:
+    // it states a real balance, so it only appears where we can state it exactly.
+    const withGoal = () => {
+        mockGoalRow = {
+            name: 'Trip to Tokyo',
+            currency_code: 'GBP',
+            current_amount: 2480,
+            target_amount: 6000,
+        };
+    };
+    const twoMessages = () => {
+        mockGoalChat.messages = [
+            { id: 'm1', goal_id: 'goal-1', sender_id: 'me', body: 'nice', created_at: '2026-05-16T10:00:00Z' },
+            { id: 'm2', goal_id: 'goal-1', sender_id: 'them', body: 'hi', created_at: '2026-05-16T09:00:00Z' },
+        ];
+    };
+
+    it('renders a contribution inside the loaded window with the pot line', async () => {
+        withGoal();
+        twoMessages();
+        mockContributions = [
+            { id: 'c1', amount: 20, created_at: '2026-05-16T09:30:00Z', contributor_id: 'them' },
+        ];
+        const screen = render(<GoalChatScreen />);
+        await screen.findByTestId('money-moment');
+        await screen.findByText('£20');
+        await screen.findByText(/Pot now £2,480 · 41% funded/);
+    });
+
+    it('states the pot only under the newest contribution', async () => {
+        withGoal();
+        twoMessages();
+        mockContributions = [
+            { id: 'c1', amount: 20, created_at: '2026-05-16T09:45:00Z', contributor_id: 'them' },
+            { id: 'c2', amount: 35, created_at: '2026-05-16T09:15:00Z', contributor_id: 'them' },
+        ];
+        const screen = render(<GoalChatScreen />);
+        await screen.findByText('£35');
+        // Both cards render; only one may claim a running total, because the
+        // earlier one's pot can't be reconstructed without replaying withdrawals.
+        expect(screen.getAllByTestId('money-moment')).toHaveLength(2);
+        expect(screen.getAllByText(/Pot now/)).toHaveLength(1);
+    });
+
+    it('drops a contribution older than the oldest loaded message', async () => {
+        withGoal();
+        twoMessages();
+        mockContributions = [
+            { id: 'c1', amount: 20, created_at: '2026-05-15T08:00:00Z', contributor_id: 'them' },
+        ];
+        const screen = render(<GoalChatScreen />);
+        await screen.findByTestId('bubble-own');
+        expect(screen.queryByTestId('money-moment')).toBeNull();
+    });
+
+    it('renders nothing when the chat has no messages at all', async () => {
+        withGoal();
+        mockGoalChat.messages = [];
+        mockContributions = [
+            { id: 'c1', amount: 20, created_at: '2026-05-16T09:30:00Z', contributor_id: 'them' },
+        ];
+        const screen = render(<GoalChatScreen />);
+        await screen.findByText(/Be the first to say something/);
+        expect(screen.queryByTestId('money-moment')).toBeNull();
+    });
+});
+
+describe('GoalChatScreen — run grouping', () => {
+    it('labels a back-to-back run from one sender once', async () => {
+        mockGoalChat.messages = [
+            { id: 'm2', goal_id: 'goal-1', sender_id: 'them', body: 'and another', created_at: '2026-05-16T09:01:00Z' },
+            { id: 'm1', goal_id: 'goal-1', sender_id: 'them', body: 'one thing', created_at: '2026-05-16T09:00:00Z' },
+        ];
+        const screen = render(<GoalChatScreen />);
+        await screen.findByText('and another');
+        expect(screen.getAllByText('sarahj')).toHaveLength(1);
+    });
+
+    it('labels each message when the same sender returns after a long gap', async () => {
+        mockGoalChat.messages = [
+            { id: 'm2', goal_id: 'goal-1', sender_id: 'them', body: 'and another', created_at: '2026-05-16T11:00:00Z' },
+            { id: 'm1', goal_id: 'goal-1', sender_id: 'them', body: 'one thing', created_at: '2026-05-16T09:00:00Z' },
+        ];
+        const screen = render(<GoalChatScreen />);
+        await screen.findByText('and another');
+        expect(screen.getAllByText('sarahj')).toHaveLength(2);
+    });
+
+    it('breaks a run across a day boundary', async () => {
+        // Two minutes apart — inside the grouping window — but straddling LOCAL
+        // midnight, so the date divider has to split them. Built from a local
+        // Date rather than a fixed Z-string, which would only straddle midnight
+        // in one timezone.
+        const midnight = new Date(2026, 4, 17, 0, 0, 0).getTime();
+        mockGoalChat.messages = [
+            { id: 'm2', goal_id: 'goal-1', sender_id: 'them', body: 'morning', created_at: new Date(midnight + 60_000).toISOString() },
+            { id: 'm1', goal_id: 'goal-1', sender_id: 'them', body: 'night', created_at: new Date(midnight - 60_000).toISOString() },
+        ];
+        const screen = render(<GoalChatScreen />);
+        await screen.findByText('morning');
+        expect(screen.getAllByText('sarahj')).toHaveLength(2);
     });
 });
 

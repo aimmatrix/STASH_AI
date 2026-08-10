@@ -102,7 +102,17 @@
       "Bash(claude mcp *)",
       "Bash(xargs -I{} sh -c 'if LC_ALL=C tr -d \"\\\\0\" < \"{}\" | /usr/bin/grep -liE \"deleteAccount|delete-account|account_deletion|cancelSubscription|cancellation|RevenueCat|react-native-purchases\" >/dev/null 2>&1; then echo \"{}\"; fi')",
       "mcp__Claude_in_Chrome__select_browser",
-      "mcp__Claude_in_Chrome__navigate"
+      "mcp__Claude_in_Chrome__navigate",
+      "mcp__064a7413-588d-428f-b98a-665ba58e69db__slack_read_channel",
+      "Bash(grep -n \"def \\\\|argv\\\\|add_argument\\\\|median\\\\|image\\\\|40_000\\\\|40000\\\\|context\" ~/.claude/skills/usage-audit/usage_audit.py | head -60)",
+      "Bash(cat /Users/ammad/Downloads/Projects/agentic-os/state/appstore-watch.json)",
+      "Bash(gh pr *)",
+      "Bash(cat /Users/ammad/Downloads/Projects/agentic-os/kernel.json 2>/dev/null | head -100)",
+      "Read(//Users/ammad/Downloads/Projects/agentic-os/projects/**)",
+      "Read(//Users/ammad/Downloads/Projects/agentic-os/**)",
+      "Bash(npx jest *)",
+      "Bash(npx eslint *)",
+      "mcp__posthog__exec"
     ]
   }
 }
