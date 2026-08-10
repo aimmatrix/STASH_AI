@@ -110,6 +110,10 @@ const DEFAULT_CARD_LEAD_DAYS: CardLeadChipValue[] = [7, 3, 1];
 const UTILIZATION_THRESHOLD_CHIPS = [50, 60, 70, 80, 90, 100] as const;
 const SUB_PRICE_INCREASE_CHIPS = [5, 10, 15, 20, 25] as const;
 
+// Matches HIDDEN_KEY in components/FamilyCard.tsx — same AsyncStorage key,
+// read/written from both places, not shared via a lib module.
+const FAMILY_CARD_HIDDEN_KEY = '@stashai:family_card_hidden';
+
 function normalizeCardUtilizationThreshold(raw: unknown): number {
     const fallback = 90;
     const allowed: readonly number[] = UTILIZATION_THRESHOLD_CHIPS;
@@ -322,6 +326,11 @@ export default function Profile() {
     const [proPaywallVisible, setProPaywallVisible] = useState(false);
     const [shakeToLogEnabled, setShakeToLogEnabled] = useState(false);
     const [biometricLockEnabled, setBiometricLockEnabledState] = useState(true);
+    // Dashboard "Family" card visibility — persisted the same way
+    // FamilyCard.tsx itself reads it (AsyncStorage, not a server column), so
+    // toggling here and switching back to the dashboard tab reflects
+    // instantly via FamilyCard's own useFocusEffect re-check.
+    const [showFamilyCardEnabled, setShowFamilyCardEnabled] = useState(true);
     const [siriSheetOpen, setSiriSheetOpen] = useState(false);
     const [stashDoesTourVisible, setStashDoesTourVisible] = useState(false);
     const stashDoesSlides = useMemo(() => buildWhatsStashDoesDeck(), []);
@@ -352,11 +361,28 @@ export default function Profile() {
     useEffect(() => {
         getShakeEnabled().then(setShakeToLogEnabled);
         getBiometricLockEnabled().then(setBiometricLockEnabledState);
+        AsyncStorage.getItem(FAMILY_CARD_HIDDEN_KEY)
+            .then((v) => setShowFamilyCardEnabled(v !== '1'))
+            .catch(() => {});
     }, []);
 
     const handleToggleShake = async (value: boolean) => {
         setShakeToLogEnabled(value);
         await setShakeEnabled(value);
+        Haptics.selectionAsync().catch(() => {});
+    };
+
+    const handleToggleShowFamilyCard = async (value: boolean) => {
+        setShowFamilyCardEnabled(value);
+        try {
+            if (value) {
+                await AsyncStorage.removeItem(FAMILY_CARD_HIDDEN_KEY);
+            } else {
+                await AsyncStorage.setItem(FAMILY_CARD_HIDDEN_KEY, '1');
+            }
+        } catch {
+            // Best-effort persistence, same discipline as the shake toggle.
+        }
         Haptics.selectionAsync().catch(() => {});
     };
 
@@ -2208,7 +2234,7 @@ export default function Profile() {
                     icon={<Settings2 size={18} color="#9CA3AF" />}
                     iconBg="#16202E"
                     title="App settings"
-                    summary={`Shake-to-log ${shakeToLogEnabled ? 'on' : 'off'} · Face ID ${biometricLockEnabled ? 'on' : 'off'} · Siri`}
+                    summary={`Shake-to-log ${shakeToLogEnabled ? 'on' : 'off'} · Face ID ${biometricLockEnabled ? 'on' : 'off'} · Family ${showFamilyCardEnabled ? 'on' : 'off'} · Siri`}
                     expanded={expandedCard === 'appsettings'}
                     onToggle={() => toggleCard('appsettings')}
                 >
@@ -2245,6 +2271,24 @@ export default function Profile() {
                             accessible={true}
                             accessibilityRole="switch"
                             accessibilityLabel="Enable biometric lock"
+                        />
+                    </View>
+
+                    <View style={styles.toggleRow}>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.toggleLabel}>Show Family on dashboard</Text>
+                            <Text style={styles.toggleHint}>
+                                Show the Family chores card on your dashboard. Turn off to hide it — you can bring it back here anytime.
+                            </Text>
+                        </View>
+                        <Switch
+                            value={showFamilyCardEnabled}
+                            onValueChange={handleToggleShowFamilyCard}
+                            trackColor={{ false: '#333333', true: '#10B981' }}
+                            thumbColor={showFamilyCardEnabled ? '#FFFFFF' : '#666666'}
+                            accessible={true}
+                            accessibilityRole="switch"
+                            accessibilityLabel="Show Family card on dashboard"
                         />
                     </View>
 
