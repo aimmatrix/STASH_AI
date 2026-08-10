@@ -12,5 +12,13 @@ module.exports = defineConfig([
       // Stylistic preference — not runtime-affecting
       "react/display-name": "off",
     },
+  },
+  {
+    // scripts/ are plain CommonJS Node tools, not bundled app code.
+    files: ["scripts/**/*.js"],
+    languageOptions: {
+      sourceType: "commonjs",
+      globals: { __dirname: "readonly", __filename: "readonly" },
+    },
   }
 ]);

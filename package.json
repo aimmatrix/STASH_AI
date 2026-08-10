@@ -9,6 +9,8 @@
     "web": "expo start --web",
     "lint": "expo lint",
     "test": "jest",
+    "check:env": "node scripts/check-env.js",
+    "eas-build-pre-install": "node scripts/check-env.js",
     "postinstall": "patch-package"
   },
   "dependencies": {
