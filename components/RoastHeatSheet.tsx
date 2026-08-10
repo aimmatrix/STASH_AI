@@ -1,18 +1,17 @@
 // components/RoastHeatSheet.tsx
 //
-// "How hot can you handle it?" — the heat dial the user sets before Atlas
-// roasts their spending. Four stops (Mild / Medium / Savage / No Mercy) on a
-// custom slider that visibly IGNITES as it travels right: the track fills
-// amber → orange → deep red, and the flame cluster riding the thumb goes from
-// one steady candle to a dancing fire, with the whole card ember-glowing at
-// level 4. The fire progression IS the feature — this is the app's most
+// "How hot should the roast be?" — the heat dial the user sets before Atlas
+// roasts their spending. Four stops (Mild / Medium / Savage / No Mercy) where
+// THE WHOLE CARD heats up with the level, not just the slider: a real fire
+// burns on a stage above the dial (one candle → a five-flame blaze throwing
+// embers), the level name, track, thumb halo, header glow, floor glow, card
+// border and CTA all recolour amber → orange → deep red together, and at No
+// Mercy the card gains a pulsing ember ring and throws red light into the room
+// behind it. The fire progression IS the feature — this is the app's most
 // shareable moment, so it's built to feel alive rather than like a setting.
 //
-// Design idiom is copied from components/RoastMeModal (dark #0a0a0a card,
-// #3b1206 gradient header, #F97316 accent, radius 20, X in the header) so the
-// invite and the dial read as one flow.
-//
-// Implementation notes / why it looks like this:
+// Ported from the "Roast Heat Slider" Claude Design comp. Deltas from the web
+// comp, and why:
 //
 //  • Gestures use react-native's PanResponder, NOT react-native-gesture-handler.
 //    RNGH inside an RN <Modal> needs its own GestureHandlerRootView, and this
@@ -20,22 +19,24 @@
 //    silently swallows scrolls and taps on RN 0.81 + RNGH 2.28 + Reanimated 4).
 //    PanResponder rides the RN responder system and works in a modal as-is.
 //
-//  • The track fill is a LEFT-ANCHORED scaleX on three fixed-colour segments
-//    whose boundaries land exactly on the slider stops. No animated width, no
-//    reliance on overflow:hidden clipping an absolute child (which does not
-//    clip on iOS Fabric) — transform + opacity only, all on the UI thread.
+//  • The dial is NOTCHED, matching the comp: a drag picks the nearest of four
+//    stops and the thumb springs to it. Four discrete values don't want a free
+//    thumb, and the escalation still fires live as the finger crosses a stop.
 //
-//  • Every flame lives inside a fixed-size cluster box that is translated as a
-//    single unit with the thumb, so the fire follows the thumb for the cost of
-//    one translateX, and no flame is ever positioned outside its parent's
-//    bounds (Android would clip it).
+//  • CSS `transition: … .45s` on a colour becomes a stack of four skin layers
+//    cross-faded by opacity (`<Fade>`), because a gradient's colours can't be
+//    interpolated in a RN style. Solid colours (card border, level name) use
+//    interpolateColor off the same progress value and need no extra layers.
+//
+//  • Nothing relies on `overflow: hidden` clipping an absolute child — it does
+//    not clip on iOS Fabric. Every glow is drawn inside its own bounds (the
+//    floor glow is an ellipse whose lower half simply isn't painted).
 //
 //  • All repeat loops are cancelled when the sheet is closed, when Reduce
-//    Motion is on, and for every flame above the current level.
+//    Motion is on, and for every flame/ember above the current level.
 
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Flame, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     AccessibilityInfo,
@@ -45,19 +46,29 @@ import {
     PanResponder,
     StyleSheet,
     View,
+    type ViewStyle,
 } from 'react-native';
 import Animated, {
     cancelAnimation,
     Easing,
     Extrapolation,
     interpolate,
-    type SharedValue,
+    interpolateColor,
     useAnimatedStyle,
     useSharedValue,
     withRepeat,
     withSpring,
     withTiming,
 } from 'react-native-reanimated';
+import Svg, {
+    Defs,
+    Ellipse,
+    Path,
+    RadialGradient,
+    Stop,
+    LinearGradient as SvgLinearGradient,
+} from 'react-native-svg';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import {
     DEFAULT_ROAST_LEVEL,
@@ -73,183 +84,484 @@ export interface RoastHeatSheetProps {
     initialLevel?: RoastLevel;
     /** User committed — fire the roast at this level. */
     onConfirm: (level: RoastLevel) => void;
-    /** Backdrop, X, or hardware back. */
+    /** Backdrop, "Not today", or hardware back. */
     onDismiss: () => void;
 }
 
 // ── Geometry ────────────────────────────────────────────────────────────────
 const LEVELS: RoastLevel[] = [1, 2, 3, 4];
-const THUMB = 30;
-const TRACK_H = 12;
-const SEG_GAP = 5;
-const PAD = THUMB / 2;          // thumb travel is inset by half a thumb each side
-const TRACK_TOP = 62;           // headroom above the track for the flame cluster
-const TRACK_BOTTOM = 14;
-const CLUSTER_W = 64;           // fire box that rides the thumb (kept in-bounds)
-const CLUSTER_H = 82;
+const CARD_RADIUS = 20;
+const CARD_PAD = 20;
+const STAGE_H = 132;
+const STAGE_BOTTOM = 12;
+const TRACK_H = 10;
+const ROW_H = 38;
+const THUMB = 34;
 const SPRING = { damping: 15, stiffness: 190, mass: 0.6 } as const;
+const SKIN_FADE = 450; // mirrors the comp's `transition: … .45s ease`
 
-/** Segment i lights as the thumb crosses it — boundaries sit on the stops. */
-const SEGMENT_COLORS: [string, string][] = [
-    ['#FCD34D', '#F59E0B'], // amber
-    ['#F59E0B', '#F97316'], // orange
-    ['#EF4444', '#B91C1C'], // deep red
-];
+/** Where each stop sits along the track, 0–1. */
+const LEVEL_P: Record<RoastLevel, number> = { 1: 0, 2: 1 / 3, 3: 2 / 3, 4: 1 };
 
-/** Flames on screen per level: one candle → a cluster of five. */
-const FLAME_COUNT: Record<RoastLevel, number> = { 1: 1, 2: 2, 3: 3, 4: 5 };
+/** The comp's flame silhouette — sharper than the lucide glyph, and gradientable. */
+const FLAME_D =
+    'M12 0c1.2 6.4-2.4 8.6-5 12.2C4.9 15 4 17.4 4 20c0 6.1 3.6 12 8 12s8-5.9 8-12c0-3.1-1.2-5.6-3-7.8-.6 1.7-1.6 2.8-3 3.4C15 10.4 14.2 4.9 12 0z';
 
-/** Flicker character per level. Level 1–2 breathe; 3–4 genuinely flicker. */
-const FLICKER: Record<RoastLevel, { duration: number; scale: number; rise: number; dim: number; tilt: number }> = {
-    1: { duration: 1500, scale: 0.06, rise: 3, dim: 0.86, tilt: 0 },
-    2: { duration: 1000, scale: 0.11, rise: 5, dim: 0.76, tilt: 3 },
-    3: { duration: 520, scale: 0.19, rise: 9, dim: 0.56, tilt: 6 },
-    4: { duration: 330, scale: 0.27, rise: 13, dim: 0.44, tilt: 10 },
+type GradStop = { offset: number; color: string; opacity?: number };
+
+interface HeatSkin {
+    /** Level name + active stop label. */
+    color: string;
+    /** Track fill, left → right. */
+    fill: readonly [string, string, ...string[]];
+    fillLoc?: readonly [number, number, ...number[]];
+    /** Thumb sphere, radial from 34%/26%. */
+    thumb: readonly GradStop[];
+    /** Halo behind the thumb. */
+    halo: readonly GradStop[];
+    haloSize: number;
+    haloPulse: boolean;
+    /** Card chrome. */
+    border: string;
+    headerGlow: number;
+    /** Pool of light under the fire. */
+    floor: { color: string; opacity: number };
+    /** Primary CTA. */
+    cta: readonly [string, string, ...string[]];
+    ctaLoc?: readonly [number, number, ...number[]];
+    /** Flame body, bottom (white-hot) → tip. */
+    flame: readonly GradStop[];
+    /** Per-flame bloom. */
+    glow: { color: string; opacity: number; spread: number };
+    /** Tallest flame in the cluster, px. */
+    base: number;
+    embers: number;
+    /** Ember ring around the card. */
+    ring: boolean;
+    /** Red light thrown onto the room behind the card. */
+    room: number;
+}
+
+const SKINS: Record<RoastLevel, HeatSkin> = {
+    1: {
+        color: '#FCD34D',
+        fill: ['#FBBF24', '#FCD34D'],
+        thumb: [
+            { offset: 0, color: '#FEF3C7' },
+            { offset: 0.42, color: '#FCD34D' },
+            { offset: 1, color: '#D97706' },
+        ],
+        halo: [
+            { offset: 0, color: '#FCD34D', opacity: 0.3 },
+            { offset: 0.68, color: '#FCD34D', opacity: 0 },
+        ],
+        haloSize: 62,
+        haloPulse: false,
+        border: 'rgba(249,115,22,0.16)',
+        headerGlow: 0.1,
+        floor: { color: '#FBBF24', opacity: 0.16 },
+        cta: ['#FCD34D', '#F59E0B'],
+        flame: [
+            { offset: 0, color: '#FEF3C7' },
+            { offset: 0.55, color: '#FCD34D' },
+            { offset: 1, color: '#F59E0B' },
+        ],
+        glow: { color: '#FBBF24', opacity: 0.4, spread: 8 },
+        base: 40,
+        embers: 0,
+        ring: false,
+        room: 0,
+    },
+    2: {
+        color: '#FBBF24',
+        fill: ['#FCD34D', '#F59E0B'],
+        thumb: [
+            { offset: 0, color: '#FDE68A' },
+            { offset: 0.44, color: '#F59E0B' },
+            { offset: 1, color: '#B45309' },
+        ],
+        halo: [
+            { offset: 0, color: '#F59E0B', opacity: 0.38 },
+            { offset: 0.68, color: '#F59E0B', opacity: 0 },
+        ],
+        haloSize: 76,
+        haloPulse: false,
+        border: 'rgba(249,115,22,0.28)',
+        headerGlow: 0.2,
+        floor: { color: '#F59E0B', opacity: 0.22 },
+        cta: ['#FBBF24', '#F59E0B'],
+        flame: [
+            { offset: 0, color: '#FEF3C7' },
+            { offset: 0.5, color: '#FBBF24' },
+            { offset: 1, color: '#F97316' },
+        ],
+        glow: { color: '#F59E0B', opacity: 0.5, spread: 11 },
+        base: 52,
+        embers: 3,
+        ring: false,
+        room: 0.16,
+    },
+    3: {
+        color: '#F97316',
+        fill: ['#FCD34D', '#F59E0B', '#F97316'],
+        fillLoc: [0, 0.55, 1],
+        thumb: [
+            { offset: 0, color: '#FDE68A' },
+            { offset: 0.46, color: '#F97316' },
+            { offset: 1, color: '#9A3412' },
+        ],
+        halo: [
+            { offset: 0, color: '#F97316', opacity: 0.46 },
+            { offset: 0.7, color: '#F97316', opacity: 0 },
+        ],
+        haloSize: 92,
+        haloPulse: true,
+        border: 'rgba(249,115,22,0.42)',
+        headerGlow: 0.34,
+        floor: { color: '#F97316', opacity: 0.3 },
+        cta: ['#F59E0B', '#F97316'],
+        flame: [
+            { offset: 0, color: '#FEF3C7' },
+            { offset: 0.4, color: '#F59E0B' },
+            { offset: 0.75, color: '#F97316' },
+            { offset: 1, color: '#EF4444' },
+        ],
+        glow: { color: '#F97316', opacity: 0.62, spread: 14 },
+        base: 66,
+        embers: 5,
+        ring: false,
+        room: 0.5,
+    },
+    4: {
+        color: '#EF4444',
+        fill: ['#FCD34D', '#F59E0B', '#F97316', '#EF4444', '#B91C1C'],
+        fillLoc: [0, 0.32, 0.6, 0.84, 1],
+        thumb: [
+            { offset: 0, color: '#FEF3C7' },
+            { offset: 0.4, color: '#F97316' },
+            { offset: 0.72, color: '#EF4444' },
+            { offset: 1, color: '#7F1D1D' },
+        ],
+        halo: [
+            { offset: 0, color: '#EF4444', opacity: 0.55 },
+            { offset: 0.42, color: '#F97316', opacity: 0.22 },
+            { offset: 0.72, color: '#B91C1C', opacity: 0 },
+        ],
+        haloSize: 112,
+        haloPulse: true,
+        border: 'rgba(249,115,22,0.60)',
+        headerGlow: 0.5,
+        floor: { color: '#EF4444', opacity: 0.36 },
+        cta: ['#F97316', '#EF4444', '#B91C1C'],
+        ctaLoc: [0, 0.62, 1],
+        flame: [
+            { offset: 0, color: '#FEF3C7' },
+            { offset: 0.32, color: '#F59E0B' },
+            { offset: 0.6, color: '#F97316' },
+            { offset: 0.86, color: '#EF4444' },
+            { offset: 1, color: '#B91C1C' },
+        ],
+        glow: { color: '#EF4444', opacity: 0.75, spread: 18 },
+        base: 82,
+        embers: 9,
+        ring: true,
+        room: 1,
+    },
 };
 
-/**
- * Fixed slots so changing level never mounts/unmounts a flame. Every offset is
- * deliberately inside the cluster box (see THUMB_BOTTOM) — a flame positioned
- * outside its parent's bounds gets clipped on Android.
- */
-const THUMB_BOTTOM = 5; // puts the thumb centre on the track's centre line
-const FLAME_SLOTS = [
-    { dx: 0, size: 22, bottom: THUMB_BOTTOM + THUMB - 4, stroke: '#FFEDD5', fill: '#F97316' },
-    { dx: -15, size: 16, bottom: THUMB_BOTTOM + THUMB + 1, stroke: '#FED7AA', fill: '#EA580C' },
-    { dx: 15, size: 16, bottom: THUMB_BOTTOM + THUMB + 1, stroke: '#FED7AA', fill: '#EA580C' },
-    { dx: -24, size: 12, bottom: THUMB_BOTTOM + THUMB + 8, stroke: '#FDBA74', fill: '#DC2626' },
-    { dx: 24, size: 12, bottom: THUMB_BOTTOM + THUMB + 8, stroke: '#FDBA74', fill: '#DC2626' },
-] as const;
+// ── Flame cluster geometry ──────────────────────────────────────────────────
+// Flames are laid out left→right like the comp, but each one keeps a STABLE
+// slot id across levels so escalating never remounts a burning flame (it just
+// grows and slides). Slot 0 is the centre; 1/2 are the inner pair; 3/4 outer.
+const FLAME_COUNT: Record<RoastLevel, number> = { 1: 1, 2: 2, 3: 3, 4: 5 };
+const SLOT_ORDER: Record<number, number[]> = {
+    1: [0],
+    2: [1, 2],
+    3: [1, 0, 2],
+    5: [3, 1, 0, 2, 4],
+};
+const FLAME_SLOTS = 5;
 
+interface FlamePose { x: number; w: number; h: number }
+
+/** Per level: where each slot sits and how tall it burns (null = unlit). */
+const FLAME_LAYOUT: Record<RoastLevel, (FlamePose | null)[]> = (() => {
+    const out = {} as Record<RoastLevel, (FlamePose | null)[]>;
+    for (const level of LEVELS) {
+        const n = FLAME_COUNT[level];
+        const base = SKINS[level].base;
+        const gap = n > 3 ? 3 : 7;
+        const mid = (n - 1) / 2;
+        const sized = Array.from({ length: n }, (_, i) => {
+            const d = mid === 0 ? 0 : Math.abs(i - mid) / mid;
+            const h = Math.round(base * (1 - d * 0.4));
+            return { h, w: Math.round(h * 0.62) };
+        });
+        const total = sized.reduce((s, it) => s + it.w, 0) + gap * (n - 1);
+        const poses: (FlamePose | null)[] = Array(FLAME_SLOTS).fill(null);
+        let cursor = -total / 2;
+        sized.forEach((it, i) => {
+            poses[SLOT_ORDER[n][i]] = { x: cursor + it.w / 2, w: it.w, h: it.h };
+            cursor += it.w + gap;
+        });
+        out[level] = poses;
+    }
+    return out;
+})();
+
+/** Biggest each slot ever gets — the sprite is drawn at that size and scaled DOWN. */
+const FLAME_MAX: FlamePose[] = Array.from({ length: FLAME_SLOTS }, (_, slot) => {
+    let w = 1;
+    let h = 1;
+    for (const level of LEVELS) {
+        const pose = FLAME_LAYOUT[level][slot];
+        if (pose) { w = Math.max(w, pose.w); h = Math.max(h, pose.h); }
+    }
+    return { x: 0, w, h };
+});
+
+/** Flicker keyframes, straight off the comp's `rh-flick`. */
+const FLICK_T = [0, 0.2, 0.45, 0.7, 1];
+const FLICK_Y = [0, -2, 1, -1.5, 0];
+const FLICK_SY = [1, 1.09, 0.93, 1.05, 1];
+const FLICK_SX = [1, 0.94, 1.06, 0.97, 1];
+
+const EMBER_SLOTS = 9;
 /** Label alignment under the track — outer labels hug the end stops. */
 const STOP_ALIGN: ('left' | 'center' | 'right')[] = ['left', 'center', 'center', 'right'];
 
-const CTA_GRADIENT: Record<RoastLevel, [string, string]> = {
-    1: ['#FB923C', '#F97316'],
-    2: ['#FB923C', '#F97316'],
-    3: ['#F97316', '#EA580C'],
-    4: ['#F97316', '#DC2626'],
-};
-
 const clamp01 = (n: number) => (n < 0 ? 0 : n > 1 ? 1 : n);
-const levelToProgress = (level: RoastLevel) => (level - 1) / 3;
 function progressToLevel(p: number): RoastLevel {
-    const idx = Math.round(clamp01(p) * 3);
-    return LEVELS[idx] ?? DEFAULT_ROAST_LEVEL;
+    return LEVELS[Math.round(clamp01(p) * 3)] ?? DEFAULT_ROAST_LEVEL;
 }
 function stepLevel(level: RoastLevel, delta: 1 | -1): RoastLevel {
     const next = level + delta;
     return (next >= 1 && next <= 4 ? next : level) as RoastLevel;
 }
 
+// ── Skin cross-fade ─────────────────────────────────────────────────────────
+/** One layer of a stacked skin. Opacity is the only thing that moves. */
+function Fade({
+    active,
+    style,
+    children,
+}: {
+    active: boolean;
+    style?: ViewStyle | ViewStyle[];
+    children: React.ReactNode;
+}) {
+    const o = useSharedValue(active ? 1 : 0);
+    useEffect(() => {
+        o.value = withTiming(active ? 1 : 0, { duration: SKIN_FADE });
+    }, [active, o]);
+    const s = useAnimatedStyle(() => ({ opacity: o.value }));
+    return (
+        <Animated.View pointerEvents="none" style={[style, s]}>
+            {children}
+        </Animated.View>
+    );
+}
+
 // ── One flame sprite ────────────────────────────────────────────────────────
-// Owns a single 0→1 shared value looping on reverse; scale / rise / opacity /
-// tilt are all derived from it, so a flame costs one animation, not four.
+// Drawn at its largest size and scaled down, so it never upsamples. Bottom-
+// anchored via transformOrigin so both the level scale and the flicker squash
+// pivot on the floor, the way real fire does.
 function FlameSprite({
     slot,
+    level,
+    active,
+    animate,
+}: {
+    slot: number;
+    level: RoastLevel;
+    active: boolean;
+    animate: boolean;
+}) {
+    const max = FLAME_MAX[slot];
+    const pose = FLAME_LAYOUT[level][slot];
+    const lit = active && pose !== null;
+    const skin = SKINS[level];
+
+    const t = useSharedValue(0);
+    const show = useSharedValue(0);
+    const x = useSharedValue(pose?.x ?? 0);
+    const scale = useSharedValue(pose ? pose.h / max.h : 0.4);
+
+    useEffect(() => {
+        show.value = withTiming(lit ? 1 : 0, { duration: 220 });
+        if (pose) {
+            x.value = withSpring(pose.x, SPRING);
+            scale.value = withSpring(pose.h / max.h, SPRING);
+        }
+    }, [lit, pose, max.h, show, x, scale]);
+
+    useEffect(() => {
+        cancelAnimation(t);
+        if (!lit || !animate) {
+            t.value = withTiming(0, { duration: 160 });
+            return;
+        }
+        // Per-slot duration skew desynchronises the cluster without a withDelay
+        // chain (which would restart out of phase on every level change).
+        t.value = 0;
+        t.value = withRepeat(
+            withTiming(1, { duration: (1500 + slot * 230), easing: Easing.linear }),
+            -1,
+            false,
+        );
+        return () => cancelAnimation(t);
+    }, [lit, animate, slot, t]);
+
+    const style = useAnimatedStyle(() => ({
+        opacity: show.value,
+        transform: [
+            { translateX: x.value },
+            { scale: scale.value * (0.6 + 0.4 * show.value) },
+            { translateY: interpolate(t.value, FLICK_T, FLICK_Y) },
+            { scaleY: interpolate(t.value, FLICK_T, FLICK_SY) },
+            { scaleX: interpolate(t.value, FLICK_T, FLICK_SX) },
+        ],
+    }));
+
+    const gid = `rh-flame-${slot}-${level}`;
+    const glowId = `rh-glow-${slot}-${level}`;
+    // Kept close to the silhouette: the comp uses a tight `drop-shadow` blur,
+    // and five overlapping wide blooms read as smoke rather than fire.
+    const glowW = max.w + skin.glow.spread * 2.2;
+    const glowH = max.h + skin.glow.spread * 1.1;
+
+    return (
+        <Animated.View
+            pointerEvents="none"
+            style={[styles.flame, { width: max.w, height: max.h }, style]}
+        >
+            <Svg
+                width={glowW}
+                height={glowH}
+                style={{ position: 'absolute', left: (max.w - glowW) / 2, top: (max.h - glowH) / 2 }}
+            >
+                <Defs>
+                    <RadialGradient id={glowId} cx="50%" cy="50%" rx="50%" ry="50%">
+                        <Stop offset="0" stopColor={skin.glow.color} stopOpacity={skin.glow.opacity * 0.8} />
+                        <Stop offset="0.5" stopColor={skin.glow.color} stopOpacity={skin.glow.opacity * 0.24} />
+                        <Stop offset="1" stopColor={skin.glow.color} stopOpacity={0} />
+                    </RadialGradient>
+                </Defs>
+                <Ellipse cx={glowW / 2} cy={glowH / 2} rx={glowW / 2} ry={glowH / 2} fill={`url(#${glowId})`} />
+            </Svg>
+            <Svg width={max.w} height={max.h} viewBox="0 0 24 32">
+                <Defs>
+                    {/* y1=1 → y2=0: offset 0 is the white-hot base, 1 is the tip. */}
+                    <SvgLinearGradient id={gid} x1="0" y1="1" x2="0" y2="0">
+                        {skin.flame.map((s, i) => (
+                            <Stop key={i} offset={s.offset} stopColor={s.color} />
+                        ))}
+                    </SvgLinearGradient>
+                </Defs>
+                <Path d={FLAME_D} fill={`url(#${gid})`} />
+                <Path
+                    d={FLAME_D}
+                    fill="#FFFBEB"
+                    opacity={0.55}
+                    transform="translate(12,32) scale(0.46) translate(-12,-32)"
+                />
+            </Svg>
+        </Animated.View>
+    );
+}
+
+// ── One rising ember ────────────────────────────────────────────────────────
+function Ember({
     index,
     level,
     active,
     animate,
 }: {
-    slot: (typeof FLAME_SLOTS)[number];
     index: number;
     level: RoastLevel;
     active: boolean;
     animate: boolean;
 }) {
-    const t = useSharedValue(0.5);
-    const show = useSharedValue(0);
-    const shown = index < FLAME_COUNT[level];
-    const cfg = FLICKER[level];
-
-    useEffect(() => {
-        show.value = withSpring(active && shown ? 1 : 0, SPRING);
-    }, [active, shown, show]);
+    const skin = SKINS[level];
+    const lit = active && index < skin.embers;
+    const t = useSharedValue(0);
 
     useEffect(() => {
         cancelAnimation(t);
-        if (!active || !shown || !animate) {
-            // Static mid-pose: reads as a lit flame with zero per-frame work.
-            t.value = withTiming(0.5, { duration: 160 });
+        if (!lit || !animate) {
+            t.value = 0;
             return;
         }
-        t.value = 0;
+        // Stagger by starting each ember partway through its own cycle.
+        t.value = (index * 0.37) % 1;
         t.value = withRepeat(
-            // Per-slot duration skew desynchronises the cluster without a
-            // withDelay chain (which would restart out of phase on every snap).
-            withTiming(1, { duration: cfg.duration + index * 41, easing: Easing.inOut(Easing.quad) }),
+            withTiming(1 + ((index * 0.37) % 1), {
+                duration: (2100 + (index % 4) * 450),
+                easing: Easing.linear,
+            }),
             -1,
-            true,
+            false,
         );
         return () => cancelAnimation(t);
-    }, [active, shown, animate, cfg.duration, index, t]);
+    }, [lit, animate, index, t]);
 
     const style = useAnimatedStyle(() => {
-        const f = t.value;
+        const f = t.value % 1;
         return {
-            opacity: show.value * (cfg.dim + f * (1 - cfg.dim)),
+            opacity: lit && animate
+                ? interpolate(f, [0, 0.18, 1], [0, 0.95, 0], Extrapolation.CLAMP)
+                : 0,
             transform: [
-                { translateY: -f * cfg.rise },
-                { scale: (0.55 + 0.45 * show.value) * (1 + f * cfg.scale) },
-                { rotate: `${(f - 0.5) * 2 * cfg.tilt * (slot.dx < 0 ? -1 : 1)}deg` },
+                { translateY: -f * 64 },
+                { scale: interpolate(f, [0, 1], [0.5, 0.15], Extrapolation.CLAMP) },
             ],
         };
     });
 
+    const size = index % 3 === 0 ? 3 : 2;
     return (
         <Animated.View
             pointerEvents="none"
             style={[
-                styles.flame,
-                { bottom: slot.bottom, left: CLUSTER_W / 2 + slot.dx - slot.size / 2 },
+                styles.ember,
+                {
+                    left: -40 + ((index * 37) % 76),
+                    width: size,
+                    height: size,
+                    borderRadius: size,
+                    backgroundColor: index % 2 ? '#FBBF24' : '#F97316',
+                },
                 style,
             ]}
-        >
-            <Flame size={slot.size} color={slot.stroke} fill={slot.fill} strokeWidth={1.5} />
-        </Animated.View>
+        />
     );
 }
 
-// ── One track segment ───────────────────────────────────────────────────────
-// Left-anchored reveal: scaleX plus a compensating translateX of half the
-// hidden width. Needs the measured segment width, hence `segW` as a shared
-// value rather than a style prop.
-function HeatSegment({
-    index,
-    progress,
-    segW,
-    colors,
+// ── Radial glow helpers ─────────────────────────────────────────────────────
+function RadialBlob({
+    id,
+    width,
+    height,
+    stops,
+    style,
 }: {
-    index: number;
-    progress: SharedValue<number>;
-    segW: SharedValue<number>;
-    colors: [string, string];
+    id: string;
+    width: number;
+    height: number;
+    stops: readonly GradStop[];
+    style?: ViewStyle;
 }) {
-    const style = useAnimatedStyle(() => {
-        const s = interpolate(
-            progress.value,
-            [index / 3, (index + 1) / 3],
-            [0, 1],
-            Extrapolation.CLAMP,
-        );
-        return {
-            opacity: interpolate(s, [0, 0.03], [0, 1], Extrapolation.CLAMP),
-            transform: [{ translateX: -(segW.value * (1 - s)) / 2 }, { scaleX: s }],
-        };
-    });
-
     return (
-        <View style={styles.segmentSlot}>
-            <Animated.View style={[styles.segmentFill, style]}>
-                <LinearGradient
-                    colors={colors}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 0 }}
-                    style={styles.segmentGradient}
-                />
-            </Animated.View>
-        </View>
+        <Svg width={width} height={height} style={style} pointerEvents="none">
+            <Defs>
+                <RadialGradient id={id} cx="50%" cy="50%" rx="50%" ry="50%">
+                    {stops.map((s, i) => (
+                        <Stop key={i} offset={s.offset} stopColor={s.color} stopOpacity={s.opacity ?? 1} />
+                    ))}
+                </RadialGradient>
+            </Defs>
+            <Ellipse cx={width / 2} cy={height / 2} rx={width / 2} ry={height / 2} fill={`url(#${id})`} />
+        </Svg>
     );
 }
 
@@ -260,25 +572,26 @@ export function RoastHeatSheet({
     onConfirm,
     onDismiss,
 }: RoastHeatSheetProps): React.JSX.Element {
+    const insets = useSafeAreaInsets();
     const [level, setLevel] = useState<RoastLevel>(initialLevel);
     const [reduceMotion, setReduceMotion] = useState(false);
 
-    const progress = useSharedValue(levelToProgress(initialLevel));
-    const segW = useSharedValue(0);
+    const progress = useSharedValue(LEVEL_P[initialLevel]);
+    const trackW = useSharedValue(0);
     const dragging = useSharedValue(0);
-    const ember = useSharedValue(0);   // card border + header ember pulse
-    const shimmer = useSharedValue(0); // level-4 heat wobble on the title
-    const labelIn = useSharedValue(1); // label/tagline swap
+    const halo = useSharedValue(0);    // level 3–4 halo breathing
+    const ring = useSharedValue(0);    // level 4 ember ring
+    const labelIn = useSharedValue(1); // name/tagline swap
 
     // Mirrors so the PanResponder (created once) never goes stale.
-    const innerW = useRef(0);
-    const grantProgress = useRef(0);
+    const trackWRef = useRef(0);
+    const grantP = useRef(0);
     const levelRef = useRef<RoastLevel>(initialLevel);
     levelRef.current = level;
 
     const animate = !reduceMotion;
     const meta = ROAST_LEVEL_META[level];
-    const isMaxHeat = level === 4;
+    const skin = SKINS[level];
 
     // Reduce Motion — same idiom as app/(tabs)/index.tsx.
     useEffect(() => {
@@ -296,61 +609,52 @@ export function RoastHeatSheet({
     // open gets a fresh instance seeded from initialLevel (useState above).
     // An always-mounted copy would leak level/dragging state across opens.
 
-    // Ember glow (level 3 hint, level 4 full) + title heat shimmer. Both are
-    // cancelled outright when closed, under Reduce Motion, or below level 3 —
-    // nothing loops that the current level doesn't actually use.
+    // Notched thumb: the stop owns the position, so a single effect drives it.
     useEffect(() => {
-        cancelAnimation(ember);
-        cancelAnimation(shimmer);
-        if (!visible || !animate || level < 3) {
-            ember.value = withTiming(level >= 3 ? 0.45 : 0, { duration: 200 });
-            shimmer.value = withTiming(0, { duration: 160 });
+        progress.value = withSpring(LEVEL_P[level], SPRING);
+    }, [level, progress]);
+
+    // Halo breathing + ember ring. Both are cancelled outright when closed,
+    // under Reduce Motion, and at levels that don't use them — nothing loops
+    // that the current level doesn't actually show.
+    useEffect(() => {
+        cancelAnimation(halo);
+        cancelAnimation(ring);
+        if (!visible || !animate) {
+            halo.value = withTiming(0, { duration: 200 });
+            ring.value = withTiming(0, { duration: 200 });
             return;
         }
-        ember.value = withRepeat(
-            withTiming(1, { duration: isMaxHeat ? 780 : 1400, easing: Easing.inOut(Easing.quad) }),
-            -1,
-            true,
-        );
-        if (isMaxHeat) {
-            shimmer.value = withRepeat(
-                withTiming(1, { duration: 150, easing: Easing.inOut(Easing.quad) }),
+        halo.value = skin.haloPulse
+            ? withRepeat(
+                withTiming(1, { duration: level === 4 ? 550 : 950, easing: Easing.inOut(Easing.quad) }),
                 -1,
                 true,
-            );
-        }
+            )
+            : withTiming(0, { duration: 200 });
+        ring.value = skin.ring
+            ? withRepeat(withTiming(1, { duration: 1200, easing: Easing.inOut(Easing.quad) }), -1, true)
+            : withTiming(0, { duration: 200 });
         return () => {
-            cancelAnimation(ember);
-            cancelAnimation(shimmer);
+            cancelAnimation(halo);
+            cancelAnimation(ring);
         };
-    }, [visible, animate, level, isMaxHeat, ember, shimmer]);
+    }, [visible, animate, level, skin.haloPulse, skin.ring, halo, ring]);
 
-    // Quick fade/scale as the label swaps under the snapping thumb.
+    // Quick fade/rise as the name and tagline swap under the snapping thumb.
     useEffect(() => {
         labelIn.value = 0;
         labelIn.value = withTiming(1, { duration: 190, easing: Easing.out(Easing.quad) });
     }, [level, labelIn]);
 
-    /**
-     * Adopt a level. `snap: true` springs the thumb to the stop (release, stop
-     * tap, a11y step); `snap: false` is the live mid-drag adoption — the finger
-     * still owns the thumb, but the fire, label and haptic escalate the moment
-     * the thumb crosses a stop, which is the whole point of the control.
-     */
-    const commitLevel = useCallback(
-        (next: RoastLevel, snap: boolean) => {
-            const changed = next !== levelRef.current;
-            levelRef.current = next;
-            if (snap) progress.value = withSpring(levelToProgress(next), SPRING);
-            if (changed) {
-                setLevel(next);
-                Haptics.impactAsync(
-                    next === 4 ? Haptics.ImpactFeedbackStyle.Medium : Haptics.ImpactFeedbackStyle.Light,
-                ).catch(() => undefined);
-            }
-        },
-        [progress],
-    );
+    const commitLevel = useCallback((next: RoastLevel) => {
+        if (next === levelRef.current) return;
+        levelRef.current = next;
+        setLevel(next);
+        Haptics.impactAsync(
+            next === 4 ? Haptics.ImpactFeedbackStyle.Medium : Haptics.ImpactFeedbackStyle.Light,
+        ).catch(() => undefined);
+    }, []);
 
     // PanResponder is created once, so its callbacks reach the latest commit
     // closure through a ref rather than capturing the first render's copy.
@@ -364,84 +668,103 @@ export function RoastHeatSheet({
             // Don't hand the drag back to an ancestor mid-slide.
             onPanResponderTerminationRequest: () => false,
             onPanResponderGrant: (evt) => {
-                const w = innerW.current;
+                const w = trackWRef.current;
                 if (w <= 0) return;
-                const p = clamp01((evt.nativeEvent.locationX - PAD) / w);
-                grantProgress.current = p;
+                const p = clamp01(evt.nativeEvent.locationX / w);
+                grantP.current = p;
                 dragging.value = withSpring(1, SPRING);
-                cancelAnimation(progress);
-                progress.value = p;
-                commitLevelRef.current(progressToLevel(p), false);
+                commitLevelRef.current(progressToLevel(p));
             },
             onPanResponderMove: (_evt, gesture) => {
-                const w = innerW.current;
+                const w = trackWRef.current;
                 if (w <= 0) return;
-                const p = clamp01(grantProgress.current + gesture.dx / w);
-                progress.value = p;
                 // Live escalation: crossing a stop lights the next flames now,
                 // not on release. At most three re-renders per drag.
-                const nearest = progressToLevel(p);
-                if (nearest !== levelRef.current) commitLevelRef.current(nearest, false);
+                commitLevelRef.current(progressToLevel(clamp01(grantP.current + gesture.dx / w)));
             },
-            onPanResponderRelease: () => {
-                dragging.value = withSpring(0, SPRING);
-                commitLevelRef.current(progressToLevel(progress.value), true);
-            },
-            onPanResponderTerminate: () => {
-                dragging.value = withSpring(0, SPRING);
-                commitLevelRef.current(progressToLevel(progress.value), true);
-            },
+            onPanResponderRelease: () => { dragging.value = withSpring(0, SPRING); },
+            onPanResponderTerminate: () => { dragging.value = withSpring(0, SPRING); },
         }),
     ).current;
 
     const handleTrackLayout = useCallback(
         (e: LayoutChangeEvent) => {
-            const w = Math.max(0, e.nativeEvent.layout.width - PAD * 2);
-            innerW.current = w;
-            segW.value = Math.max(0, (w - SEG_GAP * 2) / 3);
+            const w = Math.max(0, e.nativeEvent.layout.width);
+            trackWRef.current = w;
+            trackW.value = w;
         },
-        [segW],
+        [trackW],
     );
 
     const handleA11yAction = useCallback(
         (e: AccessibilityActionEvent) => {
             const name = e.nativeEvent.actionName;
-            if (name === 'increment') commitLevel(stepLevel(levelRef.current, 1), true);
-            else if (name === 'decrement') commitLevel(stepLevel(levelRef.current, -1), true);
+            if (name === 'increment') commitLevel(stepLevel(levelRef.current, 1));
+            else if (name === 'decrement') commitLevel(stepLevel(levelRef.current, -1));
         },
         [commitLevel],
     );
 
     // ── Animated styles ──
-    const clusterStyle = useAnimatedStyle(() => ({
-        transform: [{ translateX: progress.value * segW.value * 3 + SEG_GAP * 2 * progress.value }],
+    const cardStyle = useAnimatedStyle(() => ({
+        borderColor: interpolateColor(
+            progress.value,
+            [0, 1 / 3, 2 / 3, 1],
+            [SKINS[1].border, SKINS[2].border, SKINS[3].border, SKINS[4].border],
+        ),
+    }));
+
+    const roomStyle = useAnimatedStyle(() => ({
+        opacity: interpolate(
+            progress.value,
+            [0, 1 / 3, 2 / 3, 1],
+            [SKINS[1].room, SKINS[2].room, SKINS[3].room, SKINS[4].room],
+            Extrapolation.CLAMP,
+        ),
+    }));
+
+    const headerGlowStyle = useAnimatedStyle(() => ({
+        opacity: interpolate(
+            progress.value,
+            [0, 1 / 3, 2 / 3, 1],
+            [SKINS[1].headerGlow, SKINS[2].headerGlow, SKINS[3].headerGlow, SKINS[4].headerGlow],
+            Extrapolation.CLAMP,
+        ),
+    }));
+
+    const nameStyle = useAnimatedStyle(() => ({
+        opacity: labelIn.value,
+        transform: [{ translateY: (1 - labelIn.value) * 7 }],
+        color: interpolateColor(
+            progress.value,
+            [0, 1 / 3, 2 / 3, 1],
+            [SKINS[1].color, SKINS[2].color, SKINS[3].color, SKINS[4].color],
+        ),
+    }));
+
+    const taglineStyle = useAnimatedStyle(() => ({
+        opacity: labelIn.value,
+        transform: [{ translateY: (1 - labelIn.value) * 7 }],
+    }));
+
+    const fillStyle = useAnimatedStyle(() => ({
+        width: progress.value * trackW.value + TRACK_H,
+    }));
+
+    const thumbTravelStyle = useAnimatedStyle(() => ({
+        transform: [{ translateX: progress.value * trackW.value - THUMB / 2 }],
     }));
 
     const thumbStyle = useAnimatedStyle(() => ({
-        transform: [{ scale: 1 + dragging.value * 0.14 }],
+        transform: [{ scale: 1 + dragging.value * 0.12 }],
     }));
 
     const haloStyle = useAnimatedStyle(() => ({
-        opacity: interpolate(progress.value, [0, 1], [0.18, 0.55], Extrapolation.CLAMP)
-            + dragging.value * 0.18,
-        transform: [{ scale: interpolate(progress.value, [0, 1], [0.85, 1.25], Extrapolation.CLAMP) }],
+        opacity: 0.6 + halo.value * 0.4 + dragging.value * 0.12,
+        transform: [{ scale: 1 + halo.value * 0.14 }],
     }));
 
-    const ringStyle = useAnimatedStyle(() => ({ opacity: ember.value * 0.6 }));
-    const headerGlowStyle = useAnimatedStyle(() => ({ opacity: ember.value * 0.85 }));
-    const titleStyle = useAnimatedStyle(() => ({
-        transform: [
-            { translateY: (shimmer.value - 0.5) * 1.4 },
-            { scaleY: 1 + shimmer.value * 0.012 },
-        ],
-    }));
-    const labelStyle = useAnimatedStyle(() => ({
-        opacity: labelIn.value,
-        transform: [
-            { translateY: (1 - labelIn.value) * 7 },
-            { scale: 0.94 + labelIn.value * 0.06 },
-        ],
-    }));
+    const ringStyle = useAnimatedStyle(() => ({ opacity: 0.5 + ring.value * 0.5 }));
 
     const a11yValueText = useMemo(
         () => `${translateUiString(meta.label)} — ${translateUiString(meta.tagline)}`,
@@ -456,47 +779,95 @@ export function RoastHeatSheet({
                 accessibilityRole="button"
                 accessibilityLabel="Close"
             />
-            <View style={styles.wrap} pointerEvents="box-none">
-                <View style={styles.card}>
+
+            {/* Red light thrown onto the room as the heat climbs. */}
+            <Animated.View pointerEvents="none" style={[styles.room, roomStyle]}>
+                <RadialBlob
+                    id="rh-room"
+                    width={520}
+                    height={320}
+                    stops={[
+                        { offset: 0, color: '#B91C1C', opacity: 0.22 },
+                        { offset: 0.7, color: '#B91C1C', opacity: 0 },
+                    ]}
+                />
+            </Animated.View>
+
+            <View
+                style={[styles.wrap, { paddingBottom: insets.bottom + 22 }]}
+                pointerEvents="box-none"
+            >
+                <Animated.View style={[styles.card, cardStyle]}>
                     <LinearGradient
-                        colors={['#3b1206', '#0a0a0a']}
+                        colors={['#3b1206', '#1c0a05', '#0a0a0a']}
+                        locations={[0, 0.46, 1]}
                         start={{ x: 0, y: 0 }}
                         end={{ x: 1, y: 1 }}
                         style={styles.header}
                     >
                         <Animated.View pointerEvents="none" style={[styles.headerGlow, headerGlowStyle]}>
-                            <LinearGradient
-                                colors={['rgba(220,38,38,0)', 'rgba(220,38,38,0.42)']}
-                                start={{ x: 0, y: 0 }}
-                                end={{ x: 0, y: 1 }}
-                                style={styles.headerGlowFill}
-                            />
+                            <Svg width="100%" height="100%">
+                                <Defs>
+                                    <RadialGradient id="rh-header" cx="22%" cy="100%" rx="85%" ry="150%">
+                                        <Stop offset="0" stopColor="#EF4444" stopOpacity={0.9} />
+                                        <Stop offset="0.38" stopColor="#B91C1C" stopOpacity={0.35} />
+                                        <Stop offset="0.7" stopColor="#B91C1C" stopOpacity={0} />
+                                    </RadialGradient>
+                                </Defs>
+                                <Ellipse cx="22%" cy="100%" rx="85%" ry="150%" fill="url(#rh-header)" />
+                            </Svg>
                         </Animated.View>
                         <View style={styles.headerRow}>
                             <View style={styles.badge}>
-                                <Flame size={18} color="#F97316" />
+                                <Svg width={19} height={23} viewBox="0 0 24 32">
+                                    <Path d={FLAME_D} fill="#F97316" />
+                                </Svg>
                             </View>
-                            <Pressable
-                                onPress={onDismiss}
-                                hitSlop={12}
-                                accessibilityRole="button"
-                                accessibilityLabel="Close"
-                            >
-                                <X size={20} color="#9CA3AF" />
-                            </Pressable>
+                            <Text style={styles.title}>How hot should the roast be?</Text>
                         </View>
-                        <Animated.View style={titleStyle}>
-                            <Text style={styles.title}>How hot can you handle it?</Text>
-                        </Animated.View>
-                        <Text style={styles.body}>
-                            Slide it up. Atlas uses your real numbers either way.
-                        </Text>
                     </LinearGradient>
+
+                    {/* Fire stage — the fire is the feature, so it gets its own room. */}
+                    <View style={styles.stage}>
+                        <View pointerEvents="none" style={styles.floorGlow}>
+                            {LEVELS.map((lvl) => (
+                                <Fade key={lvl} active={lvl === level} style={styles.floorLayer}>
+                                    <Svg width={280} height={74}>
+                                        <Defs>
+                                            <RadialGradient id={`rh-floor-${lvl}`} cx="50%" cy="100%" rx="50%" ry="81%">
+                                                <Stop offset="0" stopColor={SKINS[lvl].floor.color} stopOpacity={SKINS[lvl].floor.opacity} />
+                                                <Stop offset="0.7" stopColor={SKINS[lvl].floor.color} stopOpacity={0} />
+                                            </RadialGradient>
+                                        </Defs>
+                                        <Ellipse cx={140} cy={74} rx={140} ry={60} fill={`url(#rh-floor-${lvl})`} />
+                                    </Svg>
+                                </Fade>
+                            ))}
+                        </View>
+                        <View pointerEvents="none" style={styles.emberField}>
+                            {Array.from({ length: EMBER_SLOTS }, (_, i) => (
+                                <Ember key={i} index={i} level={level} active={visible} animate={animate} />
+                            ))}
+                        </View>
+                        <View pointerEvents="none" style={styles.cluster}>
+                            {Array.from({ length: FLAME_SLOTS }, (_, i) => (
+                                <FlameSprite key={i} slot={i} level={level} active={visible} animate={animate} />
+                            ))}
+                        </View>
+                    </View>
+
+                    <View style={styles.labelBlock}>
+                        <Animated.Text style={[styles.levelName, nameStyle]}>
+                            {translateUiString(meta.label)}
+                        </Animated.Text>
+                        <Animated.Text style={[styles.levelTagline, taglineStyle]}>
+                            {translateUiString(meta.tagline)}
+                        </Animated.Text>
+                    </View>
 
                     <View style={styles.sliderSection}>
                         <View
-                            style={styles.trackWrap}
-                            onLayout={handleTrackLayout}
+                            style={styles.trackRow}
                             accessible
                             accessibilityRole="adjustable"
                             accessibilityLabel={translateUiString('Roast intensity')}
@@ -506,44 +877,74 @@ export function RoastHeatSheet({
                             onAccessibilityAction={handleA11yAction}
                             {...pan.panHandlers}
                         >
-                            <View style={styles.segmentRow} pointerEvents="none">
-                                {SEGMENT_COLORS.map((colors, i) => (
-                                    <HeatSegment
+                            <View style={styles.track} onLayout={handleTrackLayout} pointerEvents="none">
+                                <Animated.View style={[styles.fill, fillStyle]}>
+                                    {LEVELS.map((lvl) => (
+                                        <Fade key={lvl} active={lvl === level} style={styles.fillLayer}>
+                                            <LinearGradient
+                                                colors={SKINS[lvl].fill}
+                                                locations={SKINS[lvl].fillLoc}
+                                                start={{ x: 0, y: 0 }}
+                                                end={{ x: 1, y: 0 }}
+                                                style={StyleSheet.absoluteFill}
+                                            />
+                                        </Fade>
+                                    ))}
+                                </Animated.View>
+                                {[0, 1, 2, 3].map((i) => (
+                                    <View
                                         key={i}
-                                        index={i}
-                                        progress={progress}
-                                        segW={segW}
-                                        colors={colors}
+                                        style={[
+                                            styles.tick,
+                                            i === 0
+                                                ? { left: 0 }
+                                                : i === 3
+                                                    ? { right: 0 }
+                                                    : { left: `${i * 33.33}%`, marginLeft: -1.5 },
+                                        ]}
                                     />
                                 ))}
                             </View>
 
-                            {/* Fire box: one translateX carries the halo, the thumb and every flame. */}
-                            <Animated.View
-                                pointerEvents="none"
-                                style={[styles.cluster, clusterStyle]}
-                            >
-                                <Animated.View style={[styles.halo, haloStyle]} />
-                                <Animated.View style={[styles.thumb, thumbStyle]}>
-                                    <LinearGradient
-                                        colors={['#FDBA74', '#F97316']}
-                                        start={{ x: 0, y: 0 }}
-                                        end={{ x: 1, y: 1 }}
-                                        style={styles.thumbFill}
-                                    >
-                                        <Flame size={15} color="#0B1220" fill="#0B1220" strokeWidth={1.5} />
-                                    </LinearGradient>
+                            {/* One translateX carries the halo and the thumb. */}
+                            <Animated.View pointerEvents="none" style={[styles.thumbTravel, thumbTravelStyle]}>
+                                <Animated.View style={[styles.haloWrap, haloStyle]}>
+                                    {LEVELS.map((lvl) => (
+                                        <Fade key={lvl} active={lvl === level} style={styles.haloLayer}>
+                                            <RadialBlob
+                                                id={`rh-halo-${lvl}`}
+                                                width={SKINS[lvl].haloSize}
+                                                height={SKINS[lvl].haloSize}
+                                                stops={SKINS[lvl].halo}
+                                            />
+                                        </Fade>
+                                    ))}
                                 </Animated.View>
-                                {FLAME_SLOTS.map((slot, i) => (
-                                    <FlameSprite
-                                        key={i}
-                                        slot={slot}
-                                        index={i}
-                                        level={level}
-                                        active={visible}
-                                        animate={animate}
-                                    />
-                                ))}
+                                <Animated.View style={[styles.thumb, thumbStyle]}>
+                                    {LEVELS.map((lvl) => (
+                                        <Fade key={lvl} active={lvl === level} style={styles.thumbLayer}>
+                                            <Svg width={THUMB} height={THUMB}>
+                                                <Defs>
+                                                    <RadialGradient id={`rh-thumb-${lvl}`} cx="34%" cy="26%" rx="72%" ry="72%">
+                                                        {SKINS[lvl].thumb.map((s, i) => (
+                                                            <Stop key={i} offset={s.offset} stopColor={s.color} />
+                                                        ))}
+                                                    </RadialGradient>
+                                                </Defs>
+                                                <Ellipse
+                                                    cx={THUMB / 2}
+                                                    cy={THUMB / 2}
+                                                    rx={THUMB / 2}
+                                                    ry={THUMB / 2}
+                                                    fill={`url(#rh-thumb-${lvl})`}
+                                                />
+                                            </Svg>
+                                        </Fade>
+                                    ))}
+                                    <Svg width={15} height={19} viewBox="0 0 24 32">
+                                        <Path d={FLAME_D} fill="#0B1220" />
+                                    </Svg>
+                                </Animated.View>
                             </Animated.View>
                         </View>
 
@@ -552,7 +953,7 @@ export function RoastHeatSheet({
                                 <Pressable
                                     key={lvl}
                                     style={styles.stop}
-                                    onPress={() => commitLevel(lvl, true)}
+                                    onPress={() => commitLevel(lvl)}
                                     accessibilityRole="button"
                                     accessibilityLabel={fillTokens(
                                         translateUiString('Set roast level to {level}'),
@@ -563,7 +964,7 @@ export function RoastHeatSheet({
                                         style={[
                                             styles.stopText,
                                             { textAlign: STOP_ALIGN[i] },
-                                            lvl === level && styles.stopTextOn,
+                                            lvl === level && { color: SKINS[lvl].color },
                                         ]}
                                         numberOfLines={1}
                                     >
@@ -572,34 +973,27 @@ export function RoastHeatSheet({
                                 </Pressable>
                             ))}
                         </View>
-
-                        <Animated.View style={[styles.labelBlock, labelStyle]}>
-                            <Animated.Text style={styles.levelLabel}>
-                                {translateUiString(meta.label)}
-                            </Animated.Text>
-                            <Animated.Text style={styles.levelTagline}>
-                                {translateUiString(meta.tagline)}
-                            </Animated.Text>
-                        </Animated.View>
                     </View>
 
                     <View style={styles.actions}>
                         <Pressable
                             onPress={() => onConfirm(level)}
                             accessibilityRole="button"
-                            accessibilityLabel={isMaxHeat ? 'Do your worst' : 'Roast me'}
+                            accessibilityLabel={meta.cta}
+                            style={styles.primaryBtn}
                         >
-                            <LinearGradient
-                                colors={CTA_GRADIENT[level]}
-                                start={{ x: 0, y: 0 }}
-                                end={{ x: 1, y: 0 }}
-                                style={styles.primaryBtn}
-                            >
-                                <Flame size={16} color="#0B1220" fill="#0B1220" strokeWidth={1.5} />
-                                <Text style={styles.primaryText}>
-                                    {isMaxHeat ? 'Do your worst' : 'Roast me'}
-                                </Text>
-                            </LinearGradient>
+                            {LEVELS.map((lvl) => (
+                                <Fade key={lvl} active={lvl === level} style={styles.ctaLayer}>
+                                    <LinearGradient
+                                        colors={SKINS[lvl].cta}
+                                        locations={SKINS[lvl].ctaLoc}
+                                        start={{ x: 0, y: 0 }}
+                                        end={{ x: 1, y: 0 }}
+                                        style={StyleSheet.absoluteFill}
+                                    />
+                                </Fade>
+                            ))}
+                            <Text style={styles.primaryText}>{meta.cta}</Text>
                         </Pressable>
                         <Pressable
                             style={styles.secondaryBtn}
@@ -613,8 +1007,10 @@ export function RoastHeatSheet({
 
                     {/* Ember ring — absolute, but its bounds match the card and it
                         carries its own radius, so it needs no clipping. */}
-                    <Animated.View pointerEvents="none" style={[styles.emberRing, ringStyle]} />
-                </View>
+                    <Fade active={skin.ring} style={styles.emberRingWrap}>
+                        <Animated.View style={[styles.emberRing, ringStyle]} />
+                    </Fade>
+                </Animated.View>
             </View>
         </Modal>
     );
@@ -625,129 +1021,188 @@ const styles = StyleSheet.create({
         ...StyleSheet.absoluteFillObject,
         backgroundColor: 'rgba(0,0,0,0.7)',
     },
+    room: {
+        position: 'absolute',
+        left: '50%',
+        bottom: -60,
+        width: 520,
+        height: 320,
+        marginLeft: -260,
+    },
     wrap: {
         flex: 1,
-        justifyContent: 'center',
-        paddingHorizontal: 24,
+        justifyContent: 'flex-end',
+        paddingHorizontal: 20,
     },
     card: {
         backgroundColor: '#0a0a0a',
-        borderRadius: 20,
+        borderRadius: CARD_RADIUS,
         borderWidth: 1,
         borderColor: 'rgba(249,115,22,0.28)',
         overflow: 'hidden',
+        shadowColor: '#000',
+        shadowOpacity: 0.65,
+        shadowRadius: 30,
+        shadowOffset: { width: 0, height: 24 },
+        elevation: 24,
     },
     header: {
-        padding: 20,
+        padding: CARD_PAD,
         paddingBottom: 18,
     },
     headerGlow: {
-        position: 'absolute',
-        left: 0,
-        right: 0,
-        top: 0,
-        bottom: 0,
-        borderTopLeftRadius: 20,
-        borderTopRightRadius: 20,
-        overflow: 'hidden',
-    },
-    headerGlowFill: {
-        flex: 1,
+        ...StyleSheet.absoluteFillObject,
     },
     headerRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'space-between',
-        marginBottom: 12,
+        gap: 13,
     },
     badge: {
-        width: 36,
-        height: 36,
-        borderRadius: 18,
+        width: 40,
+        height: 40,
+        borderRadius: 20,
         alignItems: 'center',
         justifyContent: 'center',
         backgroundColor: 'rgba(249,115,22,0.14)',
     },
     title: {
+        flex: 1,
         fontSize: 20,
+        lineHeight: 26,
         color: '#F9FAFB',
-        fontFamily: 'Inter_700Bold',
-        marginBottom: 6,
+        fontFamily: 'Inter_800ExtraBold',
     },
-    body: {
-        fontSize: 14,
-        lineHeight: 20,
+    stage: {
+        height: STAGE_H,
+        alignItems: 'center',
+        justifyContent: 'flex-end',
+    },
+    floorGlow: {
+        position: 'absolute',
+        bottom: 0,
+        width: 280,
+        height: 74,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    floorLayer: {
+        position: 'absolute',
+        bottom: 0,
+    },
+    emberField: {
+        position: 'absolute',
+        bottom: 8,
+        width: 1,
+        height: 1,
+    },
+    ember: {
+        position: 'absolute',
+        bottom: 0,
+    },
+    cluster: {
+        position: 'absolute',
+        left: 0,
+        right: 0,
+        bottom: STAGE_BOTTOM,
+        height: 90,
+        alignItems: 'center',
+        justifyContent: 'flex-end',
+    },
+    flame: {
+        position: 'absolute',
+        bottom: 0,
+        alignItems: 'center',
+        justifyContent: 'flex-end',
+        // RN wants all three axes — a 2-value origin throws at render time.
+        transformOrigin: ['50%', '100%', 0],
+    },
+    labelBlock: {
+        paddingHorizontal: CARD_PAD,
+        gap: 5,
+    },
+    levelName: {
+        fontSize: 22,
+        lineHeight: 27,
+        letterSpacing: -0.3,
+        fontFamily: 'Inter_800ExtraBold',
+    },
+    levelTagline: {
+        fontSize: 13,
+        lineHeight: 19,
+        minHeight: 38,
         color: '#9CA3AF',
         fontFamily: 'Inter_400Regular',
     },
     sliderSection: {
-        paddingHorizontal: 16,
-        paddingTop: 4,
+        paddingHorizontal: CARD_PAD,
+        paddingTop: 16,
+        paddingBottom: 4,
     },
-    trackWrap: {
-        paddingHorizontal: PAD,
-        paddingTop: TRACK_TOP,
-        paddingBottom: TRACK_BOTTOM,
+    trackRow: {
+        height: ROW_H,
+        justifyContent: 'center',
     },
-    segmentRow: {
-        flexDirection: 'row',
-        gap: SEG_GAP,
+    track: {
         height: TRACK_H,
+        borderRadius: TRACK_H,
+        backgroundColor: 'rgba(255,255,255,0.055)',
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.045)',
+        justifyContent: 'center',
     },
-    segmentSlot: {
-        flex: 1,
+    fill: {
+        position: 'absolute',
+        left: -1,
+        top: -1,
         height: TRACK_H,
-        borderRadius: TRACK_H / 2,
-        backgroundColor: '#1F2937',
+        borderRadius: TRACK_H,
         overflow: 'hidden',
     },
-    segmentFill: {
-        flex: 1,
-        borderRadius: TRACK_H / 2,
-        overflow: 'hidden',
+    fillLayer: {
+        ...StyleSheet.absoluteFillObject,
     },
-    segmentGradient: {
-        flex: 1,
-    },
-    cluster: {
-        // bottom 0 + THUMB_BOTTOM lands the thumb centre on the track centre
-        // (TRACK_BOTTOM + TRACK_H / 2), while keeping the halo inside the box.
+    tick: {
         position: 'absolute',
-        left: PAD - CLUSTER_W / 2,
-        bottom: TRACK_BOTTOM + TRACK_H / 2 - THUMB / 2 - THUMB_BOTTOM,
-        width: CLUSTER_W,
-        height: CLUSTER_H,
+        top: '50%',
+        marginTop: -1.5,
+        width: 3,
+        height: 3,
+        borderRadius: 2,
+        backgroundColor: 'rgba(255,255,255,0.22)',
     },
-    halo: {
+    thumbTravel: {
         position: 'absolute',
+        left: 0,
+        top: 0,
         bottom: 0,
-        left: CLUSTER_W / 2 - 20,
-        width: 40,
-        height: 40,
-        borderRadius: 20,
-        backgroundColor: '#F97316',
-    },
-    thumb: {
-        position: 'absolute',
-        bottom: THUMB_BOTTOM,
-        left: CLUSTER_W / 2 - THUMB / 2,
         width: THUMB,
-        height: THUMB,
-        borderRadius: THUMB / 2,
-        overflow: 'hidden',
-    },
-    thumbFill: {
-        flex: 1,
         alignItems: 'center',
         justifyContent: 'center',
     },
-    flame: {
+    haloWrap: {
         position: 'absolute',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    haloLayer: {
+        position: 'absolute',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    thumb: {
+        width: THUMB,
+        height: THUMB,
+        borderRadius: THUMB / 2,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    thumbLayer: {
+        ...StyleSheet.absoluteFillObject,
     },
     stopsRow: {
         flexDirection: 'row',
-        paddingHorizontal: PAD,
-        marginTop: -6,
+        marginTop: 2,
     },
     stop: {
         flex: 1,
@@ -755,63 +1210,52 @@ const styles = StyleSheet.create({
     },
     stopText: {
         fontSize: 11,
-        color: '#6B7280',
-        fontFamily: 'Inter_600SemiBold',
-        textAlign: 'center',
-    },
-    stopTextOn: {
-        color: '#F97316',
-    },
-    labelBlock: {
-        alignItems: 'center',
-        paddingTop: 10,
-        paddingBottom: 4,
-    },
-    levelLabel: {
-        fontSize: 22,
-        color: '#F9FAFB',
+        letterSpacing: 0.8,
+        textTransform: 'uppercase',
+        color: '#4B5563',
         fontFamily: 'Inter_700Bold',
     },
-    levelTagline: {
-        marginTop: 2,
-        fontSize: 13,
-        color: '#9CA3AF',
-        fontFamily: 'Inter_400Regular',
-    },
     actions: {
-        padding: 16,
-        gap: 8,
+        paddingHorizontal: CARD_PAD,
+        paddingTop: 18,
+        paddingBottom: 18,
+        gap: 4,
     },
     primaryBtn: {
-        flexDirection: 'row',
+        height: 52,
+        borderRadius: 14,
         alignItems: 'center',
         justifyContent: 'center',
-        gap: 8,
-        borderRadius: 14,
-        paddingVertical: 14,
+        overflow: 'hidden',
+        backgroundColor: '#F97316',
+    },
+    ctaLayer: {
+        ...StyleSheet.absoluteFillObject,
     },
     primaryText: {
         color: '#0B1220',
-        fontSize: 15,
+        fontSize: 16,
+        letterSpacing: -0.1,
         fontFamily: 'Inter_700Bold',
     },
     secondaryBtn: {
+        height: 44,
         alignItems: 'center',
-        paddingVertical: 12,
+        justifyContent: 'center',
+        borderRadius: 12,
     },
     secondaryText: {
         color: '#6B7280',
         fontSize: 14,
         fontFamily: 'Inter_600SemiBold',
     },
+    emberRingWrap: {
+        ...StyleSheet.absoluteFillObject,
+    },
     emberRing: {
-        position: 'absolute',
-        left: 0,
-        right: 0,
-        top: 0,
-        bottom: 0,
-        borderRadius: 20,
-        borderWidth: 1.5,
+        ...StyleSheet.absoluteFillObject,
+        borderRadius: CARD_RADIUS,
+        borderWidth: 1,
         borderColor: '#F97316',
     },
 });

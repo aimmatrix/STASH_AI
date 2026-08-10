@@ -100,13 +100,18 @@ export const DEFAULT_ROAST_LEVEL: RoastLevel = 2;
 
 /**
  * English display copy per stop — UI layers translate via translateUiString.
- * Labels are deliberately short (they sit on slider stops).
+ * Labels are deliberately short (they sit on slider stops); the CTA escalates
+ * with the heat so the button itself reads as part of the dial.
  */
-export const ROAST_LEVEL_META: Record<RoastLevel, { label: string; tagline: string }> = {
-    1: { label: 'Mild', tagline: 'A gentle ribbing' },
-    2: { label: 'Medium', tagline: 'Cheeky, but fair' },
-    3: { label: 'Savage', tagline: 'No sugar-coating' },
-    4: { label: 'No Mercy', tagline: 'You asked for this' },
+export const ROAST_LEVEL_META: Record<RoastLevel, { label: string; tagline: string; cta: string }> = {
+    1: { label: 'Mild', tagline: 'A gentle nudge.', cta: 'Roast me gently' },
+    2: { label: 'Medium', tagline: 'Receipts attached. Politely highlighted.', cta: 'Roast me' },
+    3: { label: 'Savage', tagline: 'You asked for this. Twice.', cta: 'Bring the heat' },
+    4: {
+        label: 'No Mercy',
+        tagline: "Hope you weren't emotionally attached to that takeaway habit.",
+        cta: 'Show no mercy',
+    },
 };
 
 export function isRoastLevel(value: unknown): value is RoastLevel {
