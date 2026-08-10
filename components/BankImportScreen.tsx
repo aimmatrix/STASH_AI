@@ -18,6 +18,7 @@ import { emitProWelcome } from '../lib/proWelcome';
 import { notifySubscriptionsChanged } from '../lib/subscriptionEvents';
 import { supabase } from '../lib/supabase';
 import { uint8ArrayToBase64 } from '../lib/base64';
+import { track } from '../lib/analytics';
 import { invokeAuthedFunction } from '../lib/functionAuth';
 import { resolveBillingSchedule } from '../lib/importBillingSchedule';
 import { collectImportDuplicates, type DuplicateSubscriptionGroup } from '../lib/duplicateSubscriptions';
@@ -50,6 +51,100 @@ interface SubscriptionMatch {
     /** User opted to also log the already-passed charge into their history. */
     includePassedCharge?: boolean;
     keep: boolean;
+}
+
+/**
+ * One statement line returned by analyze-bank-statement's additive
+ * `itemized_transactions` field. Used ONLY for the balance-neutral Recent
+ * Activity backfill — these rows are written with source='statement_import',
+ * which the DB balance and points triggers skip.
+ */
+interface ItemizedLine {
+    /** YYYY-MM-DD, read off the statement row. */
+    date: string;
+    merchant: string;
+    /** Positive magnitude; direction is in `type`. */
+    amount: number;
+    type: 'expense' | 'income';
+    category: string;
+}
+
+/** Below this many readable lines we say so honestly instead of offering. */
+const BACKFILL_MIN_LINES = 5;
+/** Supabase rejects very large single inserts — chunk defensively. */
+const BACKFILL_CHUNK_SIZE = 50;
+
+/**
+ * Sanity ceiling on a single backfilled line, in MAJOR currency units. Mirrors
+ * ITEMIZED_MAX_AMOUNT in supabase/functions/analyze-bank-statement/index.ts.
+ * These rows land in `transactions`, which budgets, runway and insights all sum
+ * UNFILTERED — one hallucinated magnitude (or "1,234.56" misread as 123456)
+ * would distort every one of those numbers. Dropping it is the cheap failure.
+ */
+const BACKFILL_MAX_AMOUNT = 50_000;
+
+/**
+ * The app's category vocabulary, mirrored from ITEMIZED_CATEGORIES in
+ * supabase/functions/analyze-bank-statement/index.ts (the server is the source
+ * of truth — keep the two lists in step). An unrecognised category renders with
+ * no icon or colour and breaks category grouping, so anything off this list is
+ * folded to Other (or Income for credits) rather than trusted through.
+ */
+const BACKFILL_CATEGORIES = new Set([
+    'Food', 'Transport', 'Housing', 'Bills', 'Shopping',
+    'Entertainment', 'Health', 'Subscriptions', 'Savings', 'Income', 'Other',
+]);
+
+type BackfillStatus = 'none' | 'offer' | 'saving' | 'done' | 'dismissed' | 'thin';
+
+/**
+ * Defensive client-side normalisation of the server's itemized rows. The server
+ * already sanitises, but an older/failed-over response can still carry junk and
+ * these become real history rows — so anything without a usable date, merchant
+ * and non-zero amount is dropped rather than guessed at.
+ */
+function normalizeItemizedLines(raw: unknown): ItemizedLine[] {
+    if (!Array.isArray(raw)) return [];
+    const lines: ItemizedLine[] = [];
+    for (const entry of raw) {
+        const row = entry as Record<string, unknown> | null;
+        const date = String(row?.date ?? '').trim().slice(0, 10);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+        const merchant = String(row?.merchant ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
+        if (!merchant) continue;
+        const amount = Math.abs(Number(row?.amount) || 0);
+        if (!Number.isFinite(amount) || amount <= 0) continue;
+        // Ceiling is checked on the RAW magnitude, before rounding: sub-penny
+        // precision is a formatting artefact worth rounding away, but an amount
+        // over the ceiling is a misread and gets dropped rather than stored.
+        if (amount > BACKFILL_MAX_AMOUNT) continue;
+        const type = String(row?.type ?? 'expense') === 'income' ? 'income' as const : 'expense' as const;
+        const rawCategory = String(row?.category ?? '').trim();
+        const category = BACKFILL_CATEGORIES.has(rawCategory)
+            ? rawCategory
+            : (type === 'income' ? 'Income' : 'Other');
+        lines.push({ date, merchant, amount: Math.round(amount * 100) / 100, type, category });
+    }
+    return lines;
+}
+
+/**
+ * LOCAL calendar day of a stored timestamp. Backfilled rows are written at
+ * LOCAL noon, so reading the UTC date out of created_at can land a day early or
+ * late depending on the user's offset — which would break dedupe on re-import.
+ */
+function localDayKey(iso: string): string {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+}
+
+/** Dedupe identity: same day + same signed amount + same merchant (case-insensitive). */
+function backfillDedupeKey(date: string, signedAmount: number, merchant: string): string {
+    return `${date}|${signedAmount.toFixed(2)}|${merchant.trim().toLowerCase()}`;
 }
 
 interface BucketBreakdown {
@@ -160,6 +255,10 @@ export function BankImportScreen() {
     const [expandedBucket, setExpandedBucket] = useState<BucketKey | null>(null);
     const [monthlyIncomeEstimate, setMonthlyIncomeEstimate] = useState<number>(0);
     const [duplicateGroups, setDuplicateGroups] = useState<DuplicateSubscriptionGroup[]>([]);
+    // Recent Activity backfill — itemized statement lines + the offer's state.
+    const [itemizedLines, setItemizedLines] = useState<ItemizedLine[]>([]);
+    const [backfillStatus, setBackfillStatus] = useState<BackfillStatus>('none');
+    const [backfillResult, setBackfillResult] = useState<{ inserted: number; skipped: number } | null>(null);
     const reviewSheetRef = useRef<BottomSheet>(null);
 
     const animationTexts = [
@@ -278,6 +377,11 @@ export function BankImportScreen() {
 
         setIsAnalyzing(true);
         setDuplicateGroups([]); // clear any duplicates from a previous run
+        // Clear the previous run's backfill offer/result so a second statement
+        // never shows the first one's numbers.
+        setItemizedLines([]);
+        setBackfillStatus('none');
+        setBackfillResult(null);
 
         try {
             // Separate PDFs from text files
@@ -387,6 +491,15 @@ export function BankImportScreen() {
                 // Flag duplicate recurring subscriptions — within this statement
                 // and against what the user already tracks — with a heads-up.
                 void runDuplicateCheck(subs);
+
+                // Recent Activity backfill offer. `itemized_transactions` is an
+                // additive server field — an older function build simply omits
+                // it, which lands here as an empty list (no offer, no error).
+                // Below the threshold we say so plainly rather than offering a
+                // "history" made of three rows.
+                const lines = normalizeItemizedLines(data.analysis.itemized_transactions);
+                setItemizedLines(lines);
+                setBackfillStatus(lines.length >= BACKFILL_MIN_LINES ? 'offer' : 'thin');
 
                 // Fetch user's set monthly income from profile
                 const { data: profile } = await supabase
@@ -592,6 +705,107 @@ export function BankImportScreen() {
                 .eq('id', user.id);
         } catch (e) {
             if (__DEV__) console.warn('[Import] logPassedCharge failed:', e);
+        }
+    };
+
+    /**
+     * Backfill the statement's itemized lines into Recent Activity.
+     *
+     * BALANCE-NEUTRAL by construction: every row is written with
+     * source='statement_import' (the DB balance and points triggers skip that
+     * source) and NO wallet helper is called. This is history the user already
+     * lived through — re-charging their wallet for it would be wrong twice
+     * over: the money left months ago, and the statement is the record of it.
+     *
+     * Deliberately separate from logPassedCharge(), which stays exactly as it
+     * was: that one records a charge the user says is NOT yet in their history,
+     * so it intentionally moves the balance and is NOT a statement_import row.
+     *
+     * Idempotent on re-import, and safe against double-counting what the user
+     * already logged BY HAND: the dedupe reads every one of the user's
+     * transactions inside the span — NOT just prior statement_import rows —
+     * matched on (local day, signed amount, merchant lowercased) and skipped.
+     * Filtering the dedupe query by source was the bug: a statement line that
+     * duplicated a manually-logged coffee inserted anyway, and budgets, runway
+     * and insights all sum `transactions` unfiltered, so it counted twice.
+     */
+    const handleBackfillActivity = async () => {
+        if (!user || itemizedLines.length === 0) return;
+        setBackfillStatus('saving');
+        try {
+            // Only the incoming span needs checking for duplicates, but ALL of
+            // the user's rows in that span do — a manually-logged transaction is
+            // just as much a duplicate as a previously-imported one.
+            const sortedDates = itemizedLines.map(l => l.date).sort();
+            const spanStart = new Date(`${sortedDates[0]}T00:00:00`);
+            const spanEnd = new Date(`${sortedDates[sortedDates.length - 1]}T23:59:59`);
+
+            const { data: existingRows, error: existingErr } = await supabase
+                .from('transactions')
+                .select('created_at, amount, merchant')
+                .eq('user_id', user.id)
+                .gte('created_at', spanStart.toISOString())
+                .lte('created_at', spanEnd.toISOString());
+            if (existingErr) throw existingErr;
+
+            const seen = new Set(
+                (existingRows ?? []).map((r: any) => backfillDedupeKey(
+                    localDayKey(String(r.created_at ?? '')),
+                    Number(r.amount) || 0,
+                    String(r.merchant ?? ''),
+                )),
+            );
+
+            const rows: Record<string, unknown>[] = [];
+            let skipped = 0;
+            for (const line of itemizedLines) {
+                const signedAmount = line.type === 'income' ? line.amount : -line.amount;
+                const key = backfillDedupeKey(line.date, signedAmount, line.merchant);
+                if (seen.has(key)) {
+                    skipped++;
+                    continue;
+                }
+                // Guard against duplicates WITHIN this batch too, so one press
+                // can't insert the same line twice.
+                seen.add(key);
+                rows.push({
+                    user_id: user.id,
+                    merchant: line.merchant,
+                    description: line.merchant,
+                    amount: signedAmount,
+                    type: line.type,
+                    category: line.category,
+                    source: 'statement_import',
+                    // Local noon, same idiom as logPassedCharge — far enough
+                    // from midnight that no timezone offset shifts the day.
+                    created_at: new Date(`${line.date}T12:00:00`).toISOString(),
+                    // Already-happened history: nothing for the review queue to
+                    // verify, so it never nags the user about imported rows.
+                    is_verified: true,
+                });
+            }
+
+            let inserted = 0;
+            for (let i = 0; i < rows.length; i += BACKFILL_CHUNK_SIZE) {
+                const chunk = rows.slice(i, i + BACKFILL_CHUNK_SIZE);
+                // .select('id') so the count is rows the DB ACCEPTED, not rows
+                // we sent — an RLS filter or a partial write would otherwise be
+                // reported to the user as a full success.
+                const { data: insertedRows, error: insertErr } = await supabase
+                    .from('transactions')
+                    .insert(chunk)
+                    .select('id');
+                if (insertErr) throw insertErr;
+                inserted += (insertedRows ?? []).length;
+            }
+
+            setBackfillResult({ inserted, skipped });
+            setBackfillStatus('done');
+            track('statement_backfill_accepted', { inserted, skipped });
+        } catch (e: any) {
+            if (__DEV__) console.warn('[Import] activity backfill failed:', e?.message ?? e);
+            setBackfillStatus('offer');
+            Alert.alert('Could not add history', 'We could not add those transactions. Please try again.');
         }
     };
 
@@ -1122,6 +1336,66 @@ export function BankImportScreen() {
                                     • You appear to be paying for {g.service} {g.count}× — cancelling the extra could save about {formatMoney(g.monthlyWaste, currencyCode)}/mo.
                                 </Text>
                             ))}
+                        </View>
+                    )}
+
+                    {/* Recent Activity backfill — opt-in, balance-neutral. */}
+                    {backfillStatus === 'offer' && (
+                        <View style={importStyles.backfillCard}>
+                            <Text style={importStyles.backfillTitle}>Add last month to Recent Activity?</Text>
+                            <Text style={importStyles.backfillBody}>
+                                We read {itemizedLines.length} transactions from this statement. Adding them fills in your Recent Activity so the app reflects how you actually spent.
+                            </Text>
+                            <Text style={importStyles.backfillNote}>
+                                This will not change your balance — it only adds history.
+                            </Text>
+                            <View style={importStyles.backfillActions}>
+                                <Pressable
+                                    style={importStyles.backfillPrimaryBtn}
+                                    onPress={() => { void handleBackfillActivity(); }}
+                                    accessibilityRole="button"
+                                >
+                                    <Text style={importStyles.backfillPrimaryText}>Add to Recent Activity</Text>
+                                </Pressable>
+                                <Pressable
+                                    style={importStyles.backfillSecondaryBtn}
+                                    onPress={() => setBackfillStatus('dismissed')}
+                                    accessibilityRole="button"
+                                >
+                                    <Text style={importStyles.backfillSecondaryText}>Not now</Text>
+                                </Pressable>
+                            </View>
+                        </View>
+                    )}
+
+                    {backfillStatus === 'saving' && (
+                        <View style={importStyles.backfillCard}>
+                            <View style={importStyles.backfillSavingRow}>
+                                <ActivityIndicator color="#10B981" />
+                                <Text style={importStyles.backfillBody}>Adding your transactions…</Text>
+                            </View>
+                        </View>
+                    )}
+
+                    {backfillStatus === 'done' && backfillResult && (
+                        <View style={importStyles.backfillCard}>
+                            <Text style={importStyles.backfillTitle}>Added to Recent Activity</Text>
+                            <Text style={importStyles.backfillBody}>
+                                {backfillResult.inserted} transactions added. Your balance is unchanged.
+                            </Text>
+                            {backfillResult.skipped > 0 && (
+                                <Text style={importStyles.backfillNote}>
+                                    {backfillResult.skipped} were already in your activity, so we skipped them.
+                                </Text>
+                            )}
+                        </View>
+                    )}
+
+                    {backfillStatus === 'thin' && (
+                        <View style={importStyles.backfillCard}>
+                            <Text style={importStyles.backfillBody}>
+                                We couldn&apos;t find enough activity in this statement to build history.
+                            </Text>
                         </View>
                     )}
 
@@ -1670,6 +1944,72 @@ const importStyles = StyleSheet.create({
         color: '#FBBF24',
         fontSize: 11,
         fontWeight: '700',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    // Recent Activity backfill card
+    backfillCard: {
+        backgroundColor: 'rgba(16, 185, 129, 0.08)',
+        borderWidth: 1,
+        borderColor: 'rgba(16, 185, 129, 0.25)',
+        borderRadius: 14,
+        padding: 16,
+        marginBottom: 24,
+        gap: 8,
+    },
+    backfillTitle: {
+        fontSize: 16,
+        color: '#FFFFFF',
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    backfillBody: {
+        flex: 1,
+        fontSize: 13,
+        lineHeight: 19,
+        color: '#D1D5DB',
+        fontFamily: 'Inter_400Regular',
+    },
+    backfillNote: {
+        fontSize: 12,
+        lineHeight: 17,
+        color: '#A7F3D0',
+        fontFamily: 'Inter_400Regular',
+    },
+    backfillSavingRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+    },
+    backfillActions: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        marginTop: 4,
+    },
+    backfillPrimaryBtn: {
+        flex: 1,
+        backgroundColor: '#10B981',
+        borderRadius: 10,
+        paddingVertical: 12,
+        alignItems: 'center',
+    },
+    backfillPrimaryText: {
+        color: '#000000',
+        fontSize: 14,
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
+    },
+    backfillSecondaryBtn: {
+        paddingVertical: 12,
+        paddingHorizontal: 14,
+        borderRadius: 10,
+        borderWidth: 1,
+        borderColor: '#374151',
+    },
+    backfillSecondaryText: {
+        color: '#9CA3AF',
+        fontSize: 14,
+        fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
     },
     passedRow: {

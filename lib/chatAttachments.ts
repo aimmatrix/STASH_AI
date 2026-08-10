@@ -62,6 +62,66 @@ function randomKey(): string {
     return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+// ----------------------------------------------------------------------------
+// Safety check — chat images are visible to every member of the shared goal, so
+// they go through the same Gemini moderation the profile picture uses
+// (`validate-avatar`, context 'chat_attachment'). Non-image files (PDFs etc.)
+// are not moderated.
+//
+// Policy: block ONLY on an explicit unsafe verdict. Network failure, rate
+// limiting, 5xx, or a degraded (classifier-unavailable) response all let the
+// upload through — a broken classifier must never brick the composer. The edge
+// function already fails open on its side; this is the second half of the same
+// contract.
+// ----------------------------------------------------------------------------
+
+/** Mime types the validate-avatar edge function accepts. Others skip the check. */
+const MODERATED_MIME = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif']);
+/** validate-avatar rejects payloads over 2 MB (413), well under our 10 MB cap. */
+const MODERATION_MAX_BYTES = 2 * 1024 * 1024;
+
+export const UNSAFE_ATTACHMENT_MESSAGE = "This image can't be shared here. Please choose a different one.";
+
+async function assertAttachmentIsSafe(b64: string, mime: string, byteLength: number): Promise<void> {
+    if (!MODERATED_MIME.has(mime)) {
+        // Files and unsupported image types (gif, pdf, …) are out of scope.
+        return;
+    }
+    // expo-image-manipulator is not a dependency, so there is no clean way to
+    // downscale for the 2 MB moderation cap. Rather than block a legitimate
+    // upload we skip the check and log it. If a compressor is added later, resize
+    // here instead of returning.
+    if (byteLength > MODERATION_MAX_BYTES) {
+        console.warn(`[chatAttachments] image is ${byteLength}B (> ${MODERATION_MAX_BYTES}B) — skipping safety check`);
+        return;
+    }
+
+    let data: unknown;
+    try {
+        const res = await supabase.functions.invoke('validate-avatar', {
+            body: { image_base64: b64, mime_type: mime, context: 'chat_attachment' },
+        });
+        // Non-2xx (429 / 400 / 413 / 5xx) surfaces here with data === null. The
+        // unsafe verdict is a 200, so it never lands in this branch.
+        if (res.error) {
+            console.warn('[chatAttachments] safety check unavailable — allowing upload:', res.error.message);
+            return;
+        }
+        data = res.data;
+    } catch (e) {
+        console.warn('[chatAttachments] safety check threw — allowing upload:', e instanceof Error ? e.message : String(e));
+        return;
+    }
+
+    const result = data as { ok?: boolean; reason?: string } | null;
+    if (result?.ok === false && result.reason === 'unsafe') {
+        throw new Error(UNSAFE_ATTACHMENT_MESSAGE);
+    }
+    if (result?.ok !== true) {
+        console.warn('[chatAttachments] unexpected safety response — allowing upload:', JSON.stringify(result)?.slice(0, 200));
+    }
+}
+
 /** Best-effort image dimensions for a local URI (picker often omits them). */
 function measureImage(uri: string): Promise<{ width: number; height: number } | null> {
     return new Promise((resolve) => {
@@ -117,8 +177,8 @@ export async function pickChatFile(): Promise<PickedFile | null> {
 
 /**
  * Upload one picked file to the goal's folder and return its descriptor for
- * persisting on the message row. Throws on read/size/upload failure so the
- * caller can surface a single "couldn't attach" alert.
+ * persisting on the message row. Throws on read/size/moderation/upload failure
+ * so the caller can surface a single "couldn't attach" alert.
  */
 export async function uploadChatAttachment(goalId: string, file: PickedFile): Promise<ChatAttachment> {
     const b64 = await FileSystem.readAsStringAsync(file.uri, {
@@ -133,6 +193,11 @@ export async function uploadChatAttachment(goalId: string, file: PickedFile): Pr
 
     const isImage = (file.mime ?? '').startsWith('image/') || /\.(jpe?g|png|webp|heic|heif|gif)$/i.test(file.name ?? '');
     const contentType = file.mime ?? (isImage ? 'image/jpeg' : 'application/octet-stream');
+
+    // Moderate BEFORE the object exists in the bucket — throws on an explicit
+    // unsafe verdict, which the caller surfaces as a single alert.
+    if (isImage) await assertAttachmentIsSafe(b64, contentType, bytes.length);
+
     const path = `${goalId}/${randomKey()}.${extFor(file)}`;
 
     const { error } = await supabase.storage.from(BUCKET).upload(path, bytes, {

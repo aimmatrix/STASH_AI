@@ -162,6 +162,23 @@ export default function SplitBillsListScreen() {
                     refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={C.emerald} />}
                     ListHeaderComponent={
                         <View>
+                        {/* People-first cut of the same data — "who owes who"
+                            rather than "what did we split". */}
+                        <Pressable
+                            onPress={() => router.push('/split-bill/debts' as any)}
+                            style={styles.iouCard}
+                            accessibilityRole="button"
+                            accessibilityLabel="See who owes who"
+                        >
+                            <Users size={18} color={C.emerald} />
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.iouTitle}>Who owes who</Text>
+                                <Text style={styles.iouSub}>
+                                    Net balance per friend, across every bill and IOU.
+                                </Text>
+                            </View>
+                            <ArrowRight size={16} color={C.muted} />
+                        </Pressable>
                         <Pressable
                             onPress={handleIouPress}
                             style={styles.iouCard}

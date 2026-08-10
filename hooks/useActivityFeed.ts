@@ -59,10 +59,14 @@ export function useActivityFeed() {
                 return;
             }
 
-            // Calculate 30 days ago
-            const thirtyDaysAgo = new Date();
-            thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-            const thirtyDaysAgoISO = thirtyDaysAgo.toISOString();
+            // 60-day window (was 30). A bank-statement import backfills roughly
+            // the last 35 days of itemized rows, dated when they actually
+            // happened — and the statement itself is usually a few weeks old by
+            // the time it's exported. A 30-day cutoff hid most of what the user
+            // just imported, which reads as "the import did nothing".
+            const windowStart = new Date();
+            windowStart.setDate(windowStart.getDate() - 60);
+            const windowStartISO = windowStart.toISOString();
 
             // Try to fetch from user_activity_feed view, fallback to transactions if view doesn't exist
             let activityItems: ActivityItem[] = [];
@@ -71,7 +75,7 @@ export function useActivityFeed() {
                 .from('user_activity_feed')
                 .select('*')
                 .eq('user_id', user.id)
-                .gte('created_at', thirtyDaysAgoISO)
+                .gte('created_at', windowStartISO)
                 .order('created_at', { ascending: false })
                 .limit(100);
 
@@ -82,13 +86,13 @@ export function useActivityFeed() {
 
                 // Fallback: fetch from transactions table directly.
                 // Select only the columns we map and cap at 100 rows — without
-                // the limit a heavy user pulls every 30-day transaction into one
-                // un-virtualized list (slow first paint + janky scroll).
+                // the limit a heavy user pulls every in-window transaction into
+                // one un-virtualized list (slow first paint + janky scroll).
                 const { data: transactions, error: transactionsError } = await supabase
                     .from('transactions')
                     .select('id, amount, merchant, description, category, created_at')
                     .eq('user_id', user.id)
-                    .gte('created_at', thirtyDaysAgoISO)
+                    .gte('created_at', windowStartISO)
                     .order('created_at', { ascending: false })
                     .limit(100);
 
