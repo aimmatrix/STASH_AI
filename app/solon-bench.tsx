@@ -17,7 +17,7 @@
 //     solon-bench-groq solon-bench-elevenlabs
 
 import { Audio } from 'expo-av';
-import { router } from 'expo-router';
+import { Redirect, router } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { ChevronLeft, Mic, Play, Square, X } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -52,7 +52,20 @@ const INITIAL: Record<BenchProvider, ProviderState> = {
     elevenlabs: { status: 'idle', result: null, error: null, audioPath: null },
 };
 
+// DEV-ONLY bench. Every file under app/ is bundled into the store build and this
+// route is reachable via the stashai://solon-bench deep link, where each run fires
+// four paid provider pipelines. Hard-gate it out of release builds. The gate is a
+// wrapper (not an early return inside SolonBenchImpl) so the impl's hooks stay
+// unconditional — __DEV__ is a build-time constant, so the impl is either always
+// mounted or never mounted for a given build.
 export default function SolonBench() {
+    if (!__DEV__) {
+        return <Redirect href="/" />;
+    }
+    return <SolonBenchImpl />;
+}
+
+function SolonBenchImpl() {
     const insets = useSafeAreaInsets();
     const [clipBase64, setClipBase64] = useState<string | null>(null);
     const [clipDurationMs, setClipDurationMs] = useState(0);

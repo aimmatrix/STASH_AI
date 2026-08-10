@@ -140,6 +140,14 @@ Deno.serve(async (req) => {
     const authHeader = req.headers.get('Authorization');
     const expectedSecret = Deno.env.get('REVENUECAT_WEBHOOK_SECRET');
 
+    // Fail CLOSED when the secret is unset — otherwise the expected value
+    // becomes the literal "Bearer undefined" and anyone sending that header
+    // could forge entitlement events (grant self Pro / strip others' Pro).
+    if (!expectedSecret) {
+        console.error('revenuecat-webhook: REVENUECAT_WEBHOOK_SECRET is not set — rejecting all calls');
+        return new Response('Unauthorized', { status: 401 });
+    }
+
     if (!authHeader || authHeader !== `Bearer ${expectedSecret}`) {
         return new Response('Unauthorized', { status: 401 });
     }
