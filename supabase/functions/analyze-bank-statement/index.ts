@@ -156,9 +156,11 @@ async function callGemini(prompt: string, pdfBase64List: string[] = []): Promise
                 // extraction at all; this makes the FIRST run reproducible too.
                 temperature: 0,
                 // gemini-2.5-flash is a thinking model — thinking tokens eat
-                // into output budget. 24k gives headroom for thinking-model
-                // overhead on long/complex statements.
-                maxOutputTokens: 24576,
+                // into output budget. 32k gives headroom for thinking-model
+                // overhead on long/complex statements AND for the
+                // itemized_transactions array (up to 120 rows ≈ 6-8k tokens on
+                // its own), which was added after the original 24576 budget.
+                maxOutputTokens: 32768,
                 responseMimeType: 'application/json',
                 // Disable thinking entirely — for a strict JSON-output task
                 // with a tight budget we do NOT want hidden CoT tokens
@@ -687,6 +689,136 @@ function observedSpendingFor(transactions: ParsedTransaction[]): { category: str
         .sort((a, b) => a.category.localeCompare(b.category));
 }
 
+// ── Itemized transactions (Recent Activity backfill) ───────────────────────
+// Additive response field: the individual statement lines, so the client can
+// offer a balance-NEUTRAL backfill of the user's Recent Activity. Old clients
+// ignore it. Rows are inserted with source='statement_import', which the DB
+// balance/points triggers skip, so accuracy of `date` matters far more than
+// completeness — a wrong date is a visibly wrong history.
+interface ItemizedTransaction {
+    /** YYYY-MM-DD, read from the statement row. */
+    date: string;
+    merchant: string;
+    /** POSITIVE magnitude; direction lives in `type`. */
+    amount: number;
+    type: 'expense' | 'income';
+    category: string;
+}
+
+// The app's category vocabulary (same list the prompt pins the model to, plus
+// Income which categorizeMerchant emits for credits). Anything else is folded
+// to Other so the client never renders a category it has no icon/colour for.
+const ITEMIZED_CATEGORIES = new Set([
+    'Food', 'Transport', 'Housing', 'Bills', 'Shopping',
+    'Entertainment', 'Health', 'Subscriptions', 'Savings', 'Income', 'Other',
+]);
+
+const ITEMIZED_MAX_ROWS = 120;
+const ITEMIZED_WINDOW_DAYS = 35;
+
+// Sanity ceiling on a single statement line, in MAJOR currency units. A model
+// that hallucinates a magnitude (or reads "1,234.56" as 123456) would otherwise
+// land an absurd row in the user's real spending history and wreck budgets,
+// runway and insights — every one of which sums `transactions` unfiltered. No
+// consumer statement line a backfill should carry is above this; a genuine
+// six-figure transfer is better dropped than silently poisoning the numbers.
+const ITEMIZED_MAX_AMOUNT = 50_000;
+// How far back a statement line may be dated. Anything older is either a
+// mis-parsed year or not the "recent activity" this backfill is for.
+const ITEMIZED_MAX_AGE_DAYS = 730; // ~24 months
+// Grace for a statement line dated "tomorrow" purely because the exporter's
+// timezone is ahead of the server's. Anything beyond this is fabricated.
+const ITEMIZED_FUTURE_GRACE_DAYS = 1;
+
+/**
+ * Build the itemized list from REAL parsed CSV rows — most recent first,
+ * limited to the last ITEMIZED_WINDOW_DAYS of the statement.
+ *
+ * The window is anchored on the statement's OWN newest date, not on today: a
+ * statement exported three weeks ago must still yield its final ~35 days
+ * rather than a near-empty list.
+ */
+function buildItemizedTransactions(transactions: ParsedTransaction[]): ItemizedTransaction[] {
+    const dated = transactions.filter(
+        (tx): tx is ParsedTransaction & { date: Date } =>
+            !!tx.date && Number.isFinite(tx.amount) && tx.amount !== 0,
+    );
+    if (dated.length === 0) return [];
+
+    const newest = Math.max(...dated.map((tx) => tx.date.getTime()));
+    const cutoff = newest - ITEMIZED_WINDOW_DAYS * 86_400_000;
+
+    return dated
+        .filter((tx) => tx.date.getTime() >= cutoff)
+        .sort((a, b) => b.date.getTime() - a.date.getTime())
+        .slice(0, ITEMIZED_MAX_ROWS)
+        .map((tx) => ({
+            date: formatLocalDate(tx.date),
+            merchant: tx.merchant,
+            amount: Math.round(Math.abs(tx.amount) * 100) / 100,
+            type: tx.amount > 0 ? ('income' as const) : ('expense' as const),
+            category: ITEMIZED_CATEGORIES.has(tx.category) ? tx.category : 'Other',
+        }));
+}
+
+/**
+ * Normalise whatever the model returned for itemized_transactions. Anything
+ * without a real YYYY-MM-DD date, a merchant and a non-zero amount is dropped
+ * outright — a fabricated row lands in the user's spending history, so the bar
+ * for keeping one is "the model read it off the statement", not "close enough".
+ */
+function sanitizeItemizedTransactions(raw: unknown): ItemizedTransaction[] {
+    if (!Array.isArray(raw)) return [];
+
+    // Implausible dates are rejected BEFORE the window is anchored. The window
+    // anchors on the newest surviving row, so a single fabricated future date
+    // (e.g. 2029-01-01 — it passes the regex and the Date check) would push the
+    // cutoff years forward and discard every genuine row on the statement.
+    const nowMs = Date.now();
+    const newestAllowedMs = nowMs + ITEMIZED_FUTURE_GRACE_DAYS * 86_400_000;
+    const oldestAllowedMs = nowMs - ITEMIZED_MAX_AGE_DAYS * 86_400_000;
+
+    const rows: ItemizedTransaction[] = [];
+    for (const entry of raw) {
+        const record = entry as Record<string, unknown> | null;
+        const date = String(record?.date ?? '').trim().slice(0, 10);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+        const dateMs = new Date(`${date}T12:00:00`).getTime();
+        if (Number.isNaN(dateMs)) continue;
+        if (dateMs > newestAllowedMs || dateMs < oldestAllowedMs) continue;
+
+        const merchant = String(record?.merchant ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
+        if (!merchant) continue;
+
+        const amount = Math.abs(Number(record?.amount) || 0);
+        if (!Number.isFinite(amount) || amount <= 0) continue;
+        // Ceiling check runs on the RAW magnitude, before rounding: sub-penny
+        // precision is a formatting artefact worth rounding away, but a
+        // magnitude above the ceiling is a misread and gets dropped outright.
+        if (amount > ITEMIZED_MAX_AMOUNT) continue;
+
+        const type = String(record?.type ?? 'expense') === 'income' ? 'income' as const : 'expense' as const;
+        const rawCategory = String(record?.category ?? '').trim();
+        const category = ITEMIZED_CATEGORIES.has(rawCategory)
+            ? rawCategory
+            : (type === 'income' ? 'Income' : 'Other');
+
+        rows.push({ date, merchant, amount: Math.round(amount * 100) / 100, type, category });
+    }
+
+    // Most recent first (ISO dates sort lexicographically), then the same
+    // window + cap the deterministic path applies.
+    rows.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+    if (rows.length === 0) return rows;
+    // Anchor on the newest SURVIVING row, additionally capped at server-today so
+    // an in-grace "tomorrow" row can't widen the window past the real present.
+    const newest = Math.min(new Date(`${rows[0].date}T12:00:00`).getTime(), nowMs);
+    const cutoff = newest - ITEMIZED_WINDOW_DAYS * 86_400_000;
+    return rows
+        .filter((row) => new Date(`${row.date}T12:00:00`).getTime() >= cutoff)
+        .slice(0, ITEMIZED_MAX_ROWS);
+}
+
 const BUCKET_FOR_CATEGORY: Record<string, 'needs' | 'wants' | 'savings'> = {
     Housing: 'needs',
     Bills: 'needs',
@@ -899,6 +1031,9 @@ function buildDeterministicAnalysis(transactions: ParsedTransaction[], currencyS
         suggested_budget: suggestedBudget,
         // What they actually spent — the score's real input.
         observed_spending: observedSpendingFor(transactions),
+        // Individual lines for the client's Recent Activity backfill offer.
+        // Derived from the parsed rows, so the dates are the statement's own.
+        itemized_transactions: buildItemizedTransactions(transactions),
         monthly_income_estimate: Math.round(income),
         monthly_spend_estimate: Math.round(monthlySpend),
         // Evidence behind the number. Drives the confidence chip and the
@@ -1204,6 +1339,14 @@ TASKS:
 
 5. **Spending Warnings**: Return exactly 2 concise warnings about overspending or easy cutbacks. Keep each warning to one sentence and do not use markdown formatting.
 
+6. **Itemized transactions** (itemized_transactions): the INDIVIDUAL transaction lines, so the app can rebuild the user's recent history.
+   - Cover roughly the LAST 35 DAYS present in the statement(s), measured from the most recent transaction date IN the statement — not from today.
+   - Most recent first. Return at most 120 rows. If that window holds more than 120, keep the 120 most recent.
+   - Each row: { "date": "YYYY-MM-DD", "merchant": short display name (e.g. "Tesco", not "TESCO STORES 3241 CARD 09"), "amount": POSITIVE number (magnitude only — never negative), "type": "expense" or "income", "category": one of the category names listed below }
+   - date MUST be the real posting date read off that row. Never invent, never estimate, never reuse another row's date.
+   - Skip internal transfers between the user's own accounts, and skip balance/summary lines.
+   - If the statements cover fewer than 35 days, return only what they cover. If you cannot read individual rows reliably, return an empty array — DO NOT invent transactions.
+
 IMPORTANT BUDGET RULE: The total suggested_budget (needs + wants + savings) must NEVER exceed the monthly_income_estimate.
 - monthly_income_estimate should ONLY include regular recurring income (salary, wages, benefits) — NOT one-off deposits, transfers from other accounts, refunds, or irregular lump sums.
 - If actual spending exceeds income, scale down each bucket proportionally so the total equals the income.
@@ -1215,7 +1358,7 @@ Use ${currencySymbol} as the currency symbol. Average figures across all stateme
 ${filePdfs.length > 0 ? `\nThe bank statement PDF(s) are attached as inline data — read the transaction rows directly from them.` : ''}
 ${readableText ? `\nTRANSACTION DATA (text/CSV):\n${readableText}` : ''}
 
-Use ONLY these category names: Food, Transport, Housing, Bills, Shopping, Entertainment, Health, Subscriptions, Savings, Other. Do not invent other category names.
+Use ONLY these category names: Food, Transport, Housing, Bills, Shopping, Entertainment, Health, Subscriptions, Savings, Other. Do not invent other category names. (itemized_transactions rows with "type": "income" may additionally use the category "Income".)
 
 RESPOND IN VALID JSON ONLY. No markdown, no code fences, no explanatory text. Keep the response compact. Exact structure:
 {
@@ -1225,6 +1368,10 @@ RESPOND IN VALID JSON ONLY. No markdown, no code fences, no explanatory text. Ke
   "observed_spending": [
     { "category": "Housing", "monthly_average": 950.00 },
     { "category": "Food", "monthly_average": 412.30 }
+  ],
+  "itemized_transactions": [
+    { "date": "2026-03-15", "merchant": "Tesco", "amount": 42.10, "type": "expense", "category": "Food" },
+    { "date": "2026-03-14", "merchant": "Acme Ltd Salary", "amount": 2100.00, "type": "income", "category": "Income" }
   ],
   "suggested_budget": {
     "needs":   { "total": 0, "categories": { "Housing": 0, "Bills": 0, "Food": 0, "Transport": 0 } },
@@ -1356,6 +1503,13 @@ ${readableText ? `\nTRANSACTION DATA:\n${readableText.slice(0, 4000)}` : ''}`;
         analysis.warnings = Array.isArray(analysis.warnings) ? analysis.warnings : [];
         analysis.monthly_income_estimate = Number(analysis.monthly_income_estimate ?? 0);
         analysis.monthly_spend_estimate = Number(analysis.monthly_spend_estimate ?? 0);
+
+        // Itemized lines for the Recent Activity backfill. Real parsed rows beat
+        // anything the model transcribed — same rule as observed_spending below,
+        // and it matters more here because these become actual history rows.
+        analysis.itemized_transactions = parsedTransactions.length > 0
+            ? buildItemizedTransactions(parsedTransactions)
+            : sanitizeItemizedTransactions(analysis.itemized_transactions);
 
         // ── 6b. Server-side date sanitiser ───────────────────────────────────
         // Defence in depth: Gemini sometimes ignores the prompt and returns

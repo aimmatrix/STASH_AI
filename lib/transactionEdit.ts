@@ -15,6 +15,17 @@
 
 import { supabase } from './supabase';
 
+/**
+ * Rows imported from a bank statement are HISTORY, not new money movement: the
+ * DB balance/points triggers skip them on insert and no wallet helper ever
+ * credited them. So editing or deleting one must not move a balance either —
+ * otherwise correcting a merchant name on an imported row silently drifts the
+ * wallet by the full amount.
+ */
+function isStatementImport(source: unknown): boolean {
+    return source === 'statement_import';
+}
+
 async function isManualAccount(accountId: string | null | undefined): Promise<boolean> {
     if (!accountId) return false;
     const { data, error } = await supabase
@@ -147,7 +158,7 @@ export async function editTransactionAmount(opts: {
 }): Promise<{ error?: unknown }> {
     const { data: row, error: fetchErr } = await supabase
         .from('transactions')
-        .select('amount, bank_account_id, type')
+        .select('amount, bank_account_id, type, source')
         .eq('id', opts.id)
         .eq('user_id', opts.userId)
         .single();
@@ -192,6 +203,12 @@ export async function editTransactionAmount(opts: {
             .eq('user_id', opts.userId);
     };
 
+    // Statement-import rows never moved a balance, so an edit must not either.
+    // The row update above still lands — only the balance step is skipped.
+    if (isStatementImport((row as { source?: string | null }).source)) {
+        return {};
+    }
+
     if (!bankAccountId) {
         const { error: walletErr } = await applyWalletAmountEdit({
             userId: opts.userId,
@@ -226,7 +243,7 @@ export async function deleteTransaction(opts: {
 }): Promise<{ error?: unknown }> {
     const { data: row, error: fetchErr } = await supabase
         .from('transactions')
-        .select('amount, bank_account_id')
+        .select('amount, bank_account_id, source')
         .eq('id', opts.id)
         .eq('user_id', opts.userId)
         .single();
@@ -234,7 +251,12 @@ export async function deleteTransaction(opts: {
 
     const bankAccountId = (row as { bank_account_id?: string | null }).bank_account_id;
     const isManual = bankAccountId ? await isManualAccount(bankAccountId) : false;
-    const reverseDelta = walletDeltaForDelete(Number((row as { amount: number }).amount));
+    // Nothing to reverse for statement-import history: no balance was applied on
+    // insert, so a reversal here would CREATE drift rather than undo it.
+    const skipBalance = isStatementImport((row as { source?: string | null }).source);
+    const reverseDelta = skipBalance
+        ? 0
+        : walletDeltaForDelete(Number((row as { amount: number }).amount));
 
     // Reverse the balance BEFORE deleting the row. If the reversal fails the row
     // is left intact, so a retry is idempotent (re-fetches the same row and
@@ -249,8 +271,12 @@ export async function deleteTransaction(opts: {
             if (walletErr) return { error: walletErr };
         }
     } else if (isManual) {
-        const { error: acctErr } = await applyManualAccountDelta(bankAccountId, reverseDelta);
-        if (acctErr) return { error: acctErr };
+        // Same zero-guard as the wallet path above: a statement-import row has
+        // reverseDelta 0, and there is no balance op to make for it.
+        if (reverseDelta !== 0) {
+            const { error: acctErr } = await applyManualAccountDelta(bankAccountId, reverseDelta);
+            if (acctErr) return { error: acctErr };
+        }
     }
 
     // Now delete the row. If the delete fails, COMPENSATE by re-applying the
@@ -270,7 +296,9 @@ export async function deleteTransaction(opts: {
                 });
             }
         } else if (isManual) {
-            await applyManualAccountDelta(bankAccountId, -reverseDelta);
+            if (reverseDelta !== 0) {
+                await applyManualAccountDelta(bankAccountId, -reverseDelta);
+            }
         }
         return { error: deleteErr };
     }

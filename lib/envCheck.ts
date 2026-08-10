@@ -25,6 +25,19 @@ const ENV_SPECS: EnvSpec[] = [
     { name: 'EXPO_PUBLIC_REVENUECAT_ANDROID_KEY', required: false, reason: 'Android subscription / Pro entitlements' },
 ];
 
+// EXPO_PUBLIC_* vars are inlined by Expo's Babel transform only when written
+// as static member expressions (process.env.EXPO_PUBLIC_X). Dynamic access
+// like process.env[name] is never inlined, so in production (Hermes) bundles
+// it always returned undefined — making this guard false-positive and throw
+// at startup even on correctly configured builds (Sentry REACT-NATIVE-GA-2).
+const ENV_VALUES: Record<string, string | undefined> = {
+    EXPO_PUBLIC_SUPABASE_URL: process.env.EXPO_PUBLIC_SUPABASE_URL,
+    EXPO_PUBLIC_SUPABASE_ANON_KEY: process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY,
+    EXPO_PUBLIC_SENTRY_DSN: process.env.EXPO_PUBLIC_SENTRY_DSN,
+    EXPO_PUBLIC_REVENUECAT_IOS_KEY: process.env.EXPO_PUBLIC_REVENUECAT_IOS_KEY,
+    EXPO_PUBLIC_REVENUECAT_ANDROID_KEY: process.env.EXPO_PUBLIC_REVENUECAT_ANDROID_KEY,
+};
+
 // PostHog is configured via app.config.js → expoConfig.extra.
 function getPostHogStatus(): { configured: boolean } {
     const extra = Constants.expoConfig?.extra as Record<string, any> | undefined;
@@ -36,7 +49,7 @@ export function runEnvCheck(): void {
     const missingOptional: EnvSpec[] = [];
 
     for (const spec of ENV_SPECS) {
-        const value = process.env[spec.name as keyof typeof process.env];
+        const value = ENV_VALUES[spec.name];
         if (!value) {
             (spec.required ? missingRequired : missingOptional).push(spec);
         }

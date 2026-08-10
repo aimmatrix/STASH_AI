@@ -225,7 +225,7 @@ export const JoinGoalSheet = forwardRef<JoinGoalSheetRef, JoinGoalSheetProps>(
             <BottomSheet
                 ref={bottomSheetRef}
                 index={-1}
-                snapPoints={['70%']}
+                snapPoints={['70%', '92%']}
                 enablePanDownToClose
                 backgroundStyle={styles.sheetBackground}
                 handleIndicatorStyle={styles.handleIndicator}

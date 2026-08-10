@@ -17,6 +17,7 @@ import { Image } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import { supabase } from './supabase';
 import { pickChatImage, pickChatFile, type PickedFile } from './chatAttachments';
+import { base64ToUint8Array } from './base64';
 
 export type { PickedFile };
 
@@ -40,14 +41,6 @@ export const pickJournalImage = pickChatImage;
 
 /** Launch the document picker for any file type. Returns null if cancelled. */
 export const pickJournalFile = pickChatFile;
-
-function base64ToUint8Array(b64: string): Uint8Array {
-    const binary = globalThis.atob(b64);
-    const len = binary.length;
-    const bytes = new Uint8Array(len);
-    for (let i = 0; i < len; i++) bytes[i] = binary.charCodeAt(i);
-    return bytes;
-}
 
 const MIME_EXT: Record<string, string> = {
     'image/jpeg': 'jpg',
