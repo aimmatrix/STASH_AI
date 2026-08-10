@@ -5,7 +5,7 @@ import { Image, StyleSheet, View } from 'react-native';
 import { Pressable } from '../Pressable';
 import { BookOpen, ChevronLeft } from 'lucide-react-native';
 import { Text } from '../Text';
-import { C } from './chatTokens';
+import { C, MONO, RADIUS } from './chatTokens';
 import { avatarColor, avatarInitial } from '../../lib/avatarColor';
 
 export interface HeaderMember {
@@ -14,10 +14,19 @@ export interface HeaderMember {
     label: string;
 }
 
+/** Saved / target for the header progress rail. Both formatted, e.g. "£2,480". */
+export interface HeaderProgress {
+    saved: string;
+    target: string;
+    /** 0–1. Clamped here so a goal that overshot its target can't overflow the rail. */
+    fraction: number;
+}
+
 export function ChatHeader({
     emoji,
     title,
     subtitle,
+    progress,
     members = [],
     memberCount,
     onBack,
@@ -27,12 +36,14 @@ export function ChatHeader({
     emoji?: string | null;
     title: string;
     subtitle?: string | null;
+    progress?: HeaderProgress | null;
     members?: HeaderMember[];
     memberCount?: number;
     onBack: () => void;
     onOpenJournal?: () => void;
     onPressMembers?: () => void;
 }) {
+    const clamp01 = (n: number) => (isFinite(n) ? Math.min(1, Math.max(0, n)) : 0);
     const shown = members.slice(0, 3);
     const total = memberCount ?? members.length;
     const extra = total - shown.length;
@@ -57,7 +68,25 @@ export function ChatHeader({
                 <Text style={styles.title} numberOfLines={1}>
                     {title}
                 </Text>
-                {subtitle ? (
+                {progress ? (
+                    // The pot IS the subtitle: a hairline rail plus "saved of
+                    // target". Every message in this room is about that number,
+                    // so it stays on screen rather than living a tap away.
+                    <View style={styles.progressRow} testID="header-progress">
+                        <View style={styles.progressTrack}>
+                            <View
+                                style={[
+                                    styles.progressFill,
+                                    { width: `${Math.round(clamp01(progress.fraction) * 100)}%` },
+                                ]}
+                            />
+                        </View>
+                        <Text style={styles.progressLabel} numberOfLines={1}>
+                            <Text style={styles.progressFigure}>{progress.saved}</Text> of{' '}
+                            <Text style={styles.progressFigure}>{progress.target}</Text>
+                        </Text>
+                    </View>
+                ) : subtitle ? (
                     <Text style={styles.subtitle} numberOfLines={1}>
                         {subtitle}
                     </Text>
@@ -118,7 +147,8 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         gap: 10,
         paddingHorizontal: 10,
-        paddingVertical: 10,
+        paddingTop: 6,
+        paddingBottom: 12,
         backgroundColor: C.bg,
         borderBottomWidth: StyleSheet.hairlineWidth,
         borderBottomColor: C.hairline,
@@ -136,6 +166,23 @@ const styles = StyleSheet.create({
     titleCol: { flex: 1, minWidth: 0 },
     title: { color: C.onSurface, fontSize: 17, fontWeight: '700', letterSpacing: -0.2 },
     subtitle: { color: C.muted, fontSize: 12, marginTop: 1 },
+
+    progressRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 },
+    // Shrinkable rather than the comp's fixed 104pt: this header also carries a
+    // journal button, so on a narrow device the rail gives ground before the
+    // figures do (the numbers are the part you actually read).
+    progressTrack: {
+        flex: 1,
+        maxWidth: 104,
+        minWidth: 40,
+        height: 3,
+        borderRadius: RADIUS.pill,
+        backgroundColor: C.hairline,
+        overflow: 'hidden',
+    },
+    progressFill: { height: '100%', borderRadius: RADIUS.pill, backgroundColor: C.userBubble },
+    progressLabel: { color: C.muted, fontSize: 11, flexShrink: 0 },
+    progressFigure: { fontFamily: MONO, color: C.muted, letterSpacing: -0.2 },
 
     stack: { flexDirection: 'row', alignItems: 'center' },
     avatar: {

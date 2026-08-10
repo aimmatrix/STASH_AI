@@ -34,23 +34,37 @@ export const C = {
     otherBubble: '#1F2937',
     onOther: '#F1F5F9',
 
-    // AI deep indigo (Atlas / Solon).
-    aiBubble: '#1E1B3A',
+    // AI (Atlas / Solon / Simulator). The comp quietened these right down: the
+    // bubble is a near-neutral raised surface and the persona reads through a
+    // 2px accent stripe + the name colour, not a glowing purple border.
+    aiBubble: '#16202E',
     aiBorder: '#7C3AED',
-    aiAccent: '#C4B5FD',
+    aiAccent: '#A5B4FC',
     aiAccentDim: '#A78BFA',
+    /** The stripe/glyph tint — a softened accent so it sits behind the words. */
+    aiStripe: 'rgba(165,180,252,0.55)',
     solonBorder: '#F59E0B',
     solonAccent: '#FBBF24',
+    solonStripe: 'rgba(251,191,36,0.55)',
     // Simulator (Time-Travel / @simulator) — vivid cyan, distinct from Atlas
     // (indigo/purple) and Solon (amber).
     simBorder: '#22D3EE',
     simAccent: '#67E8F9',
+    simStripe: 'rgba(103,232,249,0.55)',
 
     amber: '#FBBF24',
     danger: '#F87171',
 } as const;
 
 export const RADIUS = { bubble: 18, tail: 5, pill: 999, card: 12 } as const;
+
+/**
+ * Figures (money, percentages) are set in mono-bold rather than tinted. The comp
+ * emphasises amounts by TYPEFACE, not colour — that keeps a bubble readable when
+ * it mentions three different numbers, which tinting never managed.
+ * Loaded in app/_layout.tsx.
+ */
+export const MONO = 'JetBrainsMono_700Bold';
 
 // ── Currency ────────────────────────────────────────────────────────────────
 const CURRENCY_SYMBOLS: Record<string, string> = {
@@ -92,6 +106,21 @@ export function sameDayLocal(a: string, b: string): boolean {
         da.getDate() === db.getDate()
     );
 }
+
+/**
+ * "09:18" — local 24h clock. Hand-formatted rather than toLocaleTimeString:
+ * Hermes ships without full Intl on device, where the locale build silently
+ * degrades to a US string.
+ */
+export function timeLabel(iso: string): string {
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    const pad = (n: number) => (n < 10 ? `0${n}` : String(n));
+    return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** Two messages close enough in time to belong to the same visual run. */
+export const GROUP_WINDOW_MS = 5 * 60 * 1000;
 
 /** "TODAY" / "YESTERDAY" / "3 JUN" / "3 JUN 2025". */
 export function dayDividerLabel(iso: string): string {

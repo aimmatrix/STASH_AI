@@ -260,7 +260,7 @@ export const DEMO_DASHBOARD_DATA: DashboardData = {
     totalBalance: walletBalance + totalLocked,
     walletBalance,
     recentTransactions: DEMO_TRANSACTIONS.slice(0, 3),
-    debtSummary: { totalDebt: 0, totalMinimums: 0, debts: [], weightedAvgApr: null },
+    debtSummary: { totalDebt: 0, totalMinimums: 0, debts: [], weightedAvgApr: null, totalPaidOff: 0, paidThisMonth: 0 },
     netSavings: monthlyIncome - totalSpentThisMonth,
     totalSpentThisMonth,
     monthlyIncomeFromAccounts: monthlyIncome,

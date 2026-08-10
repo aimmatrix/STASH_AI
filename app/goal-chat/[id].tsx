@@ -1,7 +1,7 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { CornerUpLeft, Crown, Lock, MapPin, Plus, Send, Sparkles, X } from 'lucide-react-native';
+import { ArrowUp, CornerUpLeft, Crown, Lock, MapPin, Plus, X } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, AppState, FlatList, Keyboard, KeyboardAvoidingView, NativeScrollEvent, NativeSyntheticEvent, Platform, StyleSheet, TextInputSelectionChangeEventData, View } from 'react-native';
 import { Pressable } from '../../components/Pressable';
@@ -44,8 +44,10 @@ import { AmountText } from '../../components/chat/AmountText';
 import { TransactionChip } from '../../components/chat/TransactionChip';
 import { MessageAttachments } from '../../components/chat/MessageAttachments';
 import { MembersSheet, type MemberRow, type MemberFriendStatus } from '../../components/chat/MembersSheet';
+import { MessageAvatar } from '../../components/chat/MessageAvatar';
+import { MoneyMoment } from '../../components/chat/MoneyMoment';
 import { sendFriendRequest } from '../../hooks/useFriends';
-import { C, RADIUS, dayDividerLabel, formatMoney, sameDayLocal, symbolForCurrency } from '../../components/chat/chatTokens';
+import { C, GROUP_WINDOW_MS, MONO, RADIUS, dayDividerLabel, formatMoney, sameDayLocal, symbolForCurrency, timeLabel } from '../../components/chat/chatTokens';
 import { pickHeadlineAmount } from '../../lib/chatAmounts';
 import { deleteChatAttachment, pickChatFile, pickChatImage, uploadChatAttachment } from '../../lib/chatAttachments';
 import { translateUiString } from '../../lib/i18n/translationStore';
@@ -80,6 +82,32 @@ type Contributor = {
     is_verified?: boolean | null;
     joined_at?: string;
 };
+
+// A contribution as the chat renders it. Read straight from goal_contributions
+// (CHECK amount > 0 there, so these are always deposits — withdrawals live in
+// their own goal_withdrawals ledger and are deliberately not surfaced here).
+type ContribEvent = {
+    id: string;
+    amount: number;
+    created_at: string;
+    contributor_id: string;
+};
+
+/**
+ * What the FlatList actually renders. Messages and money moments share one
+ * time-ordered timeline, so the date dividers and grouping have to reason about
+ * both — hence a single union rather than two lists stitched at render time.
+ */
+type FeedItem =
+    | { kind: 'msg'; id: string; created_at: string; message: ChatMessage }
+    | { kind: 'money'; id: string; created_at: string; event: ContribEvent; isLatest: boolean };
+
+/** Who a row is "from", for run-grouping. AI personas group per persona. */
+function feedSenderKey(item: FeedItem): string {
+    if (item.kind !== 'msg') return `money:${item.id}`;
+    const m = item.message;
+    return m.ai_persona ? `ai:${m.ai_persona}` : `u:${m.sender_id}`;
+}
 
 // Resolve the display name for a bubble. Uses the shared resolver so the
 // fallback chain matches the rest of the app:
@@ -118,25 +146,10 @@ function detectMention(body: string): AssistantPersona | null {
     return detectMentionInText(body);
 }
 
-// Small purple/amber badge prefixing an AI sender label ("Atlas • AI").
 // Group Nearby — device-persisted toggle. Deliberately not per-user: this is a
 // UI affordance, and the Pro check + server entitlement re-check are what
 // actually gate the (billable) Places call.
 const GROUP_NEARBY_ENABLED_KEY = 'groupChatNearbyEnabled';
-
-function AiBadge({ persona }: { persona: 'atlas' | 'solon' | 'simulator' | null | undefined }) {
-    const color = persona === 'solon' ? C.solonAccent : persona === 'simulator' ? C.simAccent : C.aiAccent;
-    const bg = persona === 'solon'
-        ? 'rgba(245,158,11,0.18)'
-        : persona === 'simulator'
-          ? 'rgba(34,211,238,0.18)'
-          : 'rgba(124,58,237,0.24)';
-    return (
-        <View style={[styles.aiBadge, { backgroundColor: bg }]}>
-            <Sparkles size={11} color={color} />
-        </View>
-    );
-}
 
 export default function GoalChatScreen() {
     const params = useLocalSearchParams<{ id: string }>();
@@ -188,6 +201,10 @@ export default function GoalChatScreen() {
     const [requestedFriendIds, setRequestedFriendIds] = useState<Set<string>>(new Set());
     const [canScrollFull, setCanScrollFull] = useState<boolean>(true);
     const [profiles, setProfiles] = useState<Record<string, ProfileLite>>({});
+    // Money moments — contributions rendered inline in the timeline. Client-side
+    // derived from goal_contributions, so there is no system-message row to
+    // write and nothing to backfill for existing chats.
+    const [contribEvents, setContribEvents] = useState<ContribEvent[]>([]);
     // D3 — a Set of personas currently in flight (not a single scalar), so two
     // rapid mentions of different personas (e.g. @atlas then @solon) don't
     // race: the first reply's `finally` must only clear ITS OWN persona, not
@@ -232,7 +249,7 @@ export default function GoalChatScreen() {
     };
     const [replyTo, setReplyTo] = useState<ReplyState | null>(null);
     const inputRef = useRef<TextInput | null>(null);
-    const listRef = useRef<FlatList<ChatMessage> | null>(null);
+    const listRef = useRef<FlatList<FeedItem> | null>(null);
     // Ids already requested from get_member_profiles — prevents an infinite
     // refetch loop when the server can't return a profile for some id (e.g. a
     // removed member): each id is asked for at most once, re-armed only on error.
@@ -261,21 +278,48 @@ export default function GoalChatScreen() {
     // so the chat list won't show those as unread on next focus.
     const latestSeenRef = useRef<string | null>(null);
 
-    // Goal meta (title, emoji, savings progress, currency) for the header. RLS
-    // lets any member read these scalar fields directly off the goals row.
+    // The newest loaded message — used to re-pull the pot after realtime
+    // delivers something, since "someone paid in, then said so" is the normal
+    // order of events in a goal chat.
+    const newestMessageId = messages.length > 0 ? messages[0].id : null;
+
+    // Goal meta (title, emoji, savings progress, currency) for the header AND
+    // the recent contributions that render as money moments in the timeline.
+    // Fetched together on purpose: the pot line under the newest contribution is
+    // goals.current_amount, so the two reads have to describe the same instant.
+    // RLS lets any member read these scalar fields directly off the goals row.
     useEffect(() => {
         if (!goalId) return;
-        supabase
-            .from('goals')
-            .select('name, emoji, current_amount, target_amount, currency_code')
-            .eq('id', goalId)
-            .maybeSingle()
-            .then(({ data }: { data: GoalMeta | null }) => {
-                if (!data) return;
-                setGoalName((data.name as string) || 'Goal');
-                setGoalMeta(data);
-            });
-    }, [goalId]);
+        let alive = true;
+        void (async () => {
+            const [goalRes, contribRes] = await Promise.all([
+                supabase
+                    .from('goals')
+                    .select('name, emoji, current_amount, target_amount, currency_code')
+                    .eq('id', goalId)
+                    .maybeSingle(),
+                supabase
+                    .from('goal_contributions')
+                    .select('id, amount, created_at, contributor_id')
+                    .eq('goal_id', goalId)
+                    .order('created_at', { ascending: false })
+                    .limit(50),
+            ]);
+            if (!alive) return;
+            const meta = (goalRes?.data ?? null) as GoalMeta | null;
+            if (meta) {
+                setGoalName((meta.name as string) || 'Goal');
+                setGoalMeta(meta);
+            }
+            const rows = (contribRes?.data ?? []) as ContribEvent[];
+            setContribEvents(
+                rows.filter((r) => r && r.id && typeof r.amount === 'number' && r.created_at),
+            );
+        })();
+        return () => {
+            alive = false;
+        };
+    }, [goalId, newestMessageId]);
 
     // Member roster for the header avatar stack + count. get_shared_goal_detail
     // is the canonical members source; we only need the ids here (avatars come
@@ -908,6 +952,53 @@ export default function GoalChatScreen() {
     const pendingJumpAttemptsRef = useRef(0);
     const MAX_JUMP_RETRY_ATTEMPTS = 3;
 
+    // Messages + money moments as one DESC timeline (the list is inverted, so
+    // index 0 is the newest row). Everything that indexes into the list — the
+    // jump-to-reply scroll, the date dividers, the run grouping — works off
+    // THIS array, not `messages`, or an interleaved contribution throws the
+    // offsets out.
+    //
+    // Contributions are clipped to the loaded message window: a money moment
+    // older than the oldest loaded message would sit below the fold and then
+    // jump position once loadOlder() fills in the messages around it. When
+    // there are no messages at all the empty state is the point, so no moments.
+    const feed = useMemo<FeedItem[]>(() => {
+        const msgItems: FeedItem[] = messages.map((m) => ({
+            kind: 'msg',
+            id: m.id,
+            created_at: m.created_at,
+            message: m,
+        }));
+        if (messages.length === 0 || contribEvents.length === 0) return msgItems;
+
+        const oldestLoaded = new Date(messages[messages.length - 1].created_at).getTime();
+        const inWindow = contribEvents.filter(
+            (c) => new Date(c.created_at).getTime() >= oldestLoaded,
+        );
+        if (inWindow.length === 0) return msgItems;
+
+        // contribEvents arrives newest-first, so the first survivor is the
+        // newest — the only one whose resulting pot total we can state exactly.
+        const latestId = inWindow[0].id;
+        const moneyItems: FeedItem[] = inWindow.map((c) => ({
+            kind: 'money',
+            id: `contrib:${c.id}`,
+            created_at: c.created_at,
+            event: c,
+            isLatest: c.id === latestId,
+        }));
+
+        return [...msgItems, ...moneyItems].sort(
+            (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+        );
+    }, [messages, contribEvents]);
+
+    /** Row index of a message in the rendered feed, or -1. */
+    const feedIndexOf = useCallback(
+        (messageId: string) => feed.findIndex((f) => f.kind === 'msg' && f.id === messageId),
+        [feed],
+    );
+
     // Tap on a reply quote → scroll the FlatList to the original bubble. If
     // the original isn't in the currently-loaded page we trigger a load-older
     // and remember the target; the effect below retries once new messages
@@ -915,7 +1006,7 @@ export default function GoalChatScreen() {
     // list is inverted, so a lower index is more recent.
     const handleJumpToReply = useCallback(
         (messageId: string) => {
-            const idx = messages.findIndex((m) => m.id === messageId);
+            const idx = feedIndexOf(messageId);
             if (idx === -1) {
                 // Original not in page. If there's more history available,
                 // fetch the next page and keep trying via the effect below.
@@ -934,7 +1025,7 @@ export default function GoalChatScreen() {
             setFlashMessageId(messageId);
             setTimeout(() => setFlashMessageId((cur) => (cur === messageId ? null : cur)), 1400);
         },
-        [messages, hasMore, loadOlder],
+        [feedIndexOf, hasMore, loadOlder],
     );
 
     // D5 — retries a pending jump target once `messages` changes (typically
@@ -943,7 +1034,7 @@ export default function GoalChatScreen() {
     useEffect(() => {
         const targetId = pendingJumpIdRef.current;
         if (!targetId) return;
-        const idx = messages.findIndex((m) => m.id === targetId);
+        const idx = feedIndexOf(targetId);
         if (idx !== -1) {
             pendingJumpIdRef.current = null;
             pendingJumpAttemptsRef.current = 0;
@@ -959,7 +1050,7 @@ export default function GoalChatScreen() {
             return;
         }
         void loadOlder();
-    }, [messages, hasMore, loadOlder]);
+    }, [feedIndexOf, hasMore, loadOlder]);
 
     const handleSelectionChange = useCallback(
         (e: NativeSyntheticEvent<TextInputSelectionChangeEventData>) => {
@@ -1071,6 +1162,17 @@ export default function GoalChatScreen() {
         [contributors, profiles, user?.id, friendshipMap, friendshipLoaded, requestedFriendIds],
     );
 
+    // The pot rail. Only rendered when there's a target to be a fraction OF;
+    // otherwise the header falls back to the text subtitle below.
+    const headerProgress = useMemo(() => {
+        if (!goalMeta || goalMeta.target_amount == null || goalMeta.target_amount <= 0) return null;
+        return {
+            saved: formatMoney(goalMeta.current_amount, currencySymbol),
+            target: formatMoney(goalMeta.target_amount, currencySymbol),
+            fraction: (goalMeta.current_amount ?? 0) / goalMeta.target_amount,
+        };
+    }, [goalMeta, currencySymbol]);
+
     const headerSubtitle = useMemo(() => {
         const parts: string[] = [];
         if (goalMeta && goalMeta.target_amount != null) {
@@ -1085,7 +1187,51 @@ export default function GoalChatScreen() {
     }, [goalMeta, currencySymbol, contributors.length]);
 
     const renderItem = useCallback(
-        ({ item, index }: { item: ChatMessage; index: number }) => {
+        ({ item: feedItem, index }: { item: FeedItem; index: number }) => {
+            // Date divider above the OLDEST row of each day. The list is
+            // inverted + sorted DESC, so feed[index+1] is the next-older row;
+            // a day change there means this cell tops the day block.
+            // E3 — when this is the very last loaded row AND there's still
+            // more history to fetch, we don't actually know its real
+            // previous-day neighbor yet; showing a divider here would just
+            // flicker away once loadOlder() reveals it was the same day.
+            const olderItem = feed[index + 1];
+            const newerItem = feed[index - 1];
+            const showDateDivider = olderItem
+                ? !sameDayLocal(feedItem.created_at, olderItem.created_at)
+                : !hasMore;
+            const divider = showDateDivider ? (
+                <DateDivider label={dayDividerLabel(feedItem.created_at)} />
+            ) : null;
+
+            if (feedItem.kind === 'money') {
+                const ev = feedItem.event;
+                const who =
+                    ev.contributor_id === user?.id
+                        ? translateUiString('You')
+                        : deriveDisplayName(profiles[ev.contributor_id]);
+                const pct =
+                    goalMeta?.target_amount != null && goalMeta.target_amount > 0
+                        ? Math.min(999, Math.round(((goalMeta.current_amount ?? 0) / goalMeta.target_amount) * 100))
+                        : null;
+                return (
+                    <View>
+                        {divider}
+                        <MoneyMoment
+                            who={who}
+                            amount={formatMoney(ev.amount, currencySymbol)}
+                            symbol={currencySymbol}
+                            potLine={
+                                feedItem.isLatest
+                                    ? `${translateUiString('Pot now')} ${formatMoney(goalMeta?.current_amount, currencySymbol)}${pct != null ? ` · ${pct}% ${translateUiString('funded')}` : ''}`
+                                    : null
+                            }
+                        />
+                    </View>
+                );
+            }
+
+            const item = feedItem.message;
             const isAi = !!item.ai_persona;
             const isOwn = !isAi && item.sender_id === user?.id;
             const senderProfile = profiles[item.sender_id];
@@ -1105,21 +1251,49 @@ export default function GoalChatScreen() {
             // prices verbatim.
             const placesData = isAi ? normalizeNearbyPlacesData(item.places_data) : null;
 
-            // Date divider above the OLDEST message of each day. The list is
-            // inverted + sorted DESC, so messages[index+1] is the next-older
-            // message; a day change there means this cell tops the day block.
-            // E3 — when this is the very last loaded row AND there's still
-            // more history to fetch, we don't actually know its real
-            // previous-day neighbor yet; showing a divider here would just
-            // flicker away once loadOlder() reveals it was the same day.
-            const older = messages[index + 1];
-            const showDateDivider = older
-                ? !sameDayLocal(item.created_at, older.created_at)
-                : !hasMore;
+            // Run grouping. Consecutive rows from one sender, close in time,
+            // read as a single utterance: the name + avatar appear once at the
+            // top of the run, and only the bottom bubble grows a tail.
+            //
+            // "Older" is +1 and "newer" is -1 because the list is inverted, so
+            // the run STARTS at the older end and ENDS (tail) at the newer one.
+            const myKey = feedSenderKey(feedItem);
+            const near = (other?: FeedItem) =>
+                !!other &&
+                feedSenderKey(other) === myKey &&
+                Math.abs(
+                    new Date(feedItem.created_at).getTime() - new Date(other.created_at).getTime(),
+                ) <= GROUP_WINDOW_MS;
+            // A day boundary always breaks the run — the divider sits between them.
+            const startsRun = showDateDivider || !near(olderItem);
+            const endsRun = !near(newerItem);
+
+            const bubbleRadius = {
+                borderRadius: RADIUS.bubble,
+                ...(endsRun
+                    ? isOwn
+                        ? { borderBottomRightRadius: RADIUS.tail }
+                        : { borderBottomLeftRadius: RADIUS.tail }
+                    : null),
+            };
+            // Stripe, glyph and name all take the persona's accent, so Solon
+            // never reads as Atlas wearing an amber bar.
+            const stripe =
+                item.ai_persona === 'solon'
+                    ? C.solonStripe
+                    : item.ai_persona === 'simulator'
+                      ? C.simStripe
+                      : C.aiStripe;
+            const personaAccent =
+                item.ai_persona === 'solon'
+                    ? C.solonAccent
+                    : item.ai_persona === 'simulator'
+                      ? C.simAccent
+                      : C.aiAccent;
 
             return (
-                <View>
-                    {showDateDivider ? <DateDivider label={dayDividerLabel(item.created_at)} /> : null}
+                <View style={startsRun ? styles.runStart : styles.runContinuation}>
+                    {divider}
                     <SwipeToReply
                         onReply={() => handleStartReply(item)}
                         direction={isOwn ? 'left' : 'right'}
@@ -1129,12 +1303,20 @@ export default function GoalChatScreen() {
                             style={[styles.bubbleRow, isOwn ? styles.bubbleRowRight : styles.bubbleRowLeft]}
                             testID={isAi ? 'bubble-row-ai' : isOwn ? 'bubble-row-own' : 'bubble-row-other'}
                         >
+                            {!isOwn ? (
+                                <MessageAvatar
+                                    show={startsRun}
+                                    persona={item.ai_persona ?? null}
+                                    seed={item.sender_id}
+                                    label={displayName}
+                                    uri={senderProfile?.avatar_url}
+                                />
+                            ) : null}
                             <View style={isOwn ? styles.ownColumn : styles.otherColumn}>
-                                {!isOwn ? (
+                                {!isOwn && startsRun ? (
                                     <View style={styles.nameRow}>
-                                        {isAi ? <AiBadge persona={item.ai_persona} /> : null}
                                         <Text
-                                            style={[styles.senderName, isAi && styles.senderNameAi, { flexShrink: 1 }]}
+                                            style={[styles.senderName, isAi && { color: personaAccent }, { flexShrink: 1 }]}
                                             numberOfLines={1}
                                         >
                                             {displayName}
@@ -1142,6 +1324,7 @@ export default function GoalChatScreen() {
                                         </Text>
                                         {!isAi ? <VerifiedBadge isVerified={senderProfile?.is_verified} size="sm" /> : null}
                                         {!isAi ? <ProBadge isPro={senderProfile?.is_pro} size="sm" /> : null}
+                                        <Text style={styles.messageTime}>{timeLabel(item.created_at)}</Text>
                                     </View>
                                 ) : null}
                                 <Pressable
@@ -1150,13 +1333,29 @@ export default function GoalChatScreen() {
                                     accessibilityHint="Long-press or swipe to reply"
                                     style={[
                                         styles.bubble,
+                                        bubbleRadius,
                                         isOwn ? styles.bubbleOwn : isAi ? styles.bubbleAi : styles.bubbleOther,
-                                        isAi && item.ai_persona === 'solon' && styles.bubbleAiSolon,
-                                        isAi && item.ai_persona === 'simulator' && styles.bubbleAiSimulator,
                                         flashMessageId === item.id && styles.bubbleFlash,
                                     ]}
                                     testID={isAi ? 'bubble-ai' : isOwn ? 'bubble-own' : 'bubble-other'}
                                 >
+                                    {/* Persona stripe. Two absolutely-positioned
+                                        rounded rects offset 2px leave a uniform
+                                        strip that follows the bubble's corners —
+                                        the only technique that draws this on iOS
+                                        Fabric (RN 0.81), where a left border with
+                                        a radius doesn't render and a thin flex
+                                        child doesn't lay out. Same trick as the
+                                        inline quote below. */}
+                                    {isAi ? (
+                                        <>
+                                            <View
+                                                style={[styles.aiStripeLayer, bubbleRadius, { backgroundColor: stripe }]}
+                                            />
+                                            <View style={[styles.aiStripeInner, bubbleRadius]} />
+                                        </>
+                                    ) : null}
+                                    <View style={[styles.bubbleContent, isAi && styles.bubbleContentAi]}>
                                     {item.reply_to_snapshot ? (
                                         <Pressable
                                             onPress={() =>
@@ -1209,29 +1408,24 @@ export default function GoalChatScreen() {
 
                                     {hasAttachments ? <MessageAttachments attachments={item.attachments} /> : null}
 
+                                    {/* Every bubble gets the amount treatment, not
+                                        just AI ones — "moving my £80 across" is
+                                        the same kind of fact whoever says it. */}
                                     {hasBody ? (
-                                        isAi ? (
-                                            <AmountText
-                                                text={item.body}
-                                                style={[styles.bubbleBody, styles.bubbleBodyAi, hasAttachments && { marginTop: 6 }]}
-                                                amountColor={C.mint}
-                                                extraSymbol={currencySymbol}
-                                            />
-                                        ) : (
-                                            <Text
-                                                style={[
-                                                    styles.bubbleBody,
-                                                    isOwn ? styles.bubbleBodyOwn : styles.bubbleBodyOther,
-                                                    hasAttachments && { marginTop: 6 },
-                                                ]}
-                                            >
-                                                {item.body}
-                                            </Text>
-                                        )
+                                        <AmountText
+                                            text={item.body}
+                                            style={[
+                                                styles.bubbleBody,
+                                                isOwn ? styles.bubbleBodyOwn : isAi ? styles.bubbleBodyAi : styles.bubbleBodyOther,
+                                                hasAttachments && { marginTop: 6 },
+                                            ]}
+                                            extraSymbol={currencySymbol}
+                                        />
                                     ) : null}
 
                                     {headline ? <TransactionChip amount={headline} /> : null}
                                     {item.pending ? <Text style={styles.pending}>sending…</Text> : null}
+                                    </View>
                                 </Pressable>
                                 {placesData ? (
                                     <PlacesCard
@@ -1258,7 +1452,8 @@ export default function GoalChatScreen() {
             latestOwnMessage,
             receiptLabel,
             currencySymbol,
-            messages,
+            feed,
+            goalMeta,
             hasMore,
             handleStartReply,
             handleJumpToReply,
@@ -1327,6 +1522,7 @@ export default function GoalChatScreen() {
                 emoji={goalMeta?.emoji}
                 title={goalName || 'Goal'}
                 subtitle={headerSubtitle}
+                progress={headerProgress}
                 members={headerMembers}
                 memberCount={contributors.length || undefined}
                 onBack={() => {
@@ -1351,8 +1547,8 @@ export default function GoalChatScreen() {
                 ) : (
                     <FlatList
                         ref={listRef}
-                        data={messages}
-                        keyExtractor={(m) => m.id}
+                        data={feed}
+                        keyExtractor={(f) => f.id}
                         renderItem={renderItem}
                         inverted
                         removeClippedSubviews
@@ -1360,7 +1556,7 @@ export default function GoalChatScreen() {
                         maxToRenderPerBatch={10}
                         windowSize={11}
                         contentContainerStyle={
-                            messages.length === 0
+                            feed.length === 0
                                 ? { flex: 1 }
                                 : { paddingHorizontal: 14, paddingVertical: 12 }
                         }
@@ -1621,7 +1817,7 @@ export default function GoalChatScreen() {
                         style={[styles.sendBtn, canSend ? styles.sendBtnActive : styles.sendBtnIdle]}
                         testID="chat-send-button"
                     >
-                        <Send size={18} color={canSend ? C.onUser : C.mutedDim} />
+                        <ArrowUp size={18} color={canSend ? C.onUser : C.mutedDim} strokeWidth={2.4} />
                     </Pressable>
                 </View>
             </KeyboardAvoidingView>
@@ -1641,72 +1837,61 @@ const styles = StyleSheet.create({
 
     loading: { flex: 1, alignItems: 'center', justifyContent: 'center' },
 
-    bubbleRow: { flexDirection: 'row', marginVertical: 3 },
+    // Spacing carries the grouping: a new speaker gets air, a continuation of
+    // the same run sits tight under the bubble above it.
+    runStart: { marginTop: 12 },
+    runContinuation: { marginTop: 2 },
+
+    bubbleRow: { flexDirection: 'row', gap: 8 },
     bubbleRowLeft: { justifyContent: 'flex-start' },
     bubbleRowRight: { justifyContent: 'flex-end' },
 
-    ownColumn: { flexShrink: 1, maxWidth: '80%', alignItems: 'flex-end' },
-    otherColumn: { flexShrink: 1, maxWidth: '82%', alignItems: 'flex-start' },
+    ownColumn: { flexShrink: 1, maxWidth: '78%', alignItems: 'flex-end' },
+    // Narrower than `own` by the width of the avatar gutter + its gap, so both
+    // sides' bubbles stop at the same distance from the screen edge.
+    otherColumn: { flexShrink: 1, maxWidth: '76%', alignItems: 'flex-start' },
 
-    nameRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4, marginLeft: 4 },
-    senderName: { color: C.muted, fontSize: 12, fontWeight: '600' },
-    senderNameAi: { color: C.aiAccent },
-    aiBadge: {
-        width: 18,
-        height: 18,
-        borderRadius: 6,
+    nameRow: {
+        flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'center',
+        gap: 6,
+        marginBottom: 3,
+        marginLeft: 4,
     },
+    senderName: { color: C.muted, fontSize: 12, fontWeight: '600' },
+    messageTime: { color: C.mutedDim, fontSize: 11 },
 
-    bubble: {
-        paddingHorizontal: 12,
-        paddingVertical: 9,
-        borderRadius: RADIUS.bubble,
-        alignSelf: 'flex-start',
-    },
-    bubbleOwn: { backgroundColor: C.userBubble, borderBottomRightRadius: RADIUS.tail },
-    bubbleOther: { backgroundColor: C.otherBubble, borderBottomLeftRadius: RADIUS.tail },
-    bubbleAi: {
+    bubble: { alignSelf: 'flex-start', overflow: 'hidden' },
+    // Padding lives on a flow child, not the bubble: the AI stripe layers are
+    // absolutely positioned and resolve `right: 0` against the CONTENT edge, so
+    // padding on the bubble itself would be ignored on the right.
+    bubbleContent: { paddingHorizontal: 13, paddingVertical: 9 },
+    bubbleContentAi: { paddingLeft: 15 }, // 2px stripe + 13px gutter
+    bubbleOwn: { backgroundColor: C.userBubble },
+    bubbleOther: { backgroundColor: C.otherBubble },
+    bubbleAi: { backgroundColor: C.aiBubble },
+    // Full-bleed accent layer + the bubble colour inset 2px on the left; the
+    // gap between them IS the stripe, and it follows the rounded corners.
+    aiStripeLayer: { position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 },
+    aiStripeInner: {
+        position: 'absolute',
+        left: 2,
+        top: 0,
+        right: 0,
+        bottom: 0,
         backgroundColor: C.aiBubble,
-        borderBottomLeftRadius: RADIUS.tail,
-        borderWidth: 1,
-        borderColor: C.aiBorder,
-        // Soft purple lift on iOS to echo the mockup's glowing AI bubble.
-        ...Platform.select({
-            ios: { shadowColor: C.aiBorder, shadowOpacity: 0.45, shadowRadius: 8, shadowOffset: { width: 0, height: 0 } },
-            default: {},
-        }),
-    },
-    bubbleAiSolon: {
-        borderColor: C.solonBorder,
-        ...Platform.select({
-            ios: { shadowColor: C.solonBorder },
-            default: {},
-        }),
-    },
-    bubbleAiSimulator: {
-        borderColor: C.simBorder,
-        ...Platform.select({
-            ios: { shadowColor: C.simBorder },
-            default: {},
-        }),
     },
     bubbleBody: { fontSize: 15, lineHeight: 21 },
     bubbleBodyOwn: { color: C.onUser },
-    bubbleBodyOther: { color: C.onOther },
-    // AI (Atlas/Solon) bubbles sit on a dark indigo background — give the body
-    // text an explicit light colour so it isn't the default near-black (which
-    // rendered the reply almost unreadable; only the emerald amounts showed).
+    bubbleBodyOther: { color: '#E7EEFB' },
     bubbleBodyAi: { color: C.onSurface },
     pending: { color: '#D1FAE5', fontSize: 10, marginTop: 4, opacity: 0.7 },
 
     receipt: {
-        color: C.muted,
+        color: C.mutedDim,
         fontSize: 11,
         marginTop: 4,
         marginRight: 4,
-        fontFamily: 'Inter_500Medium',
     },
 
     // Inline reply quote rendered above the body inside a chat bubble: a carded
@@ -1774,7 +1959,10 @@ const styles = StyleSheet.create({
         borderRadius: 8,
     },
     inlineQuoteInnerOther: { backgroundColor: '#0F1825' },
-    inlineQuoteInnerAi: { backgroundColor: '#2A2550' },
+    // Same recessed panel as an incoming bubble's quote. It used to be indigo to
+    // sit inside a purple AI bubble; now that the bubble is a neutral surface,
+    // an indigo panel is the only purple left on screen.
+    inlineQuoteInnerAi: { backgroundColor: '#0F1825' },
     inlineQuoteInnerOwn: { backgroundColor: '#047857' },
     inlineQuoteAuthor: {
         color: C.mint,
@@ -1806,7 +1994,7 @@ const styles = StyleSheet.create({
     empty: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 12 },
     emptyText: { color: C.muted, fontSize: 14, textAlign: 'center' },
     emptyHint: { color: C.mutedDim, fontSize: 12, textAlign: 'center', lineHeight: 18 },
-    emptyHintMono: { color: C.mint, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' },
+    emptyHintMono: { color: C.mint, fontFamily: MONO },
 
     composer: {
         flexDirection: 'row',
