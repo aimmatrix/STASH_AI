@@ -3,8 +3,8 @@
   "configurations": [
     {
       "name": "Expo (React Native)",
-      "runtimeExecutable": "npm",
-      "runtimeArgs": ["start"],
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["expo", "start", "--clear"],
       "port": 8081
     },
     {

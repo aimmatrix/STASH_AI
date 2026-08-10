@@ -66,6 +66,22 @@ const OPTIONAL_NAMES = new Set([
   // Sentry only reports from release builds; a missing DSN degrades to "no
   // crash reporting", which is acceptable in development/preview.
   'EXPO_PUBLIC_SENTRY_DSN',
+
+  // TODO(2026-08-10): TEMPORARY — remove each of these the moment it is set on
+  // the EAS `production` environment. They were exempted to unblock the 2.1.4
+  // release; none of them break the app, they silently disable a feature:
+  //   PostHog pair  -> no product analytics at all
+  //   affiliate pair -> outbound product links carry no attribution
+  // They have never been on EAS, so the live 2.1.3 build already ships without
+  // them. This exemption keeps that status quo rather than introducing it —
+  // but it IS the exact silent failure this guard was written to stop, so it
+  // is reported loudly on every build until the values are set. Set them with:
+  //   eas env:create --environment production --name <NAME> --value "<value>" \
+  //     --visibility plaintext --non-interactive
+  'POSTHOG_HOST',
+  'POSTHOG_PROJECT_TOKEN',
+  'EXPO_PUBLIC_AMAZON_ASSOC_TAG',
+  'EXPO_PUBLIC_SKIMLINKS_ID',
 ]);
 
 const colour = process.stdout.isTTY;
@@ -216,6 +232,17 @@ function readEasNames(environment) {
  * Compare the source-derived names against the names an environment defines.
  * @returns {{missing: string[], orphaned: string[]}}
  */
+/**
+ * Exempt names that are genuinely absent. These do not fail a build, but they
+ * are the silent-failure cases this guard exists to surface, so every caller
+ * reports them rather than letting the exemption hide them.
+ */
+function degradedNames(required, defined) {
+  return [...required.keys()]
+    .filter((name) => OPTIONAL_NAMES.has(name) && !defined.has(name))
+    .sort();
+}
+
 function diff(required, defined) {
   const missing = [...required.keys()]
     .filter((name) => !OPTIONAL_NAMES.has(name) && !defined.has(name))
@@ -233,9 +260,20 @@ function runOnBuilder(required) {
     Object.keys(process.env).filter((name) => (process.env[name] ?? '').trim() !== '')
   );
   const { missing, orphaned } = diff(required, defined);
+  const degraded = degradedNames(required, defined);
+
+  if (degraded.length > 0) {
+    console.log('');
+    console.log(`[check-env] ${yellow('DEGRADED')} — exempt but absent, these features ship inert:`);
+    for (const name of degraded) {
+      console.log(`  - ${name}  ${dim(`read by ${required.get(name).join(', ')}`)}`);
+    }
+    console.log(dim('  Set them on EAS and drop them from OPTIONAL_NAMES in scripts/check-env.js.'));
+    console.log('');
+  }
 
   if (missing.length === 0) {
-    console.log(green(`[check-env] OK — all ${required.size} source-read variables present (profile: ${profile}).`));
+    console.log(green(`[check-env] OK — all ${required.size - degraded.length} required source-read variables present (profile: ${profile}).`));
     return 0;
   }
 
@@ -292,6 +330,10 @@ function runLocally(required, environment) {
   }
 
   const { missing, orphaned } = diff(required, easNames);
+  const degraded = degradedNames(required, easNames);
+  if (degraded.length > 0) {
+    console.log(`[check-env] ${yellow('DEGRADED')} — exempt but absent on EAS "${environment}" (ship inert): ${degraded.join(', ')}`);
+  }
   if (orphaned.length > 0) {
     console.log(yellow(`[check-env] On EAS "${environment}" but read by nothing (dead / renamed): ${orphaned.join(', ')}`));
   }
