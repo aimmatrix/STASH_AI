@@ -1,14 +1,26 @@
-import BottomSheet, { BottomSheetModalProvider, BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
+import BottomSheet, { BottomSheetModalProvider, BottomSheetView } from '@gorhom/bottom-sheet';
 import * as Haptics from 'expo-haptics';
+import { LinearGradient } from 'expo-linear-gradient';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { useRouter } from 'expo-router';
-import { ArrowLeft, ChevronRight, Lock, Minus, Plus, Timer, Trash2 } from 'lucide-react-native';
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, Keyboard, Platform, RefreshControl, StyleSheet, View } from 'react-native';
+import {
+    ArrowLeft,
+    ChevronRight,
+    Delete,
+    Eye,
+    EyeOff,
+    Lock,
+    MoreHorizontal,
+    Plus,
+    Timer,
+} from 'lucide-react-native';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, FlatList, Platform, RefreshControl, StyleSheet, View } from 'react-native';
 import { Pressable } from '../../components/Pressable';
 import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
 // NOTE (bug-244): no nested GestureHandlerRootView — see app/(tabs)/index.tsx.
+import { HiddenAmount } from '../../components/HiddenAmount';
 import { KeyboardDoneBar } from '../../components/KeyboardDoneBar';
 import { PotBottomSheet } from '../../components/PotBottomSheet';
 import { ProPaywallModal } from '../../components/ProPaywallModal';
@@ -18,8 +30,8 @@ import { formatMoney, type CurrencyCode } from '../../constants/Currencies';
 import { useAuth } from '../../context/AuthContext';
 import { useCurrency } from '../../context/CurrencyContext';
 import { Analytics } from '../../lib/analytics';
-import { parseMoneyInput } from '../../lib/parseMoneyInput';
 import { confirmAction } from '../../lib/webConfirm';
+import { isPotLocked } from '../../lib/potLock';
 import { canCreatePot, FREE_LIMITS } from '../../lib/subscription';
 import { supabase } from '../../lib/supabase';
 import { moveMoneyToPot, returnPotFundsToWallet, withdrawFromPot } from '../../lib/wallet';
@@ -28,24 +40,56 @@ import { useTranslation } from '../../context/LanguageContext';
 
 const INPUT_ACCESSORY_ID = 'spendingInputs';
 
+const MONO_BOLD = 'JetBrainsMono_700Bold';
+const MONO_MEDIUM = 'JetBrainsMono_500Medium';
+
+// Share-of-total ramp for the hero distribution bar and each card's left edge.
+// Biggest pot reads solid, the tail fades — so the bar is scannable at 3px tall.
+const SHARE_OPACITY = [1, 0.55, 0.32, 0.2, 0.14];
+
+const KEYPAD: ('1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | '.' | '0' | 'del')[] = [
+    '1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'del',
+];
+
 interface Pot {
     id: string;
     name: string;
     amount_locked: number;
     lock_until?: string | null;
+    created_at?: string | null;
 }
 
 type PendingWithdraw = { amount: number; potId: string; potName: string };
 
+/** "Added 4d ago" — from the pot's real created_at, never a placeholder. */
+function formatAdded(iso?: string | null): string {
+    if (!iso) return '';
+    const then = new Date(iso).getTime();
+    if (!Number.isFinite(then)) return '';
+    const days = Math.floor((Date.now() - then) / 86_400_000);
+    if (days <= 0) return 'Added today';
+    if (days === 1) return 'Added yesterday';
+    if (days < 7) return `Added ${days}d ago`;
+    if (days < 30) return `Added ${Math.floor(days / 7)}w ago`;
+    if (days < 365) return `Added ${Math.floor(days / 30)}mo ago`;
+    return `Added ${Math.floor(days / 365)}y ago`;
+}
+
 type PotCardProps = {
     pot: Pot;
     currencyCode: CurrencyCode;
+    currencySymbol: string;
+    hidden: boolean;
+    /** Share of total locked, 0–100. Null when there's only one pot (a 100% chip is noise). */
+    sharePct: number | null;
+    shareOpacity: number;
+    locked: boolean;
     isEditing: boolean;
     editingName: string;
     onChangeEditingName: (text: string) => void;
     onSaveRename?: () => void;
     onStartRename: (pot: Pot) => void;
-    onDelete: (potId: string) => void;
+    onOpenMenu: (pot: Pot) => void;
     onDeposit: (potId: string) => void;
     onWithdraw: (potId: string) => void;
 };
@@ -56,85 +100,136 @@ type PotCardProps = {
 const PotCard = memo(function PotCard({
     pot,
     currencyCode,
+    currencySymbol,
+    hidden,
+    sharePct,
+    shareOpacity,
+    locked,
     isEditing,
     editingName,
     onChangeEditingName,
     onSaveRename,
     onStartRename,
-    onDelete,
+    onOpenMenu,
     onDeposit,
     onWithdraw,
 }: PotCardProps) {
+    const meta = locked && pot.lock_until
+        ? `Locked until ${new Date(pot.lock_until).toLocaleDateString()}`
+        : formatAdded(pot.created_at);
+
+    const shareLabel = sharePct === null
+        ? ''
+        : sharePct > 0 && Math.round(sharePct) === 0
+            ? '<1%'
+            : `${Math.round(sharePct)}%`;
+
     return (
         <View style={styles.potCard}>
-            <View style={styles.potHeader}>
-                <Lock color="#10B981" size={20} strokeWidth={1.5} />
-                {isEditing ? (
-                    <TextInput
-                        style={styles.potTitleInput}
-                        value={editingName}
-                        onChangeText={onChangeEditingName}
-                        onBlur={onSaveRename}
-                        onSubmitEditing={onSaveRename}
-                        returnKeyType="done"
-                        autoFocus
-                        selectTextOnFocus
-                        inputAccessoryViewID={INPUT_ACCESSORY_ID}
-                        accessible={true}
-                        accessibilityLabel="New pot name"
-                    />
-                ) : (
+            {/* Left edge accent — weight tracks the pot's share of total. */}
+            <View style={[styles.potEdge, { opacity: shareOpacity, backgroundColor: locked ? '#F59E0B' : '#10B981' }]} />
+            <LinearGradient
+                colors={locked ? ['rgba(245,158,11,0.10)', 'rgba(245,158,11,0)'] : ['rgba(16,185,129,0.13)', 'rgba(16,185,129,0)']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.potGlow}
+                pointerEvents="none"
+            />
+
+            <View style={styles.potBody}>
+                <View style={styles.potHeader}>
+                    <Lock color={locked ? '#F59E0B' : '#666666'} size={12} strokeWidth={2.4} />
+                    {isEditing ? (
+                        <TextInput
+                            style={styles.potTitleInput}
+                            value={editingName}
+                            onChangeText={onChangeEditingName}
+                            onBlur={onSaveRename}
+                            onSubmitEditing={onSaveRename}
+                            returnKeyType="done"
+                            autoFocus
+                            selectTextOnFocus
+                            inputAccessoryViewID={INPUT_ACCESSORY_ID}
+                            accessible={true}
+                            accessibilityLabel="New pot name"
+                        />
+                    ) : (
+                        <Pressable
+                            style={styles.potTitleWrap}
+                            onPress={() => onStartRename(pot)}
+                            accessible={true}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Rename ${pot.name}`}
+                        >
+                            <Text style={styles.potTitle} translate={false} numberOfLines={1}>{pot.name}</Text>
+                        </Pressable>
+                    )}
+
+                    {locked ? (
+                        <View style={[styles.potChip, styles.potChipLocked]}>
+                            <Text style={[styles.potChipText, styles.potChipTextLocked]}>LOCKED</Text>
+                        </View>
+                    ) : sharePct !== null ? (
+                        <View style={styles.potChip}>
+                            <Text style={styles.potChipText} translate={false}>{shareLabel}</Text>
+                        </View>
+                    ) : null}
+
                     <Pressable
-                        onPress={() => onStartRename(pot)}
+                        style={styles.potMenuButton}
+                        onPress={() => onOpenMenu(pot)}
+                        hitSlop={10}
                         accessible={true}
                         accessibilityRole="button"
-                        accessibilityLabel={`Rename ${pot.name}`}
+                        accessibilityLabel={`More options for ${pot.name}`}
                     >
-                        <Text style={styles.potTitle}>{pot.name}</Text>
+                        <MoreHorizontal color="#4B5563" size={17} strokeWidth={2.2} />
                     </Pressable>
-                )}
-                {/* Delete Button */}
-                <Pressable
-                    style={styles.deleteButton}
-                    onPress={() => onDelete(pot.id)}
-                    accessible={true}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Delete ${pot.name}`}
-                >
-                    <Trash2 color="#666666" size={18} strokeWidth={1.5} />
-                </Pressable>
-            </View>
-            <Text style={styles.potAmount}>{formatMoney(pot.amount_locked, currencyCode)}</Text>
-            <Text style={styles.potLabel}>Locked</Text>
+                </View>
 
-            {/* Action Buttons */}
-            <View style={styles.actionRow}>
-                <Pressable
-                    style={styles.depositButton}
-                    onPress={() => onDeposit(pot.id)}
-                    accessible={true}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Deposit to ${pot.name}`}
-                >
-                    <Plus color="#000000" size={18} strokeWidth={2.5} />
-                    <Text style={styles.depositButtonText}>Deposit</Text>
-                </Pressable>
-                <Pressable
-                    style={styles.withdrawButton}
-                    onPress={() => onWithdraw(pot.id)}
-                    accessible={true}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Withdraw from ${pot.name}`}
-                >
-                    <Minus color="#FFFFFF" size={18} strokeWidth={2.5} />
-                    <Text style={styles.withdrawButtonText}>Withdraw</Text>
-                </Pressable>
+                <View style={styles.potAmountRow}>
+                    <Text style={styles.potAmount} translate={false}>
+                        {hidden ? `${currencySymbol}••••` : formatMoney(pot.amount_locked, currencyCode)}
+                    </Text>
+                    {sharePct !== null && !hidden ? (
+                        <Text style={styles.potShareLabel} translate={false}>{`${shareLabel} of pots`}</Text>
+                    ) : null}
+                </View>
+
+                {sharePct !== null ? (
+                    <View style={styles.potTrack}>
+                        <View style={[styles.potTrackFill, { width: `${Math.max(sharePct, 2)}%` }]} />
+                    </View>
+                ) : null}
+
+                <View style={styles.potActions}>
+                    <Pressable
+                        style={styles.addButton}
+                        onPress={() => onDeposit(pot.id)}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Add money to ${pot.name}`}
+                    >
+                        <Plus color="#000000" size={13} strokeWidth={3} />
+                        <Text style={styles.addButtonText}>Add</Text>
+                    </Pressable>
+                    <Pressable
+                        style={styles.withdrawButton}
+                        onPress={() => onWithdraw(pot.id)}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Withdraw from ${pot.name}`}
+                    >
+                        <Text style={styles.withdrawButtonText}>Withdraw</Text>
+                    </Pressable>
+                    {meta ? <Text style={styles.potMeta} translate={false}>{meta}</Text> : null}
+                </View>
             </View>
         </View>
     );
 });
 
-const PotSeparator = () => <View style={{ height: 16 }} />;
+const PotSeparator = () => <View style={{ height: 12 }} />;
 
 export default function SpendingScreen() {
     const [pots, setPots] = useState<Pot[]>([]);
@@ -153,14 +248,15 @@ export default function SpendingScreen() {
     const [editingPotId, setEditingPotId] = useState<string | null>(null);
     const [editingName, setEditingName] = useState('');
 
+    // Privacy toggle — screen-local, matching the dashboard's hide-amounts gesture.
+    const [hidden, setHidden] = useState(false);
+
     // Amount bottom sheet state
     const [amountModalPotId, setAmountModalPotId] = useState<string | null>(null);
     const [amountModalMode, setAmountModalMode] = useState<'deposit' | 'withdraw'>('deposit');
     const [amountInput, setAmountInput] = useState('');
     const [amountLoading, setAmountLoading] = useState(false);
     const [pendingWithdraw, setPendingWithdraw] = useState<PendingWithdraw | null>(null);
-
-    // ...
 
     const fetchPots = useCallback(async (opts?: { silent?: boolean }) => {
         if (!user) return;
@@ -289,22 +385,32 @@ export default function SpendingScreen() {
         return result.success;
     };
 
-    // Amount bottom sheet handlers
+    // Amount bottom sheet handlers. The sheet uses an in-sheet keypad rather
+    // than a TextInput: it keeps the entry format canonical ("12.30", never
+    // "12,3" or "£12"), and sidesteps the Fabric inputAccessoryView keyboard
+    // bugs entirely since no system keyboard is ever raised here.
     const openAmountModal = useCallback((potId: string, mode: 'deposit' | 'withdraw') => {
         setAmountModalPotId(potId);
         setAmountModalMode(mode);
-        // Default withdraw to full pot amount; deposit starts empty
-        if (mode === 'withdraw') {
-            const pot = pots.find(p => p.id === potId);
-            setAmountInput(pot?.amount_locked ? String(pot.amount_locked) : '');
-        } else {
-            setAmountInput('');
-        }
+        setAmountInput('');
         amountSheetRef.current?.expand();
-    }, [pots]);
+    }, []);
 
     const handleDepositPress = useCallback((potId: string) => openAmountModal(potId, 'deposit'), [openAmountModal]);
     const handleWithdrawPress = useCallback((potId: string) => openAmountModal(potId, 'withdraw'), [openAmountModal]);
+
+    const handleKeyPress = useCallback((key: (typeof KEYPAD)[number]) => {
+        void Haptics.selectionAsync().catch(() => {});
+        setAmountInput((prev) => {
+            if (key === 'del') return prev.slice(0, -1);
+            if (key === '.') return prev.includes('.') ? prev : (prev || '0') + '.';
+            // Cap at 2 decimal places and 7 significant digits.
+            const [, decimals] = prev.split('.');
+            if (decimals !== undefined && decimals.length >= 2) return prev;
+            if (prev.replace('.', '').length >= 7) return prev;
+            return prev === '0' ? key : prev + key;
+        });
+    }, []);
 
     const dismissWithdrawConfirm = useCallback(() => {
         pendingWithdrawRef.current = null;
@@ -395,8 +501,8 @@ export default function SpendingScreen() {
     };
 
     const handleAmountSubmit = async () => {
-        const amount = parseMoneyInput(amountInput);
-        if (isNaN(amount) || amount <= 0) {
+        const amount = Math.round(parseFloat(amountInput || '0') * 100) / 100;
+        if (!Number.isFinite(amount) || amount <= 0) {
             Alert.alert('Error', 'Please enter a valid amount');
             return;
         }
@@ -526,25 +632,83 @@ export default function SpendingScreen() {
         );
     }, [pots, currencyCode, user, fetchPots]);
 
+    // Rename and Delete moved off the card face into an overflow menu — the card
+    // is now a money surface, and destructive actions shouldn't sit next to
+    // "Add". Both stay one tap away and keep their existing confirm flows.
+    const handleOpenMenu = useCallback((pot: Pot) => {
+        // confirmAction collapses to a binary window.confirm on web, which would
+        // silently swallow the third option. Tapping the pot name already opens
+        // the web rename prompt, so there the menu is the delete path only.
+        if (Platform.OS === 'web') {
+            handleDeletePot(pot.id);
+            return;
+        }
+        Alert.alert(
+            pot.name,
+            'What would you like to do with this pot?',
+            [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Rename', onPress: () => handleStartRename(pot) },
+                { text: 'Delete', style: 'destructive', onPress: () => handleDeletePot(pot.id) },
+            ],
+        );
+    }, [handleStartRename, handleDeletePot]);
+
     const totalLocked = pots.reduce((sum, pot) => sum + pot.amount_locked, 0);
+    const lockedCount = useMemo(() => {
+        const nowISO = new Date().toISOString();
+        return pots.filter((p) => isPotLocked(p.lock_until, nowISO)).length;
+    }, [pots]);
+
+    // Share of total per pot — the one progress dimension the schema actually
+    // backs. `pots` has no target/goal column, so a "62% of target" bar would be
+    // fabricated; share-of-total is real and matches the hero's segment bar.
+    const shareById = useMemo(() => {
+        const map = new Map<string, number>();
+        if (pots.length < 2 || totalLocked <= 0) return map;
+        // Unrounded — the card rounds for display but needs the true value to
+        // tell "genuinely 0" apart from "rounds down to 0" (a £2 pot in £2,172).
+        pots.forEach((p) => map.set(p.id, (p.amount_locked / totalLocked) * 100));
+        return map;
+    }, [pots, totalLocked]);
+
+    const rankById = useMemo(() => {
+        const map = new Map<string, number>();
+        [...pots]
+            .sort((a, b) => b.amount_locked - a.amount_locked)
+            .forEach((p, i) => map.set(p.id, i));
+        return map;
+    }, [pots]);
+
+    const activePot = amountModalPotId ? pots.find((p) => p.id === amountModalPotId) ?? null : null;
+    const isAddMode = amountModalMode === 'deposit';
+    const entryAmount = Math.round(parseFloat(amountInput || '0') * 100) / 100;
+    const entryValid = Number.isFinite(entryAmount) && entryAmount > 0;
+    const quickChips: (number | 'max')[] = isAddMode ? [10, 25, 50, 100] : [10, 25, 50, 'max'];
 
     const renderPot = useCallback(({ item: pot }: { item: Pot }) => {
         const isEditing = editingPotId === pot.id;
+        const rank = rankById.get(pot.id) ?? 0;
         return (
             <PotCard
                 pot={pot}
                 currencyCode={currencyCode}
+                currencySymbol={currencySymbol}
+                hidden={hidden}
+                sharePct={shareById.get(pot.id) ?? null}
+                shareOpacity={SHARE_OPACITY[Math.min(rank, SHARE_OPACITY.length - 1)]}
+                locked={isPotLocked(pot.lock_until, new Date().toISOString())}
                 isEditing={isEditing}
                 editingName={isEditing ? editingName : ''}
                 onChangeEditingName={setEditingName}
                 onSaveRename={isEditing ? handleSaveRename : undefined}
                 onStartRename={handleStartRename}
-                onDelete={handleDeletePot}
+                onOpenMenu={handleOpenMenu}
                 onDeposit={handleDepositPress}
                 onWithdraw={handleWithdrawPress}
             />
         );
-    }, [editingPotId, editingName, currencyCode, handleSaveRename, handleStartRename, handleDeletePot, handleDepositPress, handleWithdrawPress]);
+    }, [editingPotId, editingName, currencyCode, currencySymbol, hidden, shareById, rankById, handleSaveRename, handleStartRename, handleOpenMenu, handleDepositPress, handleWithdrawPress]);
 
     if (loading) {
         return <SpendingSkeleton />;
@@ -569,168 +733,272 @@ export default function SpendingScreen() {
                         <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor="#10B981" colors={['#10B981']} />
                     }
                     ListHeaderComponent={
-                        <View style={styles.header}>
+                        <View style={styles.headerBlock}>
                             <View style={styles.headerRow}>
-                                <Pressable onPress={() => safeGoBack('/(tabs)')} hitSlop={12} accessibilityRole="button" accessibilityLabel="Go back">
-                                    <ArrowLeft size={24} color="#FFFFFF" />
+                                <Pressable
+                                    onPress={() => safeGoBack('/(tabs)')}
+                                    hitSlop={12}
+                                    style={styles.backButton}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Go back"
+                                >
+                                    <ArrowLeft size={22} color="#FFFFFF" />
                                 </Pressable>
-                                <View>
+                                <View style={styles.headerTitleBlock}>
                                     <Text style={styles.headerTitle}>Pots</Text>
-                                    <Text style={styles.headerSubtitle}>
-                                        {formatMoney(totalLocked, currencyCode)} locked away
+                                    <Text style={styles.headerSubtitle} translate={false}>
+                                        {pots.length === 0
+                                            ? 'Nothing locked away yet'
+                                            : hidden
+                                                ? `${pots.length} ${pots.length === 1 ? 'pot' : 'pots'} locked`
+                                                : `${formatMoney(totalLocked, currencyCode)} locked away`}
                                     </Text>
                                 </View>
+                                <View style={styles.headerActions}>
+                                    <Pressable
+                                        style={styles.headerIconButton}
+                                        onPress={() => {
+                                            void Haptics.selectionAsync().catch(() => {});
+                                            setHidden((v) => !v);
+                                        }}
+                                        hitSlop={8}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={hidden ? 'Show amounts' : 'Hide amounts'}
+                                    >
+                                        {hidden
+                                            ? <EyeOff color="#10B981" size={16} strokeWidth={2} />
+                                            : <Eye color="#9CA3AF" size={16} strokeWidth={2} />}
+                                    </Pressable>
+                                    <Pressable
+                                        style={[styles.headerIconButton, styles.headerIconButtonAccent]}
+                                        onPress={handleOpenBottomSheet}
+                                        hitSlop={8}
+                                        accessibilityRole="button"
+                                        accessibilityLabel="Create new pot"
+                                        testID="spending-create-pot"
+                                    >
+                                        <Plus color="#10B981" size={17} strokeWidth={2.4} />
+                                    </Pressable>
+                                </View>
                             </View>
+
+                            {pots.length > 0 ? (
+                                <View style={styles.heroCard}>
+                                    <LinearGradient
+                                        colors={['rgba(16,185,129,0.18)', 'rgba(16,185,129,0)']}
+                                        start={{ x: 0, y: 0 }}
+                                        end={{ x: 0.9, y: 1 }}
+                                        style={styles.heroGlow}
+                                        pointerEvents="none"
+                                    />
+                                    <View style={styles.heroBody}>
+                                        <View style={styles.heroEyebrowRow}>
+                                            <Lock color="#10B981" size={12} strokeWidth={2.4} />
+                                            <Text style={styles.heroEyebrow}>LOCKED AWAY</Text>
+                                        </View>
+
+                                        {hidden ? (
+                                            <HiddenAmount currencyCode={currencyCode} variant="hero" />
+                                        ) : (
+                                            <Text style={styles.heroAmount} translate={false}>
+                                                {formatMoney(totalLocked, currencyCode)}
+                                            </Text>
+                                        )}
+
+                                        {pots.length > 1 && totalLocked > 0 ? (
+                                            <View style={styles.heroSegments}>
+                                                {[...pots]
+                                                    .sort((a, b) => b.amount_locked - a.amount_locked)
+                                                    .map((p, i) => (
+                                                        <View
+                                                            key={p.id}
+                                                            style={{
+                                                                flex: Math.max(p.amount_locked, 0.0001),
+                                                                // A near-empty pot would otherwise render as a
+                                                                // sub-pixel sliver and read as a rendering bug.
+                                                                minWidth: 6,
+                                                                height: '100%',
+                                                                borderRadius: 999,
+                                                                backgroundColor: '#10B981',
+                                                                opacity: SHARE_OPACITY[Math.min(i, SHARE_OPACITY.length - 1)],
+                                                            }}
+                                                        />
+                                                    ))}
+                                            </View>
+                                        ) : null}
+
+                                        <Text style={styles.heroCaption} translate={false}>
+                                            {`Across ${pots.length} ${pots.length === 1 ? 'pot' : 'pots'}${lockedCount > 0 ? ` · ${lockedCount} locked` : ''}`}
+                                        </Text>
+
+                                        {/* Runway entry point — the other way into "make this
+                                            amount last", alongside the dashboard widget. Free for
+                                            everyone; the screen decides between setup and detail. */}
+                                        <Pressable
+                                            style={styles.runwayRow}
+                                            onPress={() => {
+                                                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                                                router.push('/runway');
+                                            }}
+                                            accessible={true}
+                                            accessibilityRole="button"
+                                            accessibilityLabel={t('runway_spending_row_title')}
+                                            testID="spending-runway-row"
+                                        >
+                                            <Timer color="#10B981" size={15} strokeWidth={2} />
+                                            <View style={styles.runwayRowText}>
+                                                <Text style={styles.runwayRowTitle}>{t('runway_spending_row_title')}</Text>
+                                                <Text style={styles.runwayRowSubtitle}>{t('runway_spending_row_subtitle')}</Text>
+                                            </View>
+                                            <ChevronRight color="#9CA3AF" size={16} />
+                                        </Pressable>
+                                    </View>
+                                </View>
+                            ) : null}
+
+                            {pots.length > 0 ? (
+                                <View style={styles.sectionRow}>
+                                    <Text style={styles.sectionLabel}>YOUR POTS</Text>
+                                    <Text style={styles.sectionCount} translate={false}>{String(pots.length)}</Text>
+                                </View>
+                            ) : null}
                         </View>
                     }
                     ListEmptyComponent={
                         <View style={styles.emptyState}>
-                            <Lock color="#666666" size={48} strokeWidth={1.5} />
-                            <Text style={styles.emptyStateTitle}>No Pots Yet</Text>
-                            <Text style={styles.emptyStateText}>
-                                Create a pot to lock money away for specific goals
-                            </Text>
+                            <View style={styles.emptyIconRing}>
+                                <Lock color="#4B5563" size={30} strokeWidth={1.8} />
+                            </View>
+                            <View style={styles.emptyTextBlock}>
+                                <Text style={styles.emptyStateTitle}>Nothing locked away yet</Text>
+                                <Text style={styles.emptyStateText}>
+                                    A pot keeps money out of reach until you actually need it.
+                                </Text>
+                            </View>
+                            <Pressable
+                                style={styles.emptyCta}
+                                onPress={handleOpenBottomSheet}
+                                accessible={true}
+                                accessibilityRole="button"
+                                accessibilityLabel="Create your first pot"
+                            >
+                                <Text style={styles.emptyCtaText}>Create your first pot</Text>
+                            </Pressable>
                         </View>
                     }
                 />
 
-                    {/* Runway entry point — the other way into "make this
-                        amount last", alongside the dashboard widget. Free for
-                        everyone; the screen decides between setup and detail. */}
-                    <Pressable
-                        style={styles.runwayRow}
-                        onPress={() => {
-                            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                            router.push('/runway');
-                        }}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel={t('runway_spending_row_title')}
-                        testID="spending-runway-row"
-                    >
-                        <Timer color="#10B981" size={20} />
-                        <View style={styles.runwayRowText}>
-                            <Text style={styles.runwayRowTitle}>{t('runway_spending_row_title')}</Text>
-                            <Text style={styles.runwayRowSubtitle}>{t('runway_spending_row_subtitle')}</Text>
-                        </View>
-                        <ChevronRight color="#9CA3AF" size={18} />
-                    </Pressable>
+                {/* Pot Bottom Sheet */}
+                <PotBottomSheet ref={bottomSheetRef} onPotAdded={handlePotAdded} currencySymbol={currencySymbol} />
 
-                    {/* Create Pot Button */}
-                    <Pressable
-                        style={styles.createButton}
-                        onPress={handleOpenBottomSheet}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel="Create new pot"
-                    >
-                        <Plus color="#000000" size={24} strokeWidth={2.5} />
-                        <Text style={styles.createButtonText}>Create New Pot</Text>
-                    </Pressable>
-
-                    {/* Pot Bottom Sheet */}
-                    <PotBottomSheet ref={bottomSheetRef} onPotAdded={handlePotAdded} currencySymbol={currencySymbol} />
-
-                    {/* Amount Input Bottom Sheet */}
-                    <BottomSheet
-                        ref={amountSheetRef}
-                        index={-1}
-                        snapPoints={['75%']}
-                        enablePanDownToClose
-                        backgroundStyle={styles.bottomSheetBackground}
-                        handleIndicatorStyle={styles.handleIndicator}
-                        keyboardBehavior="interactive"
-                        keyboardBlurBehavior="restore"
-                        android_keyboardInputMode="adjustResize"
-                    >
-                        <BottomSheetScrollView contentContainerStyle={styles.sheetContent}>
-                            {/* Header with Done button */}
-                            <View style={styles.sheetHeader}>
-                                <Text style={styles.sheetTitle}>
-                                    {amountModalMode === 'deposit' ? 'Deposit to Pot' : 'Withdraw from Pot'}
+                {/* Amount keypad sheet — no system keyboard, so no inputAccessoryView. */}
+                <BottomSheet
+                    ref={amountSheetRef}
+                    index={-1}
+                    snapPoints={['80%']}
+                    enableDynamicSizing={false}
+                    enablePanDownToClose
+                    backgroundStyle={styles.bottomSheetBackground}
+                    handleIndicatorStyle={styles.handleIndicator}
+                >
+                    <BottomSheetView style={styles.sheetContent}>
+                        <View style={styles.sheetHeader}>
+                            <View style={styles.sheetHeaderText}>
+                                <Text style={styles.sheetEyebrow}>{isAddMode ? 'ADD TO' : 'WITHDRAW FROM'}</Text>
+                                <Text style={styles.sheetPotName} translate={false} numberOfLines={1}>
+                                    {activePot?.name ?? ''}
                                 </Text>
-                                <Pressable
-                                    onPress={() => { Keyboard.dismiss(); amountSheetRef.current?.close(); }}
-                                    style={styles.doneButton}
-                                    accessible={true}
-                                    accessibilityRole="button"
-                                    accessibilityLabel="Close amount input"
-                                >
-                                    <Text style={styles.doneButtonText}>Done</Text>
-                                </Pressable>
                             </View>
+                            <Text style={styles.sheetBalance} translate={false}>
+                                {activePot ? `${formatMoney(activePot.amount_locked, currencyCode)} in pot` : ''}
+                            </Text>
+                        </View>
 
-                            {/* Amount Input */}
-                            <View style={styles.inputGroup}>
-                                <Text style={styles.inputLabel}>Amount</Text>
-                                <View style={styles.inputWithPrefix}>
-                                    <Text style={styles.inputPrefix}>{currencySymbol}</Text>
-                                    <BottomSheetTextInput
-                                        style={styles.amountTextInput}
-                                        placeholder="0.00"
-                                        placeholderTextColor="#666666"
-                                        keyboardType="decimal-pad"
-                                        returnKeyType="done"
-                                        onSubmitEditing={() => Keyboard.dismiss()}
-                                        value={amountInput}
-                                        onChangeText={setAmountInput}
-                                        inputAccessoryViewID={INPUT_ACCESSORY_ID}
-                                        accessible={true}
-                                        accessibilityLabel="Enter amount"
-                                    />
-                                </View>
-                            </View>
+                        <View style={styles.entryRow}>
+                            <Text style={styles.entrySymbol} translate={false}>{currencySymbol}</Text>
+                            <Text style={styles.entryValue} translate={false}>{amountInput || '0'}</Text>
+                        </View>
 
-                            {/* Action Buttons */}
-                            <View style={styles.sheetButtonRow}>
+                        <View style={styles.chipRow}>
+                            {quickChips.map((chip) => (
                                 <Pressable
-                                    style={styles.sheetCancelButton}
-                                    onPress={() => amountSheetRef.current?.close()}
-                                    accessible={true}
+                                    key={String(chip)}
+                                    style={styles.chip}
+                                    onPress={() => {
+                                        void Haptics.selectionAsync().catch(() => {});
+                                        setAmountInput(
+                                            chip === 'max'
+                                                ? String(activePot?.amount_locked ?? 0)
+                                                : String(chip),
+                                        );
+                                    }}
                                     accessibilityRole="button"
-                                    accessibilityLabel="Cancel"
+                                    accessibilityLabel={chip === 'max' ? 'Use full pot balance' : `Set amount to ${chip}`}
                                 >
-                                    <Text style={styles.sheetCancelButtonText}>Cancel</Text>
+                                    <Text style={styles.chipText} translate={false}>
+                                        {chip === 'max' ? 'Max' : `${currencySymbol}${chip}`}
+                                    </Text>
                                 </Pressable>
+                            ))}
+                        </View>
+
+                        <View style={styles.keypad}>
+                            {KEYPAD.map((key) => (
                                 <Pressable
-                                    style={[
-                                        styles.sheetConfirmButton,
-                                        amountModalMode === 'deposit'
-                                            ? styles.depositConfirmButton
-                                            : styles.withdrawConfirmButton,
-                                        amountLoading && styles.buttonDisabled,
-                                    ]}
-                                    onPress={handleAmountSubmit}
-                                    disabled={amountLoading}
-                                    accessible={true}
+                                    key={key}
+                                    style={styles.key}
+                                    onPress={() => handleKeyPress(key)}
                                     accessibilityRole="button"
-                                    accessibilityLabel={amountModalMode === 'deposit' ? 'Confirm deposit' : 'Confirm withdrawal'}
+                                    accessibilityLabel={key === 'del' ? 'Delete last digit' : `Key ${key}`}
                                 >
-                                    {amountLoading ? (
-                                        <ActivityIndicator color="#000000" size="small" />
-                                    ) : (
-                                        <Text
-                                            style={[
-                                                styles.sheetConfirmButtonText,
-                                                amountModalMode === 'withdraw' && styles.withdrawConfirmText,
-                                            ]}
-                                        >
-                                            {amountModalMode === 'deposit' ? 'Deposit' : 'Withdraw'}
-                                        </Text>
-                                    )}
+                                    {key === 'del'
+                                        ? <Delete color="#F9FAFB" size={20} strokeWidth={2} />
+                                        : <Text style={styles.keyText} translate={false}>{key}</Text>}
                                 </Pressable>
-                            </View>
+                            ))}
+                        </View>
 
-                        </BottomSheetScrollView>
-                    </BottomSheet>
+                        <Pressable
+                            style={[
+                                isAddMode ? styles.sheetConfirmAdd : styles.sheetConfirmWithdraw,
+                                (!entryValid || amountLoading) && styles.buttonDisabled,
+                            ]}
+                            onPress={handleAmountSubmit}
+                            disabled={!entryValid || amountLoading}
+                            accessible={true}
+                            accessibilityRole="button"
+                            accessibilityLabel={isAddMode ? 'Confirm deposit' : 'Confirm withdrawal'}
+                        >
+                            {amountLoading ? (
+                                <ActivityIndicator color={isAddMode ? '#000000' : '#F9FAFB'} size="small" />
+                            ) : (
+                                <Text
+                                    style={isAddMode ? styles.sheetConfirmAddText : styles.sheetConfirmWithdrawText}
+                                    translate={false}
+                                >
+                                    {`${isAddMode ? 'Add' : 'Withdraw'} ${formatMoney(entryValid ? entryAmount : 0, currencyCode)}`}
+                                </Text>
+                            )}
+                        </Pressable>
 
-                    <WithdrawConfirmSheet
-                        ref={withdrawConfirmRef}
-                        potName={pendingWithdraw?.potName}
-                        withdrawAmountMajor={pendingWithdraw?.amount ?? 0}
-                        onConfirm={handleWithdrawReasonConfirm}
-                        onCancel={dismissWithdrawConfirm}
-                    />
+                        <Pressable
+                            style={styles.sheetCancel}
+                            onPress={() => amountSheetRef.current?.close()}
+                            accessibilityRole="button"
+                            accessibilityLabel="Cancel"
+                        >
+                            <Text style={styles.sheetCancelText}>Cancel</Text>
+                        </Pressable>
+                    </BottomSheetView>
+                </BottomSheet>
+
+                <WithdrawConfirmSheet
+                    ref={withdrawConfirmRef}
+                    potName={pendingWithdraw?.potName}
+                    withdrawAmountMajor={pendingWithdraw?.amount ?? 0}
+                    onConfirm={handleWithdrawReasonConfirm}
+                    onCancel={dismissWithdrawConfirm}
+                />
             </View>
             <KeyboardDoneBar nativeID={INPUT_ACCESSORY_ID} />
             <ProPaywallModal visible={paywallVisible} onClose={() => setPaywallVisible(false)} />
@@ -746,296 +1014,502 @@ const styles = StyleSheet.create({
     scrollView: {
         flex: 1,
     },
-    loadingContainer: {
-        flex: 1,
-        backgroundColor: '#111827',
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
     content: {
         padding: 20,
+        // Clears the tab bar + home indicator so the last pot card isn't cut off.
         paddingBottom: 100,
     },
-    header: {
-        marginBottom: 32,
+
+    // ─── Header ──────────────────────────────────────────────────────────────
+    headerBlock: {
+        gap: 22,
+        marginBottom: 12,
     },
     headerRow: {
         flexDirection: 'row',
-        alignItems: 'center',
+        alignItems: 'flex-start',
         gap: 12,
+    },
+    backButton: {
+        paddingTop: 4,
+    },
+    headerTitleBlock: {
+        flex: 1,
+        gap: 5,
     },
     headerTitle: {
         fontSize: 32,
-        fontWeight: '700',
         color: '#FFFFFF',
-        marginBottom: 8,
-        fontFamily: 'Inter_700Bold',
+        fontFamily: 'Inter_800ExtraBold',
+        letterSpacing: -0.6,
     },
     headerSubtitle: {
-        fontSize: 16,
+        fontSize: 13,
         color: '#10B981',
         fontFamily: 'Inter_600SemiBold',
     },
-    emptyState: {
+    headerActions: {
+        flexDirection: 'row',
+        gap: 8,
+        paddingTop: 3,
+    },
+    headerIconButton: {
+        width: 36,
+        height: 36,
+        borderRadius: 999,
+        backgroundColor: '#1F2937',
+        borderWidth: 1,
+        borderColor: '#374151',
         alignItems: 'center',
         justifyContent: 'center',
-        paddingVertical: 80,
-        gap: 16,
     },
-    emptyStateTitle: {
-        fontSize: 20,
-        fontWeight: '600',
-        color: '#FFFFFF',
-        fontFamily: 'Inter_600SemiBold',
+    headerIconButtonAccent: {
+        backgroundColor: 'rgba(16,185,129,0.12)',
+        borderColor: 'rgba(16,185,129,0.28)',
     },
-    emptyStateText: {
-        fontSize: 14,
-        color: '#666666',
-        textAlign: 'center',
-        paddingHorizontal: 40,
-        fontFamily: 'Inter_400Regular',
+
+    // ─── Hero card ───────────────────────────────────────────────────────────
+    heroCard: {
+        position: 'relative',
+        overflow: 'hidden',
+        backgroundColor: '#0F1116',
+        borderWidth: 1,
+        borderColor: '#1F2937',
+        borderRadius: 20,
     },
-    potsList: {
-        gap: 16,
+    heroGlow: {
+        position: 'absolute',
+        top: -80,
+        left: -50,
+        width: 260,
+        height: 220,
+        borderRadius: 999,
     },
-    potCard: {
-        backgroundColor: '#1F2937',
-        borderRadius: 16,
+    heroBody: {
         padding: 20,
+        paddingBottom: 16,
+        gap: 12,
     },
-    potHeader: {
+    heroEyebrowRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 8,
-        marginBottom: 12,
+        gap: 7,
     },
-    potTitle: {
-        fontSize: 16,
-        color: '#FFFFFF',
-        fontWeight: '600',
-        fontFamily: 'Inter_600SemiBold',
-        flex: 1,
-    },
-    potTitleInput: {
-        fontSize: 16,
-        color: '#FFFFFF',
-        fontWeight: '600',
-        fontFamily: 'Inter_600SemiBold',
-        flex: 1,
-        backgroundColor: '#222222',
-        borderRadius: 8,
-        paddingHorizontal: 12,
-        paddingVertical: 6,
-    },
-    deleteButton: {
-        marginLeft: 'auto',
-        padding: 8,
-    },
-    potAmount: {
-        fontSize: 32,
-        fontWeight: '700',
-        color: '#FFFFFF',
-        marginBottom: 4,
+    heroEyebrow: {
+        fontSize: 11,
+        color: '#9CA3AF',
         fontFamily: 'Inter_700Bold',
+        letterSpacing: 0.8,
     },
-    potLabel: {
+    heroAmount: {
+        fontSize: 42,
+        lineHeight: 48,
+        color: '#FFFFFF',
+        fontFamily: MONO_BOLD,
+        letterSpacing: -1.6,
+        includeFontPadding: false,
+    },
+    heroSegments: {
+        flexDirection: 'row',
+        gap: 4,
+        height: 3,
+        marginTop: 2,
+    },
+    heroCaption: {
         fontSize: 12,
         color: '#666666',
         fontFamily: 'Inter_400Regular',
-        marginBottom: 16,
-    },
-    actionRow: {
-        flexDirection: 'row',
-        gap: 12,
-    },
-    depositButton: {
-        flex: 1,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 6,
-        backgroundColor: '#10B981',
-        borderRadius: 10,
-        paddingVertical: 12,
-    },
-    depositButtonText: {
-        fontSize: 14,
-        fontWeight: '600',
-        color: '#000000',
-        fontFamily: 'Inter_600SemiBold',
-    },
-    withdrawButton: {
-        flex: 1,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 6,
-        backgroundColor: '#666666',
-        borderRadius: 10,
-        paddingVertical: 12,
-    },
-    withdrawButtonText: {
-        fontSize: 14,
-        fontWeight: '600',
-        color: '#FFFFFF',
-        fontFamily: 'Inter_600SemiBold',
     },
     runwayRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 12,
-        marginHorizontal: 20,
-        marginBottom: 12,
-        padding: 16,
-        borderRadius: 16,
+        gap: 10,
+        marginTop: 4,
         backgroundColor: '#111827',
         borderWidth: 1,
         borderColor: 'rgba(16,185,129,0.22)',
+        borderRadius: 12,
+        paddingVertical: 11,
+        paddingHorizontal: 13,
     },
     runwayRowText: {
         flex: 1,
     },
     runwayRowTitle: {
         color: '#F9FAFB',
-        fontSize: 15,
-        fontFamily: 'Inter_700Bold',
+        fontSize: 13,
+        fontFamily: 'Inter_600SemiBold',
     },
     runwayRowSubtitle: {
         color: '#9CA3AF',
-        fontSize: 12,
+        fontSize: 11,
         fontFamily: 'Inter_400Regular',
         marginTop: 2,
     },
-    createButton: {
+
+    // ─── Section label ───────────────────────────────────────────────────────
+    sectionRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+    },
+    sectionLabel: {
+        fontSize: 11,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_700Bold',
+        letterSpacing: 0.8,
+    },
+    sectionCount: {
+        fontSize: 11,
+        color: '#666666',
+        fontFamily: MONO_BOLD,
+    },
+
+    // ─── Pot card ────────────────────────────────────────────────────────────
+    potCard: {
+        position: 'relative',
+        overflow: 'hidden',
+        backgroundColor: '#1F2937',
+        borderRadius: 16,
+    },
+    potEdge: {
         position: 'absolute',
-        bottom: 20,
-        left: 20,
-        right: 20,
+        left: 0,
+        top: 14,
+        bottom: 14,
+        width: 3,
+        borderRadius: 999,
+    },
+    potGlow: {
+        position: 'absolute',
+        left: 0,
+        top: 26,
+        width: 190,
+        height: 96,
+    },
+    potBody: {
+        paddingTop: 16,
+        paddingRight: 14,
+        paddingBottom: 14,
+        paddingLeft: 20,
+        gap: 10,
+    },
+    potHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 7,
+    },
+    potTitleWrap: {
+        flex: 1,
+    },
+    potTitle: {
+        fontSize: 16,
+        color: '#FFFFFF',
+        fontFamily: 'Inter_700Bold',
+        letterSpacing: -0.2,
+    },
+    potTitleInput: {
+        flex: 1,
+        fontSize: 16,
+        color: '#FFFFFF',
+        fontFamily: 'Inter_600SemiBold',
+        backgroundColor: '#111827',
+        borderRadius: 8,
+        paddingHorizontal: 10,
+        paddingVertical: 6,
+    },
+    potChip: {
+        borderRadius: 999,
+        paddingHorizontal: 9,
+        paddingVertical: 4,
+        backgroundColor: 'rgba(16,185,129,0.12)',
+    },
+    potChipLocked: {
+        backgroundColor: 'rgba(245,158,11,0.12)',
+    },
+    potChipText: {
+        fontSize: 10.5,
+        color: '#10B981',
+        fontFamily: MONO_BOLD,
+        letterSpacing: 0.4,
+    },
+    potChipTextLocked: {
+        color: '#F59E0B',
+    },
+    potMenuButton: {
+        paddingLeft: 4,
+        paddingVertical: 2,
+    },
+    potAmountRow: {
+        flexDirection: 'row',
+        alignItems: 'baseline',
+        gap: 8,
+    },
+    potAmount: {
+        fontSize: 28,
+        lineHeight: 32,
+        color: '#FFFFFF',
+        fontFamily: MONO_BOLD,
+        letterSpacing: -0.8,
+        includeFontPadding: false,
+    },
+    potShareLabel: {
+        fontSize: 12,
+        color: '#666666',
+        fontFamily: MONO_MEDIUM,
+    },
+    potTrack: {
+        height: 4,
+        borderRadius: 999,
+        backgroundColor: '#111827',
+        overflow: 'hidden',
+    },
+    potTrackFill: {
+        height: '100%',
+        borderRadius: 999,
         backgroundColor: '#10B981',
-        borderRadius: 12,
-        paddingVertical: 16,
+    },
+    potActions: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        marginTop: 2,
+    },
+    addButton: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
-        gap: 8,
+        gap: 5,
+        height: 34,
+        paddingHorizontal: 15,
+        borderRadius: 999,
+        backgroundColor: '#10B981',
+        shadowColor: '#10B981',
+        shadowOpacity: 0.24,
+        shadowRadius: 12,
+        shadowOffset: { width: 0, height: 4 },
     },
-    createButtonText: {
+    addButtonText: {
+        fontSize: 13,
         color: '#000000',
-        fontSize: 16,
-        fontWeight: '600',
+        fontFamily: 'Inter_700Bold',
+    },
+    withdrawButton: {
+        height: 34,
+        paddingHorizontal: 12,
+        borderRadius: 999,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    withdrawButtonText: {
+        fontSize: 13,
+        color: '#9CA3AF',
         fontFamily: 'Inter_600SemiBold',
     },
-    // BottomSheet styles
+    potMeta: {
+        marginLeft: 'auto',
+        fontSize: 11,
+        color: '#666666',
+        fontFamily: 'Inter_400Regular',
+    },
+
+    // ─── Empty state ─────────────────────────────────────────────────────────
+    emptyState: {
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingTop: 56,
+        gap: 16,
+    },
+    emptyIconRing: {
+        width: 76,
+        height: 76,
+        borderRadius: 999,
+        backgroundColor: '#1F2937',
+        borderWidth: 1,
+        borderColor: '#374151',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    emptyTextBlock: {
+        alignItems: 'center',
+        gap: 8,
+    },
+    emptyStateTitle: {
+        fontSize: 18,
+        color: '#FFFFFF',
+        fontFamily: 'Inter_700Bold',
+        letterSpacing: -0.3,
+    },
+    emptyStateText: {
+        fontSize: 13.5,
+        lineHeight: 20,
+        color: '#9CA3AF',
+        textAlign: 'center',
+        maxWidth: 250,
+        fontFamily: 'Inter_400Regular',
+    },
+    emptyCta: {
+        marginTop: 6,
+        height: 44,
+        paddingHorizontal: 22,
+        borderRadius: 999,
+        backgroundColor: '#10B981',
+        alignItems: 'center',
+        justifyContent: 'center',
+        shadowColor: '#10B981',
+        shadowOpacity: 0.26,
+        shadowRadius: 16,
+        shadowOffset: { width: 0, height: 6 },
+    },
+    emptyCtaText: {
+        fontSize: 14,
+        color: '#000000',
+        fontFamily: 'Inter_700Bold',
+    },
+
+    // ─── Amount keypad sheet ─────────────────────────────────────────────────
     bottomSheetBackground: {
         backgroundColor: '#1F2937',
     },
     handleIndicator: {
-        backgroundColor: '#666666',
+        backgroundColor: '#374151',
     },
     sheetContent: {
-        padding: 20,
-        gap: 24,
-        paddingBottom: 40,
+        paddingHorizontal: 20,
+        // The sheet renders inside the (tabs) navigator, so the tab bar + home
+        // indicator overlay its bottom ~85pt. Pad past them or the confirm and
+        // cancel actions sit under the tab bar and can't be tapped.
+        paddingBottom: 96,
+        gap: 16,
     },
     sheetHeader: {
         flexDirection: 'row',
-        justifyContent: 'space-between',
         alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 12,
     },
-    sheetTitle: {
-        fontSize: 24,
-        fontWeight: '700',
+    sheetHeaderText: {
+        flex: 1,
+        gap: 4,
+    },
+    sheetEyebrow: {
+        fontSize: 11,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_700Bold',
+        letterSpacing: 0.8,
+    },
+    sheetPotName: {
+        fontSize: 17,
         color: '#FFFFFF',
         fontFamily: 'Inter_700Bold',
     },
-    doneButton: {
-        paddingHorizontal: 12,
-        paddingVertical: 6,
+    sheetBalance: {
+        fontSize: 11,
+        color: '#666666',
+        fontFamily: MONO_BOLD,
     },
-    doneButtonText: {
-        fontSize: 16,
-        color: '#10B981',
-        fontWeight: '600',
-        fontFamily: 'Inter_600SemiBold',
+    entryRow: {
+        flexDirection: 'row',
+        alignItems: 'baseline',
+        justifyContent: 'center',
+        gap: 4,
+        paddingTop: 10,
+        paddingBottom: 4,
     },
-    inputGroup: {
+    entrySymbol: {
+        fontSize: 26,
+        color: '#666666',
+        fontFamily: MONO_BOLD,
+        includeFontPadding: false,
+    },
+    entryValue: {
+        fontSize: 44,
+        lineHeight: 50,
+        color: '#F9FAFB',
+        fontFamily: MONO_BOLD,
+        letterSpacing: -1.4,
+        includeFontPadding: false,
+    },
+    chipRow: {
+        flexDirection: 'row',
         gap: 8,
     },
-    inputLabel: {
-        fontSize: 14,
-        color: '#FFFFFF',
-        fontWeight: '600',
-        marginLeft: 4,
-        fontFamily: 'Inter_600SemiBold',
-    },
-    inputWithPrefix: {
-        flexDirection: 'row',
-        alignItems: 'center',
+    chip: {
+        flex: 1,
+        height: 34,
+        borderRadius: 999,
         backgroundColor: '#111827',
-        borderRadius: 12,
         borderWidth: 1,
-        borderColor: '#222222',
+        borderColor: '#374151',
+        alignItems: 'center',
+        justifyContent: 'center',
     },
-    inputPrefix: {
-        fontSize: 16,
-        color: '#10B981',
-        fontWeight: '600',
-        paddingLeft: 16,
-        fontFamily: 'Inter_600SemiBold',
+    chipText: {
+        fontSize: 12,
+        color: '#9CA3AF',
+        fontFamily: MONO_BOLD,
     },
-    amountTextInput: {
-        flex: 1,
-        fontSize: 18,
-        color: '#FFFFFF',
-        paddingHorizontal: 12,
-        paddingVertical: 16,
-        fontFamily: 'Inter_400Regular',
-        // BottomSheetTextInput bypasses our TextInput wrapper, so pin
-        // letterSpacing here too (Fabric placeholder-spacing bug — see
-        // components/TextInput.tsx).
-        letterSpacing: 0,
-        backgroundColor: 'transparent',
-    },
-    sheetButtonRow: {
+    keypad: {
         flexDirection: 'row',
-        gap: 12,
+        flexWrap: 'wrap',
+        gap: 8,
     },
-    sheetCancelButton: {
-        flex: 1,
-        paddingVertical: 14,
-        borderRadius: 10,
-        borderWidth: 1,
-        borderColor: '#333333',
+    key: {
+        // 3-up grid: (100% - 2 gaps of 8) / 3
+        width: '31.5%',
+        height: 46,
+        borderRadius: 12,
+        backgroundColor: '#111827',
         alignItems: 'center',
+        justifyContent: 'center',
     },
-    sheetCancelButtonText: {
-        fontSize: 16,
-        color: '#FFFFFF',
-        fontWeight: '600',
-        fontFamily: 'Inter_600SemiBold',
+    keyText: {
+        fontSize: 19,
+        color: '#F9FAFB',
+        fontFamily: MONO_BOLD,
+        includeFontPadding: false,
     },
-    sheetConfirmButton: {
-        flex: 1,
-        paddingVertical: 14,
-        borderRadius: 10,
-        alignItems: 'center',
-    },
-    depositConfirmButton: {
+    sheetConfirmAdd: {
+        height: 52,
+        borderRadius: 12,
         backgroundColor: '#10B981',
+        alignItems: 'center',
+        justifyContent: 'center',
+        shadowColor: '#10B981',
+        shadowOpacity: 0.24,
+        shadowRadius: 18,
+        shadowOffset: { width: 0, height: 8 },
     },
-    withdrawConfirmButton: {
-        backgroundColor: '#666666',
-    },
-    sheetConfirmButtonText: {
-        fontSize: 16,
+    sheetConfirmAddText: {
+        fontSize: 15,
         color: '#000000',
-        fontWeight: '600',
-        fontFamily: 'Inter_600SemiBold',
+        fontFamily: 'Inter_700Bold',
     },
-    withdrawConfirmText: {
-        color: '#FFFFFF',
+    sheetConfirmWithdraw: {
+        height: 52,
+        borderRadius: 12,
+        backgroundColor: '#111827',
+        borderWidth: 1,
+        borderColor: '#374151',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    sheetConfirmWithdrawText: {
+        fontSize: 15,
+        color: '#F9FAFB',
+        fontFamily: 'Inter_700Bold',
+    },
+    sheetCancel: {
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingVertical: 2,
+    },
+    sheetCancelText: {
+        fontSize: 13,
+        color: '#666666',
+        fontFamily: 'Inter_600SemiBold',
     },
     buttonDisabled: {
-        opacity: 0.7,
+        opacity: 0.5,
     },
 });
