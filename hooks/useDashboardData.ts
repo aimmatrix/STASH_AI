@@ -130,6 +130,19 @@ export interface DebtSummary {
     totalMinimums: number;      // major units, sum of monthly minimum payments
     debts: DebtRow[];           // sorted by user's per-debt strategy preference
     weightedAvgApr: number | null; // balance-weighted average APR, null when no debt
+    /**
+     * All-time total the user has paid down through the app, major units.
+     *
+     * Derived from `transactions` rows with category='Debt Payment' — the ones
+     * `lib/debtPayments.ts` writes on every payment. There is NO original-balance
+     * column on debt pots (`amount_locked` only ever holds what's still owed) and
+     * cleared debts are DELETED, so payment history is the only record of progress
+     * that exists. A user who logged debts elsewhere and never paid through Stash
+     * correctly reads 0.
+     */
+    totalPaidOff: number;
+    /** Slice of totalPaidOff falling in the current calendar month, major units. */
+    paidThisMonth: number;
 }
 
 export interface CreditSummary {
@@ -476,6 +489,17 @@ export function useDashboardData() {
                 // Shared via loadGoalReserveInputs so the dashboard, Atlas and
                 // Solon can never reserve for different targets.
                 loadGoalReserveInputs(user.id),
+                // Every debt payment ever logged, for the debt tile's progress
+                // bar. UNBOUNDED BY DATE ON PURPOSE: this is a cumulative
+                // "paid off so far" figure, and cleared debt pots are deleted,
+                // so a windowed fetch would silently reset a user's progress to
+                // zero. Row count is inherently small (one per manual payment)
+                // and the projection is two columns wide.
+                supabase
+                    .from('transactions')
+                    .select('amount, created_at')
+                    .eq('user_id', user.id)
+                    .eq('category', 'Debt Payment'),
             ] as const);
 
             const [profile, independentResults] = await Promise.all([profilePromise, independentPromise]);
@@ -570,6 +594,7 @@ export function useDashboardData() {
                 { data: cardTx30dRaw },
                 { data: activeSubsRaw, error: subsError },
                 goalReserveInputs,
+                { data: debtPaymentTxRaw },
             ] = independentResults;
 
             const { data: transactions, error: txError } = await supabase
@@ -657,11 +682,30 @@ export function useDashboardData() {
                 ? debts.reduce((acc, d) => acc + d.balance * d.interestRate, 0) / totalDebt
                 : null;
 
+            // Debt-payment history → the tile's progress bar and "this month"
+            // pill. Payments are stored as NEGATIVE transaction amounts (an
+            // outflow), so take the magnitude. A stray positive row (a manual
+            // correction, a refund miscategorised) would otherwise SUBTRACT
+            // from progress, so only outflows count.
+            let totalPaidOff = 0;
+            let paidThisMonth = 0;
+            for (const row of (debtPaymentTxRaw ?? []) as { amount: number | string | null; created_at: string | null }[]) {
+                const amount = Number(row.amount);
+                if (!Number.isFinite(amount) || amount >= 0) continue;
+                const paid = Math.abs(amount);
+                totalPaidOff += paid;
+                if (row.created_at && new Date(row.created_at) >= startOfMonth) {
+                    paidThisMonth += paid;
+                }
+            }
+
             const debtSummary: DebtSummary = {
                 totalDebt,
                 totalMinimums,
                 debts,
                 weightedAvgApr,
+                totalPaidOff,
+                paidThisMonth,
             };
 
             // Goals store current_amount - we need to track contributions this month
