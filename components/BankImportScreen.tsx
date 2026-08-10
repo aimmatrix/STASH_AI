@@ -17,6 +17,7 @@ import { getCurrentOffering, getSubscriptionStatus, purchasePackage } from '../l
 import { emitProWelcome } from '../lib/proWelcome';
 import { notifySubscriptionsChanged } from '../lib/subscriptionEvents';
 import { supabase } from '../lib/supabase';
+import { uint8ArrayToBase64 } from '../lib/base64';
 import { invokeAuthedFunction } from '../lib/functionAuth';
 import { resolveBillingSchedule } from '../lib/importBillingSchedule';
 import { collectImportDuplicates, type DuplicateSubscriptionGroup } from '../lib/duplicateSubscriptions';
@@ -299,13 +300,7 @@ export function BankImportScreen() {
                         try {
                             const response = await fetch(file.uri);
                             const buffer = await response.arrayBuffer();
-                            const bytes = new Uint8Array(buffer);
-                            let binary = '';
-                            for (let i = 0; i < bytes.byteLength; i++) {
-                                binary += String.fromCharCode(bytes[i]);
-                            }
-                            const base64Fallback = btoa(binary);
-                            filePdfs.push(base64Fallback);
+                            filePdfs.push(uint8ArrayToBase64(new Uint8Array(buffer)));
                         } catch (fallbackErr) {
                             console.error(`Failed to read PDF ${file.name}:`, fallbackErr);
                             Alert.alert('PDF Error', `Could not read "${file.name}". Please export your statement as a CSV or TXT file instead — these work best.`);

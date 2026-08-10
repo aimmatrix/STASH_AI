@@ -37,6 +37,7 @@ import { foldBudgetLinesToCanonical } from '../../lib/budgetCategories';
 import { CURRENCY_LIST, regionCodeForCurrency, roundMoney } from '../../constants/Currencies';
 import { detectDefaultCurrency } from '../../lib/regionDetector';
 import { resolveBillingSchedule } from '../../lib/importBillingSchedule';
+import { uint8ArrayToBase64 } from '../../lib/base64';
 import { getSubscriptionStatus } from '../../lib/subscription';
 import { isOnboardingPaywallDeferred } from '../../lib/featureFlags';
 import { cancelPaydayMidnightNotification, schedulePaydayMidnightNotification } from '../../lib/notificationService';
@@ -822,12 +823,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         try {
                             const response = await fetch(file.uri);
                             const buffer = await response.arrayBuffer();
-                            const bytes = new Uint8Array(buffer);
-                            let binary = '';
-                            for (let i = 0; i < bytes.byteLength; i++) {
-                                binary += String.fromCharCode(bytes[i]);
-                            }
-                            filePdfs.push(btoa(binary));
+                            filePdfs.push(uint8ArrayToBase64(new Uint8Array(buffer)));
                         } catch (pdfErr) {
                             console.error(`Failed to read PDF ${file.name}:`, pdfErr);
                             Alert.alert('PDF Error', `Could not read "${file.name}". Please export it as CSV and try again.`);

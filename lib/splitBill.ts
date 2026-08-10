@@ -7,6 +7,7 @@ import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
 import * as FileSystem from 'expo-file-system/legacy';
 import { pickChatImage } from './chatAttachments';
+import { base64ToUint8Array } from './base64';
 import {
     FunctionsFetchError,
     FunctionsHttpError,
@@ -494,12 +495,6 @@ export function formatSplitAmountIsolated(amount: number, currency: string): str
 const PROOF_BUCKET = 'split-bill-proofs';
 const MAX_PROOF_B64_CHARS = 7_000_000;
 const PROOF_MIME_EXT: Record<string, string> = { 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/heic': 'heic', 'image/heif': 'heif' };
-function proofBase64ToBytes(b64: string): Uint8Array {
-    const binary = globalThis.atob(b64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    return bytes;
-}
 export async function pickProofScreenshot(): Promise<{ uri: string; mime: string } | null> {
     const picked = await pickChatImage();
     if (!picked) return null;
@@ -534,7 +529,7 @@ export async function settleParticipant(input: {
         const ext = PROOF_MIME_EXT[mimeType] ?? 'jpg';
         const key = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
         proofPath = `${billId}/${participantId}/${key}.${ext}`;
-        const { error: upErr } = await supabase.storage.from(PROOF_BUCKET).upload(proofPath, proofBase64ToBytes(b64), { contentType: mimeType, upsert: false });
+        const { error: upErr } = await supabase.storage.from(PROOF_BUCKET).upload(proofPath, base64ToUint8Array(b64), { contentType: mimeType, upsert: false });
         if (upErr) throw new EdgeFunctionError({ fn: 'settleParticipant', message: upErr.message || 'Upload failed' });
     }
     // The edge fn downloads the image from storage itself (via proofPath) and

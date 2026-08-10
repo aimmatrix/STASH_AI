@@ -38,6 +38,7 @@ function loadImagePicker(): ImagePickerModule | null {
     }
 }
 import { supabase } from '../lib/supabase';
+import { base64ToUint8Array } from '../lib/base64';
 import { useAuth } from '../context/AuthContext';
 import { avatarColor, avatarInitial } from '../lib/avatarColor';
 
@@ -80,17 +81,6 @@ function extensionForMime(mime: string): string {
 // allocation. base64 expands every 3 bytes to 4 chars (rounding up + padding).
 function approxBytesFromBase64(b64: string): number {
     return Math.ceil((b64.length * 3) / 4);
-}
-
-// Decode base64 → Uint8Array using the global atob shim (available in Hermes
-// via the supabase-js polyfill and on web natively). Kept tiny to avoid a
-// `base64-arraybuffer` dependency.
-function base64ToUint8Array(b64: string): Uint8Array {
-    const binary = globalThis.atob(b64);
-    const len = binary.length;
-    const bytes = new Uint8Array(len);
-    for (let i = 0; i < len; i++) bytes[i] = binary.charCodeAt(i);
-    return bytes;
 }
 
 export default function AvatarPicker({

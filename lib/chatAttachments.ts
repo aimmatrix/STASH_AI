@@ -13,6 +13,7 @@ import { Image } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import { supabase } from './supabase';
+import { base64ToUint8Array } from './base64';
 import type { ChatAttachment } from '../hooks/useGoalChat';
 
 const BUCKET = 'goal-chat-attachments';
@@ -37,14 +38,6 @@ function loadImagePicker(): ImagePickerModule | null {
     } catch {
         return null;
     }
-}
-
-function base64ToUint8Array(b64: string): Uint8Array {
-    const binary = globalThis.atob(b64);
-    const len = binary.length;
-    const bytes = new Uint8Array(len);
-    for (let i = 0; i < len; i++) bytes[i] = binary.charCodeAt(i);
-    return bytes;
 }
 
 const MIME_EXT: Record<string, string> = {
