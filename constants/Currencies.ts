@@ -189,6 +189,32 @@ export const formatMoney = (amount: number, currencyCode: CurrencyCode) => {
 };
 
 /**
+ * Format an amount with no minor units — "£390", not "£390.00".
+ *
+ * Only for round numbers the app itself proposes (a suggested spending cap, a
+ * target). Never for a real balance or transaction: dropping the pence there
+ * would misstate the figure.
+ */
+export const formatMoneyWhole = (amount: number, currencyCode: CurrencyCode) => {
+    const safeAmount = Number.isFinite(amount) ? amount : 0;
+    const config = SUPPORTED_CURRENCIES[currencyCode];
+    const locale = config?.locale ?? 'en-US';
+    const code = config?.code ?? 'USD';
+    const key = `${locale}|${code}|whole`;
+    let formatter = _formatterCache.get(key);
+    if (!formatter) {
+        formatter = new Intl.NumberFormat(locale, {
+            style: 'currency',
+            currency: code,
+            minimumFractionDigits: 0,
+            maximumFractionDigits: 0,
+        });
+        _formatterCache.set(key, formatter);
+    }
+    return formatter.format(safeAmount);
+};
+
+/**
  * Format an amount in an arbitrary ISO 4217 code — including storefront
  * currencies outside SUPPORTED_CURRENCIES (App Store-priced rows like Stash
  * Pro can be billed in any storefront currency). Falls back to a generic
