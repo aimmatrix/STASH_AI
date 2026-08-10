@@ -92,6 +92,54 @@ function collectFiles(dir, out) {
 }
 
 /**
+ * Strip `//` and block comments so prose that merely *mentions* a variable
+ * cannot be mistaken for a read of it. lib/envCheck.ts documents the inlining
+ * rule with a literal `process.env.EXPO_PUBLIC_X` in a comment, and without
+ * this the guard demanded a variable that no code has ever read — failing the
+ * production build over a sentence.
+ *
+ * String literals are tracked so a `//` inside a URL does not eat the rest of
+ * the line. Newlines are preserved to keep the scan cheap and line-stable.
+ */
+function stripComments(source) {
+  let out = '';
+  let state = 'code'; // code | line | block | single | double | template
+  for (let i = 0; i < source.length; i++) {
+    const c = source[i];
+    const d = source[i + 1];
+
+    if (state === 'code') {
+      if (c === '/' && d === '/') { state = 'line'; i++; continue; }
+      if (c === '/' && d === '*') { state = 'block'; i++; continue; }
+      if (c === "'" || c === '"' || c === '`') {
+        state = c === "'" ? 'single' : c === '"' ? 'double' : 'template';
+      }
+      out += c;
+      continue;
+    }
+
+    if (state === 'line') {
+      if (c === '\n') { state = 'code'; out += c; }
+      continue;
+    }
+
+    if (state === 'block') {
+      if (c === '*' && d === '/') { state = 'code'; i++; }
+      else if (c === '\n') out += c;
+      continue;
+    }
+
+    // Inside a string literal.
+    if (c === '\\') { out += c; if (d !== undefined) { out += d; i++; } continue; }
+    if ((state === 'single' && c === "'") || (state === 'double' && c === '"') || (state === 'template' && c === '`')) {
+      state = 'code';
+    }
+    out += c;
+  }
+  return out;
+}
+
+/**
  * Scan the source tree for `process.env.NAME` reads.
  * @returns {Map<string, string[]>} name -> repo-relative files that read it
  */
@@ -108,7 +156,7 @@ function deriveRequiredNames() {
   for (const file of files) {
     let source;
     try {
-      source = fs.readFileSync(file, 'utf8');
+      source = stripComments(fs.readFileSync(file, 'utf8'));
     } catch {
       continue;
     }
