@@ -149,7 +149,7 @@ Deno.serve(async (req: Request) => {
 
         if (pisErr) {
             console.error('[pis-status-failed] pis payment lookup failed:', pisErr);
-            throw new AuthError(500, `Failed to load PIS payment: ${pisErr.message}`);
+            throw new AuthError(500, 'Failed to load PIS payment');
         }
         if (!isRecord(pisPayment)) throw new AuthError(404, 'PIS payment not found');
 
@@ -164,7 +164,7 @@ Deno.serve(async (req: Request) => {
 
         if (participantErr) {
             console.error('[pis-status-failed] participant lookup failed:', participantErr);
-            throw new AuthError(500, `Failed to load participant: ${participantErr.message}`);
+            throw new AuthError(500, 'Failed to load participant');
         }
         if (!isRecord(participantData)) throw new AuthError(404, 'Split bill participant not found');
         if (!userOwnsParticipant(participantData, ctx.user.id)) {
@@ -189,7 +189,7 @@ Deno.serve(async (req: Request) => {
 
         if (updateErr) {
             console.error('[pis-status-failed] pis payment update failed:', updateErr);
-            throw new AuthError(500, `Failed to persist PIS status: ${updateErr.message}`);
+            throw new AuthError(500, 'Failed to persist PIS status');
         }
 
         if (isPaidState(nextState)) {
@@ -207,10 +207,10 @@ Deno.serve(async (req: Request) => {
             headers: { ...cors, 'Content-Type': 'application/json' },
         });
     } catch (err) {
-        console.error('[pis-status-failed]', err instanceof Error ? err.message : err);
+        console.error('[pis-status-failed]', err);
         if (err instanceof AuthError) return authErrorResponse(err, cors);
         return new Response(
-            JSON.stringify({ error: err instanceof Error ? err.message : 'Internal error' }),
+            JSON.stringify({ error: 'Internal error' }),
             { status: 500, headers: { ...cors, 'Content-Type': 'application/json' } },
         );
     }

@@ -384,9 +384,9 @@ Deno.serve(async (req: Request) => {
         );
 
     } catch (err: any) {
-        console.error('[calculate-debt-payoff] Error:', err.message);
+        console.error('[calculate-debt-payoff] Error:', err);
         return new Response(
-            JSON.stringify({ error: err.message || 'Internal server error' }),
+            JSON.stringify({ error: 'Internal server error' }),
             { status: 500, headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' } },
         );
     }

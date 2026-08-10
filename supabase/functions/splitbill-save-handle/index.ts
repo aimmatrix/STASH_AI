@@ -46,10 +46,16 @@ Deno.serve(async (req: Request) => {
         if (body.id) {
             const { error } = await ctx.serviceClient.from('payment_handles')
                 .update(row).eq('id', body.id).eq('user_id', ctx.user.id);
-            if (error) throw new AuthError(500, `update failed: ${error.message}`);
+            if (error) {
+                console.error('[splitbill-save-handle] update failed:', error);
+                throw new AuthError(500, 'Internal server error');
+            }
         } else {
             const { data, error } = await ctx.serviceClient.from('payment_handles').insert(row).select('id').single();
-            if (error) throw new AuthError(500, `insert failed: ${error.message}`);
+            if (error) {
+                console.error('[splitbill-save-handle] insert failed:', error);
+                throw new AuthError(500, 'Internal server error');
+            }
             savedId = data.id;
         }
         // NOTE: never log bank_fields / cipher.

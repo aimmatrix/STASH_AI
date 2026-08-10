@@ -145,7 +145,7 @@ Deno.serve(async (req: Request) => {
 
         if (insertErr || !connection) {
             console.error('[enablebanking-callback] insert failed:', insertErr);
-            throw new AuthError(500, `Failed to persist connection: ${insertErr?.message}`);
+            throw new AuthError(500, 'Failed to persist connection');
         }
 
         // Upsert accounts and seed each balance.
@@ -191,11 +191,10 @@ Deno.serve(async (req: Request) => {
             { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } },
         );
     } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        console.error('[enablebanking-callback] error:', msg);
+        console.error('[enablebanking-callback] error:', err);
         if (err instanceof AuthError) return authErrorResponse(err, cors);
         return new Response(
-            JSON.stringify({ error: `Enable Banking link callback failed: ${msg}` }),
+            JSON.stringify({ error: 'Enable Banking link callback failed. Please try again.' }),
             { status: 500, headers: { ...cors, 'Content-Type': 'application/json' } },
         );
     }

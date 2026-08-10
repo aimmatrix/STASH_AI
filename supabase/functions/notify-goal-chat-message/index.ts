@@ -321,6 +321,6 @@ Deno.serve(async (req: Request) => {
         return json({ ...result, reason: result.reason ?? 'leading' }, 200, req);
     } catch (err) {
         console.error('notify-goal-chat-message error:', err);
-        return json({ error: 'Internal server error', detail: err instanceof Error ? err.message : String(err) }, 500, req);
+        return json({ error: 'Internal server error' }, 500, req);
     }
 });

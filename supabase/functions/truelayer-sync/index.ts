@@ -514,7 +514,10 @@ Deno.serve(async (req: Request) => {
         if (connectionId) query = query.eq('id', connectionId);
 
         const { data: conns, error: fetchErr } = await query;
-        if (fetchErr) throw new Error(`Failed to fetch connections: ${fetchErr.message}`);
+        if (fetchErr) {
+            console.error('[truelayer-sync] failed to fetch connections:', fetchErr);
+            throw new Error('Failed to fetch connections');
+        }
         if (!conns || conns.length === 0) {
             return new Response(JSON.stringify({ synced: 0, failed: 0, errors: [] }), {
                 status: 200, headers: { ...cors, 'Content-Type': 'application/json' },
@@ -545,10 +548,10 @@ Deno.serve(async (req: Request) => {
             totals: { accounts: totalAccounts, transactions: totalTransactions },
         }), { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } });
     } catch (err) {
-        console.error('[truelayer-sync] error:', err instanceof Error ? err.message : err);
+        console.error('[truelayer-sync] error:', err);
         if (err instanceof AuthError) return authErrorResponse(err, cors);
         return new Response(
-            JSON.stringify({ error: err instanceof Error ? err.message : 'Internal error' }),
+            JSON.stringify({ error: 'Internal error' }),
             { status: 500, headers: { ...cors, 'Content-Type': 'application/json' } },
         );
     }

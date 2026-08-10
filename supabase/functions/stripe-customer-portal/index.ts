@@ -88,9 +88,9 @@ Deno.serve(async (req: Request) => {
         );
 
     } catch (err: any) {
-        console.error('stripe-customer-portal error:', err.message);
+        console.error('stripe-customer-portal error:', err);
         return new Response(
-            JSON.stringify({ error: err.message || 'Internal server error' }),
+            JSON.stringify({ error: 'Internal server error' }),
             { status: 500, headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' } }
         );
     }

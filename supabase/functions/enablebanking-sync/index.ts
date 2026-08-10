@@ -176,7 +176,10 @@ Deno.serve(async (req: Request) => {
         if (connectionId) query = query.eq('id', connectionId);
 
         const { data: connections, error: connErr } = await query;
-        if (connErr) throw new AuthError(500, `Failed to load connections: ${connErr.message}`);
+        if (connErr) {
+            console.error('[enablebanking-sync] failed to load connections:', connErr);
+            throw new AuthError(500, 'Failed to load connections');
+        }
 
         const result: SyncResult = {
             synced: 0,
@@ -345,11 +348,10 @@ Deno.serve(async (req: Request) => {
             headers: { ...cors, 'Content-Type': 'application/json' },
         });
     } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        console.error('[enablebanking-sync] error:', msg);
+        console.error('[enablebanking-sync] error:', err);
         if (err instanceof AuthError) return authErrorResponse(err, cors);
         return new Response(
-            JSON.stringify({ error: `Enable Banking sync failed: ${msg}` }),
+            JSON.stringify({ error: 'Enable Banking sync failed. Please try again.' }),
             { status: 500, headers: { ...cors, 'Content-Type': 'application/json' } },
         );
     }

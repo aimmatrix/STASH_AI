@@ -164,7 +164,8 @@ Deno.serve(async (req) => {
         .eq('profiles.is_pro', true)
         .limit(limit);
     if (candErr) {
-        return new Response(JSON.stringify({ error: `candidate fetch failed: ${candErr.message}` }), {
+        console.error('[promo-end-reconcile] candidate fetch failed:', candErr);
+        return new Response(JSON.stringify({ error: 'candidate fetch failed' }), {
             status: 500,
             headers: { 'Content-Type': 'application/json' },
         });

@@ -156,7 +156,7 @@ Deno.serve(async (req: Request) => {
 
         if (insertErr || !connection) {
             console.error('[truelayer-callback] insert failed:', insertErr);
-            throw new AuthError(500, `Failed to persist connection: ${insertErr?.message}`);
+            throw new AuthError(500, 'Failed to persist connection');
         }
 
         // Upsert account rows
@@ -205,15 +205,14 @@ Deno.serve(async (req: Request) => {
             { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } },
         );
     } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        console.error('[truelayer-callback] error:', msg);
+        console.error('[truelayer-callback] error:', err);
         if (err instanceof AuthError) return authErrorResponse(err, cors);
-        // TrueLayer's API errors come back as
-        //   "TrueLayer token exchange failed: 400 {\"error\":\"invalid_grant\"}"
-        // — keep that detail in the response so the client can present a real
-        // root-cause instead of a generic "Internal error".
+        // Previously echoed the raw TrueLayer provider error (e.g.
+        // "TrueLayer token exchange failed: 400 {\"error\":\"invalid_grant\"}")
+        // back to the client for debuggability. The full detail is still
+        // logged server-side above; the client only gets a generic message now.
         return new Response(
-            JSON.stringify({ error: `Bank link callback failed: ${msg}` }),
+            JSON.stringify({ error: 'Bank link callback failed. Please try again.' }),
             { status: 500, headers: { ...cors, 'Content-Type': 'application/json' } },
         );
     }

@@ -23,7 +23,10 @@ Deno.serve(async (req: Request) => {
         const { data: rows, error } = await ctx.userClient.rpc('get_bill_payment_methods', {
             p_code: code, p_participant_id: participantId ?? null,
         });
-        if (error) throw new AuthError(500, `reveal failed: ${error.message}`);
+        if (error) {
+            console.error('[splitbill-reveal-methods] get_bill_payment_methods RPC failed:', error);
+            throw new AuthError(500, 'Internal server error');
+        }
 
         const methods = await Promise.all((rows ?? []).map(async (m: any) => {
             let bankFields: unknown = null;

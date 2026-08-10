@@ -114,13 +114,9 @@ Deno.serve(async (req: Request) => {
         );
 
     } catch (err: any) {
-        console.error('stripe-bank-connect error:', err.message);
+        console.error('stripe-bank-connect error:', err);
         return new Response(
-            JSON.stringify({
-                error: err.message || 'Internal server error',
-                type: err.type || 'unknown',
-                code: err.code || 'unknown',
-            }),
+            JSON.stringify({ error: 'Internal server error' }),
             { status: 500, headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' } }
         );
     }

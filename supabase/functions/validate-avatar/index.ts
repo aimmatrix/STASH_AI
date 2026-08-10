@@ -372,6 +372,6 @@ Deno.serve(async (req: Request) => {
             return json({ error: err.message }, err.status, req);
         }
         console.error('validate-avatar error:', err);
-        return json({ ok: false, reason: 'gemini_error', detail: err instanceof Error ? err.message : String(err) }, 500, req);
+        return json({ ok: false, reason: 'gemini_error' }, 500, req);
     }
 });

@@ -185,7 +185,7 @@ Deno.serve(async (req: Request) => {
 
         if (participantErr) {
             console.error('[pis-create-failed] participant lookup failed:', participantErr);
-            throw new AuthError(500, `Failed to load participant: ${participantErr.message}`);
+            throw new AuthError(500, 'Failed to load participant');
         }
         if (!isRecord(participantData)) throw new AuthError(404, 'Split bill participant not found');
         if (!userOwnsParticipant(participantData, ctx.user.id)) {
@@ -212,7 +212,7 @@ Deno.serve(async (req: Request) => {
 
         if (existingErr) {
             console.error('[pis-create-failed] existing payment lookup failed:', existingErr);
-            throw new AuthError(500, `Failed to check existing PIS payment: ${existingErr.message}`);
+            throw new AuthError(500, 'Failed to check existing PIS payment');
         }
         if (isRecord(existingPayment)) {
             const paymentId = readString(existingPayment, ['payment_id']);
@@ -236,7 +236,7 @@ Deno.serve(async (req: Request) => {
 
         if (billErr) {
             console.error('[pis-create-failed] split bill lookup failed:', billErr);
-            throw new AuthError(500, `Failed to load split bill: ${billErr.message}`);
+            throw new AuthError(500, 'Failed to load split bill');
         }
         if (!isRecord(billData)) throw new AuthError(404, 'Split bill not found');
 
@@ -258,7 +258,7 @@ Deno.serve(async (req: Request) => {
 
             if (bankErr) {
                 console.error('[pis-create-failed] bank account lookup failed:', bankErr);
-                throw new AuthError(500, `Failed to load payee bank account: ${bankErr.message}`);
+                throw new AuthError(500, 'Failed to load payee bank account');
             }
             if (!isRecord(bankData)) throw new AuthError(400, 'Creator bank account not found');
             const bankOwnerId = readString(bankData, ['user_id']);
@@ -310,7 +310,7 @@ Deno.serve(async (req: Request) => {
 
         if (insertErr) {
             console.error('[pis-create-failed] pis_payments insert failed:', insertErr);
-            throw new AuthError(500, `Failed to persist PIS payment: ${insertErr.message}`);
+            throw new AuthError(500, 'Failed to persist PIS payment');
         }
 
         return new Response(JSON.stringify({
@@ -321,10 +321,10 @@ Deno.serve(async (req: Request) => {
             headers: { ...cors, 'Content-Type': 'application/json' },
         });
     } catch (err) {
-        console.error('[pis-create-failed]', err instanceof Error ? err.message : err);
+        console.error('[pis-create-failed]', err);
         if (err instanceof AuthError) return authErrorResponse(err, cors);
         return new Response(
-            JSON.stringify({ error: err instanceof Error ? err.message : 'Internal error' }),
+            JSON.stringify({ error: 'Internal error' }),
             { status: 500, headers: { ...cors, 'Content-Type': 'application/json' } },
         );
     }

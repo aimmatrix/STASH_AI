@@ -2313,8 +2313,14 @@ Rules:
         if (e instanceof AuthError) {
             return authErrorResponse(e, getCorsHeaders(req));
         }
-        console.error('gemini-proxy error:', e.message);
-        // Preserve 429 in the error message so the client can detect rate limits
-        return json({ error: e.message || 'Internal server error' }, 500, req);
+        console.error('gemini-proxy error:', e);
+        // Do NOT leak the raw provider error to the client. Still surface a
+        // "429" signal in the message when this looks like a rate limit —
+        // lib/userFacingError.ts's resolveProxyErrorSentinel matches on the
+        // literal substring "429" (this endpoint always responds 500, so the
+        // client can't rely on the HTTP status alone).
+        const rawMessage = typeof e?.message === 'string' ? e.message : String(e ?? '');
+        const isRateLimit = e?.status === 429 || /\b429\b/.test(rawMessage) || /resource_exhausted|rate limit/i.test(rawMessage);
+        return json({ error: isRateLimit ? 'Rate limit reached (429). Please try again shortly.' : 'Internal server error' }, 500, req);
     }
 });

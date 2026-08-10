@@ -436,8 +436,8 @@ Deno.serve(async (req: Request) => {
             fx_converted: fxConverted,
         }, 200, req);
     } catch (err) {
-        console.error('[net-worth] error:', err instanceof Error ? err.message : err);
+        console.error('[net-worth] error:', err);
         if (err instanceof AuthError) return authErrorResponse(err, cors);
-        return json({ error: err instanceof Error ? err.message : 'Internal error' }, 500, req);
+        return json({ error: 'Internal error' }, 500, req);
     }
 });

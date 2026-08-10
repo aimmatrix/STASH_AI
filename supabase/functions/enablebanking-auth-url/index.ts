@@ -155,11 +155,10 @@ Deno.serve(async (req: Request) => {
             { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } },
         );
     } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        console.error('[enablebanking-auth-url] error:', msg);
+        console.error('[enablebanking-auth-url] error:', err);
         if (err instanceof AuthError) return authErrorResponse(err, cors);
         return new Response(
-            JSON.stringify({ error: `Enable Banking link prep failed: ${msg}` }),
+            JSON.stringify({ error: 'Enable Banking link prep failed. Please try again.' }),
             { status: 500, headers: { ...cors, 'Content-Type': 'application/json' } },
         );
     }

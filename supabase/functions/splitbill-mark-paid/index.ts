@@ -72,7 +72,7 @@ Deno.serve(async (req: Request) => {
 
             if (rejectErr) {
                 console.error('[splitbill-mark-paid] reject_proof failed:', rejectErr);
-                throw new AuthError(500, `Update failed: ${rejectErr.message}`);
+                throw new AuthError(500, 'Update failed: internal server error');
             }
 
             return new Response(JSON.stringify({ ok: true, proofStatus: 'rejected' }), {
@@ -155,7 +155,7 @@ Deno.serve(async (req: Request) => {
             { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } },
         );
     } catch (err) {
-        console.error('[splitbill-mark-paid] error:', err instanceof Error ? err.message : err);
+        console.error('[splitbill-mark-paid] error:', err);
         if (err instanceof AuthError) return authErrorResponse(err, cors);
         const msg = err instanceof Error ? err.message : 'Internal error';
         if (msg === 'Participant not found') {
@@ -168,7 +168,7 @@ Deno.serve(async (req: Request) => {
             return authErrorResponse(new AuthError(500, msg), cors);
         }
         return new Response(
-            JSON.stringify({ error: msg }),
+            JSON.stringify({ error: 'Internal error' }),
             { status: 500, headers: { ...cors, 'Content-Type': 'application/json' } },
         );
     }

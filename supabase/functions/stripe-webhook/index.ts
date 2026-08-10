@@ -207,9 +207,9 @@ Deno.serve(async (req: Request) => {
 
     } catch (err: any) {
         // Processing error — 500 tells Stripe to retry delivery
-        console.error('stripe-webhook processing error:', err.message, err.stack);
+        console.error('stripe-webhook processing error:', err);
         return new Response(
-            JSON.stringify({ error: err.message || 'Webhook handler failed' }),
+            JSON.stringify({ error: 'Webhook handler failed' }),
             { status: 500, headers: { 'Content-Type': 'application/json' } },
         );
     }

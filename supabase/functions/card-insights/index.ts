@@ -299,10 +299,10 @@ Deno.serve(async (req: Request) => {
             statementDelta,
         }, 200, req);
     } catch (err) {
-        console.error('[card-insights] error:', err instanceof Error ? err.message : err);
+        console.error('[card-insights] error:', err);
         if (err instanceof AuthError) return authErrorResponse(err, cors);
         return json(
-            { error: err instanceof Error ? err.message : 'Internal error' },
+            { error: 'Internal error' },
             500,
             req,
         );

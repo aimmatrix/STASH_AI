@@ -102,7 +102,8 @@ Deno.serve(async (req) => {
     if (payload.only_user_id) tokenQuery = tokenQuery.eq('user_id', payload.only_user_id);
     const { data: rows, error } = await tokenQuery;
     if (error) {
-        return new Response(JSON.stringify({ error: `token fetch failed: ${error.message}` }), {
+        console.error('[promo-announce] token fetch failed:', error);
+        return new Response(JSON.stringify({ error: 'token fetch failed' }), {
             status: 500,
             headers: { 'Content-Type': 'application/json' },
         });

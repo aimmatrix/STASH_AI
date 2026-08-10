@@ -145,11 +145,10 @@ Deno.serve(async (req: Request) => {
             headers: { ...cors, 'Content-Type': 'application/json' },
         });
     } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        console.error('[truelayer-auth-url] error:', msg);
+        console.error('[truelayer-auth-url] error:', err);
         if (err instanceof AuthError) return authErrorResponse(err, cors);
         return new Response(
-            JSON.stringify({ error: `Bank link prep failed: ${msg}` }),
+            JSON.stringify({ error: 'Bank link prep failed. Please try again.' }),
             { status: 500, headers: { ...cors, 'Content-Type': 'application/json' } },
         );
     }

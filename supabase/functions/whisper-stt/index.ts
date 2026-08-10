@@ -131,7 +131,7 @@ Deno.serve(async (req: Request) => {
     const trText = await tr.text();
     if (!tr.ok) {
       console.error(`[whisper-stt] ${provider} error:`, tr.status, trText);
-      return json({ error: trText || `STT error ${tr.status}` }, 502, req);
+      return json({ error: `STT provider error (${tr.status})` }, 502, req);
     }
 
     interface WhisperSegment {
@@ -193,6 +193,6 @@ Deno.serve(async (req: Request) => {
       return authErrorResponse(e, getCorsHeaders(req));
     }
     console.error('[whisper-stt]', e);
-    return json({ error: (e as Error).message ?? 'Internal error' }, 500, req);
+    return json({ error: 'Internal error' }, 500, req);
   }
 });

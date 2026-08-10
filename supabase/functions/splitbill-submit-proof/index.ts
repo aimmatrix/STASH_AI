@@ -199,7 +199,10 @@ Deno.serve(async (req: Request) => {
         rec.pending_amount = declaredBill;
         rec.pending_amount_local = declaredLocalClamped;
         const { error: proofErr } = await ctx.serviceClient.from('split_bill_participants').update(rec).eq('id', participantId);
-        if (proofErr) throw new AuthError(500, `Could not record proof: ${proofErr.message}`);
+        if (proofErr) {
+            console.error('[splitbill-submit-proof] update failed:', proofErr);
+            throw new AuthError(500, 'Could not record proof: internal server error');
+        }
 
         if (!haveProofPath) {
             return new Response(

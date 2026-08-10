@@ -1286,7 +1286,7 @@ Deno.serve(async (req: Request) => {
             return authErrorResponse(err, cors);
         }
         return json({
-            error: err instanceof Error ? err.message : 'Internal error',
+            error: 'Internal error',
             code: 'internal_error',
         }, 500, req);
     }

@@ -307,13 +307,10 @@ Deno.serve(async (req: Request) => {
             { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } },
         );
     } catch (err) {
-        console.error(
-            '[splitbill-self-claim] error:',
-            err instanceof Error ? err.message : err,
-        );
+        console.error('[splitbill-self-claim] error:', err);
         if (err instanceof AuthError) return authErrorResponse(err, cors);
         return new Response(
-            JSON.stringify({ error: err instanceof Error ? err.message : 'Internal error' }),
+            JSON.stringify({ error: 'Internal error' }),
             { status: 500, headers: { ...cors, 'Content-Type': 'application/json' } },
         );
     }

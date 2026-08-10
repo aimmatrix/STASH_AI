@@ -371,7 +371,7 @@ Deno.serve(async (req: Request) => {
             }
             return authErrorResponse(err, cors);
         }
-        console.error('[personality-engine]', err instanceof Error ? err.message : err);
-        return json({ error: err instanceof Error ? err.message : 'Internal error' }, 500, req);
+        console.error('[personality-engine]', err);
+        return json({ error: 'Internal error' }, 500, req);
     }
 });
