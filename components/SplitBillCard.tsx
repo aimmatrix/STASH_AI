@@ -1,22 +1,37 @@
 // components/SplitBillCard.tsx
 //
 // Half-width dashboard grid card matching Budget/Net Worth/In Pots/Goals etc.
-// Shows the signed-in user's split-bill exposure (You owe vs Owes you) and
-// taps through to the full list at /split-bill where the user can create new
-// bills or open one to mark as paid.
+// Shows the signed-in user's split-bill exposure (You owe vs Owes you) plus the
+// single most significant counterparty ("Sara owes you £12"), and taps through
+// to /split-bill/debts — the people-first view, with the full bills list one
+// tap further in.
+//
+// This card ALWAYS renders. With nothing tracked it shows an inviting empty
+// state (log an IOU) rather than a "--" placeholder that reads as a dead tile.
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { useRouter } from 'expo-router';
-import { ChevronRight, Receipt } from 'lucide-react-native';
+import { ChevronRight, HandCoins, Receipt } from 'lucide-react-native';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
-import { useSplitBills } from '../hooks/useSplitBills';
+import {
+    collectDebtCurrencies,
+    computeNetByPerson,
+    netMinorInUserCurrency,
+    participantCurrency as partCurrency,
+    participantOwedMinor as partOwedMinor,
+    participantPaidMinor as partPaidMinor,
+    personDisplayLabel,
+    useSplitBills,
+} from '../hooks/useSplitBills';
 import {
     convertMinorAcrossCurrencies,
     fetchRatesBillToUser,
 } from '../lib/splitBillConversion';
+import { formatSplitAmountIsolated } from '../lib/splitBill';
+import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 
 interface Props {
     userId: string | undefined;
@@ -25,28 +40,6 @@ interface Props {
 
 function toMinor(n: number): number {
     return Math.round(Number(n || 0) * 100);
-}
-
-/**
- * The participant row carries its own locked currency snapshot. These accessors
- * prefer the locked values over the bill currency, so a Nigerian user joining a
- * £10 bill sees the ₦-equivalent that was frozen at accept time.
- */
-function partOwedMinor(p: { amount_owed: number; amount_owed_local?: number | null }): number {
-    const local = Number(p.amount_owed_local);
-    if (Number.isFinite(local) && local > 0) return Math.round(local * 100);
-    return toMinor(p.amount_owed);
-}
-function partPaidMinor(p: { amount_paid: number; amount_paid_local?: number | null }): number {
-    const localPaid = Number(p.amount_paid_local);
-    if (Number.isFinite(localPaid) && localPaid > 0) return Math.round(localPaid * 100);
-    return toMinor(p.amount_paid);
-}
-function partCurrency(
-    p: { currency_code?: string | null },
-    bill: { currency: string },
-): string {
-    return ((p.currency_code || bill.currency || 'GBP').trim().toUpperCase()) || 'GBP';
 }
 
 function SplitBillCardBase({ userId, currencyCode }: Props) {
@@ -85,7 +78,7 @@ function SplitBillCardBase({ userId, currencyCode }: Props) {
             let billOwe = 0;
             let billOwed = 0;
             let oweCurrency = billCur;
-            const owedCurrency = billCur;
+            let owedCurrency = billCur;
             if (isCreator) {
                 if (creatorOwes) {
                     for (const p of parts) {
@@ -112,6 +105,11 @@ function SplitBillCardBase({ userId, currencyCode }: Props) {
                     const pendingMinor = Math.max(0, partOwedMinor(myPart) - partPaidMinor(myPart));
                     if (creatorOwes) {
                         billOwed = pendingMinor;
+                        // pendingMinor came from the LOCKED local columns, so it
+                        // is denominated in this participant's own currency —
+                        // not the bill's. Labelling it billCur here converted it
+                        // with the wrong leg's rate for cross-currency joiners.
+                        owedCurrency = partCurrency(myPart, bill);
                     } else {
                         billOwe = pendingMinor;
                         oweCurrency = partCurrency(myPart, bill);
@@ -151,18 +149,34 @@ function SplitBillCardBase({ userId, currencyCode }: Props) {
         return n;
     }, [bills, participantsByBill, userId]);
 
+    // Same exposure, rolled up per counterparty instead of per bill, so the
+    // tile can name the person who matters most ("Sara owes you £12"). Reads
+    // the SAME locked columns as `breakdown` above — see computeNetByPerson.
+    const people = useMemo(
+        () => computeNetByPerson(bills, participantsByBill, userId),
+        [bills, participantsByBill, userId],
+    );
+
     const userCurUpper = currencyCode.toUpperCase();
-    const needsFx = breakdown.activeCurrencies.some((c) => c !== userCurUpper);
+
+    // One rate fetch covers both the totals and the per-person line. The two
+    // sets are equal by construction; the union just guarantees neither view
+    // can render with a rate the other one fetched.
+    const activeCurrencies = useMemo(
+        () => [...new Set([...breakdown.activeCurrencies, ...collectDebtCurrencies(people)])],
+        [breakdown.activeCurrencies, people],
+    );
+    const needsFx = activeCurrencies.some((c) => c !== userCurUpper);
 
     useEffect(() => {
-        if (breakdown.activeCurrencies.length === 0 || !needsFx) {
+        if (activeCurrencies.length === 0 || !needsFx) {
             setRates({});
             setRatesLoading(false);
             return;
         }
         let cancelled = false;
         setRatesLoading(true);
-        fetchRatesBillToUser(breakdown.activeCurrencies, currencyCode)
+        fetchRatesBillToUser(activeCurrencies, currencyCode)
             .then((r) => {
                 if (!cancelled) setRates(r);
             })
@@ -172,11 +186,11 @@ function SplitBillCardBase({ userId, currencyCode }: Props) {
         return () => {
             cancelled = true;
         };
-    }, [breakdown.activeCurrencies, currencyCode, needsFx]);
+    }, [activeCurrencies, currencyCode, needsFx]);
 
     const fxTotalsUsable =
         !needsFx ||
-        breakdown.activeCurrencies.every((c) => c === userCurUpper || rates[c] !== undefined);
+        activeCurrencies.every((c) => c === userCurUpper || rates[c] !== undefined);
 
     const { youOweMinor, owesYouMinor } = useMemo(() => {
         let owe = 0;
@@ -202,19 +216,51 @@ function SplitBillCardBase({ userId, currencyCode }: Props) {
     const fxFailed = hasActive && needsFx && !fxTotalsUsable && !ratesLoading;
     const showAmounts = hasActive && (fxTotalsUsable || !needsFx);
 
+    // The single most significant counterparty — the one line that turns two
+    // abstract totals into something actionable. Skipped while rates are
+    // missing, because a partially-converted net would be a wrong number.
+    const topPersonLine = useMemo(() => {
+        if (!showAmounts) return null;
+        let best: { name: string; net: number } | null = null;
+        for (const person of people) {
+            const net = netMinorInUserCurrency(person, currencyCode, rates);
+            if (net === null || net === 0) continue;
+            if (!best || Math.abs(net) > Math.abs(best.net)) {
+                // personDisplayLabel, not displayName: an unnamed counterparty's
+                // stand-in is English-only until it goes through here.
+                best = { name: personDisplayLabel(person), net };
+            }
+        }
+        if (!best) return null;
+        // Bidi: the amount sits inside a translated sentence, so it needs the
+        // LTR-isolated formatter — plain formatMoney reorders AED/OMR figures
+        // in RTL locales (Unicode W2).
+        return fillTokens(
+            translateUiString(best.net > 0 ? '{who} owes you {amount}' : 'You owe {who} {amount}'),
+            {
+                '{who}': best.name,
+                '{amount}': formatSplitAmountIsolated(Math.abs(best.net) / 100, currencyCode),
+            },
+        );
+        // `fmt` is a stable closure over currencyCode — listed via currencyCode.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [people, rates, currencyCode, showAmounts]);
+
     return (
         <Pressable
             style={[styles.card, pendingInviteCount > 0 && styles.cardHighlight]}
-            onPress={() => router.push('/split-bill')}
+            // People first: the debts screen breaks the totals down per friend
+            // and keeps the full bills list one tap further in.
+            onPress={() => router.push('/split-bill/debts' as any)}
             accessibilityRole="button"
             accessibilityLabel={
                 showAmounts && !fxPending
-                    ? `Split bills: you owe ${fmt(youOweMinor)}, others owe you ${fmt(owesYouMinor)}. Tap to view`
+                    ? `Split bills: you owe ${fmt(youOweMinor)}, others owe you ${fmt(owesYouMinor)}. Tap to view who owes what`
                     : hasActive && fxPending
                       ? 'Split bills loading exchange rates. Tap to view'
                       : hasActive && fxFailed
                         ? `Split bills: ${activeCount} active bills in mixed currencies — tap for details`
-                      : 'Split bills: no active bills. Tap to create one'
+                      : 'Split bills: no debts tracked yet. Tap to log an IOU'
             }
         >
             <View style={styles.header}>
@@ -278,6 +324,13 @@ function SplitBillCardBase({ userId, currencyCode }: Props) {
                             </Text>
                         )}
                     </View>
+                    {topPersonLine ? (
+                        // translate={false}: already localised, and it carries a
+                        // person's name that must never be run through the table.
+                        <Text style={styles.topPerson} numberOfLines={1} translate={false}>
+                            {topPersonLine}
+                        </Text>
+                    ) : null}
                     <Text style={styles.footer}>
                         {activeCount} active
                         {needsFx && fxTotalsUsable ? ` · ≈ ${currencyCode}` : ''}
@@ -288,11 +341,24 @@ function SplitBillCardBase({ userId, currencyCode }: Props) {
                 </>
             ) : (
                 <>
-                    <Text style={styles.amountIdle}>--</Text>
-                    <Text style={styles.idleLabel}>
-                        {loading ? 'Loading…' : 'No active bills'}
+                    {/* Empty state, never a dead tile: the card always renders,
+                        and with nothing tracked it offers the 15-second path
+                        (log an IOU) rather than a "--" placeholder. */}
+                    <Text style={styles.emptyTitle}>
+                        {loading ? 'Loading…' : 'No debts tracked yet'}
                     </Text>
-                    <Text style={styles.tapHint}>Tap to create</Text>
+                    <Text style={styles.emptyBody} numberOfLines={2}>
+                        Track who owes who between you and your friends.
+                    </Text>
+                    <Pressable
+                        style={styles.emptyCta}
+                        onPress={() => router.push('/split-bill/iou' as any)}
+                        accessibilityRole="button"
+                        accessibilityLabel="Log an IOU"
+                    >
+                        <HandCoins size={13} color="#10B981" />
+                        <Text style={styles.emptyCtaText}>Log an IOU</Text>
+                    </Pressable>
                 </>
             )}
         </Pressable>
@@ -380,28 +446,48 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_700Bold',
         maxWidth: '60%',
     },
+    topPerson: {
+        fontSize: 11,
+        color: '#D1D5DB',
+        fontFamily: 'Inter_500Medium',
+        marginTop: 2,
+    },
     footer: {
         fontSize: 10,
         color: '#374151',
         fontFamily: 'Inter_400Regular',
         marginTop: 6,
     },
-    amountIdle: {
-        fontSize: 28,
+    emptyTitle: {
+        fontSize: 15,
         fontWeight: '700',
         color: '#FFFFFF',
-        marginBottom: 4,
         fontFamily: 'Inter_700Bold',
+        marginBottom: 4,
     },
-    idleLabel: {
+    emptyBody: {
+        fontSize: 11,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_400Regular',
+        lineHeight: 15,
+    },
+    emptyCta: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        alignSelf: 'flex-start',
+        marginTop: 10,
+        paddingHorizontal: 10,
+        paddingVertical: 7,
+        borderRadius: 10,
+        borderWidth: 1,
+        borderColor: 'rgba(16,185,129,0.35)',
+        backgroundColor: 'rgba(16,185,129,0.10)',
+    },
+    emptyCtaText: {
         fontSize: 12,
-        color: '#666666',
-        fontFamily: 'Inter_400Regular',
-    },
-    tapHint: {
-        fontSize: 10,
-        color: '#374151',
-        fontFamily: 'Inter_400Regular',
-        marginTop: 4,
+        fontWeight: '700',
+        color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
     },
 });

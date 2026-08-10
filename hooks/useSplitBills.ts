@@ -6,6 +6,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { SplitBill, SplitBillParticipant } from '../lib/splitBill';
+import { convertMinorAcrossCurrencies } from '../lib/splitBillConversion';
+import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import type { SplitClaim, SplitLineItem } from '../lib/splitMath';
 
 /**
@@ -150,6 +152,387 @@ export function useSplitBills() {
 
     const refresh = useCallback(() => fetchAll(true), [fetchAll]);
     return { ...state, refresh };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Net-by-person — "Sara owes you £12"
+//
+// Rolls the same per-bill exposure the dashboard tile already computes up to
+// the COUNTERPARTY instead of the bill, so friend debts can be read as people.
+//
+// MONEY MATH RULES (do not "simplify" these):
+//   * Amounts come from the LOCKED local-currency columns first
+//     (`amount_owed_local` / `amount_paid_local`) and only fall back to the
+//     bill-currency columns when no snapshot exists. FX is NEVER re-derived
+//     here — a leg is emitted in the currency it is denominated in, and the
+//     caller converts to the viewer's currency with live rates exactly once.
+//   * Partial settle-ups reduce a leg because `*_paid*` is subtracted from
+//     `*_owed*` (splitbill-submit-proof accrues `amount_paid_local` per
+//     partial payment), matching `remainingOwedLocal` in lib/splitBill.ts.
+//   * IOUs are NOT a separate model — `createIouBill` writes the same
+//     split_bills / split_bill_participants rows, so they flow through here
+//     for free.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Bill fields this aggregation needs — keeps the helper testable in isolation. */
+export type DebtBill = Pick<
+    SplitBill,
+    'id' | 'creator_id' | 'title' | 'currency' | 'status' | 'direction' | 'payee_contact_name'
+>;
+
+/** One bill's outstanding exposure against one counterparty. */
+export interface DebtLeg {
+    billId: string;
+    billTitle: string;
+    /**
+     * `billTitle` is a generated English stand-in ('Split bill'), not the user's
+     * own title — the UI must run it through translateUiString before rendering.
+     */
+    titleIsFallback?: boolean;
+    /** Outstanding amount in minor units, denominated in `currency`. Always > 0. */
+    minor: number;
+    /** Currency `minor` is denominated in (the locked local currency when set). */
+    currency: string;
+    /** +1 = they owe you · -1 = you owe them. */
+    sign: 1 | -1;
+}
+
+/**
+ * A generated stand-in for a counterparty we hold no name for. `template` is an
+ * English translation key; `tokens` carry raw user data (a bill title), so the
+ * key stays translatable and the data stays untranslated.
+ */
+export interface PersonFallbackLabel {
+    template: string;
+    tokens?: Record<string, string>;
+}
+
+export interface PersonDebt {
+    /** Stable identity — linked account when we have one, else the typed name. */
+    key: string;
+    userId: string | null;
+    /**
+     * The counterparty's real name when we have one, otherwise the English
+     * rendering of `fallback`. NEVER render this directly — call
+     * `personDisplayLabel`, which translates the fallback case.
+     */
+    displayName: string;
+    /** Set only when `displayName` is generated rather than a real name. */
+    fallback?: PersonFallbackLabel;
+    legs: DebtLeg[];
+    /** Distinct currencies across `legs` — feed straight to fetchRatesBillToUser. */
+    currencies: string[];
+}
+
+function debtToMinor(n: number): number {
+    return Math.round(Number(n || 0) * 100);
+}
+
+/**
+ * The participant row carries its own locked currency snapshot. These accessors
+ * prefer the locked values over the bill currency, so a Nigerian user joining a
+ * £10 bill nets the ₦-equivalent that was frozen at accept time.
+ *
+ * Shared with components/SplitBillCard.tsx — the tile totals and the per-person
+ * rows MUST read the same columns or they disagree on screen.
+ */
+export function participantOwedMinor(p: Pick<SplitBillParticipant, 'amount_owed' | 'amount_owed_local'>): number {
+    const local = Number(p.amount_owed_local);
+    if (Number.isFinite(local) && local > 0) return Math.round(local * 100);
+    return debtToMinor(p.amount_owed);
+}
+export function participantPaidMinor(p: Pick<SplitBillParticipant, 'amount_paid' | 'amount_paid_local'>): number {
+    const localPaid = Number(p.amount_paid_local);
+    if (Number.isFinite(localPaid) && localPaid > 0) return Math.round(localPaid * 100);
+    return debtToMinor(p.amount_paid);
+}
+export function participantCurrency(
+    p: { currency_code?: string | null },
+    bill: { currency: string },
+): string {
+    return ((p.currency_code || bill.currency || 'GBP').trim().toUpperCase()) || 'GBP';
+}
+
+/** A participant row still carries exposure unless it's fully settled or refused. */
+function isLiveParticipant(p: SplitBillParticipant): boolean {
+    return p.status !== 'paid' && p.status !== 'declined';
+}
+
+/**
+ * Best label for the person who organised a bill the viewer merely JOINED.
+ * `profiles` is self-read only, so there is no cross-user name lookup to make
+ * here — the organiser's own participant row is the only name we hold.
+ */
+function organiserLabel(parts: SplitBillParticipant[]): string {
+    const selfRow = parts.find((p) => p.is_self);
+    const name = (selfRow?.contact_name ?? '').trim();
+    if (name && !/^(you|me|myself)$/i.test(name)) return name;
+    return '';
+}
+
+/**
+ * The label to actually put on screen for a counterparty.
+ *
+ * Real names pass through untouched (never machine-translate a person's name);
+ * generated stand-ins are translated here, so the 7 non-English locales don't
+ * get an English literal. Both debt surfaces MUST use this — a row's
+ * `displayName` is English-only when `fallback` is set.
+ */
+export function personDisplayLabel(person: Pick<PersonDebt, 'displayName' | 'fallback'>): string {
+    const fb = person.fallback;
+    if (!fb) return person.displayName;
+    const template = translateUiString(fb.template);
+    return fb.tokens ? fillTokens(template, fb.tokens) : template;
+}
+
+/** Same rule for a leg's bill title: user titles raw, 'Split bill' translated. */
+export function legTitleLabel(leg: Pick<DebtLeg, 'billTitle' | 'titleIsFallback'>): string {
+    return leg.titleIsFallback ? translateUiString(leg.billTitle) : leg.billTitle;
+}
+
+/**
+ * Net exposure per counterparty, newest-bill-first within each person.
+ *
+ * Branch-for-branch the same ownership model as the dashboard tile:
+ *   creator + i_owe_them  → the viewer's own `is_self` row, owed to the payee.
+ *   creator + owed_to_me  → every OTHER participant owes the viewer.
+ *   joined  + i_owe_them  → the organiser owes the viewer.
+ *   joined  + owed_to_me  → the viewer owes the organiser.
+ *
+ * A counterparty is keyed by linked account when there is one and by typed name
+ * otherwise, then `mergeNameOnlyBuckets` folds the two together so an IOU that
+ * lost the friend's user_id still nets against their linked bills.
+ */
+export function computeNetByPerson(
+    bills: DebtBill[],
+    participantsByBill: Record<string, SplitBillParticipant[]>,
+    userId: string | undefined,
+): PersonDebt[] {
+    if (!userId) return [];
+    const out = new Map<string, PersonDebt>();
+    // Input order is newest-bill-first; remember it so the merge pass below can
+    // restore that order after folding two buckets together.
+    const billOrder = new Map<string, number>();
+    bills.forEach((b, i) => { if (!billOrder.has(b.id)) billOrder.set(b.id, i); });
+
+    interface Identity {
+        userId: string | null;
+        /** The counterparty's real name — '' when we hold none. */
+        name: string;
+        /** Stand-in used when `name` is empty. Without it the leg is dropped. */
+        fallback?: PersonFallbackLabel;
+        /**
+         * Replaces the name-derived key. Used for nameless counterparties, which
+         * must NOT all collapse into one fictitious person.
+         */
+        keyOverride?: string;
+    }
+
+    const push = (identity: Identity, leg: DebtLeg) => {
+        if (!(leg.minor > 0)) return;
+        const name = identity.name.trim();
+        const fallback = name ? undefined : identity.fallback;
+        // No name and no stand-in: nothing we could label this row with.
+        if (!name && !fallback) return;
+        const fallbackName = fallback
+            ? (fallback.tokens ? fillTokens(fallback.template, fallback.tokens) : fallback.template)
+            : '';
+        // Contacts with no linked account can only be keyed by name, so the
+        // same person typed into two bills merges, while a linked account
+        // never collides with an unrelated namesake. Nameless counterparties
+        // get a per-bill key so unrelated debts stay separate rows.
+        const key = identity.userId
+            ? `u:${identity.userId}`
+            : name
+              ? `n:${name.toLowerCase()}`
+              : identity.keyOverride ?? 'n:';
+        let row = out.get(key);
+        if (!row) {
+            row = {
+                key,
+                userId: identity.userId,
+                displayName: name || fallbackName,
+                legs: [],
+                currencies: [],
+            };
+            if (fallback) row.fallback = fallback;
+            out.set(key, row);
+        } else if (name && row.fallback) {
+            // A real name from a later bill always beats the stand-in.
+            row.displayName = name;
+            delete row.fallback;
+        }
+        row.legs.push(leg);
+        if (!row.currencies.includes(leg.currency)) row.currencies.push(leg.currency);
+    };
+
+    for (const bill of bills) {
+        if (bill.status === 'cancelled') continue;
+        const parts = participantsByBill[bill.id] ?? [];
+        const isCreator = bill.creator_id === userId;
+        const creatorOwes = bill.direction === 'i_owe_them';
+        const billCur = (bill.currency || 'GBP').toUpperCase();
+        const ownTitle = (bill.title ?? '').trim();
+        const billTitle = ownTitle || 'Split bill';
+        const titleIsFallback = !ownTitle;
+
+        if (isCreator && creatorOwes) {
+            // The viewer owes the off-app payee who fronted the money.
+            for (const p of parts) {
+                if (!p.is_self || !isLiveParticipant(p)) continue;
+                push(
+                    {
+                        userId: null,
+                        name: (bill.payee_contact_name ?? '').trim(),
+                        fallback: { template: 'Someone' },
+                        keyOverride: `n:bill:${bill.id}`,
+                    },
+                    {
+                        billId: bill.id,
+                        billTitle,
+                        titleIsFallback,
+                        minor: Math.max(0, participantOwedMinor(p) - participantPaidMinor(p)),
+                        currency: participantCurrency(p, bill),
+                        sign: -1,
+                    },
+                );
+            }
+            continue;
+        }
+
+        if (isCreator) {
+            // Everyone else on the viewer's own bill owes the viewer. Their
+            // debt to the viewer is denominated in the BILL currency (the
+            // locked local snapshot is what THEY pay in, not what the viewer
+            // collects), so this side stays on amount_owed / amount_paid.
+            for (const p of parts) {
+                if (p.is_self || p.user_id === userId || !isLiveParticipant(p)) continue;
+                push(
+                    {
+                        userId: p.user_id ?? null,
+                        name: (p.contact_name ?? '').trim(),
+                        // A linked-but-unnamed participant still owes real money;
+                        // their user_id keeps the row distinct.
+                        fallback: p.user_id ? { template: 'Someone' } : undefined,
+                    },
+                    {
+                        billId: bill.id,
+                        billTitle,
+                        titleIsFallback,
+                        minor: Math.max(0, debtToMinor(p.amount_owed) - debtToMinor(p.amount_paid)),
+                        currency: billCur,
+                        sign: 1,
+                    },
+                );
+            }
+            continue;
+        }
+
+        // Joined someone else's bill — the organiser is the counterparty and
+        // the viewer's own row carries the locked local snapshot.
+        const myPart = parts.find((p) => p.user_id === userId) ?? null;
+        if (!myPart || !isLiveParticipant(myPart)) continue;
+        push(
+            {
+                userId: bill.creator_id,
+                name: organiserLabel(parts),
+                // 'owed_to_me' bills carry no is_self row for the organiser, so
+                // their name is simply not in the data the joiner can read.
+                // Naming the bill at least tells three joined bills apart.
+                fallback: ownTitle
+                    ? { template: 'Organiser · {title}', tokens: { '{title}': ownTitle } }
+                    : { template: 'Bill organiser' },
+            },
+            {
+                billId: bill.id,
+                billTitle,
+                titleIsFallback,
+                minor: Math.max(0, participantOwedMinor(myPart) - participantPaidMinor(myPart)),
+                currency: participantCurrency(myPart, bill),
+                sign: creatorOwes ? 1 : -1,
+            },
+        );
+    }
+
+    return mergeNameOnlyBuckets([...out.values()], billOrder);
+}
+
+/**
+ * FINDING B2: the same friend can land in two buckets — `u:<id>` from a bill
+ * where they are a participant row, and `n:<name>` from an IOU where the friend
+ * survives only as `payee_contact_name` (createIouBill drops friendUserId for
+ * 'i_owe_them'). Left unmerged, opposing IOUs never net: the screen claims both
+ * "Dan owes you £20" AND "You owe Dan £20" instead of All square.
+ *
+ * So fold every name-keyed bucket into the linked bucket whose real name
+ * matches, case-insensitively and trimmed. Deliberately strict:
+ *   * only exact matches fold — no fuzzy/first-name matching, because a wrong
+ *     merge silently nets two different people's money together;
+ *   * a bucket whose name is a generated stand-in is never a merge target (we
+ *     don't know that person's name, so we can't claim it matches);
+ *   * if two linked people share a lowercased name, the ambiguous name-only
+ *     bucket stays separate rather than being attached to the wrong one.
+ */
+function mergeNameOnlyBuckets(rows: PersonDebt[], billOrder: Map<string, number>): PersonDebt[] {
+    const byName = new Map<string, PersonDebt[]>();
+    for (const row of rows) {
+        if (!row.userId || row.fallback) continue;
+        const name = row.displayName.toLowerCase().trim();
+        if (!name) continue;
+        const bucket = byName.get(name);
+        if (bucket) bucket.push(row);
+        else byName.set(name, [row]);
+    }
+    if (byName.size === 0) return rows;
+
+    const merged = new Set<string>();
+    for (const row of rows) {
+        if (row.userId || row.fallback) continue;
+        const name = row.displayName.toLowerCase().trim();
+        if (!name) continue;
+        const targets = byName.get(name);
+        // 0 = nothing to merge into · >1 = ambiguous, leave it alone.
+        if (!targets || targets.length !== 1) continue;
+        const target = targets[0];
+        target.legs.push(...row.legs);
+        for (const c of row.currencies) {
+            if (!target.currencies.includes(c)) target.currencies.push(c);
+        }
+        merged.add(row.key);
+    }
+    if (merged.size === 0) return rows;
+
+    // Folding appended legs out of order; restore newest-bill-first.
+    const order = (leg: DebtLeg) => billOrder.get(leg.billId) ?? Number.MAX_SAFE_INTEGER;
+    for (const row of rows) {
+        if (row.legs.length > 1) row.legs.sort((a, b) => order(a) - order(b));
+    }
+    return rows.filter((row) => !merged.has(row.key));
+}
+
+/** Every distinct currency across a people list — one FX fetch covers them all. */
+export function collectDebtCurrencies(people: PersonDebt[]): string[] {
+    return [...new Set(people.flatMap((p) => p.currencies))];
+}
+
+/**
+ * A person's net in the VIEWER's currency, minor units.
+ * `> 0` they owe you · `< 0` you owe them · `null` when a rate is missing
+ * (never guess a rate — the UI shows a dash instead).
+ */
+export function netMinorInUserCurrency(
+    person: PersonDebt,
+    userCurrency: string,
+    rates: Record<string, number>,
+): number | null {
+    const target = (userCurrency || 'GBP').trim().toUpperCase();
+    let net = 0;
+    for (const leg of person.legs) {
+        const rate = leg.currency === target ? 1 : rates[leg.currency];
+        if (rate === undefined) return null;
+        net += leg.sign * convertMinorAcrossCurrencies(leg.minor, rate);
+    }
+    return net;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
