@@ -200,7 +200,15 @@ export const DIALOG_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, st
     "Your own row is locked. Change the amount instead.": "صفّك الخاص مقفل. غيّر المبلغ بدلًا من ذلك.",
     "Your session has expired. Sign in to continue.": "انتهت جلستك. سجّل الدخول للمتابعة.",
     "Your wallet is too light for this deposit. Add some funds first!": "محفظتك خفيفة جدًا لهذا الإيداع. أضف بعض الأموال أولًا!",
-    "yourname": "اسمك"
+    "yourname": "اسمك",
+    // Aug-10 batch: family card, statement backfill, debts, photo moderation (2026-08-10)
+    "Hide Family section?": "إخفاء قسم العائلة؟",
+    "You can bring it back anytime from your Profile settings.": "يمكنك إعادته في أي وقت من إعدادات ملفك الشخصي.",
+    "Hide": "إخفاء",
+    "Could not add history": "تعذّرت إضافة السجل",
+    "We could not add those transactions. Please try again.": "تعذّرت إضافة تلك المعاملات. حاول مرة أخرى.",
+    "This photo can't be used as chore proof. Please choose a different one.": "لا يمكن استخدام هذه الصورة كدليل على إنجاز المهمة. اختر صورة أخرى.",
+    "This image can't be shared here. Please choose a different one.": "لا يمكن مشاركة هذه الصورة هنا. اختر صورة أخرى."
   },
   "de": {
     // ── Friends redesign (app/(tabs)/friends.tsx) ──
@@ -393,7 +401,15 @@ export const DIALOG_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, st
     "Your own row is locked. Change the amount instead.": "Deine eigene Zeile ist gesperrt. Ändere stattdessen den Betrag.",
     "Your session has expired. Sign in to continue.": "Deine Sitzung ist abgelaufen. Melde dich an, um fortzufahren.",
     "Your wallet is too light for this deposit. Add some funds first!": "Dein Wallet ist zu leicht für diese Einzahlung. Füge zuerst etwas Geld hinzu!",
-    "yourname": "deinname"
+    "yourname": "deinname",
+    // Aug-10 batch: family card, statement backfill, debts, photo moderation (2026-08-10)
+    "Hide Family section?": "Familienbereich ausblenden?",
+    "You can bring it back anytime from your Profile settings.": "Du kannst ihn jederzeit über deine Profileinstellungen wieder einblenden.",
+    "Hide": "Ausblenden",
+    "Could not add history": "Verlauf konnte nicht hinzugefügt werden",
+    "We could not add those transactions. Please try again.": "Wir konnten diese Transaktionen nicht hinzufügen. Bitte versuche es erneut.",
+    "This photo can't be used as chore proof. Please choose a different one.": "Dieses Foto kann nicht als Nachweis für die Aufgabe verwendet werden. Bitte wähle ein anderes.",
+    "This image can't be shared here. Please choose a different one.": "Dieses Bild kann hier nicht geteilt werden. Bitte wähle ein anderes."
   },
   "fr": {
     // ── Friends redesign (app/(tabs)/friends.tsx) ──
@@ -586,7 +602,15 @@ export const DIALOG_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, st
     "Your own row is locked. Change the amount instead.": "Votre propre ligne est verrouillée. Modifiez plutôt le montant.",
     "Your session has expired. Sign in to continue.": "Votre session a expiré. Connectez-vous pour continuer.",
     "Your wallet is too light for this deposit. Add some funds first!": "Votre portefeuille est trop léger pour ce dépôt. Ajoutez d'abord des fonds !",
-    "yourname": "votrenom"
+    "yourname": "votrenom",
+    // Aug-10 batch: family card, statement backfill, debts, photo moderation (2026-08-10)
+    "Hide Family section?": "Masquer la section Famille ?",
+    "You can bring it back anytime from your Profile settings.": "Tu peux la réafficher à tout moment depuis les paramètres de ton profil.",
+    "Hide": "Masquer",
+    "Could not add history": "Impossible d'ajouter l'historique",
+    "We could not add those transactions. Please try again.": "Nous n'avons pas pu ajouter ces transactions. Réessaie.",
+    "This photo can't be used as chore proof. Please choose a different one.": "Cette photo ne peut pas servir de preuve pour la tâche. Choisis-en une autre.",
+    "This image can't be shared here. Please choose a different one.": "Cette image ne peut pas être partagée ici. Choisis-en une autre."
   },
   "es": {
     // ── Friends redesign (app/(tabs)/friends.tsx) ──
@@ -779,7 +803,15 @@ export const DIALOG_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, st
     "Your own row is locked. Change the amount instead.": "Tu propia fila está bloqueada. Cambia el importe en su lugar.",
     "Your session has expired. Sign in to continue.": "Tu sesión ha caducado. Inicia sesión para continuar.",
     "Your wallet is too light for this deposit. Add some funds first!": "Tu cartera está demasiado ligera para este depósito. ¡Añade fondos primero!",
-    "yourname": "tunombre"
+    "yourname": "tunombre",
+    // Aug-10 batch: family card, statement backfill, debts, photo moderation (2026-08-10)
+    "Hide Family section?": "¿Ocultar la sección Familia?",
+    "You can bring it back anytime from your Profile settings.": "Puedes volver a mostrarla cuando quieras desde los ajustes de tu perfil.",
+    "Hide": "Ocultar",
+    "Could not add history": "No se pudo añadir el historial",
+    "We could not add those transactions. Please try again.": "No pudimos añadir esas transacciones. Inténtalo de nuevo.",
+    "This photo can't be used as chore proof. Please choose a different one.": "Esta foto no se puede usar como prueba de la tarea. Elige otra.",
+    "This image can't be shared here. Please choose a different one.": "Esta imagen no se puede compartir aquí. Elige otra."
   },
   "it": {
     // ── Friends redesign (app/(tabs)/friends.tsx) ──
@@ -972,7 +1004,15 @@ export const DIALOG_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, st
     "Your own row is locked. Change the amount instead.": "La tua riga è bloccata. Modifica invece l'importo.",
     "Your session has expired. Sign in to continue.": "La tua sessione è scaduta. Accedi per continuare.",
     "Your wallet is too light for this deposit. Add some funds first!": "Il tuo portafoglio è troppo leggero per questo deposito. Prima aggiungi dei fondi!",
-    "yourname": "iltuonome"
+    "yourname": "iltuonome",
+    // Aug-10 batch: family card, statement backfill, debts, photo moderation (2026-08-10)
+    "Hide Family section?": "Nascondere la sezione Famiglia?",
+    "You can bring it back anytime from your Profile settings.": "Puoi farla ricomparire quando vuoi dalle impostazioni del tuo profilo.",
+    "Hide": "Nascondi",
+    "Could not add history": "Impossibile aggiungere la cronologia",
+    "We could not add those transactions. Please try again.": "Non siamo riusciti ad aggiungere quelle transazioni. Riprova.",
+    "This photo can't be used as chore proof. Please choose a different one.": "Questa foto non può essere usata come prova della faccenda. Scegline un'altra.",
+    "This image can't be shared here. Please choose a different one.": "Questa immagine non può essere condivisa qui. Scegline un'altra."
   },
   "nl": {
     // ── Friends redesign (app/(tabs)/friends.tsx) ──
@@ -1165,7 +1205,15 @@ export const DIALOG_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, st
     "Your own row is locked. Change the amount instead.": "Je eigen rij is vergrendeld. Wijzig in plaats daarvan het bedrag.",
     "Your session has expired. Sign in to continue.": "Je sessie is verlopen. Log in om door te gaan.",
     "Your wallet is too light for this deposit. Add some funds first!": "Je portemonnee is te licht voor deze storting. Voeg eerst wat geld toe!",
-    "yourname": "jouwnaam"
+    "yourname": "jouwnaam",
+    // Aug-10 batch: family card, statement backfill, debts, photo moderation (2026-08-10)
+    "Hide Family section?": "Familiesectie verbergen?",
+    "You can bring it back anytime from your Profile settings.": "Je kunt hem altijd weer terugzetten via je Profielinstellingen.",
+    "Hide": "Verbergen",
+    "Could not add history": "Kon geschiedenis niet toevoegen",
+    "We could not add those transactions. Please try again.": "We konden die transacties niet toevoegen. Probeer het opnieuw.",
+    "This photo can't be used as chore proof. Please choose a different one.": "Deze foto kan niet worden gebruikt als bewijs voor de klus. Kies een andere.",
+    "This image can't be shared here. Please choose a different one.": "Deze afbeelding kan hier niet worden gedeeld. Kies een andere."
   },
   "tr": {
     // ── Friends redesign (app/(tabs)/friends.tsx) ──
@@ -1358,6 +1406,14 @@ export const DIALOG_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, st
     "Your own row is locked. Change the amount instead.": "Kendi satırın kilitli. Bunun yerine tutarı değiştir.",
     "Your session has expired. Sign in to continue.": "Oturumun süresi doldu. Devam etmek için giriş yap.",
     "Your wallet is too light for this deposit. Add some funds first!": "Cüzdanın bu yatırma için fazla hafif. Önce biraz para ekle!",
-    "yourname": "adın"
+    "yourname": "adın",
+    // Aug-10 batch: family card, statement backfill, debts, photo moderation (2026-08-10)
+    "Hide Family section?": "Aile bölümü gizlensin mi?",
+    "You can bring it back anytime from your Profile settings.": "İstediğin zaman Profil ayarlarından geri getirebilirsin.",
+    "Hide": "Gizle",
+    "Could not add history": "Geçmiş eklenemedi",
+    "We could not add those transactions. Please try again.": "Bu işlemleri ekleyemedik. Lütfen tekrar dene.",
+    "This photo can't be used as chore proof. Please choose a different one.": "Bu fotoğraf görev kanıtı olarak kullanılamaz. Lütfen başka bir tane seç.",
+    "This image can't be shared here. Please choose a different one.": "Bu görsel burada paylaşılamaz. Lütfen başka bir tane seç."
   }
 };
