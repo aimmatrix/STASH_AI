@@ -656,7 +656,17 @@ export const JoinGoalSheet = forwardRef<JoinGoalSheetRef, JoinGoalSheetProps>(
                                         style={styles.hiddenInput}
                                         value={code}
                                         onChangeText={handleCodeChange}
-                                        onFocus={() => setFocused(true)}
+                                        onFocus={() => {
+                                            setFocused(true);
+                                            // keyboardBehavior="extend" is supposed to raise the
+                                            // sheet to the top snap point when the keyboard shows,
+                                            // but on device (Fabric, RN 0.81) it doesn't fire and
+                                            // the code cells sit under the keyboard until the user
+                                            // drags the sheet up by hand (TestFlight 2.1.4/102).
+                                            // Snap explicitly — deterministic, and a no-op if the
+                                            // sheet is already at the top.
+                                            bottomSheetRef.current?.snapToIndex(1);
+                                        }}
                                         onBlur={() => setFocused(false)}
                                         maxLength={CODE_LENGTH}
                                         autoCapitalize="characters"
