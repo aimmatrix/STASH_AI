@@ -3,7 +3,7 @@
 // button is preserved (it is the screen's existing secondary action).
 import { Image, StyleSheet, View } from 'react-native';
 import { Pressable } from '../Pressable';
-import { BookOpen, ChevronLeft } from 'lucide-react-native';
+import { ChevronLeft, NotebookPen } from 'lucide-react-native';
 import { Text } from '../Text';
 import { C, MONO, RADIUS } from './chatTokens';
 import { avatarColor, avatarInitial } from '../../lib/avatarColor';
@@ -102,7 +102,7 @@ export function ChatHeader({
                     accessibilityLabel="Open journal"
                     testID="open-journal-btn"
                 >
-                    <BookOpen size={20} color={C.muted} />
+                    <NotebookPen size={20} color={C.muted} />
                 </Pressable>
             ) : null}
 
