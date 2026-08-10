@@ -1,4 +1,4 @@
-import { Sparkles, X } from 'lucide-react-native';
+import { Check, ChevronRight, Sparkles, X } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
@@ -8,13 +8,12 @@ import { CATEGORIES } from '../constants/Categories';
 import { formatMoney, roundMoney, type CurrencyCode } from '../constants/Currencies';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
-import { auditSpending, buildBudgetFromAudit, budgetToCategoryLimits, type AuditTransaction } from '../lib/spendingAudit';
-import { canonicalizeBudgetCategory, isCanonicalBudgetCategory, splitBudgetBySpendable } from '../lib/budgetCategories';
+import { auditSpending, bucketForCategory, buildBudgetFromAudit, budgetToCategoryLimits, type AuditTransaction, type Bucket } from '../lib/spendingAudit';
+import { canonicalizeBudgetCategory, canonicalizeTransactionCategory, isCanonicalBudgetCategory, splitBudgetBySpendable } from '../lib/budgetCategories';
 import { weeklyFromMonthly } from '../lib/budgetPeriod';
 import { computeMonthlyGoalContribution, type GoalLite } from '../lib/budgetRestructure';
 import { convertMajorDebt } from '../lib/splitBillConversion';
-import { isForeignLinkedTxn } from '../lib/transactionFilters';
-import { KeyboardDoneBar } from './KeyboardDoneBar';
+import { isCountableSpend, isForeignLinkedTxn } from '../lib/transactionFilters';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { useTranslation } from '../context/LanguageContext';
@@ -39,6 +38,32 @@ interface EditBudgetModalProps {
 
 // Categories imported from constants/Categories.ts
 
+// Design palette (Claude Design — "Stash AI budget editor sheet").
+const C = {
+    sheet: '#1F2937',
+    panel: '#111827',
+    well: '#0F1116',
+    hairline: '#1F2937',
+    stroke: '#374151',
+    text: '#F9FAFB',
+    muted: '#9CA3AF',
+    dim: '#666666',
+    emerald: '#10B981',
+    emeraldLight: '#34D399',
+    mint: '#A7F3D0',
+    amber: '#F59E0B',
+    amberLight: '#FBBF24',
+} as const;
+
+// The editor groups the ten canonical categories the same way the spending
+// audit buckets them (lib/spendingAudit), so "ESSENTIALS" here always means the
+// same set of categories as "needs" does in the generated budget.
+const GROUPS: { bucket: Bucket; label: string }[] = [
+    { bucket: 'needs', label: 'ESSENTIALS' },
+    { bucket: 'wants', label: 'LIFESTYLE' },
+    { bucket: 'savings', label: 'SAVINGS' },
+];
+
 export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbol, currencyCode, onUpdateBudget, proposedCategoryLimits, proposalRationale, onSaved, goals = [] }: EditBudgetModalProps) {
     const { user } = useAuth();
     // Mode-aware copy: a no-paycheck user sees "How far does your money need to
@@ -54,13 +79,22 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
     const [building, setBuilding] = useState(false);
     const [monthlyIncome, setMonthlyIncome] = useState(0);
     const [auditNote, setAuditNote] = useState<string | null>(null);
+    // True once "Build from spending" has actually rewritten the form. Drives the
+    // CTA's applied state (and moves the advice text inside the card).
+    const [builtFromSpending, setBuiltFromSpending] = useState(false);
     const [focusedCategory, setFocusedCategory] = useState<string | null>(null);
     const [keyboardVisible, setKeyboardVisible] = useState(false);
+    // Last complete calendar month's real spend per canonical category. Powers
+    // the per-row usage bar ("is this limit anywhere near what I actually
+    // spend?"). Best-effort: a failure leaves the bars off, never blocks editing.
+    const [lastMonthSpend, setLastMonthSpend] = useState<Record<string, number>>({});
 
     // Initialize or Fetch Data
     useEffect(() => {
         if (visible) {
+            setBuiltFromSpending(false);
             loadCategoryBudgets();
+            loadLastMonthSpend();
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [visible]);
@@ -159,6 +193,54 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
         }
     };
 
+    // ── Last complete calendar month's spend, per canonical category ──────────
+    // Deliberately the PREVIOUS month, not the current one: mid-month a partial
+    // total would make every category look comfortably under its limit. Uses the
+    // same countable-spend rules as the dashboard so the bar can't disagree with
+    // the numbers shown elsewhere.
+    const loadLastMonthSpend = async () => {
+        setLastMonthSpend({});
+        if (!user) return;
+        try {
+            const now = new Date();
+            const start = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+            const end = new Date(now.getFullYear(), now.getMonth(), 1);
+            const pageSize = 1000;
+            const totals: Record<string, number> = {};
+
+            for (let from = 0; ; from += pageSize) {
+                const { data, error } = await supabase
+                    .from('transactions')
+                    .select('id, amount, category, merchant, description, bank_account_id, is_verified, currency_code, type')
+                    .eq('user_id', user.id)
+                    .gte('created_at', start.toISOString())
+                    .lt('created_at', end.toISOString())
+                    .order('created_at', { ascending: true })
+                    .order('id', { ascending: true })
+                    .range(from, from + pageSize - 1);
+                if (error) throw error;
+
+                (data ?? []).forEach((t: any) => {
+                    // Same two exclusions the budget builder applies: raw foreign
+                    // major-unit amounts aren't in the home currency, and an
+                    // unreviewed linked category shouldn't set expectations.
+                    if (isForeignLinkedTxn(t, currencyCode)) return;
+                    if (t.bank_account_id && t.is_verified === false) return;
+                    if (!isCountableSpend(t)) return;
+                    const category = canonicalizeTransactionCategory(t.category || 'Other');
+                    totals[category] = (totals[category] ?? 0) + Math.abs(Number(t.amount) || 0);
+                });
+
+                if (!data || data.length < pageSize) break;
+            }
+
+            setLastMonthSpend(totals);
+        } catch (e) {
+            // Non-fatal: the usage bars simply don't render.
+            console.warn('[EditBudget] last-month spend lookup failed', e);
+        }
+    };
+
     // ── Build a budget from the user's REAL spending ──────────────────────────
     // Uses up to twelve complete calendar months plus the current partial month,
     // then pre-fills a confidence-aware plan. Fixed existing costs, obligations
@@ -168,6 +250,7 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
         Keyboard.dismiss();
         setBuilding(true);
         setAuditNote(null);
+        setBuiltFromSpending(false);
         try {
             const now = new Date();
             const oldestAllowed = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 12, 1));
@@ -288,6 +371,7 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
             CATEGORIES.forEach(c => { next[c.name] = roundMoney(limits[c.name] ?? 0, currencyCode); });
             setCategoryLimits(next);
             setAuditNote(budget.advice);
+            setBuiltFromSpending(true);
         } catch (e) {
             console.error('[EditBudget] build from spending failed', e);
             setAuditNote('Could not analyse your spending right now. Please try again.');
@@ -305,11 +389,6 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
             ...prev,
             [category]: isNaN(value) ? 0 : value
         }));
-    };
-
-    const calculateWeekly = (amount: number) => {
-        if (!amount) return '0';
-        return weeklyFromMonthly(amount).toFixed(0);
     };
 
     const handleSaveAll = async () => {
@@ -368,10 +447,95 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
         }
     };
 
-    // Headline is the SPENDABLE budget (needs + wants) so it matches the
-    // dashboard's monthly_budget exactly; Savings is shown on its own line
-    // rather than folded in (it was the £2,000-vs-£1,700 mismatch).
-    const { spendable: spendableBudget, savings: savingsBudget } = splitBudgetBySpendable(categoryLimits);
+    const money = (amount: number) => formatMoney(amount, currencyCode as CurrencyCode);
+
+    // The headline is TOTAL budgeted — every category the user allocated,
+    // Savings included, because that is what the rows on screen add up to.
+    // profiles.monthly_budget still receives only the SPENDABLE half on save
+    // (Savings is a goal, not a spending ceiling).
+    const { spendable: spendableBudget, total: totalBudget } = splitBudgetBySpendable(categoryLimits);
+    const hasIncome = monthlyIncome > 0;
+    const unallocated = monthlyIncome - totalBudget;
+    const overIncome = hasIncome && unallocated < 0;
+    const accent = overIncome ? C.amber : C.emerald;
+    const budgetedPct = hasIncome ? Math.max(0, Math.min(100, (Math.min(totalBudget, monthlyIncome) / monthlyIncome) * 100)) : 0;
+    const leftPct = Math.max(0, 100 - budgetedPct);
+
+    const renderRow = (categoryName: string, emoji: string) => {
+        const amount = categoryLimits[categoryName] || 0;
+        const isFocused = focusedCategory === categoryName;
+        const spend = lastMonthSpend[categoryName] ?? 0;
+        // With no limit set there is nothing to fill against — an empty track
+        // next to "£224 last mo" reads as "you spend here, you budgeted nothing",
+        // which is the truth. A full green bar would imply they were on target.
+        const overspent = amount > 0 && spend > amount;
+        const usagePct = amount > 0 ? Math.min(100, (spend / amount) * 100) : 0;
+
+        return (
+            <View
+                key={categoryName}
+                style={[styles.row, isFocused && styles.rowFocused]}
+            >
+                <View style={styles.rowTop}>
+                    <View style={styles.emojiTile}>
+                        <Text style={styles.emoji}>{emoji}</Text>
+                    </View>
+                    <View style={styles.rowLabels}>
+                        <Text style={styles.categoryName} numberOfLines={1}>{categoryName}</Text>
+                        <Text style={styles.weeklyText}>
+                            {amount > 0
+                                ? `≈ ${money(weeklyFromMonthly(amount))}/wk`
+                                : 'No budget set'}
+                        </Text>
+                    </View>
+
+                    <View style={styles.inputWrapper}>
+                        {/* Sits inside the field's padding — must never eat a tap
+                            aimed at the input behind it. */}
+                        <Text
+                            pointerEvents="none"
+                            style={[styles.currencyPrefix, isFocused && styles.currencyPrefixFocused]}
+                        >
+                            {currencySymbol}
+                        </Text>
+                        <TextInput
+                            style={[
+                                styles.input,
+                                { paddingLeft: 14 + currencySymbol.length * 8 },
+                                isFocused && styles.inputFocused,
+                            ]}
+                            value={amount > 0 ? amount.toString() : ''}
+                            onChangeText={(text) => handleLimitChange(categoryName, text)}
+                            placeholder="0"
+                            placeholderTextColor="#3A3A3A"
+                            keyboardType="decimal-pad"
+                            returnKeyType="done"
+                            onSubmitEditing={() => Keyboard.dismiss()}
+                            onFocus={() => setFocusedCategory(categoryName)}
+                            onBlur={() => setFocusedCategory((current) => (current === categoryName ? null : current))}
+                            accessibilityLabel={`${categoryName} ${translateUiString('monthly budget limit, in')} ${currencySymbol}`}
+                        />
+                    </View>
+                </View>
+
+                {spend > 0 && (
+                    <View style={styles.usageRow}>
+                        <View style={styles.usageTrack}>
+                            <View
+                                style={[
+                                    styles.usageFill,
+                                    { width: `${usagePct}%`, backgroundColor: overspent ? C.amber : 'rgba(16,185,129,0.75)' },
+                                ]}
+                            />
+                        </View>
+                        <Text style={[styles.usageLabel, overspent && styles.usageLabelHot]}>
+                            {money(spend)} last mo
+                        </Text>
+                    </View>
+                )}
+            </View>
+        );
+    };
 
     return (
         <Modal
@@ -381,19 +545,105 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
             onRequestClose={onClose}
         >
             <View style={styles.container}>
+                <View style={styles.grabber} />
+
                 <View style={styles.header}>
-                    <Text style={styles.title}>{tm('budget_edit_title')}</Text>
-                    <Pressable onPress={onClose} hitSlop={20}>
-                        <X size={24} color="#666" />
+                    {/* Two lines: the no-paycheck variant ("How far does your money
+                        need to stretch?") is a full sentence and clipped at one. */}
+                    <Text style={styles.title} numberOfLines={2}>{tm('budget_edit_title')}</Text>
+                    <Pressable
+                        onPress={onClose}
+                        hitSlop={16}
+                        style={styles.closeBtn}
+                        accessibilityRole="button"
+                        accessibilityLabel="Close"
+                    >
+                        <X size={16} color={C.muted} />
                     </Pressable>
                 </View>
 
                 {loading ? (
                     <View style={styles.loadingContainer}>
-                        <ActivityIndicator size="large" color="#10B981" />
+                        <ActivityIndicator size="large" color={C.emerald} />
                     </View>
                 ) : (
                     <View style={{ flex: 1 }}>
+                        {/* Summary stays pinned above the list: the whole point of
+                            this sheet is watching the total move as you type. */}
+                        <View style={styles.summaryWrap}>
+                            <View style={[
+                                styles.summaryCard,
+                                {
+                                    backgroundColor: overIncome ? 'rgba(245,158,11,0.07)' : 'rgba(16,185,129,0.07)',
+                                    borderColor: overIncome ? 'rgba(245,158,11,0.32)' : 'rgba(16,185,129,0.28)',
+                                },
+                            ]}>
+                                <View style={styles.summaryTop}>
+                                    <View style={styles.summaryLeft}>
+                                        <Text style={styles.eyebrow}>TOTAL BUDGETED</Text>
+                                        {/* Keyed by content: on Fabric an auto-fit Text
+                                            that has shrunk once never grows back, so a
+                                            long total would permanently shrink the
+                                            headline. Remounting per value avoids it. */}
+                                        <Text
+                                            key={money(totalBudget)}
+                                            style={[styles.summaryTotal, { color: overIncome ? C.amberLight : C.emeraldLight }]}
+                                            numberOfLines={1}
+                                            adjustsFontSizeToFit
+                                            minimumFontScale={0.6}
+                                        >
+                                            {money(totalBudget)}
+                                        </Text>
+                                        {hasIncome && (
+                                            <Text style={styles.summarySub}>
+                                                of <Text style={styles.summarySubMono}>{money(monthlyIncome)}</Text> income
+                                            </Text>
+                                        )}
+                                    </View>
+
+                                    {hasIncome && (
+                                        <View style={styles.summaryRight}>
+                                            <View style={[
+                                                styles.pill,
+                                                {
+                                                    backgroundColor: overIncome ? 'rgba(245,158,11,0.12)' : 'rgba(16,185,129,0.12)',
+                                                    borderColor: overIncome ? 'rgba(245,158,11,0.35)' : 'rgba(167,243,208,0.25)',
+                                                },
+                                            ]}>
+                                                <Text style={[styles.pillText, { color: overIncome ? C.amberLight : C.mint }]}>
+                                                    {money(Math.abs(unallocated))}
+                                                </Text>
+                                            </View>
+                                            <Text style={styles.pillCaption}>
+                                                {overIncome ? 'over income' : 'unallocated'}
+                                            </Text>
+                                        </View>
+                                    )}
+                                </View>
+
+                                {hasIncome && (
+                                    <>
+                                        <View style={styles.allocTrack}>
+                                            <View style={{ width: `${budgetedPct}%`, backgroundColor: accent }} />
+                                            {!overIncome && (
+                                                <View style={{ width: `${leftPct}%`, backgroundColor: 'rgba(167,243,208,0.35)' }} />
+                                            )}
+                                        </View>
+                                        <View style={styles.allocLabels}>
+                                            <Text style={styles.allocLabel}>
+                                                BUDGETED {Math.round((totalBudget / monthlyIncome) * 100)}%
+                                            </Text>
+                                            <Text style={styles.allocLabel}>
+                                                {overIncome
+                                                    ? 'NOTHING LEFT'
+                                                    : `UNALLOCATED ${Math.round((unallocated / monthlyIncome) * 100)}%`}
+                                            </Text>
+                                        </View>
+                                    </>
+                                )}
+                            </View>
+                        </View>
+
                         <KeyboardAvoidingView
                             behavior={Platform.OS === 'ios' ? 'padding' : undefined}
                             style={{ flex: 1 }}
@@ -404,96 +654,114 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
                                 showsVerticalScrollIndicator={false}
                                 keyboardShouldPersistTaps="handled"
                             >
-                                <Text style={styles.subtitle}>Set a monthly limit for each category — or build one from how you actually spend.</Text>
-
                                 <Pressable
-                                    style={[styles.buildBtn, building && styles.buildBtnDisabled]}
+                                    style={[
+                                        styles.buildCard,
+                                        {
+                                            backgroundColor: builtFromSpending ? 'rgba(16,185,129,0.14)' : 'rgba(16,185,129,0.08)',
+                                            borderColor: builtFromSpending ? 'rgba(16,185,129,0.55)' : 'rgba(16,185,129,0.35)',
+                                        },
+                                        building && styles.buildCardDisabled,
+                                    ]}
                                     onPress={handleBuildFromSpending}
                                     disabled={building}
                                     accessibilityRole="button"
                                     accessibilityLabel="Build budget from my recent spending"
                                     accessibilityHint="Audits up to 12 months of transactions and fills in realistic category limits with a savings target"
                                 >
-                                    {building ? (
-                                        <ActivityIndicator color="#10B981" />
-                                    ) : (
-                                        <>
-                                            <Sparkles size={18} color="#10B981" />
-                                            <Text style={styles.buildBtnText}>Build from my spending</Text>
-                                        </>
-                                    )}
+                                    <View style={styles.buildIconTile}>
+                                        <Sparkles size={17} color={C.emeraldLight} />
+                                    </View>
+                                    <View style={styles.buildTextCol}>
+                                        <Text style={styles.buildTitle}>
+                                            {builtFromSpending ? 'Budget built from your spending' : 'Build from spending'}
+                                        </Text>
+                                        <Text style={styles.buildBody}>
+                                            {builtFromSpending && auditNote
+                                                ? auditNote
+                                                : 'Stash sets each category from how you actually spend — takes a second.'}
+                                        </Text>
+                                    </View>
+                                    <View style={styles.buildChevron}>
+                                        {building ? (
+                                            <ActivityIndicator size="small" color={C.emeraldLight} />
+                                        ) : builtFromSpending ? (
+                                            <Check size={17} color={C.emeraldLight} />
+                                        ) : (
+                                            <ChevronRight size={18} color={C.emeraldLight} />
+                                        )}
+                                    </View>
                                 </Pressable>
 
-                                {auditNote ? (
+                                {/* Advice that ISN'T an applied build (errors, "not
+                                    enough history", a restructure rationale) keeps
+                                    its own card — the CTA above must not claim the
+                                    form changed when it didn't. */}
+                                {auditNote && !builtFromSpending ? (
                                     <View style={styles.noteCard} accessible accessibilityLabel={auditNote}>
                                         <Text style={styles.noteText}>{auditNote}</Text>
                                     </View>
                                 ) : null}
 
-                                <View style={styles.list}>
-                                    {CATEGORIES.map((cat) => (
-                                        <View key={cat.name} style={[
-                                            styles.row,
-                                            focusedCategory === cat.name && styles.rowFocused
-                                        ]}>
-                                            <View style={styles.categoryInfo}>
-                                                <Text style={styles.emoji}>{cat.emoji}</Text>
-                                                <View>
-                                                    <Text style={styles.categoryName}>{cat.name}</Text>
-                                                    <Text style={styles.weeklyText}>
-                                                        ~{formatMoney(Number(calculateWeekly(categoryLimits[cat.name] || 0)), currencyCode as CurrencyCode)}/wk
-                                                    </Text>
-                                                </View>
+                                {GROUPS.map(({ bucket, label }) => {
+                                    const cats = CATEGORIES.filter((c) => bucketForCategory(c.name) === bucket);
+                                    if (cats.length === 0) return null;
+                                    const groupTotal = cats.reduce((sum, c) => sum + (categoryLimits[c.name] || 0), 0);
+                                    return (
+                                        <View key={bucket} style={styles.group}>
+                                            <View style={styles.groupHeader}>
+                                                <Text style={styles.eyebrow}>{label}</Text>
+                                                <Text style={styles.groupTotal}>{money(groupTotal)}</Text>
                                             </View>
-
-                                            <View style={styles.inputWrapper}>
-                                                <Text style={styles.currencyPrefix}>{currencySymbol}</Text>
-                                                <TextInput
-                                                    style={styles.input}
-                                                    value={categoryLimits[cat.name] > 0 ? categoryLimits[cat.name].toString() : ''}
-                                                    onChangeText={(text) => handleLimitChange(cat.name, text)}
-                                                    placeholder="0"
-                                                    placeholderTextColor="#444"
-                                                    keyboardType="decimal-pad"
-                                                    returnKeyType="done"
-                                                    onSubmitEditing={() => Keyboard.dismiss()}
-                                                    onFocus={() => setFocusedCategory(cat.name)}
-                                                    onBlur={() => setFocusedCategory(null)}
-                                                    inputAccessoryViewID="doneButton"
-                                                    accessibilityLabel={`${cat.name} ${translateUiString('monthly budget limit, in')} ${currencySymbol}`}
-                                                />
+                                            <View style={styles.groupRows}>
+                                                {cats.map((c) => renderRow(c.name, c.emoji))}
                                             </View>
                                         </View>
-                                    ))}
-                                </View>
-                            </ScrollView>
+                                    );
+                                })}
 
-                            <KeyboardDoneBar nativeID="doneButton" />
+                                <Text style={styles.disclaimer}>
+                                    Limits apply from now on — this month&apos;s spending still counts toward them.
+                                </Text>
+                            </ScrollView>
 
                             {/* Footer with Total and Save */}
                             {!keyboardVisible && (
                                 <View style={styles.footer}>
-                                    {savingsBudget > 0 && (
-                                        <View style={styles.savingsRow}>
-                                            <Text style={styles.savingsLabel}>💰 Savings (set aside)</Text>
-                                            <Text style={styles.savingsAmount}>
-                                                {formatMoney(savingsBudget, currencyCode as CurrencyCode)}
-                                            </Text>
-                                        </View>
-                                    )}
-                                    <View style={styles.totalRow}>
-                                        <Text style={styles.totalLabel}>{tm('budget_total_to_spend')}</Text>
-                                        <Text style={styles.totalAmount}>{formatMoney(spendableBudget, currencyCode as CurrencyCode)}</Text>
+                                    <View style={styles.footerMeta}>
+                                        <Text
+                                            style={[
+                                                styles.footerNote,
+                                                { color: overIncome ? C.amberLight : hasIncome ? C.mint : C.muted },
+                                            ]}
+                                            numberOfLines={1}
+                                        >
+                                            {hasIncome
+                                                ? overIncome
+                                                    ? `${money(Math.abs(unallocated))} over income`
+                                                    : `${money(unallocated)} unallocated`
+                                                : tm('budget_total_to_spend')}
+                                        </Text>
+                                        <Text style={styles.footerRatio} numberOfLines={1}>
+                                            {hasIncome ? `${money(totalBudget)} / ${money(monthlyIncome)}` : money(spendableBudget)}
+                                        </Text>
                                     </View>
                                     <Pressable
-                                        style={[styles.saveBtn, saving && styles.saveBtnDisabled]}
+                                        style={({ pressed }) => [
+                                            styles.saveBtn,
+                                            { backgroundColor: accent },
+                                            pressed && styles.saveBtnPressed,
+                                            saving && styles.saveBtnDisabled,
+                                        ]}
                                         onPress={handleSaveAll}
                                         disabled={saving}
+                                        accessibilityRole="button"
+                                        accessibilityLabel="Save budget"
                                     >
                                         {saving ? (
                                             <ActivityIndicator color="#000" />
                                         ) : (
-                                            <Text style={styles.saveBtnText}>Save All Budgets</Text>
+                                            <Text style={styles.saveBtnText}>Save budget</Text>
                                         )}
                                     </Pressable>
                                 </View>
@@ -518,198 +786,391 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#1F2937',
+        backgroundColor: C.sheet,
+    },
+    grabber: {
+        width: 36,
+        height: 5,
+        borderRadius: 999,
+        backgroundColor: C.stroke,
+        alignSelf: 'center',
+        marginTop: 10,
     },
     header: {
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
+        gap: 12,
         paddingHorizontal: 20,
-        paddingTop: 20,
-        paddingBottom: 20,
-        borderBottomWidth: 1,
-        borderBottomColor: '#1A1A1A',
+        paddingTop: 14,
+        paddingBottom: 14,
     },
     title: {
-        fontSize: 18,
+        flex: 1,
+        fontSize: 20,
+        lineHeight: 25,
         fontWeight: '700',
-        color: '#fff',
+        color: C.text,
+        letterSpacing: -0.2,
         fontFamily: 'Inter_700Bold',
+    },
+    closeBtn: {
+        width: 30,
+        height: 30,
+        borderRadius: 999,
+        backgroundColor: C.panel,
+        borderWidth: 1,
+        borderColor: C.stroke,
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     loadingContainer: {
         flex: 1,
         justifyContent: 'center',
         alignItems: 'center',
     },
+
+    // ── Summary ──────────────────────────────────────────────────────────────
+    summaryWrap: {
+        paddingHorizontal: 20,
+        paddingBottom: 16,
+    },
+    summaryCard: {
+        borderRadius: 16,
+        borderWidth: 1,
+        paddingHorizontal: 16,
+        paddingTop: 14,
+        paddingBottom: 13,
+    },
+    summaryTop: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        justifyContent: 'space-between',
+        gap: 16,
+    },
+    summaryLeft: {
+        flex: 1,
+        minWidth: 0,
+    },
+    eyebrow: {
+        fontSize: 11,
+        fontWeight: '700',
+        letterSpacing: 0.8,
+        color: C.muted,
+        fontFamily: 'Inter_700Bold',
+    },
+    summaryTotal: {
+        marginTop: 7,
+        fontSize: 32,
+        fontFamily: 'JetBrainsMono_700Bold',
+    },
+    summarySub: {
+        marginTop: 8,
+        fontSize: 12.5,
+        color: C.muted,
+        fontFamily: 'Inter_400Regular',
+    },
+    summarySubMono: {
+        color: C.muted,
+        fontFamily: 'JetBrainsMono_700Bold',
+        fontSize: 12.5,
+    },
+    summaryRight: {
+        alignItems: 'flex-end',
+        gap: 8,
+        paddingTop: 2,
+    },
+    pill: {
+        paddingHorizontal: 11,
+        paddingVertical: 6,
+        borderRadius: 999,
+        borderWidth: 1,
+    },
+    pillText: {
+        fontSize: 13,
+        fontFamily: 'JetBrainsMono_700Bold',
+    },
+    pillCaption: {
+        fontSize: 11,
+        fontWeight: '600',
+        letterSpacing: 0.4,
+        color: C.dim,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    allocTrack: {
+        marginTop: 14,
+        height: 6,
+        borderRadius: 999,
+        backgroundColor: C.well,
+        overflow: 'hidden',
+        flexDirection: 'row',
+    },
+    allocLabels: {
+        marginTop: 8,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+    },
+    allocLabel: {
+        fontSize: 11,
+        fontWeight: '600',
+        letterSpacing: 0.4,
+        color: C.dim,
+        fontFamily: 'Inter_600SemiBold',
+    },
+
+    // ── List ─────────────────────────────────────────────────────────────────
     scrollView: {
         flex: 1,
     },
     scrollContent: {
-        padding: 20,
-        paddingBottom: 100, // Add bottom padding for scrolling above accessory
+        paddingHorizontal: 20,
+        paddingBottom: 28,
     },
-    subtitle: {
-        fontSize: 14,
-        color: '#888',
-        marginBottom: 16,
-        fontFamily: 'Inter_400Regular',
-    },
-    buildBtn: {
+    buildCard: {
         flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'center',
-        gap: 8,
-        backgroundColor: '#10B98115',
-        borderWidth: 1,
-        borderColor: '#10B98155',
+        gap: 12,
+        paddingVertical: 13,
+        paddingHorizontal: 14,
         borderRadius: 12,
-        paddingVertical: 14,
-        marginBottom: 16,
+        borderWidth: 1,
     },
-    buildBtnDisabled: {
-        opacity: 0.6,
+    buildCardDisabled: {
+        opacity: 0.7,
     },
-    buildBtnText: {
-        color: '#10B981',
-        fontSize: 15,
+    buildIconTile: {
+        width: 34,
+        height: 34,
+        borderRadius: 11,
+        backgroundColor: 'rgba(16,185,129,0.14)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    buildTextCol: {
+        flex: 1,
+        minWidth: 0,
+    },
+    buildTitle: {
+        fontSize: 14.5,
         fontWeight: '600',
+        color: C.text,
+        letterSpacing: -0.1,
         fontFamily: 'Inter_600SemiBold',
     },
-    noteCard: {
-        backgroundColor: '#10B98112',
-        borderRadius: 12,
-        padding: 14,
-        marginBottom: 16,
-    },
-    noteText: {
-        color: '#A7F3D0',
-        fontSize: 13,
-        lineHeight: 19,
+    buildBody: {
+        marginTop: 3,
+        fontSize: 12,
+        lineHeight: 17,
+        color: C.muted,
         fontFamily: 'Inter_400Regular',
     },
-    list: {
-        gap: 12,
+    buildChevron: {
+        width: 18,
+        alignItems: 'center',
+        justifyContent: 'center',
     },
-    row: {
+    noteCard: {
+        marginTop: 10,
+        backgroundColor: 'rgba(245,158,11,0.09)',
+        borderWidth: 1,
+        borderColor: 'rgba(245,158,11,0.28)',
+        borderRadius: 12,
+        padding: 13,
+    },
+    noteText: {
+        color: '#FDE68A',
+        fontSize: 12.5,
+        lineHeight: 18,
+        fontFamily: 'Inter_400Regular',
+    },
+    group: {
+        marginTop: 22,
+    },
+    groupHeader: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        backgroundColor: '#1A1A1A',
-        borderRadius: 16,
-        padding: 16,
+        paddingHorizontal: 4,
+        paddingBottom: 10,
+    },
+    groupTotal: {
+        fontSize: 12,
+        color: C.dim,
+        fontFamily: 'JetBrainsMono_700Bold',
+    },
+    groupRows: {
+        gap: 8,
+    },
+    row: {
+        paddingTop: 12,
+        paddingHorizontal: 13,
+        paddingBottom: 13,
+        borderRadius: 14,
+        backgroundColor: 'rgba(17,24,39,0.55)',
         borderWidth: 1,
-        borderColor: '#1A1A1A',
+        borderColor: C.hairline,
     },
     rowFocused: {
-        borderColor: '#10B981',
-        backgroundColor: '#161616',
+        backgroundColor: C.panel,
+        borderColor: 'rgba(16,185,129,0.55)',
+        ...Platform.select({
+            ios: {
+                shadowColor: C.emerald,
+                shadowOpacity: 0.35,
+                shadowRadius: 12,
+                shadowOffset: { width: 0, height: 6 },
+            },
+            android: { elevation: 3 },
+        }),
     },
-    categoryInfo: {
+    rowTop: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 12,
     },
+    emojiTile: {
+        width: 38,
+        height: 38,
+        borderRadius: 12,
+        backgroundColor: C.well,
+        borderWidth: 1,
+        borderColor: C.hairline,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
     emoji: {
-        fontSize: 24,
+        fontSize: 17,
+    },
+    rowLabels: {
+        flex: 1,
+        minWidth: 0,
     },
     categoryName: {
-        color: '#fff',
+        color: C.text,
         fontSize: 15,
         fontWeight: '600',
+        letterSpacing: -0.1,
         fontFamily: 'Inter_600SemiBold',
     },
     weeklyText: {
-        color: '#666',
+        marginTop: 2,
+        color: C.dim,
         fontSize: 12,
         fontFamily: 'Inter_400Regular',
-        marginTop: 2,
     },
     inputWrapper: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        backgroundColor: '#000',
-        borderRadius: 8,
-        paddingHorizontal: 10,
-        paddingVertical: 8,
-        minWidth: 80,
+        justifyContent: 'center',
     },
     currencyPrefix: {
-        color: '#666',
-        fontSize: 16,
-        fontWeight: '600',
-        marginRight: 4,
+        position: 'absolute',
+        left: 11,
+        zIndex: 1,
+        color: C.dim,
+        fontSize: 14,
+        fontFamily: 'JetBrainsMono_700Bold',
+    },
+    currencyPrefixFocused: {
+        color: C.muted,
     },
     input: {
-        color: '#fff',
-        fontSize: 16,
-        fontWeight: '600',
-        fontFamily: 'Inter_600SemiBold',
-        minWidth: 40,
-        textAlign: 'right',
-        padding: 0,
-    },
-    footer: {
-        padding: 20,
-        paddingBottom: Platform.OS === 'ios' ? 40 : 20,
-        borderTopWidth: 1,
-        borderTopColor: '#1A1A1A',
-        backgroundColor: '#1F2937',
-    },
-    totalRow: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        marginBottom: 16,
-    },
-    savingsRow: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        marginBottom: 8,
-    },
-    savingsLabel: {
-        color: '#999',
-        fontSize: 13,
-        fontFamily: 'Inter_500Medium',
-    },
-    savingsAmount: {
-        color: '#A7F3D0',
+        width: 112,
+        paddingVertical: 9,
+        paddingRight: 12,
+        borderRadius: 12,
+        backgroundColor: '#000',
+        borderWidth: 1,
+        borderColor: '#222222',
+        color: C.text,
         fontSize: 15,
+        fontFamily: 'JetBrainsMono_700Bold',
+        textAlign: 'right',
+    },
+    inputFocused: {
+        borderColor: C.emerald,
+    },
+    usageRow: {
+        marginTop: 11,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 9,
+    },
+    usageTrack: {
+        flex: 1,
+        height: 3,
+        borderRadius: 999,
+        backgroundColor: C.well,
+        overflow: 'hidden',
+    },
+    usageFill: {
+        height: '100%',
+        borderRadius: 999,
+    },
+    usageLabel: {
+        fontSize: 11,
+        letterSpacing: 0.2,
+        color: C.dim,
+        fontFamily: 'Inter_500Medium',
+    },
+    usageLabelHot: {
+        color: C.amberLight,
+    },
+    disclaimer: {
+        marginTop: 18,
+        textAlign: 'center',
+        fontSize: 11.5,
+        lineHeight: 17,
+        color: C.dim,
+        paddingHorizontal: 18,
+        fontFamily: 'Inter_400Regular',
+    },
+
+    // ── Footer ───────────────────────────────────────────────────────────────
+    footer: {
+        paddingHorizontal: 20,
+        paddingTop: 12,
+        paddingBottom: Platform.OS === 'ios' ? 34 : 20,
+        borderTopWidth: 1,
+        borderTopColor: C.stroke,
+        backgroundColor: C.sheet,
+    },
+    footerMeta: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        gap: 12,
+        paddingHorizontal: 2,
+        paddingBottom: 10,
+    },
+    footerNote: {
+        flexShrink: 1,
+        fontSize: 12.5,
         fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
     },
-    totalLabel: {
-        color: '#999',
-        fontSize: 14,
-        fontFamily: 'Inter_500Medium',
-    },
-    totalAmount: {
-        color: '#10B981',
-        fontSize: 24,
-        fontWeight: '700',
-        fontFamily: 'Inter_700Bold',
+    footerRatio: {
+        fontSize: 12.5,
+        color: C.dim,
+        fontFamily: 'JetBrainsMono_700Bold',
     },
     saveBtn: {
-        backgroundColor: '#10B981',
-        paddingVertical: 16,
+        paddingVertical: 15,
         borderRadius: 12,
         alignItems: 'center',
+    },
+    saveBtnPressed: {
+        opacity: 0.9,
+        transform: [{ scale: 0.985 }],
     },
     saveBtnDisabled: {
         opacity: 0.7,
     },
     saveBtnText: {
         color: '#000',
-        fontSize: 16,
-        fontWeight: '600',
-        fontFamily: 'Inter_600SemiBold',
-    },
-    accessory: {
-        backgroundColor: '#1A1A1A',
-        padding: 12,
-        alignItems: 'flex-end',
-        borderTopWidth: 1,
-        borderTopColor: '#333',
+        fontSize: 15.5,
+        fontWeight: '700',
+        letterSpacing: -0.1,
+        fontFamily: 'Inter_700Bold',
     },
     androidAccessory: {
         position: 'absolute',
@@ -727,7 +1188,7 @@ const styles = StyleSheet.create({
         paddingHorizontal: 16,
     },
     accessoryText: {
-        color: '#10B981',
+        color: C.emerald,
         fontSize: 16,
         fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
