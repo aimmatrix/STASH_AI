@@ -59,6 +59,65 @@ function randomKey(): string {
     return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+// ----------------------------------------------------------------------------
+// Safety check — chore proofs are visible to every member of the family group,
+// so they go through the same Gemini moderation the profile picture uses
+// (`validate-avatar`, context 'chore_proof').
+//
+// Policy: block ONLY on an explicit unsafe verdict. Network failure, rate
+// limiting, 5xx, or a degraded (classifier-unavailable) response all let the
+// upload through — a broken classifier must never brick a teenager's chore
+// submission. The edge function already fails open on its side; this is the
+// second half of the same contract.
+// ----------------------------------------------------------------------------
+
+/** Mime types the validate-avatar edge function accepts. Others skip the check. */
+const MODERATED_MIME = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif']);
+/** validate-avatar rejects payloads over 2 MB (413), well under our 10 MB cap. */
+const MODERATION_MAX_BYTES = 2 * 1024 * 1024;
+
+export const UNSAFE_PROOF_MESSAGE = "This photo can't be used as chore proof. Please choose a different one.";
+
+async function assertProofIsSafe(b64: string, mime: string, byteLength: number): Promise<void> {
+    if (!MODERATED_MIME.has(mime)) {
+        console.warn(`[choreProofs] ${mime} is not moderatable — skipping safety check`);
+        return;
+    }
+    // expo-image-manipulator is not a dependency, so there is no clean way to
+    // downscale for the 2 MB moderation cap. Rather than block a legitimate
+    // upload we skip the check and log it. If a compressor is added later, resize
+    // here instead of returning.
+    if (byteLength > MODERATION_MAX_BYTES) {
+        console.warn(`[choreProofs] photo is ${byteLength}B (> ${MODERATION_MAX_BYTES}B) — skipping safety check`);
+        return;
+    }
+
+    let data: unknown;
+    try {
+        const res = await supabase.functions.invoke('validate-avatar', {
+            body: { image_base64: b64, mime_type: mime, context: 'chore_proof' },
+        });
+        // Non-2xx (429 / 400 / 413 / 5xx) surfaces here with data === null. The
+        // unsafe verdict is a 200, so it never lands in this branch.
+        if (res.error) {
+            console.warn('[choreProofs] safety check unavailable — allowing upload:', res.error.message);
+            return;
+        }
+        data = res.data;
+    } catch (e) {
+        console.warn('[choreProofs] safety check threw — allowing upload:', e instanceof Error ? e.message : String(e));
+        return;
+    }
+
+    const result = data as { ok?: boolean; reason?: string } | null;
+    if (result?.ok === false && result.reason === 'unsafe') {
+        throw new Error(UNSAFE_PROOF_MESSAGE);
+    }
+    if (result?.ok !== true) {
+        console.warn('[choreProofs] unexpected safety response — allowing upload:', JSON.stringify(result)?.slice(0, 200));
+    }
+}
+
 /** Launch the photo library (falls back to the Files picker). Returns null if cancelled. */
 export async function pickProofImage(): Promise<PickedProof | null> {
     const ImagePicker = loadImagePicker();
@@ -92,7 +151,7 @@ export async function pickProofImage(): Promise<PickedProof | null> {
 /**
  * Upload one picked proof image to the chore's folder and return its
  * storage path for persisting via `submit_family_chore_proof`. Throws on
- * read/size/upload failure so the caller can surface a single alert.
+ * read/size/moderation/upload failure so the caller can surface a single alert.
  */
 export async function uploadChoreProof(choreId: string, file: PickedProof): Promise<{ path: string }> {
     const b64 = await FileSystem.readAsStringAsync(file.uri, {
@@ -106,6 +165,11 @@ export async function uploadChoreProof(choreId: string, file: PickedProof): Prom
     }
 
     const contentType = file.mime ?? 'image/jpeg';
+
+    // Moderate BEFORE the object exists in the bucket — throws on an explicit
+    // unsafe verdict, which the caller surfaces as a single alert.
+    await assertProofIsSafe(b64, contentType, bytes.length);
+
     const path = `${choreId}/${randomKey()}.${extFor(file)}`;
 
     const { error } = await supabase.storage.from(BUCKET).upload(path, bytes, {
