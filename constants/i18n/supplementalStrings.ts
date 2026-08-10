@@ -9,6 +9,15 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    // Roast heat slider redesign (2026-08-10)
+    "How hot should the roast be?": "ما مدى قسوة التحميص؟",
+    "A gentle nudge.": "وخزة لطيفة.",
+    "Receipts attached. Politely highlighted.": "الفواتير مرفقة. ومظللة بلطف.",
+    "You asked for this. Twice.": "أنت طلبت هذا. مرتين.",
+    "Hope you weren't emotionally attached to that takeaway habit.": "أتمنى ألا تكون مرتبطًا عاطفيًا بعادة الطعام الجاهز.",
+    "Roast me gently": "حمّصني بلطف",
+    "Bring the heat": "أشعل النار",
+    "Show no mercy": "بلا رحمة",
     // Roast heat + What-Stash-does deck (2026-08-08)
     "Roast intensity": "شدة التحميص",
     "Swipe up or down to change how hard Atlas roasts you": "اسحب لأعلى أو لأسفل لتغيير مدى قسوة تحميص Atlas لك",
@@ -2181,6 +2190,15 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "That email is already registered to another account.": "هذا البريد الإلكتروني مسجَّل بالفعل لحساب آخر.",
   },
   "de": {
+    // Roast heat slider redesign (2026-08-10)
+    "How hot should the roast be?": "Wie heiß soll der Roast werden?",
+    "A gentle nudge.": "Ein sanfter Schubs.",
+    "Receipts attached. Politely highlighted.": "Belege beigefügt. Höflich markiert.",
+    "You asked for this. Twice.": "Du hast darum gebeten. Zweimal.",
+    "Hope you weren't emotionally attached to that takeaway habit.": "Hoffentlich hingst du nicht emotional an deiner Lieferdienst-Gewohnheit.",
+    "Roast me gently": "Sei sanft mit mir",
+    "Bring the heat": "Mach es heiß",
+    "Show no mercy": "Zeig keine Gnade",
     // Roast heat + What-Stash-does deck (2026-08-08)
     "Roast intensity": "Röst-Intensität",
     "Swipe up or down to change how hard Atlas roasts you": "Wische nach oben oder unten, um einzustellen, wie hart Atlas dich röstet",
@@ -4358,6 +4376,15 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "That email is already registered to another account.": "Diese E-Mail ist bereits bei einem anderen Konto registriert.",
   },
   "fr": {
+    // Roast heat slider redesign (2026-08-10)
+    "How hot should the roast be?": "À quel point le roast doit-il chauffer ?",
+    "A gentle nudge.": "Un petit coup de coude.",
+    "Receipts attached. Politely highlighted.": "Reçus à l'appui. Surlignés poliment.",
+    "You asked for this. Twice.": "Tu l'as demandé. Deux fois.",
+    "Hope you weren't emotionally attached to that takeaway habit.": "J'espère que tu n'étais pas attaché à cette habitude de plats à emporter.",
+    "Roast me gently": "Vas-y doucement",
+    "Bring the heat": "Monte la température",
+    "Show no mercy": "Sois sans pitié",
     // Roast heat + What-Stash-does deck (2026-08-08)
     "Roast intensity": "Intensité du roast",
     "Swipe up or down to change how hard Atlas roasts you": "Balayez vers le haut ou le bas pour régler la férocité du roast d'Atlas",
@@ -6536,6 +6563,15 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "That email is already registered to another account.": "Cet e-mail est déjà enregistré pour un autre compte.",
   },
   "es": {
+    // Roast heat slider redesign (2026-08-10)
+    "How hot should the roast be?": "¿Cuánto debe quemar el roast?",
+    "A gentle nudge.": "Un empujoncito suave.",
+    "Receipts attached. Politely highlighted.": "Recibos adjuntos. Subrayados con educación.",
+    "You asked for this. Twice.": "Tú lo pediste. Dos veces.",
+    "Hope you weren't emotionally attached to that takeaway habit.": "Espero que no le tuvieras cariño a esa costumbre de pedir comida a domicilio.",
+    "Roast me gently": "Sé suave conmigo",
+    "Bring the heat": "Sube la temperatura",
+    "Show no mercy": "Sin piedad",
     // Roast heat + What-Stash-does deck (2026-08-08)
     "Roast intensity": "Intensidad del roast",
     "Swipe up or down to change how hard Atlas roasts you": "Desliza hacia arriba o abajo para ajustar la dureza del roast de Atlas",
@@ -8714,6 +8750,15 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "That email is already registered to another account.": "Ese correo ya está registrado en otra cuenta.",
   },
   "it": {
+    // Roast heat slider redesign (2026-08-10)
+    "How hot should the roast be?": "Quanto deve scottare il roast?",
+    "A gentle nudge.": "Una spintarella gentile.",
+    "Receipts attached. Politely highlighted.": "Scontrini allegati. Evidenziati con garbo.",
+    "You asked for this. Twice.": "L'hai chiesto tu. Due volte.",
+    "Hope you weren't emotionally attached to that takeaway habit.": "Spero che non fossi affezionato a quell'abitudine del cibo d'asporto.",
+    "Roast me gently": "Vacci piano",
+    "Bring the heat": "Alza la fiamma",
+    "Show no mercy": "Nessuna pietà",
     // Roast heat + What-Stash-does deck (2026-08-08)
     "Roast intensity": "Intensità del roast",
     "Swipe up or down to change how hard Atlas roasts you": "Scorri su o giù per regolare quanto sarà duro il roast di Atlas",
@@ -10891,6 +10936,15 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "That email is already registered to another account.": "Questa email è già registrata su un altro account.",
   },
   "nl": {
+    // Roast heat slider redesign (2026-08-10)
+    "How hot should the roast be?": "Hoe heet mag de roast worden?",
+    "A gentle nudge.": "Een vriendelijk duwtje.",
+    "Receipts attached. Politely highlighted.": "Bonnetjes bijgevoegd. Netjes gemarkeerd.",
+    "You asked for this. Twice.": "Je vroeg erom. Twee keer.",
+    "Hope you weren't emotionally attached to that takeaway habit.": "Hopelijk was je niet emotioneel gehecht aan die afhaalgewoonte.",
+    "Roast me gently": "Wees zachtaardig",
+    "Bring the heat": "Voer de hitte op",
+    "Show no mercy": "Geen genade",
     // Roast heat + What-Stash-does deck (2026-08-08)
     "Roast intensity": "Roast-intensiteit",
     "Swipe up or down to change how hard Atlas roasts you": "Veeg omhoog of omlaag om te bepalen hoe hard Atlas je roast",
@@ -13069,6 +13123,15 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "That email is already registered to another account.": "Dit e-mailadres is al bij een ander account geregistreerd.",
   },
   "tr": {
+    // Roast heat slider redesign (2026-08-10)
+    "How hot should the roast be?": "Roast ne kadar acımasız olsun?",
+    "A gentle nudge.": "Nazik bir dürtme.",
+    "Receipts attached. Politely highlighted.": "Fişler ekli. Kibarca işaretlendi.",
+    "You asked for this. Twice.": "Sen istedin. Hem de iki kez.",
+    "Hope you weren't emotionally attached to that takeaway habit.": "Umarım o paket yemek alışkanlığına duygusal olarak bağlı değildin.",
+    "Roast me gently": "Nazikçe eleştir",
+    "Bring the heat": "Ateşi yükselt",
+    "Show no mercy": "Hiç acıma",
     // Roast heat + What-Stash-does deck (2026-08-08)
     "Roast intensity": "Roast şiddeti",
     "Swipe up or down to change how hard Atlas roasts you": "Atlas'ın seni ne kadar sert roast'layacağını değiştirmek için yukarı veya aşağı kaydır",

@@ -66,8 +66,10 @@ export function SwipeToReply({
     const pan = Gesture.Pan()
         .enabled(enabled)
         // Require horizontal-dominant motion before activating — keeps the
-        // FlatList's vertical scroll intact for normal scrolling.
-        .activeOffsetX(direction === 'right' ? [12, 12] : [-12, -12])
+        // FlatList's vertical scroll intact for normal scrolling. A single
+        // signed value sets only the far bound; a [12, 12] range collapses the
+        // dead zone to a point and steals vertical scrolls.
+        .activeOffsetX(direction === 'right' ? 12 : -12)
         .failOffsetY([-12, 12])
         .onUpdate((e) => {
             const dx = e.translationX;
