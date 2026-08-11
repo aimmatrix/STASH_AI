@@ -72,8 +72,21 @@ const stripJsonEnvelope = (raw: string): string => {
     if (/[{}\[\]]/.test(s) && /"(type|text_reply|simulation_data)"/.test(s)) {
         s = s.replace(/[{}\[\]"]/g, '').replace(/\s+/g, ' ').trim();
     }
-    return s;
+    return stripMarkdownSyntax(s);
 };
+
+// Markdown never renders in the chat bubbles (bare <Text>), so leaked syntax
+// shows as literal punctuation. The prompt forbids markdown; this is the
+// belt-and-braces strip for when the model ignores it. Kept in sync with the
+// markdown step in lib/gemini_v2.ts::sanitizeReplyText.
+const stripMarkdownSyntax = (s: string): string =>
+    s
+        .replace(/\*\*([^*]+)\*\*/g, '$1')
+        .replace(/__([^_]+)__/g, '$1')
+        .replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s.,!?;:)]|$)/g, '$1$2')
+        .replace(/`([^`\n]*)`/g, '$1')
+        .replace(/^#{1,6}\s+/gm, '')
+        .replace(/^[ \t]*[-*]\s+/gm, '• ');
 
 /**
  * Defence-in-depth wrapper used at the chat-render site. If anything
@@ -147,9 +160,10 @@ const computeSafeParse = (rawResponse: string): AtlasResponse => {
         const cleaned = stripJsonEnvelope(rawResponse);
         return {
             type: 'chat',
-            // 2000 not 800: the tighter cap cut long legitimate replies (roasts)
-            // mid-word. Kept in sync with lib/gemini_v2.ts::sanitizeReplyText.
-            text_reply: cleaned.length > 0 ? cleaned.slice(0, 2000) : rawResponse,
+            // 4000 not 800/2000: tighter caps cut long legitimate replies
+            // (level-4 roasts) mid-word. Kept in sync with
+            // lib/gemini_v2.ts::sanitizeReplyText.
+            text_reply: cleaned.length > 0 ? cleaned.slice(0, 4000) : rawResponse,
             simulation_data: null,
         };
     }

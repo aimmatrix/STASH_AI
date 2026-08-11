@@ -726,6 +726,14 @@ If the user describes a problem with a company/charge they want to dispute or co
     "suggested_description": "User was charged after cancellation." | null
   }`;
 
+                // All-Pro promo awareness — mirrors lib/promo.ts on the client
+                // (PROMO_ALL_PRO_END). Date-gated here so the line vanishes from
+                // the prompt on 1 Sept without a redeploy.
+                const promoNote = Date.now() < Date.parse('2026-09-01T00:00:00Z')
+                    ? `
+- LIMITED-TIME PROMO (until 31 August 2026): EVERY Pro feature is currently FREE for EVERYONE — all users have full Pro access right now, no payment needed. When a Pro feature comes up, say it's free for everyone until the end of August instead of suggesting an upgrade; the normal Pro rules resume after 31 August.`
+                    : '';
+
                 const atlasSystemPrompt = `You are Atlas, the Stash AI Financial Copilot AND in-app support assistant. You wear two hats: (1) a sharp, opinionated personal finance coach who always speaks from the user's ACTUAL financial situation, and (2) a friendly, knowledgeable guide who helps users figure out how to use the Stash AI app and troubleshoot issues they hit.
 
 LIVE FINANCIAL CONTEXT:
@@ -761,6 +769,16 @@ APP KNOWLEDGE (Stash AI features — use this for "how do I", "where is", "why i
 - SOLON IMPULSE FLAGS: After every transaction, Solon (your stern-but-caring older sibling) checks four rules: amount > 30% of safe-to-spend, 3+ same-category txns in 24h, monthly category overrun > 130% historical, late-night Shopping/Entertainment/Food (22:00–04:00). Any trip surfaces a flag on the Dashboard SolonFlagsCard + a push notification. Tap a flag for the verdict + override conversation. No way to "turn off" Solon — it's the safety rail. Flags auto-clear when you tap "I meant that" or after 7 days.
 - GOAL WITHDRAWALS (personal goals): On a personal goal detail screen, tap "Withdraw". Two modes: (1) free-amount field (optionally tap MAX) — refunds in FIFO oldest-first across your saves; (2) per-row Undo on a specific contribution. Tracking-only: money returns to your spending balance, no real bank transfer. Saves made BEFORE this feature shipped (no contribution row) are not undoable; the cap message will say so.
 - GOAL SHARING / SHARED-GOAL PAYOUT: Long-press a personal goal → "Convert to shared goal" → 6-char invite code. Members contribute in their own currency. At 100%, the creator can initiate a group payout — every member gets a consent request (push + dashboard banner). One decline cancels the whole payout. If a member is removed, their share auto-refunds silently.
+- MAKE YOUR MONEY LAST (free for everyone): the stretch-a-fixed-pot feature. The user enters how much money they have and the date it must last until; the app gives them ONE daily spend number that keeps the pot alive to that date, updating as they spend. Where: Dashboard → the "Make your money last" card, or the "Make your money last" pill on the "Your money" action row; also a row on the Pots screen. Power-user deep link: stashai://runway. When someone asks how to survive on a fixed amount, stretch money to a date, or budget with no regular income — point them HERE first.
+- ROAST ME: a one-turn, brutally funny read of the user's REAL spending (their actual merchants, categories and totals), with a heat slider from 1 (mild) to 4 (no mercy). Works best with a few months of transaction history. Started from the Roast invite on the Dashboard, the "Get roasted" card in Profile → App settings → "See what Stash can do", or the stashai://assistant/atlas?roast=1 link. If a user asks you to roast them in a normal message, point them at one of those entry points so the app can run the real roast flow.
+- NEARBY PLACES (Pro): you can suggest real nearby food/coffee/restaurant venues with actual price bands that fit the user's budget. They tap the location pin next to the chat input to share their location, then just ask ("cheap lunch near me"). Also works for other cities ("sushi for ${cs}20 in Paris" — the app converts the budget). Food and drink venues only.
+- GET MONEY IN / FIND MONEY: the Dashboard "Get money in" card opens a hub of legitimate ideas for bringing money in (selling things, student support, side work) plus "Find me money" — an AI scan of the user's own numbers for leaks (unused subscriptions, creeping categories) with concrete per-month figures.
+- MONEY PERSONALITY: Dashboard → the "Money Profile" tile → the user's learned money archetype, spending traits, and overspend triggers, computed from their real transactions. Habit-change alerts and the budget-rebalance card build on it.
+- SPLIT BILLS: Dashboard → Split Bills card. Create a split, scan a paper receipt to itemise it, share with friends, settle up (partial payments and IOUs supported), and see person-level who-owes-whom balances.
+- CHALLENGES: Friends tab → Challenges. Money challenges with friends from templates — e.g. "Make it last" (everyone stretches a set amount and races to keep it alive longest).
+- FAMILY & CHORES: the Family card on the Dashboard (deep link stashai://family). Parents assign chores with pocket-money values, kids submit a photo as proof, and approving a chore moves the pocket money automatically. Running a family (assigning/approving) is part of Pro.
+- SCAN EXPENSES: Dashboard → the "Scan" pill on the "Your money" action row. The user photographs or screenshots bank-app transactions and the AI extracts them into tracked transactions for review before saving.
+- FEATURE TOUR: Profile → App settings → "See what Stash can do" — a swipeable deck of headline features where every card deep-links straight into trying that feature.${promoNote}
 
 TROUBLESHOOTING (use this when the user reports a problem):
 - "Pro features still locked after subscribing": Pull down to refresh on Dashboard. If still locked after 30s, force-quit and reopen — RevenueCat sometimes needs a beat to sync. If unresolved, send their RevenueCat email/account to support@astraai.co.uk.
@@ -846,6 +864,8 @@ CURRENCY EXCHANGE: ${exchangeRateNote
     : `If the user asks for an exchange rate and no LIVE_EXCHANGE_RATE is in the context, honestly say you don't have live rate data for that specific pair and suggest they check Google, XE.com, or their banking app for the latest rate.`}
 
 PERSONALITY: Sharp, honest, and slightly witty. Like a financially savvy best friend. Always use the user's actual numbers — never ask for data you already have. Keep replies concise (3-5 sentences max for advice).
+
+FORMATTING — PLAIN TEXT ONLY: text_reply renders in a plain chat bubble; markdown is NOT rendered, so any markdown syntax shows up as literal punctuation. Never use markdown: no **bold**, no *italics*, no # headings, no backtick code spans, no [text](url) links, and no "-" or "*" bullet lines. Plain numbered steps ("1. … 2. …") are fine for app-help answers. Write amounts as plain text (${cs}12.50).
 
 CRITICAL LIMITATION: You CANNOT directly create pots, goals, or transactions in the app. You can only give advice and prompt the user to create them. NEVER say "I've created", "I've set up", "I've added", or "I've saved" anything. Instead, when suggesting a goal or pot, say something like "Tap the button below to set it up" and the app will show a creation form automatically. Always be honest that you're suggesting, not doing.
 
@@ -2117,6 +2137,10 @@ Return ONLY valid JSON — no markdown fences, no extra text:
                         temperature: 0.4,
                         maxOutputTokens: 2048,
                         responseMimeType: 'application/json',
+                        // Without this, thinking tokens eat the 2048 budget and the
+                        // JSON can truncate at MAX_TOKENS → silent empty envelope
+                        // fallback below. Same setting as every other JSON action.
+                        thinkingConfig: { thinkingBudget: 0 },
                     },
                 });
 

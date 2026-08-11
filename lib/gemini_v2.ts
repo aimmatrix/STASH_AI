@@ -86,12 +86,24 @@ function sanitizeReplyText(raw: string): string {
         s = s.replace(/[{}\[\]"]/g, '').replace(/\s+/g, ' ').trim();
     }
 
+    // Markdown never renders in the chat bubbles (bare <Text>), so leaked
+    // syntax shows as literal punctuation. The prompt forbids markdown; this
+    // is the belt-and-braces strip for when the model ignores it. Kept in
+    // sync with lib/api/geminiWrapper.ts::stripMarkdownSyntax.
+    s = s
+        .replace(/\*\*([^*]+)\*\*/g, '$1')
+        .replace(/__([^_]+)__/g, '$1')
+        .replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s.,!?;:)]|$)/g, '$1$2')
+        .replace(/`([^`\n]*)`/g, '$1')
+        .replace(/^#{1,6}\s+/gm, '')
+        .replace(/^[ \t]*[-*]\s+/gm, '• ');
+
     // Anti-garbage bound, NOT a product length limit: 800 silently cut roast
     // replies (2-3 paragraphs ≈ 900-1100 chars) mid-word — sim-verified
-    // 2026-08-08 via chat_history lengths. 2000 still stops runaway JSON leak
-    // debris while fitting every legitimate reply shape. Kept in sync with
-    // lib/api/geminiWrapper.ts.
-    const clean = s.slice(0, 2000).trim();
+    // 2026-08-08 via chat_history lengths. Raised 2000 → 4000 (2026-08-11):
+    // a level-4 roast under the 8192-token server budget can legitimately
+    // exceed 2000 chars; 4000 still stops runaway JSON leak debris.
+    const clean = s.slice(0, 4000).trim();
     return clean.length > 0 ? clean : "I hit a snag — try that again?";
 }
 
@@ -679,6 +691,13 @@ export interface AtlasResponse {
 }
 
 export interface AtlasFinancialContext {
+    /**
+     * Resolved Pro entitlement (RevenueCat + promo profile grants) — advisory
+     * only: it colours the prompt's Pro-mention phrasing, never enforcement
+     * (the server gates Pro actions itself). Omit when unknown; the field is
+     * then left out of contextJSON entirely so old behaviour is unchanged.
+     */
+    is_pro?: boolean;
     wallet_balance: number;
     monthly_income: number;
     currency_symbol: string;
@@ -964,6 +983,9 @@ export const getAtlasResponse = async (
     // Build the context JSON string that the edge function will inject into the system prompt
     const contextJSON = JSON.stringify({
         user_name: (context.user_name ?? '').trim() || null,
+        // The Atlas prompt's Pro-mention rule reads this ("context shows
+        // is_pro: false"); omitted when the caller doesn't know.
+        ...(typeof context.is_pro === 'boolean' ? { is_pro: context.is_pro } : {}),
         // Who this user IS with money — Atlas/Solon should let this colour their
         // tone and reference it naturally ("for a steady saver like you…").
         financial_personality: personality

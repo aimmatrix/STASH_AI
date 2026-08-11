@@ -82,3 +82,42 @@ describe('safeParseGeminiResponse — envelope leak prevention', () => {
         expect(out.text_reply).toBe('Real reply');
     });
 });
+
+// Markdown never renders in the chat bubbles (bare <Text>), so leaked syntax
+// would show as literal punctuation. The prompt forbids markdown; the
+// sanitizers strip it when the model ignores that.
+describe('safeParseGeminiResponse — markdown stripping', () => {
+    it('strips bold and italic markers but keeps the words', () => {
+        const out = safeParseGeminiResponse(
+            '{"type":"chat","text_reply":"You spent **£214** on *coffee* this month."}',
+        );
+        expect(out.text_reply).toBe('You spent £214 on coffee this month.');
+    });
+
+    it('strips __underscore bold__ and `code spans`', () => {
+        const out = safeParseGeminiResponse(
+            '{"type":"chat","text_reply":"Go to __Profile__ and tap `Currency` to change it."}',
+        );
+        expect(out.text_reply).toBe('Go to Profile and tap Currency to change it.');
+    });
+
+    it('strips heading hashes and converts markdown bullets to plain bullets', () => {
+        const out = safeParseGeminiResponse(
+            '{"type":"chat","text_reply":"## Your options\\n- Cancel Netflix\\n- Pause Spotify"}',
+        );
+        expect(out.text_reply).toBe('Your options\n• Cancel Netflix\n• Pause Spotify');
+    });
+
+    it('leaves legitimate asterisk-free prose and numbered steps unchanged', () => {
+        const raw = '{"type":"chat","text_reply":"1. Open Profile  2. Tap Currency  3. Pick your code"}';
+        const out = safeParseGeminiResponse(raw);
+        expect(out.text_reply).toBe('1. Open Profile  2. Tap Currency  3. Pick your code');
+    });
+
+    it('does not mangle arithmetic asterisks without a closing pair', () => {
+        const out = safeParseGeminiResponse(
+            '{"type":"chat","text_reply":"That is 3 * 4 visits a month."}',
+        );
+        expect(out.text_reply).toBe('That is 3 * 4 visits a month.');
+    });
+});

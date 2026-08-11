@@ -1934,6 +1934,7 @@ export default function Chat() {
                         all_obligations: context!.obligations,
                         subscriptions: context!.subscriptions,
                         user_name: context!.firstName,
+                        is_pro: isPro === null ? undefined : isPro,
                         is_irregular_income: context!.isIrregularIncome,
                         income_mode: context!.incomeMode,
                         income_mode_note: context!.incomeModeNote,
