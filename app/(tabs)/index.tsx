@@ -3,7 +3,7 @@ import BottomSheet, { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { useFocusEffect } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import { useRouter, type Href } from 'expo-router';
-import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Pencil, Plus, ScanLine, SlidersHorizontal, Target, Timer, TrendingUp, Upload, Wallet, X, Zap } from 'lucide-react-native';
+import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Pencil, Plus, ScanLine, SlidersHorizontal, Target, Timer, TrendingUp, Upload, Wallet, WifiOff, X, Zap } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Alert, Animated, InteractionManager, Modal, RefreshControl, ScrollView, StyleSheet, View, type GestureResponderEvent } from 'react-native';
 // Aliased to avoid colliding with RN's own `Animated` (already imported above,
@@ -1828,19 +1828,25 @@ export default function DashboardScreen() {
             }
           >
             <View style={{ paddingVertical: 80, alignItems: 'center', gap: 12 }}>
-              <Text style={{ fontSize: 48 }}>📡</Text>
+              <WifiOff size={44} color="#6B7280" strokeWidth={1.75} accessible={false} />
               <Text style={{ color: '#FFFFFF', fontSize: 18, fontWeight: '700', textAlign: 'center' }}>
                 You're offline
               </Text>
+              {/* Two separate Text nodes so each stays an EXACT catalogue match
+                  for the auto-translator — the old single interpolated string
+                  never matched and rendered English in every locale. */}
               <Text style={{ color: '#9CA3AF', fontSize: 14, textAlign: 'center', paddingHorizontal: 32, lineHeight: 20 }}>
-                {message} Tap the + button to log an expense — it'll sync the moment you reconnect.
+                {message}
+              </Text>
+              <Text style={{ color: '#9CA3AF', fontSize: 14, textAlign: 'center', paddingHorizontal: 32, lineHeight: 20 }}>
+                Tap the + button to log an expense — it'll sync the moment you reconnect.
               </Text>
               <Pressable
                 style={{ backgroundColor: '#10B981', paddingVertical: 12, paddingHorizontal: 28, borderRadius: 10, marginTop: 12 }}
                 onPress={() => refetch()}
                 accessible
                 accessibilityRole="button"
-                accessibilityLabel="Retry loading dashboard"
+                accessibilityLabel={translateUiString('Retry loading dashboard')}
               >
                 <Text style={{ color: '#000000', fontSize: 14, fontWeight: '700' }}>Retry</Text>
               </Pressable>

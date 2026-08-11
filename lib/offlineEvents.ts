@@ -5,6 +5,8 @@
  */
 import { DeviceEventEmitter } from 'react-native';
 
+import { fillTokens, translateUiString } from './i18n/translationStore';
+
 export const OFFLINE_QUEUE_CHANGED_EVENT = 'offline:queue-changed';
 export const OFFLINE_SYNC_STATUS_EVENT = 'offline:sync-status';
 export const DASHBOARD_INVALIDATE_EVENT = 'dashboard:invalidate';
@@ -33,26 +35,40 @@ export function emitDashboardInvalidate(reason?: string): void {
     DeviceEventEmitter.emit(DASHBOARD_INVALIDATE_EVENT, { reason });
 }
 
-/** User-facing copy for a flush result. Failed items are never counted as synced. */
+/**
+ * User-facing copy for a flush result. Failed items are never counted as synced.
+ *
+ * Built from CATALOGUED templates (translateUiString on the template, THEN
+ * fillTokens) — an interpolated string can never exact-match the auto-translation
+ * table, which is why this copy rendered in English across all 8 locales until
+ * 2026-08. Singular and plural are separate catalogue entries on purpose.
+ */
 export function formatSyncResultMessage(result: OfflineSyncResult): string | null {
     const { synced, failed } = result;
     if (synced <= 0 && failed <= 0) return null;
 
+    const count = (template: string, n: number): string =>
+        fillTokens(translateUiString(template), { '{count}': String(n) });
+
     if (failed <= 0 && synced > 0) {
         return synced === 1
-            ? '1 expense synced'
-            : `${synced} expenses synced`;
+            ? translateUiString('1 expense synced')
+            : count('{count} expenses synced', synced);
     }
 
     if (synced <= 0 && failed > 0) {
         return failed === 1
-            ? '1 expense needs attention'
-            : `${failed} expenses need attention`;
+            ? translateUiString('1 expense needs attention')
+            : count('{count} expenses need attention', failed);
     }
 
     // Partial: report both, lead with what synced
-    const syncedPart = synced === 1 ? '1 expense synced' : `${synced} expenses synced`;
-    const failedPart = failed === 1 ? '1 needs attention' : `${failed} need attention`;
+    const syncedPart = synced === 1
+        ? translateUiString('1 expense synced')
+        : count('{count} expenses synced', synced);
+    const failedPart = failed === 1
+        ? translateUiString('1 needs attention')
+        : count('{count} need attention', failed);
     return `${syncedPart}, ${failedPart}`;
 }
 

@@ -12,6 +12,7 @@ import { Pressable } from '../../components/Pressable';
 import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
 import { translateUiString } from '../../lib/i18n/translationStore';
+import { useNetwork } from '../../context/NetworkContext';
 import { AffordabilityCard } from '../../components/AffordabilityCard';
 import { CascadeCard } from '../../components/CascadeCard';
 import { ComplaintCard } from '../../components/ComplaintCard';
@@ -42,7 +43,7 @@ import { loadGoalReserveInputs } from '../../lib/goalReserveLoader';
 import { effectiveIncomeMode, incomeModeAiContextLine, type IncomeMode } from '../../lib/incomeMode';
 import { buildCategorySpendingHistory, type CategorySpendingHistory } from '../../lib/categorySpendingHistory';
 import { computeMerchantAverages, type MerchantAverage } from '../../lib/merchantAverages';
-import { getNearbyCoords, type NearbyCoords } from '../../lib/locationService';
+import { getNearbyCoords, hasLocationPermission, type NearbyCoords } from '../../lib/locationService';
 import { fetchHalalPreference, maybeOfferHalalPreference } from '../../lib/halalPreference';
 import { PlacesCard } from '../../components/PlacesCard';
 import { manualWalletFromProfile } from '../../lib/wallet';
@@ -552,6 +553,9 @@ export default function Chat() {
     const persona: Persona = useMemo(() => resolvePersona(params.id), [params.id]);
     const personaMeta = PERSONA_META[persona];
     const insets = useSafeAreaInsets();
+    // Global connectivity (NetworkProvider is the outermost app provider) —
+    // used only as a send pre-flight; nothing else on this screen renders from it.
+    const { isOnline } = useNetwork();
     const [messages, setMessages] = useState<Message[]>([]);
     const [inputText, setInputText] = useState('');
     // Holds a pending ?ask= deep-link question until it's auto-sent exactly once.
@@ -596,6 +600,13 @@ export default function Chat() {
     // lastNearbyCoordsRef caches the most recent fix for the rest of THIS
     // session so re-sends don't re-prompt/re-fetch GPS on every message.
     const [nearbyEnabled, setNearbyEnabled] = useState(false);
+    // A REF TWIN of nearbyEnabled, for the same reason as halalOnlyRef below:
+    // executeSend is captured by the sendMessage useCallback (whose deps omit
+    // nearbyEnabled), so the state read there goes stale — "type message → tap
+    // pin → send" ran a closure where nearbyEnabled was still false, sent no
+    // coords, and the server could only reply "tap the location pin" while the
+    // pin sat there lit. State stays for rendering; sends read the ref.
+    const nearbyEnabledRef = useRef(false);
     const [nearbyRequesting, setNearbyRequesting] = useState(false);
     const lastNearbyCoordsRef = useRef<NearbyCoords | null>(null);
     // Halal-only food search preference (profiles.dietary_halal). A REF, not
@@ -655,7 +666,21 @@ export default function Chat() {
         (async () => {
             try {
                 const saved = await AsyncStorage.getItem(ATLAS_NEARBY_ENABLED_KEY);
-                if (saved === 'true') setNearbyEnabled(true);
+                if (saved === 'true') {
+                    setNearbyEnabled(true);
+                    nearbyEnabledRef.current = true;
+                    // Warm the coord cache so the FIRST send after a cold start
+                    // isn't riding on getNearbyCoords beating its 8s cap — if it
+                    // lost that race with no cached fix, the turn went out with
+                    // no coords and Atlas answered "tap the location pin" while
+                    // the pin was already lit (goal-chat has the same warm-up).
+                    // hasLocationPermission first: never PROMPT from a mount.
+                    if (await hasLocationPermission()) {
+                        void getNearbyCoords().then((c) => {
+                            if (c) lastNearbyCoordsRef.current = c;
+                        });
+                    }
+                }
             } catch { /* non-fatal — default off */ }
         })();
     }, [persona]);
@@ -1909,14 +1934,26 @@ export default function Chat() {
             // the rest of the conversation once the user has already granted
             // permission once this session).
             let nearbyForSend: NearbyCoords | null = null;
-            // isPro === true guard: a device-persisted toggle can survive a
-            // Pro→free transition (or another account on the same device) — a
-            // free user's coords must never leave the device (the server would
-            // refuse the search anyway, but don't even transmit them).
-            if (nearbyEnabled && persona === 'atlas' && isPro === true) {
-                nearbyForSend = await getNearbyCoords();
-                if (!nearbyForSend) nearbyForSend = lastNearbyCoordsRef.current;
-                else lastNearbyCoordsRef.current = nearbyForSend;
+            // nearbyEnabledRef (not state): this closure is captured by the
+            // sendMessage useCallback, so the state here can be a render stale.
+            if (nearbyEnabledRef.current && persona === 'atlas') {
+                // Pro guard: a device-persisted toggle can survive a Pro→free
+                // transition (or another account on the same device) — a free
+                // user's coords must never leave the device (the server would
+                // refuse the search anyway, but don't even transmit them).
+                // The captured isPro is trusted only when it's already true;
+                // null (entitlement still resolving — the fast-typer race) or a
+                // stale false get one cheap cached re-check, the same fix
+                // goal-chat's proForNearby got. sendMessage force-synced
+                // RevenueCat moments ago, so this hits the warm cache.
+                const proForNearby = isPro === true
+                    ? true
+                    : (await getSubscriptionStatus().catch(() => ({ isPro: false }))).isPro;
+                if (proForNearby === true) {
+                    nearbyForSend = await getNearbyCoords();
+                    if (!nearbyForSend) nearbyForSend = lastNearbyCoordsRef.current;
+                    else lastNearbyCoordsRef.current = nearbyForSend;
+                }
             }
 
             const atlasTimeoutPromise = new Promise<never>((_, reject) =>
@@ -2290,6 +2327,17 @@ export default function Chat() {
 
     const sendMessage = useCallback(async () => {
         if (!inputText.trim() || sending || !context) return;
+        // Pre-flight connectivity check — a known-offline device gets a clear
+        // answer with the draft intact, instead of a 30s spinner ending in a
+        // string-sniffed network error. Debounced isOnline can read stale-true;
+        // that case still lands in the existing error path unchanged.
+        if (!isOnline) {
+            Alert.alert(
+                translateUiString('No internet connection'),
+                translateUiString("Atlas needs a connection to reply. Your message is still in the box — send it once you're back online."),
+            );
+            return;
+        }
         // A1 — synchronous guard against a fast double-tap. `sending` state
         // hasn't flipped yet at this point (executeSend sets it after two
         // awaits below), so a second tap landing in that window would
@@ -2350,7 +2398,7 @@ export default function Chat() {
             isSendingRef.current = false;
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [inputText, sending, context, user, messages, currentConversationId, createNewConversation, saveMessage]);
+    }, [inputText, sending, context, user, messages, currentConversationId, createNewConversation, saveMessage, isOnline]);
 
     // Deep-link auto-ask. stashai://assistant/<persona>?ask=<question> (from an
     // iOS Shortcut / Siri phrase) pre-fills the composer with the question, then
@@ -2812,6 +2860,7 @@ export default function Chat() {
         }
         if (nearbyEnabled) {
             setNearbyEnabled(false);
+            nearbyEnabledRef.current = false;
             try { await AsyncStorage.setItem(ATLAS_NEARBY_ENABLED_KEY, 'false'); } catch { /* non-fatal */ }
             return;
         }
@@ -2828,6 +2877,7 @@ export default function Chat() {
             }
             lastNearbyCoordsRef.current = coords;
             setNearbyEnabled(true);
+            nearbyEnabledRef.current = true;
             try { await AsyncStorage.setItem(ATLAS_NEARBY_ENABLED_KEY, 'true'); } catch { /* non-fatal */ }
             if (user?.id) void maybeOfferHalalPreference(user.id, () => { halalOnlyRef.current = true; });
         } finally {

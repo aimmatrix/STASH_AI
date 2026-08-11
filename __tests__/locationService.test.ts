@@ -1,6 +1,7 @@
 const mockGetForegroundPermissionsAsync = jest.fn();
 const mockRequestForegroundPermissionsAsync = jest.fn();
 const mockGetCurrentPositionAsync = jest.fn();
+const mockGetLastKnownPositionAsync = jest.fn();
 
 jest.mock('expo-location', () => ({
     PermissionStatus: { GRANTED: 'granted', DENIED: 'denied', UNDETERMINED: 'undetermined' },
@@ -8,6 +9,7 @@ jest.mock('expo-location', () => ({
     getForegroundPermissionsAsync: (...args: unknown[]) => mockGetForegroundPermissionsAsync(...args),
     requestForegroundPermissionsAsync: (...args: unknown[]) => mockRequestForegroundPermissionsAsync(...args),
     getCurrentPositionAsync: (...args: unknown[]) => mockGetCurrentPositionAsync(...args),
+    getLastKnownPositionAsync: (...args: unknown[]) => mockGetLastKnownPositionAsync(...args),
 }));
 
 import { getNearbyCoords, hasLocationPermission } from '../lib/locationService';
@@ -72,19 +74,50 @@ describe('getNearbyCoords', () => {
         expect(result).toBeNull();
     });
 
-    it('resolves to null when the position fetch never settles before the 8s timeout', async () => {
+    it('resolves to null when the fetch times out and no last-known position exists', async () => {
         jest.useFakeTimers();
         try {
             mockGetForegroundPermissionsAsync.mockResolvedValue({ status: 'granted' });
             mockGetCurrentPositionAsync.mockImplementation(() => new Promise(() => { /* never resolves */ }));
+            mockGetLastKnownPositionAsync.mockResolvedValue(null);
 
             const promise = getNearbyCoords();
             await jest.advanceTimersByTimeAsync(8000);
             const result = await promise;
             expect(result).toBeNull();
+            expect(mockGetLastKnownPositionAsync).toHaveBeenCalledTimes(1);
         } finally {
             jest.useRealTimers();
         }
+    });
+
+    it('falls back to the last-known position when the fresh fetch times out', async () => {
+        jest.useFakeTimers();
+        try {
+            mockGetForegroundPermissionsAsync.mockResolvedValue({ status: 'granted' });
+            mockGetCurrentPositionAsync.mockImplementation(() => new Promise(() => { /* never resolves */ }));
+            mockGetLastKnownPositionAsync.mockResolvedValue({
+                coords: { latitude: 51.5, longitude: -0.12 },
+            });
+
+            const promise = getNearbyCoords();
+            await jest.advanceTimersByTimeAsync(8000);
+            const result = await promise;
+            expect(result).toEqual({ lat: 51.5, lng: -0.12 });
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
+    it('does not consult the last-known position when the fresh fetch succeeds', async () => {
+        mockGetForegroundPermissionsAsync.mockResolvedValue({ status: 'granted' });
+        mockGetCurrentPositionAsync.mockResolvedValue({
+            coords: { latitude: 48.85, longitude: 2.35 },
+        });
+
+        const result = await getNearbyCoords();
+        expect(result).toEqual({ lat: 48.85, lng: 2.35 });
+        expect(mockGetLastKnownPositionAsync).not.toHaveBeenCalled();
     });
 });
 

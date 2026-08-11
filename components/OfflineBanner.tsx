@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, DeviceEventEmitter, StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Pressable } from './Pressable';
+import { translateUiString } from '../lib/i18n/translationStore';
 import {
     AlertCircle,
     CheckCircle2,
@@ -21,9 +23,14 @@ import {
 import { flushQueueSafe } from '../lib/offlineQueue';
 import { supabase } from '../lib/supabase';
 
+// Comfortably past the tallest possible banner (Dynamic Island inset + two
+// text lines) so the hide position is fully offscreen on every device.
+const HIDDEN_Y = -140;
+
 export const OfflineBanner: React.FC = () => {
     const { isOnline, pendingCount, refreshPendingCount } = useNetwork();
-    const slideAnim = useState(() => new Animated.Value(-60))[0];
+    const insets = useSafeAreaInsets();
+    const slideAnim = useState(() => new Animated.Value(HIDDEN_Y))[0];
     const [syncStatus, setSyncStatus] = useState<OfflineSyncStatus>({ phase: 'idle' });
     const successTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const failureHadPendingRef = useRef(false);
@@ -42,14 +49,14 @@ export const OfflineBanner: React.FC = () => {
     const showBanner = phase !== 'hidden';
 
     useEffect(() => {
-        const toValue = showBanner ? 0 : -60;
+        const toValue = showBanner ? 0 : HIDDEN_Y;
         if (reduceMotion !== false) {
             slideAnim.stopAnimation();
             slideAnim.setValue(toValue);
             return;
         }
         const animation = Animated.timing(slideAnim, {
-            toValue: showBanner ? 0 : -60,
+            toValue,
             duration: 300,
             useNativeDriver: true,
         });
@@ -148,7 +155,7 @@ export const OfflineBanner: React.FC = () => {
     const isSuccess = phase === 'success';
     const isFailure = phase === 'failure';
     const accessibilityLabel = canRetry
-        ? `${message}. Double tap to retry sync.`
+        ? `${message}. ${translateUiString('Double tap to retry sync.')}`
         : message;
 
     const bannerStyle = isSuccess
@@ -184,6 +191,10 @@ export const OfflineBanner: React.FC = () => {
             style={[
                 styles.banner,
                 bannerStyle,
+                // Real notch/Dynamic Island inset instead of the old hardcoded
+                // paddingTop: 50, which floated on small devices and cramped
+                // under tall status bars. +8 breathing room below the inset.
+                { paddingTop: insets.top + 8 },
                 { transform: [{ translateY: slideAnim }] },
             ]}
             accessible={!canRetry}
@@ -196,7 +207,7 @@ export const OfflineBanner: React.FC = () => {
                     onPress={onRetry}
                     accessibilityRole="button"
                     accessibilityLabel={accessibilityLabel}
-                    accessibilityHint="Retries syncing offline expenses"
+                    accessibilityHint={translateUiString('Retries syncing offline expenses')}
                     hitSlop={8}
                 >
                     {content}
@@ -214,7 +225,6 @@ const styles = StyleSheet.create({
         top: 0,
         left: 0,
         right: 0,
-        paddingTop: 50,
         paddingBottom: 10,
         paddingHorizontal: 16,
         alignItems: 'center',

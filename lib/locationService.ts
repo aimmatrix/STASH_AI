@@ -12,6 +12,10 @@
 import * as Location from 'expo-location';
 
 const COORDS_TIMEOUT_MS = 8000;
+// A cached fix no older than this can stand in for a fresh one. Nearby search
+// biases a 3km circle — a 10-minute-old position is almost always still inside
+// it, and far better than reporting "no location" while the pin is lit.
+const LAST_KNOWN_MAX_AGE_MS = 10 * 60 * 1000;
 
 export interface NearbyCoords {
     lat: number;
@@ -51,9 +55,15 @@ export async function getNearbyCoords(): Promise<NearbyCoords | null> {
             Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
             new Promise<null>((resolve) => setTimeout(() => resolve(null), COORDS_TIMEOUT_MS)),
         ]);
-        if (!position) return null;
+        // A cold GPS fix indoors routinely blows the 8s cap. Permission is
+        // GRANTED at this point, so "no coords" would be a lie the server can
+        // only relay as "share your location" — fall back to the OS's cached
+        // last-known position before giving up.
+        const coords = position?.coords
+            ?? (await Location.getLastKnownPositionAsync({ maxAge: LAST_KNOWN_MAX_AGE_MS }))?.coords;
+        if (!coords) return null;
 
-        const { latitude, longitude } = position.coords;
+        const { latitude, longitude } = coords;
         if (typeof latitude !== 'number' || typeof longitude !== 'number') return null;
         return { lat: latitude, lng: longitude };
     } catch {

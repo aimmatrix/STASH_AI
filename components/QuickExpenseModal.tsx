@@ -154,6 +154,43 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
         void invalidate(expensePrefix);
         void invalidate(spendingPrefix);
 
+        // FIX (BUG-26-2 parity): NetworkContext.isOnline is debounced 3.5s, so a
+        // user who goes offline and logs within that window takes the ONLINE
+        // path above and the insert fails with a network error. Transaction-
+        // BottomSheet got a queue fallback for exactly this in July; this modal
+        // never did — the expense died with "Couldn't save". Wallet expenses
+        // now fall back to the offline queue (flush re-derives type and applies
+        // the wallet debit, same as a normal offline save); card expenses can't
+        // queue, so they keep the alert.
+        const isNetworkFailure = (err: unknown): boolean => {
+            const msg = String((err as { message?: unknown })?.message ?? '').toLowerCase();
+            return msg.includes('network') || msg.includes('failed to fetch');
+        };
+        const tryOfflineFallback = async (): Promise<boolean> => {
+            if (expenseSnapshot.bankAccountId) return false;
+            try {
+                const offlineTxn: OfflineTransaction = {
+                    localId: uuidv4(),
+                    user_id: user.id,
+                    amount: -Math.abs(amountValue),
+                    merchant: expenseSnapshot.merchant,
+                    category: expenseSnapshot.category,
+                    type: 'expense',
+                    created_at: new Date().toISOString(),
+                    queued_at: new Date().toISOString(),
+                };
+                await enqueue(offlineTxn);
+                await refreshPendingCount();
+                Analytics.transactionLogged({ category: expenseSnapshot.category, amount: amountValue, currency: currencySymbol });
+                markActivatedOnce('transaction_logged').catch(() => {});
+                void bumpLoggingStreak(user?.id ?? '').catch(() => {});
+                void redeemPendingReferral({ force: true });
+                return true;
+            } catch {
+                return false;
+            }
+        };
+
         try {
             const { data: inserted, error } = await supabase.from('transactions').insert({
                 user_id: user.id,
@@ -165,6 +202,7 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
             }).select('id').single();
 
             if (error || !inserted) {
+                if (error && isNetworkFailure(error) && await tryOfflineFallback()) return;
                 Alert.alert(
                     "Couldn't save expense",
                     `${expenseSnapshot.merchant} (${currencySymbol}${expenseSnapshot.amount}) failed to save. Tap Quick Expense to retry.`,
@@ -219,7 +257,8 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
                 if (__DEV__) console.warn('[solon] post-quick-expense eval failed', e);
             });
             cancelDailyCheckInReminder().catch(() => {});
-        } catch {
+        } catch (e) {
+            if (isNetworkFailure(e) && await tryOfflineFallback()) return;
             Alert.alert(
                 "Couldn't save expense",
                 `${expenseSnapshot.merchant} (${currencySymbol}${expenseSnapshot.amount}) failed to save. Tap Quick Expense to retry.`,

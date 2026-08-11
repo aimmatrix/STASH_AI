@@ -1,7 +1,14 @@
+import { fillTokens, translateUiString } from './i18n/translationStore';
 import {
     formatSyncResultMessage,
     type OfflineSyncStatus,
 } from './offlineEvents';
+
+/** Catalogued template + count → translated, filled string. */
+const countMessage = (singular: string, pluralTemplate: string, n: number): string =>
+    n === 1
+        ? translateUiString(singular)
+        : fillTokens(translateUiString(pluralTemplate), { '{count}': String(n) });
 
 export type OfflineBannerPhase =
     | 'hidden'
@@ -51,10 +58,7 @@ export function deriveOfflineBannerState({
     if (retrying) {
         return {
             phase: 'syncing',
-            message:
-                pendingCount === 1
-                    ? 'Retrying 1 expense…'
-                    : `Retrying ${pendingCount} expenses…`,
+            message: countMessage('Retrying 1 expense…', 'Retrying {count} expenses…', pendingCount),
             canRetry: false,
         };
     }
@@ -62,10 +66,7 @@ export function deriveOfflineBannerState({
     if (status.phase === 'syncing') {
         return {
             phase: 'syncing',
-            message:
-                status.pending === 1
-                    ? 'Syncing 1 offline expense…'
-                    : `Syncing ${status.pending} offline expenses…`,
+            message: countMessage('Syncing 1 offline expense…', 'Syncing {count} offline expenses…', status.pending),
             canRetry: false,
         };
     }
@@ -75,7 +76,7 @@ export function deriveOfflineBannerState({
             phase: 'success',
             message:
                 formatSyncResultMessage({ synced: status.synced, failed: 0 }) ??
-                'Expenses synced',
+                translateUiString('Expenses synced'),
             canRetry: false,
         };
     }
@@ -90,10 +91,10 @@ export function deriveOfflineBannerState({
                 ? { synced: status.synced, failed: status.failed }
                 : { synced: 0, failed: status.failed };
         const base =
-            formatSyncResultMessage(result) ?? 'Expenses need attention';
+            formatSyncResultMessage(result) ?? translateUiString('Expenses need attention');
         return {
             phase: 'failure',
-            message: `${base} · Tap to retry`,
+            message: `${base} · ${translateUiString('Tap to retry')}`,
             canRetry: true,
         };
     }
@@ -102,24 +103,29 @@ export function deriveOfflineBannerState({
         return pendingCount > 0
             ? {
                   phase: 'pending',
-                  message: `No internet · ${pendingCount} expense${
-                      pendingCount === 1 ? '' : 's'
-                  } saved offline`,
+                  message: countMessage(
+                      'No internet · 1 expense saved offline',
+                      'No internet · {count} expenses saved offline',
+                      pendingCount,
+                  ),
                   canRetry: false,
               }
             : {
                   phase: 'offline',
-                  message: 'No internet connection',
+                  message: translateUiString('No internet connection'),
                   canRetry: false,
               };
     }
 
     if (pendingCount > 0) {
+        const base = countMessage(
+            '1 expense waiting to sync',
+            '{count} expenses waiting to sync',
+            pendingCount,
+        );
         return {
             phase: 'pending',
-            message: `${pendingCount} expense${
-                pendingCount === 1 ? '' : 's'
-            } waiting to sync · Tap to retry`,
+            message: `${base} · ${translateUiString('Tap to retry')}`,
             canRetry: true,
         };
     }
