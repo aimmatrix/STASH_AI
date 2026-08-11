@@ -16,11 +16,19 @@ export type OfflineSyncStatus =
     | { phase: 'syncing'; pending: number }
     | { phase: 'success'; synced: number }
     | { phase: 'partial'; synced: number; failed: number }
-    | { phase: 'failure'; failed: number };
+    | { phase: 'failure'; failed: number }
+    /** Terminal: rows moved to the dead letter. Nothing left to retry. */
+    | { phase: 'parked'; parked: number; synced: number };
 
 export interface OfflineSyncResult {
     synced: number;
     failed: number;
+    /**
+     * Rows the flush gave up on — server rejected the payload itself, or the
+     * attempt budget ran out. They are in the dead letter, not the queue, so
+     * they must never be presented as retryable.
+     */
+    parked?: number;
 }
 
 export function emitOfflineQueueChanged(): void {
@@ -72,10 +80,40 @@ export function formatSyncResultMessage(result: OfflineSyncResult): string | nul
     return `${syncedPart}, ${failedPart}`;
 }
 
+/**
+ * Copy for rows we have stopped retrying. Deliberately has no "tap to retry":
+ * they are out of the queue, so offering a retry would be a lie — that is the
+ * exact failure this whole path exists to stop. Catalogued templates, same as
+ * formatSyncResultMessage above.
+ */
+export function formatParkedMessage(parked: number, synced: number): string | null {
+    if (parked <= 0) return null;
+    const count = (template: string, n: number): string =>
+        fillTokens(translateUiString(template), { '{count}': String(n) });
+    const parkedPart = parked === 1
+        ? translateUiString("1 expense couldn't be saved")
+        : count("{count} expenses couldn't be saved", parked);
+    if (synced <= 0) return parkedPart;
+    const syncedPart = synced === 1
+        ? translateUiString('1 expense synced')
+        : count('{count} expenses synced', synced);
+    const parkedShort = parked === 1
+        ? translateUiString("1 couldn't be saved")
+        : count("{count} couldn't be saved", parked);
+    return `${syncedPart}, ${parkedShort}`;
+}
+
+/**
+ * Anything still retryable outranks parked rows: a live failure is actionable
+ * and parked rows are not, so the actionable state is what the user is shown.
+ * The parked count stays readable via getDeadLetter().
+ */
 export function syncStatusFromResult(result: OfflineSyncResult): OfflineSyncStatus {
     const { synced, failed } = result;
-    if (synced > 0 && failed <= 0) return { phase: 'success', synced };
+    const parked = result.parked ?? 0;
     if (synced > 0 && failed > 0) return { phase: 'partial', synced, failed };
     if (failed > 0) return { phase: 'failure', failed };
+    if (parked > 0) return { phase: 'parked', parked, synced };
+    if (synced > 0) return { phase: 'success', synced };
     return { phase: 'idle' };
 }

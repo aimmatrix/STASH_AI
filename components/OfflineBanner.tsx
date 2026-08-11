@@ -26,13 +26,17 @@ import { supabase } from '../lib/supabase';
 // Comfortably past the tallest possible banner (Dynamic Island inset + two
 // text lines) so the hide position is fully offscreen on every device.
 const HIDDEN_Y = -140;
+/** How long a "synced" confirmation stays up before clearing itself. */
+const SUCCESS_DISMISS_MS = 2800;
+/** Parked rows are a warning, so they linger longer than a success tick. */
+const PARKED_DISMISS_MS = 6000;
 
 export const OfflineBanner: React.FC = () => {
     const { isOnline, pendingCount, refreshPendingCount } = useNetwork();
     const insets = useSafeAreaInsets();
     const slideAnim = useState(() => new Animated.Value(HIDDEN_Y))[0];
     const [syncStatus, setSyncStatus] = useState<OfflineSyncStatus>({ phase: 'idle' });
-    const successTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const dismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const failureHadPendingRef = useRef(false);
     const [retrying, setRetrying] = useState(false);
     // Unknown starts motionless so a reduce-motion user never sees a startup
@@ -93,22 +97,25 @@ export const OfflineBanner: React.FC = () => {
         const sub = DeviceEventEmitter.addListener(
             OFFLINE_SYNC_STATUS_EVENT,
             (status: OfflineSyncStatus) => {
-                if (successTimerRef.current) {
-                    clearTimeout(successTimerRef.current);
-                    successTimerRef.current = null;
+                if (dismissTimerRef.current) {
+                    clearTimeout(dismissTimerRef.current);
+                    dismissTimerRef.current = null;
                 }
                 setSyncStatus(status);
-                if (status.phase === 'success') {
-                    successTimerRef.current = setTimeout(() => {
+                // Both are terminal reports, so both time out rather than
+                // sitting on screen. Parked gets longer — it is bad news and
+                // there is no queue state left to re-surface it later.
+                if (status.phase === 'success' || status.phase === 'parked') {
+                    dismissTimerRef.current = setTimeout(() => {
                         setSyncStatus({ phase: 'idle' });
-                        successTimerRef.current = null;
-                    }, 2800);
+                        dismissTimerRef.current = null;
+                    }, status.phase === 'parked' ? PARKED_DISMISS_MS : SUCCESS_DISMISS_MS);
                 }
             },
         );
         return () => {
             sub.remove();
-            if (successTimerRef.current) clearTimeout(successTimerRef.current);
+            if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current);
         };
     }, []);
 
@@ -138,7 +145,11 @@ export const OfflineBanner: React.FC = () => {
         if (retrying || !isOnline) return;
         setRetrying(true);
         try {
-            const result = await flushQueueSafe(supabase);
+            // An explicit tap should try now — backoff exists to stop automatic
+            // reconnect storms, not to make the user's own retry a no-op.
+            const result = await flushQueueSafe(supabase, undefined, {
+                ignoreBackoff: true,
+            });
             // Another flush owns the lock. Its sync-status events remain the
             // source of truth; do not portray this tap as a completed retry.
             if (!result.started) return;
@@ -153,7 +164,8 @@ export const OfflineBanner: React.FC = () => {
     const isSyncing =
         phase === 'syncing' || (phase === 'pending' && isOnline) || retrying;
     const isSuccess = phase === 'success';
-    const isFailure = phase === 'failure';
+    // Parked reads as a failure — it is one — but carries no retry affordance.
+    const isFailure = phase === 'failure' || phase === 'parked';
     const accessibilityLabel = canRetry
         ? `${message}. ${translateUiString('Double tap to retry sync.')}`
         : message;

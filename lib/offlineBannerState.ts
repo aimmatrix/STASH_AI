@@ -1,5 +1,6 @@
 import { fillTokens, translateUiString } from './i18n/translationStore';
 import {
+    formatParkedMessage,
     formatSyncResultMessage,
     type OfflineSyncStatus,
 } from './offlineEvents';
@@ -16,7 +17,9 @@ export type OfflineBannerPhase =
     | 'pending'
     | 'syncing'
     | 'success'
-    | 'failure';
+    | 'failure'
+    /** Rows moved to the dead letter — informational, never retryable. */
+    | 'parked';
 
 export interface OfflineBannerViewState {
     phase: OfflineBannerPhase;
@@ -67,6 +70,18 @@ export function deriveOfflineBannerState({
         return {
             phase: 'syncing',
             message: countMessage('Syncing 1 offline expense…', 'Syncing {count} offline expenses…', status.pending),
+            canRetry: false,
+        };
+    }
+
+    // Parked rows are out of the queue, so this is a report, not a prompt. The
+    // banner auto-dismisses it rather than parking a nag on screen forever.
+    if (isOnline && status.phase === 'parked') {
+        return {
+            phase: 'parked',
+            message:
+                formatParkedMessage(status.parked, status.synced) ??
+                translateUiString("Some expenses couldn't be saved"),
             canRetry: false,
         };
     }

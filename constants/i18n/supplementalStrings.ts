@@ -11,6 +11,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
   "ar": {
     // Offline sync banner + dashboard/chat error states (2026-08-11)
     "1 expense synced": "تمت مزامنة مصروف واحد",
+    "1 expense couldn't be saved": "تعذّر حفظ مصروف واحد",
+    "{count} expenses couldn't be saved": "تعذّر حفظ {count} من المصروفات",
+    "1 couldn't be saved": "تعذّر حفظ واحد",
+    "{count} couldn't be saved": "تعذّر حفظ {count}",
+    "Some expenses couldn't be saved": "تعذّر حفظ بعض المصروفات",
     "{count} expenses synced": "تمت مزامنة {count} مصروفات",
     "1 expense needs attention": "مصروف واحد يحتاج إلى انتباه",
     "{count} expenses need attention": "{count} مصروفات تحتاج إلى انتباه",
@@ -2257,6 +2262,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
   "de": {
     // Offline sync banner + dashboard/chat error states (2026-08-11)
     "1 expense synced": "1 Ausgabe synchronisiert",
+    "1 expense couldn't be saved": "1 Ausgabe konnte nicht gespeichert werden",
+    "{count} expenses couldn't be saved": "{count} Ausgaben konnten nicht gespeichert werden",
+    "1 couldn't be saved": "1 konnte nicht gespeichert werden",
+    "{count} couldn't be saved": "{count} konnten nicht gespeichert werden",
+    "Some expenses couldn't be saved": "Einige Ausgaben konnten nicht gespeichert werden",
     "{count} expenses synced": "{count} Ausgaben synchronisiert",
     "1 expense needs attention": "1 Ausgabe erfordert Aufmerksamkeit",
     "{count} expenses need attention": "{count} Ausgaben erfordern Aufmerksamkeit",
@@ -4508,6 +4518,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
   "fr": {
     // Offline sync banner + dashboard/chat error states (2026-08-11)
     "1 expense synced": "1 dépense synchronisée",
+    "1 expense couldn't be saved": "1 dépense n'a pas pu être enregistrée",
+    "{count} expenses couldn't be saved": "{count} dépenses n'ont pas pu être enregistrées",
+    "1 couldn't be saved": "1 n'a pas pu être enregistrée",
+    "{count} couldn't be saved": "{count} n'ont pas pu être enregistrées",
+    "Some expenses couldn't be saved": "Certaines dépenses n'ont pas pu être enregistrées",
     "{count} expenses synced": "{count} dépenses synchronisées",
     "1 expense needs attention": "1 dépense nécessite votre attention",
     "{count} expenses need attention": "{count} dépenses nécessitent votre attention",
@@ -6760,6 +6775,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
   "es": {
     // Offline sync banner + dashboard/chat error states (2026-08-11)
     "1 expense synced": "1 gasto sincronizado",
+    "1 expense couldn't be saved": "1 gasto no se pudo guardar",
+    "{count} expenses couldn't be saved": "{count} gastos no se pudieron guardar",
+    "1 couldn't be saved": "1 no se pudo guardar",
+    "{count} couldn't be saved": "{count} no se pudieron guardar",
+    "Some expenses couldn't be saved": "Algunos gastos no se pudieron guardar",
     "{count} expenses synced": "{count} gastos sincronizados",
     "1 expense needs attention": "1 gasto necesita atención",
     "{count} expenses need attention": "{count} gastos necesitan atención",
@@ -9012,6 +9032,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
   "it": {
     // Offline sync banner + dashboard/chat error states (2026-08-11)
     "1 expense synced": "1 spesa sincronizzata",
+    "1 expense couldn't be saved": "1 spesa non è stata salvata",
+    "{count} expenses couldn't be saved": "{count} spese non sono state salvate",
+    "1 couldn't be saved": "1 non è stata salvata",
+    "{count} couldn't be saved": "{count} non sono state salvate",
+    "Some expenses couldn't be saved": "Alcune spese non sono state salvate",
     "{count} expenses synced": "{count} spese sincronizzate",
     "1 expense needs attention": "1 spesa richiede attenzione",
     "{count} expenses need attention": "{count} spese richiedono attenzione",
@@ -11263,6 +11288,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
   "nl": {
     // Offline sync banner + dashboard/chat error states (2026-08-11)
     "1 expense synced": "1 uitgave gesynchroniseerd",
+    "1 expense couldn't be saved": "1 uitgave kon niet worden opgeslagen",
+    "{count} expenses couldn't be saved": "{count} uitgaven konden niet worden opgeslagen",
+    "1 couldn't be saved": "1 kon niet worden opgeslagen",
+    "{count} couldn't be saved": "{count} konden niet worden opgeslagen",
+    "Some expenses couldn't be saved": "Sommige uitgaven konden niet worden opgeslagen",
     "{count} expenses synced": "{count} uitgaven gesynchroniseerd",
     "1 expense needs attention": "1 uitgave heeft aandacht nodig",
     "{count} expenses need attention": "{count} uitgaven hebben aandacht nodig",
@@ -13515,6 +13545,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
   "tr": {
     // Offline sync banner + dashboard/chat error states (2026-08-11)
     "1 expense synced": "1 harcama eşitlendi",
+    "1 expense couldn't be saved": "1 harcama kaydedilemedi",
+    "{count} expenses couldn't be saved": "{count} harcama kaydedilemedi",
+    "1 couldn't be saved": "1 tanesi kaydedilemedi",
+    "{count} couldn't be saved": "{count} tanesi kaydedilemedi",
+    "Some expenses couldn't be saved": "Bazı harcamalar kaydedilemedi",
     "{count} expenses synced": "{count} harcama eşitlendi",
     "1 expense needs attention": "1 harcama dikkat gerektiriyor",
     "{count} expenses need attention": "{count} harcama dikkat gerektiriyor",
