@@ -5,7 +5,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useFocusEffect } from '@react-navigation/native';
 import { ArrowDownToLine, Check, ChevronLeft, ChevronRight, Coins, Copy, Crown, History, LogOut, MessageSquare, NotebookPen, Share2, Trash2, UserMinus, Users } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, DeviceEventEmitter, Keyboard, Platform, RefreshControl, ScrollView, Share, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, DeviceEventEmitter, Image, Keyboard, Platform, RefreshControl, ScrollView, Share, StyleSheet, View } from 'react-native';
 import { Pressable } from '../../../components/Pressable';
 import { Text } from '../../../components/Text';
 import { GoalReachedCelebration } from '../../../components/animations/GoalReachedCelebration';
@@ -295,6 +295,11 @@ function SharedGoalDetailScreen() {
 
     const [goal, setGoal] = useState<GoalDetail | null>(null);
     const [contributors, setContributors] = useState<Contributor[]>([]);
+    // user_id → avatar_url. get_shared_goal_detail predates avatar support and
+    // only carries display names, so the Members roster and history rows
+    // rendered initials-only while every chat surface showed real photos.
+    // Filled by the same get_member_profiles RPC the chat screens use.
+    const [memberAvatars, setMemberAvatars] = useState<Record<string, string | null>>({});
     const [contributions, setContributions] = useState<Contribution[]>([]);
     const [callerIsCreator, setCallerIsCreator] = useState(false);
     const [loading, setLoading] = useState(true);
@@ -441,6 +446,25 @@ function SharedGoalDetailScreen() {
     }, [id, router]);
 
     useEffect(() => { loadDetail(); }, [loadDetail]);
+
+    // Fetch avatar URLs whenever the roster changes — one id-keyed RPC (the
+    // same get_member_profiles the chat screens use). Merge-only, so a
+    // transient failure just leaves initials in place.
+    useEffect(() => {
+        const ids = contributors.map((c) => c.user_id);
+        if (ids.length === 0) return;
+        let cancelled = false;
+        (async () => {
+            const { data } = await supabase.rpc('get_member_profiles', { p_user_ids: ids });
+            if (cancelled || !Array.isArray(data)) return;
+            const next: Record<string, string | null> = {};
+            for (const row of data as { id: string; avatar_url: string | null }[]) {
+                next[row.id] = row.avatar_url ?? null;
+            }
+            setMemberAvatars((prev) => ({ ...prev, ...next }));
+        })();
+        return () => { cancelled = true; };
+    }, [contributors]);
 
     // U1(a): cross-screen change notifications (chat/journal contribution,
     // membership change elsewhere) — silent refresh, no spinner flash.
@@ -1147,7 +1171,11 @@ function SharedGoalDetailScreen() {
                             {contributors.map((c) => (
                                 <View key={c.user_id} style={styles.contributorItem}>
                                     <View style={[styles.avatar, { backgroundColor: avatarColor(c.user_id) }]}>
-                                        <Text style={styles.avatarInitials}>{initials(c.display_name)}</Text>
+                                        {memberAvatars[c.user_id] ? (
+                                            <Image source={{ uri: memberAvatars[c.user_id]! }} style={styles.avatarImage} />
+                                        ) : (
+                                            <Text style={styles.avatarInitials}>{initials(c.display_name)}</Text>
+                                        )}
                                         {c.is_creator && (
                                             <View style={styles.crownBadge}>
                                                 <Crown color="#F59E0B" size={10} fill="#F59E0B" />
@@ -1198,7 +1226,11 @@ function SharedGoalDetailScreen() {
                                     return (
                                         <View key={c.id} style={styles.historyRow}>
                                             <View style={[styles.historyAvatar, { backgroundColor: avatarColor(c.contributor_id) }]}>
-                                                <Text style={styles.historyAvatarInitials}>{initials(c.display_name)}</Text>
+                                                {memberAvatars[c.contributor_id] ? (
+                                                    <Image source={{ uri: memberAvatars[c.contributor_id]! }} style={styles.historyAvatarImage} />
+                                                ) : (
+                                                    <Text style={styles.historyAvatarInitials}>{initials(c.display_name)}</Text>
+                                                )}
                                             </View>
                                             <View style={styles.historyDetails}>
                                                 <View style={styles.historyTopRow}>
@@ -2640,6 +2672,11 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_700Bold',
         color: '#FFFFFF',
     },
+    avatarImage: {
+        width: 52,
+        height: 52,
+        borderRadius: 26,
+    },
     crownBadge: {
         position: 'absolute',
         top: -4,
@@ -2722,6 +2759,11 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
         flexShrink: 0,
+    },
+    historyAvatarImage: {
+        width: 36,
+        height: 36,
+        borderRadius: 18,
     },
     historyAvatarInitials: {
         fontSize: 13,
