@@ -34,7 +34,7 @@ const C = {
 
 export default function SplitBillsListScreen() {
     const router = useRouter();
-    const { viewerIsPro, openPaywall } = useProStatus();
+    const { viewerIsPro, proStatusLoading, openPaywall } = useProStatus();
     const { bills, participantsByBill, loading, refreshing, refresh } = useSplitBills();
     const [viewerId, setViewerId] = useState<string | null>(null);
     const [joinCode, setJoinCode] = useState('');
@@ -50,7 +50,14 @@ export default function SplitBillsListScreen() {
         router.push('/split-bill/iou' as any);
     };
 
+    // viewerIsPro reads `false` while entitlement is still loading — only a
+    // resolved false may show the Pro markers or open the paywall.
+    const scanLockedForViewer = !viewerIsPro && !proStatusLoading;
+
     const handleScanPress = () => {
+        // While entitlement is loading, do nothing — the next tap (or this
+        // one, once resolved) goes through.
+        if (proStatusLoading) return;
         if (!viewerIsPro) {
             openPaywall('scanReceipt');
             return;
@@ -133,11 +140,11 @@ export default function SplitBillsListScreen() {
                         onPress={handleScanPress}
                         hitSlop={12}
                         accessibilityRole="button"
-                        accessibilityLabel={viewerIsPro ? 'Scan a receipt' : 'Scan a receipt (Stash Pro)'}
+                        accessibilityLabel={scanLockedForViewer ? 'Scan a receipt (Stash Pro)' : 'Scan a receipt'}
                         style={styles.headerCreate}
                     >
                         <ScanLine size={22} color={C.emerald} />
-                        {!viewerIsPro && <Crown size={13} color="#FBBF24" fill="#FBBF24" />}
+                        {scanLockedForViewer && <Crown size={13} color="#FBBF24" fill="#FBBF24" />}
                     </Pressable>
                     <Pressable
                         onPress={handleCreatePress}
@@ -244,11 +251,11 @@ export default function SplitBillsListScreen() {
                                 onPress={handleScanPress}
                                 style={[styles.emptyBtn, styles.emptyBtnOutline]}
                                 accessibilityRole="button"
-                                accessibilityLabel={viewerIsPro ? 'Scan a receipt' : 'Scan a receipt (Stash Pro)'}
+                                accessibilityLabel={scanLockedForViewer ? 'Scan a receipt (Stash Pro)' : 'Scan a receipt'}
                             >
                                 <ScanLine size={15} color={C.emerald} />
                                 <Text style={[styles.emptyBtnText, { color: C.emerald }]}>Scan a receipt</Text>
-                                {!viewerIsPro && <Text style={[styles.emptyBtnPro, { color: C.emerald, backgroundColor: 'rgba(16,185,129,0.15)' }]}>Pro</Text>}
+                                {scanLockedForViewer && <Text style={[styles.emptyBtnPro, { color: C.emerald, backgroundColor: 'rgba(16,185,129,0.15)' }]}>Pro</Text>}
                             </Pressable>
                         </View>
                     }

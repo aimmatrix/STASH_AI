@@ -40,7 +40,7 @@ export default function ChallengesHubScreen() {
     const { t } = useTranslation();
     const router = useRouter();
     const { user } = useAuth();
-    const { viewerIsPro } = useProStatus();
+    const { viewerIsPro, proStatusLoading } = useProStatus();
     const { active, past, activeCreatedCount, available, loading, refresh } = useChallenges(user?.id);
 
     const [code, setCode] = useState('');
@@ -137,7 +137,10 @@ export default function ChallengesHubScreen() {
                     </View>
                 </Pressable>
 
-                {!canCreate ? (
+                {/* Limit note only on a RESOLVED non-Pro — viewerIsPro reads
+                    `false` while entitlement is still loading, and this must
+                    not flash at a Pro member with active challenges. */}
+                {!canCreate && !proStatusLoading ? (
                     <View style={styles.proNote}>
                         <Text style={styles.proNoteTitle}>{t('challenge_pro_limit_title')}</Text>
                         <Text style={styles.proNoteBody}>{t('challenge_pro_limit_body')}</Text>

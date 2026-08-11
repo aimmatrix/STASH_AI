@@ -14,11 +14,17 @@ type UkTaxAiButtonProps = {
 
 export function UkTaxAiButton({ onPress, calculatorContext, compact = false }: UkTaxAiButtonProps) {
     const router = useRouter();
-    const { viewerIsPro, openPaywall } = useProStatus();
+    const { viewerIsPro, proStatusLoading, openPaywall } = useProStatus();
+    // viewerIsPro reads `false` while entitlement is still loading — only a
+    // resolved false may show the lock or open the paywall.
+    const lockedForViewer = !viewerIsPro && !proStatusLoading;
 
     const handlePress = () => {
         // The AI tax assistant is a Stash Pro feature — the calculator above
         // stays free. Non-Pro taps open the paywall instead of the chat.
+        // While entitlement is loading, do nothing — the next tap (or this
+        // one, once resolved) goes through.
+        if (proStatusLoading) return;
         if (!viewerIsPro) {
             openPaywall('tax');
             return;
@@ -43,9 +49,9 @@ export function UkTaxAiButton({ onPress, calculatorContext, compact = false }: U
                 style={({ pressed }) => [styles.hitArea, pressed && styles.pressed]}
                 accessibilityRole="button"
                 accessibilityLabel={
-                    viewerIsPro
-                        ? 'Ask HMRC tax AI assistant'
-                        : 'Ask HMRC tax AI assistant — unlock with Stash Pro'
+                    lockedForViewer
+                        ? 'Ask HMRC tax AI assistant — unlock with Stash Pro'
+                        : 'Ask HMRC tax AI assistant'
                 }
             >
                 <View style={[styles.button, compact && styles.buttonCompact]} collapsable={false}>
@@ -69,7 +75,7 @@ export function UkTaxAiButton({ onPress, calculatorContext, compact = false }: U
                             </View>
                         )}
 
-                        {!viewerIsPro ? (
+                        {lockedForViewer ? (
                             <View style={styles.proLock} collapsable={false}>
                                 <Crown size={12} color="#FBBF24" fill="#FBBF24" />
                                 <Text style={styles.proLockLabel}>Pro</Text>

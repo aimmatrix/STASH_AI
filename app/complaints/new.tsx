@@ -61,7 +61,7 @@ export default function NewComplaintScreen() {
     amount?: string;
     description?: string;
   }>();
-  const { viewerIsPro, openPaywall } = useProStatus();
+  const { viewerIsPro, proStatusLoading, openPaywall } = useProStatus();
   const { currencySymbol, currencyCode } = useCurrency();
 
   // ── Profile (region + name) ────────────────────────────────────────────────
@@ -149,7 +149,10 @@ export default function NewComplaintScreen() {
 
       if (draftAbortRef.current) return;
 
-      const isFreeDraft = drafted.isFreeDraft || !viewerIsPro;
+      // The server's isFreeDraft is authoritative; the client-side `!viewerIsPro`
+      // belt only applies once entitlement has RESOLVED — it reads `false` while
+      // still loading, and a Pro member's draft must not get the free-draft nudge.
+      const isFreeDraft = drafted.isFreeDraft || (!viewerIsPro && !proStatusLoading);
 
       setDraftSubject(drafted.subject);
       setDraftBody(drafted.body);
@@ -178,7 +181,7 @@ export default function NewComplaintScreen() {
     }
   }, [
     issueType, description, amountRaw, merchant, dateOfIssue, desiredOutcome,
-    currencyCode, userName, region, viewerIsPro, openPaywall,
+    currencyCode, userName, region, viewerIsPro, proStatusLoading, openPaywall,
   ]);
 
   const handleCopy = useCallback(async () => {

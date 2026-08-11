@@ -48,7 +48,7 @@ const SIZES = {
 } as const;
 
 export function ProBadge({ isPro, size = 'sm', style, interactive = true }: ProBadgeProps) {
-  const { viewerIsPro, openPaywall } = useProStatus();
+  const { viewerIsPro, proStatusLoading, openPaywall } = useProStatus();
 
   if (!isPro) return null;
 
@@ -63,8 +63,11 @@ export function ProBadge({ isPro, size = 'sm', style, interactive = true }: ProB
     </View>
   );
 
-  // Static pill for: non-interactive callers, OR a Pro viewer (no one to upsell).
-  if (!interactive || viewerIsPro) {
+  // Static pill for: non-interactive callers, a Pro viewer (no one to upsell),
+  // or while the viewer's entitlement is still loading — viewerIsPro reads
+  // `false` in that window, and a Pro member tapping their own badge must not
+  // get the paywall.
+  if (!interactive || viewerIsPro || proStatusLoading) {
     return (
       <View accessible accessibilityRole="image" accessibilityLabel="Stash Pro member">
         {pill}

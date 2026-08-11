@@ -20,7 +20,10 @@ export function RegionTaxAiButton({
     regionName,
 }: RegionTaxAiButtonProps) {
     const router = useRouter();
-    const { viewerIsPro, openPaywall } = useProStatus();
+    const { viewerIsPro, proStatusLoading, openPaywall } = useProStatus();
+    // viewerIsPro reads `false` while entitlement is still loading — only a
+    // resolved false may show the lock or open the paywall.
+    const lockedForViewer = !viewerIsPro && !proStatusLoading;
 
     const region = regionName?.trim() || '';
     const askLabel = `Ask ${region || 'Tax'} AI`;
@@ -29,6 +32,9 @@ export function RegionTaxAiButton({
     const handlePress = () => {
         // The AI tax assistant is a Stash Pro feature — the calculator above
         // stays free. Non-Pro taps open the paywall instead of the chat.
+        // While entitlement is loading, do nothing — the next tap (or this
+        // one, once resolved) goes through.
+        if (proStatusLoading) return;
         if (!viewerIsPro) {
             openPaywall('tax');
             return;
@@ -53,11 +59,11 @@ export function RegionTaxAiButton({
                 style={({ pressed }) => [styles.hitArea, pressed && styles.pressed]}
                 accessibilityRole="button"
                 accessibilityLabel={
-                    viewerIsPro
-                        ? `Ask ${region || ''} tax AI assistant`.replace(/\s+/g, ' ').trim()
-                        : `Ask ${region || ''} tax AI assistant — unlock with Stash Pro`
+                    lockedForViewer
+                        ? `Ask ${region || ''} tax AI assistant — unlock with Stash Pro`
                               .replace(/\s+/g, ' ')
                               .trim()
+                        : `Ask ${region || ''} tax AI assistant`.replace(/\s+/g, ' ').trim()
                 }
             >
                 <View style={[styles.button, compact && styles.buttonCompact]} collapsable={false}>
@@ -81,7 +87,7 @@ export function RegionTaxAiButton({
                             </View>
                         )}
 
-                        {!viewerIsPro ? (
+                        {lockedForViewer ? (
                             <View style={styles.proLock} collapsable={false}>
                                 <Crown size={12} color="#FBBF24" fill="#FBBF24" />
                                 <Text style={styles.proLockLabel}>Pro</Text>

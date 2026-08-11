@@ -259,7 +259,7 @@ const INCOME_MODE_SUMMARY_KEY: Record<IncomeMode, StringKey> = {
 
 export default function Profile() {
     const { user, username, usernameLastChangedAt, nickname, nicknameLastChangedAt, avatarUrl, isVerified } = useAuth();
-    const { viewerIsPro } = useProStatus();
+    const { viewerIsPro, proStatusLoading } = useProStatus();
     const cooldownUnlocksAt = usernameLastChangedAt
         ? new Date(new Date(usernameLastChangedAt).getTime() + 7 * 24 * 60 * 60 * 1000).toISOString()
         : null;
@@ -1167,8 +1167,11 @@ export default function Profile() {
                 <ReferralStatusCard />
 
                 {/* SECTION:PRO */}
-                {/* ── Stash Pro Upsell Card (hidden from existing Pro users) ── */}
-                {!viewerIsPro && (
+                {/* ── Stash Pro Upsell Card (hidden from existing Pro users; also
+                    held back while entitlement is still loading — viewerIsPro
+                    reads `false` in that window and a Pro member must not be
+                    pitched a subscription they already have) ── */}
+                {!viewerIsPro && !proStatusLoading && (
                 <View style={styles.proCard}>
                     <LinearGradient
                         colors={['#111827', '#064E3B']}

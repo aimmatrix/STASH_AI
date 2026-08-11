@@ -25,7 +25,7 @@ interface Props {
 }
 
 export const MoneyProfileTile = React.memo(function MoneyProfileTile({ onPress }: Props) {
-    const { viewerIsPro } = useProStatus();
+    const { viewerIsPro, proStatusLoading } = useProStatus();
     const [profile, setProfile] = useState<FinancialPersonality | null>(null);
     const mounted = useRef(true);
 
@@ -80,8 +80,12 @@ export const MoneyProfileTile = React.memo(function MoneyProfileTile({ onPress }
                 </>
             ) : (
                 <>
-                    <Text style={styles.emoji}>{viewerIsPro ? '🔍' : '🔒'}</Text>
-                    <Text style={styles.label}>{viewerIsPro ? 'Learning your Money Form' : 'Pro feature'}</Text>
+                    {/* While entitlement is loading, viewerIsPro reads `false` as an
+                        initial value — show a neutral state, never the lock. */}
+                    <Text style={styles.emoji}>{viewerIsPro || proStatusLoading ? '🔍' : '🔒'}</Text>
+                    <Text style={styles.label}>
+                        {proStatusLoading ? 'Loading…' : viewerIsPro ? 'Learning your Money Form' : 'Pro feature'}
+                    </Text>
                 </>
             )}
             <Text style={styles.tapHint}>Tap to view</Text>

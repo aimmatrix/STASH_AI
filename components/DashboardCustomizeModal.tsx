@@ -34,7 +34,7 @@ export function DashboardCustomizeModal({
   onClose,
   layout,
 }: DashboardCustomizeModalProps): ReactElement {
-  const { viewerIsPro, openPaywall } = useProStatus();
+  const { viewerIsPro, proStatusLoading, openPaywall } = useProStatus();
 
   function handleToggle(id: DashboardWidgetId) {
     try { Haptics.selectionAsync().catch(() => {}); } catch {}
@@ -112,7 +112,9 @@ export function DashboardCustomizeModal({
             const isHidden = layout.isHidden(id);
             const isFirst = index === 0;
             const isLast = index === layout.order.length - 1;
-            const showProPill = Boolean(meta.proFeature) && !viewerIsPro;
+            // Only a RESOLVED non-Pro gets the PRO pill — viewerIsPro reads
+            // `false` while entitlement is still loading.
+            const showProPill = Boolean(meta.proFeature) && !viewerIsPro && !proStatusLoading;
             // Localized widget name, reused for the title + every a11y label below.
             // a11y labels use templated catalog keys ("{name}") so they translate
             // (a `Pin ${title}` literal would never match a translation key).

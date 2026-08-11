@@ -153,7 +153,7 @@ function ChangeChip(props: {
 export default function NetWorthScreen() {
     const router = useRouter();
     const { user } = useAuth();
-    const { viewerIsPro } = useProStatus();
+    const { viewerIsPro, proStatusLoading } = useProStatus();
 
     const [windowSel, setWindowSel] = useState<NetWorthWindow>('30d');
     const [data, setData] = useState<NetWorthResponse | null>(null);
@@ -246,6 +246,29 @@ export default function NetWorthScreen() {
     );
 
     const heroTone = data ? (data.netWorthMinor >= 0 ? COLORS.emerald : COLORS.rose) : COLORS.text;
+
+    // Entitlement not read yet (and no server verdict either): viewerIsPro is
+    // `false` here as an initial value, not a verdict — hold a neutral spinner
+    // instead of flashing the lock card at a real Pro member.
+    if (proStatusLoading && !viewerIsPro && !proRequired) {
+        return (
+            <SafeAreaView style={styles.container} edges={['top']}>
+                <Stack.Screen options={{ headerShown: false }} />
+
+                <View style={styles.header}>
+                    <Pressable onPress={() => router.back()} hitSlop={12} accessibilityRole="button" style={styles.headerSide}>
+                        <ArrowLeft size={24} color={COLORS.text} />
+                    </Pressable>
+                    <Text style={styles.headerTitleCenter}>Net Worth</Text>
+                    <View style={styles.headerSide} />
+                </View>
+
+                <View style={styles.fullBleed}>
+                    <ActivityIndicator color={COLORS.emerald} size="large" />
+                </View>
+            </SafeAreaView>
+        );
+    }
 
     if (!viewerIsPro || proRequired) {
         return (

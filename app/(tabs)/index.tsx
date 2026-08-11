@@ -468,7 +468,7 @@ export default function DashboardScreen() {
   // Pro state for edit-mode ghost widgets: a hidden Pro-gated widget shows a
   // lock badge (→ paywall) instead of a "+" add badge for free users, mirroring
   // DashboardCustomizeModal's gating.
-  const { viewerIsPro, openPaywall } = useProStatus();
+  const { viewerIsPro, proStatusLoading, openPaywall } = useProStatus();
   const firstRunHeroBlocking = !user?.id || firstRunReadyUserId !== user.id;
 
   const [topUpLoading, setTopUpLoading] = useState<number | null>(null);
@@ -2539,7 +2539,10 @@ export default function DashboardScreen() {
                   const meta = isGhost ? getWidgetMeta(id) : undefined;
                   const widgetEl = isGhost ? null : renderDashboardWidget(id);
                   if (!widgetEl && !meta) return null;
-                  const ghostLocked = isGhost && Boolean(meta?.proFeature) && !viewerIsPro;
+                  // Only a RESOLVED non-Pro gets the lock — viewerIsPro reads
+                  // `false` while entitlement is still loading, and the lock
+                  // routes taps to the paywall.
+                  const ghostLocked = isGhost && Boolean(meta?.proFeature) && !viewerIsPro && !proStatusLoading;
                   const GhostIcon = meta?.icon;
                   const content =
                     widgetEl ??

@@ -13,7 +13,7 @@
 // and feature/description override the catalog copy.
 
 import React, { useEffect, useRef } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { Text } from './Text';
 import { Pressable } from './Pressable';
 import { Crown } from 'lucide-react-native';
@@ -33,8 +33,13 @@ interface ProGateProps {
 }
 
 export function ProGate({ children, featureKey, feature, description, isPro }: ProGateProps) {
-  const { viewerIsPro, openPaywall } = useProStatus();
+  const { viewerIsPro, proStatusLoading, openPaywall } = useProStatus();
   const pro = isPro ?? viewerIsPro;
+  // viewerIsPro is `false` while entitlement is still being read — an initial
+  // value, not a verdict. Callers passing an explicit isPro own that decision;
+  // for everyone else, hold a neutral spinner instead of flashing the gold
+  // lock card (and a proGateViewed event) at a real Pro member.
+  const entitlementPending = isPro === undefined && proStatusLoading;
   const viewedRef = useRef(false);
 
   const copy = getGateCopy(featureKey);
@@ -43,12 +48,20 @@ export function ProGate({ children, featureKey, feature, description, isPro }: P
   const analyticsFeature = featureKey ?? feature ?? title;
 
   useEffect(() => {
-    if (pro || viewedRef.current) return;
+    if (pro || entitlementPending || viewedRef.current) return;
     viewedRef.current = true;
     Analytics.proGateViewed({ feature: analyticsFeature });
-  }, [analyticsFeature, pro]);
+  }, [analyticsFeature, pro, entitlementPending]);
 
   if (pro) return <>{children}</>;
+
+  if (entitlementPending) {
+    return (
+      <View style={styles.container}>
+        <ActivityIndicator color="#FBBF24" />
+      </View>
+    );
+  }
 
   return (
     <View style={styles.container}>

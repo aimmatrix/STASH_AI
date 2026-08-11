@@ -60,7 +60,7 @@ export default function NewChallengeScreen() {
     const router = useRouter();
     const { user } = useAuth();
     const { currencyCode } = useCurrency();
-    const { viewerIsPro, openPaywall } = useProStatus();
+    const { viewerIsPro, proStatusLoading, openPaywall } = useProStatus();
     const { activeCreatedCount } = useChallenges(user?.id);
 
     // "Run it back" from a finished challenge arrives with the old setup in the
@@ -151,7 +151,10 @@ export default function NewChallengeScreen() {
     const submit = useCallback(async () => {
         if (submitting) return;
         if (!canCreate) {
-            openPaywall('challengeSlots');
+            // viewerIsPro reads `false` while entitlement is still loading —
+            // don't paywall a Pro member for tapping fast; the next tap (or
+            // this one, once resolved) goes through.
+            if (!proStatusLoading) openPaywall('challengeSlots');
             return;
         }
         const problem = validateDraft(draft);
@@ -224,7 +227,7 @@ export default function NewChallengeScreen() {
             setSubmitting(false);
         }
     }, [
-        submitting, canCreate, draft, needsRunwaySetup, template, name, currencyCode,
+        submitting, canCreate, proStatusLoading, draft, needsRunwaySetup, template, name, currencyCode,
         startDate, endDate, cap, category, runwayId, def, invitees, openPaywall, router,
         leaveModalThen, t,
     ]);
@@ -446,7 +449,7 @@ export default function NewChallengeScreen() {
                                 <ActivityIndicator color="#051310" />
                             ) : (
                                 <>
-                                    {!canCreate ? <Lock size={16} color="#9CA3AF" strokeWidth={2.4} /> : null}
+                                    {!canCreate && !proStatusLoading ? <Lock size={16} color="#9CA3AF" strokeWidth={2.4} /> : null}
                                     <Text
                                         style={[
                                             styles.ctaText,
