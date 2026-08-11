@@ -3,7 +3,7 @@ import BottomSheet, { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { useFocusEffect } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import { useRouter, type Href } from 'expo-router';
-import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Pencil, Plus, ScanLine, SlidersHorizontal, Target, TrendingUp, Upload, Wallet, X, Zap } from 'lucide-react-native';
+import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Pencil, Plus, ScanLine, SlidersHorizontal, Target, Timer, TrendingUp, Upload, Wallet, X, Zap } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Alert, Animated, InteractionManager, Modal, RefreshControl, ScrollView, StyleSheet, View, type GestureResponderEvent } from 'react-native';
 // Aliased to avoid colliding with RN's own `Animated` (already imported above,
@@ -2600,6 +2600,13 @@ export default function DashboardScreen() {
                 <Pressable style={styles.importPillBtn} onPress={() => setAddCashVisible(true)} accessible={true} accessibilityRole="button" accessibilityLabel="Add money to your account">
                   <Wallet size={13} color="#10B981" />
                   <Text style={[styles.importBtnText, { color: '#10B981' }]}>Add money</Text>
+                </Pressable>
+                {/* Make it last — always reachable from here regardless of
+                    widget layout, income mode, or pot count (the Pots-tab row
+                    only renders when the user has at least one pot). */}
+                <Pressable style={styles.importPillBtn} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/runway' as Href); }} accessible={true} accessibilityRole="button" accessibilityLabel={t('runway_spending_row_title')} testID="dashboard-runway-pill">
+                  <Timer size={13} color="#10B981" />
+                  <Text style={[styles.importBtnText, { color: '#10B981' }]}>{t('runway_widget_title')}</Text>
                 </Pressable>
                 <Pressable style={styles.importPillBtn} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/scan-expenses' as Href); }} accessible={true} accessibilityRole="button" accessibilityLabel="Scan transaction screenshots">
                   <ScanLine size={13} color="#10B981" />

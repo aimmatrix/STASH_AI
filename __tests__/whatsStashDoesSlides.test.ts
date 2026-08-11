@@ -52,13 +52,31 @@ describe('buildWhatsStashDoesSlides', () => {
 });
 
 describe('buildWhatsStashDoesDeck', () => {
-    it('prepends the intro slide before the capability slides', () => {
+    afterEach(() => {
+        jest.useRealTimers();
+    });
+
+    it('prepends an intro slide before the capability slides', () => {
         const deck = buildWhatsStashDoesDeck();
         const slides = buildWhatsStashDoesSlides();
 
-        expect(deck[0]?.id).toBe('wsd_intro');
+        expect(deck[0]?.id).toMatch(/^wsd_intro/);
         expect(deck.length).toBe(slides.length + 1);
         expect(deck.slice(1).map((s) => s.id)).toEqual(slides.map((s) => s.id));
+    });
+
+    it('opens on the all-Pro promo slide while the promo window is active', () => {
+        jest.useFakeTimers().setSystemTime(new Date('2026-08-15T12:00:00Z'));
+        const deck = buildWhatsStashDoesDeck();
+        expect(deck[0]?.id).toBe('wsd_intro_promo');
+        expect(deck[0]?.title).toBe('Everything is free until the end of August!');
+    });
+
+    it('reverts to the evergreen intro slide once the promo window closes', () => {
+        jest.useFakeTimers().setSystemTime(new Date('2026-09-01T00:00:01Z'));
+        const deck = buildWhatsStashDoesDeck();
+        expect(deck[0]?.id).toBe('wsd_intro');
+        expect(deck[0]?.title).toBe('What can Stash do?');
     });
 
     it('the intro slide has no route or ctaLabel', () => {

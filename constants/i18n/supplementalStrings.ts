@@ -197,6 +197,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Everything is unlocked for everyone until 31 August — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "كل شيء مُتاح للجميع حتى 31 أغسطس — Atlas غير محدود، مكالمات Solon، ربط البنك، التدفق النقدي والمزيد.",
     "{days} days left": "تبقّى {days} يومًا",
     "Dismiss promo banner": "إغلاق شريط العرض الترويجي",
+    // What-Stash-does deck promo intro (2026-08-11)
+    "Limited time": "لفترة محدودة",
+    "Everything is free until the end of August!": "كل شيء مجاني حتى نهاية أغسطس!",
+    "Every Pro feature is unlocked for everyone until 31 August. Swipe through and tap in — each card takes you straight to trying it.": "كل ميزات Pro مُتاحة للجميع حتى 31 أغسطس. تصفّح واضغط — كل بطاقة تأخذك مباشرة لتجربة الميزة.",
     // ── Friends redesign (app/(tabs)/friends.tsx) ──
     "Accept request from {username}": "قبول الطلب من {username}",
     "Add": "إضافة",
@@ -2411,6 +2415,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Everything is unlocked for everyone until 31 August — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "Für alle freigeschaltet bis zum 31. August — unbegrenztes Atlas, Solon-Anrufe, Bankverknüpfung, Cashflow und mehr.",
     "{days} days left": "Noch {days} Tage",
     "Dismiss promo banner": "Promo-Banner schließen",
+    // What-Stash-does deck promo intro (2026-08-11)
+    "Limited time": "Nur für kurze Zeit",
+    "Everything is free until the end of August!": "Alles ist bis Ende August kostenlos!",
+    "Every Pro feature is unlocked for everyone until 31 August. Swipe through and tap in — each card takes you straight to trying it.": "Bis zum 31. August sind alle Pro-Funktionen für alle freigeschaltet. Wische durch und tippe hinein — jede Karte bringt dich direkt zum Ausprobieren.",
     // ── Friends redesign (app/(tabs)/friends.tsx) ──
     "Accept request from {username}": "Anfrage von {username} annehmen",
     "Add": "Hinzufügen",
@@ -4630,6 +4638,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Everything is unlocked for everyone until 31 August — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "Tout est débloqué pour tout le monde jusqu'au 31 août — Atlas illimité, appels Solon, connexion bancaire, flux de trésorerie et plus encore.",
     "{days} days left": "Encore {days} jours",
     "Dismiss promo banner": "Fermer la bannière promo",
+    // What-Stash-does deck promo intro (2026-08-11)
+    "Limited time": "Offre limitée",
+    "Everything is free until the end of August!": "Tout est gratuit jusqu'à fin août !",
+    "Every Pro feature is unlocked for everyone until 31 August. Swipe through and tap in — each card takes you straight to trying it.": "Toutes les fonctionnalités Pro sont débloquées pour tout le monde jusqu'au 31 août. Fais défiler et appuie — chaque carte t'amène directement à l'essayer.",
     // ── Friends redesign (app/(tabs)/friends.tsx) ──
     "Accept request from {username}": "Accepter la demande de {username}",
     "Add": "Ajouter",
@@ -6850,6 +6862,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Everything is unlocked for everyone until 31 August — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "Todo está desbloqueado para todos hasta el 31 de agosto — Atlas ilimitado, llamadas Solon, vinculación bancaria, flujo de caja y más.",
     "{days} days left": "Quedan {days} días",
     "Dismiss promo banner": "Cerrar banner promocional",
+    // What-Stash-does deck promo intro (2026-08-11)
+    "Limited time": "Por tiempo limitado",
+    "Everything is free until the end of August!": "¡Todo es gratis hasta finales de agosto!",
+    "Every Pro feature is unlocked for everyone until 31 August. Swipe through and tap in — each card takes you straight to trying it.": "Todas las funciones Pro están desbloqueadas para todos hasta el 31 de agosto. Desliza y toca — cada tarjeta te lleva directo a probarla.",
     // ── Friends redesign (app/(tabs)/friends.tsx) ──
     "Accept request from {username}": "Aceptar solicitud de {username}",
     "Add": "Añadir",
@@ -9070,6 +9086,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Everything is unlocked for everyone until 31 August — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "Tutto è sbloccato per tutti fino al 31 agosto — Atlas illimitato, chiamate Solon, collegamento bancario, flusso di cassa e altro.",
     "{days} days left": "Mancano {days} giorni",
     "Dismiss promo banner": "Chiudi il banner promozionale",
+    // What-Stash-does deck promo intro (2026-08-11)
+    "Limited time": "Per un periodo limitato",
+    "Everything is free until the end of August!": "Tutto è gratis fino a fine agosto!",
+    "Every Pro feature is unlocked for everyone until 31 August. Swipe through and tap in — each card takes you straight to trying it.": "Tutte le funzioni Pro sono sbloccate per tutti fino al 31 agosto. Scorri e tocca — ogni scheda ti porta direttamente a provarla.",
     // ── Friends redesign (app/(tabs)/friends.tsx) ──
     "Accept request from {username}": "Accetta la richiesta di {username}",
     "Add": "Aggiungi",
@@ -11289,6 +11309,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Everything is unlocked for everyone until 31 August — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "Alles is voor iedereen ontgrendeld tot 31 augustus — onbeperkt Atlas, Solon-gesprekken, bankkoppeling, cashflow en meer.",
     "{days} days left": "Nog {days} dagen",
     "Dismiss promo banner": "Promobanner sluiten",
+    // What-Stash-does deck promo intro (2026-08-11)
+    "Limited time": "Tijdelijk",
+    "Everything is free until the end of August!": "Alles is gratis tot eind augustus!",
+    "Every Pro feature is unlocked for everyone until 31 August. Swipe through and tap in — each card takes you straight to trying it.": "Tot 31 augustus zijn alle Pro-functies voor iedereen ontgrendeld. Swipe door de kaarten en tik — elke kaart brengt je direct naar de functie om die te proberen.",
     // ── Friends redesign (app/(tabs)/friends.tsx) ──
     "Accept request from {username}": "Verzoek van {username} accepteren",
     "Add": "Toevoegen",
@@ -13509,6 +13533,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Everything is unlocked for everyone until 31 August — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "31 Ağustos'a kadar herkes için her şeyin kilidi açık — sınırsız Atlas, Solon aramaları, banka bağlama, nakit akışı ve daha fazlası.",
     "{days} days left": "{days} gün kaldı",
     "Dismiss promo banner": "Promosyon bannerini kapat",
+    // What-Stash-does deck promo intro (2026-08-11)
+    "Limited time": "Sınırlı süre",
+    "Everything is free until the end of August!": "Ağustos sonuna kadar her şey ücretsiz!",
+    "Every Pro feature is unlocked for everyone until 31 August. Swipe through and tap in — each card takes you straight to trying it.": "31 Ağustos'a kadar tüm Pro özellikleri herkese açık. Kaydır ve dokun — her kart seni özelliği denemeye götürür.",
     // ── Friends redesign (app/(tabs)/friends.tsx) ──
     "Accept request from {username}": "{username} kullanıcısından gelen isteği kabul et",
     "Add": "Ekle",

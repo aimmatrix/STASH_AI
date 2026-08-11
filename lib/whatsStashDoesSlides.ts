@@ -17,6 +17,7 @@
  */
 
 import { Flame, PhoneCall, ShoppingBag, Sparkles, Timer, Users } from 'lucide-react-native';
+import { isPromoWindowActive } from './promo';
 import type { WhatsNewSlide } from './whatsNew208Slides';
 
 export function buildWhatsStashDoesSlides(opts?: { includeFreeCall?: boolean }): WhatsNewSlide[] {
@@ -96,15 +97,25 @@ export function buildWhatsStashDoesSlides(opts?: { includeFreeCall?: boolean }):
 }
 
 export function buildWhatsStashDoesDeck(opts?: { includeFreeCall?: boolean }): WhatsNewSlide[] {
-    return [
-        {
+    // During the all-Pro promo window (lib/promo.ts) the deck opens on the
+    // giveaway instead of the generic welcome — it self-reverts the moment the
+    // window closes, so nothing needs cleaning up after 31 August.
+    const intro: WhatsNewSlide = isPromoWindowActive()
+        ? {
+            id: 'wsd_intro_promo',
+            Icon: Sparkles,
+            tint: '#10B981',
+            kicker: 'Limited time',
+            title: 'Everything is free until the end of August!',
+            body: 'Every Pro feature is unlocked for everyone until 31 August. Swipe through and tap in — each card takes you straight to trying it.',
+        }
+        : {
             id: 'wsd_intro',
             Icon: Sparkles,
             tint: '#10B981',
             kicker: 'Welcome to Stash',
             title: 'What can Stash do?',
             body: 'Swipe through and tap in — each card takes you straight to trying the feature for yourself.',
-        },
-        ...buildWhatsStashDoesSlides(opts),
-    ];
+        };
+    return [intro, ...buildWhatsStashDoesSlides(opts)];
 }

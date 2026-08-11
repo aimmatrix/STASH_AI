@@ -81,6 +81,18 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
     defaultHidden: false,
   },
   {
+    id: 'runway',
+    title: 'Making it last',
+    description: 'A daily number for a fixed pot of money that has to last until a date.',
+    icon: Timer,
+    // Second in the canonical order: this is the primary hook for students /
+    // no-income users, and 'unset' income mode resolves to salary — so it must
+    // sit above the fold even for users who never answered the income question.
+    // Never Pro-gated: creating runways is the acquisition hook for users with
+    // no income. Only the history/leak analysis is Pro (see lib/proFeatures).
+    defaultHidden: false,
+  },
+  {
     id: 'solonCall',
     title: 'Call Solon',
     description: 'A one-tap voice call with Solon to talk through a purchase before you buy.',
@@ -118,15 +130,6 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
     title: 'How money reaches you',
     description: 'One-time question so Stash stops assuming you get a monthly paycheck.',
     icon: Wallet,
-    defaultHidden: false,
-  },
-  {
-    id: 'runway',
-    title: 'Making it last',
-    description: 'A daily number for a fixed pot of money that has to last until a date.',
-    icon: Timer,
-    // Never Pro-gated: creating runways is the acquisition hook for users with
-    // no income. Only the history/leak analysis is Pro (see lib/proFeatures).
     defaultHidden: false,
   },
   {

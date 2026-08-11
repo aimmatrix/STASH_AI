@@ -93,19 +93,21 @@ describe('resolveOrder', () => {
     expect(result).toEqual(DEFAULT_WIDGET_ORDER);
   });
 
-  // The Solon dashboard call card (added 2026-06-29) sits immediately after
-  // aiWhisper in the canonical order, so resolveOrder must auto-place it there
-  // for both fresh users (empty saved order) and legacy users whose saved order
-  // predates the widget (so it never falls to the bottom of their dashboard).
-  it('places solonCall immediately after aiWhisper for an empty saved order', () => {
+  // Canonical head of the default order (as of 2026-08-11): aiWhisper →
+  // runway → solonCall. Runway leads because it's the student/no-income hook
+  // and 'unset' income mode resolves to salary; resolveOrder must produce this
+  // for fresh users (empty saved order), and legacy users whose saved order
+  // predates a widget must get it spliced into its canonical slot, not
+  // appended to the bottom of their dashboard.
+  it('leads with aiWhisper → runway → solonCall for an empty saved order', () => {
     const result = resolveOrder([]);
     const aiIdx = result.indexOf('aiWhisper');
-    const solonIdx = result.indexOf('solonCall');
     expect(aiIdx).toBeGreaterThanOrEqual(0);
-    expect(solonIdx).toBe(aiIdx + 1);
+    expect(result.indexOf('runway')).toBe(aiIdx + 1);
+    expect(result.indexOf('solonCall')).toBe(aiIdx + 2);
   });
 
-  it('inserts solonCall right after aiWhisper for a legacy saved order missing it', () => {
+  it('inserts solonCall into its canonical slot for a legacy saved order missing it', () => {
     // Simulate a saved order from before solonCall existed: every canonical id
     // EXCEPT solonCall, in canonical order.
     const legacy = DEFAULT_WIDGET_ORDER.filter(
@@ -114,10 +116,10 @@ describe('resolveOrder', () => {
     expect(legacy).not.toContain('solonCall');
 
     const result = resolveOrder(legacy);
-    const aiIdx = result.indexOf('aiWhisper');
+    const runwayIdx = result.indexOf('runway');
     const solonIdx = result.indexOf('solonCall');
-    // Reappears in its canonical slot directly after aiWhisper, not appended.
-    expect(solonIdx).toBe(aiIdx + 1);
+    // Reappears in its canonical slot directly after runway, not appended.
+    expect(solonIdx).toBe(runwayIdx + 1);
     expect(result.length).toBe(DEFAULT_WIDGET_ORDER.length);
   });
 });
