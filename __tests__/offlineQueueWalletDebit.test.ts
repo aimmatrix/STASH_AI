@@ -66,7 +66,7 @@ describe('flushQueue wallet debit', () => {
 
         const res = await flushQueue(sb as never);
 
-        expect(res).toEqual({ synced: 1, failed: 0 });
+        expect(res).toEqual({ synced: 1, failed: 0, parked: 0 });
         expect(sb.rpc).toHaveBeenCalledWith('adjust_wallet_balance', {
             p_user_id: USER,
             p_delta: -20,
@@ -127,6 +127,7 @@ describe('flushQueueSafe sync lock', () => {
         await expect(flushQueueSafe(sb as never)).resolves.toEqual({
             synced: 0,
             failed: 0,
+            parked: 0,
             started: false,
         });
 

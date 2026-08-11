@@ -47,16 +47,47 @@ export interface OfflineTransaction {
      * otherwise the balance delta would be applied a second time.
      */
     skipWalletAdjust?: boolean;
+    /** Failed flush attempts so far. Absent/0 on a freshly enqueued row. */
+    attempts?: number;
+    /** ISO timestamp of the last attempt — drives the retry backoff. */
+    lastAttemptAt?: string;
+    /** Message from the last rejection, carried into the dead letter. */
+    lastError?: string;
+}
+
+/** A row we have stopped retrying. Kept, never dropped — it is money history. */
+export interface ParkedTransaction extends OfflineTransaction {
+    /** ISO timestamp when the row left the active queue. */
+    parkedAt: string;
+    /** Why we gave up: the rejection message, or the attempt-cap notice. */
+    parkedReason: string;
 }
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
 const QUEUE_KEY = '@stashai_offline_queue';
+const DEAD_LETTER_KEY = '@stashai_offline_dead_letter';
 const CACHE_KEY = '@stashai_dashboard_cache';
 const CACHE_TIMESTAMP_KEY = '@stashai_dashboard_cache_ts';
 
 /** Maximum age of cached dashboard data (4 hours) */
 const CACHE_MAX_AGE_MS = 4 * 60 * 60 * 1000;
+
+/**
+ * Transient failures get this many tries before the row is parked. A genuinely
+ * offline device never burns an attempt — flushQueue only runs when NetInfo
+ * reports a connection, and a dead connection fails fast.
+ */
+export const MAX_FLUSH_ATTEMPTS = 5;
+
+/** Newest-first cap on the dead letter so it can't grow without bound. */
+const MAX_PARKED_ROWS = 100;
+
+/** First retry waits this long; each further attempt doubles it. */
+const BASE_BACKOFF_MS = 30 * 1000;
+
+/** Ceiling on the backoff — a stuck row is re-checked at most twice an hour. */
+const MAX_BACKOFF_MS = 30 * 60 * 1000;
 
 // ─── Queue Operations ────────────────────────────────────────────────────────
 
@@ -104,6 +135,133 @@ export async function getPendingCount(): Promise<number> {
     return queue.length;
 }
 
+// ─── Dead Letter ─────────────────────────────────────────────────────────────
+//
+// Rows we have stopped retrying. Parking is NOT deleting: every row here is a
+// real money movement the user made, so it is kept and stays restorable. The
+// August 2026 incident is the case this exists for — lib/wallet.ts wrote
+// type:'transfer' while the DB CHECK still only allowed income/expense, so a
+// pot audit row could never insert, and the old queue retried it on every
+// reconnect forever behind an unactionable "needs attention" banner.
+
+/** Read the parked rows, newest first. */
+export async function getDeadLetter(): Promise<ParkedTransaction[]> {
+    try {
+        const raw = await AsyncStorage.getItem(DEAD_LETTER_KEY);
+        return raw ? JSON.parse(raw) : [];
+    } catch {
+        return [];
+    }
+}
+
+export async function getDeadLetterCount(): Promise<number> {
+    const parked = await getDeadLetter();
+    return parked.length;
+}
+
+/** Move a row out of the active queue and into the dead letter. */
+async function park(
+    txn: OfflineTransaction,
+    reason: string,
+    opts?: { silent?: boolean },
+): Promise<void> {
+    const parked = await getDeadLetter();
+    parked.unshift({ ...txn, parkedAt: new Date().toISOString(), parkedReason: reason });
+    await AsyncStorage.setItem(
+        DEAD_LETTER_KEY,
+        JSON.stringify(parked.slice(0, MAX_PARKED_ROWS)),
+    );
+    await dequeue(txn.localId, { silent: true });
+    if (!opts?.silent) emitOfflineQueueChanged();
+}
+
+/**
+ * Put every parked row back on the queue for one more go. Call this after the
+ * cause has actually been fixed (a migration shipped, a bad build replaced) —
+ * attempt counters reset, so the rows get a clean run rather than landing
+ * straight back in the dead letter on their stale count.
+ */
+export async function restoreDeadLetter(): Promise<number> {
+    const parked = await getDeadLetter();
+    if (parked.length === 0) return 0;
+
+    const queue = await getQueue();
+    const queued = new Set(queue.map(t => t.localId));
+    for (const row of parked) {
+        if (queued.has(row.localId)) continue;
+        const { parkedAt: _parkedAt, parkedReason: _parkedReason, ...txn } = row;
+        queue.push({ ...txn, attempts: 0, lastAttemptAt: undefined, lastError: undefined });
+    }
+    await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
+    await AsyncStorage.removeItem(DEAD_LETTER_KEY);
+    emitOfflineQueueChanged();
+    return parked.length;
+}
+
+/** Drop the dead letter. Destructive — only for an explicit user action. */
+export async function clearDeadLetter(): Promise<void> {
+    await AsyncStorage.removeItem(DEAD_LETTER_KEY);
+    emitOfflineQueueChanged();
+}
+
+// ─── Retry Policy ────────────────────────────────────────────────────────────
+
+/**
+ * True when the row itself is what the server rejected, so an identical replay
+ * is rejected identically — retrying is pure waste and the row should be parked
+ * on the first failure rather than after MAX_FLUSH_ATTEMPTS.
+ *
+ * Deliberately narrow. Only SQLSTATE classes that are deterministic given the
+ * same payload count:
+ *   22xxx  data exception          (numeric overflow, bad datetime, …)
+ *   23xxx  integrity violation     (CHECK, NOT NULL, FK, unique)
+ *   42703 / 42P01 / 42883          undefined column / table / function
+ *
+ * Everything else — network errors, 5xx, timeouts, expired JWTs (PGRST301),
+ * and RLS denials (42501, which a session refresh can clear) — is treated as
+ * transient and still gets the full attempt budget. When in doubt we retry:
+ * parking a row that would have succeeded is worse than a few wasted attempts.
+ */
+export function isPermanentFailure(error: unknown): boolean {
+    const code = String((error as { code?: unknown } | null)?.code ?? '');
+    if (!code) return false;
+    if (code === '42703' || code === '42P01' || code === '42883') return true;
+    return /^(22|23)\d{3}$/.test(code);
+}
+
+/** Backoff for the next attempt: 30s, 1m, 2m, 4m … capped at 30m. */
+export function nextRetryDelayMs(attempts: number): number {
+    const exponent = Math.max(0, attempts - 1);
+    return Math.min(BASE_BACKOFF_MS * 2 ** exponent, MAX_BACKOFF_MS);
+}
+
+/**
+ * Whether a row has waited out its backoff. Fresh rows are always due, so the
+ * common case (log offline, reconnect, sync) is untouched by any of this.
+ */
+export function isDueForRetry(txn: OfflineTransaction, now: number): boolean {
+    const attempts = txn.attempts ?? 0;
+    if (attempts <= 0 || !txn.lastAttemptAt) return true;
+    const last = Date.parse(txn.lastAttemptAt);
+    if (!Number.isFinite(last)) return true;
+    return now - last >= nextRetryDelayMs(attempts);
+}
+
+/** Persist an attempt against a still-retryable row. */
+async function recordAttempt(
+    localId: string,
+    attempts: number,
+    message: string,
+): Promise<void> {
+    const queue = await getQueue();
+    const next = queue.map(t =>
+        t.localId === localId
+            ? { ...t, attempts, lastAttemptAt: new Date().toISOString(), lastError: message }
+            : t,
+    );
+    await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(next));
+}
+
 // ─── Sync Engine ─────────────────────────────────────────────────────────────
 
 type SyncCallback = (synced: number, failed: number) => void;
@@ -112,20 +270,31 @@ export type FlushQueueResult = OfflineSyncResult;
 
 /**
  * Flush queued offline transactions to Supabase.
- * Returns { synced, failed } counts. Failed items stay queued (never counted as synced).
+ *
+ * Returns { synced, failed, parked }. Failed rows stay queued for another go
+ * and are never counted as synced. Parked rows have left the queue for the
+ * dead letter — either the server rejected the payload itself (retrying can
+ * only be rejected again) or they exhausted MAX_FLUSH_ATTEMPTS.
+ *
+ * Rows still inside their backoff window are skipped silently: not synced, not
+ * failed, still pending. Pass `{ ignoreBackoff: true }` for a user-initiated
+ * retry — an explicit tap should try immediately, not sit out the wait.
  */
 export async function flushQueue(
     supabase: any,
     onComplete?: SyncCallback,
+    opts?: { ignoreBackoff?: boolean },
 ): Promise<FlushQueueResult> {
     const queue = await getQueue();
     if (queue.length === 0) {
         emitOfflineSyncStatus({ phase: 'idle' });
-        return { synced: 0, failed: 0 };
+        return { synced: 0, failed: 0, parked: 0 };
     }
 
     let synced = 0;
     let failed = 0;
+    let parked = 0;
+    const now = Date.now();
 
     emitOfflineSyncStatus({ phase: 'syncing', pending: queue.length });
 
@@ -135,14 +304,49 @@ export async function flushQueue(
         console.warn('[OfflineQueue] No authenticated user — skipping sync.');
         // Preserve queue — do not count as failed sync of user data
         emitOfflineSyncStatus({ phase: 'idle' });
-        return { synced: 0, failed: 0 };
+        return { synced: 0, failed: 0, parked: 0 };
     }
+
+    /** Shared by the rejected-insert and thrown-error paths. */
+    const handleFailure = async (
+        txn: OfflineTransaction,
+        message: string,
+        permanent: boolean,
+    ): Promise<void> => {
+        const attempts = (txn.attempts ?? 0) + 1;
+        if (permanent) {
+            await park(txn, message, { silent: true });
+            parked++;
+            console.warn(
+                '[OfflineQueue] Server rejected the row itself — parked, not retrying:',
+                txn.localId, message,
+            );
+            return;
+        }
+        if (attempts >= MAX_FLUSH_ATTEMPTS) {
+            await park(txn, `Gave up after ${attempts} attempts: ${message}`, { silent: true });
+            parked++;
+            console.warn(
+                `[OfflineQueue] Parked after ${attempts} failed attempts:`,
+                txn.localId, message,
+            );
+            return;
+        }
+        await recordAttempt(txn.localId, attempts, message);
+        failed++;
+    };
 
     for (const txn of queue) {
         // Skip transactions that don't belong to the current user (e.g. account switch while offline).
         // Leave them queued for the correct user — not a sync failure for this session.
         if (txn.user_id !== user.id) {
             console.warn('[OfflineQueue] Skipping transaction for different user:', txn.localId);
+            continue;
+        }
+
+        // Still cooling off from an earlier failure. Not a failure of this
+        // flush — the row stays pending and is retried once the wait expires.
+        if (!opts?.ignoreBackoff && !isDueForRetry(txn, now)) {
             continue;
         }
 
@@ -164,8 +368,7 @@ export async function flushQueue(
             const { error } = await supabase.from('transactions').insert(insertPayload);
 
             if (error) {
-                console.warn('[OfflineQueue] Failed to sync transaction:', txn.localId, error.message);
-                failed++;
+                await handleFailure(txn, error.message, isPermanentFailure(error));
             } else {
                 // Wallet-funded rows (no bank account — the only kind that can be
                 // queued offline) must debit/credit the manual wallet balance:
@@ -192,14 +395,17 @@ export async function flushQueue(
                 }
             }
         } catch (err) {
+            // A thrown error is transport-level (fetch failure, timeout), never
+            // a verdict on the payload — always transient.
+            const message = err instanceof Error ? err.message : String(err);
             console.warn('[OfflineQueue] Sync error for:', txn.localId, err);
-            failed++;
+            await handleFailure(txn, message, false);
         }
     }
 
-    const result: FlushQueueResult = { synced, failed };
+    const result: FlushQueueResult = { synced, failed, parked };
     emitOfflineSyncStatus(syncStatusFromResult(result));
-    // Pending count may have changed via dequeue; ensure listeners refresh.
+    // Pending count may have changed via dequeue or park; ensure listeners refresh.
     emitOfflineQueueChanged();
     if (synced > 0) {
         emitDashboardInvalidate('offline-sync');
@@ -278,11 +484,12 @@ export type FlushQueueSafeResult = FlushQueueResult & {
 export async function flushQueueSafe(
     supabase: any,
     onComplete?: SyncCallback,
+    opts?: { ignoreBackoff?: boolean },
 ): Promise<FlushQueueSafeResult> {
-    if (syncInProgress) return { synced: 0, failed: 0, started: false };
+    if (syncInProgress) return { synced: 0, failed: 0, parked: 0, started: false };
     syncInProgress = true;
     try {
-        const result = await flushQueue(supabase, onComplete);
+        const result = await flushQueue(supabase, onComplete, opts);
         return { ...result, started: true };
     } finally {
         syncInProgress = false;
