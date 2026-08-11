@@ -775,6 +775,46 @@ export default function Chat() {
     const fetchContext = useCallback(async () => {
                 if (!user) return;
 
+                // Entitlement resolves independently of the context queries and
+                // gates visible chrome (the Nearby pin's lock). Run it
+                // concurrently — sequenced after the context fetch it left
+                // isPro === null for the whole load. Awaited at the end so
+                // callers of fetchContext still see a resolved entitlement.
+                const proRefresh = (async () => {
+                    try {
+                        const { isPro: proStatus } = await getSubscriptionStatus({ forceSync: true });
+                        setIsPro(proStatus);
+                        const atlasStatus = await canUseAtlas();
+                        setAtlasResetAt(atlasStatus.resetAt);
+                        if (proStatus) {
+                            // Pro user — unlimited, clear any banners
+                            setAtlasRemaining(Infinity);
+                        } else {
+                            // Not Pro — enforce limits and reset UI
+                            const remaining = Math.max(0, atlasStatus.limit - atlasStatus.used);
+                            setAtlasRemaining(remaining);
+                            const introSeen = await AsyncStorage.getItem(`${ATLAS_INTRO_KEY}_${user.id}`);
+                            if (!introSeen) {
+                                setAtlasIntroVisible(true);
+                            }
+                        }
+
+                        // Growth plan #7 — is a free Solon call available? Only the
+                        // Solon persona surfaces the call button + banner.
+                        if (persona === 'solon') {
+                            const solon = await canUseSolonCall();
+                            const offer = solon.allowed && solon.isFreeCall;
+                            setSolonFreeCallAvailable(offer);
+                            if (offer && !solonOfferedRef.current) {
+                                solonOfferedRef.current = true;
+                                try { Analytics.solonFreeCallOffered(); } catch {}
+                            }
+                        } else {
+                            setSolonFreeCallAvailable(false);
+                        }
+                    } catch { /* non-fatal */ }
+                })();
+
                 try {
                     // Fetch all data in parallel
                     const fourteenDaysAgo = new Date();
@@ -1321,39 +1361,7 @@ export default function Chat() {
                     if (__DEV__) console.error('Error fetching context:', error);
                 }
 
-                // Refresh Pro status and Atlas limit every time screen is focused
-                try {
-                    const { isPro: proStatus } = await getSubscriptionStatus({ forceSync: true });
-                    setIsPro(proStatus);
-                    const atlasStatus = await canUseAtlas();
-                    setAtlasResetAt(atlasStatus.resetAt);
-                    if (proStatus) {
-                        // Pro user — unlimited, clear any banners
-                        setAtlasRemaining(Infinity);
-                    } else {
-                        // Not Pro — enforce limits and reset UI
-                        const remaining = Math.max(0, atlasStatus.limit - atlasStatus.used);
-                        setAtlasRemaining(remaining);
-                        const introSeen = await AsyncStorage.getItem(`${ATLAS_INTRO_KEY}_${user.id}`);
-                        if (!introSeen) {
-                            setAtlasIntroVisible(true);
-                        }
-                    }
-
-                    // Growth plan #7 — is a free Solon call available? Only the
-                    // Solon persona surfaces the call button + banner.
-                    if (persona === 'solon') {
-                        const solon = await canUseSolonCall();
-                        const offer = solon.allowed && solon.isFreeCall;
-                        setSolonFreeCallAvailable(offer);
-                        if (offer && !solonOfferedRef.current) {
-                            solonOfferedRef.current = true;
-                            try { Analytics.solonFreeCallOffered(); } catch {}
-                        }
-                    } else {
-                        setSolonFreeCallAvailable(false);
-                    }
-                } catch { /* non-fatal */ }
+                await proRefresh;
     }, [user, persona]);
 
     // Re-fetch whenever the screen gains focus
@@ -3484,9 +3492,9 @@ export default function Chat() {
                         disabled={nearbyRequesting}
                         accessibilityRole="button"
                         accessibilityLabel={translateUiString(
-                            isPro === true
-                                ? (nearbyEnabled ? 'Turn off nearby recommendations' : 'Turn on nearby recommendations')
-                                : 'Nearby recommendations — Pro feature',
+                            isPro === false
+                                ? 'Nearby recommendations — Pro feature'
+                                : (nearbyEnabled ? 'Turn off nearby recommendations' : 'Turn on nearby recommendations'),
                         )}
                     >
                         {nearbyRequesting ? (
@@ -3498,7 +3506,13 @@ export default function Chat() {
                                 strokeWidth={2}
                             />
                         )}
-                        {isPro !== true && !nearbyRequesting && (
+                        {/* Lock only once entitlement has RESOLVED to not-Pro.
+                            isPro === null is the loading window — showing the
+                            lock there flashes it at every Pro (and promo-granted)
+                            user on open. Taps during null are ignored by
+                            handleNearbyTogglePress, so an unlocked-looking pin
+                            can't leak the feature. */}
+                        {isPro === false && !nearbyRequesting && (
                             <View style={styles.nearbyLockBadge}>
                                 <Lock size={9} color="#0B0F14" strokeWidth={3} />
                             </View>
