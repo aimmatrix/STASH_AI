@@ -11,9 +11,11 @@
  * Routes verified against the app/ directory at the time this was written:
  * '/assistant/atlas' is the dynamic app/assistant/[id].tsx screen, which reads
  * both `?roast=1` and `?ask=<question>` query params. '/family' is
- * app/family/index.tsx (the chores hub). '/challenges/new' is
- * app/challenges/new.tsx, which accepts `?template=<id>` to preselect a
- * template — 'make_it_last' is a valid CHALLENGE_TEMPLATES id (lib/challenges.ts).
+ * app/family/index.tsx (the chores hub). '/runway' is app/runway.tsx on the
+ * ROOT stack — the "Make your money last" feature; the slide deliberately
+ * mirrors the dashboard widget/pill title so the tour teaches users where to
+ * find it (the social make_it_last challenge stays reachable from Friends →
+ * Challenges).
  */
 
 import { Flame, PhoneCall, ShoppingBag, Sparkles, Timer, Users } from 'lucide-react-native';
@@ -70,11 +72,11 @@ export function buildWhatsStashDoesSlides(opts?: { includeFreeCall?: boolean }):
             id: 'wsd_make_it_last',
             Icon: Timer,
             tint: '#FBBF24',
-            kicker: 'Challenge yourself',
-            title: 'Make a set amount of money last',
-            body: 'Pick a budget and a deadline, then see how long you can stretch it — solo or racing friends in a shared challenge.',
-            route: '/challenges/new?template=make_it_last',
-            ctaLabel: 'Start a challenge',
+            kicker: 'Stretch it',
+            title: 'Make your money last',
+            body: 'Tell Stash how much you have and when it needs to last until — you get a daily number to live by, right on your dashboard.',
+            route: '/runway',
+            ctaLabel: 'Start a stretch',
         },
         {
             id: 'wsd_solon',

@@ -112,7 +112,7 @@ export const EN_STRINGS = {
     // Runway — lump-sum countdown budgeting ("£120 until the 15th").
     // Tone rule for every runway_ string: survival-mode ALLY, never lecture.
     // No "you should have", no shame on a ran_out ending — useful and warm.
-    runway_widget_title: 'Making it last',
+    runway_widget_title: 'Make your money last',
     // The hero empty state of the no-income dashboard: it is the first card a
     // none-mode user meets, so it opens on THEIR situation (a pot that has to
     // last) rather than on anything that assumes money is arriving.
@@ -493,7 +493,7 @@ export const STRINGS: Record<LanguageCode, PartialStrings> & { en: typeof EN_STR
         goal_date_label: 'Wann ist es?',
         goal_date_placeholder: 'Datum wählen',
         goal_needs_date: 'Wähle das Datum',
-        runway_widget_title: 'Damit es reicht',
+        runway_widget_title: 'Lass dein Geld reichen',
         runway_empty_title: 'Muss dein Geld eine Weile reichen?',
         runway_empty_body: 'Sag uns, wie viel du hast und bis wann es reichen muss. Wir rechnen aus, was pro Tag drin ist.',
         runway_empty_cta: 'Strecke starten',
@@ -814,7 +814,7 @@ export const STRINGS: Record<LanguageCode, PartialStrings> & { en: typeof EN_STR
         goal_date_label: 'C\'est quand ?',
         goal_date_placeholder: 'Choisir la date',
         goal_needs_date: 'Choisis la date',
-        runway_widget_title: 'Faire durer',
+        runway_widget_title: 'Faire durer ton argent',
         runway_empty_title: 'Tu as de l\'argent qui doit durer ?',
         runway_empty_body: 'Dis-nous combien tu as et jusqu\'à quand ça doit durer. On calcule ce que tu peux dépenser chaque jour.',
         runway_empty_cta: 'Faire durer mon argent',
@@ -1135,7 +1135,7 @@ export const STRINGS: Record<LanguageCode, PartialStrings> & { en: typeof EN_STR
         goal_date_label: '¿Cuándo es?',
         goal_date_placeholder: 'Elige la fecha',
         goal_needs_date: 'Elige la fecha',
-        runway_widget_title: 'Hacer que dure',
+        runway_widget_title: 'Haz que tu dinero dure',
         runway_empty_title: '¿Tienes dinero que tiene que durarte?',
         runway_empty_body: 'Dinos cuánto tienes y hasta cuándo tiene que durarte. Calculamos lo que puedes gastar cada día.',
         runway_empty_cta: 'Empezar a estirarlo',
@@ -1456,7 +1456,7 @@ export const STRINGS: Record<LanguageCode, PartialStrings> & { en: typeof EN_STR
         goal_date_label: 'Quand\'è?',
         goal_date_placeholder: 'Scegli la data',
         goal_needs_date: 'Scegli la data',
-        runway_widget_title: 'Farli durare',
+        runway_widget_title: 'Fai durare i tuoi soldi',
         runway_empty_title: 'Hai dei soldi che devono durare?',
         runway_empty_body: 'Dicci quanti ne hai e fino a quando devono durare. Calcoliamo noi quanto puoi spendere ogni giorno.',
         runway_empty_cta: 'Inizia a farli durare',
@@ -1777,7 +1777,7 @@ export const STRINGS: Record<LanguageCode, PartialStrings> & { en: typeof EN_STR
         goal_date_label: 'Wanneer is het?',
         goal_date_placeholder: 'Kies de datum',
         goal_needs_date: 'Kies de datum',
-        runway_widget_title: 'Rondkomen',
+        runway_widget_title: 'Laat je geld langer meegaan',
         runway_empty_title: 'Heb je geld dat een tijdje mee moet?',
         runway_empty_body: 'Vertel ons hoeveel je hebt en tot wanneer het mee moet. Wij rekenen uit wat je per dag kunt uitgeven.',
         runway_empty_cta: 'Start een countdown',
@@ -2098,7 +2098,7 @@ export const STRINGS: Record<LanguageCode, PartialStrings> & { en: typeof EN_STR
         goal_date_label: 'Ne zaman?',
         goal_date_placeholder: 'Tarihi seç',
         goal_needs_date: 'Tarihi seç',
-        runway_widget_title: 'Parayı idare etme',
+        runway_widget_title: 'Paranın yetmesini sağla',
         runway_empty_title: 'Yetmesi gereken bir paran mı var?',
         runway_empty_body: 'Ne kadarın olduğunu ve ne zamana kadar yetmesi gerektiğini söyle. Günde ne harcayabileceğini biz hesaplayalım.',
         runway_empty_cta: 'İdare planı başlat',
@@ -2419,7 +2419,7 @@ export const STRINGS: Record<LanguageCode, PartialStrings> & { en: typeof EN_STR
         goal_date_label: 'متى موعده؟',
         goal_date_placeholder: 'اختر التاريخ',
         goal_needs_date: 'اختر التاريخ',
-        runway_widget_title: 'إطالة عمر المال',
+        runway_widget_title: 'اجعل أموالك تدوم',
         runway_empty_title: 'معك مال يجب أن يكفيك لفترة؟',
         runway_empty_body: 'أخبرنا كم معك وإلى متى يجب أن يكفي. وسنحسب لك ما يمكنك إنفاقه كل يوم.',
         runway_empty_cta: 'ابدأ خطة إطالة',

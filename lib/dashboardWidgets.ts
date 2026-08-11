@@ -82,7 +82,7 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
   },
   {
     id: 'runway',
-    title: 'Making it last',
+    title: 'Make your money last',
     description: 'A daily number for a fixed pot of money that has to last until a date.',
     icon: Timer,
     // Second in the canonical order: this is the primary hook for students /

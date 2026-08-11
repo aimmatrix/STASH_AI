@@ -201,6 +201,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Limited time": "لفترة محدودة",
     "Everything is free until the end of August!": "كل شيء مجاني حتى نهاية أغسطس!",
     "Every Pro feature is unlocked for everyone until 31 August. Swipe through and tap in — each card takes you straight to trying it.": "كل ميزات Pro مُتاحة للجميع حتى 31 أغسطس. تصفّح واضغط — كل بطاقة تأخذك مباشرة لتجربة الميزة.",
+    // Make-your-money-last rename + runway tour slide (2026-08-11)
+    "Make your money last": "اجعل أموالك تدوم",
+    "Stretch it": "أطِل عمر المال",
+    "Tell Stash how much you have and when it needs to last until — you get a daily number to live by, right on your dashboard.": "أخبر Stash بالمبلغ الذي لديك وإلى متى يجب أن يكفي — وستحصل على رقم يومي تعيش وفقه، مباشرة على لوحتك الرئيسية.",
+    "Start a stretch": "ابدأ خطة إطالة",
     // ── Friends redesign (app/(tabs)/friends.tsx) ──
     "Accept request from {username}": "قبول الطلب من {username}",
     "Add": "إضافة",
@@ -2419,6 +2424,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Limited time": "Nur für kurze Zeit",
     "Everything is free until the end of August!": "Alles ist bis Ende August kostenlos!",
     "Every Pro feature is unlocked for everyone until 31 August. Swipe through and tap in — each card takes you straight to trying it.": "Bis zum 31. August sind alle Pro-Funktionen für alle freigeschaltet. Wische durch und tippe hinein — jede Karte bringt dich direkt zum Ausprobieren.",
+    // Make-your-money-last rename + runway tour slide (2026-08-11)
+    "Make your money last": "Lass dein Geld reichen",
+    "Stretch it": "Geld strecken",
+    "Tell Stash how much you have and when it needs to last until — you get a daily number to live by, right on your dashboard.": "Sag Stash, wie viel du hast und bis wann es reichen muss — du bekommst eine Tageszahl zum Leben, direkt auf deinem Dashboard.",
+    "Start a stretch": "Strecke starten",
     // ── Friends redesign (app/(tabs)/friends.tsx) ──
     "Accept request from {username}": "Anfrage von {username} annehmen",
     "Add": "Hinzufügen",
@@ -4642,6 +4652,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Limited time": "Offre limitée",
     "Everything is free until the end of August!": "Tout est gratuit jusqu'à fin août !",
     "Every Pro feature is unlocked for everyone until 31 August. Swipe through and tap in — each card takes you straight to trying it.": "Toutes les fonctionnalités Pro sont débloquées pour tout le monde jusqu'au 31 août. Fais défiler et appuie — chaque carte t'amène directement à l'essayer.",
+    // Make-your-money-last rename + runway tour slide (2026-08-11)
+    "Make your money last": "Faire durer ton argent",
+    "Stretch it": "Fais-le durer",
+    "Tell Stash how much you have and when it needs to last until — you get a daily number to live by, right on your dashboard.": "Dis à Stash combien tu as et jusqu'à quand ça doit durer — tu obtiens un montant quotidien à respecter, directement sur ton tableau de bord.",
+    "Start a stretch": "Faire durer mon argent",
     // ── Friends redesign (app/(tabs)/friends.tsx) ──
     "Accept request from {username}": "Accepter la demande de {username}",
     "Add": "Ajouter",
@@ -6866,6 +6881,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Limited time": "Por tiempo limitado",
     "Everything is free until the end of August!": "¡Todo es gratis hasta finales de agosto!",
     "Every Pro feature is unlocked for everyone until 31 August. Swipe through and tap in — each card takes you straight to trying it.": "Todas las funciones Pro están desbloqueadas para todos hasta el 31 de agosto. Desliza y toca — cada tarjeta te lleva directo a probarla.",
+    // Make-your-money-last rename + runway tour slide (2026-08-11)
+    "Make your money last": "Haz que tu dinero dure",
+    "Stretch it": "Estíralo",
+    "Tell Stash how much you have and when it needs to last until — you get a daily number to live by, right on your dashboard.": "Dile a Stash cuánto tienes y hasta cuándo debe durar — obtienes una cifra diaria para vivir, directamente en tu panel.",
+    "Start a stretch": "Empezar a estirarlo",
     // ── Friends redesign (app/(tabs)/friends.tsx) ──
     "Accept request from {username}": "Aceptar solicitud de {username}",
     "Add": "Añadir",
@@ -9090,6 +9110,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Limited time": "Per un periodo limitato",
     "Everything is free until the end of August!": "Tutto è gratis fino a fine agosto!",
     "Every Pro feature is unlocked for everyone until 31 August. Swipe through and tap in — each card takes you straight to trying it.": "Tutte le funzioni Pro sono sbloccate per tutti fino al 31 agosto. Scorri e tocca — ogni scheda ti porta direttamente a provarla.",
+    // Make-your-money-last rename + runway tour slide (2026-08-11)
+    "Make your money last": "Fai durare i tuoi soldi",
+    "Stretch it": "Fallo durare",
+    "Tell Stash how much you have and when it needs to last until — you get a daily number to live by, right on your dashboard.": "Di' a Stash quanto hai e fino a quando deve durare — ottieni una cifra giornaliera da rispettare, direttamente sulla tua dashboard.",
+    "Start a stretch": "Inizia a farli durare",
     // ── Friends redesign (app/(tabs)/friends.tsx) ──
     "Accept request from {username}": "Accetta la richiesta di {username}",
     "Add": "Aggiungi",
@@ -11313,6 +11338,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Limited time": "Tijdelijk",
     "Everything is free until the end of August!": "Alles is gratis tot eind augustus!",
     "Every Pro feature is unlocked for everyone until 31 August. Swipe through and tap in — each card takes you straight to trying it.": "Tot 31 augustus zijn alle Pro-functies voor iedereen ontgrendeld. Swipe door de kaarten en tik — elke kaart brengt je direct naar de functie om die te proberen.",
+    // Make-your-money-last rename + runway tour slide (2026-08-11)
+    "Make your money last": "Laat je geld langer meegaan",
+    "Stretch it": "Rek het op",
+    "Tell Stash how much you have and when it needs to last until — you get a daily number to live by, right on your dashboard.": "Vertel Stash hoeveel je hebt en tot wanneer het moet duren — je krijgt een dagbedrag om van te leven, direct op je dashboard.",
+    "Start a stretch": "Start een countdown",
     // ── Friends redesign (app/(tabs)/friends.tsx) ──
     "Accept request from {username}": "Verzoek van {username} accepteren",
     "Add": "Toevoegen",
@@ -13537,6 +13567,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Limited time": "Sınırlı süre",
     "Everything is free until the end of August!": "Ağustos sonuna kadar her şey ücretsiz!",
     "Every Pro feature is unlocked for everyone until 31 August. Swipe through and tap in — each card takes you straight to trying it.": "31 Ağustos'a kadar tüm Pro özellikleri herkese açık. Kaydır ve dokun — her kart seni özelliği denemeye götürür.",
+    // Make-your-money-last rename + runway tour slide (2026-08-11)
+    "Make your money last": "Paranın yetmesini sağla",
+    "Stretch it": "İdare et",
+    "Tell Stash how much you have and when it needs to last until — you get a daily number to live by, right on your dashboard.": "Stash'e ne kadar paran olduğunu ve ne zamana kadar yetmesi gerektiğini söyle — panonda günlük yaşayacağın bir rakam alırsın.",
+    "Start a stretch": "İdare planı başlat",
     // ── Friends redesign (app/(tabs)/friends.tsx) ──
     "Accept request from {username}": "{username} kullanıcısından gelen isteği kabul et",
     "Add": "Ekle",
