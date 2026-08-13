@@ -845,6 +845,11 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 body: {
                     file_texts: fileTexts,
                     file_pdfs: filePdfs,
+                    // Onboarding never shows the Recent Activity backfill, so the
+                    // server can skip the itemized-extraction Gemini call — the
+                    // analysis-only path is several times faster, which matters
+                    // most right here (a slow first scan loses the user).
+                    include_itemized: false,
                 },
             });
 

@@ -6,6 +6,11 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { GoogleGenerativeAI } from 'npm:@google/generative-ai';
 import { reconcileProEntitlement } from '../_shared/auth.ts';
+import {
+    classifyRecurringMerchant,
+    shouldKeepAiSubscription,
+    type ChargeRow,
+} from '../_shared/subscriptionDetection.ts';
 
 const ALLOWED_ORIGINS = [
     'https://stashai.app',
@@ -114,7 +119,7 @@ function buildGeminiError(error: unknown) {
 // ── Gemini SDK helper ──────────────────────────────────────────────────────
 // Uses the same SDK-backed model path as gemini-proxy so statement analysis
 // and chat run against the same provider surface.
-async function callGemini(prompt: string, pdfBase64List: string[] = []): Promise<string> {
+async function callGemini(prompt: string, pdfBase64List: string[] = [], maxOutputTokens = 8192): Promise<string> {
     const apiKey = Deno.env.get('GEMINI_API_KEY');
     if (!apiKey) {
         throw new FunctionHttpError(
@@ -151,16 +156,13 @@ async function callGemini(prompt: string, pdfBase64List: string[] = []): Promise
                 // GREEDY. Anything above 0 samples, and sampling means the same
                 // statement can extract slightly differently on a re-run — which
                 // the user sees as "the same file gave me a different score".
-                // The client also content-addresses the response (see
-                // lib/statementAnalysisCache), so a repeat upload never re-runs
-                // extraction at all; this makes the FIRST run reproducible too.
                 temperature: 0,
-                // gemini-2.5-flash is a thinking model — thinking tokens eat
-                // into output budget. 32k gives headroom for thinking-model
-                // overhead on long/complex statements AND for the
-                // itemized_transactions array (up to 120 rows ≈ 6-8k tokens on
-                // its own), which was added after the original 24576 budget.
-                maxOutputTokens: 32768,
+                // Per-call budget. Output tokens generate serially, so the cap
+                // is also a wall-clock cap — callers pass the smallest budget
+                // that fits their response shape (the analysis call and the
+                // itemized-extraction call run as two smaller parallel
+                // requests instead of one 32k-token monolith).
+                maxOutputTokens,
                 responseMimeType: 'application/json',
                 // Disable thinking entirely — for a strict JSON-output task
                 // with a tight budget we do NOT want hidden CoT tokens
@@ -547,24 +549,8 @@ function monthCountFor(transactions: ParsedTransaction[]): number {
     return Math.max(1, months.size);
 }
 
-function detectFrequency(dates: Date[]): 'weekly' | 'biweekly' | 'monthly' | 'yearly' {
-    const sorted = dates.map((d) => d.getTime()).sort((a, b) => a - b);
-    if (sorted.length < 2) return 'monthly';
-    const gaps = sorted.slice(1).map((time, i) => Math.round((time - sorted[i]) / 86_400_000));
-    const median = gaps.sort((a, b) => a - b)[Math.floor(gaps.length / 2)];
-    if (median >= 5 && median <= 9) return 'weekly';
-    if (median >= 12 && median <= 18) return 'biweekly';
-    if (median >= 25 && median <= 40) return 'monthly';
-    if (median >= 330) return 'yearly';
-    return 'monthly';
-}
-
-function hasRegularCadence(dates: Date[]): boolean {
-    const sorted = dates.map((d) => d.getTime()).sort((a, b) => a - b);
-    if (sorted.length < 2) return false;
-    const gaps = sorted.slice(1).map((time, i) => Math.round((time - sorted[i]) / 86_400_000));
-    return gaps.some((gap) => (gap >= 5 && gap <= 40) || gap >= 330);
-}
+// detectFrequency / cadence & amount-stability checks live in
+// ../_shared/subscriptionDetection.ts (pure module, unit-tested by jest).
 
 // Detect how many CONCURRENT subscriptions a merchant's charges represent — i.e.
 // whether the user is paying for the same service more than once.
@@ -819,6 +805,42 @@ function sanitizeItemizedTransactions(raw: unknown): ItemizedTransaction[] {
         .slice(0, ITEMIZED_MAX_ROWS);
 }
 
+/**
+ * Parse the compact itemized-extraction response ({"rows":[["YYYY-MM-DD",
+ * "Merchant", 12.34, "e"|"i", "Category"], ...]}) into the object rows the
+ * sanitiser expects. The array-per-row shape roughly halves the output tokens
+ * versus objects with repeated keys — and output tokens are wall-clock time.
+ * Malformed input yields [] — the backfill offer is skipped, nothing fails.
+ */
+function parseCompactItemizedResponse(raw: string | null): unknown[] {
+    if (!raw) return [];
+    let jsonStr = raw.replace(/```json?\s*/g, '').replace(/```/g, '').trim();
+    const first = jsonStr.indexOf('{');
+    const last = jsonStr.lastIndexOf('}');
+    if (first !== -1 && last !== -1 && last > first) jsonStr = jsonStr.slice(first, last + 1);
+    let parsed: any;
+    try {
+        parsed = JSON.parse(jsonStr);
+    } catch {
+        try {
+            parsed = JSON.parse(repairTruncatedJson(jsonStr));
+        } catch {
+            console.warn('[analyze-bank-statement] itemized response unparseable; skipping backfill rows');
+            return [];
+        }
+    }
+    const rows = Array.isArray(parsed?.rows) ? parsed.rows : [];
+    return rows
+        .filter((row: unknown) => Array.isArray(row) && row.length >= 4)
+        .map((row: any[]) => ({
+            date: row[0],
+            merchant: row[1],
+            amount: row[2],
+            type: String(row[3]) === 'i' ? 'income' : 'expense',
+            category: row[4],
+        }));
+}
+
 const BUCKET_FOR_CATEGORY: Record<string, 'needs' | 'wants' | 'savings'> = {
     Housing: 'needs',
     Bills: 'needs',
@@ -904,18 +926,17 @@ function buildDeterministicAnalysis(transactions: ParsedTransaction[], currencyS
         groups.set(key, list);
     }
 
-    const subscriptionKeywords = /\b(netflix|spotify|disney|prime|icloud|apple|youtube|now tv|sky|adobe|canva|microsoft|google storage|patreon|gym|o2|vodafone|ee|three|insurance|broadband|subscription)\b/i;
     const subscriptions = Array.from(groups.entries())
         .map(([name, rows]) => {
             const dates = rows.map((tx) => tx.date).filter(Boolean) as Date[];
             const avg = rows.reduce((sum, tx) => sum + Math.abs(tx.amount), 0) / rows.length;
-            const amounts = rows.map((tx) => Math.abs(tx.amount));
-            const amountSpread = Math.max(...amounts) - Math.min(...amounts);
-            const stableAmount = amountSpread <= Math.max(2, avg * 0.2);
-            const repeated = rows.length >= 2 && stableAmount && (dates.length === 0 || hasRegularCadence(dates));
-            const likely = repeated || subscriptionKeywords.test(name);
-            if (!likely) return null;
-            const frequency = detectFrequency(dates);
+            // Strict shared classifier: fixed price + regular cadence (with a
+            // keyword tier for known brands and a membership-only rule for
+            // discretionary merchants like Deliveroo). Repeated takeaway
+            // orders no longer read as a subscription.
+            const classification = classifyRecurringMerchant(name, rows);
+            if (!classification.isSubscription) return null;
+            const frequency = classification.frequency;
             // Compute the next due date by rolling the LATEST observed
             // statement date forward by one cycle. This preserves the actual
             // billing day-of-month rather than defaulting to the 1st.
@@ -1205,6 +1226,11 @@ Deno.serve(async (req: Request) => {
         const filePdfs: string[] = Array.isArray(body.file_pdfs)
             ? body.file_pdfs.filter((p: any) => typeof p === 'string' && p.length > 0).slice(0, 3)
             : [];
+        // Callers that never show the Recent Activity backfill (onboarding)
+        // send include_itemized:false to skip the itemized-extraction Gemini
+        // call entirely — the analysis call alone is several times faster.
+        // Absent flag (old clients) keeps the field, as before.
+        const wantItemized = body.include_itemized !== false;
 
         if (fileTexts.length === 0 && filePdfs.length === 0) {
             return errorResponse(
@@ -1310,7 +1336,13 @@ Deno.serve(async (req: Request) => {
         const prompt = `You are an expert financial analyst. Analyze ${fileCount > 1 ? `these ${fileCount} bank statements` : 'this bank statement'} and provide a deeply personalised financial analysis.
 
 TASKS:
-1. **Recurring Subscriptions**: Find ALL regular payments (Netflix, Spotify, gym, insurance, SaaS tools, phone bills, etc.). For each, return:
+1. **Recurring Subscriptions**: Find the genuine recurring payments (Netflix, Spotify, gym, insurance, SaaS tools, phone bills, etc.).
+   WHAT COUNTS: a subscription is a FIXED price charged automatically on a REGULAR cycle — the same amount, roughly the same day each week/month/year.
+   WHAT DOES NOT COUNT — repeated spending at the same merchant is NOT a subscription:
+   - Multiple food-delivery orders (Deliveroo, Uber Eats, Just Eat), rides (Uber, Bolt), coffee shops, restaurants, supermarket shops or retail purchases are one-off purchases even when they happen every week — the amounts vary and there is no fixed billing date. NEVER return these as subscriptions.
+   - Only include such a merchant when the charge is clearly its membership product (e.g. "Deliveroo Plus", "Uber One", "Amazon Prime"): an identical amount on a consistent cycle.
+   - If a merchant's charges differ by more than ~10% from one occurrence to the next, or the gaps between charges are irregular, it is NOT a subscription.
+   For each genuine subscription, return:
    - name (string)
    - amount (number, monthly equivalent)
    - frequency ("monthly" | "yearly" | "weekly")
@@ -1339,14 +1371,6 @@ TASKS:
 
 5. **Spending Warnings**: Return exactly 2 concise warnings about overspending or easy cutbacks. Keep each warning to one sentence and do not use markdown formatting.
 
-6. **Itemized transactions** (itemized_transactions): the INDIVIDUAL transaction lines, so the app can rebuild the user's recent history.
-   - Cover roughly the LAST 35 DAYS present in the statement(s), measured from the most recent transaction date IN the statement — not from today.
-   - Most recent first. Return at most 120 rows. If that window holds more than 120, keep the 120 most recent.
-   - Each row: { "date": "YYYY-MM-DD", "merchant": short display name (e.g. "Tesco", not "TESCO STORES 3241 CARD 09"), "amount": POSITIVE number (magnitude only — never negative), "type": "expense" or "income", "category": one of the category names listed below }
-   - date MUST be the real posting date read off that row. Never invent, never estimate, never reuse another row's date.
-   - Skip internal transfers between the user's own accounts, and skip balance/summary lines.
-   - If the statements cover fewer than 35 days, return only what they cover. If you cannot read individual rows reliably, return an empty array — DO NOT invent transactions.
-
 IMPORTANT BUDGET RULE: The total suggested_budget (needs + wants + savings) must NEVER exceed the monthly_income_estimate.
 - monthly_income_estimate should ONLY include regular recurring income (salary, wages, benefits) — NOT one-off deposits, transfers from other accounts, refunds, or irregular lump sums.
 - If actual spending exceeds income, scale down each bucket proportionally so the total equals the income.
@@ -1358,7 +1382,7 @@ Use ${currencySymbol} as the currency symbol. Average figures across all stateme
 ${filePdfs.length > 0 ? `\nThe bank statement PDF(s) are attached as inline data — read the transaction rows directly from them.` : ''}
 ${readableText ? `\nTRANSACTION DATA (text/CSV):\n${readableText}` : ''}
 
-Use ONLY these category names: Food, Transport, Housing, Bills, Shopping, Entertainment, Health, Subscriptions, Savings, Other. Do not invent other category names. (itemized_transactions rows with "type": "income" may additionally use the category "Income".)
+Use ONLY these category names: Food, Transport, Housing, Bills, Shopping, Entertainment, Health, Subscriptions, Savings, Other. Do not invent other category names.
 
 RESPOND IN VALID JSON ONLY. No markdown, no code fences, no explanatory text. Keep the response compact. Exact structure:
 {
@@ -1368,10 +1392,6 @@ RESPOND IN VALID JSON ONLY. No markdown, no code fences, no explanatory text. Ke
   "observed_spending": [
     { "category": "Housing", "monthly_average": 950.00 },
     { "category": "Food", "monthly_average": 412.30 }
-  ],
-  "itemized_transactions": [
-    { "date": "2026-03-15", "merchant": "Tesco", "amount": 42.10, "type": "expense", "category": "Food" },
-    { "date": "2026-03-14", "merchant": "Acme Ltd Salary", "amount": 2100.00, "type": "income", "category": "Income" }
   ],
   "suggested_budget": {
     "needs":   { "total": 0, "categories": { "Housing": 0, "Bills": 0, "Food": 0, "Transport": 0 } },
@@ -1388,6 +1408,30 @@ RESPOND IN VALID JSON ONLY. No markdown, no code fences, no explanatory text. Ke
   ]
 }`;
 
+        // ── 6a. Itemized-extraction call (separate, parallel) ────────────────
+        // The itemized rows used to ride in the main response and dominated the
+        // output budget (120 verbose rows ≈ most of the tokens — and tokens
+        // generate serially, so also most of the wall-clock). Now they are a
+        // second, parallel Gemini call in a compact array format, and only when
+        // the caller wants them AND we have no parsed rows to derive them from.
+        const needItemizedCall = wantItemized && parsedTransactions.length === 0;
+        const itemizedPrompt = `Extract the individual transaction lines from ${fileCount > 1 ? `these ${fileCount} bank statements` : 'this bank statement'}.
+
+RULES:
+- Cover roughly the LAST 35 DAYS present in the statement(s), measured from the most recent transaction date IN the statement — not from today.
+- Most recent first. Return at most 120 rows; if the window holds more, keep the 120 most recent.
+- Skip internal transfers between the user's own accounts, and skip balance/summary lines.
+- The date MUST be the real posting date read off that row. Never invent, never estimate, never reuse another row's date. If you cannot read individual rows reliably, return {"rows":[]} — DO NOT invent transactions.
+- merchant: short display name (e.g. "Tesco", not "TESCO STORES 3241 CARD 09").
+- amount: POSITIVE magnitude only.
+- direction: "e" for money out (expense), "i" for money in (income).
+- category: one of Food, Transport, Housing, Bills, Shopping, Entertainment, Health, Subscriptions, Savings, Other. Rows with direction "i" use Income.
+
+RESPOND IN VALID JSON ONLY, exactly this shape — an array per row, no objects, no other keys:
+{"rows":[["2026-03-15","Tesco",42.10,"e","Food"],["2026-03-14","Acme Ltd Salary",2100.00,"i","Income"]]}
+${filePdfs.length > 0 ? '\nThe bank statement PDF(s) are attached as inline data — read the transaction rows directly from them.' : ''}
+${readableText ? `\nTRANSACTION DATA (text/CSV):\n${readableText}` : ''}`;
+
         // Pass PDFs as multimodal inline data; text content is embedded in the prompt
         console.log('[analyze-bank-statement] pre-call sizes', {
             fileCount,
@@ -1395,10 +1439,19 @@ RESPOND IN VALID JSON ONLY. No markdown, no code fences, no explanatory text. Ke
             readableTextChars: readableText.length,
             pdfCount: filePdfs.length,
             pdfByteCount: filePdfs.reduce((a, b) => a + Math.floor(b.length * 0.75), 0),
+            needItemizedCall,
         });
         let rawResponse: string;
+        // Resolves to null on skip OR on failure — the backfill offer is a
+        // nice-to-have, never worth failing (or slowing) the analysis for.
+        const itemizedPromise: Promise<string | null> = needItemizedCall
+            ? callGemini(itemizedPrompt, filePdfs, 8192).catch((err) => {
+                console.warn('[analyze-bank-statement] itemized extraction failed (non-fatal):', err instanceof Error ? err.message : String(err));
+                return null;
+            })
+            : Promise.resolve(null);
         try {
-            rawResponse = await callGemini(prompt, filePdfs);
+            rawResponse = await callGemini(prompt, filePdfs, 8192);
         } catch (providerErr) {
             if (parsedTransactions.length > 0 && !(providerErr instanceof FunctionHttpError && providerErr.code === 'RATE_LIMIT')) {
                 console.warn('[analyze-bank-statement] Gemini failed; using deterministic CSV fallback:', providerErr instanceof Error ? providerErr.message : String(providerErr));
@@ -1507,9 +1560,60 @@ ${readableText ? `\nTRANSACTION DATA:\n${readableText.slice(0, 4000)}` : ''}`;
         // Itemized lines for the Recent Activity backfill. Real parsed rows beat
         // anything the model transcribed — same rule as observed_spending below,
         // and it matters more here because these become actual history rows.
+        // The model rows now arrive from the SEPARATE parallel extraction call
+        // (compact array format), not from the analysis response.
         analysis.itemized_transactions = parsedTransactions.length > 0
             ? buildItemizedTransactions(parsedTransactions)
-            : sanitizeItemizedTransactions(analysis.itemized_transactions);
+            : sanitizeItemizedTransactions(parseCompactItemizedResponse(await itemizedPromise));
+
+        // ── 6b-pre. Merchant index over the parsed statement rows ────────────
+        // Exact-key first, then fuzzy containment (Gemini says "Netflix", the
+        // statement says "NETFLIX.COM 8668"). Shared by the claim filter below
+        // and the date sanitiser.
+        const merchantIndex = new Map<string, ParsedTransaction[]>();
+        for (const tx of parsedTransactions) {
+            if (!tx.date || tx.amount >= 0) continue;
+            const key = cleanMerchant(tx.merchant).toLowerCase();
+            const list = merchantIndex.get(key) ?? [];
+            list.push(tx);
+            merchantIndex.set(key, list);
+        }
+        const findMerchantRows = (name: string): ParsedTransaction[] | null => {
+            const raw = String(name || '').toLowerCase().trim();
+            const clean = cleanMerchant(String(name || '')).toLowerCase().trim();
+            let matches = merchantIndex.get(raw) ?? merchantIndex.get(clean) ?? null;
+            if (!matches && clean) {
+                for (const [merchantKey, txList] of merchantIndex) {
+                    if (merchantKey.includes(clean) || clean.includes(merchantKey)) {
+                        matches = txList;
+                        break;
+                    }
+                }
+            }
+            return matches;
+        };
+
+        // ── 6b0. Drop model-claimed "subscriptions" that are really repeated
+        // one-off spending (Deliveroo orders, Uber rides, supermarket shops).
+        // The prompt already forbids these; this is the server-side backstop.
+        // A discretionary-named claim survives only when the parsed statement
+        // rows show a genuine membership signature (fixed price, clean cycle) —
+        // and on PDF-only runs (no rows to check) it is dropped outright.
+        {
+            const before = analysis.subscriptions.length;
+            analysis.subscriptions = analysis.subscriptions.filter((sub: Record<string, unknown>) => {
+                const name = String(sub?.name ?? '');
+                const matchedRows: ChargeRow[] | null = parsedTransactions.length > 0
+                    ? (findMerchantRows(name) ?? [])
+                    : null;
+                return shouldKeepAiSubscription(name, matchedRows);
+            });
+            if (analysis.subscriptions.length < before) {
+                console.log('[analyze-bank-statement] dropped repeated-spending claims from subscriptions', {
+                    dropped: before - analysis.subscriptions.length,
+                });
+            }
+        }
 
         // ── 6b. Server-side date sanitiser ───────────────────────────────────
         // Defence in depth: Gemini sometimes ignores the prompt and returns
@@ -1517,36 +1621,11 @@ ${readableText ? `\nTRANSACTION DATA:\n${readableText.slice(0, 4000)}` : ''}`;
         // transactions, use them to fill missing last_transaction_date /
         // next_due_date so the client never sees the bug-mode payload.
         if (parsedTransactions.length > 0 && analysis.subscriptions.length > 0) {
-            const txByMerchant = new Map<string, ParsedTransaction[]>();
-            for (const tx of parsedTransactions) {
-                if (!tx.date || tx.amount >= 0) continue;
-                const key = cleanMerchant(tx.merchant).toLowerCase();
-                const list = txByMerchant.get(key) ?? [];
-                list.push(tx);
-                txByMerchant.set(key, list);
-            }
             for (const sub of analysis.subscriptions) {
                 const cycle = (sub.frequency === 'yearly' || sub.frequency === 'weekly' || sub.frequency === 'biweekly')
                     ? sub.frequency
                     : 'monthly';
-                const subKeyRaw = String(sub.name || '').toLowerCase().trim();
-                const subKeyClean = cleanMerchant(String(sub.name || '')).toLowerCase().trim();
-                let matches = txByMerchant.get(subKeyRaw) ??
-                    txByMerchant.get(subKeyClean) ??
-                    null;
-                // Fuzzy fallback: exact-key matching misses common variations
-                // (e.g. Gemini says "Netflix" but the statement merchant is
-                // "NETFLIX.COM 8668"). Match when either name contains the other
-                // so the subscription is dated from its REAL statement charges
-                // instead of falling through to the client's today() fallback.
-                if (!matches && subKeyClean) {
-                    for (const [merchantKey, txList] of txByMerchant) {
-                        if (merchantKey.includes(subKeyClean) || subKeyClean.includes(merchantKey)) {
-                            matches = txList;
-                            break;
-                        }
-                    }
-                }
+                const matches = findMerchantRows(String(sub.name || ''));
                 let lastTx: Date | null = null;
                 if (matches && matches.length > 0) {
                     const dates = matches.map((tx) => tx.date).filter(Boolean) as Date[];
