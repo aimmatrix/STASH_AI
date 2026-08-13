@@ -6,7 +6,7 @@ import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, FileText, Lightbulb, Pencil, Sparkles, Trash2 } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, LayoutAnimation, Platform, ScrollView, StyleSheet, Switch, UIManager, View } from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, LayoutAnimation, Platform, ScrollView, StyleSheet, Switch, UIManager, View, findNodeHandle } from 'react-native';
 import { Pressable } from '../Pressable';
 import { TextInput } from '../TextInput';
 import { Text } from '../Text';
@@ -45,11 +45,12 @@ import { Analytics, markActivatedOnce } from '../../lib/analytics';
 import IncomeSourceChips from '../IncomeSourceChips';
 import { useIncomeMode } from '../../hooks/useIncomeMode';
 import {
+    defaultOnboardingPayFrequency,
     deriveIncomeMode,
     normalizeIncomeSources,
-    suppressesPaydayFeatures,
     type IncomeSource,
 } from '../../lib/incomeMode';
+import { hasStringKey, type StringKey } from '../../constants/i18n/strings';
 import {
     resolveReferralCode,
     capturePendingReferralCode,
@@ -63,7 +64,19 @@ import { stashOnboardingInvite, clearOnboardingInvite } from '../../lib/inviteRe
 import { parseFunctionInvokeError } from '../../lib/functionErrors';
 import { supabase } from '../../lib/supabase';
 import { invokeAuthedFunction } from '../../lib/functionAuth';
-import { isIrregularFrequency, toDateString, toDbPayFrequency } from '../../utils/paydayLogic';
+import {
+    getNormalizedMonthly,
+    isIrregularFrequency,
+    toAppPayFrequency,
+    toDateString,
+    toDbPayFrequency,
+} from '../../utils/paydayLogic';
+import {
+    daysForStretchUnit,
+    parseStretchHorizonInput,
+    stretchHorizonDisplay,
+    type StretchHorizonUnit,
+} from '../../lib/stretchHorizon';
 import {
     checkUsernameAvailable,
     getCachedAvailability,
@@ -76,6 +89,16 @@ import {
 } from '../../lib/username';
 import { ProPaywallModal } from '../ProPaywallModal';
 import { OnboardingLinkCardStep } from './OnboardingLinkCardStep';
+// Spending Score — the SAME components and the SAME scoring function the
+// in-app Money Scan uses, so one statement can never produce two scores.
+import { ScoreBlock } from '../score/ScoreBlock';
+import { PillarStack } from '../score/PillarStack';
+import { BreakdownUnlocked } from '../score/BreakdownLocked';
+import { pillarsFromScore } from '../../lib/scorePillars';
+import { buildScoreBreakdown, confidenceLine, isProvisionalScan } from '../../lib/scoreBreakdown';
+import { statementScoreFromAnalysis, type StatementAnalysisLike } from '../../lib/statementAnalysis';
+import { formatIsolatedAmount } from '../../lib/currencyBidi';
+import type { StatementScore } from '../../lib/statementScore';
 
 
 // Enable LayoutAnimation on Android
@@ -392,7 +415,9 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     const { refresh: refreshIncomeMode } = useIncomeMode();
     const { language, setLanguage } = useLanguage();
     // tm() = mode-aware translate: no-paycheck users never see payday wording.
-    const { tm } = useTranslation();
+    // During onboarding the saved income mode is still unset, so labels that
+    // depend on the CURRENT chip selection use tSetup() instead of tm().
+    const { t } = useTranslation();
     const insets = useSafeAreaInsets();
     const [currentStepIndex, setCurrentStepIndex] = useState(0);
     const [loading, setLoading] = useState(false);
@@ -419,16 +444,28 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         currency_code: defaultCurrency.code,
         currency_symbol: defaultCurrency.symbol,
         stretch_horizon_days: 30,
+        stretch_horizon_unit: 'days' as StretchHorizonUnit,
         income_sources: [] as IncomeSource[],
         ...initialData,
     });
 
-    // Derived income mode for the current selection. Drives which income fields the
-    // `income_details` step asks for — users who don't get a paycheck are never
-    // asked for a monthly salary figure.
+    // Derived income mode for the current selection. Cadence (how often / how
+    // much) is asked of everyone — pocket money often has a weekly rhythm even
+    // though it isn't a paycheck. Amount is optional unless they have a job.
     const incomeSources = normalizeIncomeSources(formData.income_sources);
     const derivedIncomeMode = deriveIncomeMode(incomeSources);
-    const hideSalaryFields = incomeSources.length > 0 && suppressesPaydayFeatures(derivedIncomeMode);
+    const isNonSalarySetup = derivedIncomeMode !== 'salary' && derivedIncomeMode !== 'unset';
+    const tSetup = (key: StringKey) => {
+        if (isNonSalarySetup) {
+            const variant = `${key}__nosalary`;
+            if (hasStringKey(variant)) return t(variant);
+        }
+        return t(key);
+    };
+    const rawIncomeAmount = parseFloat(formData.monthly_income) || 0;
+    const setupMonthlyIncome = isIrregularFrequency(formData.pay_frequency)
+        ? rawIncomeAmount
+        : getNormalizedMonthly(rawIncomeAmount, toAppPayFrequency(formData.pay_frequency));
 
     // Username availability check state — drives the inline hint on the
     // identity step and gates the Continue button. Cooldown / cache uses
@@ -614,6 +651,14 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     const [importedSubscriptions, setImportedSubscriptions] = useState<ImportedSubscription[]>([]);
     const [importInsights, setImportInsights] = useState<string[]>([]);
     const [importWarnings, setImportWarnings] = useState<string[]>([]);
+    // Spending Score for the scanned statement. Null = nothing worth scoring
+    // (no readable spend), and the plan step then renders exactly as it did
+    // before the score existed — a placeholder score is worse than no score.
+    const [scanScore, setScanScore] = useState<StatementScore | null>(null);
+    // The UNTOUCHED analyse-bank-statement payload the score was computed from.
+    // Kept whole so the confidence chip reads its evidence (months / txns /
+    // accounts) from the same object the maths used.
+    const [scanAnalysis, setScanAnalysis] = useState<StatementAnalysisLike | null>(null);
     const [smartImportProRefreshKey, setSmartImportProRefreshKey] = useState(0);
     const SMART_IMPORT_MAX_FILES = 3;
     const [isNavigating, setIsNavigating] = useState(false);
@@ -628,6 +673,67 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
 
     const progress = useSharedValue(0);
     const scrollViewRef = useRef<ScrollView>(null);
+    const datePickerAnchorRef = useRef<View>(null);
+    // Ignore autoFocus-driven onFocus right after a step change so Next/Back
+    // can land on the question at the top instead of jumping to the first field.
+    const skipFocusScrollRef = useRef(false);
+    const skipFocusScrollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    const scrollOnboardingToTop = useCallback((animated = true) => {
+        skipFocusScrollRef.current = true;
+        if (skipFocusScrollTimer.current) clearTimeout(skipFocusScrollTimer.current);
+        scrollViewRef.current?.scrollTo({ y: 0, animated });
+        skipFocusScrollTimer.current = setTimeout(() => {
+            skipFocusScrollRef.current = false;
+            skipFocusScrollTimer.current = null;
+        }, 550);
+    }, []);
+
+    const scrollFocusedInputIntoView = useCallback((event: { target: unknown }) => {
+        if (skipFocusScrollRef.current) return;
+        const scrollView = scrollViewRef.current;
+        if (!scrollView) return;
+
+        const run = () => {
+            if (skipFocusScrollRef.current) return;
+            const onSuccess = (_x: number, y: number) => {
+                // Offset so the field label sitting above the input stays visible.
+                scrollView.scrollTo({ y: Math.max(0, y - 80), animated: true });
+            };
+            const onFail = () => {};
+            const target = event.target as unknown as {
+                measureLayout?: (
+                    relativeTo: View | number,
+                    onSuccess: (x: number, y: number, width: number, height: number) => void,
+                    onFail: () => void,
+                ) => void;
+            };
+
+            if (typeof target?.measureLayout === 'function') {
+                target.measureLayout(scrollView as unknown as View, onSuccess, onFail);
+                return;
+            }
+
+            const inputHandle = findNodeHandle(event.target as unknown as number);
+            const scrollHandle = findNodeHandle(scrollView);
+            if (inputHandle == null || scrollHandle == null) return;
+            UIManager.measureLayout(inputHandle, scrollHandle, onFail, onSuccess);
+        };
+
+        // Wait for the keyboard to finish sliding so the field isn't covered.
+        setTimeout(run, Platform.OS === 'ios' ? 280 : 150);
+    }, []);
+
+    // Always land at the top of the new question so the title is on screen.
+    useEffect(() => {
+        scrollOnboardingToTop(true);
+        // Content size can update a frame later as the incoming step mounts.
+        const t = setTimeout(() => {
+            scrollViewRef.current?.scrollTo({ y: 0, animated: true });
+        }, 80);
+        return () => clearTimeout(t);
+    }, [currentStepIndex, step, scrollOnboardingToTop]);
+
     // Direction of the last step change so the slide animation matches:
     // forward slides in from the right, back slides in from the left.
     const navDirection = useRef<'forward' | 'back'>('forward');
@@ -802,6 +908,8 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             setImportedSubscriptions([]);
             setImportInsights([]);
             setImportWarnings([]);
+            setScanScore(null);
+            setScanAnalysis(null);
             setEditedBudget(null);
             setExpandedCard(null);
 
@@ -866,6 +974,46 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             }
 
             const analysis = data.analysis;
+
+            // Spending Score, computed from a SNAPSHOT taken before anything
+            // below touches the payload. The budget-scaling loop further down
+            // rewrites suggested_budget in place, and a score read off the
+            // scaled recommendation reports back the income cap rather than
+            // what the user actually spent — same statement, different score.
+            //
+            // Income: the user's own figure when they gave one. Never 0 or 1 as
+            // a stand-in — statementScoreFromAnalysis falls back to the
+            // statement's own estimate and, failing that, drops the savings
+            // pillar and redistributes its weight.
+            const scanSnapshot: StatementAnalysisLike = JSON.parse(JSON.stringify(analysis));
+            const scanUserIncome = parseFloat(formData.monthly_income) || 0;
+            const computedScanScore = statementScoreFromAnalysis(scanSnapshot, {
+                income: scanUserIncome > 0 ? scanUserIncome : undefined,
+                currencySymbol: currencySymbol || '£',
+                currencyCode: formData.currency_code,
+            });
+            setScanAnalysis(scanSnapshot);
+            setScanScore(computedScanScore);
+
+            // Seed the Money Scan baseline: this IS the user's first statement
+            // score, so the scanner's "since your first scan" delta measures
+            // from here — otherwise its first in-app scan silently becomes the
+            // origin and the chip compares against the wrong scan forever.
+            // Write-once + best-effort, mirroring BankImportScreen's keys.
+            if (computedScanScore && user?.id) {
+                try {
+                    const baselineKey = `@stashai:first_statement_score:${user.id}`;
+                    const countKey = `@stashai:statement_scans:${user.id}`;
+                    const [existingBaseline, existingCount] = await Promise.all([
+                        AsyncStorage.getItem(baselineKey),
+                        AsyncStorage.getItem(countKey),
+                    ]);
+                    if (existingBaseline == null) {
+                        await AsyncStorage.setItem(baselineKey, String(computedScanScore.score));
+                    }
+                    await AsyncStorage.setItem(countKey, String((parseInt(existingCount ?? '0', 10) || 0) + 1));
+                } catch { /* best-effort — a failed write must never break the scan */ }
+            }
 
             // Store subscriptions to insert on final save
             const detectedSubscriptions = Array.isArray(analysis.subscriptions)
@@ -991,6 +1139,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         setIsNavigating(true);
         setTimeout(() => setIsNavigating(false), 350);
         navDirection.current = 'forward';
+        scrollOnboardingToTop(true);
         if (currentStepIndex < STEPS.length - 1) {
             setCurrentStepIndex(prev => prev + 1);
         } else {
@@ -1001,6 +1150,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
 
     const handleBack = () => {
         if (autoAdvanceTimer.current) { clearTimeout(autoAdvanceTimer.current); autoAdvanceTimer.current = null; }
+        scrollOnboardingToTop(true);
         if (step === 'plan') {
             setStep('form');
             setEditedBudget(null); // Reset so it re-syncs on next generate
@@ -1019,7 +1169,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         setStep('plan'); // Switch to plan view (will show loading initially)
 
         try {
-            const income = parseFloat(formData.monthly_income) || 0;
+            const income = setupMonthlyIncome;
 
             const budget = await generateStashBudget({
                 age: parseInt(formData.age) || 0,
@@ -1088,13 +1238,13 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 // which is exactly what the user reported when "save plans"
                 // didn't work on a different browser. Use the browser's
                 // native confirm so the choice resolves synchronously.
-                const alreadyIn = window.confirm(tm('onboarding_money_landed_body'));
+                const alreadyIn = window.confirm(tSetup('onboarding_money_landed_body'));
                 currentBalance = alreadyIn ? baseBalance : baseBalance + income;
             } else {
                 currentBalance = await new Promise<number>((resolve) => {
                     Alert.alert(
-                        tm('onboarding_money_landed_title'),
-                        tm('onboarding_money_landed_question'),
+                        tSetup('onboarding_money_landed_title'),
+                        tSetup('onboarding_money_landed_question'),
                         [
                             {
                                 text: translateUiString("Yes, it's in my account"),
@@ -1220,7 +1370,8 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 .update({
                     age: parseInt(formData.age) || null,
                     living_situation,
-                    monthly_income: parseFloat(formData.monthly_income) || 0,
+                    monthly_income: setupMonthlyIncome,
+                    income_amount: rawIncomeAmount,
                     pay_frequency,
                     next_payday,
                     pay_day: isIrregular
@@ -1233,7 +1384,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     // nominal date and miscounts the days until money arrives.
                     // Onboarding doesn't ask, so derive the regional default here —
                     // the Profile → Income "Only on Working Days" toggle overrides it.
-                    working_days_only: isIrregular ? false : (regionCode === 'GB' || regionCode === 'EU'),
+                    working_days_only: isIrregular || isNonSalarySetup ? false : (regionCode === 'GB' || regionCode === 'EU'),
                     stretch_horizon_days: formData.stretch_horizon_days ?? 30,
                     // How money actually reaches this user. Drives payday-feature
                     // suppression and the AI's framing app-wide.
@@ -1264,9 +1415,9 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             // Only schedule for users with a real payday. Irregular users get
             // any previously-scheduled push cancelled (defensive — covers users
             // re-doing onboarding after switching to irregular).
-            if (isIrregular || hideSalaryFields) {
+            if (isIrregular) {
                 cancelPaydayMidnightNotification().catch(() => {});
-            } else if (formData.next_payday instanceof Date && income > 0) {
+            } else if (formData.next_payday instanceof Date && rawIncomeAmount > 0) {
                 schedulePaydayMidnightNotification(
                     formData.next_payday,
                     income,
@@ -1482,11 +1633,10 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         }
 
         if (currentStep.type === 'custom_income') {
-            // No-paycheck users are never asked for income or a payday, so only the
-            // balance can gate them.
-            if (hideSalaryFields) return parseFloat(formData.current_balance) >= 0;
             const isIrregular = isIrregularFrequency(formData.pay_frequency);
-            const incomeOK = isIrregular || parseFloat(formData.monthly_income) > 0;
+            // Salary still needs an amount. Everyone else can skip it and log
+            // money from Home when it lands.
+            const incomeOK = isNonSalarySetup || isIrregular || rawIncomeAmount > 0;
             const paydayOK = isIrregular || formData.next_payday instanceof Date;
             return incomeOK && parseFloat(formData.current_balance) >= 0 && paydayOK;
         }
@@ -1576,6 +1726,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 maxLength={30}
                                 returnKeyType="next"
                                 inputAccessoryViewID="onboardingInput"
+                                onFocus={scrollFocusedInputIntoView}
                                 accessibilityLabel="Display name"
                             />
                         </View>
@@ -1596,6 +1747,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                     inputAccessoryViewID="onboardingInput"
                                     blurOnSubmit
                                     onSubmitEditing={dismissKeyboard}
+                                    onFocus={scrollFocusedInputIntoView}
                                     accessibilityLabel="Username"
                                 />
                             </View>
@@ -1644,6 +1796,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                     maxLength={16}
                                     returnKeyType="done"
                                     inputAccessoryViewID="onboardingInput"
+                                    onFocus={scrollFocusedInputIntoView}
                                     accessibilityLabel={translateUiString('Invite code')}
                                 />
                                 <Pressable
@@ -1713,7 +1866,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                     inputAccessoryViewID="onboardingInput"
                                     blurOnSubmit
                                     onSubmitEditing={dismissKeyboard}
-                                    onFocus={() => setTimeout(() => scrollViewRef.current?.scrollToEnd({ animated: true }), 300)}
+                                    onFocus={scrollFocusedInputIntoView}
                                 />
                             </Animated.View>
                         )}
@@ -1791,7 +1944,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                     inputAccessoryViewID="onboardingInput"
                                     blurOnSubmit
                                     onSubmitEditing={dismissKeyboard}
-                                    onFocus={() => setTimeout(() => scrollViewRef.current?.scrollToEnd({ animated: true }), 300)}
+                                    onFocus={scrollFocusedInputIntoView}
                                 />
                             </Animated.View>
                         )}
@@ -1817,6 +1970,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             inputAccessoryViewID="onboardingInput"
                             blurOnSubmit
                             onSubmitEditing={dismissKeyboard}
+                            onFocus={scrollFocusedInputIntoView}
                         />
                     </View>
                 );
@@ -1838,6 +1992,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             inputAccessoryViewID="onboardingInput"
                             blurOnSubmit
                             onSubmitEditing={dismissKeyboard}
+                            onFocus={scrollFocusedInputIntoView}
                         />
                     </View>
                 );
@@ -1849,22 +2004,19 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             value={incomeSources}
                             onChange={(next) => {
                                 setFormData((prev: typeof formData) => {
-                                    const prevSources = normalizeIncomeSources(prev.income_sources);
-                                    const prevHid = prevSources.length > 0
-                                        && suppressesPaydayFeatures(deriveIncomeMode(prevSources));
-                                    const nextHides = next.length > 0
-                                        && suppressesPaydayFeatures(deriveIncomeMode(next));
-
-                                    if (nextHides) {
-                                        // No paycheck: treat as irregular so every downstream
-                                        // payday assumption (inputs, safe-to-spend, pushes) is off.
-                                        return { ...prev, income_sources: next, pay_frequency: 'Irregular', monthly_income: '' };
+                                    const prevMode = deriveIncomeMode(normalizeIncomeSources(prev.income_sources));
+                                    const nextMode = deriveIncomeMode(next);
+                                    if (nextMode === prevMode) {
+                                        return { ...prev, income_sources: next };
                                     }
-                                    if (prevHid) {
-                                        // Switched back to a paycheck — undo the forced Irregular.
-                                        return { ...prev, income_sources: next, pay_frequency: 'Monthly' };
-                                    }
-                                    return { ...prev, income_sources: next };
+                                    // Only reset frequency when the *kind* of money changed
+                                    // (job → pocket money), so going back to add "gifts"
+                                    // doesn't wipe a Weekly tap they already made.
+                                    return {
+                                        ...prev,
+                                        income_sources: next,
+                                        pay_frequency: defaultOnboardingPayFrequency(nextMode),
+                                    };
                                 });
                             }}
                         />
@@ -1910,14 +2062,48 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             </ScrollView>
                         </View>
 
-                        {/* Never ask a no-paycheck user for a monthly income figure. */}
-                        {!hideSalaryFields && (
+                        {/* How often — asked of everyone. Pocket money is often
+                            weekly even though it isn't a paycheck. */}
+                        <View>
+                            <Text style={styles.fieldLabel}>{tSetup('profile_pay_frequency_label')}</Text>
+                            <View style={styles.segmentedControl}>
+                                {['Weekly', 'Bi-Weekly', 'Monthly', 'Irregular'].map((freq) => {
+                                    const label = freq === 'Irregular'
+                                        ? (isNonSalarySetup ? t('onboarding_freq_no_set_day') : 'Irregular')
+                                        : freq;
+                                    return (
+                                        <Pressable
+                                            key={freq}
+                                            style={({ pressed }) => [
+                                                styles.segmentButton,
+                                                formData.pay_frequency === freq && styles.segmentButtonActive,
+                                                pressed && styles.pressed,
+                                            ]}
+                                            onPress={() => selectOption('pay_frequency', freq)}
+                                        >
+                                            <Text style={[
+                                                styles.segmentText,
+                                                formData.pay_frequency === freq && styles.segmentTextActive
+                                            ]}>{label}</Text>
+                                        </Pressable>
+                                    );
+                                })}
+                            </View>
+                        </View>
+
                         <View>
                             <Text style={styles.fieldLabel}>
                                 {isIrregularFrequency(formData.pay_frequency)
-                                    ? 'Rough monthly estimate (optional)'
-                                    : tm('onboarding_income_monthly_label')}
+                                    ? (isNonSalarySetup ? 'Rough amount (optional)' : 'Rough monthly estimate (optional)')
+                                    : formData.pay_frequency === 'Weekly'
+                                        ? tSetup('onboarding_income_weekly_label')
+                                        : formData.pay_frequency === 'Bi-Weekly'
+                                            ? tSetup('onboarding_income_biweekly_label')
+                                            : tSetup('onboarding_income_monthly_label')}
                             </Text>
+                            {(isNonSalarySetup || isIrregularFrequency(formData.pay_frequency)) && (
+                                <Text style={styles.fieldSubLabel}>{t('onboarding_income_amount_optional_hint')}</Text>
+                            )}
                             <View style={styles.inputWrapper}>
                                 <Text style={styles.currencyPrefix}>{currencySymbol}</Text>
                                 <TextInput
@@ -1926,7 +2112,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                         ? formData.monthly_income
                                         : (formData.monthly_income ? formatWithCommas(formData.monthly_income) : '')}
                                     onChangeText={(text) => updateField('monthly_income', cleanDecimalInput(text))}
-                                    placeholder={isIrregularFrequency(formData.pay_frequency) ? 'e.g. 1200 (or leave blank)' : '0'}
+                                    placeholder={isNonSalarySetup || isIrregularFrequency(formData.pay_frequency) ? 'e.g. 50 (or leave blank)' : '0'}
                                     placeholderTextColor="#666"
                                     inputMode="decimal"
                                     keyboardType="decimal-pad"
@@ -1934,111 +2120,36 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                     inputAccessoryViewID="onboardingInput"
                                     blurOnSubmit
                                     onSubmitEditing={dismissKeyboard}
-                                    onFocus={() => {
+                                    onFocus={(e) => {
                                         setFocusedIncomeField('monthly_income');
-                                        scrollViewRef.current?.scrollTo({ y: 120, animated: true });
+                                        scrollFocusedInputIntoView(e);
                                     }}
                                     onBlur={() => setFocusedIncomeField(null)}
                                 />
                             </View>
                         </View>
-                        )}
-
-                        {/* Stretch Horizon — only when irregular AND no estimate */}
-                        {isIrregularFrequency(formData.pay_frequency) && (parseFloat(formData.monthly_income) || 0) <= 0 && (
-                            <View>
-                                <Text style={styles.fieldLabel}>Stretch this for</Text>
-                                <View style={styles.inputWrapper}>
-                                    <TextInput
-                                        style={styles.largeInput}
-                                        value={String(formData.stretch_horizon_days ?? 30)}
-                                        onChangeText={(t) => {
-                                            const cleaned = t.replace(/[^0-9]/g, '');
-                                            const n = parseInt(cleaned, 10);
-                                            if (cleaned === '') {
-                                                updateField('stretch_horizon_days', 0);
-                                            } else if (Number.isFinite(n) && n >= 1 && n <= 365) {
-                                                updateField('stretch_horizon_days', n);
-                                            }
-                                        }}
-                                        placeholder="30"
-                                        placeholderTextColor="#666"
-                                        keyboardType="number-pad"
-                                        returnKeyType="done"
-                                        inputAccessoryViewID="onboardingInput"
-                                        blurOnSubmit
-                                        onSubmitEditing={dismissKeyboard}
-                                    />
-                                    <Text style={styles.currencyPrefix}>days</Text>
-                                </View>
-                            </View>
-                        )}
-
-                        <View>
-                            <Text style={styles.fieldLabel}>Current Balance</Text>
-                            <Text style={styles.fieldSubLabel}>How much is in your main account right now?</Text>
-                            <View style={styles.inputWrapper}>
-                                <Text style={styles.currencyPrefix}>{currencySymbol}</Text>
-                                <TextInput
-                                    style={styles.largeInput}
-                                    value={focusedIncomeField === 'current_balance'
-                                        ? formData.current_balance
-                                        : (formData.current_balance ? formatWithCommas(formData.current_balance) : '')}
-                                    onChangeText={(text) => updateField('current_balance', cleanDecimalInput(text))}
-                                    placeholder="0"
-                                    placeholderTextColor="#666"
-                                    inputMode="decimal"
-                                    keyboardType="decimal-pad"
-                                    returnKeyType="done"
-                                    inputAccessoryViewID="onboardingInput"
-                                    blurOnSubmit
-                                    onSubmitEditing={dismissKeyboard}
-                                    onFocus={() => {
-                                        setFocusedIncomeField('current_balance');
-                                        scrollViewRef.current?.scrollToEnd({ animated: true });
-                                    }}
-                                    onBlur={() => setFocusedIncomeField(null)}
-                                />
-                            </View>
-                        </View>
-
-                        {/* Pay frequency is meaningless without a paycheck — forced to Irregular. */}
-                        {!hideSalaryFields && (
-                        <View>
-                            <Text style={styles.fieldLabel}>Pay Frequency</Text>
-                            <View style={styles.segmentedControl}>
-                                {['Weekly', 'Bi-Weekly', 'Monthly', 'Irregular'].map((freq) => (
-                                    <Pressable
-                                        key={freq}
-                                        style={({ pressed }) => [
-                                            styles.segmentButton,
-                                            formData.pay_frequency === freq && styles.segmentButtonActive,
-                                            pressed && styles.pressed,
-                                        ]}
-                                        onPress={() => selectOption('pay_frequency', freq)}
-                                    >
-                                        <Text style={[
-                                            styles.segmentText,
-                                            formData.pay_frequency === freq && styles.segmentTextActive
-                                        ]}>{freq}</Text>
-                                    </Pressable>
-                                ))}
-                            </View>
-                        </View>
-                        )}
 
                         {!isIrregularFrequency(formData.pay_frequency) && (
                             <View>
-                                <Text style={styles.fieldLabel}>Next Payday</Text>
-                                <View style={styles.datePickerWrapper}>
+                                <Text style={styles.fieldLabel}>{tSetup('profile_next_payday_label')}</Text>
+                                <View ref={datePickerAnchorRef} collapsable={false} style={styles.datePickerWrapper}>
                                     <Pressable
                                         style={({ pressed }) => [styles.datePickerButton, pressed && styles.pressed]}
                                         onPress={() => {
                                             Keyboard.dismiss();
                                             setShowDatePicker(true);
-                                            // Scroll down enough to show the date picker without overshooting
                                             setTimeout(() => {
-                                                scrollViewRef.current?.scrollTo({ y: 420, animated: true });
+                                                const scrollView = scrollViewRef.current;
+                                                const anchor = datePickerAnchorRef.current;
+                                                const scrollHandle = findNodeHandle(scrollView);
+                                                if (!scrollView || !anchor || scrollHandle == null) return;
+                                                anchor.measureLayout(
+                                                    scrollHandle as unknown as number,
+                                                    (_x, y) => {
+                                                        scrollView.scrollTo({ y: Math.max(0, y - 24), animated: true });
+                                                    },
+                                                    () => {},
+                                                );
                                             }, 300);
                                         }}
                                     >
@@ -2068,6 +2179,102 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 </View>
                             </View>
                         )}
+
+                        <View>
+                            <Text style={styles.fieldLabel}>Current Balance</Text>
+                            <Text style={styles.fieldSubLabel}>How much is in your main account right now?</Text>
+                            <View style={styles.inputWrapper}>
+                                <Text style={styles.currencyPrefix}>{currencySymbol}</Text>
+                                <TextInput
+                                    style={styles.largeInput}
+                                    value={focusedIncomeField === 'current_balance'
+                                        ? formData.current_balance
+                                        : (formData.current_balance ? formatWithCommas(formData.current_balance) : '')}
+                                    onChangeText={(text) => updateField('current_balance', cleanDecimalInput(text))}
+                                    placeholder="0"
+                                    placeholderTextColor="#666"
+                                    inputMode="decimal"
+                                    keyboardType="decimal-pad"
+                                    returnKeyType="done"
+                                    inputAccessoryViewID="onboardingInput"
+                                    blurOnSubmit
+                                    onSubmitEditing={dismissKeyboard}
+                                    onFocus={(e) => {
+                                        setFocusedIncomeField('current_balance');
+                                        scrollFocusedInputIntoView(e);
+                                    }}
+                                    onBlur={() => setFocusedIncomeField(null)}
+                                />
+                            </View>
+                        </View>
+
+                        {/* Stretch Horizon — only when no set day AND no estimate */}
+                        {isIrregularFrequency(formData.pay_frequency) && (parseFloat(formData.monthly_income) || 0) <= 0 && (
+                            <View>
+                                <Text style={styles.fieldLabel}>Stretch this for</Text>
+                                <View style={styles.inputWrapper}>
+                                    <TextInput
+                                        style={styles.stretchInput}
+                                        value={stretchHorizonDisplay(
+                                            formData.stretch_horizon_days ?? 30,
+                                            formData.stretch_horizon_unit ?? 'days',
+                                        )}
+                                        onChangeText={(t) => {
+                                            const parsed = parseStretchHorizonInput(
+                                                t,
+                                                formData.stretch_horizon_unit ?? 'days',
+                                            );
+                                            if (parsed !== null) {
+                                                updateField('stretch_horizon_days', parsed);
+                                            }
+                                        }}
+                                        placeholder={formData.stretch_horizon_unit === 'weeks' ? '4' : '30'}
+                                        placeholderTextColor="#666"
+                                        keyboardType="number-pad"
+                                        returnKeyType="done"
+                                        inputAccessoryViewID="onboardingInput"
+                                        blurOnSubmit
+                                        onSubmitEditing={dismissKeyboard}
+                                        onFocus={scrollFocusedInputIntoView}
+                                        accessible
+                                        accessibilityLabel={`Stretch this for, in ${formData.stretch_horizon_unit === 'weeks' ? 'weeks' : 'days'}`}
+                                    />
+                                </View>
+                                <View style={[styles.segmentedControl, { marginTop: 12 }]}>
+                                    {(['days', 'weeks'] as const).map((unit) => (
+                                        <Pressable
+                                            key={unit}
+                                            style={({ pressed }) => [
+                                                styles.segmentButton,
+                                                formData.stretch_horizon_unit === unit && styles.segmentButtonActive,
+                                                pressed && styles.pressed,
+                                            ]}
+                                            onPress={() => {
+                                                if (formData.stretch_horizon_unit === unit) return;
+                                                void Haptics.selectionAsync().catch(() => {});
+                                                updateField(
+                                                    'stretch_horizon_days',
+                                                    daysForStretchUnit(formData.stretch_horizon_days ?? 30, unit),
+                                                );
+                                                updateField('stretch_horizon_unit', unit);
+                                            }}
+                                            accessible
+                                            accessibilityRole="button"
+                                            accessibilityLabel={`Stretch in ${unit}`}
+                                            accessibilityState={{ selected: formData.stretch_horizon_unit === unit }}
+                                        >
+                                            <Text style={[
+                                                styles.segmentText,
+                                                formData.stretch_horizon_unit === unit && styles.segmentTextActive,
+                                            ]}>
+                                                {unit === 'days' ? 'Days' : 'Weeks'}
+                                            </Text>
+                                        </Pressable>
+                                    ))}
+                                </View>
+                            </View>
+                        )}
+
                     </View>
                 );
 
@@ -2102,6 +2309,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         inputAccessoryViewID="onboardingInput"
                         blurOnSubmit
                         onSubmitEditing={dismissKeyboard}
+                        onFocus={scrollFocusedInputIntoView}
                     />
                 );
 
@@ -2118,7 +2326,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         inputAccessoryViewID="onboardingInput"
                         blurOnSubmit
                         onSubmitEditing={dismissKeyboard}
-                        onFocus={() => setTimeout(() => scrollViewRef.current?.scrollTo({ y: 0, animated: true }), 200)}
+                        onFocus={scrollFocusedInputIntoView}
                     />
                 );
 
@@ -2187,6 +2395,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                         inputAccessoryViewID="onboardingInput"
                                         blurOnSubmit
                                         onSubmitEditing={dismissKeyboard}
+                                        onFocus={scrollFocusedInputIntoView}
                                     />
                                 </View>
                             </View>
@@ -2222,6 +2431,35 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         const hasSmartImportAnalysis = importedSubscriptions.length > 0 || importInsights.length > 0 || importWarnings.length > 0;
         const selectedSubscriptionCount = importedSubscriptions.filter(sub => sub.keep !== false).length;
 
+        // ── Spending Score presentation ──────────────────────────────────
+        // Thin data changes how the score is PRESENTED, never the score
+        // itself: hiding a number we genuinely computed is worse than
+        // qualifying it with "~", a dimmed arc and the word Provisional.
+        const scoreEvidence = {
+            monthsCovered: scanAnalysis?.months_covered ?? null,
+            transactionCount: scanAnalysis?.transaction_count ?? null,
+            accountCount: scanAnalysis?.account_count ?? null,
+        };
+        const scanConfidence = confidenceLine(scoreEvidence);
+        const scanProvisional = isProvisionalScan(scoreEvidence);
+        const scanLowBand = (scanScore?.score ?? 100) < 45;
+        const scanSubsCount = scanScore?.pillars.subscriptions.count ?? 0;
+        // "1 subscription" / "7 subscriptions" — a line that says
+        // "1 subscriptions" looks computed by a machine that isn't reading it.
+        const scanMetaLine = translateUiString(
+            scanSubsCount === 1
+                ? '{n} subscription · ~{amount}/mo'
+                : '{n} subscriptions · ~{amount}/mo',
+        )
+            .replace('{n}', String(scanSubsCount))
+            .replace(
+                '{amount}',
+                formatIsolatedAmount(
+                    currencySymbol || '£',
+                    Math.round(scanScore?.pillars.subscriptions.monthly ?? 0).toLocaleString(),
+                ),
+            );
+
         const planNickname = (formData.nickname ?? '').trim();
         return (
             <Animated.View entering={FadeIn} style={{ flex: 1 }}>
@@ -2234,6 +2472,58 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 ) : (
                     <Text style={styles.planTitle}>Your Custom Stash Plan</Text>
                 )}
+                {scanScore != null && (
+                    <View style={styles.scoreSection}>
+                        <ScoreBlock
+                            score={scanScore.score}
+                            // The score reads green when it's good, amber when
+                            // it's average and red when it's bad. Red stays
+                            // reserved for below 45 so it keeps meaning something.
+                            colorMode="band"
+                            allowRed
+                            metaLine={scanMetaLine}
+                            confidence={scanConfidence}
+                            variant={scanProvisional ? 'provisional' : 'normal'}
+                            gradeWord={scanProvisional ? translateUiString('Provisional') : null}
+                            reassurance={
+                                scanProvisional
+                                    ? translateUiString(
+                                        'A few weeks of one account is a first look, not a verdict.',
+                                    )
+                                    : scanLowBand
+                                        ? translateUiString(
+                                            'A starting line, not a verdict — every number here is one you can move.',
+                                        )
+                                        : null
+                            }
+                            accessibilityLabel={translateUiString('Spending Score')}
+                        />
+                        {/* The honest free layer: the three pillars the score
+                            is actually made of. A bare number invites "why?",
+                            and the answer is cheaper than the question. */}
+                        <PillarStack
+                            pillars={pillarsFromScore(scanScore)}
+                            // Same ramp as the ring above, so a weak pillar and
+                            // a weak score read alike.
+                            colorMode="band"
+                            nullNote={translateUiString(
+                                'No regular income in this statement, so savings rate is out. Its weight moved to the two above.',
+                            )}
+                            footnote={
+                                scanProvisional
+                                    ? translateUiString(
+                                        'These are estimates — there is not enough here to be sure yet.',
+                                    )
+                                    : null
+                            }
+                        />
+                        <BreakdownUnlocked
+                            title={translateUiString('YOUR FULL BREAKDOWN')}
+                            groups={buildScoreBreakdown(scanScore).allGroups}
+                        />
+                    </View>
+                )}
+
                 <View style={styles.atlasVerdict}>
                     <View style={styles.atlasVerdictHeader}>
                         <Sparkles size={13} color="#10B981" strokeWidth={2.5} />
@@ -2407,8 +2697,8 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 still needs a no-paycheck variant. */}
                             <Text style={styles.question}>{currentStep.title}</Text>
                             <Text style={styles.subtitle}>
-                                {currentStep.type === 'custom_income' && hideSalaryFields
-                                    ? 'No income figure needed — just tell us what you have right now and how long it needs to last.'
+                                {currentStep.type === 'custom_income'
+                                    ? tSetup('onboarding_income_details_subtitle')
                                     : currentStep.subtitle}
                             </Text>
                             <View style={styles.inputContainer}>
@@ -2657,6 +2947,14 @@ const styles = StyleSheet.create({
         color: '#10B981',
         fontFamily: 'Inter_700Bold',
         width: '100%',
+    },
+    stretchInput: {
+        fontSize: 48,
+        color: '#10B981',
+        fontFamily: 'Inter_700Bold',
+        flexShrink: 1,
+        minWidth: 80,
+        paddingRight: 8,
     },
     underlinedInput: {
         fontSize: 24,
@@ -2918,6 +3216,11 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_600SemiBold',
     },
     planGrid: {
+        gap: 16,
+    },
+    /** Score hero → pillars → breakdown, as one block above the Atlas verdict. */
+    scoreSection: {
+        marginBottom: 28,
         gap: 16,
     },
     importSection: {
