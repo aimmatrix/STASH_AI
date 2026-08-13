@@ -21,6 +21,7 @@ import { TextInput } from '../../components/TextInput';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Text } from '../../components/Text';
 import { supabase } from '../../lib/supabase';
+import { notifyPasswordChanged } from '../../lib/accountEmails';
 import { isRecoverySessionGone } from '../../lib/recoverySessionError';
 import { beginPasswordRecovery, endPasswordRecovery, isPasswordRecoveryInProgress } from '../../lib/recoveryFlow';
 import { PENDING_RECOVERY_KEY } from '../_layout';
@@ -176,7 +177,7 @@ export default function ResetPasswordScreen() {
         // left `saving` stuck true and the button dead for the rest of the screen.
         setSaving(true);
         try {
-            const { error: updateErr } = await supabase.auth.updateUser({ password });
+            const { data: updated, error: updateErr } = await supabase.auth.updateUser({ password });
 
             if (updateErr) {
                 // If the recovery session lapsed while the user sat on this screen,
@@ -193,7 +194,15 @@ export default function ResetPasswordScreen() {
                 return;
             }
 
-            // Password is set. Drop the recovery session FIRST, keeping the guard set
+            // Password is set. Send the security notice BEFORE signOut, and await it
+            // rather than `void`-ing it: invoking an edge function authenticates with
+            // the live session's JWT, and the signOut below revokes that session
+            // globally. Fire-and-forget here races signOut and the mail is silently
+            // dropped. Passing the id updateUser just returned skips a getUser()
+            // round trip, and the helper never throws, so this cannot fail the reset.
+            await notifyPasswordChanged(updated.user?.id);
+
+            // Drop the recovery session, keeping the guard set
             // across signOut so a concurrent TOKEN_REFRESHED can't be adopted as a
             // login mid-teardown (SIGNED_OUT carries a null user, so it's processed
             // normally regardless of the flag). Then release the guard. The user logs

@@ -36,6 +36,7 @@ import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
 import { useAuth } from '../context/AuthContext';
+import { notifyPasswordChanged } from '../lib/accountEmails';
 import { beginPasswordRecovery, endPasswordRecovery } from '../lib/recoveryFlow';
 import { supabase } from '../lib/supabase';
 
@@ -186,7 +187,13 @@ export function ChangePasswordSheet({ visible, onClose, hasPasswordIdentity }: P
                 return;
             }
 
-            // 3. A password change should revoke every OTHER device's session —
+            // 3. Security notice, fire-and-forget so it never delays the success
+            //    UI. Safe to leave in flight across the signOut below: scope
+            //    'others' leaves THIS session's JWT valid, which is what the
+            //    edge-function invoke authenticates with.
+            void notifyPasswordChanged();
+
+            // 4. A password change should revoke every OTHER device's session —
             //    the usual reason to change one is that someone else may have it.
             //    Best-effort: the password IS changed by this point, so a failure
             //    here must not be reported as a failed change.
@@ -296,6 +303,10 @@ export function ChangePasswordSheet({ visible, onClose, hasPasswordIdentity }: P
                 setErrorMsg('That code is invalid or has expired. Request a new one.');
                 return;
             }
+
+            // Security notice, fire-and-forget. Nothing signs out on this path,
+            // so the recovery-verified session is still live for the invoke.
+            void notifyPasswordChanged();
 
             setDone(true);
         } catch (e) {
