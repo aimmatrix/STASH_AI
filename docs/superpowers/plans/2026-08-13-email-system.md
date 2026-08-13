@@ -1816,7 +1816,35 @@ git commit -m "refactor(email): lifecycle-push sends through the shared gate, ga
 
 ## Owner Checklist — actions requiring your credentials
 
-None of these can be automated. Do them in order; the code above is inert until Step 4.
+None of these can be automated. **Do them in the order given** — the ordering is load-bearing, not cosmetic.
+
+### Order gate: migrations before functions
+
+`_shared/email.ts` fails **closed** on a suppression-check error: if `email_suppressions` does not exist, every product email returns `'suppressed'` and **nothing sends, silently**. That is the correct safety behaviour, but it means deploying the functions before applying the migrations produces a system that looks deployed and sends nothing.
+
+Apply both migrations first, in filename order:
+
+```bash
+npx supabase db push --linked
+```
+This applies `20260813120000_email_suppressions.sql` then `20260813130000_welcome_email_trigger.sql`.
+
+If `db push` reports drift on unrelated migrations (this project drifts — live is authoritative), do **not** repair unrelated migrations. Apply just these two files via the SQL editor instead.
+
+Verify before continuing:
+```sql
+select reason, count(*) from public.email_suppressions group by reason;
+```
+Expected: one row, `manual`, count `11`.
+
+Then deploy the functions:
+
+```bash
+npx supabase functions deploy resend-webhook
+npx supabase functions deploy send-account-email
+npx supabase functions deploy revenuecat-webhook
+npx supabase functions deploy delete-user
+```
 
 - [ ] **1. Create the Resend account and API key** — https://resend.com. Free tier: 3,000/month, 100/day, one verified domain.
 
@@ -1832,13 +1860,33 @@ None of these can be automated. Do them in order; the code above is inert until 
   ```
   Start at `p=none` (monitor only) and tighten to `p=quarantine` after a couple of weeks of clean reports.
 
-- [ ] **4. Set the edge function secrets:**
+- [ ] **4. Set the secrets — in BOTH places.** The database trigger reads from Vault; the edge functions read from function secrets. `ACCOUNT_EMAIL_SECRET` must be the **same value** in both, or the welcome trigger's call will 401 and the welcome email silently never sends.
+
+  Generate the two shared secrets once:
+  ```bash
+  openssl rand -hex 32   # -> ACCOUNT_EMAIL_SECRET
+  openssl rand -hex 32   # -> RESEND_WEBHOOK_SECRET
+  ```
+
+  Store in Vault (Supabase SQL editor), substituting the first value:
+  ```sql
+  select vault.create_secret('<ACCOUNT_EMAIL_SECRET>', 'ACCOUNT_EMAIL_SECRET');
+  select vault.create_secret('https://inilmwnucqhxdnznlidt.supabase.co/functions/v1', 'PROJECT_FUNCTIONS_URL');
+  ```
+
+  Store as edge function secrets:
   ```bash
   npx supabase secrets set RESEND_API_KEY="re_..." \
     LIFECYCLE_EMAIL_FROM="Stash <hello@stash.astraai.co.uk>" \
-    RESEND_WEBHOOK_SECRET="$(openssl rand -hex 32)" \
-    ACCOUNT_EMAIL_SECRET="<same value stored in vault in Task 6>"
+    RESEND_WEBHOOK_SECRET="<second generated value>" \
+    ACCOUNT_EMAIL_SECRET="<first generated value — must match Vault>"
   ```
+
+  **Also confirm `LIFECYCLE_UNSUB_SECRET` is set** (it falls back to `TRUELAYER_CRON_SECRET`, which likely already exists):
+  ```bash
+  npx supabase secrets list | grep -E 'LIFECYCLE_UNSUB_SECRET|TRUELAYER_CRON_SECRET'
+  ```
+  Marketing email (welcome, promo-ending) **refuses to send** without one of these, because it cannot build the signed unsubscribe link and bulk mail without `List-Unsubscribe` both hurts inbox placement and breaches PECR/CAN-SPAM. The refusal is logged as `no_unsubscribe`. Transactional mail is unaffected.
 
 - [ ] **5. Register with Apple — this protects 22% of your users.** Apple Developer → Certificates, Identifiers & Profiles → Services → Sign in with Apple for Email Communication. Register **both**:
   - `stash.astraai.co.uk` (sending domain)
