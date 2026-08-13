@@ -572,8 +572,16 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
             const startOfDayLiquid = Number(inputs.liquidCash) + todayManualSpending;
             const cashAllowance = Math.max(0,
                 (startOfDayLiquid - upcomingBillsReserve) / Math.max(1, payCycle.daysRemaining));
-            dailyAllowance = Math.min(budgetAllowance, cashAllowance);
-            limitingConstraint = cashAllowance < budgetAllowance ? 'cash' : 'budget';
+            // No budget (known date, unknown amount — pocket money that varies)
+            // must not min() with a £0 budget pace, or safe-to-spend collapses
+            // even when the wallet has cash to last until the next drop.
+            if (cycleBudget <= 0) {
+                dailyAllowance = cashAllowance;
+                limitingConstraint = 'cash';
+            } else {
+                dailyAllowance = Math.min(budgetAllowance, cashAllowance);
+                limitingConstraint = cashAllowance < budgetAllowance ? 'cash' : 'budget';
+            }
         } else {
             dailyAllowance = budgetAllowance;
             limitingConstraint = null;

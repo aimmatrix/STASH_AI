@@ -8,6 +8,7 @@ import { hydrateRateCache, peekRates } from '../lib/exchangeRates';
 import { canonicalizeBudgetCategory, canonicalizeTransactionCategory, isSavingsCategory, splitBudgetBySpendable } from '../lib/budgetCategories';
 import { getWeekWindow, weeklyFromMonthly } from '../lib/budgetPeriod';
 import { DEMO_DASHBOARD_DATA, USE_DEMO_DATA } from '../lib/demoData';
+import { formatIncomeCadenceLine } from '../lib/incomeCadence';
 import { scheduleBankTransactionNotification, scheduleBudgetWarning } from '../lib/notificationService';
 import { DeviceEventEmitter } from 'react-native';
 import {
@@ -84,6 +85,8 @@ export interface DashboardData {
     // Irregular-income mode (freelancers / students with no estimate)
     isStretchMode?: boolean;
     stretchHorizonDays?: number;
+    /** How much / how often money arrives — dashboard hero subtitle. */
+    incomeCadenceLabel?: string | null;
     // Credit-card summary derived from bank_accounts (account_type='CREDIT_CARD').
     // balance_minor for cards is DEBT (positive = owed), NOT cash.
     // Exposed for a future widget — no UI yet.
@@ -426,7 +429,7 @@ export function useDashboardData() {
                 try {
                     const { data: profileRow, error } = await supabase
                         .from('profiles')
-                        .select('monthly_income, currency_symbol, currency_code, monthly_budget, next_payday, last_income_processed_at, pay_day, working_days_only, primary_intent, manual_wallet_balance, wallet_balance, pay_frequency, stretch_horizon_days')
+                        .select('monthly_income, income_amount, currency_symbol, currency_code, monthly_budget, next_payday, last_income_processed_at, pay_day, working_days_only, primary_intent, manual_wallet_balance, wallet_balance, pay_frequency, stretch_horizon_days')
                         .eq('id', user.id)
                         .single();
                     if (error) throw error;
@@ -1173,6 +1176,14 @@ export function useDashboardData() {
                 payCycleDaysRemaining: daysRemaining,
                 isStretchMode,
                 stretchHorizonDays,
+                incomeCadenceLabel: formatIncomeCadenceLine({
+                    incomeAmount: Number((profile as any)?.income_amount) || 0,
+                    monthlyIncome,
+                    payFrequency: (profile as any)?.pay_frequency ?? null,
+                    nextPayday: (profile as any)?.next_payday ?? null,
+                    payDay: (profile as any)?.pay_day ?? null,
+                    currencyCode,
+                }),
                 creditSummary,
                 safeToSpendPages,
                 safeToSpendDisplayTotal,

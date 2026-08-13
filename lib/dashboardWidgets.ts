@@ -243,8 +243,9 @@ export const NON_SALARY_LEAD_WIDGETS: DashboardWidgetId[] = ['runway', 'topGoal'
  * (`budgetRebalance` reads monthlyIncome but its output is spending-shaped and
  * still useful at zero income, so it is deliberately NOT in this list. No
  * payday-countdown or upcoming-salary widget exists in the registry — those
- * surfaces live in the hero/profile copy and are already suppressed by
- * suppressesPaydayFeatures().)
+ * surfaces live in the hero/profile copy. Dated "next money in" copy follows
+ * pay_frequency; paycheck-branded automations still use
+ * suppressesPaydayFeatures().
  *
  * For non-salary modes these sink to the bottom of the order; for mode `none`
  * — where there is no income at all to summarise or tax — they are also hidden

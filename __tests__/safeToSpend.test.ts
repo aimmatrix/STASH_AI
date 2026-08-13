@@ -424,6 +424,28 @@ describe('deriveSafeToSpend — liquid-cash cap (budget mode, audit F3)', () => 
         expect(r.safeToSpend).toBe(0);
         expect(r.limitingConstraint).toBe('cash');
     });
+
+    it('spreads wallet cash until next payday when the amount is unknown', () => {
+        // Weekly pocket money, no fixed amount, no budget — must not min() with
+        // a £0 budget pace. NOW=22 Jun, next Friday=26 Jun → 4 days remaining.
+        const r = deriveSafeToSpend({
+            profile: {
+                pay_frequency: 'weekly',
+                monthly_income: 0,
+                monthly_budget: 0,
+                next_payday: '2026-06-26',
+            },
+            transactions: [],
+            totalLocked: 0,
+            walletBalance: 80,
+            now: NOW,
+            liquidCash: 80,
+        });
+        expect(r.payCycle.daysRemaining).toBe(4);
+        expect(r.limitingConstraint).toBe('cash');
+        expect(r.dailyAllowance).toBeCloseTo(80 / 4, 4);
+        expect(r.safeToSpend).toBeCloseTo(80 / 4, 4);
+    });
 });
 
 describe('deriveLiquidCash', () => {

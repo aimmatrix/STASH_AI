@@ -86,6 +86,13 @@ import { Analytics } from '../../lib/analytics';
 import { getBiometricLockEnabled, setBiometricLockEnabled } from '../../lib/biometricPrefs';
 import { fetchHalalPreference, updateHalalPreference } from '../../lib/halalPreference';
 import { LEGAL_URLS } from '../../constants/Legal';
+import {
+    daysForStretchUnit,
+    inferStretchHorizonUnit,
+    parseStretchHorizonInput,
+    stretchHorizonDisplay,
+    type StretchHorizonUnit,
+} from '../../lib/stretchHorizon';
 
 import { CURRENCY_LIST, COUNTRIES, countryByValue, formatMoney, type CurrencyCode } from '../../constants/Currencies';
 import { LANGUAGES, getLanguage } from '../../constants/i18n/languages';
@@ -272,7 +279,7 @@ export default function Profile() {
     // tm() = mode-aware translate (see context/LanguageContext.tsx): payday-shaped
     // copy is swapped for "money lands" wording when the user has no paycheck.
     const { tm } = useTranslation();
-    const { incomeMode, hidePaydayFeatures } = useIncomeMode();
+    const { incomeMode, isNonSalary } = useIncomeMode();
     const incomeModeSummary = t(INCOME_MODE_SUMMARY_KEY[incomeMode]);
     const { jurisdiction: taxJurisdiction } = useRegionTax();
     const router = useRouter();
@@ -287,6 +294,7 @@ export default function Profile() {
     const [workingDaysOnly, setWorkingDaysOnly] = useState(false);
     const [halalOnly, setHalalOnly] = useState(false);
     const [stretchHorizonDays, setStretchHorizonDays] = useState(30);
+    const [stretchHorizonUnit, setStretchHorizonUnit] = useState<StretchHorizonUnit>('days');
     const [holidays, setHolidays] = useState<Date[]>([]);
     const [payDayModalVisible, setPayDayModalVisible] = useState(false);
     const [loading, setLoading] = useState(false);
@@ -442,7 +450,9 @@ export default function Profile() {
                 }
                 if (data.working_days_only !== null) setWorkingDaysOnly(data.working_days_only);
                 if (typeof (data as any).stretch_horizon_days === 'number') {
-                    setStretchHorizonDays((data as any).stretch_horizon_days);
+                    const days = (data as any).stretch_horizon_days;
+                    setStretchHorizonDays(days);
+                    setStretchHorizonUnit(inferStretchHorizonUnit(days));
                 }
             }
 
@@ -718,10 +728,9 @@ export default function Profile() {
         const isIrregular = isIrregularFrequency(payFrequency);
         const rawAmount = parseFloat(incomeAmount) || 0;
 
-        // Irregular users may leave the amount blank (it becomes a rough estimate
-        // when entered, or activates stretch mode when blank). Regular users
-        // still need a positive amount.
-        if (!isIrregular && rawAmount <= 0) {
+        // Irregular users, and anyone without a paycheck, may leave the amount
+        // blank and log money from Home when it lands. A job still needs a figure.
+        if (!isIrregular && rawAmount <= 0 && !isNonSalary) {
             Alert.alert(translateUiString('Error'), translateUiString('Please enter a valid amount'));
             return;
         }
@@ -772,17 +781,16 @@ export default function Profile() {
 
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
-            // hidePaydayFeatures covers users whose money doesn't arrive on a
-            // schedule at all (gigs, pocket money, nothing regular) — they get no
-            // payday push and no "Next Payday" line, whatever pay_frequency says.
-            if (isIrregular || hidePaydayFeatures) {
+            // Dated reminders follow the frequency they picked, not the income
+            // mode — pocket money every Friday still gets a "money in" nudge.
+            if (isIrregular) {
                 // Cancel any previously-scheduled payday push — there's no payday now.
                 cancelPaydayMidnightNotification().catch(() => {});
                 Alert.alert(
                     translateUiString('Saved'),
                     rawAmount > 0
                         ? `${translateUiString('Saved as')} ${formatMoney(rawAmount, currencyCode as CurrencyCode)}${translateUiString('/month estimate')}\n${translateUiString('Log money in via Add Cash')}`
-                        : `${translateUiString('Saved — your wallet stretches across')} ${stretchHorizonDays} ${translateUiString('days')}\n${translateUiString('Log money in via Add Cash when it arrives')}`,
+                        : `${translateUiString('Saved — your wallet stretches across')} ${stretchHorizonDisplay(stretchHorizonDays, stretchHorizonUnit)} ${stretchHorizonUnit === 'weeks' ? 'weeks' : translateUiString('days')}\n${translateUiString('Log money in via Add Cash when it arrives')}`,
                 );
             } else {
                 // Schedule the OS-level midnight notification for the next payday.
@@ -1272,19 +1280,19 @@ export default function Profile() {
                     title={t('profile_income_card_title')}
                     summary={
                         isIrregularFrequency(payFrequency)
-                            ? translateUiString('Irregular · log money in via Add Cash')
+                            ? translateUiString(isNonSalary ? 'No set day · log money in via Add Cash' : 'Irregular · log money in via Add Cash')
                             : normalizedMonthly > 0
                                 ? <>
                                     <Text style={profileStyles.summaryAccent}>
                                         {formatMoney(normalizedMonthly, currencyCode as CurrencyCode)}/mo
                                     </Text>
-                                    {hidePaydayFeatures
-                                        ? null
-                                        : isShortCycle
-                                            ? ` · paid ${nextPayday.toLocaleDateString('en-GB', { weekday: 'long' })}s`
-                                            : ` · paid ${getOrdinalSuffix(payDay)}`}
+                                    {isShortCycle
+                                        ? ` · ${nextPayday.toLocaleDateString('en-GB', { weekday: 'long' })}s`
+                                        : ` · ${getOrdinalSuffix(payDay)}`}
                                 </>
-                                : tm('profile_income_summary_empty')
+                                : isShortCycle
+                                    ? `Usually ${nextPayday.toLocaleDateString('en-GB', { weekday: 'long' })}s`
+                                    : tm('profile_income_summary_empty')
                     }
                     expanded={expandedCard === 'income'}
                     onToggle={() => toggleCard('income')}
@@ -1344,7 +1352,9 @@ export default function Profile() {
                                         styles.frequencyBtnText,
                                         payFrequency === freq.value && styles.frequencyBtnTextActive,
                                     ]}>
-                                        {freq.label}
+                                        {freq.value === 'ondemand' && isNonSalary
+                                            ? 'No set day'
+                                            : freq.label}
                                     </Text>
                                 </Pressable>
                             ))}
@@ -1395,7 +1405,7 @@ export default function Profile() {
                                 />
                             </View>
                         </View>
-                        {!isIrregularFrequency(payFrequency) && !isShortCycle && !hidePaydayFeatures && (
+                        {!isIrregularFrequency(payFrequency) && !isShortCycle && (
                             <View style={{ flex: 1 }}>
                                 <Text style={styles.label}>Pay Day</Text>
                                 <Pressable
@@ -1410,7 +1420,7 @@ export default function Profile() {
                                 </Pressable>
                             </View>
                         )}
-                        {isShortCycle && !hidePaydayFeatures && (
+                        {isShortCycle && (
                             <View style={{ flex: 1 }}>
                                 <Text style={styles.label}>Next Payday</Text>
                                 <Pressable
@@ -1467,25 +1477,46 @@ export default function Profile() {
                             <View style={styles.inputWithPrefix}>
                                 <TextInput
                                     style={[styles.input, styles.inputWithPrefixField]}
-                                    placeholder="30"
+                                    placeholder={stretchHorizonUnit === 'weeks' ? '4' : '30'}
                                     placeholderTextColor="#666666"
-                                    value={String(stretchHorizonDays)}
+                                    value={stretchHorizonDisplay(stretchHorizonDays, stretchHorizonUnit)}
                                     onChangeText={(t) => {
-                                        const cleaned = t.replace(/[^0-9]/g, '');
-                                        const n = parseInt(cleaned, 10);
-                                        if (cleaned === '') {
-                                            setStretchHorizonDays(0);
-                                        } else if (Number.isFinite(n) && n >= 1 && n <= 365) {
-                                            setStretchHorizonDays(n);
-                                        }
+                                        const parsed = parseStretchHorizonInput(t, stretchHorizonUnit);
+                                        if (parsed !== null) setStretchHorizonDays(parsed);
                                     }}
                                     keyboardType="number-pad"
                                     returnKeyType="done"
                                     inputAccessoryViewID={Platform.OS === 'ios' ? inputAccessoryViewID : undefined}
                                     accessible={true}
-                                    accessibilityLabel="Stretch horizon in days"
+                                    accessibilityLabel={`Stretch horizon in ${stretchHorizonUnit}`}
                                 />
-                                <Text style={styles.prefix}>days</Text>
+                            </View>
+                            <View style={[styles.frequencyRow, { marginTop: 8 }]}>
+                                {(['days', 'weeks'] as const).map((unit) => (
+                                    <Pressable
+                                        key={unit}
+                                        style={[
+                                            styles.frequencyBtn,
+                                            stretchHorizonUnit === unit && styles.frequencyBtnActive,
+                                        ]}
+                                        onPress={() => {
+                                            if (stretchHorizonUnit === unit) return;
+                                            setStretchHorizonDays(daysForStretchUnit(stretchHorizonDays, unit));
+                                            setStretchHorizonUnit(unit);
+                                        }}
+                                        accessible={true}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={`Stretch in ${unit}`}
+                                        accessibilityState={{ selected: stretchHorizonUnit === unit }}
+                                    >
+                                        <Text style={[
+                                            styles.frequencyBtnText,
+                                            stretchHorizonUnit === unit && styles.frequencyBtnTextActive,
+                                        ]}>
+                                            {unit === 'days' ? 'Days' : 'Weeks'}
+                                        </Text>
+                                    </Pressable>
+                                ))}
                             </View>
                         </View>
                     )}
@@ -1500,9 +1531,8 @@ export default function Profile() {
                         </View>
                     )}
 
-                    {/* Working Days Toggle — hidden for irregular, and for any
-                        income mode where money doesn't land on a schedule. */}
-                    {!isIrregularFrequency(payFrequency) && !hidePaydayFeatures && (
+                    {/* Working Days Toggle — payroll convention, not family transfers. */}
+                    {!isIrregularFrequency(payFrequency) && !isNonSalary && (
                         <View style={styles.toggleRow}>
                             <View style={{ flex: 1 }}>
                                 <Text style={styles.toggleLabel}>Only on Working Days</Text>
@@ -1520,9 +1550,8 @@ export default function Profile() {
                         </View>
                     )}
 
-                    {/* Next Payday callout — hidden for irregular, and for any
-                        income mode with no scheduled payday. */}
-                    {!isIrregularFrequency(payFrequency) && !hidePaydayFeatures && (
+                    {/* Next money-in callout — hidden only when there's no date. */}
+                    {!isIrregularFrequency(payFrequency) && (
                         <View style={styles.nextPaydayCard}>
                             <View style={{ flex: 1 }}>
                                 <Text style={styles.nextPaydayLabel}>Next Payday</Text>
@@ -2317,9 +2346,16 @@ export default function Profile() {
                             if (!user?.id) return;
                             await resetAllNudges(user.id);
                             await resetWhatsNew();
+                            // CoachMarks + first-run hero use device-local keys that
+                            // resetAllNudges does not touch. Clear them so QA can
+                            // replay the dashboard tour after a freeze or copy change.
+                            await AsyncStorage.multiRemove([
+                                `stash_coach_walkthrough_v1_${user.id}`,
+                                `stash_dashboard_tutorial_v2_${user.id}`,
+                            ]).catch(() => {});
                             Alert.alert(
                                 'Tips reset',
-                                'All in-app feature tips will show again the next time you visit those screens.',
+                                'All in-app feature tips will show again the next time you visit those screens. Fully close and reopen the app to replay the dashboard tour.',
                             );
                         }}
                         accessible={true}

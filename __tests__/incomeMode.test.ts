@@ -1,12 +1,14 @@
 import {
     deriveIncomeMode,
     effectiveIncomeMode,
+    hasPaydayFraming,
     isNonSalaryMode,
     suppressesPaydayFeatures,
     needsIncomeModeAnswer,
     normalizeIncomeSources,
     toggleIncomeSource,
     incomeModeAiContextLine,
+    defaultOnboardingPayFrequency,
     type IncomeSource,
 } from '../lib/incomeMode';
 
@@ -95,17 +97,31 @@ describe('isNonSalaryMode', () => {
 });
 
 describe('suppressesPaydayFeatures', () => {
-    it('suppresses payday surfaces for none/irregular/allowance', () => {
+    it('suppresses payday surfaces when money has no expected date', () => {
         expect(suppressesPaydayFeatures('none')).toBe(true);
         expect(suppressesPaydayFeatures('irregular')).toBe(true);
-        expect(suppressesPaydayFeatures('allowance')).toBe(true);
     });
 
-    it('keeps them for salary, student and unanswered users', () => {
+    it('keeps them for salary, student, allowance and unanswered users', () => {
         expect(suppressesPaydayFeatures('salary')).toBe(false);
         expect(suppressesPaydayFeatures('student')).toBe(false);
+        expect(suppressesPaydayFeatures('allowance')).toBe(false);
         expect(suppressesPaydayFeatures('unset')).toBe(false);
         expect(suppressesPaydayFeatures(undefined)).toBe(false);
+    });
+});
+
+describe('defaultOnboardingPayFrequency', () => {
+    it('defaults pocket money to weekly and a job to monthly', () => {
+        expect(defaultOnboardingPayFrequency('allowance')).toBe('Weekly');
+        expect(defaultOnboardingPayFrequency('salary')).toBe('Monthly');
+        expect(defaultOnboardingPayFrequency('student')).toBe('Monthly');
+        expect(defaultOnboardingPayFrequency('unset')).toBe('Monthly');
+    });
+
+    it('defaults gigs and "just appears" to no set day', () => {
+        expect(defaultOnboardingPayFrequency('irregular')).toBe('Irregular');
+        expect(defaultOnboardingPayFrequency('none')).toBe('Irregular');
     });
 });
 
@@ -156,5 +172,32 @@ describe('incomeModeAiContextLine', () => {
             expect(line).toBeTruthy();
             expect(line!.toLowerCase()).toContain('salar');
         }
+    });
+});
+
+describe('hasPaydayFraming', () => {
+    // The four quadrants. Neither flag alone is a safe gate for copy that names
+    // a payday DATE, and both off-diagonal cases are real users.
+    it('allows payday copy only for a salary user with payday math', () => {
+        expect(hasPaydayFraming({ isStretchMode: false, isNonSalary: false })).toBe(true);
+    });
+
+    it('blocks payday copy for a student on a known monthly loan (non-salary, payday math)', () => {
+        expect(hasPaydayFraming({ isStretchMode: false, isNonSalary: true })).toBe(false);
+    });
+
+    it('blocks payday copy for a freelancer who answered "job" but has stretch math', () => {
+        // The regression this guards: tm() alone returns the SALARY variant here,
+        // so the finale chip asked about "my next payday" for a ring the app
+        // computed precisely because it has no payday to count to.
+        expect(hasPaydayFraming({ isStretchMode: true, isNonSalary: false })).toBe(false);
+    });
+
+    it('blocks payday copy when both say no payday', () => {
+        expect(hasPaydayFraming({ isStretchMode: true, isNonSalary: true })).toBe(false);
+    });
+
+    it('treats null/undefined as "no signal", i.e. payday framing allowed', () => {
+        expect(hasPaydayFraming({ isStretchMode: null, isNonSalary: undefined })).toBe(true);
     });
 });
