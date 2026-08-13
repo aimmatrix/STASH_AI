@@ -22,6 +22,7 @@ import { Analytics } from '../../lib/analytics';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import TypingDots from '../../components/TypingDots';
 import ChatListSkeleton from '../../components/skeletons/ChatListSkeleton';
+import { orderChatsByRecentActivity } from '../../lib/chatListOrder';
 
 // The Chat tab used to present Atlas / Solon / Simulator as three co-equal
 // rows — the single clearest activation-path confusion: a new user had no idea
@@ -344,8 +345,9 @@ export default function ChatList() {
     }, []);
 
     const rows: GoalRow[] = useMemo(
-        () => sharedGoals.map((g) => ({ kind: 'goal', key: `goal-${g.id}`, goal: g })),
-        [sharedGoals],
+        () => orderChatsByRecentActivity(sharedGoals, groups)
+            .map((g) => ({ kind: 'goal', key: `goal-${g.id}`, goal: g })),
+        [sharedGoals, groups],
     );
 
     const openMessage = useCallback(() => {
