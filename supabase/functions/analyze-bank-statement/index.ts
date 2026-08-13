@@ -1371,6 +1371,11 @@ TASKS:
 
 5. **Spending Warnings**: Return exactly 2 concise warnings about overspending or easy cutbacks. Keep each warning to one sentence and do not use markdown formatting.
 
+6. **Statement coverage** — the evidence behind the analysis, read from the statement(s), never guessed:
+   - months_covered: how many months the transaction rows actually span, from earliest to latest transaction date across all statements. Use a decimal for partial months (a 3-week statement is ~0.75) — NEVER round a partial month up to 1.
+   - transaction_count: the total number of individual transaction rows across all statements (integer).
+   - account_count: how many distinct bank accounts the statements cover (integer — multiple statements for the same account count as 1).
+
 IMPORTANT BUDGET RULE: The total suggested_budget (needs + wants + savings) must NEVER exceed the monthly_income_estimate.
 - monthly_income_estimate should ONLY include regular recurring income (salary, wages, benefits) — NOT one-off deposits, transfers from other accounts, refunds, or irregular lump sums.
 - If actual spending exceeds income, scale down each bucket proportionally so the total equals the income.
@@ -1400,6 +1405,9 @@ RESPOND IN VALID JSON ONLY. No markdown, no code fences, no explanatory text. Ke
   },
   "monthly_income_estimate": 0,
   "monthly_spend_estimate": 0,
+  "months_covered": 1.0,
+  "transaction_count": 0,
+  "account_count": 1,
   "insights": [
     "Specific insight with real amounts from their data"
   ],
@@ -1504,11 +1512,15 @@ Analyze ${fileCount > 1 ? `these ${fileCount} bank statements` : 'this bank stat
   },
   "monthly_income_estimate": 0,
   "monthly_spend_estimate": 0,
+  "months_covered": 1.0,
+  "transaction_count": 0,
+  "account_count": 1,
   "insights": [],
   "warnings": []
 }
 
 For each subscription, last_transaction_date is the YYYY-MM-DD of its most recent statement entry, and next_due_date rolls that forward by one cycle (monthly = same day next month). PRESERVE the actual billing day-of-month — never default to the 1st.
+months_covered is the real span of the transaction dates (decimal for partial months, a 3-week statement is ~0.75), transaction_count is the number of rows you read, account_count is how many distinct bank accounts the statements cover.
 
 Use ONLY these category names: Food, Transport, Housing, Bills, Shopping, Entertainment, Health, Subscriptions, Savings, Other.
 Use ${currencySymbol} as currency.
@@ -1663,12 +1675,37 @@ ${readableText ? `\nTRANSACTION DATA:\n${readableText.slice(0, 4000)}` : ''}`;
         }
 
         // ── 6c. Scoring inputs + evidence ────────────────────────────────────
+        // Coverage metadata drives the confidence chip and the provisional
+        // presentation on the client, never the maths. On a PDF-only run the
+        // model's own reading (requested in the prompt) is the only source, so
+        // clamp it to sane evidence: a value the model omitted or zeroed stays
+        // absent — the client treats unknown as "no chip", which beats a
+        // fabricated one. Fractional months survive on purpose: a 3-week
+        // statement must stay < 1 so the client can render it as provisional.
+        {
+            const months = Number(analysis.months_covered);
+            if (Number.isFinite(months) && months > 0) {
+                analysis.months_covered = Math.min(60, Math.max(0.25, Math.round(months * 100) / 100));
+            } else {
+                delete analysis.months_covered;
+            }
+            const txCount = Math.round(Number(analysis.transaction_count));
+            if (Number.isFinite(txCount) && txCount > 0) {
+                analysis.transaction_count = txCount;
+            } else {
+                delete analysis.transaction_count;
+            }
+            const accounts = Math.round(Number(analysis.account_count));
+            if (Number.isFinite(accounts) && accounts >= 1) {
+                analysis.account_count = Math.min(20, accounts);
+            } else {
+                delete analysis.account_count;
+            }
+        }
         // Whenever we have real parsed rows (CSV/text imports), the score's
         // input is computed HERE from the transactions rather than inferred by
         // the model from its own budget — arithmetic over the same rows every
-        // time. A PDF-only run has no parsed rows, so these stay absent and the
-        // client falls back to folding suggested_budget and hides the confidence
-        // chip rather than inventing one.
+        // time. Real rows also beat the model's coverage reading above.
         if (parsedTransactions.length > 0) {
             // Real rows beat anything the model inferred.
             analysis.observed_spending = observedSpendingFor(parsedTransactions);
