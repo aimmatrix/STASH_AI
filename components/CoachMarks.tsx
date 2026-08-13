@@ -2,43 +2,125 @@
 //
 // A guided coach-mark walkthrough — the "show me how" tutorial. It runs AFTER
 // the first-run hero: a transparent full-screen modal dims the dashboard and
-// spotlights the REAL on-screen elements one at a time (Safe-to-Spend ring →
-// your coach → the + button), with a coach bubble + Next/Skip. Teaching by
-// pointing at the actual UI beats a slideshow of decontextualised text.
+// spotlights the REAL on-screen elements one at a time, with a floating step
+// card and Next/Skip. Teaching by pointing at the actual UI beats a slideshow
+// of decontextualised text.
 //
 // Targets are measured live via measureInWindow on refs the dashboard passes in
 // (the elements render behind this transparent modal, so their window
 // coordinates line up with the overlay). Shows once per user; self-manages the
 // seen-state in AsyncStorage.
+//
+// Freeze guard (2026-08): a Next tap used to measure the next target, paint a
+// dim overlay, and place the tooltip from raw coords. When that target sat
+// below the fold the tooltip rendered off-screen and Skip/Next were
+// unreachable. Off-screen measurements now fall back to a centered card, the
+// card is always clamped into the safe area, a Skip control is pinned to the
+// top, and the parent can scroll the target into view before we measure.
+//
+// Tutorial redesign (2026-08-13, "Stash Tutorial Artboards"): the flat gray
+// hole became a three-layer depth story — the sleeping dashboard under a rich
+// navy dim, an emerald halo bleeding ~45px out of the cutout, and an edge-lit
+// card floating above both. Two focus rules came with it:
+//   · the hole is the target grown by SPOT_PAD with a MATCHING radius bump, so
+//     it stays concentric with the element instead of squaring off its corners;
+//   · a merely-"usable" rect is no longer good enough to light. The parent is
+//     asked to centre the hole+card group first (see lib/coachMarkGeometry
+//     isWellFramedRect / scrollYToRevealRect), and a poorly framed target is
+//     only accepted on the last measure attempt.
+// Motion is transform+opacity only, ≤ ~20 animated nodes, and respects Reduce
+// Motion — no blur animation, no path morph, no animated gradients.
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Modal, StyleSheet, useWindowDimensions, View, type View as RNView } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+    AccessibilityInfo,
+    Animated,
+    AppState,
+    Easing,
+    Modal,
+    StyleSheet,
+    useWindowDimensions,
+    View,
+    type View as RNView,
+} from 'react-native';
+import Svg, { Defs, Path, RadialGradient, Rect as SvgRect, Stop } from 'react-native-svg';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from './Text';
 import { Pressable } from './Pressable';
 import { Analytics, track } from '../lib/analytics';
 import { translateUiString } from '../lib/i18n/translationStore';
+import {
+    SPOT_PAD,
+    isUsableSpotlightRect,
+    isWellFramedRect,
+    spotlightFrame,
+    spotlightHoleRadius,
+    tooltipTopForRect,
+    type Rect,
+    type SafeInsets,
+} from '../lib/coachMarkGeometry';
 
 const SEEN_KEY = 'stash_coach_walkthrough_v1';
-const SPOT_PAD = 10; // breathing room around the highlighted element
 const DIM = 'rgba(7,12,20,0.82)';
 const EMERALD = '#10B981';
+const TOOLTIP_FALLBACK_H = 200;
+const MEASURE_ATTEMPTS = 4;
+const MEASURE_GAPS_MS = [80, 160, 240, 320];
+
+/** How far the halo bleeds out of the cutout, per the artboards (300px halo on
+ *  a 210px ring, 170px on an 80px FAB hole). */
+const HALO_SPREAD = 45;
+/**
+ * Concentric bleed bands used for rectangular targets, which get no radial.
+ * Strokes are CONTIGUOUS (each band's width spans the gap to the next) on a
+ * decaying opacity ramp — three fat bands read as three separate outlines, which
+ * looks like a double border rather than light spilling out of the cutout.
+ */
+const RECT_HALO_BANDS = [
+    { spread: 3, width: 6, opacity: 0.28 },
+    { spread: 9, width: 6, opacity: 0.19 },
+    { spread: 15, width: 6, opacity: 0.12 },
+    { spread: 22, width: 8, opacity: 0.075 },
+    { spread: 31, width: 10, opacity: 0.042 },
+    { spread: 41, width: 10, opacity: 0.02 },
+];
+
+const DIM_FADE_MS = 220;
+const BLOOM_MS = 320;
+const CARD_FADE_MS = 120;
+const BREATHE_MS = 2400;
+const CHIP_STAGGER_MS = 60;
+const REDUCED_MS = 150;
 
 export interface CoachStep {
     /** Element to spotlight. Omit for a centered card with no spotlight (e.g. the finale). */
     targetRef?: React.RefObject<RNView | null>;
     title: string;
     body: string;
-    /** Spotlight corner radius (large for the circular ring, small for cards). */
+    /** Spotlight corner radius of the TARGET itself — the hole adds SPOT_PAD to
+     *  it so the cutout stays concentric. Use a large value (999) for circles. */
     radius?: number;
+    /**
+     * Quiet 12px line shown ONLY when the target could not be framed and the
+     * step degrades to a centered card ("You'll find this on your dashboard.").
+     * Keeps the never-freeze state reading as intentional rather than broken.
+     */
+    fallbackCaption?: string;
     /** When set, the step renders tappable example-question chips instead of Skip/Next
         — the "try your coach" finale. The chip string is the English text to send. */
     chips?: string[];
     onChipPress?: (chip: string, index: number) => void;
 }
 
-interface Rect { x: number; y: number; w: number; h: number; }
+/** Framing context handed to the parent so it can centre the hole+card group. */
+export interface EnsureVisibleHints {
+    /** Current measured height of the step card. */
+    tooltipH: number;
+    /** Safe-area insets the overlay is working inside. */
+    safe: SafeInsets;
+}
 
 interface Props {
     userId: string;
@@ -62,51 +144,185 @@ interface Props {
      * pollute the onboarding funnel.
      */
     analyticsEvent?: string;
+    /**
+     * Optional: scroll a below-the-fold or badly-framed target into the centred
+     * band before we measure. Return a promise that resolves after the scroll
+     * animation. Missing or already-framed targets should resolve immediately.
+     */
+    onEnsureVisible?: (
+        targetRef: React.RefObject<RNView | null>,
+        hints: EnsureVisibleHints,
+    ) => void | Promise<void>;
 }
 
-export function CoachMarks({ userId, steps, active, onClose, seenKey = SEEN_KEY, analyticsEvent }: Props) {
+function delay(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function measureNode(node: RNView | null): Promise<Rect | null> {
+    return new Promise((resolve) => {
+        if (!node || typeof node.measureInWindow !== 'function') {
+            resolve(null);
+            return;
+        }
+        let settled = false;
+        const finish = (rect: Rect | null) => {
+            if (settled) return;
+            settled = true;
+            resolve(rect);
+        };
+        const watchdog = setTimeout(() => finish(null), 450);
+        try {
+            node.measureInWindow((x, y, w, h) => {
+                clearTimeout(watchdog);
+                finish({ x, y, w, h });
+            });
+        } catch {
+            clearTimeout(watchdog);
+            finish(null);
+        }
+    });
+}
+
+/** SVG path for a rounded rectangle, clamped so the radius can't self-intersect. */
+function roundedRectPath(x: number, y: number, w: number, h: number, radius: number): string {
+    const r = Math.max(0, Math.min(radius, w / 2, h / 2));
+    return [
+        `M${x + r},${y}`,
+        `H${x + w - r}`,
+        `A${r},${r} 0 0 1 ${x + w},${y + r}`,
+        `V${y + h - r}`,
+        `A${r},${r} 0 0 1 ${x + w - r},${y + h}`,
+        `H${x + r}`,
+        `A${r},${r} 0 0 1 ${x},${y + h - r}`,
+        `V${y + r}`,
+        `A${r},${r} 0 0 1 ${x + r},${y}`,
+        'Z',
+    ].join(' ');
+}
+
+/**
+ * Layer 1 — the sleeping dashboard under a rich navy dim, with the spotlight
+ * cut out of it.
+ *
+ * This used to be four absolutely-positioned dim panels around the target's
+ * bounding box. Panels have square corners, so the hero ring — a circle — sat
+ * inside a visible 230px SQUARE of undimmed dashboard, which is the first thing
+ * you notice on step 1. One even-odd path (outer screen rect + inner rounded
+ * rect, opposite winding) cuts a hole that actually follows the target's radius.
+ */
+function DimWithHole({
+    screenW,
+    screenH,
+    hole,
+    radius,
+}: {
+    screenW: number;
+    screenH: number;
+    hole: Rect | null;
+    radius: number;
+}) {
+    if (!hole) {
+        return <View style={[StyleSheet.absoluteFill, { backgroundColor: DIM }]} />;
+    }
+    const d =
+        `M0,0 H${screenW} V${screenH} H0 Z ` +
+        roundedRectPath(hole.x, hole.y, hole.w, hole.h, radius);
+    return (
+        <Svg width={screenW} height={screenH} pointerEvents="none">
+            <Path d={d} fill={DIM} fillRule="evenodd" />
+        </Svg>
+    );
+}
+
+/**
+ * The soft emerald bleed around the cutout — layer 2 of the depth story.
+ * Circular targets get the radial gradient from the artboards; rectangular
+ * ones get concentric strokes, which read the same at a distance and, unlike
+ * shadow props, render identically on Android.
+ */
+function Halo({ hole, radius, circular }: { hole: Rect; radius: number; circular: boolean }) {
+    const w = hole.w + HALO_SPREAD * 2;
+    const h = hole.h + HALO_SPREAD * 2;
+    const gradientId = 'coachSpotlightHalo';
+
+    return (
+        <Svg width={w} height={h} pointerEvents="none">
+            {circular ? (
+                <>
+                    <Defs>
+                        <RadialGradient id={gradientId} cx="50%" cy="50%" rx="50%" ry="50%">
+                            {/* Transparent until the cutout edge, then a fast rise
+                                and a long tail — "lit from behind in a dark room". */}
+                            <Stop offset="0.70" stopColor={EMERALD} stopOpacity={0} />
+                            <Stop offset="0.73" stopColor={EMERALD} stopOpacity={0.34} />
+                            <Stop offset="0.84" stopColor={EMERALD} stopOpacity={0.12} />
+                            <Stop offset="1" stopColor={EMERALD} stopOpacity={0} />
+                        </RadialGradient>
+                    </Defs>
+                    <SvgRect x={0} y={0} width={w} height={h} fill={`url(#${gradientId})`} />
+                </>
+            ) : (
+                RECT_HALO_BANDS.map((band) => (
+                    <SvgRect
+                        key={band.spread}
+                        x={HALO_SPREAD - band.spread}
+                        y={HALO_SPREAD - band.spread}
+                        width={hole.w + band.spread * 2}
+                        height={hole.h + band.spread * 2}
+                        rx={radius + band.spread}
+                        ry={radius + band.spread}
+                        fill="none"
+                        stroke={EMERALD}
+                        strokeOpacity={band.opacity}
+                        strokeWidth={band.width}
+                    />
+                ))
+            )}
+        </Svg>
+    );
+}
+
+export function CoachMarks({
+    userId,
+    steps,
+    active,
+    onClose,
+    seenKey = SEEN_KEY,
+    analyticsEvent,
+    onEnsureVisible,
+}: Props) {
     const { width: screenW, height: screenH } = useWindowDimensions();
+    const insets = useSafeAreaInsets();
     const [running, setRunning] = useState(false);
     const [stepIdx, setStepIdx] = useState(0);
     const [rect, setRect] = useState<Rect | null>(null);
+    const [tooltipH, setTooltipH] = useState(TOOLTIP_FALLBACK_H);
+    const [reduceMotion, setReduceMotion] = useState(false);
     const startedRef = useRef(false);
+    const stepsRef = useRef(steps);
+    stepsRef.current = steps;
+    const ensureVisibleRef = useRef(onEnsureVisible);
+    ensureVisibleRef.current = onEnsureVisible;
+    const tooltipHRef = useRef(tooltipH);
+    tooltipHRef.current = tooltipH;
+    const insetsRef = useRef(insets);
+    insetsRef.current = insets;
+    const finishRef = useRef<(reason: 'completed' | 'skipped') => void>(() => {});
 
-    // When the parent says it's time, check the seen-state once and either run
-    // or bow out silently.
-    useEffect(() => {
-        if (!active || startedRef.current) return;
-        startedRef.current = true;
-        (async () => {
-            let seen = false;
-            try { seen = (await AsyncStorage.getItem(`${seenKey}_${userId}`)) === '1'; } catch { seen = false; }
-            if (seen || steps.length === 0) { onClose?.(); return; }
-            setStepIdx(0);
-            setRunning(true);
-            if (analyticsEvent) track(`${analyticsEvent}_shown`);
-            else Analytics.coachWalkthroughShown();
-        })();
-    }, [active, userId, steps.length, onClose, seenKey, analyticsEvent]);
+    // Motion 1 (tour open): the dim fades, then the halo blooms. Motion 2 (step
+    // change): the halo fades out at the old target and blooms at the new one,
+    // and the card content crossfades. Everything here is opacity/transform on
+    // the native driver.
+    const dimAnim = useRef(new Animated.Value(0)).current;
+    const bloomAnim = useRef(new Animated.Value(0)).current;
+    const breatheAnim = useRef(new Animated.Value(1)).current;
+    const cardAnim = useRef(new Animated.Value(0)).current;
 
-    // Measure the active step's target (slight delay lets layout settle after a
-    // step change / modal mount). w===0 → target not laid out; fall back to a
-    // centered tooltip with no spotlight rather than mispainting a hole.
-    const measure = useCallback(() => {
-        const node = steps[stepIdx]?.targetRef?.current;
-        if (node && typeof node.measureInWindow === 'function') {
-            node.measureInWindow((x, y, w, h) => {
-                setRect(w > 0 && h > 0 ? { x, y, w, h } : null);
-            });
-        } else {
-            setRect(null);
-        }
-    }, [steps, stepIdx]);
-
-    useEffect(() => {
-        if (!running) return;
-        setRect(null);
-        const t = setTimeout(measure, 70);
-        return () => clearTimeout(t);
-    }, [running, stepIdx, measure]);
+    const safe = useMemo<SafeInsets>(
+        () => ({ top: insets.top, bottom: insets.bottom }),
+        [insets.top, insets.bottom],
+    );
 
     const finish = useCallback((reason: 'completed' | 'skipped') => {
         setRunning(false);
@@ -116,66 +332,316 @@ export function CoachMarks({ userId, steps, active, onClose, seenKey = SEEN_KEY,
         else Analytics.coachWalkthroughSkipped({ at_step: stepIdx });
         onClose?.();
     }, [userId, stepIdx, onClose, seenKey, analyticsEvent]);
+    finishRef.current = finish;
+
+    // Reduce Motion: the breathing glow becomes a static halo, blooms become
+    // fades, springs become short eases. Read once and track changes.
+    useEffect(() => {
+        let cancelled = false;
+        AccessibilityInfo.isReduceMotionEnabled()
+            .then((enabled) => { if (!cancelled) setReduceMotion(enabled); })
+            .catch(() => { /* default: full motion */ });
+        const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', setReduceMotion);
+        return () => { cancelled = true; sub.remove(); };
+    }, []);
+
+    // When the parent says it's time, check the seen-state once and either run
+    // or bow out silently.
+    useEffect(() => {
+        if (!active || startedRef.current) return;
+        startedRef.current = true;
+        (async () => {
+            let seen = false;
+            try { seen = (await AsyncStorage.getItem(`${seenKey}_${userId}`)) === '1'; } catch { seen = false; }
+            if (seen || stepsRef.current.length === 0) { onClose?.(); return; }
+            setStepIdx(0);
+            setRunning(true);
+            // Stamp seen immediately. If the overlay freezes, the user force-
+            // quits, or iOS leaves a zombie Modal, the next launch must NOT
+            // replay a blocking overlay on top of the dashboard.
+            AsyncStorage.setItem(`${seenKey}_${userId}`, '1').catch(() => {});
+            if (analyticsEvent) track(`${analyticsEvent}_shown`);
+            else Analytics.coachWalkthroughShown();
+        })();
+    }, [active, userId, onClose, seenKey, analyticsEvent]);
+
+    // Motion 1 — the dim fades in once, when the tour opens. A light switching
+    // on, once; it never re-fades between steps.
+    useEffect(() => {
+        if (!running) { dimAnim.setValue(0); return; }
+        Animated.timing(dimAnim, {
+            toValue: 1,
+            duration: reduceMotion ? REDUCED_MS : DIM_FADE_MS,
+            easing: Easing.out(Easing.quad),
+            useNativeDriver: true,
+        }).start();
+    }, [running, reduceMotion, dimAnim]);
+
+    // Measure the active step's target. Off-screen / missing targets fall back
+    // to a centered card (rect=null) rather than a dim overlay with no chrome.
+    //
+    // Framing: the parent is given a chance to centre the hole+card group, then
+    // we require a WELL-FRAMED rect. Only the final attempt settles for a
+    // merely-usable one — lighting real UI beats a fallback card, but not at
+    // the cost of a sliver of light behind its own tooltip.
+    useEffect(() => {
+        if (!running) return;
+        let cancelled = false;
+        setRect(null);
+
+        (async () => {
+            const current = stepsRef.current[stepIdx];
+            if (!current) {
+                finishRef.current('skipped');
+                return;
+            }
+            const targetRef = current.targetRef;
+            if (targetRef) {
+                try {
+                    await ensureVisibleRef.current?.(targetRef, {
+                        tooltipH: tooltipHRef.current,
+                        safe: { top: insetsRef.current.top, bottom: insetsRef.current.bottom },
+                    });
+                } catch { /* best-effort */ }
+            }
+            if (cancelled) return;
+
+            let lastUsable: Rect | null = null;
+            for (let i = 0; i < MEASURE_ATTEMPTS; i++) {
+                await delay(MEASURE_GAPS_MS[i] ?? 80);
+                if (cancelled) return;
+                const measured = await measureNode(targetRef?.current ?? null);
+                if (cancelled) return;
+                if (!measured || !isUsableSpotlightRect(measured, screenW, screenH)) continue;
+                lastUsable = measured;
+                const framed = isWellFramedRect(
+                    measured,
+                    screenH,
+                    { top: insetsRef.current.top, bottom: insetsRef.current.bottom },
+                    tooltipHRef.current,
+                );
+                if (framed) {
+                    setRect(measured);
+                    return;
+                }
+            }
+            setRect(lastUsable);
+        })();
+
+        return () => { cancelled = true; };
+    }, [running, stepIdx, screenW, screenH]);
+
+    const spotlight = rect && isUsableSpotlightRect(rect, screenW, screenH) ? rect : null;
+    const hasSpotlight = !!spotlight;
+
+    // Motion 1/2 — the halo blooms (0.92 scale + 0 opacity → full) whenever a
+    // new target lights up, then hands over to the idle breathing glow. No
+    // travelling hole: it disappears at the old target and reappears here.
+    useEffect(() => {
+        if (!running || !hasSpotlight) {
+            bloomAnim.setValue(0);
+            breatheAnim.setValue(1);
+            return;
+        }
+        bloomAnim.setValue(reduceMotion ? 1 : 0);
+        breatheAnim.setValue(1);
+        if (reduceMotion) {
+            // Static halo, no bloom, no breath.
+            Animated.timing(bloomAnim, { toValue: 1, duration: REDUCED_MS, useNativeDriver: true }).start();
+            return;
+        }
+        const bloom = Animated.timing(bloomAnim, {
+            toValue: 1,
+            duration: BLOOM_MS,
+            // Slight overshoot, then settle — a spring without the extra node.
+            easing: Easing.out(Easing.back(1.1)),
+            useNativeDriver: true,
+        });
+        const breathe = Animated.loop(
+            Animated.sequence([
+                Animated.timing(breatheAnim, {
+                    toValue: 0.56,
+                    duration: BREATHE_MS / 2,
+                    easing: Easing.inOut(Easing.sin),
+                    useNativeDriver: true,
+                }),
+                Animated.timing(breatheAnim, {
+                    toValue: 1,
+                    duration: BREATHE_MS / 2,
+                    easing: Easing.inOut(Easing.sin),
+                    useNativeDriver: true,
+                }),
+            ]),
+        );
+        bloom.start(({ finished }) => { if (finished) breathe.start(); });
+        return () => { bloom.stop(); breathe.stop(); };
+    }, [running, hasSpotlight, stepIdx, reduceMotion, bloomAnim, breatheAnim]);
+
+    // Motion 2 — card content crossfades on every step change (and fades in
+    // behind the first bloom on open).
+    useEffect(() => {
+        if (!running) { cardAnim.setValue(0); return; }
+        cardAnim.setValue(0);
+        Animated.timing(cardAnim, {
+            toValue: 1,
+            duration: reduceMotion ? REDUCED_MS : CARD_FADE_MS,
+            easing: Easing.out(Easing.quad),
+            useNativeDriver: true,
+        }).start();
+    }, [running, stepIdx, hasSpotlight, reduceMotion, cardAnim]);
 
     const next = useCallback(() => {
         Haptics.selectionAsync();
         if (stepIdx >= steps.length - 1) { finish('completed'); return; }
         setStepIdx((i) => i + 1);
+        setTooltipH(TOOLTIP_FALLBACK_H);
     }, [stepIdx, steps.length, finish]);
+
+    // iOS leaves a transparent RN Modal in a zombie state across backgrounding:
+    // children stop painting but the window still eats every tap, so the
+    // dashboard looks normal and is frozen. Tear the overlay down on the way
+    // to background; do NOT stamp seen-state so a later cold start can retry.
+    useEffect(() => {
+        if (!running) return;
+        const sub = AppState.addEventListener('change', (state) => {
+            // Only `background`. `inactive` fires when this Modal itself
+            // presents, and tearing down then leaves a zombie overlay.
+            if (state !== 'background') return;
+            setRunning(false);
+            onClose?.();
+        });
+        return () => sub.remove();
+    }, [running, onClose]);
+
+    // Parent cleared `active` (vault lock, navigation) — unmount immediately
+    // rather than leaving a Modal sitting above Face ID.
+    useEffect(() => {
+        if (!active && running) setRunning(false);
+    }, [active, running]);
 
     if (!running) return null;
 
     const step = steps[stepIdx];
+    if (!step) return null;
+
     const isLast = stepIdx === steps.length - 1;
-    const radius = step.radius ?? 16;
+    const targetRadius = step.radius ?? 16;
+    const holeRadius = spotlightHoleRadius(targetRadius, SPOT_PAD);
+    // A "circle" is any target whose radius reaches its own half-width — the
+    // hero ring (999) and the + FAB (32 on a 60px button) both qualify, and
+    // both want the radial bleed rather than the rectangular bands.
+    const circular = !!spotlight && targetRadius >= Math.min(spotlight.w, spotlight.h) / 2 - 0.5;
 
-    // Spotlight geometry (clamped to the screen).
-    const sx = rect ? Math.max(0, rect.x - SPOT_PAD) : 0;
-    const sy = rect ? Math.max(0, rect.y - SPOT_PAD) : 0;
-    const sw = rect ? rect.w + SPOT_PAD * 2 : 0;
-    const sh = rect ? rect.h + SPOT_PAD * 2 : 0;
+    const hole = spotlight ? spotlightFrame(spotlight, SPOT_PAD) : null;
+    const sw = hole ? hole.w : 0;
+    const sh = hole ? hole.h : 0;
 
-    // Place the tooltip on whichever side of the hole has more room.
-    const spaceBelow = rect ? screenH - (sy + sh) : screenH;
-    const tooltipBelow = rect ? spaceBelow > 260 || spaceBelow >= rect.y : true;
-    const tooltipTop = !rect
-        ? screenH / 2 - 90
-        : tooltipBelow
-            ? Math.min(sy + sh + 16, screenH - 230)
-            : Math.max(24, sy - 200);
+    const tooltipTop = tooltipTopForRect(spotlight, screenH, tooltipH, safe);
+
+    // Bloom drives scale AND opacity; the breath then modulates opacity only,
+    // so the two never fight over the same value.
+    const haloOpacity = Animated.multiply(bloomAnim, breatheAnim);
+    const haloScale = bloomAnim.interpolate({
+        inputRange: [0, 1],
+        outputRange: [0.92, 1],
+    });
 
     return (
-        <Modal visible transparent statusBarTranslucent animationType="fade" onRequestClose={() => finish('skipped')}>
+        <Modal
+            visible
+            transparent
+            statusBarTranslucent
+            animationType="fade"
+            presentationStyle="overFullScreen"
+            onRequestClose={() => finish('skipped')}
+        >
+            {/* Default pointerEvents (auto) — the overlay MUST swallow every
+                tap, including the spotlight hole. box-none + a hole used to
+                forward presses into the dashboard (customize → edit mode, FAB
+                → transaction sheet) while Skip/Next sat off-screen. */}
             <View style={StyleSheet.absoluteFill}>
-                {rect ? (
+                {/* Layer 1 — the sleeping dashboard, under a rich navy dim. */}
+                <Animated.View
+                    pointerEvents="none"
+                    style={[StyleSheet.absoluteFill, { opacity: dimAnim }]}
+                >
+                    <DimWithHole
+                        screenW={screenW}
+                        screenH={screenH}
+                        hole={hole}
+                        radius={holeRadius}
+                    />
+                </Animated.View>
+
+                {/* Layer 2 — the awake target: halo bleed + the 2px emerald ring.
+                    Both are anchored on the padded hole, so they stay concentric
+                    with the element no matter what it measured. */}
+                {hole ? (
                     <>
-                        {/* Four dim panels around the spotlight hole (the hole stays
-                            clear, so the real element shows through this transparent modal). */}
-                        <View style={[styles.dim, { left: 0, top: 0, width: screenW, height: sy }]} />
-                        <View style={[styles.dim, { left: 0, top: sy + sh, width: screenW, height: screenH - (sy + sh) }]} />
-                        <View style={[styles.dim, { left: 0, top: sy, width: sx, height: sh }]} />
-                        <View style={[styles.dim, { left: sx + sw, top: sy, width: screenW - (sx + sw), height: sh }]} />
-                        {/* Emerald highlight ring around the element */}
-                        <View
+                        <Animated.View
                             pointerEvents="none"
                             style={{
                                 position: 'absolute',
-                                left: sx,
-                                top: sy,
+                                left: hole.x - HALO_SPREAD,
+                                top: hole.y - HALO_SPREAD,
+                                width: sw + HALO_SPREAD * 2,
+                                height: sh + HALO_SPREAD * 2,
+                                opacity: haloOpacity,
+                                transform: [{ scale: haloScale }],
+                            }}
+                        >
+                            <Halo hole={hole} radius={holeRadius} circular={circular} />
+                        </Animated.View>
+                        <Animated.View
+                            pointerEvents="none"
+                            style={{
+                                position: 'absolute',
+                                left: hole.x,
+                                top: hole.y,
                                 width: sw,
                                 height: sh,
-                                borderRadius: radius,
+                                borderRadius: holeRadius,
                                 borderWidth: 2,
                                 borderColor: EMERALD,
+                                opacity: bloomAnim,
+                                transform: [{ scale: haloScale }],
+                                // iOS-only softening on top of the SVG bleed.
+                                shadowColor: EMERALD,
+                                shadowOpacity: 0.55,
+                                shadowRadius: 22,
+                                shadowOffset: { width: 0, height: 0 },
                             }}
                         />
                     </>
-                ) : (
-                    <View style={[StyleSheet.absoluteFill, { backgroundColor: DIM }]} />
-                )}
+                ) : null}
 
-                {/* Coach tooltip */}
-                <View style={[styles.tooltip, { top: tooltipTop, width: screenW - 40 }]}>
+                {/* Always-reachable escape hatch — pinned to the safe area, with
+                    its own scrim so it stays legible over a bright promo banner.
+                    A bad card position can never trap the user again. */}
+                <Pressable
+                    onPress={() => finish('skipped')}
+                    hitSlop={8}
+                    style={[styles.alwaysSkip, { top: insets.top + 42 }]}
+                    accessibilityRole="button"
+                    accessibilityLabel={translateUiString('Skip')}
+                    testID="coach-marks-skip"
+                >
+                    <Text style={styles.alwaysSkipText}>{translateUiString('Skip')}</Text>
+                </Pressable>
+
+                {/* Layer 3 — the floating step card, edge-lit and hovering above
+                    the dim and the halo. */}
+                <Animated.View
+                    style={[
+                        styles.tooltip,
+                        { top: tooltipTop, width: screenW - 40, opacity: cardAnim },
+                    ]}
+                    onLayout={(e) => {
+                        const h = e.nativeEvent.layout.height;
+                        if (h > 0 && Math.abs(h - tooltipH) > 2) setTooltipH(h);
+                    }}
+                    testID="coach-marks-tooltip"
+                >
                     <View style={styles.dots}>
                         {steps.map((_, i) => (
                             <View key={i} style={[styles.dot, i === stepIdx && styles.dotActive]} />
@@ -183,18 +649,22 @@ export function CoachMarks({ userId, steps, active, onClose, seenKey = SEEN_KEY,
                     </View>
                     <Text style={styles.title}>{step.title}</Text>
                     <Text style={styles.body}>{step.body}</Text>
+                    {/* Never-freeze state: the step still teaches, and one quiet
+                        line is the whole difference between intentional and
+                        broken. No error icon, no apology. */}
+                    {!spotlight && step.fallbackCaption ? (
+                        <Text style={styles.caption}>{step.fallbackCaption}</Text>
+                    ) : null}
                     {step.chips ? (
                         <View style={styles.chips}>
                             {step.chips.map((chip, i) => (
-                                <Pressable
+                                <ChipButton
                                     key={i}
-                                    style={styles.chip}
+                                    index={i}
+                                    label={translateUiString(chip)}
+                                    reduceMotion={reduceMotion}
                                     onPress={() => { step.onChipPress?.(chip, i); finish('completed'); }}
-                                    accessibilityRole="button"
-                                    accessibilityLabel={translateUiString(chip)}
-                                >
-                                    <Text style={styles.chipText}>{translateUiString(chip)}</Text>
-                                </Pressable>
+                                />
                             ))}
                             <Pressable
                                 onPress={() => finish('skipped')}
@@ -208,7 +678,13 @@ export function CoachMarks({ userId, steps, active, onClose, seenKey = SEEN_KEY,
                         </View>
                     ) : (
                         <View style={styles.actions}>
-                            <Pressable onPress={() => finish('skipped')} hitSlop={8} accessibilityRole="button" accessibilityLabel={translateUiString('Skip')}>
+                            <Pressable
+                                onPress={() => finish('skipped')}
+                                hitSlop={8}
+                                style={styles.footerSkip}
+                                accessibilityRole="button"
+                                accessibilityLabel={translateUiString('Skip')}
+                            >
                                 <Text style={styles.skip}>{translateUiString('Skip')}</Text>
                             </Pressable>
                             <Pressable
@@ -221,30 +697,109 @@ export function CoachMarks({ userId, steps, active, onClose, seenKey = SEEN_KEY,
                             </Pressable>
                         </View>
                     )}
-                </View>
+                </Animated.View>
             </View>
         </Modal>
     );
 }
 
+/**
+ * Motion 3 (finale chips) — chips stagger in bottom-up, 60ms apart, 12px rise
+ * + fade; a pressed chip scales to 0.97 before launching Atlas.
+ */
+function ChipButton({
+    index,
+    label,
+    reduceMotion,
+    onPress,
+}: {
+    index: number;
+    label: string;
+    reduceMotion: boolean;
+    onPress: () => void;
+}) {
+    const enter = useRef(new Animated.Value(0)).current;
+    const press = useRef(new Animated.Value(1)).current;
+
+    useEffect(() => {
+        Animated.timing(enter, {
+            toValue: 1,
+            duration: reduceMotion ? REDUCED_MS : 220,
+            delay: reduceMotion ? 0 : index * CHIP_STAGGER_MS,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+        }).start();
+    }, [enter, index, reduceMotion]);
+
+    const rise = enter.interpolate({ inputRange: [0, 1], outputRange: [12, 0] });
+
+    return (
+        <Animated.View
+            style={{
+                opacity: enter,
+                transform: [{ translateY: reduceMotion ? 0 : rise }, { scale: press }],
+            }}
+        >
+            <Pressable
+                style={styles.chip}
+                onPress={onPress}
+                onPressIn={() => {
+                    Animated.timing(press, { toValue: 0.97, duration: 90, useNativeDriver: true }).start();
+                }}
+                onPressOut={() => {
+                    Animated.timing(press, { toValue: 1, duration: 120, useNativeDriver: true }).start();
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={label}
+            >
+                <Text style={styles.chipText}>{label}</Text>
+            </Pressable>
+        </Animated.View>
+    );
+}
+
 const styles = StyleSheet.create({
-    dim: {
+    alwaysSkip: {
         position: 'absolute',
-        backgroundColor: DIM,
+        right: 20,
+        zIndex: 30,
+        height: 44,
+        minWidth: 44,
+        paddingHorizontal: 16,
+        borderRadius: 999,
+        alignItems: 'center',
+        justifyContent: 'center',
+        // Local scrim: Skip must stay legible over ANY dashboard content,
+        // including a bright promo banner sitting right under it.
+        backgroundColor: 'rgba(7,12,20,0.72)',
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.07)',
+    },
+    alwaysSkipText: {
+        color: '#9CA3AF',
+        fontSize: 15,
+        fontFamily: 'Inter_600SemiBold',
     },
     tooltip: {
         position: 'absolute',
         left: 20,
+        zIndex: 20,
         backgroundColor: '#111827',
         borderRadius: 16,
         borderWidth: 1,
         borderColor: 'rgba(16,185,129,0.25)',
         padding: 18,
+        // Depth = a soft emerald edge-light, never a harsh drop shadow.
+        shadowColor: EMERALD,
+        shadowOpacity: 0.22,
+        shadowRadius: 24,
+        shadowOffset: { width: 0, height: 8 },
+        elevation: 12,
     },
     dots: {
         flexDirection: 'row',
         gap: 6,
-        marginBottom: 12,
+        marginBottom: 10,
     },
     dot: {
         width: 6,
@@ -258,9 +813,11 @@ const styles = StyleSheet.create({
     },
     title: {
         color: '#F9FAFB',
-        fontSize: 18,
+        fontSize: 20,
+        lineHeight: 26,
+        letterSpacing: -0.3,
         fontFamily: 'Inter_700Bold',
-        marginBottom: 6,
+        marginBottom: 2,
     },
     body: {
         color: '#9CA3AF',
@@ -268,22 +825,42 @@ const styles = StyleSheet.create({
         lineHeight: 20,
         fontFamily: 'Inter_400Regular',
     },
+    caption: {
+        color: '#6B7280',
+        fontSize: 12,
+        lineHeight: 16,
+        fontFamily: 'Inter_400Regular',
+        marginTop: 10,
+    },
     actions: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        marginTop: 18,
+        marginTop: 12,
+    },
+    footerSkip: {
+        // 44pt hit target without pushing the label off the card's 18px inset.
+        minWidth: 44,
+        minHeight: 44,
+        marginLeft: -10,
+        paddingHorizontal: 10,
+        alignItems: 'flex-start',
+        justifyContent: 'center',
     },
     skip: {
         color: '#6B7280',
         fontSize: 14,
+        lineHeight: 20,
         fontFamily: 'Inter_600SemiBold',
     },
     nextBtn: {
         backgroundColor: EMERALD,
         borderRadius: 12,
-        paddingVertical: 10,
+        minHeight: 44,
+        paddingVertical: 12,
         paddingHorizontal: 22,
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     chips: {
         marginTop: 16,
@@ -292,22 +869,35 @@ const styles = StyleSheet.create({
     chip: {
         backgroundColor: EMERALD,
         borderRadius: 12,
+        minHeight: 44,
         paddingVertical: 12,
         paddingHorizontal: 16,
+        justifyContent: 'center',
+        // The glossy pill: an inner top highlight is faked with a shadow-free
+        // emerald fill plus this soft outer bloom.
+        shadowColor: EMERALD,
+        shadowOpacity: 0.22,
+        shadowRadius: 18,
+        shadowOffset: { width: 0, height: 6 },
     },
     chipText: {
         color: '#0B1220',
         fontSize: 14,
+        lineHeight: 20,
         fontFamily: 'Inter_700Bold',
     },
     maybeLater: {
         alignSelf: 'center',
         marginTop: 6,
-        paddingVertical: 4,
+        minHeight: 44,
+        paddingHorizontal: 14,
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     nextText: {
         color: '#0B1220',
         fontSize: 15,
+        lineHeight: 20,
         fontFamily: 'Inter_700Bold',
     },
 });

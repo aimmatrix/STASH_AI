@@ -25,7 +25,7 @@ import * as Haptics from 'expo-haptics';
 import { useFocusEffect } from '@react-navigation/native';
 import { Check, ChevronDown, ChevronRight, ChevronUp, MessageCircle, Phone, Plus, Target, Timer } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, Animated, Easing, StyleSheet, View } from 'react-native';
 import { Text } from './Text';
 import { Pressable } from './Pressable';
 import { Analytics } from '../lib/analytics';
@@ -39,6 +39,25 @@ import { canUseSolonCall } from '../lib/subscription';
 import { hasEverCreatedRunway } from '../lib/runwayStore';
 import { useIncomeMode } from '../hooks/useIncomeMode';
 import { useTranslation } from '../context/LanguageContext';
+
+// Motion 4 (tutorial redesign 2026-08-13) — a win completing is the only thing
+// this card ever animates: the check springs in, the row eases back to 55%, and
+// the count pill ticks with a small y-flip. Idle, nothing moves; the card has to
+// sit quietly while the user is doing something else.
+const SPRING_UP_MS = 180;
+const SPRING_SETTLE_MS = 140;
+const ROW_FADE_MS = 300;
+const PILL_TICK_MS = 130;
+const REDUCED_MS = 150;
+
+/**
+ * Right-hand column every row keeps clear, measured from the card's edge. The
+ * dashboard floats a "+ Debt" pill and the + FAB over this card's lower-right
+ * corner; without the gutter a row chevron lands underneath one of them at some
+ * scroll positions.
+ */
+const FAB_GUTTER = 66;
+const CARD_PADDING = 14;
 
 const COLORS = {
     bg: '#0B1220',
@@ -90,6 +109,7 @@ export const FirstWinsCard = React.memo(function FirstWinsCard({ userId, hasLogg
     const [collapsed, setCollapsed] = useState(false);
     const [completing, setCompleting] = useState(false);
     const [solonAllowed, setSolonAllowed] = useState(false);
+    const [reduceMotion, setReduceMotion] = useState(false);
 
     const shownFiredRef = useRef(false);
     const completedFiredRef = useRef(false);
@@ -105,6 +125,16 @@ export const FirstWinsCard = React.memo(function FirstWinsCard({ userId, hasLogg
     const progress = isNonSalary
         ? 1 + (runwayDone ? 1 : 0) + (expenseDone ? 1 : 0) + (goalDone ? 1 : 0)
         : 1 + (readDone ? 1 : 0) + (expenseDone ? 1 : 0);
+
+    // Reduce Motion: the spring becomes a short ease and the pill stops flipping.
+    useEffect(() => {
+        let cancelled = false;
+        AccessibilityInfo.isReduceMotionEnabled()
+            .then((enabled) => { if (!cancelled) setReduceMotion(enabled); })
+            .catch(() => { /* default: full motion */ });
+        const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', setReduceMotion);
+        return () => { cancelled = true; sub.remove(); };
+    }, []);
 
     // Initial resolve (once): hide if retired; retire silently if the user
     // already has everything (returning/active users see nothing jarring).
@@ -277,9 +307,8 @@ export const FirstWinsCard = React.memo(function FirstWinsCard({ userId, hasLogg
                 </Text>
                 {completing ? null : (
                     <View style={styles.headerRight}>
-                        <View style={styles.pill}>
-                            <Text style={styles.pillText}>{`${progress}/${totalWins}`}</Text>
-                        </View>
+                        <CountPill label={`${progress}/${totalWins}`} reduceMotion={reduceMotion} />
+
                         <Pressable
                             onPress={() => setCollapsed((c) => !c)}
                             hitSlop={8}
@@ -296,6 +325,7 @@ export const FirstWinsCard = React.memo(function FirstWinsCard({ userId, hasLogg
             {completing || collapsed ? null : (
                 <View style={styles.rows}>
                     <WinRow
+                        reduceMotion={reduceMotion}
                         done
                         icon={<Check size={14} color={COLORS.bg} strokeWidth={3} />}
                         label={translateUiString('Account created')}
@@ -305,6 +335,7 @@ export const FirstWinsCard = React.memo(function FirstWinsCard({ userId, hasLogg
                         income they do not have is not a win. */}
                     {isNonSalary ? (
                         <WinRow
+                            reduceMotion={reduceMotion}
                             done={runwayDone}
                             active={!runwayDone}
                             icon={runwayDone
@@ -315,6 +346,7 @@ export const FirstWinsCard = React.memo(function FirstWinsCard({ userId, hasLogg
                         />
                     ) : (
                         <WinRow
+                            reduceMotion={reduceMotion}
                             done={readDone}
                             active={!readDone}
                             icon={readDone
@@ -325,6 +357,7 @@ export const FirstWinsCard = React.memo(function FirstWinsCard({ userId, hasLogg
                         />
                     )}
                     <WinRow
+                        reduceMotion={reduceMotion}
                         done={expenseDone}
                         icon={expenseDone
                             ? <Check size={14} color={COLORS.bg} strokeWidth={3} />
@@ -334,6 +367,7 @@ export const FirstWinsCard = React.memo(function FirstWinsCard({ userId, hasLogg
                     />
                     {isNonSalary ? (
                         <WinRow
+                            reduceMotion={reduceMotion}
                             done={goalDone}
                             icon={goalDone
                                 ? <Check size={14} color={COLORS.bg} strokeWidth={3} />
@@ -346,6 +380,7 @@ export const FirstWinsCard = React.memo(function FirstWinsCard({ userId, hasLogg
                         the activation cohort without touching the 3-win math. */}
                     {onCallSolon && solonAllowed ? (
                         <WinRow
+                            reduceMotion={reduceMotion}
                             done={false}
                             icon={<Phone size={14} color={COLORS.emerald} strokeWidth={2.5} />}
                             label={translateUiString('Talk to Solon before a big buy')}
@@ -358,21 +393,110 @@ export const FirstWinsCard = React.memo(function FirstWinsCard({ userId, hasLogg
     );
 });
 
+/**
+ * The count pill. Motion 4: a completed win ticks it over with a small y-flip
+ * rather than a hard text swap, so progress registers without any colour noise.
+ */
+function CountPill({ label, reduceMotion }: { label: string; reduceMotion: boolean }) {
+    const flip = useRef(new Animated.Value(0)).current;
+    const [shown, setShown] = useState(label);
+    const firstRef = useRef(true);
+
+    useEffect(() => {
+        if (firstRef.current) {
+            firstRef.current = false;
+            setShown(label);
+            return;
+        }
+        if (label === shown) return;
+        if (reduceMotion) { setShown(label); return; }
+        // Out (up), swap, back in from below.
+        Animated.timing(flip, {
+            toValue: -1,
+            duration: PILL_TICK_MS,
+            easing: Easing.in(Easing.quad),
+            useNativeDriver: true,
+        }).start(({ finished }) => {
+            if (!finished) return;
+            setShown(label);
+            flip.setValue(1);
+            Animated.timing(flip, {
+                toValue: 0,
+                duration: PILL_TICK_MS,
+                easing: Easing.out(Easing.quad),
+                useNativeDriver: true,
+            }).start();
+        });
+    }, [label, shown, reduceMotion, flip]);
+
+    const translateY = flip.interpolate({ inputRange: [-1, 0, 1], outputRange: [-8, 0, 8] });
+    const opacity = flip.interpolate({ inputRange: [-1, 0, 1], outputRange: [0, 1, 0] });
+
+    return (
+        <View style={styles.pill}>
+            <Animated.View style={{ transform: [{ translateY }], opacity }}>
+                <Text style={styles.pillText}>{shown}</Text>
+            </Animated.View>
+        </View>
+    );
+}
+
 function WinRow({
     done,
     active,
     icon,
     label,
+    reduceMotion,
     onPress,
 }: {
     done: boolean;
     active?: boolean;
     icon: React.ReactNode;
     label: string;
+    reduceMotion?: boolean;
     onPress?: () => void;
 }) {
+    // Motion 4: check springs 0 → 1.1 → 1, row eases to 55%. Rows that mount
+    // already done (the pre-ticked "Account created" head) skip the animation —
+    // endowed progress should look settled, not like a win you just earned.
+    const iconScale = useRef(new Animated.Value(1)).current;
+    const rowOpacity = useRef(new Animated.Value(done ? 0.55 : 1)).current;
+    const wasDoneRef = useRef(done);
+
+    useEffect(() => {
+        if (wasDoneRef.current === done) return;
+        wasDoneRef.current = done;
+        if (!done) {
+            iconScale.setValue(1);
+            rowOpacity.setValue(1);
+            return;
+        }
+        Animated.timing(rowOpacity, {
+            toValue: 0.55,
+            duration: reduceMotion ? REDUCED_MS : ROW_FADE_MS,
+            easing: Easing.out(Easing.quad),
+            useNativeDriver: true,
+        }).start();
+        if (reduceMotion) { iconScale.setValue(1); return; }
+        iconScale.setValue(0);
+        Animated.sequence([
+            Animated.timing(iconScale, {
+                toValue: 1.1,
+                duration: SPRING_UP_MS,
+                easing: Easing.out(Easing.cubic),
+                useNativeDriver: true,
+            }),
+            Animated.timing(iconScale, {
+                toValue: 1,
+                duration: SPRING_SETTLE_MS,
+                easing: Easing.out(Easing.cubic),
+                useNativeDriver: true,
+            }),
+        ]).start();
+    }, [done, reduceMotion, iconScale, rowOpacity]);
+
     const content = (
-        <View style={[styles.row, done && styles.rowDone]}>
+        <Animated.View style={[styles.row, { opacity: rowOpacity }]}>
             <View
                 style={[
                     styles.check,
@@ -380,13 +504,13 @@ function WinRow({
                     active && styles.checkActive,
                 ]}
             >
-                {icon}
+                <Animated.View style={{ transform: [{ scale: iconScale }] }}>{icon}</Animated.View>
             </View>
             <Text style={[styles.rowLabel, active && styles.rowLabelActive]} numberOfLines={1}>
                 {label}
             </Text>
             {!done && onPress ? <ChevronRight size={18} color={COLORS.textMuted} /> : null}
-        </View>
+        </Animated.View>
     );
     if (done || !onPress) return content;
     return (
@@ -444,11 +568,13 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         gap: 10,
+        // 44pt minimum tap target for every tappable row.
+        minHeight: 44,
         paddingVertical: 9,
-        paddingHorizontal: 4,
-    },
-    rowDone: {
-        opacity: 0.55,
+        paddingLeft: 4,
+        // Keep the chevron clear of the floating "+ Debt" pill and the + FAB,
+        // which overlap this card's lower-right corner at some scroll offsets.
+        paddingRight: FAB_GUTTER - CARD_PADDING,
     },
     check: {
         width: 22,

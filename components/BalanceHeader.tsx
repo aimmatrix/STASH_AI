@@ -80,6 +80,7 @@ function SafeToSpendRing({
     progress,
     tone,
     solidColor,
+    ringRef,
     children,
 }: {
     /** 0..1 — fraction of the daily budget still left. */
@@ -88,6 +89,14 @@ function SafeToSpendRing({
     /** When set, the ring is a flat solid colour (account identity / hidden)
      *  instead of the draining tone gradient. */
     solidColor?: string;
+    /**
+     * Measured by the first-run coach-mark tour. It spotlights the RING, not
+     * the whole hero block — a hole around the hero would swallow the balance
+     * pill, the side buttons and the pots line, and the "one hero moment" rule
+     * says exactly one thing may be lit. RING_SIZE is square, so the padded
+     * cutout lands perfectly concentric with the circle.
+     */
+    ringRef?: React.Ref<View>;
     children: React.ReactNode;
 }) {
     const animated = useRef(new Animated.Value(progress)).current;
@@ -110,7 +119,7 @@ function SafeToSpendRing({
     const stroke = solidColor ?? `url(#stsRingGrad-${tone})`;
 
     return (
-        <View style={styles.ringWrap}>
+        <View ref={ringRef} collapsable={false} style={styles.ringWrap}>
             <Svg width={RING_SIZE} height={RING_SIZE} viewBox="0 0 160 160" style={styles.ringSvg}>
                 {solidColor ? null : (
                     <Defs>
@@ -179,6 +188,8 @@ interface BalanceHeaderProps {
     /** Flanking hero actions (customize / reports) — same row as the label. */
     leftAction?: React.ReactNode;
     rightAction?: React.ReactNode;
+    /** Spotlight target for the first-run tour — the ring itself, not the hero. */
+    ringRef?: React.Ref<View>;
 }
 
 const BalanceHeaderImpl = ({
@@ -196,6 +207,7 @@ const BalanceHeaderImpl = ({
     loggingStreak,
     leftAction,
     rightAction,
+    ringRef,
 }: BalanceHeaderProps) => {
     const [isBalanceHidden, setIsBalanceHidden] = useState(false);
     const [pageIdx, setPageIdx] = useState(0);
@@ -402,7 +414,7 @@ const BalanceHeaderImpl = ({
 
             {pagerActive && pages ? (
                 <>
-                    <SafeToSpendRing progress={ringProgress} tone={ringTone} solidColor={ringSolid}>
+                    <SafeToSpendRing progress={ringProgress} tone={ringTone} solidColor={ringSolid} ringRef={ringRef}>
                         <ScrollView
                             ref={scrollRef}
                             horizontal
@@ -503,7 +515,7 @@ const BalanceHeaderImpl = ({
                     ) : null}
                 </>
             ) : (
-                <SafeToSpendRing progress={ringProgress} tone={ringTone} solidColor={ringSolid}>
+                <SafeToSpendRing progress={ringProgress} tone={ringTone} solidColor={ringSolid} ringRef={ringRef}>
                     {isBalanceHidden ? (
                         <View style={styles.hiddenInRing}>
                             <HiddenAmount currencyCode={currencyCode} variant="hero" />

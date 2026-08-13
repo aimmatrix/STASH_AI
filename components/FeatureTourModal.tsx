@@ -187,9 +187,14 @@ export function FeatureTourModal({ visible, mode = 'whatsnew', taxRoute = '/regi
             closeOnce('completed');
             return;
         }
-        listRef.current?.scrollToIndex({ index: index + 1, animated: true });
-        // Update immediately so the button label/dots don't lag the scroll.
-        setIndex(i => Math.min(slides.length - 1, i + 1));
+        const nextIndex = Math.min(slides.length - 1, index + 1);
+        try {
+            listRef.current?.scrollToIndex({ index: nextIndex, animated: true });
+        } catch {
+            // scrollToIndex throws if the list hasn't measured yet — still
+            // advance the index so Next can never wedge the modal.
+        }
+        setIndex(nextIndex);
     }, [isLast, index, slides.length, closeOnce]);
 
     const handleCta = useCallback((slide: TourSlide) => {

@@ -1,11 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import BottomSheet, { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import { useRouter, type Href } from 'expo-router';
 import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Pencil, Plus, ScanLine, SlidersHorizontal, Target, Timer, TrendingUp, Upload, Wallet, WifiOff, X, Zap } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Alert, Animated, InteractionManager, Modal, RefreshControl, ScrollView, StyleSheet, View, type GestureResponderEvent } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Alert, Animated, Dimensions, InteractionManager, Modal, RefreshControl, ScrollView, StyleSheet, View, type GestureResponderEvent } from 'react-native';
 // Aliased to avoid colliding with RN's own `Animated` (already imported above,
 // used for pulseAnim) — reanimated drives the edit-mode widget layout/exit
 // transitions per the idiom already used in app/solon-call.tsx.
@@ -23,6 +23,8 @@ import { useFeatureNudge } from '../../hooks/useFeatureNudge';
 import { NUDGE_KEYS } from '../../lib/featureNudges';
 import { getWidgetMeta } from '../../lib/dashboardWidgets';
 import type { DashboardWidgetId } from '../../lib/dashboardWidgets';
+import { hasRetiredFirstWins } from '../../lib/firstWins';
+import { hasStringKey, type StringKey } from '../../constants/i18n/strings';
 import { DashboardEditRow } from '../../components/DashboardEditRow';
 // NOTE (bug-244): a single GestureHandlerRootView already wraps the whole app
 // in app/_layout.tsx. Nesting another one inside a tab screen on RN new arch
@@ -61,11 +63,12 @@ import RunwayWidget from '../../components/RunwayWidget';
 import { FirstWinsCard } from '../../components/FirstWinsCard';
 import { SolonCallCard } from '../../components/SolonCallCard';
 import { PmfSurveyModal, type PmfSurveyResult } from '../../components/PmfSurveyModal';
-import { CoachMarks, type CoachStep } from '../../components/CoachMarks';
+import { CoachMarks, type CoachStep, type EnsureVisibleHints } from '../../components/CoachMarks';
+import { isUsableSpotlightRect, isWellFramedRect, scrollYToRevealRect } from '../../lib/coachMarkGeometry';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { useTranslation } from '../../context/LanguageContext';
 import { useIncomeMode } from '../../hooks/useIncomeMode';
-import { effectiveIncomeMode } from '../../lib/incomeMode';
+import { effectiveIncomeMode, hasPaydayFraming } from '../../lib/incomeMode';
 import { FeatureTourModal, type FeatureTourCloseReason, type TourSlide } from '../../components/FeatureTourModal';
 import { buildWhatsStashDoesDeck, buildWhatsStashDoesSlides } from '../../lib/whatsStashDoesSlides';
 import { CreditCardDashboardCard } from '../../components/CreditCardDashboardCard';
@@ -85,7 +88,6 @@ import { CardAlertsErrorBanner } from '../../components/dashboard/CardAlertsErro
 import {
   hasBlockingDashboardModal as checkBlockingDashboardModal,
   shouldDeferSecondaryPrompts,
-  shouldStartDashboardWalkthrough,
   type DashboardModalBlockingState,
 } from '../../components/dashboard/dashboardModalSequence';
 import { CATEGORY_EMOJIS } from '../../constants/Categories';
@@ -360,7 +362,7 @@ export default function DashboardScreen() {
   const { currencyCode, currencySymbol, conversionVersion } = useCurrency();
   // tm() = mode-aware translate: swaps payday-shaped copy for non-salary users.
   const { t, tm } = useTranslation();
-  const { incomeMode } = useIncomeMode();
+  const { incomeMode, isNonSalary } = useIncomeMode();
   const { isUk, regionResolved } = useUserRegion();
   const reviewCurrencyCode = getReviewCurrencyCode(currencyCode, isUk);
   const reviewCurrencySymbol = SUPPORTED_CURRENCIES[reviewCurrencyCode]?.symbol ?? currencySymbol;
@@ -375,34 +377,90 @@ export default function DashboardScreen() {
   // AI Whisper, + button, and (push-notif-batch U4c) the dashboard customize
   // button after the hero. Refs are measured live by CoachMarks.
   const heroRef = useRef<View>(null);
+  // Step 1 spotlights the RING, not the whole hero block. The hero rect swallows
+  // the balance pill, both side buttons and the pots line — four things lit at
+  // once, against the tutorial's "exactly one hero moment" rule — and its
+  // rounded-rect hole never sits concentric with the circle inside it.
+  const ringRef = useRef<View>(null);
   const whisperRef = useRef<View>(null);
   const fabRef = useRef<View>(null);
   const customizeRef = useRef<View>(null);
+  const dashboardScrollRef = useRef<ScrollView>(null);
+  const dashboardScrollYRef = useRef(0);
   const [walkthroughActive, setWalkthroughActive] = useState(false);
   const walkthroughActiveRef = useRef(false);
-  const walkthroughAttemptedUserRef = useRef<string | null>(null);
   // A user id is recorded only after persisted storage confirms the hero was
   // already seen, or after FirstRunTutorial completes. Until then the hero is
   // conservatively treated as blocking so secondary prompts cannot race it.
   const [firstRunReadyUserId, setFirstRunReadyUserId] = useState<string | null>(null);
+  // Tutorial redesign (2026-08-13, "Stash Tutorial Artboards"). Kinetic copy:
+  // titles ≤ 5 words, bodies ≤ 2 lines. Step ORDER matters — the + FAB is step 2
+  // because it is absolutely positioned and therefore always framable, while the
+  // Daily insight card (step 3) is the one that has to be scrolled up first.
+  // That is the step that used to freeze.
+  //
+  // Radii are the TARGET's own radius; the overlay adds SPOT_PAD to keep the
+  // cutout concentric (ring 999 → circle, FAB 30 on a 60px button → circle,
+  // insight card 16 → 26, customise button 12 → 22).
+  const isStretch = !!data?.isStretchMode;
+  const stretchDays = data?.stretchHorizonDays ?? 30;
+  const stretchBalance = formatMoney(data?.totalBalance ?? 0, currencyCode);
+  // ── Which "no payday" signal drives tutorial copy? ────────────────────────
+  // Two INDEPENDENT facts, and payday-shaped wording is wrong if either holds:
+  //   · data.isStretchMode — the MATH has no payday. shouldUseStretchMode() is
+  //     "irregular pay_frequency AND no income estimate", so the ring divides a
+  //     pot by a horizon instead of counting down to a date.
+  //   · useIncomeMode().isNonSalary — the user TOLD us money doesn't arrive as
+  //     a paycheck (pocket money, student loan, gigs, benefits, nothing regular).
+  // They disagree legitimately in BOTH directions: a student on a known monthly
+  // loan is non-salary with payday-shaped math; a freelancer who answered "job"
+  // but has an irregular frequency is salary-declared with stretch math.
+  //
+  // The bug this replaces: one chip list mixed them. Chip 1 came from tm()
+  // (persona) while chip 2 branched on stretch (math), so a stretch-mode user
+  // could be handed "What can I safely spend before my next payday?" about a
+  // number the app computed precisely BECAUSE it has no payday to count to.
+  const hasPayday = hasPaydayFraming({ isStretchMode: isStretch, isNonSalary });
+  // Like tm(), but treats stretch math as "no payday" too. Same __nosalary
+  // naming convention, same fall-through when a key has no variant.
+  const tp = useCallback(
+    (key: StringKey): string => {
+      if (hasPayday) return t(key);
+      const variant = `${key}__nosalary`;
+      return hasStringKey(variant) ? t(variant) : t(key);
+    },
+    [hasPayday, t],
+  );
   const coachSteps = useMemo<CoachStep[]>(() => [
     {
-      targetRef: heroRef,
-      radius: 24,
-      title: translateUiString('Your Safe to Spend'),
-      body: translateUiString("This is what's safe to spend today — after your bills and goals are set aside. Stay under it and you're on track."),
+      targetRef: ringRef,
+      radius: 999,
+      title: t('coach_step_ring_title'),
+      // Step 1 explains the number INSIDE the ring, so its top-level split is
+      // the ring's own split (stretch math vs payday math), not the persona.
+      // Within the payday branch, tm() then softens "payday" → "your next money
+      // lands" for someone who told us they don't get a paycheck.
+      body: isStretch
+        // Placeholder, not concatenation, so the lookup key stays stable
+        // regardless of the user's balance.
+        ? t('coach_step_ring_body_stretch').replace('{amount}', stretchBalance)
+        : tm('coach_step_ring_body'),
+    },
+    {
+      targetRef: fabRef,
+      radius: 30,
+      title: t('coach_step_log_title'),
+      body: t('coach_step_log_body'),
     },
     {
       targetRef: whisperRef,
       radius: 16,
-      title: translateUiString('Your AI coach'),
-      body: translateUiString('Every day your coach reads your money and tells you the one thing worth knowing. Tap it any time to go deeper.'),
-    },
-    {
-      targetRef: fabRef,
-      radius: 32,
-      title: translateUiString('Log what you spend'),
-      body: translateUiString('Tap + whenever you spend. The more you log, the sharper your coach and your Safe to Spend get.'),
+      title: t('coach_step_insight_title'),
+      body: t('coach_step_insight_body'),
+      // Never-freeze state: if the card is hidden or cannot be framed, the step
+      // degrades to a centered card that still teaches, plus this one quiet
+      // line. No error icon, no apology.
+      fallbackCaption: t('coach_step_insight_caption'),
     },
     {
       // FIX (push-notif-batch U4c): spotlights the SlidersHorizontal customize
@@ -412,20 +470,28 @@ export default function DashboardScreen() {
       // this cannot replay the tour for users who already completed it; it
       // only appears for users still going through a fresh run.
       targetRef: customizeRef,
-      radius: 24,
-      title: translateUiString('Make it yours'),
-      body: translateUiString('Hide, reorder and pin dashboard cards — and find hidden widgets like Category Budgets.'),
+      radius: 12,
+      title: t('coach_step_customise_title'),
+      body: t('coach_step_customise_body'),
     },
     {
       // Finale — no spotlight (centered card). Tapping a chip drops the user
       // into a live coach answer in their own numbers: the aha moment.
-      title: translateUiString('Try your coach now'),
-      body: translateUiString('Tap a question — your coach answers in your numbers, right now.'),
+      title: t('coach_finale_title'),
+      body: t('coach_finale_body'),
       chips: [
-        // Mode-aware: a user with no paycheck gets "with what I've got left"
-        // wording instead of payday framing. Already translated by tm().
-        tm('coach_chip_safe_spend'),
-        tm('coach_chip_split_pay'),
+        // tp(), not tm(): a stretch-mode user has no payday to spend "before",
+        // whatever they answered about how money reaches them.
+        tp('coach_chip_safe_spend'),
+        // The one chip written in the user's ACTUAL numbers — the artboard's
+        // hero beat. Only stretch mode HAS a horizon to divide by, so the
+        // "make it last" question is gated on the math; everyone else gets the
+        // split question, payday-shaped only when they really have a payday.
+        isStretch
+          ? t('coach_chip_stretch_last')
+              .replace('{amount}', stretchBalance)
+              .replace('{days}', String(stretchDays))
+          : tp('coach_chip_split_pay'),
         translateUiString('Can I afford a night out this weekend?'),
       ],
       onChipPress: (chip: string, index: number) => {
@@ -434,7 +500,63 @@ export default function DashboardScreen() {
         router.push(`/assistant/atlas?ask=${encodeURIComponent(translateUiString(chip))}` as Href);
       },
     },
-  ], [router, tm]);
+  ], [router, tm, t, tp, isStretch, stretchBalance, stretchDays]);
+  // Frame the next spotlight target before the overlay measures it.
+  //
+  // The old version bailed as soon as the rect was "usable" — 32px of a card
+  // peeking over the tab bar counted, so the tour lit a sliver and clamped the
+  // tooltip on top of it. It now asks whether the hole AND its card both fit in
+  // the safe band (isWellFramedRect) and, when they don't, centres the pair as
+  // one group. The scroll always completes BEFORE the measure; the old bug
+  // measured mid-flight.
+  const ensureCoachTargetVisible = useCallback(async (
+    targetRef: React.RefObject<View | null>,
+    hints?: EnsureVisibleHints,
+  ) => {
+    const node = targetRef.current;
+    if (!node || typeof node.measureInWindow !== 'function') return;
+    const { width: screenW, height: screenH } = Dimensions.get('window');
+    const safe = hints?.safe ?? { top: 0, bottom: 0 };
+    const tooltipH = hints?.tooltipH ?? 200;
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+      const watchdog = setTimeout(done, 700);
+      try {
+        node.measureInWindow((x, y, w, h) => {
+          const rect = { x, y, w, h };
+          const alreadyFramed = isUsableSpotlightRect(rect, screenW, screenH)
+            && isWellFramedRect(rect, screenH, safe, tooltipH);
+          if (alreadyFramed || !dashboardScrollRef.current) {
+            clearTimeout(watchdog);
+            done();
+            return;
+          }
+          const nextY = scrollYToRevealRect(rect, dashboardScrollYRef.current, screenW, screenH, {
+            safe,
+            tooltipH,
+          });
+          if (nextY == null) {
+            clearTimeout(watchdog);
+            done();
+            return;
+          }
+          dashboardScrollRef.current.scrollTo({ y: nextY, animated: true });
+          setTimeout(() => {
+            clearTimeout(watchdog);
+            done();
+          }, 380);
+        });
+      } catch {
+        clearTimeout(watchdog);
+        done();
+      }
+    });
+  }, []);
   const [shakePromptVisible, setShakePromptVisible] = useState(false);
   const [weeklyRecapVisible, setWeeklyRecapVisible] = useState(false);
   const recapVisibleRef = useRef(false);
@@ -465,6 +587,35 @@ export default function DashboardScreen() {
   // runway + top-goal widgets, and mode `none` also hides income-centric ones.
   // A customised layout is untouched; it gets the one-time offer below instead.
   const dashboardLayout = useDashboardLayout(user?.id ?? null, incomeMode);
+  const whisperHidden = dashboardLayout.isHidden('aiWhisper');
+  const walkthroughSteps = useMemo(
+    () => (whisperHidden ? coachSteps.filter((s) => s.targetRef !== whisperRef) : coachSteps),
+    [coachSteps, whisperHidden],
+  );
+
+  // First wins is PROMOTED to the head of the stack while the checklist is
+  // alive, then the user's own order resumes (tutorial redesign, artboard 7).
+  // At its canonical registry position the card lands ~1000px down the page, so
+  // a first-run user never sees the checklist without scrolling — which is the
+  // one thing the card exists to prevent. Defaults to "retired" so a slow read
+  // can never flash the card into the top slot and then yank it away.
+  const [firstWinsRetired, setFirstWinsRetired] = useState(true);
+  useEffect(() => {
+    const uid = user?.id;
+    if (!uid) { setFirstWinsRetired(true); return; }
+    let cancelled = false;
+    hasRetiredFirstWins(uid)
+      .then((retired) => { if (!cancelled) setFirstWinsRetired(retired); })
+      .catch(() => { /* leave it un-promoted rather than guess */ });
+    return () => { cancelled = true; };
+  }, [user?.id]);
+  // Non-edit stack only. Edit mode must always show the user's TRUE order, or
+  // drag-reorder would write back a position the user never chose.
+  const displayOrder = useMemo(() => {
+    const order = dashboardLayout.visibleOrder;
+    if (firstWinsRetired || !order.includes('firstWins')) return order;
+    return ['firstWins' as DashboardWidgetId, ...order.filter((id) => id !== 'firstWins')];
+  }, [dashboardLayout.visibleOrder, firstWinsRetired]);
   // Pro state for edit-mode ghost widgets: a hidden Pro-gated widget shows a
   // lock badge (→ paywall) instead of a "+" add badge for free users, mirroring
   // DashboardCustomizeModal's gating.
@@ -812,32 +963,48 @@ export default function DashboardScreen() {
     [getCurrentDashboardModalState],
   );
 
-  // Existing users (hero already seen) get the walkthrough once — deferred until
-  // no other blocking surface and the essential first-run chain is complete.
-  // The attempted-user ref prevents CoachMarks.onClose from reactivating it.
+  // ── Re-enabling the tour (2026-08-13) ────────────────────────────────────
+  // This overlay was switched off after it froze the dashboard: it auto-opened
+  // on hero-onDone while the onboarding → Atlas redirect was still in flight,
+  // leaving a transparent Modal orphaned over a screen that had navigated away,
+  // eating every tap. The redesign fixes the *rendering* half of that bug (the
+  // card is always clamped into the safe area and Skip is pinned in its own
+  // scrim), but the orphaning half is a TIMING bug, so it gets its own guards:
+  //
+  //   1. NEW USERS ONLY — armed by FirstRunTutorial's onDone, which fires only
+  //      when the hero actually plays. Existing users are never retro-toured.
+  //   2. FOCUSED ONLY — if we've already navigated to Atlas, isFocused is false
+  //      and the tour never opens; losing focus later tears it down.
+  //   3. NO STACKING — the same hasBlockingDashboardModal() gate every other
+  //      secondary prompt uses, re-checked after the delay, not just before it.
+  //
+  // CoachMarks stamps its seen-state the moment it opens, so even a wedged
+  // overlay can never replay on the next launch.
+  const isFocused = useIsFocused();
+  const isFocusedRef = useRef(isFocused);
+  isFocusedRef.current = isFocused;
+  const [heroJustCompleted, setHeroJustCompleted] = useState(false);
   useEffect(() => {
-    const userId = user?.id;
-    const canStart = shouldStartDashboardWalkthrough({
-      userId,
-      firstRunReady: !firstRunHeroBlocking,
-      attemptedUserId: walkthroughAttemptedUserRef.current,
-      modalState: getCurrentDashboardModalState(),
-    });
-    if (!canStart || !userId) return;
-
+    if (!heroJustCompleted || !user?.id) return;
+    if (walkthroughActiveRef.current) return;
+    if (!isFocused || hasBlockingDashboardModal()) return;
     const timer = setTimeout(() => {
-      if (!shouldStartDashboardWalkthrough({
-        userId,
-        firstRunReady: !firstRunHeroBlocking,
-        attemptedUserId: walkthroughAttemptedUserRef.current,
-        modalState: getCurrentDashboardModalState(),
-      })) return;
-      walkthroughAttemptedUserRef.current = userId;
+      // Re-check: the redirect may have fired during the delay.
+      if (!isFocusedRef.current || hasBlockingDashboardModal()) return;
       walkthroughActiveRef.current = true;
       setWalkthroughActive(true);
-    }, 900);
+    }, 600);
     return () => clearTimeout(timer);
-  }, [user?.id, firstRunHeroBlocking, getCurrentDashboardModalState]);
+  }, [heroJustCompleted, user?.id, isFocused, hasBlockingDashboardModal]);
+
+  // Navigating away mid-tour must unmount the Modal, not leave it over another
+  // screen. CoachMarks already handles backgrounding; this covers navigation.
+  useEffect(() => {
+    if (isFocused || !walkthroughActiveRef.current) return;
+    walkthroughActiveRef.current = false;
+    setWalkthroughActive(false);
+  }, [isFocused]);
+
 
   const openWeeklyRecap = useCallback(() => {
     // Ungated (growth plan #4): the weekly "money check-in" is the Day-7 habit
@@ -2337,11 +2504,14 @@ export default function DashboardScreen() {
     <BottomSheetModalProvider>
       <View style={styles.container}>
         <ScrollView
+          ref={dashboardScrollRef}
           style={styles.scrollView}
           contentContainerStyle={styles.content}
             // Suspend scrolling while a widget is being dragged so the pan owns
             // the vertical axis (belt to activateAfterLongPress's suspenders).
             scrollEnabled={draggingIdJS === null}
+            onScroll={(e) => { dashboardScrollYRef.current = e.nativeEvent.contentOffset.y; }}
+            scrollEventThrottle={16}
             refreshControl={
               <RefreshControl
                 refreshing={refreshing}
@@ -2391,6 +2561,7 @@ export default function DashboardScreen() {
             <View ref={heroRef} collapsable={false} style={styles.hero}>
               {/* New Balance Header implementation */}
               <BalanceHeader
+                ringRef={ringRef}
                 safeToSpend={heroSafeToSpend}
                 walletBalance={data.walletBalance}
                 heroBalanceAmount={data.totalBalance}
@@ -2450,6 +2621,8 @@ export default function DashboardScreen() {
                 <Text style={styles.heroSubtext}>
                   Includes <Text style={{ color: '#FBBF24', fontWeight: '700' }}>{formatMoney(data.todayWindfall, currencyCode)}</Text> windfall
                 </Text>
+              ) : data.incomeCadenceLabel ? (
+                <Text style={styles.heroSubtext}>{data.incomeCadenceLabel}</Text>
               ) : data.isStretchMode ? (
                 <Text style={styles.heroSubtext}>
                   Log income via Add Cash when received
@@ -2513,7 +2686,7 @@ export default function DashboardScreen() {
             {/* NON-EDIT: plain stack, byte-identical to before — no wrapper
                 chrome, no layout animation on data churn. */}
             {!editMode &&
-              dashboardLayout.visibleOrder.map((id) => {
+              displayOrder.map((id) => {
                 const widgetEl = renderDashboardWidget(id);
                 if (!widgetEl) return null;
                 return (
@@ -3137,9 +3310,11 @@ export default function DashboardScreen() {
               name={nickname ?? undefined}
               onDone={() => {
                 setFirstRunReadyUserId(user.id);
-                walkthroughAttemptedUserRef.current = user.id;
-                walkthroughActiveRef.current = true;
-                setWalkthroughActive(true);
+                // Arms the coach-mark tour. FirstRunTutorial fires onDone ONLY
+                // when the hero actually plays, so this is a genuinely new user
+                // — the already-seen path sets firstRunReadyUserId directly and
+                // leaves this false.
+                setHeroJustCompleted(true);
               }}
             />
           )}
@@ -3150,12 +3325,9 @@ export default function DashboardScreen() {
           {user && (
             <CoachMarks
               userId={user.id}
-              steps={
-                dashboardLayout.isHidden('aiWhisper')
-                  ? coachSteps.filter((s) => s.targetRef !== whisperRef)
-                  : coachSteps
-              }
+              steps={walkthroughSteps}
               active={walkthroughActive}
+              onEnsureVisible={ensureCoachTargetVisible}
               onClose={() => {
                 walkthroughActiveRef.current = false;
                 setWalkthroughActive(false);

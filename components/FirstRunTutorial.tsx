@@ -12,10 +12,16 @@
 // onDone exactly once. It also marks the legacy 9-slide feature tour as seen so
 // it does NOT pile on top of the new first-run (the deck stays reachable via
 // Profile → "Reset feature tips").
+//
+// This is an in-tree overlay, NOT a React Native Modal. New accounts
+// `replace('/(tabs)')` then immediately `push` Atlas; a native Modal presented
+// during that handoff freezes the dashboard on iOS (invisible window eating
+// taps). A View overlay unmounts with the screen and cannot zombie.
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useIsFocused } from '@react-navigation/native';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Modal, StyleSheet, View } from 'react-native';
+import { AppState, InteractionManager, StyleSheet, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { Text } from './Text';
 import { Pressable } from './Pressable';
@@ -36,20 +42,34 @@ interface Props {
 }
 
 export function FirstRunTutorial({ userId, name, onDone }: Props) {
+    const isFocused = useIsFocused();
     const [visible, setVisible] = useState(false);
     const doneRef = useRef(false);
 
     useEffect(() => {
+        if (!isFocused) {
+            // Onboarding lands on tabs then pushes Atlas. Drop the overlay if
+            // this screen lost focus before the user actually saw it — do NOT
+            // finish(), or a 200ms dashboard flash would burn the first-run.
+            setVisible(false);
+            return;
+        }
         let cancelled = false;
-        AsyncStorage.getItem(`${TUTORIAL_KEY}_${userId}`)
-            .then((seen) => {
-                if (cancelled || seen) return;
-                setVisible(true);
-                Analytics.firstRunHeroShown();
-            })
-            .catch(() => { /* if storage is unreadable, skip the hero rather than risk a loop */ });
-        return () => { cancelled = true; };
-    }, [userId]);
+        const task = InteractionManager.runAfterInteractions(() => {
+            if (cancelled) return;
+            AsyncStorage.getItem(`${TUTORIAL_KEY}_${userId}`)
+                .then((seen) => {
+                    if (cancelled || seen) return;
+                    setVisible(true);
+                    Analytics.firstRunHeroShown();
+                })
+                .catch(() => { /* if storage is unreadable, skip the hero rather than risk a loop */ });
+        });
+        return () => {
+            cancelled = true;
+            task.cancel();
+        };
+    }, [userId, isFocused]);
 
     const finish = useCallback(async () => {
         if (doneRef.current) return;
@@ -66,23 +86,28 @@ export function FirstRunTutorial({ userId, name, onDone }: Props) {
         onDone?.();
     }, [userId, onDone]);
 
-    // Auto-resolve at the natural end. If the user backgrounds/unmounts first,
-    // neither the seen-key nor onDone fires and the hero simply replays — safe.
     useEffect(() => {
         if (!visible) return;
         const timer = setTimeout(() => { void finish(); }, HERO_DURATION);
-        return () => clearTimeout(timer);
+        // Only `background` — presenting UI, Control Center, and Face ID all
+        // fire `inactive` and must not dismiss/complete the hero.
+        const sub = AppState.addEventListener('change', (state) => {
+            if (state === 'background') void finish();
+        });
+        return () => {
+            clearTimeout(timer);
+            sub.remove();
+        };
     }, [visible, finish]);
 
-    if (!visible) return null;
+    if (!visible || !isFocused) return null;
 
     const greeting = name
         ? translateUiString('Hi {name}.').replace('{name}', name)
         : translateUiString('Hi there.');
 
     return (
-        <Modal visible statusBarTranslucent animationType="fade" onRequestClose={() => { void finish(); }}>
-            {/* Tap anywhere to skip ahead — impatient users aren't trapped. */}
+        <View style={styles.overlay} testID="first-run-hero">
             <Pressable
                 style={styles.screen}
                 onPress={() => { void finish(); }}
@@ -103,11 +128,16 @@ export function FirstRunTutorial({ userId, name, onDone }: Props) {
                     </Text>
                 </Animated.View>
             </Pressable>
-        </Modal>
+        </View>
     );
 }
 
 const styles = StyleSheet.create({
+    overlay: {
+        ...StyleSheet.absoluteFillObject,
+        zIndex: 50,
+        elevation: 50,
+    },
     screen: {
         flex: 1,
         backgroundColor: '#111827',
