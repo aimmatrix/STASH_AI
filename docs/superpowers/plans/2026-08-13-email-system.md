@@ -1921,8 +1921,9 @@ npx supabase functions deploy delete-user
 - [ ] **11. Verify end to end:**
   - Send a test to a Gmail address; check headers show `stash.astraai.co.uk` and `dkim=pass`
   - Send a test to an `@privaterelay.appleid.com` address; confirm delivery, not bounce
-  - Confirm `select * from email_suppressions` grows when a bounce occurs
+  - **Trigger a real bounce using Resend's simulator address `bounced@resend.dev`.** Then check two things: `select * from email_suppressions where reason = 'hard_bounce'` gained a row, and the raw payload in Resend's dashboard event log has `data.bounce.type == "Permanent"`. That second check confirms the webhook is reading the right field — the code suppresses only on `Permanent`, so if Resend's shape ever changes, bounces would stop suppressing silently.
   - Confirm `select * from lifecycle_messages where channel='email'` has rows
+  - Confirm a **temporary** bounce does NOT suppress. This matters: a full mailbox must never permanently kill a real customer's password-reset email.
 
 ---
 
