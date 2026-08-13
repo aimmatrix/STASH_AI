@@ -349,7 +349,10 @@ describe('pillarsFromScore — one mapping for both surfaces', () => {
     it('carries the real figures, not placeholders', () => {
         const rows = pillarsFromScore(score);
         expect(rows[0].detail).toMatch(/target 20%$/);
-        expect(rows[1].detail).toMatch(/^wants \d+% of spend$/);
+        // Income is known in this fixture, so the wants share is measured
+        // against income and the label must say so ("of spend" is the
+        // no-income denominator — see the fallback test below).
+        expect(rows[1].detail).toMatch(/^wants \d+% of income$/);
         expect(rows[2].detail).toBe('7 · 2 duplicates');
     });
 

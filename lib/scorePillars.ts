@@ -37,10 +37,13 @@ export function pillarsFromScore(score: StatementScore): Pillar[] {
         },
         {
             label: translateUiString('Spending balance'),
-            detail: translateUiString('wants {n}% of spend').replace(
-                '{n}',
-                String(pillars.balance.wantsSharePct),
-            ),
+            // The wants share is measured against income when we have it and
+            // against total spend only when we don't (computeStatementScore's
+            // denominator) — the label must say which, or a stretched month
+            // reads as an impossible ">100% of spend".
+            detail: translateUiString(
+                pillars.savings.keptPct != null ? 'wants {n}% of income' : 'wants {n}% of spend',
+            ).replace('{n}', String(pillars.balance.wantsSharePct)),
             score: pillars.balance.score,
             weightPct: weights.balance,
         },
