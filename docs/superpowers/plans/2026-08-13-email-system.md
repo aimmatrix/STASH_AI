@@ -1860,26 +1860,31 @@ npx supabase functions deploy delete-user
   ```
   Start at `p=none` (monitor only) and tighten to `p=quarantine` after a couple of weeks of clean reports.
 
-- [ ] **4. Set the secrets — in BOTH places.** The database trigger reads from Vault; the edge functions read from function secrets. `ACCOUNT_EMAIL_SECRET` must be the **same value** in both, or the welcome trigger's call will 401 and the welcome email silently never sends.
+- [ ] **4. Set the secrets — in BOTH places.** The welcome trigger reads from the `system_config_secrets` table (this repo's established pattern, same as the referral trigger); the edge functions read from Supabase function secrets. `ACCOUNT_EMAIL_SECRET` must be the **same value** on both sides, or the trigger's call 401s and the welcome email silently never sends.
 
-  Generate the two shared secrets once:
-  ```bash
-  openssl rand -hex 32   # -> ACCOUNT_EMAIL_SECRET
-  openssl rand -hex 32   # -> RESEND_WEBHOOK_SECRET
-  ```
-
-  Store in Vault (Supabase SQL editor), substituting the first value:
+  The migration seeds the database side for you. After `db push`, read the value back:
   ```sql
-  select vault.create_secret('<ACCOUNT_EMAIL_SECRET>', 'ACCOUNT_EMAIL_SECRET');
-  select vault.create_secret('https://inilmwnucqhxdnznlidt.supabase.co/functions/v1', 'PROJECT_FUNCTIONS_URL');
+  select value from system_config_secrets where name = 'account_email_secret';
   ```
 
-  Store as edge function secrets:
+  Confirm the URL key already exists — it was seeded by an earlier migration, so **do not add a new one**:
+  ```sql
+  select name, value from system_config_secrets where name = 'supabase_url';
+  ```
+  Expected: `https://inilmwnucqhxdnznlidt.supabase.co` (the trigger appends `/functions/v1/...` itself).
+
+  Then set the function secrets, pasting the value from the first query:
   ```bash
   npx supabase secrets set RESEND_API_KEY="re_..." \
     LIFECYCLE_EMAIL_FROM="Stash <hello@stash.astraai.co.uk>" \
-    RESEND_WEBHOOK_SECRET="<second generated value>" \
-    ACCOUNT_EMAIL_SECRET="<first generated value — must match Vault>"
+    RESEND_WEBHOOK_SECRET="$(openssl rand -hex 32)" \
+    ACCOUNT_EMAIL_SECRET="<value from the account_email_secret query>"
+  ```
+  Note the `RESEND_WEBHOOK_SECRET` value — you need to paste the same string into Resend's webhook header in step 7. Run `npx supabase secrets list` to confirm all four landed.
+
+  **Verify the trigger→function hop actually works.** `pg_cron`/`pg_net` report success for a *queued* request regardless of HTTP status, so absence of warnings proves nothing. A mismatched secret shows up as a 401 here and nowhere else:
+  ```sql
+  select * from net._http_response order by created desc limit 5;
   ```
 
   **Also confirm `LIFECYCLE_UNSUB_SECRET` is set** (it falls back to `TRUELAYER_CRON_SECRET`, which likely already exists):
@@ -1906,6 +1911,10 @@ npx supabase functions deploy delete-user
   `Authorization: Bearer <RESEND_WEBHOOK_SECRET>`.
 
 - [ ] **8. Enable email confirmation — only after Task 3 is deployed to users.** Dashboard → Authentication → Providers → Email → enable "Confirm email". Enabling this before the validation ships increases bounces rather than reducing them (spec §4). It also activates `app/(auth)/verify-email.tsx`, which is currently dead UI.
+
+  **Until you do this, email/password signups get no welcome email.** That is deliberate: the welcome trigger fires on confirmation for email/password users, so it never mails an address the user has not proven they control. Social signups (Apple/Google — 171 of your 239 users) get theirs immediately, because the identity provider has already verified the address.
+
+  Note the ordering dependency runs the other way too: Task 3's validation only protects users once it ships in a build. Until then, enabling confirmations increases send volume to unvalidated addresses.
 
 - [ ] **9. Optional: delete the 11 junk accounts.** Task 1 suppresses them, which is the functional fix — they can never be emailed again whether or not the rows exist. Deleting them only tidies your user count, and it is irreversible, so it is left to you rather than automated. If you want it:
 
