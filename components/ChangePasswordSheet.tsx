@@ -64,13 +64,33 @@ function isRateLimited(code: string, msg: string, status?: number): boolean {
         || /rate limit|too many requests/i.test(msg);
 }
 
+function PasswordEye({ revealed, onToggle }: { revealed: boolean; onToggle: () => void }) {
+    return (
+        <Pressable
+            onPress={onToggle}
+            hitSlop={8}
+            style={styles.eyeBtn}
+            accessibilityRole="button"
+            accessibilityLabel={revealed ? 'Hide password' : 'Show password'}
+        >
+            {revealed ? (
+                <EyeOff size={18} color="#9CA3AF" />
+            ) : (
+                <Eye size={18} color="#9CA3AF" />
+            )}
+        </Pressable>
+    );
+}
+
 export function ChangePasswordSheet({ visible, onClose, hasPasswordIdentity }: Props) {
     const { user } = useAuth();
 
     const [currentPassword, setCurrentPassword] = useState('');
     const [newPassword, setNewPassword] = useState('');
     const [confirmPassword, setConfirmPassword] = useState('');
-    const [showPasswords, setShowPasswords] = useState(false);
+    const [showCurrent, setShowCurrent] = useState(false);
+    const [showNew, setShowNew] = useState(false);
+    const [showConfirm, setShowConfirm] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     // Synchronous twin of `submitting`: onSubmitEditing and a button tap in the
     // same tick both read the stale state, double-firing the whole flow. Same
@@ -91,7 +111,9 @@ export function ChangePasswordSheet({ visible, onClose, hasPasswordIdentity }: P
             setCurrentPassword('');
             setNewPassword('');
             setConfirmPassword('');
-            setShowPasswords(false);
+            setShowCurrent(false);
+            setShowNew(false);
+            setShowConfirm(false);
             setErrorMsg(null);
             setDone(false);
             setOauthPhase('explain');
@@ -395,16 +417,19 @@ export function ChangePasswordSheet({ visible, onClose, hasPasswordIdentity }: P
                                             setNewPassword(t);
                                             if (errorMsg) setErrorMsg(null);
                                         }}
-                                        secureTextEntry={!showPasswords}
+                                        secureTextEntry={!showNew}
                                         autoCapitalize="none"
                                         autoCorrect={false}
+                                        spellCheck={false}
                                         textContentType="newPassword"
+                                        keyboardType={showNew ? 'visible-password' : 'default'}
                                         placeholder="New password"
                                         placeholderTextColor="#6B7280"
                                         style={styles.input}
                                         accessibilityLabel="New password"
                                         editable={!submitting}
                                     />
+                                    <PasswordEye revealed={showNew} onToggle={() => setShowNew((s) => !s)} />
                                 </View>
 
                                 <View style={styles.inputRow}>
@@ -414,10 +439,12 @@ export function ChangePasswordSheet({ visible, onClose, hasPasswordIdentity }: P
                                             setConfirmPassword(t);
                                             if (errorMsg) setErrorMsg(null);
                                         }}
-                                        secureTextEntry={!showPasswords}
+                                        secureTextEntry={!showConfirm}
                                         autoCapitalize="none"
                                         autoCorrect={false}
+                                        spellCheck={false}
                                         textContentType="newPassword"
+                                        keyboardType={showConfirm ? 'visible-password' : 'default'}
                                         placeholder="Confirm new password"
                                         placeholderTextColor="#6B7280"
                                         style={styles.input}
@@ -426,23 +453,8 @@ export function ChangePasswordSheet({ visible, onClose, hasPasswordIdentity }: P
                                         returnKeyType="done"
                                         onSubmitEditing={handleSetPassword}
                                     />
+                                    <PasswordEye revealed={showConfirm} onToggle={() => setShowConfirm((s) => !s)} />
                                 </View>
-
-                                <Pressable
-                                    onPress={() => setShowPasswords((s) => !s)}
-                                    style={styles.showRow}
-                                    accessibilityRole="button"
-                                    accessibilityLabel={showPasswords ? 'Hide passwords' : 'Show passwords'}
-                                >
-                                    {showPasswords ? (
-                                        <EyeOff size={16} color="#9CA3AF" />
-                                    ) : (
-                                        <Eye size={16} color="#9CA3AF" />
-                                    )}
-                                    <Text style={styles.showText}>
-                                        {showPasswords ? 'Hide passwords' : 'Show passwords'}
-                                    </Text>
-                                </Pressable>
 
                                 {errorMsg ? (
                                     <Text style={styles.errorText}>{errorMsg}</Text>
@@ -492,16 +504,19 @@ export function ChangePasswordSheet({ visible, onClose, hasPasswordIdentity }: P
                                         setCurrentPassword(t);
                                         if (errorMsg) setErrorMsg(null);
                                     }}
-                                    secureTextEntry={!showPasswords}
+                                    secureTextEntry={!showCurrent}
                                     autoCapitalize="none"
                                     autoCorrect={false}
+                                    spellCheck={false}
                                     textContentType="password"
+                                    keyboardType={showCurrent ? 'visible-password' : 'default'}
                                     placeholder="Current password"
                                     placeholderTextColor="#6B7280"
                                     style={styles.input}
                                     accessibilityLabel="Current password"
                                     editable={!submitting}
                                 />
+                                <PasswordEye revealed={showCurrent} onToggle={() => setShowCurrent((s) => !s)} />
                             </View>
 
                             <View style={styles.inputRow}>
@@ -511,16 +526,19 @@ export function ChangePasswordSheet({ visible, onClose, hasPasswordIdentity }: P
                                         setNewPassword(t);
                                         if (errorMsg) setErrorMsg(null);
                                     }}
-                                    secureTextEntry={!showPasswords}
+                                    secureTextEntry={!showNew}
                                     autoCapitalize="none"
                                     autoCorrect={false}
+                                    spellCheck={false}
                                     textContentType="newPassword"
+                                    keyboardType={showNew ? 'visible-password' : 'default'}
                                     placeholder="New password"
                                     placeholderTextColor="#6B7280"
                                     style={styles.input}
                                     accessibilityLabel="New password"
                                     editable={!submitting}
                                 />
+                                <PasswordEye revealed={showNew} onToggle={() => setShowNew((s) => !s)} />
                             </View>
 
                             <View style={styles.inputRow}>
@@ -530,10 +548,12 @@ export function ChangePasswordSheet({ visible, onClose, hasPasswordIdentity }: P
                                         setConfirmPassword(t);
                                         if (errorMsg) setErrorMsg(null);
                                     }}
-                                    secureTextEntry={!showPasswords}
+                                    secureTextEntry={!showConfirm}
                                     autoCapitalize="none"
                                     autoCorrect={false}
+                                    spellCheck={false}
                                     textContentType="newPassword"
+                                    keyboardType={showConfirm ? 'visible-password' : 'default'}
                                     placeholder="Confirm new password"
                                     placeholderTextColor="#6B7280"
                                     style={styles.input}
@@ -542,23 +562,8 @@ export function ChangePasswordSheet({ visible, onClose, hasPasswordIdentity }: P
                                     returnKeyType="done"
                                     onSubmitEditing={handleSave}
                                 />
+                                <PasswordEye revealed={showConfirm} onToggle={() => setShowConfirm((s) => !s)} />
                             </View>
-
-                            <Pressable
-                                onPress={() => setShowPasswords((s) => !s)}
-                                style={styles.showRow}
-                                accessibilityRole="button"
-                                accessibilityLabel={showPasswords ? 'Hide passwords' : 'Show passwords'}
-                            >
-                                {showPasswords ? (
-                                    <EyeOff size={16} color="#9CA3AF" />
-                                ) : (
-                                    <Eye size={16} color="#9CA3AF" />
-                                )}
-                                <Text style={styles.showText}>
-                                    {showPasswords ? 'Hide passwords' : 'Show passwords'}
-                                </Text>
-                            </Pressable>
 
                             {errorMsg ? (
                                 <Text style={styles.errorText}>{errorMsg}</Text>
@@ -656,6 +661,9 @@ const styles = StyleSheet.create({
         fontSize: 16,
         color: '#FFFFFF',
         fontFamily: 'Inter_500Medium',
+    },
+    eyeBtn: {
+        paddingLeft: 8,
     },
     showRow: {
         flexDirection: 'row',

@@ -20,6 +20,7 @@
 
 import React, { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, StyleSheet, View } from 'react-native';
+import { Eye, EyeOff } from 'lucide-react-native';
 import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
@@ -55,6 +56,7 @@ function isRateLimited(code: string, msg: string, status?: number): boolean {
 
 export function ChangeEmailSheet({ visible, onClose, currentEmail, hasPasswordIdentity }: Props) {
     const [password, setPassword] = useState('');
+    const [showPassword, setShowPassword] = useState(false);
     const [newEmail, setNewEmail] = useState('');
     const [submitting, setSubmitting] = useState(false);
     // Synchronous twin of `submitting`: onSubmitEditing and a button tap in the
@@ -69,6 +71,7 @@ export function ChangeEmailSheet({ visible, onClose, currentEmail, hasPasswordId
 
     const resetFields = useCallback(() => {
         setPassword('');
+        setShowPassword(false);
         setNewEmail('');
         setErrorMsg(null);
         setDone(false);
@@ -261,16 +264,31 @@ export function ChangeEmailSheet({ visible, onClose, currentEmail, hasPasswordId
                                         setPassword(t);
                                         if (errorMsg) setErrorMsg(null);
                                     }}
-                                    secureTextEntry
+                                    secureTextEntry={!showPassword}
                                     autoCapitalize="none"
                                     autoCorrect={false}
+                                    spellCheck={false}
                                     textContentType="password"
+                                    keyboardType={showPassword ? 'visible-password' : 'default'}
                                     placeholder="Current password"
                                     placeholderTextColor="#6B7280"
                                     style={styles.input}
                                     accessibilityLabel="Current password"
                                     editable={!submitting}
                                 />
+                                <Pressable
+                                    onPress={() => setShowPassword((s) => !s)}
+                                    hitSlop={8}
+                                    style={styles.eyeBtn}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
+                                >
+                                    {showPassword ? (
+                                        <EyeOff size={18} color="#9CA3AF" />
+                                    ) : (
+                                        <Eye size={18} color="#9CA3AF" />
+                                    )}
+                                </Pressable>
                             </View>
 
                             <View style={styles.inputRow}>
@@ -392,6 +410,9 @@ const styles = StyleSheet.create({
         fontSize: 16,
         color: '#FFFFFF',
         fontFamily: 'Inter_500Medium',
+    },
+    eyeBtn: {
+        paddingLeft: 8,
     },
     errorText: {
         fontSize: 13,
