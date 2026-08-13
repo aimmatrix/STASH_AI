@@ -9,14 +9,9 @@ import Animated, {
 } from 'react-native-reanimated';
 import Svg, { Circle, Defs, RadialGradient, Stop } from 'react-native-svg';
 import { Text } from './Text';
+import { scoreColor as canonicalScoreColor } from '../lib/scoreBands';
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
-
-export function defaultScoreColor(score: number): string {
-    if (score >= 75) return '#10B981';
-    if (score >= 50) return '#F59E0B';
-    return '#EF4444';
-}
 
 interface ScoreRingProps {
     /** 0..100, or null for a "not available yet" empty ring (shows an em dash). */
@@ -24,8 +19,31 @@ interface ScoreRingProps {
     color?: string;
     size?: number;
     strokeWidth?: number;
+    /**
+     * Ring radius override. The design's hero ring is r 73 inside a 164 box
+     * with a 14 stroke — a 4px inset the default (size − stroke) / 2 can't
+     * express. Defaults to the flush geometry every other caller uses.
+     */
+    radius?: number;
     /** Small caption under the number. Defaults to 'of 100'. */
     caption?: string;
+    /**
+     * Prefixes the numeral — "~" for a provisional score. Deliberately part of
+     * the numeral rather than a separate node so it counts up with it and
+     * inherits the tabular metrics.
+     */
+    numeralPrefix?: string;
+    /** Type overrides for the hero variant (JetBrains Mono 700, 54/56). */
+    numeralFontFamily?: string;
+    numeralSize?: number;
+    numeralColor?: string;
+    captionSize?: number;
+    captionColor?: string;
+    captionLetterSpacing?: number;
+    /** Unfilled track. Defaults to the app-standard faint white. */
+    trackColor?: string;
+    /** The soft radial bloom behind the ring. Off for the flatter card hero. */
+    showGlow?: boolean;
     accessibilityLabel?: string;
 }
 
@@ -34,13 +52,23 @@ export const ScoreRing = memo(function ScoreRing({
     color,
     size = 124,
     strokeWidth = 10,
+    radius: radiusProp,
     caption = 'of 100',
+    numeralPrefix,
+    numeralFontFamily,
+    numeralSize,
+    numeralColor,
+    captionSize,
+    captionColor,
+    captionLetterSpacing,
+    trackColor = 'rgba(255,255,255,0.07)',
+    showGlow = true,
     accessibilityLabel = 'Score',
 }: ScoreRingProps) {
     const hasScore = score != null && Number.isFinite(Number(score));
     const safeScore = hasScore ? Math.round(Math.max(0, Math.min(100, Number(score)))) : 0;
-    const ringColor = hasScore ? (color ?? defaultScoreColor(safeScore)) : 'rgba(255,255,255,0.25)';
-    const radius = (size - strokeWidth) / 2;
+    const ringColor = hasScore ? (color ?? canonicalScoreColor(safeScore)) : 'rgba(255,255,255,0.25)';
+    const radius = radiusProp ?? (size - strokeWidth) / 2;
     const circumference = 2 * Math.PI * radius;
     const progress = useSharedValue(0);
     const [display, setDisplay] = useState(0);
@@ -90,12 +118,12 @@ export const ScoreRing = memo(function ScoreRing({
                         <Stop offset="100%" stopColor={ringColor} stopOpacity={0} />
                     </RadialGradient>
                 </Defs>
-                <Circle cx={size / 2} cy={size / 2} r={size / 2} fill={`url(#${glowId})`} />
+                {showGlow && <Circle cx={size / 2} cy={size / 2} r={size / 2} fill={`url(#${glowId})`} />}
                 <Circle
                     cx={size / 2}
                     cy={size / 2}
                     r={radius}
-                    stroke="rgba(255,255,255,0.07)"
+                    stroke={trackColor}
                     strokeWidth={strokeWidth}
                     fill="none"
                 />
@@ -118,11 +146,29 @@ export const ScoreRing = memo(function ScoreRing({
                 accessibilityElementsHidden
                 importantForAccessibility="no-hide-descendants"
             >
-                <Text style={[styles.score, size < 110 && styles.scoreSmall]}>
-                    {hasScore ? display : '—'}
+                <Text
+                    style={[
+                        styles.score,
+                        size < 110 && styles.scoreSmall,
+                        numeralFontFamily ? { fontFamily: numeralFontFamily } : null,
+                        numeralSize ? { fontSize: numeralSize, lineHeight: Math.round(numeralSize * 1.04) } : null,
+                        numeralColor ? { color: numeralColor } : null,
+                    ]}
+                >
+                    {hasScore ? `${numeralPrefix ?? ''}${display}` : '—'}
                 </Text>
                 {hasScore && (
-                    <Text style={[styles.outOf, size < 110 && styles.outOfSmall]}>{caption}</Text>
+                    <Text
+                        style={[
+                            styles.outOf,
+                            size < 110 && styles.outOfSmall,
+                            captionSize ? { fontSize: captionSize } : null,
+                            captionColor ? { color: captionColor } : null,
+                            captionLetterSpacing != null ? { letterSpacing: captionLetterSpacing } : null,
+                        ]}
+                    >
+                        {caption}
+                    </Text>
                 )}
             </View>
         </View>

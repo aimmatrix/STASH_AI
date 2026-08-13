@@ -1,4 +1,5 @@
 import BottomSheet, { BottomSheetModalProvider, BottomSheetScrollView } from '@gorhom/bottom-sheet';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { BlurView } from 'expo-blur';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -26,6 +27,15 @@ import { auditFromCategoryAverages, buildBudgetFromAudit } from '../lib/spending
 import { foldBudgetLinesToCanonical } from '../lib/budgetCategories';
 import type { StashBudgetResponse } from '../lib/aiService';
 import { StatementAccountPicker, type ImportableBankAccount } from './StatementAccountPicker';
+import { statementScoreFromAnalysis, type StatementAnalysisLike } from '../lib/statementAnalysis';
+import { formatIsolatedAmount } from '../lib/currencyBidi';
+import { type StatementScore } from '../lib/statementScore';
+import { buildScoreBreakdown, confidenceLine, isProvisionalScan } from '../lib/scoreBreakdown';
+import { pillarsFromScore } from '../lib/scorePillars';
+import { translateUiString } from '../lib/i18n/translationStore';
+import { ScoreBlock } from './score/ScoreBlock';
+import { PillarStack } from './score/PillarStack';
+import { BreakdownUnlocked } from './score/BreakdownLocked';
 
 interface SubscriptionMatch {
     name: string;
@@ -259,6 +269,18 @@ export function BankImportScreen() {
     const [itemizedLines, setItemizedLines] = useState<ItemizedLine[]>([]);
     const [backfillStatus, setBackfillStatus] = useState<BackfillStatus>('none');
     const [backfillResult, setBackfillResult] = useState<{ inserted: number; skipped: number } | null>(null);
+    // Spending Score — computed from the SAME analysis payload the custom
+    // budget is built from, so the score, the breakdown and the plan below
+    // always tell one consistent story (lib/statementAnalysis).
+    const [statementScore, setStatementScore] = useState<StatementScore | null>(null);
+    /** Evidence behind the score — drives the confidence chip, never the maths. */
+    const [scoreEvidence, setScoreEvidence] = useState<{
+        monthsCovered: number | null;
+        transactionCount: number | null;
+        accountCount: number | null;
+    } | null>(null);
+    /** Score from this user's first-ever scan, or null when we have no baseline. */
+    const [firstStatementScore, setFirstStatementScore] = useState<number | null>(null);
     const reviewSheetRef = useRef<BottomSheet>(null);
 
     const animationTexts = [
@@ -382,6 +404,35 @@ export function BankImportScreen() {
         setItemizedLines([]);
         setBackfillStatus('none');
         setBackfillResult(null);
+        setStatementScore(null);
+        setScoreEvidence(null);
+
+        // Baseline bookkeeping for the score's delta chip. Best-effort: never
+        // blocks or fails the analysis if storage is unavailable.
+        let firstScan = false;
+        const scanCountKey = user ? `@stashai:statement_scans:${user.id}` : null;
+        const firstScoreKey = user ? `@stashai:first_statement_score:${user.id}` : null;
+        if (scanCountKey) {
+            try {
+                const raw = await AsyncStorage.getItem(scanCountKey);
+                firstScan = !raw;
+            } catch {
+                firstScan = false;
+            }
+        }
+        // The score from the user's very first scan. This is what licenses the
+        // red ring: a 31 that was amber at signup renders red here, so the
+        // frame has to be able to say "no change since your first scan" and
+        // mean it. Without a baseline we show no chip — and without a chip we
+        // don't render red (see the ScoreBlock call below).
+        setFirstStatementScore(null);
+        if (firstScoreKey && !firstScan) {
+            try {
+                const raw = await AsyncStorage.getItem(firstScoreKey);
+                const parsed = raw != null ? Number(raw) : NaN;
+                if (Number.isFinite(parsed)) setFirstStatementScore(parsed);
+            } catch { /* no baseline — chip and red both stay off */ }
+        }
 
         try {
             // Separate PDFs from text files
@@ -461,6 +512,11 @@ export function BankImportScreen() {
             }
 
             if (data?.analysis) {
+                // Snapshot the server payload BEFORE any local reshaping below,
+                // so the score is pure arithmetic over what the server said:
+                // identical analysis + identical income → identical score, on
+                // every surface (onboarding finale included).
+                const rawAnalysis = data.analysis as StatementAnalysisLike;
                 const now = new Date();
                 const subs: SubscriptionMatch[] = (data.analysis.subscriptions || []).map((s: any) => {
                     const base = {
@@ -537,12 +593,55 @@ export function BankImportScreen() {
                     );
                 }
 
+                // ONE scoring function, shared with the onboarding finale, so
+                // the same statement cannot score differently on the two
+                // surfaces. The duplicate penalty comes from the STATEMENT
+                // (`duplicate_count`), not from the account's existing
+                // subscriptions — the banner above still compares against the
+                // account, but a score that moved because the database changed
+                // while the statement didn't is exactly the "different score,
+                // same file" complaint. Income falls back to undefined rather
+                // than 0, so the savings pillar goes dashed instead of scoring
+                // against a number we don't have.
+                const score = statementScoreFromAnalysis(rawAnalysis, {
+                    income: effectiveIncome > 0 ? effectiveIncome : undefined,
+                    currencySymbol,
+                    currencyCode,
+                });
+
                 setSuggestedBudget(budget);
+                setStatementScore(score);
+                setScoreEvidence({
+                    monthsCovered: Number(rawAnalysis.months_covered) || null,
+                    transactionCount: Number(rawAnalysis.transaction_count) || null,
+                    accountCount: Number(rawAnalysis.account_count) || null,
+                });
                 setInsights(data.analysis.insights || []);
                 setWarnings(data.analysis.warnings || []);
                 setMonthlyIncomeEstimate(effectiveIncome > 0 ? effectiveIncome : aiIncomeEstimate);
                 setExpandedBucket(null);
                 reviewSheetRef.current?.expand();
+
+                // Increment the local scan counter now that analysis
+                // succeeded. Best-effort, never blocks the UI.
+                if (scanCountKey) {
+                    try {
+                        const raw = await AsyncStorage.getItem(scanCountKey);
+                        const nextCount = (Number(raw) || 0) + 1;
+                        await AsyncStorage.setItem(scanCountKey, String(nextCount));
+                    } catch {
+                        // Non-critical — worst case the baseline seeds a scan late.
+                    }
+                }
+                // Seed the baseline the delta chip compares against, once.
+                if (firstScoreKey && score) {
+                    try {
+                        const existing = await AsyncStorage.getItem(firstScoreKey);
+                        if (existing == null) await AsyncStorage.setItem(firstScoreKey, String(score.score));
+                    } catch {
+                        // Non-critical — no baseline just means no delta chip.
+                    }
+                }
             } else {
                 Alert.alert('Analysis Empty', 'No data could be extracted from these documents.');
             }
@@ -1035,6 +1134,56 @@ export function BankImportScreen() {
     };
 
 
+    // Spending Score meta line — the same "{n} subscriptions · ~{amount}/mo"
+    // unit the onboarding reveal shows, so one statement reads identically in
+    // both places. Colour and grade word come from <ScoreBlock> / lib/scoreBands.
+    const scoreMetaLine = statementScore
+        ? translateUiString(
+              statementScore.pillars.subscriptions.count === 1
+                  ? '{n} subscription · ~{amount}/mo'
+                  : '{n} subscriptions · ~{amount}/mo',
+          )
+              .replace('{n}', String(statementScore.pillars.subscriptions.count))
+              .replace(
+                  '{amount}',
+                  formatIsolatedAmount(
+                      currencySymbol,
+                      Math.round(statementScore.pillars.subscriptions.monthly).toLocaleString(),
+                  ),
+              )
+        : null;
+
+    // The delta chip is stated only when we genuinely hold a baseline — never
+    // inferred from "this isn't the first scan". Onboarding seeds the baseline
+    // from its own scan, so a user who scored there gets a chip (and the red
+    // licence) on their first in-app scan; a user who skipped the onboarding
+    // scan gets no chip until a second scan gives a real origin to compare to.
+    // No baseline → no chip → no red — an unexplained red first read is a
+    // verdict, a red WITH "down 4 since your first scan" is information.
+    const scoreDelta =
+        statementScore && firstStatementScore != null
+            ? statementScore.score - firstStatementScore
+            : null;
+    const scoreDeltaLabel =
+        scoreDelta == null
+            ? null
+            : scoreDelta === 0
+                ? translateUiString('No change since your first scan')
+                : scoreDelta > 0
+                    ? translateUiString('Up {n} since your first scan').replace('{n}', String(scoreDelta))
+                    : translateUiString('Down {n} since your first scan').replace('{n}', String(Math.abs(scoreDelta)));
+
+    // How much statement the number actually stands on. A thin scan keeps its
+    // score but says so: "~", a dimmed arc and the word Provisional.
+    const scoreConfidence = scoreEvidence ? confidenceLine(scoreEvidence) : null;
+    const scoreProvisional = scoreEvidence
+        ? isProvisionalScan({
+              monthsCovered: scoreEvidence.monthsCovered,
+              transactionCount: scoreEvidence.transactionCount,
+          })
+        : false;
+    const scoreBreakdown = statementScore ? buildScoreBreakdown(statementScore) : null;
+
     // Total income the budget is distributed across — used to render
     // percentage labels per bucket so the user sees "Needs (52%)" etc.
     const totalIncome =
@@ -1473,6 +1622,43 @@ export function BankImportScreen() {
                             <Text style={importStyles.editDisclaimer}>
                                 Tap any card to see the full category breakdown
                             </Text>
+                        </View>
+                    )}
+
+                    {/* Spending Score — a deterministic 0–100 read on this
+                        statement, computed from the same analysis payload the
+                        custom plan above is built from (lib/statementScore).
+                        Same two components as the onboarding reveal, no funnel
+                        chrome and no Pro gate: everything in this sheet is
+                        already paid for. */}
+                    {statementScore && (
+                        <View style={styles.section}>
+                            <Text style={styles.sectionTitle}>Your Spending Score</Text>
+                            <Text style={styles.sectionSubtitle}>
+                                A 0–100 read on this statement, from the same numbers as your plan
+                            </Text>
+
+                            <View style={importStyles.scoreSection}>
+                                {/* This is the one surface licensed to render
+                                    red below 45, and it pays for that with the
+                                    delta chip: an unchanged score that was amber
+                                    at signup must never read as a decline here. */}
+                                <ScoreBlock
+                                    score={statementScore.score}
+                                    colorMode="band"
+                                    allowRed={scoreDeltaLabel != null}
+                                    metaLine={scoreMetaLine}
+                                    deltaLabel={scoreDeltaLabel}
+                                    confidence={scoreConfidence}
+                                    variant={scoreProvisional ? 'provisional' : 'normal'}
+                                    gradeWord={scoreProvisional ? translateUiString('Provisional') : null}
+                                    accessibilityLabel={translateUiString('Your Spending Score')}
+                                />
+
+                                <PillarStack pillars={pillarsFromScore(statementScore)} colorMode="band" />
+
+                                {scoreBreakdown && <BreakdownUnlocked groups={scoreBreakdown.allGroups} />}
+                            </View>
                         </View>
                     )}
 
@@ -2151,5 +2337,12 @@ const importStyles = StyleSheet.create({
         fontFamily: 'Inter_400Regular',
         marginTop: 8,
         fontStyle: 'italic',
+    },
+    // Spending Score section. ScoreBlock, PillarStack and BreakdownUnlocked
+    // each bring their own card, so this is just the column that spaces them
+    // (14px card gap, matching the onboarding reveal) — no competing container.
+    scoreSection: {
+        marginTop: 12,
+        gap: 14,
     },
 });

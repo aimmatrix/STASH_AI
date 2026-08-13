@@ -14,7 +14,7 @@ import React, { memo, useCallback, useRef, useState } from 'react';
 import { Dimensions, FlatList, StyleSheet, View } from 'react-native';
 import { Text } from './Text';
 import { Pressable } from './Pressable';
-import { defaultScoreColor, ScoreRing } from './ScoreRing';
+import { ScoreRing } from './ScoreRing';
 import { resolveInsightAction } from '../lib/insightActions';
 import { useInsightAction } from '../hooks/useInsightAction';
 import { translateUiString } from '../lib/i18n/translationStore';
@@ -34,7 +34,9 @@ const sevOf = (s?: InsightSeverity) => (s ? SEV[s] : SEV.watch);
 
 // Score → emerald/amber/red ramp + word grade fallback.
 function scoreColor(score: number): string {
-    return defaultScoreColor(score);
+    if (score >= 75) return '#10B981';
+    if (score >= 50) return '#F59E0B';
+    return '#EF4444';
 }
 function scoreGrade(score: number): string {
     if (score >= 85) return 'Excellent';
