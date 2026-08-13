@@ -34,6 +34,7 @@
 // up there today.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { sendProductEmail } from '../_shared/email.ts';
 
 const ALLOWED_ORIGINS = [
     'https://stashai.app',
@@ -128,6 +129,14 @@ Deno.serve(async (req: Request) => {
         }
 
         const userId = user.id;
+
+        // Capture the address BEFORE anything is deleted — after the purge the
+        // auth row is gone and there is nothing left to send a receipt to.
+        const deletedUserEmail = user.email ?? null;
+        const { data: profileForEmail } = await serviceClient
+            .from('profiles').select('full_name').eq('id', userId).maybeSingle();
+        const deletedUserName = profileForEmail?.full_name ?? null;
+
         const userClient = createClient(supabaseUrl, supabaseAnonKey, {
             global: { headers: { Authorization: authHeader } },
         });
@@ -206,6 +215,20 @@ Deno.serve(async (req: Request) => {
 
         if (rpcError) {
             console.warn('Account deletion relied on Admin API fallback:', rpcError.message);
+        }
+
+        // Best-effort receipt. Never let a mail failure turn a successful
+        // deletion into an error — the account really is gone either way.
+        try {
+            await sendProductEmail({
+                supabase: serviceClient,
+                userId,
+                email: deletedUserEmail,
+                template: 'account_deleted',
+                vars: { name: deletedUserName },
+            });
+        } catch (mailErr) {
+            console.warn('delete-user: deletion receipt failed (account still deleted):', mailErr);
         }
 
         return jsonResponse(
