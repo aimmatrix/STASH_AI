@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { sendProductEmail } from '../_shared/email.ts';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -136,6 +137,44 @@ async function fireSubscriptionAnalytics(
     }
 }
 
+/**
+ * Subscription emails. Best-effort: a mail failure must never make the webhook
+ * return non-2xx, or RevenueCat will retry the entitlement write.
+ */
+async function sendSubscriptionEmail(
+    supabase: SupabaseClient,
+    userId: string,
+    template: 'pro_thanks' | 'subscription_cancelled',
+    expiresAt: string | null,
+): Promise<void> {
+    try {
+        const { data: userRes } = await supabase.auth.admin.getUserById(userId);
+        if (!userRes?.user?.email) return;
+
+        const { data: profile } = await supabase
+            .from('profiles').select('full_name').eq('id', userId).maybeSingle();
+
+        const accessEndsOn = expiresAt
+            ? new Date(expiresAt).toLocaleDateString('en-GB', {
+                day: 'numeric', month: 'long', year: 'numeric',
+            })
+            : null;
+
+        await sendProductEmail({
+            supabase,
+            userId,
+            email: userRes.user.email,
+            template,
+            vars: { name: profile?.full_name ?? null, accessEndsOn },
+            // One "thanks for going Pro" per user, however many times they resubscribe
+            // within a billing cycle; cancellations should always notify.
+            once: template === 'pro_thanks',
+        });
+    } catch (err) {
+        console.error('[revenuecat-webhook] subscription email failed:', err);
+    }
+}
+
 Deno.serve(async (req) => {
     const authHeader = req.headers.get('Authorization');
     const expectedSecret = Deno.env.get('REVENUECAT_WEBHOOK_SECRET');
@@ -199,6 +238,12 @@ Deno.serve(async (req) => {
         if (isSupabaseUserId(userId)) {
             await applyActiveEntitlement(supabase, userId, eventPayload);
             await fireSubscriptionAnalytics(eventType, userId, eventPayload);
+            // Only the first purchase warrants a thank-you. RENEWAL,
+            // PRODUCT_CHANGE and UNCANCELLATION must stay silent — a monthly
+            // "thanks for subscribing" is an unsubscribe generator.
+            if (eventType === 'INITIAL_PURCHASE') {
+                await sendSubscriptionEmail(supabase, userId, 'pro_thanks', expiresAt);
+            }
         }
 
     } else if (eventType === 'CANCELLATION') {
@@ -208,6 +253,8 @@ Deno.serve(async (req) => {
                 subscription_status: accessStillActive ? 'active' : 'inactive',
                 subscription_current_period_end: expiresAt,
             }).eq('id', userId);
+
+            await sendSubscriptionEmail(supabase, userId, 'subscription_cancelled', expiresAt);
         }
 
     } else if (eventType === 'BILLING_ISSUE') {
