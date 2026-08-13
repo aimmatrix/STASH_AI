@@ -1676,19 +1676,23 @@ The existing guard already restricts JWT callers to `password_changed`, so a use
 
 - [ ] **Step 4: Dry-run the audience count before sending**
 
-```sql
-select count(*)
-from public.profiles p
-join auth.users u on u.id = p.id
-where p.is_pro = true
-  and coalesce(p.subscription_status, '') <> 'active'
-  and u.email is not null
-  and not exists (select 1 from public.email_suppressions s where s.email = lower(u.email));
-```
+**The segmentation in the original draft of this plan was wrong and would have emailed paying customers.** It is corrected in `scripts/send_promo_ending_email.sql` — run the dry-run query at the top of that file rather than anything written here. Recording why, because the reasoning matters more than the query:
 
-Expected: roughly 2 (232 of 234 profiles show `subscription_status = 'active'`).
+Neither `profiles.is_pro` nor `profiles.subscription_status` can distinguish a promo grant from a payer — the promo sets both. `subscription_tier` cannot either: `revenuecat-webhook` never writes it, so it only ever reads `'pro'` for **referral** grants. Of the 6 profiles at `tier = 'pro'`, 5 have no RevenueCat row at all.
 
-**If this returns a number in the hundreds, stop.** It means `subscription_status` is not distinguishing promo grants from payers, and the segment needs rethinking before any send — mailing 230 people a "your subscription is ending" notice they did not earn is worse than not sending at all. Cross-check against RevenueCat, which is the only source of truth for who actually pays.
+The three predicates that actually work, all required together:
+
+| Predicate | Purpose |
+| --- | --- |
+| `promo_aug2026_snapshot.is_pro = false` | Was not Pro before the promo |
+| `subscription_tier <> 'pro'` | Excludes referral grants |
+| no `recurring_payments` row with `source = 'stash_pro'` | **Excludes real payers** |
+
+That last one is load-bearing and was missing from the first draft. Six users started paying *after* the promo snapshot was taken, so they show `snapshot.is_pro = false`, `tier = 'free'`, `is_pro = true` — they pass every other filter. Without the RevenueCat guard, all six would have been told their *free* Pro was ending. `recurring_payments.source = 'stash_pro'` is written only from a live RevenueCat entitlement, never from a promo or referral grant, which makes it the only trustworthy payer signal in the database.
+
+Expected dry-run result: **218 recipients** (220 in the cohort, 2 with no email address).
+
+**If the number approaches 234, stop** — the segmentation has broken open and is about to include payers.
 
 - [ ] **Step 5: Deploy and commit (do not run the send yet)**
 
