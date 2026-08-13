@@ -411,3 +411,20 @@ entrypoint = "./functions/notify-chore/index.ts"
 enabled = true
 verify_jwt = false
 entrypoint = "./functions/family-pro-reconcile/index.ts"
+
+# Resend delivery-event webhook. Resend cannot present a Supabase JWT, so this
+# authenticates on RESEND_WEBHOOK_SECRET and MUST stay verify_jwt = false.
+# Declared here because an undeclared function deploys with verify_jwt = TRUE,
+# which silently 401'd lifecycle-push for ~20 days.
+[functions.resend-webhook]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/resend-webhook/index.ts"
+
+# Fires welcome + password-changed emails. Called by a database trigger via
+# pg_net (welcome) and by the client after a password change, both of which
+# authenticate on ACCOUNT_EMAIL_SECRET rather than a user JWT.
+[functions.send-account-email]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/send-account-email/index.ts"
