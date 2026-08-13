@@ -44,3 +44,14 @@ export function describePassword(password: string): PasswordHint {
     if (failing) return { message: failing.unmet, satisfied: false };
     return { message: `${password.length} characters — strong enough.`, satisfied: true };
 }
+
+// Re-exported so the sign-up screen and the edge functions apply the SAME
+// rules. The module lives under supabase/functions/_shared because edge
+// functions cannot import from lib/, but the client can import from there.
+export {
+    classifyEmailAddress,
+    suggestDomainCorrection,
+    isSendableAddress,
+    type EmailVerdict,
+    type EmailClassification,
+} from '../supabase/functions/_shared/emailValidation';

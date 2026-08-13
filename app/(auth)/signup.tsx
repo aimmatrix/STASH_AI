@@ -28,11 +28,13 @@ import {
     AuthSubtitle,
     AuthTitle,
 } from '../../components/auth/AuthUI';
+import { Pressable } from '../../components/Pressable';
+import { Text } from '../../components/Text';
 import { TextInput } from '../../components/TextInput';
 import { LEGAL_URLS } from '../../constants/Legal';
 import { spacing } from '../../constants/designTokens';
 import { useAuth } from '../../context/AuthContext';
-import { describePassword, isValidEmail, isValidPassword } from '../../lib/authValidation';
+import { classifyEmailAddress, describePassword, isValidEmail, isValidPassword } from '../../lib/authValidation';
 import { markSignUpOnce } from '../../lib/analytics';
 
 export default function SignupScreen() {
@@ -41,6 +43,11 @@ export default function SignupScreen() {
     const [agreed, setAgreed] = useState(false);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
+    // Typo correction is offered once. If the user submits the same address
+    // again we honour it — a real address that merely resembles a typo must
+    // never become unusable.
+    const [emailSuggestion, setEmailSuggestion] = useState<string | null>(null);
+    const [acceptedEmail, setAcceptedEmail] = useState<string | null>(null);
     const { signUp, signInWithGoogle, signInWithApple } = useAuth();
     const router = useRouter();
     const passwordRef = useRef<TextInput>(null);
@@ -52,6 +59,18 @@ export default function SignupScreen() {
     const handleSignup = async () => {
         if (!canSubmit || loading) return;
         setError('');
+
+        const classification = classifyEmailAddress(email);
+        if (classification.verdict === 'malformed' || classification.verdict === 'reserved') {
+            setError(classification.message);
+            return;
+        }
+        if (classification.verdict === 'likely_typo' && email.trim() !== acceptedEmail) {
+            setEmailSuggestion(classification.suggestion);
+            setAcceptedEmail(email.trim());
+            return;
+        }
+
         setLoading(true);
         try {
             const { error: signUpError } = await signUp(email.trim(), password);
@@ -101,7 +120,10 @@ export default function SignupScreen() {
                     icon={Mail}
                     placeholder="you@email.com"
                     value={email}
-                    onChangeText={setEmail}
+                    onChangeText={(next) => {
+                        setEmail(next);
+                        setEmailSuggestion(null);
+                    }}
                     autoCapitalize="none"
                     autoCorrect={false}
                     autoComplete="email"
@@ -148,6 +170,22 @@ export default function SignupScreen() {
                 </AuthCheckbox>
             </View>
 
+            {emailSuggestion ? (
+                <Pressable
+                    onPress={() => {
+                        setEmail(emailSuggestion);
+                        setEmailSuggestion(null);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Use the suggested address ${emailSuggestion}`}
+                    style={styles.emailSuggestion}
+                >
+                    <Text style={styles.emailSuggestionText}>
+                        Did you mean <Text style={styles.emailSuggestionStrong}>{emailSuggestion}</Text>? Tap to use it.
+                    </Text>
+                </Pressable>
+            ) : null}
+
             {error ? (
                 <View style={styles.errorSlot}>
                     <AuthError message={error} />
@@ -188,6 +226,12 @@ const styles = StyleSheet.create({
         marginTop: spacing.subtitleToForm,
         gap: spacing.field,
     },
+    emailSuggestion: {
+        paddingHorizontal: spacing.field,
+        paddingTop: spacing.titleToSubtitle,
+    },
+    emailSuggestionText: { fontSize: 13, color: '#6B7280' },
+    emailSuggestionStrong: { color: '#10B981', fontWeight: '700' },
     errorSlot: {
         marginTop: spacing.formToAction,
     },

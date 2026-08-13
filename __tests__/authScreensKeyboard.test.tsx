@@ -91,12 +91,16 @@ describe('auth screens keyboard behaviour', () => {
 
     it('signup submits via the password return key once the gate passes', async () => {
         const { getByLabelText } = render(<SignupScreen />);
-        fireEvent.changeText(getByLabelText('Email'), 'user@example.com');
+        // A real, common-provider address on purpose: this test is about the
+        // return-key submit wiring, not email deliverability, and
+        // example.com is a reserved documentation domain the sign-up screen's
+        // deliverability gate now blocks (see emailValidation.test.ts).
+        fireEvent.changeText(getByLabelText('Email'), 'user@gmail.com');
         fireEvent.changeText(getByLabelText('Password'), 'Passw0rd!');
         fireEvent.press(getByLabelText('I agree to the Terms and Privacy Policy'));
         fireEvent(getByLabelText('Password'), 'submitEditing');
         await waitFor(() =>
-            expect(mockSignUp).toHaveBeenCalledWith('user@example.com', 'Passw0rd!'),
+            expect(mockSignUp).toHaveBeenCalledWith('user@gmail.com', 'Passw0rd!'),
         );
     });
 
