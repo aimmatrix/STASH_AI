@@ -1,10 +1,11 @@
 // supabase/functions/send-account-email/index.ts
 //
-// Sends the two account emails that have no server-side event of their own:
+// Sends the account emails that have no server-side event of their own:
 //   welcome           — fired by a DB trigger when email_confirmed_at is set
 //   password_changed  — fired by the client after a successful password update
+//   promo_ending      — fired once, by hand, from scripts/send_promo_ending_email.sql
 //
-// Dual auth, because the two callers are different in kind:
+// Dual auth, because the callers are different in kind:
 //   * A database trigger has no user JWT, so it presents ACCOUNT_EMAIL_SECRET
 //     and may act for any user.
 //   * The client has a user JWT and may only trigger password_changed, and
@@ -15,7 +16,7 @@
 import { sendProductEmail, createServiceClient } from '../_shared/email.ts';
 import type { EmailTemplateKey } from '../_shared/emailTemplates.ts';
 
-const ALLOWED: EmailTemplateKey[] = ['welcome', 'password_changed'];
+const ALLOWED: EmailTemplateKey[] = ['welcome', 'password_changed', 'promo_ending'];
 
 /** Templates a user-JWT caller may fire for itself. */
 const SELF_SERVE: EmailTemplateKey[] = ['password_changed'];
@@ -78,9 +79,18 @@ Deno.serve(async (req: Request) => {
         userId,
         email: userRes.user.email,
         template,
-        vars: { name: profile?.full_name ?? null },
-        // Welcome must never send twice; a password-change notice always should.
-        once: template === 'welcome',
+        vars: {
+            name: profile?.full_name ?? null,
+            accessEndsOn: template === 'promo_ending' ? '1 September 2026' : null,
+        },
+        // Welcome must never send twice, and neither must the one-off promo
+        // campaign — it is fired from a hand-run script against 218 addresses,
+        // and a second run of that script against a project already under a
+        // deliverability warning is the expensive mistake. `once` keys off
+        // lifecycle_messages, which is only written on a SUCCESSFUL send, so a
+        // partial run can still be safely re-run to pick up the failures.
+        // A password-change notice always sends.
+        once: template !== 'password_changed',
     });
 
     console.log(`[send-account-email] ${template} for ${userId}: ${result}`);
