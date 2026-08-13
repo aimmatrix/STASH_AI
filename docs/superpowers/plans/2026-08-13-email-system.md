@@ -18,7 +18,13 @@ A **separate session is actively debugging `supabase/functions/lifecycle-push/in
 
 **Do not modify `supabase/functions/lifecycle-push/index.ts` in Tasks 1–10.** Task 11 is the only task that touches it, and it is explicitly gated on that other session landing first. Everything else creates new files or touches unrelated ones.
 
-This repo also has concurrent sessions sharing one working tree. **Run `git status -sb` before every commit** and confirm you are on the branch you expect.
+This repo also has concurrent sessions sharing one working tree. **Run `git status -sb` before every commit** and confirm you are on the branch you expect. Never `git add .` or `git add -A` — stage explicit paths only, or you will sweep up the other session's work.
+
+## Production writes are STAGED
+
+Every step in this plan that writes to the live Supabase project — `supabase db push`, `supabase functions deploy`, `supabase secrets set`, or SQL run against the live database — is **staged, not executed** during implementation. Write the files, test them locally, commit them. The owner fires the production steps from the checklist at the end, in one reviewed batch.
+
+Steps affected: Task 1 Steps 2–3, Task 6 Steps 3–6, Task 7 Steps 5–6, Task 8 Step 4, Task 9 Steps 4–5. (Task 5 has no deploy step — it writes the function and declares it in `config.toml`; deployment happens in the owner batch.)
 
 ---
 
@@ -1225,9 +1231,11 @@ Deno.serve(async (req: Request) => {
 });
 ```
 
-- [ ] **Step 2: Append the welcome trigger to the migration**
+- [ ] **Step 2: Create a SEPARATE migration for the welcome trigger**
 
-Append to `supabase/migrations/20260813120000_email_suppressions.sql`:
+Create `supabase/migrations/20260813130000_welcome_email_trigger.sql`.
+
+**Do not append this to Task 1's migration.** Supabase tracks migrations by filename: once `20260813120000_email_suppressions.sql` is applied, editing it means the new content never runs. A separate file is the only safe way to add this.
 
 ```sql
 -- Welcome email fires when the address is CONFIRMED, not at signup. A
@@ -1297,15 +1305,11 @@ openssl rand -hex 32
 
 The same value must be set as an edge function secret in Step 5.
 
-- [ ] **Step 4: Apply the migration**
+- [ ] **Step 4: Apply the migration — STAGED, owner fires this**
 
-Run:
-```bash
-npx supabase db push --linked
-```
-Expected: the migration applies. If it was already applied in Task 1, apply only the appended block via the SQL editor.
+Do not run it. It is collected in the owner checklist alongside the Task 1 migration; both apply together in filename order.
 
-- [ ] **Step 5: Deploy the function and set its secret**
+- [ ] **Step 5: Deploy the function and set its secret — STAGED, owner fires this**
 
 ```bash
 npx supabase secrets set ACCOUNT_EMAIL_SECRET="<the same value from Step 3>"
@@ -1394,7 +1398,7 @@ Use `void` — the email must never delay the success UI.
 npx supabase functions deploy send-account-email
 npx tsc --noEmit && npm run lint && npx jest
 git status -sb
-git add supabase/functions/send-account-email lib/accountEmails.ts components/ChangePasswordSheet.tsx app/\(auth\)/reset-password.tsx supabase/migrations/20260813120000_email_suppressions.sql
+git add supabase/functions/send-account-email lib/accountEmails.ts components/ChangePasswordSheet.tsx app/\(auth\)/reset-password.tsx supabase/migrations/20260813130000_welcome_email_trigger.sql
 git commit -m "feat(email): welcome on confirmation, password-changed security notice"
 ```
 
