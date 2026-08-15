@@ -38,6 +38,9 @@ export interface SummerConfig {
     captureWindowMinutes: number;
     gpsRadiusMeters: number;
     squadSpecialPoints: number;
+    referralPoints: number;
+    referralWeekCap: number;
+    budgetBonusPoints: number;
 }
 
 export const SUMMER_CONFIG_DEFAULTS: SummerConfig = {
@@ -54,6 +57,9 @@ export const SUMMER_CONFIG_DEFAULTS: SummerConfig = {
     captureWindowMinutes: 10,
     gpsRadiusMeters: 150,
     squadSpecialPoints: 120,
+    referralPoints: 8,
+    referralWeekCap: 40,
+    budgetBonusPoints: 20,
 };
 
 /** Rows straight from `select key, value from summer_config`. */
@@ -94,6 +100,9 @@ export function parseSummerConfig(
         captureWindowMinutes: num('capture_window_minutes', d.captureWindowMinutes),
         gpsRadiusMeters: num('gps_radius_meters', d.gpsRadiusMeters),
         squadSpecialPoints: num('squad_special_points', d.squadSpecialPoints),
+        referralPoints: num('referral_points', d.referralPoints),
+        referralWeekCap: num('referral_week_cap', d.referralWeekCap),
+        budgetBonusPoints: num('budget_bonus_points', d.budgetBonusPoints),
     };
 }
 

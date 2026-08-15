@@ -18,6 +18,7 @@ import { Text } from '../../components/Text';
 import { accent, border, mark, moneyFont, radius, surface, text } from '../../constants/designTokens';
 import { isSummerChallengeEnabled } from '../../lib/featureFlags';
 import { translateUiString } from '../../lib/i18n/translationStore';
+import { shareSummerInvite } from '../../lib/referral';
 import {
     claimSummerTask,
     fetchSummerDay,
@@ -314,6 +315,20 @@ function TodayView({
                 ) : null}
             </View>
 
+            {state.referral ? (
+                <Pressable onPress={() => void shareSummerInvite()} style={styles.referralRow}>
+                    <Text style={{ fontSize: 15 }}>🎁</Text>
+                    <Text style={styles.referralText}>
+                        {t('Invite a friend')} · <Text style={styles.referralPts}>+{state.referral.points_each} {t('pts')}</Text> {t('each')}
+                    </Text>
+                    <View style={[styles.chip, styles.chipGold]}>
+                        <Text style={styles.chipGoldText}>
+                            {state.referral.week_earned}/{state.referral.week_cap} {t('this wk')}
+                        </Text>
+                    </View>
+                </Pressable>
+            ) : null}
+
             {claimNote ? <Text style={styles.claimNote}>{claimNote}</Text> : null}
         </View>
     );
@@ -423,6 +438,16 @@ const styles = StyleSheet.create({
     chipAcc: { backgroundColor: accent.washStrong, borderColor: border.accentStrong },
     chipText: { color: text.secondary, fontSize: 11, fontWeight: '600' },
     chipAccText: { color: accent.light, fontSize: 11, fontWeight: '600' },
+    chipGold: { backgroundColor: 'rgba(251,191,36,0.10)', borderColor: 'rgba(251,191,36,0.25)' },
+    chipGoldText: { color: mark.goal, fontFamily: moneyFont, fontSize: 10, fontWeight: '600' },
+
+    referralRow: {
+        flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10,
+        backgroundColor: surface.card, borderWidth: 1, borderColor: border.hairline,
+        borderRadius: radius.control + 2, paddingVertical: 10, paddingHorizontal: 12,
+    },
+    referralText: { flex: 1, color: text.secondary, fontSize: 11.5, minWidth: 0 },
+    referralPts: { color: text.primary, fontWeight: '700', fontSize: 11.5 },
 
     card: {
         backgroundColor: surface.card, borderWidth: 1, borderColor: border.hairline,

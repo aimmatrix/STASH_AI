@@ -15,10 +15,18 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, Easing, Image, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { captureRef } from 'react-native-view-shot';
+import * as Sharing from 'expo-sharing';
 
 import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
+import {
+    CARD_EXPORT_HEIGHT,
+    CARD_EXPORT_WIDTH,
+    SummerPhotocard,
+} from '../../components/summer/SummerPhotocard';
 import { accent, border, moneyFont, radius, surface, text } from '../../constants/designTokens';
+import { track } from '../../lib/analytics';
 import { isSummerChallengeEnabled } from '../../lib/featureFlags';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import {
@@ -47,6 +55,7 @@ interface ResultParams {
 type Phase =
     | { name: 'checking' }
     | { name: 'verdict'; verdict: SummerSubmitResponse }
+    | { name: 'share'; verdict: SummerSubmitResponse }
     | { name: 'error'; message: string };
 
 export default function SummerResultScreen() {
@@ -100,24 +109,40 @@ export default function SummerResultScreen() {
         <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
             <Header
                 onBack={() => router.back()}
-                title={phase.name === 'checking' ? t('Checking your shot') : t('Your score')}
+                title={
+                    phase.name === 'checking'
+                        ? t('Checking your shot')
+                        : phase.name === 'share'
+                            ? t('Nice one 🎉')
+                            : t('Your score')
+                }
             />
 
-            <View style={styles.photoWrap}>
-                <Image source={{ uri: params.uri }} style={styles.photo} resizeMode="cover" />
-                {phase.name === 'checking' ? <ScanBeam /> : null}
-            </View>
+            {phase.name !== 'share' ? (
+                <View style={styles.photoWrap}>
+                    <Image source={{ uri: params.uri }} style={styles.photo} resizeMode="cover" />
+                    {phase.name === 'checking' ? <ScanBeam /> : null}
+                </View>
+            ) : null}
 
             {phase.name === 'checking' ? (
                 <Text style={styles.checkingMeta}>{t('Scene · selfie · location · originality')}</Text>
             ) : phase.name === 'error' ? (
                 <ErrorPane message={phase.message} onRetry={run} onClose={() => router.back()} />
+            ) : phase.name === 'share' ? (
+                <SharePane
+                    verdict={phase.verdict}
+                    photoUri={params.uri}
+                    title={params.title}
+                    onDone={() => router.back()}
+                />
             ) : (
                 <VerdictPane
                     verdict={phase.verdict}
                     maxPoints={maxPoints}
                     kind={params.kind}
                     onDone={() => router.back()}
+                    onClaim={() => setPhase({ name: 'share', verdict: phase.verdict })}
                     onRetake={() =>
                         router.replace({
                             pathname: '/summer/camera',
@@ -181,12 +206,13 @@ function ScanBeam() {
 }
 
 function VerdictPane({
-    verdict, maxPoints, kind, onDone, onRetake,
+    verdict, maxPoints, kind, onDone, onClaim, onRetake,
 }: {
     verdict: SummerSubmitResponse;
     maxPoints: number;
     kind: string;
     onDone: () => void;
+    onClaim: () => void;
     onRetake: () => void;
 }) {
     const c = verdict.checks;
@@ -233,7 +259,7 @@ function VerdictPane({
             <View style={styles.flexSpacer} />
 
             {verdict.status === 'approved' ? (
-                <Pressable onPress={onDone} style={styles.btnFill}>
+                <Pressable onPress={onClaim} style={styles.btnFill}>
                     <Text style={styles.btnFillLabel}>{t('Claim')} {verdict.points_awarded} pts</Text>
                 </Pressable>
             ) : (
@@ -252,6 +278,77 @@ function VerdictPane({
                     </Text>
                 </Pressable>
             ) : null}
+        </View>
+    );
+}
+
+// ── Photocard share (design screen 9: "Nice one 🎉") ────────────────────────
+//
+// Shown after every approved claim. The card is what gets captured — the
+// wrapper View is the captureRef node (collapsable={false} keeps it a real
+// native view). Gold edition is the weekly-winner flow, not this screen.
+
+function SharePane({
+    verdict, photoUri, title, onDone,
+}: {
+    verdict: SummerSubmitResponse;
+    photoUri: string;
+    title: string;
+    onDone: () => void;
+}) {
+    const cardRef = useRef<View | null>(null);
+    // Synchronous latch alongside state (ShareProfileSheet idiom): state
+    // commits after the frame, so two quick taps would both pass a state guard.
+    const shareBusy = useRef(false);
+    const [capturing, setCapturing] = useState(false);
+    const points = verdict.points_awarded > 0 ? verdict.points_awarded : verdict.points;
+
+    const onShare = useCallback(async () => {
+        if (shareBusy.current || !cardRef.current) return;
+        shareBusy.current = true;
+        setCapturing(true);
+        try {
+            const uri = await captureRef(cardRef.current, {
+                format: 'png',
+                quality: 1,
+                width: CARD_EXPORT_WIDTH,
+                height: CARD_EXPORT_HEIGHT,
+                result: 'tmpfile',
+            });
+            const fileUri = uri.startsWith('file://') ? uri : `file://${uri}`;
+            await Sharing.shareAsync(fileUri, { mimeType: 'image/png', UTI: 'public.png' });
+            track('summer_photocard_shared', { points, confidence: verdict.confidence });
+        } catch {
+            // A dismissed share sheet rejects here too — indistinguishable from
+            // a genuine failure, so stay silent (same call as ShareProfileSheet).
+        } finally {
+            shareBusy.current = false;
+            setCapturing(false);
+        }
+    }, [points, verdict.confidence]);
+
+    return (
+        <View style={styles.fill}>
+            <View style={styles.cardCenter}>
+                <View ref={cardRef} collapsable={false}>
+                    <SummerPhotocard
+                        photoUri={photoUri}
+                        points={points}
+                        confidence={verdict.confidence}
+                        title={title}
+                    />
+                </View>
+            </View>
+            <Text style={styles.shareMeta}>
+                {t('Cards are generated for every approved challenge — weekly winners get a gold edition.')}
+            </Text>
+            <View style={styles.flexSpacer} />
+            <Pressable onPress={() => void onShare()} disabled={capturing} style={[styles.btnFill, capturing && { opacity: 0.6 }]}>
+                <Text style={styles.btnFillLabel}>{capturing ? t('Preparing…') : t('Share card')}</Text>
+            </Pressable>
+            <Pressable onPress={onDone} style={styles.btnGhost}>
+                <Text style={styles.btnGhostLabel}>{t('Back to today')}</Text>
+            </Pressable>
         </View>
     );
 }
@@ -331,6 +428,9 @@ const styles = StyleSheet.create({
     checkDotGlyphBad: { color: '#ef4444' },
     checkLabel: { color: text.primary, fontSize: 12, fontWeight: '600' },
     checkDetail: { color: text.secondary, fontSize: 11, marginLeft: 'auto', maxWidth: '50%' },
+
+    cardCenter: { alignItems: 'center', marginTop: 4 },
+    shareMeta: { color: text.muted, fontSize: 10.5, textAlign: 'center', marginTop: 12, lineHeight: 15 },
 
     calcLine: { color: text.secondary, fontFamily: moneyFont, fontSize: 12, textAlign: 'center', marginTop: 12 },
     calcPts: { color: accent.light, fontFamily: moneyFont, fontSize: 12 },

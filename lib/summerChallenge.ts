@@ -52,6 +52,13 @@ export interface SummerDayState {
     daily_max: number;
 }
 
+export interface SummerReferralState {
+    code: string | null;
+    points_each: number;
+    week_cap: number;
+    week_earned: number;
+}
+
 /** Union of the shapes summer-day returns as the participant walks the funnel. */
 export interface SummerDayResponse {
     active: boolean;
@@ -65,6 +72,7 @@ export interface SummerDayResponse {
     tasks?: SummerTask[];
     points_today?: number;
     points_week?: number;
+    referral?: SummerReferralState;
 }
 
 export interface SummerClaimResponse {

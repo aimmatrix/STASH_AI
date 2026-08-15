@@ -259,6 +259,14 @@ async function ensureDay(
     }
     if (!day) throw new Error('summer_days row unavailable after upsert');
 
+    // The first call of a NEW day is also when yesterday settles: if the user
+    // stayed inside yesterday's budget, the under-budget bonus lands (lazy,
+    // like everything else — no cron). Only the day-insert winner evaluates,
+    // so the check runs once.
+    if (wonInsert) {
+        await awardYesterdayBudgetBonus(serviceClient, userId, dayKey, cfg, dailyMax);
+    }
+
     // Squad members share the SQUAD task set (ensureSquadTasks) — the personal
     // day row above still carries their private budget + redo pool.
     if (mode === 'squad') return day;
@@ -305,6 +313,94 @@ async function ensureDay(
     }
 
     return day;
+}
+
+// ── Under-budget bonus (settled lazily on the first call of the next day) ────
+//
+// Budget "shapes generation + bonus, never hard-fails" (spec): staying at or
+// under yesterday's spun budget earns budget_bonus_points into YESTERDAY's
+// day/week, still under the daily cap. Spend is the user's logged expenses in
+// yesterday's London window, transport excluded, converted at 2dp (the
+// competition is GBP-centric; a 0dp-currency user would need a factor here).
+// Free days (budget 0) earn nothing — there was no budget to beat.
+
+async function awardYesterdayBudgetBonus(
+    serviceClient: ServiceClient,
+    userId: string,
+    todayKey: string,
+    cfg: SummerConfig,
+    dailyMax: number,
+): Promise<void> {
+    try {
+        const yKey = addDaysToKey(todayKey, -1);
+        const { data: yDay } = await serviceClient
+            .from('summer_days')
+            .select('budget_minor')
+            .eq('user_id', userId)
+            .eq('day_key', yKey)
+            .maybeSingle();
+        if (!yDay || yDay.budget_minor <= 0) return;
+
+        // Idempotency: one bonus row per day, ever.
+        const { count: already } = await serviceClient
+            .from('summer_points_ledger')
+            .select('id', { count: 'exact', head: true })
+            .eq('user_id', userId)
+            .eq('day_key', yKey)
+            .eq('source', 'budget_bonus');
+        if ((already ?? 0) > 0) return;
+
+        const { data: txns } = await serviceClient
+            .from('transactions')
+            .select('amount, category')
+            .eq('user_id', userId)
+            .eq('type', 'expense')
+            .gte('created_at', londonDayStartIso(yKey))
+            .lt('created_at', londonDayStartIso(todayKey));
+        const spentMinor = Math.round(
+            (txns ?? [])
+                .filter((t: { category: string | null }) => (t.category ?? '').toLowerCase() !== 'transport')
+                .reduce((s: number, t: { amount: number | string }) => s + Math.abs(Number(t.amount) || 0), 0) * 100,
+        );
+
+        await serviceClient
+            .from('summer_days')
+            .update({ spent_logged_minor: spentMinor })
+            .eq('user_id', userId)
+            .eq('day_key', yKey);
+
+        if (spentMinor > yDay.budget_minor) return;
+
+        // Bonus respects yesterday's daily cap, same rule as every award.
+        const { data: yLedger } = await serviceClient
+            .from('summer_points_ledger')
+            .select('points')
+            .eq('user_id', userId)
+            .eq('day_key', yKey)
+            .neq('source', 'referral');
+        const yAwarded = (yLedger ?? []).reduce((s: number, r: { points: number }) => s + (r.points ?? 0), 0);
+        const award = Math.min(cfg.budgetBonusPoints, Math.max(dailyMax - yAwarded, 0));
+        if (award <= 0) return;
+
+        const { data: participant } = await serviceClient
+            .from('summer_participants')
+            .select('squad_id')
+            .eq('user_id', userId)
+            .maybeSingle();
+
+        const { error } = await serviceClient.from('summer_points_ledger').insert({
+            user_id: userId,
+            squad_id: participant?.squad_id ?? null,
+            day_key: yKey,
+            week_key: weekKeyFor(yKey),
+            source: 'budget_bonus',
+            points: award,
+        });
+        if (error) console.error('[summer-day] budget bonus insert failed:', error.message);
+    } catch (err) {
+        // A missed bonus must never break the day load.
+        console.error('[summer-day] budget bonus evaluation failed:', err instanceof Error ? err.message : String(err));
+    }
 }
 
 // ── Squad task set (shared rows; first member after midnight generates) ──────
@@ -467,7 +563,7 @@ Deno.serve(async (req: Request) => {
                 .order('max_points', { ascending: true });
         const tasksRes = { data: taskRows };
 
-        const [subsRes, dayPointsRes, weekPointsRes] = await Promise.all([
+        const [subsRes, dayPointsRes, weekPointsRes, referralPointsRes, profileRes] = await Promise.all([
             serviceClient
                 .from('summer_submissions')
                 .select('task_id, attempt_no, points, status')
@@ -485,6 +581,17 @@ Deno.serve(async (req: Request) => {
                 .select('points')
                 .eq('user_id', user.id)
                 .eq('week_key', weekKey),
+            serviceClient
+                .from('summer_points_ledger')
+                .select('points')
+                .eq('user_id', user.id)
+                .eq('week_key', weekKey)
+                .eq('source', 'referral'),
+            serviceClient
+                .from('profiles')
+                .select('referral_code')
+                .eq('id', user.id)
+                .maybeSingle(),
         ]);
 
         const taskIds = new Set((tasksRes.data ?? []).map((t: { id: string }) => t.id));
@@ -521,6 +628,12 @@ Deno.serve(async (req: Request) => {
             })),
             points_today: sum(dayPointsRes.data),
             points_week: sum(weekPointsRes.data),
+            referral: {
+                code: profileRes.data?.referral_code ?? null,
+                points_each: cfg.referralPoints,
+                week_cap: cfg.referralWeekCap,
+                week_earned: sum(referralPointsRes.data),
+            },
         }, 200, req);
     } catch (err) {
         if (err instanceof AuthError) return authErrorResponse(err, getCorsHeaders(req));
