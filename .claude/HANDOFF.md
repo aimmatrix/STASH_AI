@@ -1,4 +1,4 @@
-# HANDOFF — Summer Challenge build (updated 2026-08-15, session: M1)
+# HANDOFF — Summer Challenge build (updated 2026-08-15, session: M1+M2)
 
 ## Task state
 - **DONE — Design v1.1, user-approved** ("no complaints"): 9 phone screens in STASH tokens.
@@ -6,8 +6,15 @@
   Source HTML lives in that session's scratchpad only — recover via the artifact URL (WebFetch) if edits are ever needed; republish with `url` param to keep the link.
 - **DONE — Tech spec committed** on main @2606bcab: `docs/SUMMER_CHALLENGE_SPEC.md`. This is the build contract — read it FIRST, it answers most questions (data model, edge fns, verification pipeline, client plan, anti-abuse, 7 phases).
 - **DONE — cashflow-summary UNGATED + DEPLOYED (v28 live, 2026-08-15)**: user decision "safe to spend is not meant to be gated" → `requireProUser` → `requireAuthenticatedUser`. Kills the M2 STS-port plan: `summer-day` calls `cashflow-summary` with the caller's JWT and reads `safeToSpendPerDayMinor`. The client cashflow SCREEN keeps its own paywall (Cashflow forecast is still a listed Pro feature in lib/proFeatures.ts) — only the fn gate changed.
-- **DONE — M1 written locally**: migration `supabase/migrations/20260815120000_summer_challenge_m1.sql` (9 tables + RLS + squad cap/friendship trigger + append-only ledger trigger + `summer-proofs` bucket + 19 `summer_config` seeds, `active=false`) + all 5 `summer-*` config.toml entries. Migration DRY-RUN VALIDATED against live inside BEGIN…ROLLBACK (lock_timeout 2s): all statements clean, rollback verified (0 tables/bucket left). **NOT applied — user fires prod migrations.** Season dates seeded as placeholders (Mon 2026-09-07 → Sun 2026-10-11).
-- **NEXT STEP → M2**: `summer-day` + `summer-submit` edge fns with tests. STS via cashflow-summary (above), Gemini task-gen with static fallback, verification prompt per spec. config.toml entries already exist — note the 5 summer-* fn dirs don't exist yet, so a bare `supabase functions deploy` (all fns) would fail until M2 creates them; deploy individually by name as usual.
+- **DONE — M1 APPLIED TO LIVE (user authorized 2026-08-15)**: migration `20260815120000_summer_challenge_m1.sql` — 9 tables + RLS + triggers + `summer-proofs` bucket + 19 `summer_config` seeds, `active=false` kill switch, placeholder season Mon 2026-09-07 → Sun 2026-10-11. All 5 `summer-*` fns declared in config.toml.
+- **DONE — M2 BUILT + DEPLOYED + LIVE-VERIFIED (@ latest commit)**:
+  - `_shared/summerLogic.ts` — pure logic (config parse, London day/week keys, deterministic budget spin, haversine, scoring with hard gates, Gemini task validation/rescale, static fallback). Jest: `__tests__/summerLogic.test.ts`, 29 tests.
+  - `summer-day` (deployed): lazy day+task generation; STS via cashflow-summary with caller JWT; Gemini task-gen (model `gemini-flash-latest`) with static fallback; action-task claim (`{action:'claim', task_id}`) verified against caller's transactions count.
+  - `summer-submit` (deployed): full anti-abuse chain, Gemini vision verdict (API safety blocks fail CLOSED as recapture-level flags; infra failure = 502, nothing recorded), scoring via summerLogic.
+  - Migration `20260815143000_summer_m2_meta_award_rpc.sql` APPLIED: `summer_tasks.meta` jsonb (action rules + optional GPS target) + `summer_submit_award` RPC (service-role ONLY, verified via has_function_privilege) — one transaction for attempt insert, redo pool, best-of-attempts delta, daily cap, serialized on the day-row lock.
+  - **Live integration test** (throwaway auth user via signup, pg_net calls, deleted after; config flipped and RESTORED): day gen → 5 Gemini tasks summing 200 on a correct free-day (new user, no STS); claim gated 0/3 → +50 award via RPC; duplicate claim 409; missing photo 404. Cascade cleanup verified (0 rows left everywhere).
+- **NEXT STEP → M3** (client core loop: join → spin → task list → camera → verify → claim, behind `summerChallenge` flag) or M4 (squads). M3 needs `expo-camera` added + NSCameraUsageDescription. Note: `summer-squad`, `summer-leaderboard`, `summer-week-close` dirs still don't exist — bare `supabase functions deploy` (all) fails; deploy by name.
+- GOTCHA for M4: squad members currently get the SOLO task engine at the 100-pt member cap (summer-day comment marks the spot); squad coordination sets + weekly special are M4. GPS-pinned tasks are wired (meta.target {lat,lng,radius_m}) but generation never pins one yet.
 
 ## Decisions locked (do not re-ask)
 - Feature builds ON main behind `summerChallenge` flag (lib/featureFlags.ts + app.config.js, false in prod, `|| __DEV__`). Flag not yet added — add it when M3 (client) starts.
@@ -28,9 +35,10 @@
 - **main is 16 commits AHEAD of origin** — the email-system batch another session left deliberately unpushed. Do NOT push main until the user clears the email batch (2606bcab rides along whenever that happens).
 
 ## Verification status
-- M1 migration: dry-run on live in a rolled-back transaction — every statement executed, seeds inserted (19), jsonb→int cast in the cap trigger confirmed, rollback left zero residue. No client/TS code yet, so no tsc/jest surface this phase.
-- cashflow-summary v28: deployed via CLI, ACTIVE in list_edge_functions, verify_jwt unchanged (true). Change is a two-line auth-helper swap; requireAuthenticatedUser is the same helper every other authed fn uses.
-- Done bar for M2+: tsc + lint + jest green, sim verify, /preflight before ship. Jest-in-worktree and Metro-worktree gotchas apply if building in a worktree.
+- M1+M2 migrations: applied to live (dry-run in rolled-back txns first). RPC privileges verified: anon/authenticated cannot execute, service_role can.
+- M2 gate: tsc clean, eslint 0 errors, jest **191 suites / 2930 tests green** (29 new). Live end-to-end verified via pg_net + throwaway user (see Task state). summer-submit's Gemini-vision leg is exercised to the storage-download step live; the verdict-call shape mirrors validate-avatar and scoring is jest-covered.
+- cashflow-summary v28: deployed, ACTIVE. Two-line auth-helper swap.
+- Done bar for M3+: tsc + lint + jest green, sim verify, /preflight before ship. Jest-in-worktree and Metro-worktree gotchas apply if building in a worktree.
 
 ## Open items (user-owned, not blockers)
 - Season start date (needs a store build live first; late-Aug sprint → week 1 early Sept).
