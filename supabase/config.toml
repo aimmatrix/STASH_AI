@@ -454,6 +454,12 @@ enabled = true
 verify_jwt = true
 entrypoint = "./functions/summer-leaderboard/index.ts"
 
+# Founder review queue — ADMIN_USER_IDS allowlist inside (requireBenchAdmin).
+[functions.summer-review]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/summer-review/index.ts"
+
 # Cron-called Mon 00:05 Europe/London (Bearer LIFECYCLE_CRON_SECRET via
 # assertCronAuth) — the gateway must not demand a user JWT.
 [functions.summer-week-close]

@@ -248,8 +248,8 @@ export interface SquadState {
     }[];
 }
 
-async function squadAction<T>(body: Record<string, unknown>): Promise<T> {
-    const { data, error } = await supabase.functions.invoke<T & { error?: string }>('summer-squad', { body });
+async function fnAction<T>(fn: string, body: Record<string, unknown>): Promise<T> {
+    const { data, error } = await supabase.functions.invoke<T & { error?: string }>(fn, { body });
     if (error) {
         const ctx = (error as { context?: Response }).context;
         if (ctx && typeof ctx.json === 'function') {
@@ -262,10 +262,12 @@ async function squadAction<T>(body: Record<string, unknown>): Promise<T> {
         }
         throw new Error(messageOf(error));
     }
-    if (!data) throw new Error('Empty response from summer-squad');
+    if (!data) throw new Error(`Empty response from ${fn}`);
     if ((data as { error?: string }).error) throw new Error((data as { error?: string }).error);
     return data;
 }
+
+const squadAction = <T,>(body: Record<string, unknown>) => fnAction<T>('summer-squad', body);
 
 export const fetchSquadState = () => squadAction<SquadState>({ action: 'state' });
 export const createSquad = (name: string) => squadAction<{ ok: true; squad_id: string }>({ action: 'create', name });
@@ -308,6 +310,41 @@ export async function fetchLeaderboard(scope: 'week' | 'season'): Promise<Leader
     if (!data) throw new Error('Empty response from summer-leaderboard');
     return data;
 }
+
+// ── Founder review (server-gated: ADMIN_USER_IDS allowlist, fail-closed) ────
+//
+// Reached only via the hidden stashai://summer/review deep link. Non-admins
+// get a 403 from the fn — the screen shows a shell, never data.
+
+export interface ReviewItem {
+    id: string;
+    task_id: string;
+    user_id: string;
+    attempt_no: number;
+    photo_url: string | null;
+    confidence: number;
+    checks: SummerSubmitChecks | null;
+    points: number;
+    status: string;
+    created_at: string;
+    task: { id: string; title: string; emoji: string; kind: string; max_points: number; day_key: string } | null;
+    profile: { id: string; username: string | null; full_name: string | null } | null;
+}
+
+export interface ReviewQueue {
+    items: ReviewItem[];
+    flagged_total: number;
+}
+
+export const fetchReviewQueue = (opts?: { status?: string; user_id?: string }) =>
+    fnAction<ReviewQueue>('summer-review', { action: 'queue', ...opts });
+
+export const resolveReview = (submissionId: string, verdict: 'clear' | 'guilty') =>
+    fnAction<{ ok: true; verdict: string; awarded?: number; revoked?: number }>('summer-review', {
+        action: 'resolve',
+        submission_id: submissionId,
+        verdict,
+    });
 
 // ── Small display helpers ───────────────────────────────────────────────────
 

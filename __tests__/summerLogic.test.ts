@@ -58,6 +58,22 @@ describe('parseSummerConfig', () => {
     it('treats non-boolean active as OFF (kill switch fails closed)', () => {
         expect(parseSummerConfig([{ key: 'active', value: 'true' }]).active).toBe(false);
     });
+
+    it('reads the M6 referral/bonus tunables and defaults them when absent', () => {
+        expect(parseSummerConfig(null)).toMatchObject({
+            referralPoints: 8,
+            referralWeekCap: 40,
+            budgetBonusPoints: 20,
+        });
+        const parsed = parseSummerConfig([
+            { key: 'referral_points', value: 10 },
+            { key: 'referral_week_cap', value: 50 },
+            { key: 'budget_bonus_points', value: 25 },
+        ]);
+        expect(parsed.referralPoints).toBe(10);
+        expect(parsed.referralWeekCap).toBe(50);
+        expect(parsed.budgetBonusPoints).toBe(25);
+    });
 });
 
 describe('day / week keys (Europe/London)', () => {

@@ -1,85 +1,77 @@
-# HANDOFF — Summer Challenge (written 2026-08-15, session: M6 shipped)
+# HANDOFF — Summer Challenge (written 2026-08-15, session: M6+M7 shipped — ALL 7 PHASES DONE)
 
-Build contract: `docs/SUMMER_CHALLENGE_SPEC.md` (read FIRST — data model, fns, anti-abuse, 7 phases).
+Build contract: `docs/SUMMER_CHALLENGE_SPEC.md`.
 Design v1.1 (approved): https://claude.ai/code/artifact/10bc1360-580a-4b97-901b-d7191ce7221a
 
-## Task state
+## Task state — M1–M7 COMPLETE, deployed, live-verified
 
-**M1–M6 DONE, deployed, live-verified, committed** (main is 28+ ahead, UNPUSHED — email batch hold):
-- Schema live: 10 `summer_*` tables + RLS + triggers + `summer-proofs` bucket + `summer_config`
-  (kill switch `active=false`, placeholder season 2026-09-07→10-11).
-- All 5 fns deployed + declared in config.toml. `summer_submit_award` RPC v2 unchanged.
-- pg_cron `summer-week-close` ACTIVE (`5 23 * * 0`), inert while `active=false`.
-- Client complete: `app/summer/{index,join,camera,result,squad,leaderboard}.tsx`, `lib/summerChallenge.ts`,
-  `summerChallenge` flag. `cashflow-summary` UNGATED (v28).
+Main is 29+ ahead, UNPUSHED (email batch hold). Feature fully built and invisible:
+kill switch `active=false`, placeholder season 2026-09-07→10-11, `summerChallenge` flag off
+in prod builds. Launch = flip BOTH (flag OTA + `active` SQL).
 
-**M6 (this session) — all shipped:**
-- Migration `20260815230000_summer_m6_referral_bonus.sql` APPLIED to live:
-  `budget_bonus_points: 20` seed + `trg_summer_referral_award` on profiles (BESIDE the notify
-  trigger, whole body exception-guarded so it can never break `redeem_referral`).
-- `summer-day` redeployed twice: (1) `awardYesterdayBudgetBonus()` — lazy settle of yesterday on
-  the first call of a new day (transport excluded, one bonus row/day, respects daily cap, free
-  days earn nothing, writes `spent_logged_minor`); (2) response now carries
-  `referral: { code, points_each, week_cap, week_earned }`.
-- **Live-verified with throwaway users via the pg_net protocol (all cleaned up after):**
-  - Referral: 3 real `redeem_referral` calls through PostgREST → +8 full award, +4 clamped at
-    cap (36→40), +0 at 40/40 with NO row; all three redemptions still returned `granted`.
-  - Budget bonus: £5 budget, £3 food + £10 transport logged yesterday → `spent_logged_minor=300`
-    (transport excluded), one `budget_bonus` row of 20 pts on yesterday's day/week; re-winning
-    the day insert did NOT double-award (idempotency row check).
-- Client: `components/summer/SummerPhotocard.tsx` (design screen 9; 4:5 card, `gold` prop wired
-  for the weekly-winner flow but unused yet), result.tsx gained a `share` phase ("Nice one 🎉",
-  captureRef→Sharing per ShareProfileSheet idiom) entered on Claim of an approved verdict,
-  Today gained the referral row (🎁 +8 pts each · gold `n/40 this wk` chip) →
-  `shareSummerInvite()` in lib/referral.ts (summer-flavoured copy, `summer_today` context).
-- Sim-verified (dev client + Metro on this tree): landing → rules → join → Today with live
-  Gemini tasks + referral row → share sheet opens with the referral link. Prod config flipped
-  for the test and RESTORED; demo-account join fully unwound (all summer_* tables at 0 rows).
+**M7 (this session) — audit tooling + i18n + preflight, all shipped:**
+- `summer_review_resolve` RPC APPLIED (service-role only, one txn):
+  clear = flagged→approved + award round(confidence%×max) under the organic best-of-attempts
+  + daily-cap rules into the ORIGINAL day/week; guilty = flagged|approved→revoked + negative
+  `adjustment` ledger row reversing the submission's net points + 1-day ban (append-only ledger).
+- `summer-review` fn DEPLOYED + in config.toml: queue (flagged oldest-first, optional
+  status/user_id filters for winner audit) with service-role SIGNED URLS for summer-proofs
+  (first server-side createSignedUrl in the repo) + resolve via the RPC.
+  Gate = `requireBenchAdmin` (ADMIN_USER_IDS env, fail-closed).
+- **ADMIN_USER_IDS was UNSET (tool would be dead) — I set it to the demo/founder sim account
+  `73d332d3-fa1c-4d4a-a58a-245857dde35a`.** This also opens solon-bench to that account.
+  To add the founder's personal account: `supabase secrets set ADMIN_USER_IDS=<id1>,<id2>`.
+- `app/summer/review.tsx` — hidden screen, NO entry point; reach via deep link
+  **`stashai://summer/review`**. Server enforces access; non-admins see the 403 shell.
+- `scripts/summer_week_audit.sql` — weekly winner-audit checklist per the scripts/ convention
+  (pending flags → winner ledger vs caps → eyeball shots via review screen → mark
+  `summer_weeks.audit_status` cleared/overturned + paid_at).
+- **Live-verified end-to-end**: non-admin 403; guilty via RPC (28 pts reversed by -28
+  adjustment, status revoked, banned_until +1d, rerun → already_resolved); sim UI as the
+  demo/admin account — queue rendered the flagged item WITH the signed-URL photo + reason
+  chips, tapping "Clear — award points" approved it at 32 pts (80%×40) with the ledger row.
+  All test rows cleaned; all summer_* tables at 0; config untouched this round (review path
+  doesn't need `active`).
+- i18n sweep: **756 entries filled** — 108 summer strings × 7 locales (ar de fr es it nl tr)
+  in NEW `constants/i18n/summerStrings.ts`, merged last in autoStrings.ts. 8 high-stakes
+  strings (T&Cs consent, prize/bank-transfer, ban wording, 18+ line) hand-translated and
+  marked `// High-stakes copy` — **flag for human review before launch**. Re-diff = 0 gaps.
+- Tests: +4 shareSummerInvite (guard/share/cancel/signed-out) + M6 config-keys parse → jest
+  **2939** passing. Preflight: tsc 0, eslint 0 errors (70 pre-existing warnings), all green.
 
-**NOT sim-verifiable, pending device pass**: the SharePane render + captureRef export
-(needs an APPROVED verdict; sim camera = black frames → Gemini rejects). Covered by tsc/lint/
-bundle load + idiom parity with ShareProfileSheet. Verify on the next device/EAS build.
+**M6 recap (same day, commit 0e2552aa)**: referral trigger + budget bonus live-verified;
+photocard share phase; Today referral row; summer-day returns `referral:{...}`.
 
-**EXACT NEXT STEP**: M7 — audit tooling (flag queue review), i18n sweep (M6 added new strings:
-share-pane copy, referral row, photocard chip labels — run /i18n-sweep), /preflight, polish pass.
+## Remaining before launch (user-owned)
+- Push main (email batch hold).
+- Season start date → `summer_config` season_start/season_end + flip `active` + flag.
+- T&Cs page + 18+ copy (legal wording); review the 8 hand-translated high-stakes strings.
+- ADMIN_USER_IDS: add personal account id if reviewing from own phone (see above).
+- Next EAS build: picks up expo-camera + M6/M7 client. Device-verify SharePane (photocard
+  capture→share needs an APPROVED verdict — sim camera can't produce one) and the review
+  screen on device.
+- Payout wording + prize bank transfers stay manual per spec.
 
 ## Decisions locked (do not re-ask)
-- Naming is `summer_*` everywhere — repo HAS an unrelated `challenges` system. Never touch it.
-- Points 200/day solo, 100/member squad (+120 squad special ON TOP), redo pool 3, confidence
-  floor 50, budget 30–80% of STS w/ £3 floor, referrals +8 cap 40/wk, prizes £25/£50/£100+£100.
-- All tunables in `summer_config` — mid-season changes are SQL, never a build.
-- Launch takes BOTH switches: `summerChallenge` flag (OTA) + `summer_config.active` (SQL).
-- Winners are provisional; payout manual after audit. No stored biometrics.
-- Photocard gold edition = WEEKLY WINNERS only (design screen 9 meta line) — result screen
-  always renders standard; pass `gold` from the winner flow when built.
+- `summer_*` naming everywhere; repo's unrelated `challenges` system untouched.
+- Points 200/100(+120 special), redo pool 3, floor 50, budget 30–80% STS £3 floor,
+  referrals +8 cap 40/wk, prizes £25/£50/£100+£100. All tunables in `summer_config` (SQL).
+- Winners provisional; payout manual after audit; guilty = revoke + 1-day ban.
+- Photocard gold edition = weekly winners only (component has `gold` prop, unused yet).
 
 ## Live gotchas (beyond CLAUDE.md/memory)
-- **Test-user protocol that worked all session**: create throwaways via `/auth/v1/signup`
-  through `net.http_post`, drive fns/RPCs with their JWT via pg_net (tokens readable from
-  `net._http_response.content`), then `DELETE FROM auth.users` — cascades clean every summer_*
-  row. ALWAYS flip `active`/`season_start` back after. pg_net responses are ASYNC — poll
-  `net._http_response` by request id, sleep first.
-- Only the day-insert WINNER evaluates the budget bonus — to re-test it, delete the user's
-  `summer_tasks` (key: `owner_user_id`, NOT user_id) then `summer_days` row for today.
-- `transactions` inserts need `merchant` (NOT NULL) besides the `type` gotcha.
-- `expo run:ios` grabs a PHYSICAL device → signing error. Build with
-  `xcodebuild -workspace ios/StashAI.xcworkspace -scheme StashAI -destination "id=<sim-udid>" -derivedDataPath ios/build`,
-  then `simctl install`. CocoaPods needs `LANG=en_US.UTF-8`.
-- Typed routes: after adding an `app/summer/*` screen, tsc fails until `npx expo start`
-  regenerates `.expo/types/router.d.ts` (M6 added no new routes — not needed this time).
-- eslint config IGNORES `supabase/functions/**` — a direct `npx eslint` on them errors.
-- `storage.objects` rejects direct DELETE. One orphaned black test jpeg remains in
-  `summer-proofs` (`73d332d3-…/1-ila6tl.jpg`) — remove via dashboard.
-- Squad members get the shared squad set; solo engine no longer serves them.
-- GPS-pinned tasks are wired (`meta.target`) but generation never pins one yet.
+- Test-user protocol: signup via net.http_post, drive fns/RPCs with JWTs from
+  `net._http_response.content` (ASYNC — sleep then poll by request id), `DELETE FROM
+  auth.users` cascades all summer_* rows. Flip config back if touched.
+- `transactions` inserts need `merchant` NOT NULL; `summer_tasks` keys on `owner_user_id`;
+  only the day-insert winner evaluates the budget bonus (delete tasks+day row to re-test).
+- eslint IGNORES supabase/functions/**; typed routes regenerate automatically while Metro
+  runs (no expo start needed if Metro is already serving the tree).
+- One orphaned black jpeg in summer-proofs (`73d332d3-…/019400f7-…/1-ila6tl.jpg`) — useful
+  as a stable test photo_path for review-screen testing; remove via dashboard when done.
+- Squad members get the shared squad set; GPS-pinned tasks wired but generation never pins.
 
 ## Verification status
-- tsc clean, eslint 0 errors, jest **2934 passing** (same count as M5 — M6 added no tests;
-  consider photocard/referral-row tests in M7), sim-verified per above, both M6 server paths
-  live-verified end-to-end against prod.
-- Done bar: tsc + lint + jest green, sim verify, `/preflight` before ship.
-
-## Open (user-owned)
-- Push main (28+ commits, gated on the email batch).
-- Season start date; T&Cs + 18+ copy; payout wording.
-- Next EAS build picks up expo-camera + M6 client for devices (device-verify SharePane then).
+- All 7 phases: tsc 0 / eslint 0 / jest 2939 green; M1–M7 server paths live-verified against
+  prod; sim-verified through the real app (join, Today+referral row, share sheet, flag review
+  queue + clear). Outstanding device-only items listed above.

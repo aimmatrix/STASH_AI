@@ -27,6 +27,7 @@ import { EN_STRINGS, STRINGS } from './strings';
 import { BULK_TRANSLATIONS } from './bulkStrings';
 import { SUPPLEMENTAL_TRANSLATIONS } from './supplementalStrings';
 import { DIALOG_TRANSLATIONS } from './dialogStrings';
+import { SUMMER_TRANSLATIONS } from './summerStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -61,6 +62,11 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // Alert call site / placeholder prop instead of <Text>.
     const dialog = DIALOG_TRANSLATIONS[code];
     if (dialog) Object.assign(table, dialog);
+
+    // 5. Summer Challenge strings (M1–M7 feature sweep, 2026-08) — kept in
+    // their own module so the seasonal feature's copy stays greppable.
+    const summer = SUMMER_TRANSLATIONS[code];
+    if (summer) Object.assign(table, summer);
 
     return table;
 }
