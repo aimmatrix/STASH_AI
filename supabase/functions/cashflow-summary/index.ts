@@ -1,7 +1,7 @@
 import {
     AuthError,
     authErrorResponse,
-    requireProUser,
+    requireAuthenticatedUser,
 } from '../_shared/auth.ts';
 
 const ALLOWED_ORIGINS = [
@@ -1053,7 +1053,10 @@ Deno.serve(async (req: Request) => {
     let userIdForLog: string | null = null;
 
     try {
-        const ctx = await requireProUser(req);
+        // Auth only — safe-to-spend is a free-tier number (the dashboard shows it
+        // to everyone); the Pro gate here made every server consumer of the same
+        // math (Atlas context, summer-day) 402 for free users.
+        const ctx = await requireAuthenticatedUser(req);
         userIdForLog = ctx.user.id;
 
         let body: RequestBody = {};
