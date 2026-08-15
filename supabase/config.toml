@@ -428,3 +428,35 @@ entrypoint = "./functions/resend-webhook/index.ts"
 enabled = true
 verify_jwt = false
 entrypoint = "./functions/send-account-email/index.ts"
+
+# ── Summer Challenge (docs/SUMMER_CHALLENGE_SPEC.md) ─────────────────────────
+# All five declared up front (M1) so no later deploy can fall into the
+# undeclared-fn trap (verify_jwt silently defaults to true). The four user
+# functions authenticate in-code via requireAuthenticatedUser.
+
+[functions.summer-day]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/summer-day/index.ts"
+
+[functions.summer-submit]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/summer-submit/index.ts"
+
+[functions.summer-squad]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/summer-squad/index.ts"
+
+[functions.summer-leaderboard]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/summer-leaderboard/index.ts"
+
+# Cron-called Mon 00:05 Europe/London (Bearer LIFECYCLE_CRON_SECRET via
+# assertCronAuth) — the gateway must not demand a user JWT.
+[functions.summer-week-close]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/summer-week-close/index.ts"

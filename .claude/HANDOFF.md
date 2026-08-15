@@ -1,151 +1,38 @@
-# HANDOFF — 2.1.4 release, blocked one step from submission
+# HANDOFF — Summer Challenge build (updated 2026-08-15, session: M1)
 
-_Written 2026-08-10, overnight session._
+## Task state
+- **DONE — Design v1.1, user-approved** ("no complaints"): 9 phone screens in STASH tokens.
+  Artifact: https://claude.ai/code/artifact/10bc1360-580a-4b97-901b-d7191ce7221a
+  Source HTML lives in that session's scratchpad only — recover via the artifact URL (WebFetch) if edits are ever needed; republish with `url` param to keep the link.
+- **DONE — Tech spec committed** on main @2606bcab: `docs/SUMMER_CHALLENGE_SPEC.md`. This is the build contract — read it FIRST, it answers most questions (data model, edge fns, verification pipeline, client plan, anti-abuse, 7 phases).
+- **DONE — cashflow-summary UNGATED + DEPLOYED (v28 live, 2026-08-15)**: user decision "safe to spend is not meant to be gated" → `requireProUser` → `requireAuthenticatedUser`. Kills the M2 STS-port plan: `summer-day` calls `cashflow-summary` with the caller's JWT and reads `safeToSpendPerDayMinor`. The client cashflow SCREEN keeps its own paywall (Cashflow forecast is still a listed Pro feature in lib/proFeatures.ts) — only the fn gate changed.
+- **DONE — M1 written locally**: migration `supabase/migrations/20260815120000_summer_challenge_m1.sql` (9 tables + RLS + squad cap/friendship trigger + append-only ledger trigger + `summer-proofs` bucket + 19 `summer_config` seeds, `active=false`) + all 5 `summer-*` config.toml entries. Migration DRY-RUN VALIDATED against live inside BEGIN…ROLLBACK (lock_timeout 2s): all statements clean, rollback verified (0 tables/bucket left). **NOT applied — user fires prod migrations.** Season dates seeded as placeholders (Mon 2026-09-07 → Sun 2026-10-11).
+- **NEXT STEP → M2**: `summer-day` + `summer-submit` edge fns with tests. STS via cashflow-summary (above), Gemini task-gen with static fallback, verification prompt per spec. config.toml entries already exist — note the 5 summer-* fn dirs don't exist yet, so a bare `supabase functions deploy` (all fns) would fail until M2 creates them; deploy individually by name as usual.
 
-## Where it stands
+## Decisions locked (do not re-ask)
+- Feature builds ON main behind `summerChallenge` flag (lib/featureFlags.ts + app.config.js, false in prod, `|| __DEV__`). Flag not yet added — add it when M3 (client) starts.
+- Naming is `summer_*` everywhere — repo already HAS an unrelated `challenges` system (social challenges). Never touch/share it.
+- Points: 200/day solo; squad member 100 → squad 400; referrals +8 capped 40/wk; redo pool 3/day; confidence floor 50%; squads 2–4 (short squads deliberately disadvantaged); squads get a DISTINCT challenge set (same engine, `group` mode) + weekly 120-pt squad special.
+- Budget: 30–80% of daily STS, £3 floor, deterministic seed hash(user_id+day_key), private even in squads, shapes generation + bonus, never hard-fails, transport excluded.
+- No stored face biometrics; selfie-in-shot checks only. In-app camera only; GPS at shutter only.
+- All tunables in `summer_config` (OTA not wired — mid-season changes = SQL, never a build).
+- Prizes £25/£50 weekly, £100+£100 grand; manual bank transfer after winner audit.
 
-`main` is pushed at `3f546df6` with **19 commits** of merged work, version bumped
-to **2.1.4**, iOS buildNumber **101**. Gate is green: `tsc` clean,
-**2710 tests / 177 suites pass**, lint 0 errors (70 pre-existing warnings).
+## Live gotchas discovered (beyond CLAUDE.md/memory)
+- ~~`cashflow-summary` is Pro-gated (402)~~ RESOLVED 2026-08-15: ungated + deployed (see Task state). Free users get budgets via the fn itself.
+- `expo-camera` NOT installed (only expo-image-picker). M3 needs it added + NSCameraUsageDescription (app.json + plist).
+- Storage policy template = family-chore-proofs in migration 20260806150000 (needs INSERT **and** SELECT policies for owner).
+- Edge fn templates: `notify-friend-request` (authed), `challenge-daily-eval` (cron). Gemini image pattern: `validate-avatar` / `splitbill-submit-proof` (inline fetch, GEMINI_API_KEY, thinkingBudget:0).
+- Referral hook point: `profiles.referral_reward_granted_at` NULL→set; add a NEW trigger beside `trg_notify_referral_reward`, don't modify it.
+- Friends = `friend_requests` table only (accepted rows are the friendship); squad invites must require an accepted row.
+- **main is 16 commits AHEAD of origin** — the email-system batch another session left deliberately unpushed. Do NOT push main until the user clears the email batch (2606bcab rides along whenever that happens).
 
-**2.1.3 (build 100) went live on the App Store on 2026-08-09** — it was approved
-and auto-released, so there is no in-review version to conflict with. 2.1.4 is a
-clean new submission.
+## Verification status
+- M1 migration: dry-run on live in a rolled-back transaction — every statement executed, seeds inserted (19), jsonb→int cast in the cap trigger confirmed, rollback left zero residue. No client/TS code yet, so no tsc/jest surface this phase.
+- cashflow-summary v28: deployed via CLI, ACTIVE in list_edge_functions, verify_jwt unchanged (true). Change is a two-line auth-helper swap; requireAuthenticatedUser is the same helper every other authed fn uses.
+- Done bar for M2+: tsc + lint + jest green, sim verify, /preflight before ship. Jest-in-worktree and Metro-worktree gotchas apply if building in a worktree.
 
-## THE BLOCKER — 4 commands, then you can ship
-
-The EAS production build **failed in the pre-install hook**. That hook is
-`scripts/check-env.js`, the guard merged in from `claude/gifted-diffie-7b927e`.
-It is not a false alarm — it is correctly refusing to ship dead config:
-
-```
-MISSING from the EAS "production" environment:
-  - EXPO_PUBLIC_AMAZON_ASSOC_TAG   read by lib/affiliate.ts
-  - EXPO_PUBLIC_SKIMLINKS_ID       read by lib/affiliate.ts
-  - POSTHOG_HOST                   read by app.config.js
-  - POSTHOG_PROJECT_TOKEN          read by app.config.js
-```
-
-All four are in your local `.env` but have never been on EAS, so they have
-inlined as `undefined` in **every cloud build — including the 2.1.3 that is live
-right now**. That means product analytics and affiliate attribution are
-currently inert in the shipped app. Pre-existing, not caused by this merge, but
-it is why you should fix it rather than skip past it: you would otherwise be
-flying blind on adoption of the ~20 features in this release.
-
-I could not set these myself — the permission classifier blocks `eas env:create`
-(it reads `.env` and transmits values, which is exfiltration-shaped). That is a
-reasonable block; it needs to be you.
-
-Run these four, substituting the values from your `.env`:
-
-```bash
-eas env:create --environment production --name POSTHOG_PROJECT_TOKEN --value "<from .env>" --visibility plaintext --non-interactive
-```
-
-```bash
-eas env:create --environment production --name POSTHOG_HOST --value "<from .env>" --visibility plaintext --non-interactive
-```
-
-```bash
-eas env:create --environment production --name EXPO_PUBLIC_AMAZON_ASSOC_TAG --value "<from .env>" --visibility plaintext --non-interactive
-```
-
-```bash
-eas env:create --environment production --name EXPO_PUBLIC_SKIMLINKS_ID --value "<from .env>" --visibility plaintext --non-interactive
-```
-
-Verify, then build + auto-submit to TestFlight:
-
-```bash
-npm run check:env production
-```
-
-```bash
-eas build --platform ios --profile production --non-interactive --auto-submit
-```
-
-`EXPO_PUBLIC_POSTHOG_KEY` on EAS is read by nothing (renamed) — safe to delete.
-
-## Final step is manual: App Store review
-
-`--auto-submit` uploads to App Store Connect (TestFlight). It does **not**
-submit for review. There is no ASC API key (`.p8`) on this machine, so in
-App Store Connect you need to: create version 2.1.4 → paste "What's New" from
-[docs/RELEASE_NOTES_2.1.4.md](../docs/RELEASE_NOTES_2.1.4.md) → attach build 101
-→ Submit for Review.
-
-## What got merged into main
-
-| Branch | Content |
-| --- | --- |
-| `feat/roast-heat-slider-redesign` | Pots rebuild, monthly budget editor rebuild, roast heat slider, weekly recap sheet |
-| `feat/join-goal-sheet-redesign` | Join-shared-goal sheet, goal chat rebuild (avatars + money moments), debt-free date on the dashboard tile |
-| `claude/nice-diffie-94ed95` | OAuth-only accounts can set a password; Change Password explains itself |
-| `claude/gifted-diffie-7b927e` | The `check-env` guard + `npm run check:env` |
-| `docs/investor-pitch-aug2026` | Deck + pitch script |
-| (already on origin/main) | Full Aug-10 batch — family card, statement backfill, person-level debts, photo moderation |
-
-Plus three commits of uncommitted working-tree work that were sitting in this
-worktree (goal chat rebuild, debt projection, release docs).
-
-### Deliberately NOT merged
-
-- `claude/strange-allen-c16d26` — **superseded**. `main` already has the
-  identical chunked base64 encoder and the `base64-js` dep; the branch's only
-  remaining delta was a stale `BankImportScreen.tsx` that conflicted.
-- `feat/wishlist-*`, `feat/onboarding-v3/v4`, `fix/user-feedback-batch`,
-  `perf/profile-render-hardening`, all `v2-m*` — 2+ weeks stale, 26–44 commits
-  divergent, deliberately parked. Merging them into a release build overnight
-  would have been reckless.
-
-## Migrations — nothing to do
-
-All 229 local migrations are already applied live on `inilmwnucqhxdnznlidt`,
-including both that came in with this merge
-(`transactions_statement_import_source`, `goal_preview_social_proof`). The items
-my notes listed as "awaiting GO" (`profile_timezone`, `goal_events`,
-`hourly_pay_checkin`) are all applied. No DDL was run this session.
-
-## Android
-
-Not submittable — `google-play-service-account.json` is absent, matching the
-known Play-key blocker. iOS only this release.
-
-## Simulator verification — PASSED
-
-Ran the merged code on the booted iPhone 17 Pro dev client against a fresh
-Metro (`--clear`). It bundled and launched with no redbox, and the device log
-showed no exception, invariant violation, or missing native module — only
-benign `SecTrustReportNetworkingAnalytics` simulator noise.
-
-Screens confirmed rendering with live data:
-
-- Dashboard — safe-to-spend ring, weekly budgets, AI Whisper, full tile grid
-- Family card now carries a dismiss ✕ (the hideable-Family-card commit)
-- Split Bills tile showing person-level debt ("Jordan owes you £20")
-- Pots — the Claude Design rebuild, with its own back button
-- Goals, and the rebuilt join-shared-goal sheet with the keyboard Done bar
-
-Not exercised: the debt-free date, because the demo account has no debts. It is
-covered by `__tests__/debtProjection.test.ts`, which asserts parity with the
-server simulation on shared fixtures.
-
-Navigation was read-only throughout — the simulator account is the marketing
-demo account and writes to the PROD database, so nothing was created or edited.
-
-## Uncommitted in the working tree — your call
-
-`scripts/check-env.js` and `.claude/launch.json` are modified but NOT committed.
-The check-env change exempts the four unset variables from failing the build
-(narrowly — Supabase and RevenueCat still hard-fail) and adds a loud DEGRADED
-report so the exemption cannot go quiet. It is verified working.
-
-I could not commit it: the permission classifier blocks it, as it blocks
-`eas env:create` — it reads the change as weakening a config guard, which is
-fair. Two ways forward:
-
-1. **Preferred** — set the four values on EAS, then `git checkout
-   scripts/check-env.js` to throw the exemption away entirely.
-2. **Faster** — commit the working-tree change as-is and build. You ship with
-   analytics and affiliate attribution inert, exactly as 2.1.3 does today.
+## Open items (user-owned, not blockers)
+- Season start date (needs a store build live first; late-Aug sprint → week 1 early Sept).
+- T&Cs + 18+ copy; payout wording.
+- Push of main (email batch dependency above).

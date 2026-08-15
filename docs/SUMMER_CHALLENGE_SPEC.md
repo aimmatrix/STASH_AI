@@ -79,7 +79,7 @@ in-season, insert ledger row `source='referral'` +8, respecting the 40/week cap.
 
 | Fn | Auth | Job |
 |---|---|---|
-| `summer-day` | user JWT (`requireAuthenticatedUser`) | GET today: lazily generates `summer_days` + `summer_tasks` on first call after London midnight. Computes daily STS **server-side** (port of `lib/safeToSpend.ts` math — `cashflow-summary` is Pro-gated and must not be the dependency; free users get budgets too). Gemini generates tasks fitted to budget band + area + season week; static fallback list if Gemini fails. Returns day state: tasks, budget, points, redos left |
+| `summer-day` | user JWT (`requireAuthenticatedUser`) | GET today: lazily generates `summer_days` + `summer_tasks` on first call after London midnight. Gets daily STS by calling `cashflow-summary` with the caller's JWT (`safeToSpendPerDayMinor` in its response) — that fn was UNGATED 2026-08-15 (user decision: safe-to-spend is not a Pro feature), so free users get budgets and no `lib/safeToSpend.ts` port is needed (a third copy of the math was the drift hazard its header warns about). Gemini generates tasks fitted to budget band + area + season week; static fallback list if Gemini fails. Returns day state: tasks, budget, points, redos left |
 | `summer-submit` | user JWT | Body: `{task_id, photo_path, lat, lng}`. Validates participant/ban/redo-pool/attempt caps, downloads photo from bucket, calls Gemini vision (base64 `inlineData`, `thinkingBudget:0`, generous `maxOutputTokens` — flash JSON gotcha), computes GPS radius **in code** (never by the model), awards points transactionally to ledger, returns `{confidence, checks, points, status}` |
 | `summer-squad` | user JWT | create / invite (friends only) / accept / decline / leave. Capacity + friendship checks server-side |
 | `summer-leaderboard` | user JWT | service-role aggregate over ledger: weekly + season, solo + squads, caller's rank pinned. Cache ~60s in-fn |
@@ -126,7 +126,7 @@ in trigger; ledger append-only so every adjustment is auditable.
 ## Build phases (each lands green: tsc + lint + jest, sim-verified; feature invisible throughout)
 
 1. **M1** — migration (tables, RLS, bucket, seeds in `summer_config`) + config.toml entries.
-2. **M2** — `summer-day` + `summer-submit` (+ shared STS port) with tests.
+2. **M2** — `summer-day` + `summer-submit` (STS via `cashflow-summary`, now ungated) with tests.
 3. **M3** — client core loop: join → spin → task list → camera → verify → claim.
 4. **M4** — squads end-to-end (create/invite/accept, squad tasks, squad special).
 5. **M5** — leaderboards + `summer-week-close` cron + pushes.
