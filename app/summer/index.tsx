@@ -125,6 +125,8 @@ export default function SummerHubScreen() {
                         claimNote={claimNote}
                         onBack={() => router.back()}
                         onTaskPress={onTaskPress}
+                        onLeaderboard={() => router.push('/summer/leaderboard')}
+                        onSquad={() => router.push('/summer/squad')}
                     />
                 ) : (
                     <Landing
@@ -231,13 +233,15 @@ function Prize({ amount, label, gold }: { amount: string; label: string; gold?: 
 // ── Today (joined) ──────────────────────────────────────────────────────────
 
 function TodayView({
-    state, claimingId, claimNote, onBack, onTaskPress,
+    state, claimingId, claimNote, onBack, onTaskPress, onLeaderboard, onSquad,
 }: {
     state: SummerDayResponse;
     claimingId: string | null;
     claimNote: string | null;
     onBack: () => void;
     onTaskPress: (task: SummerTask) => void;
+    onLeaderboard: () => void;
+    onSquad: () => void;
 }) {
     const day = state.day!;
     const tasks = state.tasks ?? [];
@@ -285,6 +289,14 @@ function TodayView({
                 <View style={styles.chip}>
                     <Text style={styles.chipText}>{t('Redos left')}: {day.redos_left}</Text>
                 </View>
+                <Pressable onPress={onLeaderboard} style={styles.chip}>
+                    <Text style={styles.chipText}>🏆 {t('Leaderboard')}</Text>
+                </Pressable>
+                {state.mode === 'squad' ? (
+                    <Pressable onPress={onSquad} style={styles.chip}>
+                        <Text style={styles.chipText}>👥 {t('Squad')}</Text>
+                    </Pressable>
+                ) : null}
             </View>
 
             <View style={styles.card}>

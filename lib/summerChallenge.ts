@@ -269,6 +269,38 @@ export const declineSquadInvite = (squadId: string) =>
     squadAction<{ ok: true }>({ action: 'decline', squad_id: squadId });
 export const leaveSquad = (squadId: string) => squadAction<{ ok: true }>({ action: 'leave', squad_id: squadId });
 
+// ── Leaderboard ─────────────────────────────────────────────────────────────
+
+export interface BoardRow {
+    rank: number;
+    name: string;
+    points: number;
+    is_you: boolean;
+}
+
+export interface BoardSlice {
+    top: BoardRow[];
+    you: { rank: number; name: string; points: number } | null;
+}
+
+export interface LeaderboardResponse {
+    active: boolean;
+    scope: 'week' | 'season';
+    week_key: string;
+    solo: BoardSlice;
+    squads: BoardSlice;
+    mode: 'solo' | 'squad' | null;
+}
+
+export async function fetchLeaderboard(scope: 'week' | 'season'): Promise<LeaderboardResponse> {
+    const { data, error } = await supabase.functions.invoke<LeaderboardResponse>('summer-leaderboard', {
+        body: { scope },
+    });
+    if (error) throw new Error(messageOf(error));
+    if (!data) throw new Error('Empty response from summer-leaderboard');
+    return data;
+}
+
 // ── Small display helpers ───────────────────────────────────────────────────
 
 /** "£7.50" — challenge budgets are minor-unit ints; GBP-first competition. */
