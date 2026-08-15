@@ -1,4 +1,4 @@
-# HANDOFF — Summer Challenge build (updated 2026-08-15, session: M1+M2)
+# HANDOFF — Summer Challenge build (updated 2026-08-15, session: M1+M2+M3)
 
 ## Task state
 - **DONE — Design v1.1, user-approved** ("no complaints"): 9 phone screens in STASH tokens.
@@ -13,8 +13,10 @@
   - `summer-submit` (deployed): full anti-abuse chain, Gemini vision verdict (API safety blocks fail CLOSED as recapture-level flags; infra failure = 502, nothing recorded), scoring via summerLogic.
   - Migration `20260815143000_summer_m2_meta_award_rpc.sql` APPLIED: `summer_tasks.meta` jsonb (action rules + optional GPS target) + `summer_submit_award` RPC (service-role ONLY, verified via has_function_privilege) — one transaction for attempt insert, redo pool, best-of-attempts delta, daily cap, serialized on the day-row lock.
   - **Live integration test** (throwaway auth user via signup, pg_net calls, deleted after; config flipped and RESTORED): day gen → 5 Gemini tasks summing 200 on a correct free-day (new user, no STS); claim gated 0/3 → +50 award via RPC; duplicate claim 409; missing photo 404. Cascade cleanup verified (0 rows left everywhere).
-- **NEXT STEP → M3** (client core loop: join → spin → task list → camera → verify → claim, behind `summerChallenge` flag) or M4 (squads). M3 needs `expo-camera` added + NSCameraUsageDescription. Note: `summer-squad`, `summer-leaderboard`, `summer-week-close` dirs still don't exist — bare `supabase functions deploy` (all) fails; deploy by name.
-- GOTCHA for M4: squad members currently get the SOLO task engine at the 100-pt member cap (summer-day comment marks the spot); squad coordination sets + weekly special are M4. GPS-pinned tasks are wired (meta.target {lat,lng,radius_m}) but generation never pins one yet.
+- **DONE — M3 client core loop (committed)**: `summerChallenge` flag (app.config.js + lib/featureFlags.ts, `|| __DEV__`), `lib/summerChallenge.ts` data layer, screens `app/summer/{index,join,camera,result}.tsx` (registered in app/_layout.tsx), expo-camera ~17.0.10 + NSCameraUsageDescription + plugin in app.json (location string extended for capture-time checks). Sim-verified LIVE end-to-end with the demo account (config flipped + restored, all test rows deleted): landing honours server kill switch; join writes participant row; Today shows 5 real Gemini tasks summing 200 + free-day chip; action claim gates 0/3; camera fallback card renders on the stale dev client. Typed routes were regenerated (.expo/types) — if tsc complains about '/summer/*' routes in a fresh checkout, run `npx expo start` once.
+- **NEXT STEP → new dev/EAS build** (expo-camera is a native module — camera flow is dead until a rebuild; sim has no camera anyway, so REAL capture verify needs a device build), then **M4 squads** (summer-squad fn + client; squad members currently run the SOLO task engine at the 100-pt member cap — summer-day comment marks the spot; squad coordination sets + weekly special are M4) or **M5 leaderboards/cron**. `summer-squad`/`summer-leaderboard`/`summer-week-close` dirs still don't exist — deploy fns BY NAME only.
+- GOTCHA: GPS-pinned tasks are wired end-to-end (meta.target {lat,lng,radius_m}) but generation never pins one yet.
+- Dev-only cosmetic: opening the camera screen on a dev client WITHOUT the expo-camera native module shows a LogBox "Cannot find native module ExpoCamera" overlay on top of the (correctly rendered) fallback card — expo-modules-core reports the error even though the lazy-require catch handles it. Gone in release builds and gone once the client is rebuilt.
 
 ## Decisions locked (do not re-ask)
 - Feature builds ON main behind `summerChallenge` flag (lib/featureFlags.ts + app.config.js, false in prod, `|| __DEV__`). Flag not yet added — add it when M3 (client) starts.
