@@ -15,6 +15,8 @@ import {
     scoreSubmission,
     seasonWeekNumber,
     spinBudgetMinor,
+    squadSpecialFor,
+    staticFallbackSquadTasks,
     staticFallbackTasks,
     SUMMER_CONFIG_DEFAULTS,
     validateGeneratedTasks,
@@ -263,6 +265,60 @@ describe('rescalePoints', () => {
         const out = rescalePoints([t(0), t(0), t(0), t(0), t(0)], 200);
         expect(out.reduce((s, x) => s + x.max_points, 0)).toBe(200);
         expect(out.every((x) => x.max_points > 0)).toBe(true);
+    });
+});
+
+describe('squad mode', () => {
+    const geminiTask = (over: Record<string, unknown> = {}) => ({
+        title: 'Squad sunset shot', emoji: '🌇', kind: 'photo', difficulty: 2,
+        max_points: 25, area_hint: null, band_lo_minor: null, band_hi_minor: null, rule: null,
+        ...over,
+    });
+
+    it('squad validation rejects action tasks and strips any spend band', () => {
+        expect(validateGeneratedTasks(
+            [geminiTask(), geminiTask(), geminiTask(), geminiTask(), geminiTask({ kind: 'action' })],
+            cfg, 100, 5000, 'squad',
+        )).toBeNull();
+        const withBand = validateGeneratedTasks(
+            [geminiTask({ band_lo_minor: 100, band_hi_minor: 900 }), geminiTask(), geminiTask(), geminiTask(), geminiTask({ kind: 'selfie' })],
+            cfg, 100, 5000, 'squad',
+        );
+        expect(withBand![0].band_lo_minor).toBeNull();
+        expect(withBand![0].band_hi_minor).toBeNull();
+        expect(withBand!.reduce((s, t) => s + t.max_points, 0)).toBe(100);
+    });
+
+    it('squad_special demands the whole squad in frame', () => {
+        const base = {
+            kind: 'squad_special' as const, maxPoints: 120,
+            gps: { lat: 51.5, lng: -0.12 }, target: null, minPeople: 3,
+        };
+        expect(scoreSubmission({ ...base, verdict: verdict({ people_count: 2 }) }, cfg).status).toBe('flagged');
+        const ok = scoreSubmission({ ...base, verdict: verdict({ scene_match: 90, people_count: 3 }) }, cfg);
+        expect(ok.status).toBe('approved');
+        expect(ok.points).toBe(108); // 90% × 120
+        expect(ok.checks.people_needed).toBe(3);
+    });
+
+    it('squad fallback set is deterministic, budget-free, photo/selfie only, sums to the cap', () => {
+        const a = staticFallbackSquadTasks('squad-1', '2026-09-08', cfg, 100);
+        const b = staticFallbackSquadTasks('squad-1', '2026-09-08', cfg, 100);
+        expect(a).toEqual(b);
+        expect(a).toHaveLength(cfg.tasksPerDay);
+        expect(a.reduce((s, t) => s + t.max_points, 0)).toBe(100);
+        expect(a.every((t) => t.kind === 'photo' || t.kind === 'selfie')).toBe(true);
+        expect(a.every((t) => t.band_lo_minor === null && t.band_hi_minor === null)).toBe(true);
+    });
+
+    it('squadSpecialFor is stable per squad+week and varies across weeks', () => {
+        const w1 = squadSpecialFor('squad-1', '2026-09-07');
+        expect(squadSpecialFor('squad-1', '2026-09-07')).toEqual(w1);
+        const titles = new Set(
+            ['2026-09-07', '2026-09-14', '2026-09-21', '2026-09-28', '2026-10-05']
+                .map((w) => squadSpecialFor('squad-1', w).title),
+        );
+        expect(titles.size).toBeGreaterThan(1);
     });
 });
 

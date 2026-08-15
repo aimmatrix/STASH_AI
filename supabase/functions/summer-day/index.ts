@@ -27,6 +27,8 @@ import {
     parseSummerConfig,
     seasonWeekNumber,
     spinBudgetMinor,
+    squadSpecialFor,
+    staticFallbackSquadTasks,
     staticFallbackTasks,
     validateGeneratedTasks,
     weekKeyFor,
@@ -98,6 +100,28 @@ async function fetchDailyStsMinor(req: Request): Promise<number | null> {
 
 // ── Gemini task generation (static fallback on ANY failure) ──────────────────
 
+// Squad prompt: budget-FREE by contract (member budgets are private — a shared
+// task must never encode one) and photo/selfie only (claims check personal app
+// data, wrong for shared tasks).
+function buildSquadTaskPrompt(cfg: SummerConfig, weekNo: number, dailyMax: number): string {
+    return [
+        'You generate daily coordination tasks for a SQUAD (2-4 friends) in a money-saving summer competition.',
+        `Season week ${weekNo} of 5. Every member completes each task individually and submits their own photo.`,
+        `Return STRICT JSON only: an array of exactly ${cfg.tasksPerDay} tasks, each`,
+        '{"title": string (imperative, fun, ≤90 chars), "emoji": one emoji, "kind": "photo"|"selfie",',
+        ' "difficulty": 1|2|3, "max_points": int, "area_hint": short string or null,',
+        ' "band_lo_minor": null, "band_hi_minor": null, "rule": null}.',
+        'Rules:',
+        `- max_points across the array must sum to ${dailyMax}.`,
+        '- Every task must be FREE — no spending, no purchases, band fields always null.',
+        '- Tasks should feel coordinated (same theme for the squad) but each member can do them alone in their own town.',
+        '- kind "selfie": the member must be in frame. kind "photo": a scene/object shot.',
+        '- Doable in a UK town on an ordinary day, outdoors-leaning, safe, verifiable from a single photo.',
+        '- No tasks involving strangers, alcohol, driving, or anything unsafe.',
+        'JSON array only. No markdown, no commentary.',
+    ].join('\n');
+}
+
 function buildTaskPrompt(
     cfg: SummerConfig,
     budgetMinor: number,
@@ -134,18 +158,22 @@ async function generateTasksWithGemini(
     currency: string,
     weekNo: number,
     dailyMax: number,
+    mode: 'solo' | 'squad' = 'solo',
 ): Promise<GeneratedTask[] | null> {
     const apiKey = Deno.env.get('GEMINI_API_KEY');
     if (!apiKey) return null;
     try {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${apiKey}`;
+        const prompt = mode === 'squad'
+            ? buildSquadTaskPrompt(cfg, weekNo, dailyMax)
+            : buildTaskPrompt(cfg, budgetMinor, currency, weekNo, dailyMax);
         const res = await fetch(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 contents: [{
                     role: 'user',
-                    parts: [{ text: buildTaskPrompt(cfg, budgetMinor, currency, weekNo, dailyMax) }],
+                    parts: [{ text: prompt }],
                 }],
                 generationConfig: {
                     temperature: 0.9,
@@ -164,7 +192,7 @@ async function generateTasksWithGemini(
         const data = await res.json();
         const text = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
         const parsed = JSON.parse(text);
-        return validateGeneratedTasks(parsed, cfg, dailyMax, budgetMinor);
+        return validateGeneratedTasks(parsed, cfg, dailyMax, budgetMinor, mode);
     } catch (err) {
         console.error('[summer-day] gemini task-gen failed:', err instanceof Error ? err.message : String(err));
         return null;
@@ -192,6 +220,7 @@ async function ensureDay(
     dayKey: string,
     cfg: SummerConfig,
     dailyMax: number,
+    mode: 'solo' | 'squad',
 ): Promise<DayRow> {
     const { data: existing } = await serviceClient
         .from('summer_days')
@@ -229,6 +258,10 @@ async function ensureDay(
         }
     }
     if (!day) throw new Error('summer_days row unavailable after upsert');
+
+    // Squad members share the SQUAD task set (ensureSquadTasks) — the personal
+    // day row above still carries their private budget + redo pool.
+    if (mode === 'squad') return day;
 
     // Task generation: the insert winner generates; a stale empty day (winner
     // crashed mid-generation >2 min ago) may be repaired by any caller.
@@ -274,6 +307,93 @@ async function ensureDay(
     return day;
 }
 
+// ── Squad task set (shared rows; first member after midnight generates) ──────
+
+async function ensureSquadTasks(
+    serviceClient: ServiceClient,
+    squadId: string,
+    dayKey: string,
+    weekKey: string,
+    cfg: SummerConfig,
+    memberDailyMax: number,
+): Promise<void> {
+    const { data: lockRow } = await serviceClient
+        .from('summer_squad_days')
+        .upsert(
+            { squad_id: squadId, day_key: dayKey },
+            { onConflict: 'squad_id,day_key', ignoreDuplicates: true },
+        )
+        .select('squad_id, generated_at')
+        .maybeSingle();
+    const wonInsert = !!lockRow;
+
+    const { count } = await serviceClient
+        .from('summer_tasks')
+        .select('id', { count: 'exact', head: true })
+        .eq('squad_id', squadId)
+        .eq('day_key', dayKey)
+        .neq('kind', 'squad_special');
+
+    let stale = false;
+    if (!wonInsert) {
+        const { data: existing } = await serviceClient
+            .from('summer_squad_days')
+            .select('generated_at')
+            .eq('squad_id', squadId).eq('day_key', dayKey)
+            .maybeSingle();
+        stale = existing ? Date.now() - Date.parse(existing.generated_at) > 2 * 60_000 : false;
+    }
+
+    if ((count ?? 0) === 0 && (wonInsert || stale)) {
+        const weekNo = seasonWeekNumber(dayKey, cfg);
+        const fromGemini = await generateTasksWithGemini(cfg, 0, 'GBP', weekNo, memberDailyMax, 'squad');
+        const generated = fromGemini ?? staticFallbackSquadTasks(squadId, dayKey, cfg, memberDailyMax);
+        const rows = generated.map((t) => ({
+            day_key: dayKey,
+            squad_id: squadId,
+            title: t.title,
+            emoji: t.emoji,
+            kind: t.kind,
+            difficulty: t.difficulty,
+            max_points: t.max_points,
+            area_hint: t.area_hint,
+            budget_band_minor: null,
+            generated_by: fromGemini ? 'gemini' : 'static',
+            meta: {},
+        }));
+        const { error: insErr } = await serviceClient.from('summer_tasks').insert(rows);
+        if (insErr) console.error('[summer-day] squad task insert failed:', insErr.message);
+    }
+
+    // Weekly squad special — one per squad per week, deterministic static pick
+    // so a Gemini outage can never cost the 120-point ritual. Doable all week.
+    const weekEnd = addDaysToKey(weekKey, 6);
+    const { count: specialCount } = await serviceClient
+        .from('summer_tasks')
+        .select('id', { count: 'exact', head: true })
+        .eq('squad_id', squadId)
+        .eq('kind', 'squad_special')
+        .gte('day_key', weekKey)
+        .lte('day_key', weekEnd);
+    if ((specialCount ?? 0) === 0 && (wonInsert || stale)) {
+        const special = squadSpecialFor(squadId, weekKey);
+        const { error: spErr } = await serviceClient.from('summer_tasks').insert({
+            day_key: dayKey,
+            squad_id: squadId,
+            title: special.title,
+            emoji: special.emoji,
+            kind: 'squad_special',
+            difficulty: 3,
+            max_points: cfg.squadSpecialPoints,
+            area_hint: special.area_hint,
+            budget_band_minor: null,
+            generated_by: 'static',
+            meta: {},
+        });
+        if (spErr) console.error('[summer-day] squad special insert failed:', spErr.message);
+    }
+}
+
 // ── Handler ──────────────────────────────────────────────────────────────────
 
 Deno.serve(async (req: Request) => {
@@ -317,24 +437,34 @@ Deno.serve(async (req: Request) => {
             }, 200, req);
         }
 
-        // Squad members score toward the squad cap; squad TASK generation
-        // (coordination set + weekly special) lands in M4 — until then squad
-        // members get the solo task engine at the member cap.
-        const dailyMax = participant.mode === 'squad' ? cfg.dailyMaxSquadMember : cfg.dailyMaxSolo;
+        const isSquad = participant.mode === 'squad' && !!participant.squad_id;
+        const dailyMax = isSquad ? cfg.dailyMaxSquadMember : cfg.dailyMaxSolo;
+        const mode: 'solo' | 'squad' = isSquad ? 'squad' : 'solo';
 
-        const day = await ensureDay(req, serviceClient, user.id, dayKey, cfg, dailyMax);
+        const day = await ensureDay(req, serviceClient, user.id, dayKey, cfg, dailyMax, mode);
         const weekKey = weekKeyFor(dayKey);
+        if (isSquad) {
+            await ensureSquadTasks(serviceClient, participant.squad_id, dayKey, weekKey, cfg, dailyMax);
+        }
 
         if (body.action === 'claim') {
             return await handleClaim(req, serviceClient, user.id, body.task_id, day, dayKey, weekKey, participant, dailyMax);
         }
 
-        const { data: taskRows } = await serviceClient
+        // Solo: personal set. Squad: today's shared set + this week's special
+        // (the special stays submittable all week, whatever day it was minted).
+        const taskQuery = serviceClient
             .from('summer_tasks')
-            .select('id, title, emoji, kind, difficulty, max_points, area_hint, budget_band_minor, meta')
-            .eq('owner_user_id', user.id)
-            .eq('day_key', dayKey)
-            .order('max_points', { ascending: true });
+            .select('id, title, emoji, kind, difficulty, max_points, area_hint, budget_band_minor, meta');
+        const { data: taskRows } = isSquad
+            ? await taskQuery
+                .eq('squad_id', participant.squad_id)
+                .or(`and(day_key.eq.${dayKey},kind.neq.squad_special),and(kind.eq.squad_special,day_key.gte.${weekKey},day_key.lte.${addDaysToKey(weekKey, 6)})`)
+                .order('max_points', { ascending: true })
+            : await taskQuery
+                .eq('owner_user_id', user.id)
+                .eq('day_key', dayKey)
+                .order('max_points', { ascending: true });
         const tasksRes = { data: taskRows };
 
         const [subsRes, dayPointsRes, weekPointsRes] = await Promise.all([
@@ -417,10 +547,14 @@ async function handleClaim(
 
     const { data: task } = await serviceClient
         .from('summer_tasks')
-        .select('id, owner_user_id, day_key, kind, max_points, meta')
+        .select('id, owner_user_id, squad_id, day_key, kind, max_points, meta')
         .eq('id', id)
         .maybeSingle();
-    if (!task || task.owner_user_id !== userId) return json({ error: 'Task not found' }, 404, req);
+    const ownsTask = !!task && (
+        task.owner_user_id === userId ||
+        (task.owner_user_id === null && !!task.squad_id && task.squad_id === participant.squad_id)
+    );
+    if (!ownsTask) return json({ error: 'Task not found' }, 404, req);
     if (task.day_key !== dayKey) return json({ error: 'Task is not from today' }, 409, req);
     if (task.kind !== 'action') return json({ error: 'Only action tasks can be claimed — submit a photo instead' }, 400, req);
 

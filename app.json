@@ -24,7 +24,7 @@
           "instagram-stories",
           "snapchat"
         ],
-        "NSCameraUsageDescription": "Stash AI uses the camera only to capture Summer Challenge photo proofs \u2014 gallery uploads are not part of challenges."
+        "NSCameraUsageDescription": "Stash AI uses your camera to take a profile picture, snap documents, and capture Summer Challenge photo proofs. Challenge proofs must be shot live \u2014 gallery uploads are not part of challenges."
       },
       "bundleIdentifier": "com.ammadd04.stashai",
       "buildNumber": "106",
@@ -248,7 +248,7 @@
         "expo-image-picker",
         {
           "photosPermission": "Stash AI needs access to your photos so you can add a profile picture and attach receipts, tickets, and documents to your goals.",
-          "cameraPermission": "Stash AI needs access to your camera so you can take a profile picture or snap a document to save."
+          "cameraPermission": "Stash AI uses your camera to take a profile picture, snap documents, and capture Summer Challenge photo proofs. Challenge proofs must be shot live \u2014 gallery uploads are not part of challenges."
         }
       ],
       [
@@ -261,7 +261,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Stash AI uses the camera only to capture Summer Challenge photo proofs \u2014 gallery uploads are not part of challenges."
+          "cameraPermission": "Stash AI uses your camera to take a profile picture, snap documents, and capture Summer Challenge photo proofs. Challenge proofs must be shot live \u2014 gallery uploads are not part of challenges."
         }
       ]
     ],

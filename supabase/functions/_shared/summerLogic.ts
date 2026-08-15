@@ -37,6 +37,7 @@ export interface SummerConfig {
     aiSuspicionThreshold: number; // ai_generated_suspicion above this → flagged
     captureWindowMinutes: number;
     gpsRadiusMeters: number;
+    squadSpecialPoints: number;
 }
 
 export const SUMMER_CONFIG_DEFAULTS: SummerConfig = {
@@ -52,6 +53,7 @@ export const SUMMER_CONFIG_DEFAULTS: SummerConfig = {
     aiSuspicionThreshold: 60,
     captureWindowMinutes: 10,
     gpsRadiusMeters: 150,
+    squadSpecialPoints: 120,
 };
 
 /** Rows straight from `select key, value from summer_config`. */
@@ -91,7 +93,26 @@ export function parseSummerConfig(
         aiSuspicionThreshold: num('ai_suspicion_threshold', d.aiSuspicionThreshold),
         captureWindowMinutes: num('capture_window_minutes', d.captureWindowMinutes),
         gpsRadiusMeters: num('gps_radius_meters', d.gpsRadiusMeters),
+        squadSpecialPoints: num('squad_special_points', d.squadSpecialPoints),
     };
+}
+
+/**
+ * The week's squad-special task, deterministically rotated per squad+week.
+ * Static by design: the special is the squad's shared ritual, and a Gemini
+ * outage must never cost a squad its 120-point week.
+ */
+const SQUAD_SPECIALS: { title: string; emoji: string; area_hint: string | null }[] = [
+    { title: 'Whole squad in one frame at a local landmark', emoji: '🏛️', area_hint: 'a landmark you all know' },
+    { title: 'Squad picnic on a blanket — everyone in shot', emoji: '🧺', area_hint: 'any park' },
+    { title: 'All of you mid-jump in front of something green', emoji: '🦘', area_hint: 'outdoors' },
+    { title: 'Squad sunset watch — every face visible', emoji: '🌇', area_hint: 'a good horizon' },
+    { title: 'Group shot with the best free view in town', emoji: '🌆', area_hint: 'viewpoint' },
+];
+
+export function squadSpecialFor(squadId: string, weekKey: string): { title: string; emoji: string; area_hint: string | null } {
+    const idx = hashSeed(`${squadId}|${weekKey}|special`) % SQUAD_SPECIALS.length;
+    return SQUAD_SPECIALS[idx];
 }
 
 // ── Day / week keys (Europe/London, competition-wide) ────────────────────────
@@ -228,6 +249,10 @@ export interface ScoreInput {
     gps: LatLng | null;
     /** Optional pinned location on the task (meta.target). */
     target: (LatLng & { radius_m?: number }) | null;
+    /** People required in frame. Defaults to 1 for selfie-gated kinds;
+     *  squad_special passes the squad's accepted head-count so "all members
+     *  in one photo" is enforced by arithmetic, not the model's judgement. */
+    minPeople?: number;
 }
 
 export interface ScoreResult {
@@ -244,7 +269,8 @@ export function scoreSubmission(input: ScoreInput, cfg: SummerConfig): ScoreResu
     const suspicion = clamp0to100(verdict.ai_generated_suspicion);
 
     const selfieRequired = kind === 'selfie' || kind === 'squad_special';
-    const selfieOk = !selfieRequired || (verdict.selfie_present && verdict.people_count >= 1);
+    const needed = Math.max(1, input.minPeople ?? 1);
+    const selfieOk = !selfieRequired || (verdict.selfie_present && verdict.people_count >= needed);
 
     let gpsCheck: 'ok' | 'no_target' | 'missing' | 'outside' = 'no_target';
     if (target) {
@@ -260,6 +286,7 @@ export function scoreSubmission(input: ScoreInput, cfg: SummerConfig): ScoreResu
         scene_match: sceneMatch,
         selfie_present: verdict.selfie_present,
         people_count: verdict.people_count,
+        people_needed: selfieRequired ? needed : undefined,
         screen_recapture: verdict.screen_recapture,
         ai_generated_suspicion: suspicion,
         gps: gpsCheck,
@@ -311,15 +338,21 @@ export interface GeneratedTask {
  * Validates a parsed Gemini task array. Returns null on ANY structural
  * problem — the caller falls back to the static list rather than trusting a
  * half-valid generation. Point totals are rescaled to exactly `dailyMax`.
+ *
+ * `mode` 'squad' is the group coordination set: photo/selfie only (claims are
+ * personal app-data checks, wrong for shared tasks) and always budget-free —
+ * member budgets are PRIVATE, so shared tasks must never encode one.
  */
 export function validateGeneratedTasks(
     parsed: unknown,
     cfg: SummerConfig,
     dailyMax: number,
     budgetMinor: number,
+    mode: 'solo' | 'squad' = 'solo',
 ): GeneratedTask[] | null {
     if (!Array.isArray(parsed) || parsed.length !== cfg.tasksPerDay) return null;
-    const KINDS: SummerTaskKind[] = ['photo', 'selfie', 'action'];
+    if (mode === 'squad') budgetMinor = 0;
+    const KINDS: SummerTaskKind[] = mode === 'squad' ? ['photo', 'selfie'] : ['photo', 'selfie', 'action'];
     const out: GeneratedTask[] = [];
 
     for (const raw of parsed) {
@@ -423,6 +456,33 @@ const STATIC_SPEND: StaticTaskDef[] = [
     { title: 'Treat a friend for less than half your budget', emoji: '🍦', kind: 'selfie', difficulty: 3, weight: 5, needsBudget: true, area_hint: 'anywhere social', rule: null },
     { title: 'Find the best value snack in town — prove it', emoji: '🥐', kind: 'photo', difficulty: 2, weight: 4, needsBudget: true, area_hint: 'high street', rule: null },
 ];
+
+/** Squad coordination fallback: budget-free photo/selfie tasks only. */
+export function staticFallbackSquadTasks(
+    squadId: string,
+    dayKey: string,
+    cfg: SummerConfig,
+    dailyMax: number,
+): GeneratedTask[] {
+    const pool = STATIC_FREE.filter((t) => t.kind !== 'action');
+    const seed = hashSeed(`${squadId}|${dayKey}|squad-static`);
+    const start = seed % pool.length;
+    const rotated = [...pool.slice(start), ...pool.slice(0, start)];
+    const tasks: GeneratedTask[] = rotated.slice(0, cfg.tasksPerDay).map((t) => ({
+        title: t.title,
+        emoji: t.emoji,
+        kind: t.kind,
+        difficulty: t.difficulty,
+        max_points: t.weight,
+        area_hint: t.area_hint,
+        band_lo_minor: null,
+        band_hi_minor: null,
+        rule: null,
+    }));
+    // The free pool holds more non-action tasks than tasksPerDay today; if it
+    // ever shrinks below, rescale still normalises whatever was picked.
+    return rescalePoints(tasks, dailyMax);
+}
 
 export function staticFallbackTasks(
     userId: string,

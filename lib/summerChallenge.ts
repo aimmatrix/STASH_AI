@@ -214,6 +214,61 @@ export async function submitSummerProof(input: SubmitProofInput): Promise<Summer
     return data;
 }
 
+// ── Squads ──────────────────────────────────────────────────────────────────
+
+export interface SquadMember {
+    user_id: string;
+    status: 'invited' | 'accepted';
+    profile: { id: string; username: string | null; full_name: string | null } | null;
+    week_points: number;
+    is_you: boolean;
+}
+
+export interface SquadState {
+    squad: {
+        id: string;
+        name: string;
+        created_by: string;
+        week_key: string;
+        week_points: number;
+        members: SquadMember[];
+    } | null;
+    invites: {
+        squad_id: string;
+        squad_name: string;
+        invited_by: { id: string; username: string | null; full_name: string | null } | null;
+    }[];
+}
+
+async function squadAction<T>(body: Record<string, unknown>): Promise<T> {
+    const { data, error } = await supabase.functions.invoke<T & { error?: string }>('summer-squad', { body });
+    if (error) {
+        const ctx = (error as { context?: Response }).context;
+        if (ctx && typeof ctx.json === 'function') {
+            try {
+                const parsed = (await ctx.json()) as { error?: string };
+                if (parsed?.error) throw new Error(parsed.error);
+            } catch (e) {
+                if (e instanceof Error && e.message) throw e;
+            }
+        }
+        throw new Error(messageOf(error));
+    }
+    if (!data) throw new Error('Empty response from summer-squad');
+    if ((data as { error?: string }).error) throw new Error((data as { error?: string }).error);
+    return data;
+}
+
+export const fetchSquadState = () => squadAction<SquadState>({ action: 'state' });
+export const createSquad = (name: string) => squadAction<{ ok: true; squad_id: string }>({ action: 'create', name });
+export const inviteToSquad = (squadId: string, inviteeId: string) =>
+    squadAction<{ ok: true }>({ action: 'invite', squad_id: squadId, invitee_id: inviteeId });
+export const acceptSquadInvite = (squadId: string) =>
+    squadAction<{ ok: true; squad_id: string }>({ action: 'accept', squad_id: squadId });
+export const declineSquadInvite = (squadId: string) =>
+    squadAction<{ ok: true }>({ action: 'decline', squad_id: squadId });
+export const leaveSquad = (squadId: string) => squadAction<{ ok: true }>({ action: 'leave', squad_id: squadId });
+
 // ── Small display helpers ───────────────────────────────────────────────────
 
 /** "£7.50" — challenge budgets are minor-unit ints; GBP-first competition. */

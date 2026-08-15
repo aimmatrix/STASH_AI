@@ -22,7 +22,6 @@ import {
     claimSummerTask,
     fetchSummerDay,
     formatBudgetMinor,
-    joinSummerSolo,
     msUntilLondonMidnight,
     type SummerDayResponse,
     type SummerTask,
@@ -36,7 +35,6 @@ export default function SummerHubScreen() {
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
-    const [joining, setJoining] = useState(false);
     const [claimingId, setClaimingId] = useState<string | null>(null);
     const [claimNote, setClaimNote] = useState<string | null>(null);
 
@@ -61,19 +59,6 @@ export default function SummerHubScreen() {
             if (isSummerChallengeEnabled()) void load();
         }, [load]),
     );
-
-    const onJoin = useCallback(async () => {
-        setJoining(true);
-        setErrorMsg(null);
-        try {
-            await joinSummerSolo();
-            await load();
-        } catch (e) {
-            setErrorMsg(e instanceof Error ? e.message : String(e));
-        } finally {
-            setJoining(false);
-        }
-    }, [load]);
 
     const onTaskPress = useCallback(async (task: SummerTask) => {
         if (!state?.day) return;
@@ -145,10 +130,9 @@ export default function SummerHubScreen() {
                     <Landing
                         state={state}
                         loading={loading}
-                        joining={joining}
                         onBack={() => router.back()}
                         onJoin={() => router.push('/summer/join')}
-                        onJoinDirect={onJoin}
+                        onSquad={() => router.push('/summer/squad')}
                     />
                 )}
                 {errorMsg ? (
@@ -178,16 +162,14 @@ function Header({ onBack, title, right }: { onBack: () => void; title?: string; 
 // ── Landing (not joined / inactive / out of season) ─────────────────────────
 
 function Landing({
-    state, loading, joining, onBack, onJoin, onJoinDirect,
+    state, loading, onBack, onJoin, onSquad,
 }: {
     state: SummerDayResponse | null;
     loading: boolean;
-    joining: boolean;
     onBack: () => void;
     onJoin: () => void;
-    onJoinDirect: () => void;
+    onSquad: () => void;
 }) {
-    void onJoinDirect; // join happens on the rules screen; kept for deep-link fallback
     const inactive = state && !state.active;
     const outOfSeason = state?.active && state.in_season === false;
 
@@ -220,15 +202,18 @@ function Landing({
 
             <Pressable
                 onPress={onJoin}
-                disabled={loading || joining || !!inactive}
-                style={[styles.btnFill, (loading || joining || inactive) && styles.btnDisabled]}
+                disabled={loading || !!inactive}
+                style={[styles.btnFill, (loading || inactive) && styles.btnDisabled]}
             >
-                <Text style={styles.btnFillLabel}>{joining ? t('Joining…') : t('Join solo')}</Text>
+                <Text style={styles.btnFillLabel}>{t('Join solo')}</Text>
             </Pressable>
-            <View style={styles.squadBtn}>
+            <Pressable
+                onPress={onSquad}
+                disabled={loading || !!inactive}
+                style={[styles.squadBtn, (loading || inactive) && styles.btnDisabled]}
+            >
                 <Text style={styles.squadBtnLabel}>{t('Create a squad · up to 4')}</Text>
-                <Text style={styles.squadSoon}>{t('soon')}</Text>
-            </View>
+            </Pressable>
             <Text style={styles.legalMeta}>{t('18+ · UK · Skill-based competition · T&Cs apply')}</Text>
         </View>
     );
@@ -406,10 +391,9 @@ const styles = StyleSheet.create({
     squadBtn: {
         height: 48, borderRadius: radius.control, borderWidth: 1, borderColor: border.accentStrong,
         backgroundColor: accent.wash, alignItems: 'center', justifyContent: 'center',
-        flexDirection: 'row', gap: 8, marginTop: 9, opacity: 0.6,
+        flexDirection: 'row', gap: 8, marginTop: 9,
     },
     squadBtnLabel: { color: accent.light, fontSize: 14, fontWeight: '600' },
-    squadSoon: { color: text.muted, fontSize: 10, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.8 },
     legalMeta: { color: text.weekday, fontSize: 10, textAlign: 'center', marginTop: 12 },
 
     resetsMeta: { color: text.muted, fontSize: 11, marginBottom: 10 },

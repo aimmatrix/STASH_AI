@@ -235,27 +235,36 @@ Deno.serve(async (req: Request) => {
         }
 
         // Task ownership: solo tasks are the caller's own; squad tasks require
-        // accepted membership (squad task GENERATION arrives in M4, but the
-        // check is ready).
+        // accepted membership.
         const { data: task } = await serviceClient
             .from('summer_tasks')
             .select('id, owner_user_id, squad_id, day_key, title, kind, max_points, meta')
             .eq('id', taskId)
             .maybeSingle();
         if (!task) return json({ error: 'Task not found' }, 404, req);
+        let squadAcceptedCount = 0;
         if (task.owner_user_id) {
             if (task.owner_user_id !== user.id) return json({ error: 'Task not found' }, 404, req);
         } else if (task.squad_id) {
-            const { data: member } = await serviceClient
+            const { data: members } = await serviceClient
                 .from('summer_squad_members')
                 .select('user_id')
                 .eq('squad_id', task.squad_id)
-                .eq('user_id', user.id)
-                .eq('status', 'accepted')
-                .maybeSingle();
-            if (!member) return json({ error: 'Task not found' }, 404, req);
+                .eq('status', 'accepted');
+            const accepted = (members ?? []).map((m: { user_id: string }) => m.user_id);
+            if (!accepted.includes(user.id)) return json({ error: 'Task not found' }, 404, req);
+            squadAcceptedCount = accepted.length;
         }
-        if (task.day_key !== dayKey) return json({ error: 'Task is not from today' }, 409, req);
+        // The weekly squad special stays open all week; everything else is
+        // today-only.
+        if (task.kind === 'squad_special') {
+            const weekEnd = new Date(Date.parse(`${weekKey}T12:00:00Z`) + 6 * 86_400_000).toISOString().slice(0, 10);
+            if (task.day_key < weekKey || task.day_key > weekEnd) {
+                return json({ error: 'That squad special has expired' }, 409, req);
+            }
+        } else if (task.day_key !== dayKey) {
+            return json({ error: 'Task is not from today' }, 409, req);
+        }
         if (task.kind === 'action') return json({ error: 'Action tasks are claimed in-app, not photographed' }, 400, req);
 
         // The photo must be the caller's own upload for THIS task.
@@ -310,12 +319,24 @@ Deno.serve(async (req: Request) => {
             typeof task.meta.target.lat === 'number' && typeof task.meta.target.lng === 'number'
             ? task.meta.target
             : null;
+        const isSpecial = task.kind === 'squad_special';
         const score = scoreSubmission(
-            { kind: task.kind, maxPoints: task.max_points, verdict: outcome.verdict, gps, target },
+            {
+                kind: task.kind,
+                maxPoints: task.max_points,
+                verdict: outcome.verdict,
+                gps,
+                target,
+                // "All members in one photo" is arithmetic, not model judgement.
+                minPeople: isSpecial ? Math.max(2, squadAcceptedCount) : undefined,
+            },
             cfg,
         );
 
-        const dailyMax = participant.mode === 'squad' ? cfg.dailyMaxSquadMember : cfg.dailyMaxSolo;
+        // The 120-pt special sits ON TOP of the member's 100/day — widen the
+        // cap for this one award so it can't crowd out coordination points.
+        const memberMax = participant.mode === 'squad' ? cfg.dailyMaxSquadMember : cfg.dailyMaxSolo;
+        const dailyMax = isSpecial ? memberMax + cfg.squadSpecialPoints : memberMax;
         const { data: award, error: rpcErr } = await serviceClient.rpc('summer_submit_award', {
             p_user_id: user.id,
             p_task_id: task.id,
@@ -333,7 +354,11 @@ Deno.serve(async (req: Request) => {
             p_squad_id: participant.mode === 'squad' ? participant.squad_id : null,
             p_is_redo: isRedo,
             p_daily_cap: dailyMax,
-            p_source: task.kind === 'squad_special' ? 'squad_special' : 'task',
+            p_source: isSpecial ? 'squad_special' : 'task',
+            // Squad specials are best-of-SQUAD, not best-of-member: a second
+            // member's attempt only awards its improvement over the squad's
+            // standing best, so the squad total can never double-count.
+            p_squad_best: isSpecial,
         });
         if (rpcErr) {
             console.error('[summer-submit] award rpc failed:', rpcErr.message);

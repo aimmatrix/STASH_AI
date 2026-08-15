@@ -449,14 +449,21 @@ enabled = true
 verify_jwt = true
 entrypoint = "./functions/summer-squad/index.ts"
 
-[functions.summer-leaderboard]
-enabled = true
-verify_jwt = true
-entrypoint = "./functions/summer-leaderboard/index.ts"
-
+# ── M5 fns, NOT BUILT YET — uncomment each block IN THE SAME COMMIT that
+# creates its directory. They are pre-written here (not just noted) so the
+# verify_jwt values can't be re-derived wrongly later: an undeclared function
+# deploys with verify_jwt = true and silently 401s its callers. Kept commented
+# until then so a bare `supabase functions deploy` (all fns) doesn't fail on
+# the missing entrypoints.
+#
+# [functions.summer-leaderboard]
+# enabled = true
+# verify_jwt = true
+# entrypoint = "./functions/summer-leaderboard/index.ts"
+#
 # Cron-called Mon 00:05 Europe/London (Bearer LIFECYCLE_CRON_SECRET via
 # assertCronAuth) — the gateway must not demand a user JWT.
-[functions.summer-week-close]
-enabled = true
-verify_jwt = false
-entrypoint = "./functions/summer-week-close/index.ts"
+# [functions.summer-week-close]
+# enabled = true
+# verify_jwt = false
+# entrypoint = "./functions/summer-week-close/index.ts"
