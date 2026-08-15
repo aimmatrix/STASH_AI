@@ -1,0 +1,485 @@
+// supabase/functions/summer-day/index.ts
+//
+// Summer Challenge — today's state, lazily generated.
+//
+// POST {}                          → today: budget + tasks + points + redos
+// POST {action:'claim', task_id}   → claim an `action` task (no photo; verified
+//                                    against the caller's own app data)
+//
+// Generation is LAZY: the first call after London midnight creates the
+// summer_days row and the day's tasks. The budget spin is deterministic
+// (hash(user|day) → point in the configured band), so whichever request wins
+// the day-row INSERT race, the budget is identical; the insert winner is also
+// the task-generation lock. Daily safe-to-spend comes from `cashflow-summary`
+// invoked with the CALLER'S OWN JWT (ungated 2026-08-15 — free users get real
+// budgets); any failure there degrades to a free-day (£0, free tasks only),
+// never an error — the budget must never hard-fail the feature.
+//
+// Scoring writes (claims) go through the summer_submit_award RPC so caps and
+// idempotency live in one transaction. Clients never write scores.
+
+import { AuthError, authErrorResponse, requireAuthenticatedUser } from '../_shared/auth.ts';
+import {
+    addDaysToKey,
+    isWithinSeason,
+    londonDayKey,
+    londonDayStartIso,
+    parseSummerConfig,
+    seasonWeekNumber,
+    spinBudgetMinor,
+    staticFallbackTasks,
+    validateGeneratedTasks,
+    weekKeyFor,
+    type GeneratedTask,
+    type SummerConfig,
+} from '../_shared/summerLogic.ts';
+
+const ALLOWED_ORIGINS = [
+    'https://stash.astraai.co.uk',
+    'https://stashai.app',
+    'https://www.stashai.app',
+    'http://localhost:8081',
+    'http://localhost:19006',
+];
+
+// Pinned Gemini models retire silently — always the -latest alias.
+const GEMINI_MODEL = 'gemini-flash-latest';
+
+function getCorsHeaders(req?: Request) {
+    const origin = req?.headers.get('Origin') ?? '';
+    const allowedOrigin = ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0];
+    return {
+        'Access-Control-Allow-Origin': allowedOrigin,
+        'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+        'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    };
+}
+
+const json = (body: unknown, status = 200, req?: Request) =>
+    new Response(JSON.stringify(body), {
+        status,
+        headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' },
+    });
+
+interface RequestBody {
+    action?: 'today' | 'claim';
+    task_id?: string;
+}
+
+// ── Safe-to-spend via cashflow-summary (caller's JWT) ────────────────────────
+
+async function fetchDailyStsMinor(req: Request): Promise<number | null> {
+    const supabaseUrl = Deno.env.get('SUPABASE_URL');
+    const anonKey = Deno.env.get('SUPABASE_ANON_KEY');
+    const auth = req.headers.get('Authorization');
+    if (!supabaseUrl || !anonKey || !auth) return null;
+    try {
+        const res = await fetch(`${supabaseUrl}/functions/v1/cashflow-summary`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                Authorization: auth,
+                apikey: anonKey,
+            },
+            body: JSON.stringify({}),
+        });
+        if (!res.ok) {
+            console.error(`[summer-day] cashflow-summary ${res.status}`);
+            return null;
+        }
+        const data = await res.json();
+        const sts = data?.safeToSpendPerDayMinor;
+        return typeof sts === 'number' && Number.isFinite(sts) ? sts : null;
+    } catch (err) {
+        console.error('[summer-day] cashflow-summary fetch failed:', err instanceof Error ? err.message : String(err));
+        return null;
+    }
+}
+
+// ── Gemini task generation (static fallback on ANY failure) ──────────────────
+
+function buildTaskPrompt(
+    cfg: SummerConfig,
+    budgetMinor: number,
+    currency: string,
+    weekNo: number,
+    dailyMax: number,
+): string {
+    const budget = budgetMinor > 0
+        ? `${(budgetMinor / 100).toFixed(2)} ${currency} (minor units: ${budgetMinor})`
+        : 'ZERO — free day, no spending tasks allowed';
+    return [
+        'You generate daily challenge tasks for a money-saving summer competition in a personal-finance app.',
+        `Today's private challenge budget: ${budget}. Season week ${weekNo} of 5.`,
+        `Return STRICT JSON only: an array of exactly ${cfg.tasksPerDay} tasks, each`,
+        '{"title": string (imperative, fun, ≤90 chars), "emoji": one emoji, "kind": "photo"|"selfie"|"action",',
+        ' "difficulty": 1|2|3, "max_points": int, "area_hint": short string or null,',
+        ' "band_lo_minor": int|null, "band_hi_minor": int|null, "rule": {"type":"txn_count","min":int}|null}.',
+        'Rules:',
+        `- max_points across the array must sum to ${dailyMax}.`,
+        '- kind "photo": verifiable with one photo of a scene/object. kind "selfie": the participant must be in frame.',
+        '- kind "action": in-app behaviour only (logging transactions); set rule.txn_count.min 3-5 and band_* null.',
+        budgetMinor > 0
+            ? `- 1-2 tasks may involve spending WITHIN the budget: set band_lo_minor/band_hi_minor ≤ ${budgetMinor}. The rest are free.`
+            : '- Every task must be free: band_lo_minor and band_hi_minor must be null.',
+        '- Tasks must be doable in a UK town on an ordinary day, outdoors-leaning, safe, and verifiable from a single photo.',
+        '- No tasks involving strangers, alcohol, driving, or anything unsafe.',
+        'JSON array only. No markdown, no commentary.',
+    ].join('\n');
+}
+
+async function generateTasksWithGemini(
+    cfg: SummerConfig,
+    budgetMinor: number,
+    currency: string,
+    weekNo: number,
+    dailyMax: number,
+): Promise<GeneratedTask[] | null> {
+    const apiKey = Deno.env.get('GEMINI_API_KEY');
+    if (!apiKey) return null;
+    try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${apiKey}`;
+        const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                contents: [{
+                    role: 'user',
+                    parts: [{ text: buildTaskPrompt(cfg, budgetMinor, currency, weekNo, dailyMax) }],
+                }],
+                generationConfig: {
+                    temperature: 0.9,
+                    // flash JSON gotcha: thinking off + generous cap, or the
+                    // budget is burned reasoning and the JSON never arrives.
+                    thinkingConfig: { thinkingBudget: 0 },
+                    maxOutputTokens: 2048,
+                    responseMimeType: 'application/json',
+                },
+            }),
+        });
+        if (!res.ok) {
+            console.error(`[summer-day] gemini http ${res.status}`);
+            return null;
+        }
+        const data = await res.json();
+        const text = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+        const parsed = JSON.parse(text);
+        return validateGeneratedTasks(parsed, cfg, dailyMax, budgetMinor);
+    } catch (err) {
+        console.error('[summer-day] gemini task-gen failed:', err instanceof Error ? err.message : String(err));
+        return null;
+    }
+}
+
+// ── Day assembly ─────────────────────────────────────────────────────────────
+
+interface DayRow {
+    user_id: string;
+    day_key: string;
+    budget_minor: number;
+    spent_logged_minor: number;
+    redos_used: number;
+    generated_at: string;
+}
+
+// deno-lint-ignore no-explicit-any
+type ServiceClient = any;
+
+async function ensureDay(
+    req: Request,
+    serviceClient: ServiceClient,
+    userId: string,
+    dayKey: string,
+    cfg: SummerConfig,
+    dailyMax: number,
+): Promise<DayRow> {
+    const { data: existing } = await serviceClient
+        .from('summer_days')
+        .select('user_id, day_key, budget_minor, spent_logged_minor, redos_used, generated_at')
+        .eq('user_id', userId)
+        .eq('day_key', dayKey)
+        .maybeSingle();
+
+    let day: DayRow | null = existing ?? null;
+    let wonInsert = false;
+
+    if (!day) {
+        const sts = await fetchDailyStsMinor(req);
+        const budget = spinBudgetMinor(userId, dayKey, sts, cfg.budgetBand);
+        const { data: inserted } = await serviceClient
+            .from('summer_days')
+            .upsert(
+                { user_id: userId, day_key: dayKey, budget_minor: budget },
+                { onConflict: 'user_id,day_key', ignoreDuplicates: true },
+            )
+            .select('user_id, day_key, budget_minor, spent_logged_minor, redos_used, generated_at')
+            .maybeSingle();
+        if (inserted) {
+            day = inserted;
+            wonInsert = true;
+        } else {
+            // Lost the race — the concurrent winner's row is authoritative.
+            const { data: after } = await serviceClient
+                .from('summer_days')
+                .select('user_id, day_key, budget_minor, spent_logged_minor, redos_used, generated_at')
+                .eq('user_id', userId)
+                .eq('day_key', dayKey)
+                .maybeSingle();
+            day = after ?? null;
+        }
+    }
+    if (!day) throw new Error('summer_days row unavailable after upsert');
+
+    // Task generation: the insert winner generates; a stale empty day (winner
+    // crashed mid-generation >2 min ago) may be repaired by any caller.
+    const { count } = await serviceClient
+        .from('summer_tasks')
+        .select('id', { count: 'exact', head: true })
+        .eq('owner_user_id', userId)
+        .eq('day_key', dayKey);
+
+    const stale = Date.now() - Date.parse(day.generated_at) > 2 * 60_000;
+    if ((count ?? 0) === 0 && (wonInsert || stale)) {
+        const { data: profile } = await serviceClient
+            .from('profiles')
+            .select('currency_code')
+            .eq('id', userId)
+            .maybeSingle();
+        const currency = (profile?.currency_code ?? 'GBP').toUpperCase();
+        const weekNo = seasonWeekNumber(dayKey, cfg);
+
+        const fromGemini = await generateTasksWithGemini(cfg, day.budget_minor, currency, weekNo, dailyMax);
+        const generated = fromGemini ?? staticFallbackTasks(userId, dayKey, day.budget_minor, cfg, dailyMax);
+        const generatedBy = fromGemini ? 'gemini' : 'static';
+
+        const rows = generated.map((t) => ({
+            day_key: dayKey,
+            owner_user_id: userId,
+            title: t.title,
+            emoji: t.emoji,
+            kind: t.kind,
+            difficulty: t.difficulty,
+            max_points: t.max_points,
+            area_hint: t.area_hint,
+            budget_band_minor: t.band_lo_minor !== null && t.band_hi_minor !== null
+                ? `[${t.band_lo_minor},${t.band_hi_minor}]`
+                : null,
+            generated_by: generatedBy,
+            meta: t.rule ? { rule: t.rule } : {},
+        }));
+        const { error: insErr } = await serviceClient.from('summer_tasks').insert(rows);
+        if (insErr) console.error('[summer-day] task insert failed:', insErr.message);
+    }
+
+    return day;
+}
+
+// ── Handler ──────────────────────────────────────────────────────────────────
+
+Deno.serve(async (req: Request) => {
+    if (req.method === 'OPTIONS') return new Response('ok', { headers: getCorsHeaders(req) });
+    if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405, req);
+
+    try {
+        const ctx = await requireAuthenticatedUser(req);
+        const { user, serviceClient } = ctx;
+
+        let body: RequestBody = {};
+        try { body = await req.json(); } catch { /* optional body */ }
+
+        const { data: cfgRows } = await serviceClient.from('summer_config').select('key, value');
+        const cfg = parseSummerConfig(cfgRows);
+        if (!cfg.active) return json({ active: false }, 200, req);
+
+        const dayKey = londonDayKey();
+        if (!isWithinSeason(dayKey, cfg)) {
+            return json({
+                active: true,
+                in_season: false,
+                season_start: cfg.seasonStart,
+                season_end: cfg.seasonEnd,
+            }, 200, req);
+        }
+
+        const { data: participant } = await serviceClient
+            .from('summer_participants')
+            .select('user_id, mode, squad_id, banned_until')
+            .eq('user_id', user.id)
+            .maybeSingle();
+        if (!participant) return json({ active: true, in_season: true, joined: false }, 200, req);
+
+        if (participant.banned_until && Date.parse(participant.banned_until) > Date.now()) {
+            return json({
+                active: true,
+                in_season: true,
+                joined: true,
+                banned_until: participant.banned_until,
+            }, 200, req);
+        }
+
+        // Squad members score toward the squad cap; squad TASK generation
+        // (coordination set + weekly special) lands in M4 — until then squad
+        // members get the solo task engine at the member cap.
+        const dailyMax = participant.mode === 'squad' ? cfg.dailyMaxSquadMember : cfg.dailyMaxSolo;
+
+        const day = await ensureDay(req, serviceClient, user.id, dayKey, cfg, dailyMax);
+        const weekKey = weekKeyFor(dayKey);
+
+        if (body.action === 'claim') {
+            return await handleClaim(req, serviceClient, user.id, body.task_id, day, dayKey, weekKey, participant, dailyMax);
+        }
+
+        const { data: taskRows } = await serviceClient
+            .from('summer_tasks')
+            .select('id, title, emoji, kind, difficulty, max_points, area_hint, budget_band_minor, meta')
+            .eq('owner_user_id', user.id)
+            .eq('day_key', dayKey)
+            .order('max_points', { ascending: true });
+        const tasksRes = { data: taskRows };
+
+        const [subsRes, dayPointsRes, weekPointsRes] = await Promise.all([
+            serviceClient
+                .from('summer_submissions')
+                .select('task_id, attempt_no, points, status')
+                .eq('user_id', user.id)
+                .in('task_id', (taskRows ?? []).map((t: { id: string }) => t.id))
+                .order('created_at', { ascending: true }),
+            serviceClient
+                .from('summer_points_ledger')
+                .select('points')
+                .eq('user_id', user.id)
+                .eq('day_key', dayKey)
+                .neq('source', 'referral'),
+            serviceClient
+                .from('summer_points_ledger')
+                .select('points')
+                .eq('user_id', user.id)
+                .eq('week_key', weekKey),
+        ]);
+
+        const taskIds = new Set((tasksRes.data ?? []).map((t: { id: string }) => t.id));
+        const byTask: Record<string, { attempts: number; best_points: number; last_status: string }> = {};
+        for (const s of subsRes.data ?? []) {
+            if (!taskIds.has(s.task_id)) continue;
+            const cur = byTask[s.task_id] ?? { attempts: 0, best_points: 0, last_status: 'none' };
+            cur.attempts += 1;
+            cur.best_points = Math.max(cur.best_points, s.points ?? 0);
+            cur.last_status = s.status;
+            byTask[s.task_id] = cur;
+        }
+
+        const sum = (rows: { points: number }[] | null | undefined) =>
+            (rows ?? []).reduce((s, r) => s + (r.points ?? 0), 0);
+
+        return json({
+            active: true,
+            in_season: true,
+            joined: true,
+            mode: participant.mode,
+            day: {
+                day_key: dayKey,
+                week_key: weekKey,
+                budget_minor: day.budget_minor,
+                free_day: day.budget_minor === 0,
+                redos_used: day.redos_used,
+                redos_left: Math.max(0, cfg.redoPool - day.redos_used),
+                daily_max: dailyMax,
+            },
+            tasks: (tasksRes.data ?? []).map((t: Record<string, unknown>) => ({
+                ...t,
+                progress: byTask[t.id as string] ?? { attempts: 0, best_points: 0, last_status: 'none' },
+            })),
+            points_today: sum(dayPointsRes.data),
+            points_week: sum(weekPointsRes.data),
+        }, 200, req);
+    } catch (err) {
+        if (err instanceof AuthError) return authErrorResponse(err, getCorsHeaders(req));
+        console.error('[summer-day] error:', err);
+        return json({ error: 'Internal server error' }, 500, req);
+    }
+});
+
+// ── Action-task claim (no photo — verified against the caller's app data) ────
+
+async function handleClaim(
+    req: Request,
+    serviceClient: ServiceClient,
+    userId: string,
+    taskId: string | undefined,
+    day: DayRow,
+    dayKey: string,
+    weekKey: string,
+    participant: { mode: string; squad_id: string | null },
+    dailyMax: number,
+): Promise<Response> {
+    const id = taskId?.trim();
+    if (!id) return json({ error: 'Missing task_id' }, 400, req);
+
+    const { data: task } = await serviceClient
+        .from('summer_tasks')
+        .select('id, owner_user_id, day_key, kind, max_points, meta')
+        .eq('id', id)
+        .maybeSingle();
+    if (!task || task.owner_user_id !== userId) return json({ error: 'Task not found' }, 404, req);
+    if (task.day_key !== dayKey) return json({ error: 'Task is not from today' }, 409, req);
+    if (task.kind !== 'action') return json({ error: 'Only action tasks can be claimed — submit a photo instead' }, 400, req);
+
+    const { count: priorApproved } = await serviceClient
+        .from('summer_submissions')
+        .select('id', { count: 'exact', head: true })
+        .eq('task_id', id)
+        .eq('user_id', userId)
+        .eq('status', 'approved');
+    if ((priorApproved ?? 0) > 0) return json({ error: 'Already claimed' }, 409, req);
+
+    // The only M2 rule type: N+ transactions logged during the London day.
+    const rule = task.meta?.rule;
+    const minTxns = rule?.type === 'txn_count' ? Math.max(1, Number(rule.min) || 1) : 3;
+    const dayStart = londonDayStartIso(dayKey);
+    const dayEnd = londonDayStartIso(addDaysToKey(dayKey, 1));
+    const { count: txns } = await serviceClient
+        .from('transactions')
+        .select('id', { count: 'exact', head: true })
+        .eq('user_id', userId)
+        .gte('created_at', dayStart)
+        .lt('created_at', dayEnd);
+
+    if ((txns ?? 0) < minTxns) {
+        return json({
+            claimed: false,
+            progress: { logged: txns ?? 0, needed: minTxns },
+        }, 200, req);
+    }
+
+    const { data: award, error: rpcErr } = await serviceClient.rpc('summer_submit_award', {
+        p_user_id: userId,
+        p_task_id: id,
+        p_attempt_no: 1,
+        p_photo_path: null,
+        p_lat: null,
+        p_lng: null,
+        p_captured_at: new Date().toISOString(),
+        p_confidence: 100,
+        p_checks: { claim: { type: 'txn_count', logged: txns, needed: minTxns } },
+        p_points: task.max_points,
+        p_status: 'approved',
+        p_day_key: dayKey,
+        p_week_key: weekKey,
+        p_squad_id: participant.mode === 'squad' ? participant.squad_id : null,
+        p_is_redo: false,
+        p_daily_cap: dailyMax,
+        p_source: 'task',
+    });
+    if (rpcErr) {
+        console.error('[summer-day] award rpc failed:', rpcErr.message);
+        return json({ error: 'Could not record the claim — try again' }, 500, req);
+    }
+    if (award?.error) return json({ error: award.error }, 409, req);
+
+    return json({
+        claimed: true,
+        points_awarded: award?.awarded ?? 0,
+        points_today: award?.day_total ?? null,
+        redos_left: Math.max(0, (award?.redos_left ?? 0)),
+    }, 200, req);
+}
