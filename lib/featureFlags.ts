@@ -30,12 +30,19 @@ interface FeatureFlags {
      *  false via OTA (app.json extra.featureFlags) to instantly restore the old
      *  end-of-onboarding paywall if conversion regresses. */
     deferOnboardingPaywall: boolean;
+    /** Summer Challenge (docs/SUMMER_CHALLENGE_SPEC.md). Ships false and stays
+     *  false until the season launches — the server has its own independent
+     *  kill switch (summer_config.active), so turning the season ON takes both
+     *  this flag (OTA) and the config row (SQL). `isSummerChallengeEnabled()`
+     *  forces it on in __DEV__ so the flow is buildable in the simulator. */
+    summerChallenge: boolean;
 }
 
 const DEFAULT_FLAGS: FeatureFlags = {
     bankLinking: false,
     enableBanking: false,
     deferOnboardingPaywall: true,
+    summerChallenge: false,
 };
 
 function readRaw(): Partial<FeatureFlags> {
@@ -52,6 +59,8 @@ function resolve(): FeatureFlags {
             typeof raw.deferOnboardingPaywall === 'boolean'
                 ? raw.deferOnboardingPaywall
                 : DEFAULT_FLAGS.deferOnboardingPaywall,
+        summerChallenge:
+            typeof raw.summerChallenge === 'boolean' ? raw.summerChallenge : DEFAULT_FLAGS.summerChallenge,
     };
 }
 
@@ -72,6 +81,12 @@ export function isEnableBankingEnabled(): boolean {
 
 export function isOnboardingPaywallDeferred(): boolean {
     return FLAGS.deferOnboardingPaywall;
+}
+
+// Forced on in dev so the challenge flow is reachable in the simulator without
+// an OTA flag flip; honours the OTA flag in production.
+export function isSummerChallengeEnabled(): boolean {
+    return FLAGS.summerChallenge || __DEV__;
 }
 
 export function getAllFlags(): Readonly<FeatureFlags> {

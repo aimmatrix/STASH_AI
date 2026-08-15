@@ -1,0 +1,356 @@
+// app/summer/result.tsx
+//
+// "Checking your shot" → confidence reveal, per the approved design. This
+// screen owns the upload + verification round-trip: the scan beam sweeps
+// while the photo uploads to summer-proofs and summer-submit verdicts it,
+// then the score reveals with the four checks that make the AI's verdict
+// legible. Under the confidence floor the claim button is replaced by a
+// forced redo; hard-gate flags explain themselves and offer no redo path
+// (those go to human review).
+//
+// Points are awarded SERVER-side at verification — the "Claim" button is an
+// acknowledgement, not a write.
+
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Animated, Easing, Image, StyleSheet, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { Pressable } from '../../components/Pressable';
+import { Text } from '../../components/Text';
+import { accent, border, moneyFont, radius, surface, text } from '../../constants/designTokens';
+import { isSummerChallengeEnabled } from '../../lib/featureFlags';
+import { translateUiString } from '../../lib/i18n/translationStore';
+import {
+    deleteSummerProof,
+    submitSummerProof,
+    uploadSummerProof,
+    type SummerSubmitResponse,
+} from '../../lib/summerChallenge';
+
+const t = translateUiString;
+
+interface ResultParams {
+    taskId: string;
+    title: string;
+    kind: string;
+    maxPoints: string;
+    attempt: string;
+    redosLeft: string;
+    uri: string;
+    lat: string;
+    lng: string;
+    capturedAt: string;
+    [key: string]: string;
+}
+
+type Phase =
+    | { name: 'checking' }
+    | { name: 'verdict'; verdict: SummerSubmitResponse }
+    | { name: 'error'; message: string };
+
+export default function SummerResultScreen() {
+    const router = useRouter();
+    const params = useLocalSearchParams<ResultParams>();
+    const [phase, setPhase] = useState<Phase>({ name: 'checking' });
+    const ran = useRef(false);
+
+    const run = useCallback(async () => {
+        setPhase({ name: 'checking' });
+        let uploadedPath: string | null = null;
+        try {
+            const attempt = Number(params.attempt) || 1;
+            const { path } = await uploadSummerProof(params.taskId, params.uri, attempt);
+            uploadedPath = path;
+            const verdict = await submitSummerProof({
+                taskId: params.taskId,
+                photoPath: path,
+                lat: Number(params.lat),
+                lng: Number(params.lng),
+                capturedAt: params.capturedAt,
+            });
+            setPhase({ name: 'verdict', verdict });
+        } catch (e) {
+            // The photo never became a recorded attempt — don't leave an orphan.
+            if (uploadedPath) void deleteSummerProof(uploadedPath);
+            setPhase({ name: 'error', message: e instanceof Error ? e.message : String(e) });
+        }
+    }, [params]);
+
+    useEffect(() => {
+        if (ran.current || !params.taskId || !params.uri) return;
+        ran.current = true;
+        void run();
+    }, [run, params.taskId, params.uri]);
+
+    if (!isSummerChallengeEnabled() || !params.taskId || !params.uri) {
+        return (
+            <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
+                <Header onBack={() => router.back()} title={t('Summer Challenge')} />
+                <View style={styles.centerFill}>
+                    <Text style={styles.subText}>{t('Nothing to check — open a challenge first.')}</Text>
+                </View>
+            </SafeAreaView>
+        );
+    }
+
+    const maxPoints = Number(params.maxPoints) || 0;
+
+    return (
+        <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
+            <Header
+                onBack={() => router.back()}
+                title={phase.name === 'checking' ? t('Checking your shot') : t('Your score')}
+            />
+
+            <View style={styles.photoWrap}>
+                <Image source={{ uri: params.uri }} style={styles.photo} resizeMode="cover" />
+                {phase.name === 'checking' ? <ScanBeam /> : null}
+            </View>
+
+            {phase.name === 'checking' ? (
+                <Text style={styles.checkingMeta}>{t('Scene · selfie · location · originality')}</Text>
+            ) : phase.name === 'error' ? (
+                <ErrorPane message={phase.message} onRetry={run} onClose={() => router.back()} />
+            ) : (
+                <VerdictPane
+                    verdict={phase.verdict}
+                    maxPoints={maxPoints}
+                    kind={params.kind}
+                    onDone={() => router.back()}
+                    onRetake={() =>
+                        router.replace({
+                            pathname: '/summer/camera',
+                            params: {
+                                taskId: params.taskId,
+                                title: params.title,
+                                kind: params.kind,
+                                maxPoints: params.maxPoints,
+                                attempt: String((Number(params.attempt) || 1) + 1),
+                                redosLeft: String(phase.verdict.redos_left ?? 0),
+                            },
+                        })
+                    }
+                />
+            )}
+        </SafeAreaView>
+    );
+}
+
+// ── Pieces ──────────────────────────────────────────────────────────────────
+
+function Header({ onBack, title }: { onBack: () => void; title: string }) {
+    return (
+        <View style={styles.headerRow}>
+            <Pressable onPress={onBack} style={styles.backBtn} hitSlop={10} accessibilityLabel="Back">
+                <Text style={styles.backGlyph}>‹</Text>
+            </Pressable>
+            <Text style={styles.headerTitle}>{title}</Text>
+            <View style={{ width: 34 }} />
+        </View>
+    );
+}
+
+function ScanBeam() {
+    const y = useRef(new Animated.Value(0)).current;
+    useEffect(() => {
+        const loop = Animated.loop(
+            Animated.timing(y, {
+                toValue: 1,
+                duration: 2400,
+                easing: Easing.inOut(Easing.quad),
+                useNativeDriver: true,
+            }),
+        );
+        loop.start();
+        return () => loop.stop();
+    }, [y]);
+    return (
+        <Animated.View
+            pointerEvents="none"
+            style={[
+                styles.beam,
+                {
+                    transform: [{
+                        translateY: y.interpolate({ inputRange: [0, 1], outputRange: [-44, 240] }),
+                    }],
+                },
+            ]}
+        />
+    );
+}
+
+function VerdictPane({
+    verdict, maxPoints, kind, onDone, onRetake,
+}: {
+    verdict: SummerSubmitResponse;
+    maxPoints: number;
+    kind: string;
+    onDone: () => void;
+    onRetake: () => void;
+}) {
+    const c = verdict.checks;
+    const flagged = verdict.status === 'flagged';
+    const redosLeft = verdict.redos_left ?? 0;
+    const canRetake = !flagged && verdict.status !== 'approved' && redosLeft > 0;
+    const improveRetake = verdict.status === 'approved' && redosLeft > 0;
+
+    return (
+        <View style={styles.fill}>
+            <View style={styles.confRow}>
+                <Text style={styles.confBig}>{verdict.confidence}%</Text>
+                <Text style={styles.confLabel}>{t('confidence')}</Text>
+            </View>
+
+            <View style={styles.card}>
+                <CheckRow ok={c.scene_match >= 50} label={t('Scene match')} detail={`${c.scene_match}%`} first />
+                {kind === 'selfie' || kind === 'squad_special' ? (
+                    <CheckRow ok={c.selfie_present && c.people_count >= 1} label={t('Live selfie')} detail={c.selfie_present ? t('person in frame') : t('no person found')} />
+                ) : null}
+                <CheckRow
+                    ok={c.gps === 'ok' || c.gps === 'no_target'}
+                    label={t('Location')}
+                    detail={c.gps === 'no_target' ? t('recorded at capture') : c.gps === 'ok' ? t('inside radius') : c.gps === 'missing' ? t('missing') : t('outside radius')}
+                />
+                <CheckRow ok={!c.screen_recapture} label={t('Original photo')} detail={c.screen_recapture ? t('screen re-capture suspected') : t('no screen re-capture')} />
+            </View>
+
+            {verdict.status === 'approved' ? (
+                <Text style={styles.calcLine}>
+                    {verdict.confidence}% × {maxPoints} pts → <Text style={styles.calcPts}>{verdict.points} pts</Text>
+                    {verdict.points_awarded < verdict.points ? `  (${t('counted')}: ${verdict.points_awarded})` : ''}
+                </Text>
+            ) : flagged ? (
+                <Text style={styles.flaggedLine}>
+                    {t('This shot needs a human look — points are on hold while we review it.')}
+                </Text>
+            ) : (
+                <Text style={styles.flaggedLine}>
+                    {t('Below the confidence floor — this one needs a redo.')}
+                </Text>
+            )}
+
+            <View style={styles.flexSpacer} />
+
+            {verdict.status === 'approved' ? (
+                <Pressable onPress={onDone} style={styles.btnFill}>
+                    <Text style={styles.btnFillLabel}>{t('Claim')} {verdict.points_awarded} pts</Text>
+                </Pressable>
+            ) : (
+                <Pressable onPress={canRetake ? onRetake : onDone} style={styles.btnFill}>
+                    <Text style={styles.btnFillLabel}>
+                        {canRetake ? t('Retake now') : t('Back to today')}
+                    </Text>
+                </Pressable>
+            )}
+            {(canRetake || improveRetake) ? (
+                <Pressable onPress={canRetake ? onDone : onRetake} style={styles.btnGhost}>
+                    <Text style={styles.btnGhostLabel}>
+                        {canRetake
+                            ? t('Later')
+                            : `${t('Retake')} · ${redosLeft} ${t('of 3 daily redos left')}`}
+                    </Text>
+                </Pressable>
+            ) : null}
+        </View>
+    );
+}
+
+function CheckRow({ ok, label, detail, first }: { ok: boolean; label: string; detail: string; first?: boolean }) {
+    return (
+        <View style={[styles.checkRow, !first && styles.checkRowBorder]}>
+            <View style={[styles.checkDot, !ok && styles.checkDotBad]}>
+                <Text style={[styles.checkDotGlyph, !ok && styles.checkDotGlyphBad]}>{ok ? '✓' : '✕'}</Text>
+            </View>
+            <Text style={styles.checkLabel}>{label}</Text>
+            <Text style={styles.checkDetail} numberOfLines={1}>{detail}</Text>
+        </View>
+    );
+}
+
+function ErrorPane({ message, onRetry, onClose }: { message: string; onRetry: () => void; onClose: () => void }) {
+    return (
+        <View style={styles.fill}>
+            <View style={styles.errorBox}>
+                <Text style={styles.errorText}>{message}</Text>
+            </View>
+            <View style={styles.flexSpacer} />
+            <Pressable onPress={onRetry} style={styles.btnFill}>
+                <Text style={styles.btnFillLabel}>{t('Try again')}</Text>
+            </Pressable>
+            <Pressable onPress={onClose} style={styles.btnGhost}>
+                <Text style={styles.btnGhostLabel}>{t('Back to today')}</Text>
+            </Pressable>
+        </View>
+    );
+}
+
+// ── Styles ──────────────────────────────────────────────────────────────────
+
+const styles = StyleSheet.create({
+    screen: { flex: 1, backgroundColor: surface.screen, paddingHorizontal: 18 },
+    fill: { flex: 1 },
+    centerFill: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+    subText: { color: text.secondary, fontSize: 13 },
+    headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 10, marginBottom: 12 },
+    backBtn: {
+        width: 34, height: 34, borderRadius: 10, backgroundColor: surface.subtle,
+        alignItems: 'center', justifyContent: 'center',
+    },
+    backGlyph: { color: text.secondary, fontSize: 20, marginTop: -2 },
+    headerTitle: { color: text.primary, fontSize: 15, fontWeight: '700' },
+
+    photoWrap: {
+        height: 200, borderRadius: radius.control + 2, overflow: 'hidden',
+        borderWidth: 1, borderColor: border.hairline, backgroundColor: '#0c1526',
+    },
+    photo: { width: '100%', height: '100%' },
+    beam: {
+        position: 'absolute', left: 0, right: 0, height: 44,
+        backgroundColor: 'rgba(52,211,153,0.30)',
+        borderBottomWidth: 2, borderBottomColor: 'rgba(52,211,153,0.75)',
+    },
+    checkingMeta: { color: text.muted, fontSize: 11, textAlign: 'center', marginTop: 14 },
+
+    confRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'center', gap: 8, marginTop: 14 },
+    confBig: { color: accent.light, fontFamily: moneyFont, fontSize: 42 },
+    confLabel: { color: text.secondary, fontSize: 11, fontWeight: '600' },
+
+    card: {
+        backgroundColor: surface.card, borderWidth: 1, borderColor: border.hairline,
+        borderRadius: radius.control + 2, paddingHorizontal: 12, paddingVertical: 4, marginTop: 10,
+    },
+    checkRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8 },
+    checkRowBorder: { borderTopWidth: 1, borderTopColor: border.divider },
+    checkDot: {
+        width: 16, height: 16, borderRadius: 8, backgroundColor: accent.washStrong,
+        alignItems: 'center', justifyContent: 'center',
+    },
+    checkDotBad: { backgroundColor: 'rgba(239,68,68,0.15)' },
+    checkDotGlyph: { color: accent.light, fontSize: 9, fontWeight: '700' },
+    checkDotGlyphBad: { color: '#ef4444' },
+    checkLabel: { color: text.primary, fontSize: 12, fontWeight: '600' },
+    checkDetail: { color: text.secondary, fontSize: 11, marginLeft: 'auto', maxWidth: '50%' },
+
+    calcLine: { color: text.secondary, fontFamily: moneyFont, fontSize: 12, textAlign: 'center', marginTop: 12 },
+    calcPts: { color: accent.light, fontFamily: moneyFont, fontSize: 12 },
+    flaggedLine: { color: text.secondary, fontSize: 12, textAlign: 'center', marginTop: 12, lineHeight: 17 },
+
+    flexSpacer: { flex: 1, minHeight: 16 },
+    btnFill: {
+        height: 48, borderRadius: radius.control, backgroundColor: accent.base,
+        alignItems: 'center', justifyContent: 'center',
+    },
+    btnFillLabel: { color: accent.onAccent, fontSize: 15, fontWeight: '600' },
+    btnGhost: {
+        height: 44, borderRadius: radius.control, borderWidth: 1, borderColor: border.hairline,
+        alignItems: 'center', justifyContent: 'center', marginTop: 9, marginBottom: 6,
+    },
+    btnGhostLabel: { color: text.secondary, fontSize: 13, fontWeight: '600' },
+
+    errorBox: {
+        marginTop: 14, borderRadius: radius.control, padding: 12,
+        backgroundColor: 'rgba(239,68,68,0.10)', borderWidth: 1, borderColor: 'rgba(239,68,68,0.35)',
+    },
+    errorText: { color: '#ef4444', fontSize: 12, lineHeight: 17 },
+});

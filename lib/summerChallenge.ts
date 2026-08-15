@@ -1,0 +1,245 @@
+// lib/summerChallenge.ts
+//
+// Summer Challenge data layer — the ONLY place the client talks to the
+// summer-* backend. Reads come from the summer-day / summer-submit edge
+// functions; the single direct table write in the whole feature is the solo
+// season join (summer_participants has a client INSERT policy for exactly
+// that row shape — everything score-shaped is written server-side).
+//
+// Proof photos upload to the private `summer-proofs` bucket at
+// `<userId>/<taskId>/<key>.jpg` — the first path segment is what storage RLS
+// checks, and summer-submit re-checks the prefix server-side. Upload idiom
+// (base64 → Uint8Array, best-effort delete on downstream failure) follows
+// lib/choreProofs.ts.
+
+import * as FileSystem from 'expo-file-system/legacy';
+import { base64ToUint8Array } from './base64';
+import { supabase } from './supabase';
+
+const BUCKET = 'summer-proofs';
+export const MAX_PROOF_BYTES = 8 * 1024 * 1024; // summer-submit rejects over 8MB
+
+// ── Types (mirror summer-day / summer-submit responses) ─────────────────────
+
+export type SummerTaskKind = 'photo' | 'selfie' | 'action' | 'squad_special';
+
+export interface SummerTaskProgress {
+    attempts: number;
+    best_points: number;
+    last_status: 'none' | 'approved' | 'rejected' | 'flagged';
+}
+
+export interface SummerTask {
+    id: string;
+    title: string;
+    emoji: string;
+    kind: SummerTaskKind;
+    difficulty: 1 | 2 | 3;
+    max_points: number;
+    area_hint: string | null;
+    budget_band_minor: string | null; // int4range literal, e.g. "[100,750)"
+    meta: { rule?: { type: 'txn_count'; min: number } } | null;
+    progress: SummerTaskProgress;
+}
+
+export interface SummerDayState {
+    day_key: string;
+    week_key: string;
+    budget_minor: number;
+    free_day: boolean;
+    redos_used: number;
+    redos_left: number;
+    daily_max: number;
+}
+
+/** Union of the shapes summer-day returns as the participant walks the funnel. */
+export interface SummerDayResponse {
+    active: boolean;
+    in_season?: boolean;
+    joined?: boolean;
+    banned_until?: string;
+    season_start?: string;
+    season_end?: string;
+    mode?: 'solo' | 'squad';
+    day?: SummerDayState;
+    tasks?: SummerTask[];
+    points_today?: number;
+    points_week?: number;
+}
+
+export interface SummerClaimResponse {
+    claimed: boolean;
+    progress?: { logged: number; needed: number };
+    points_awarded?: number;
+    points_today?: number | null;
+    error?: string;
+}
+
+export interface SummerSubmitChecks {
+    scene_match: number;
+    selfie_present: boolean;
+    people_count: number;
+    screen_recapture: boolean;
+    ai_generated_suspicion: number;
+    gps: 'ok' | 'no_target' | 'missing' | 'outside';
+    notes?: string;
+}
+
+export interface SummerSubmitResponse {
+    status: 'approved' | 'rejected' | 'flagged';
+    confidence: number;
+    checks: SummerSubmitChecks;
+    forced_redo: boolean;
+    points: number;
+    points_awarded: number;
+    points_today: number | null;
+    redos_left: number | null;
+    error?: string;
+}
+
+// ── API ─────────────────────────────────────────────────────────────────────
+
+function messageOf(err: unknown): string {
+    return err instanceof Error ? err.message : String(err);
+}
+
+export async function fetchSummerDay(): Promise<SummerDayResponse> {
+    const { data, error } = await supabase.functions.invoke<SummerDayResponse>('summer-day', {
+        body: {},
+    });
+    if (error) throw new Error(messageOf(error));
+    if (!data) throw new Error('Empty response from summer-day');
+    return data;
+}
+
+/**
+ * Enter the season solo. The INSERT policy requires exactly this shape
+ * (own row, solo, T&Cs stamped); a duplicate join surfaces as a 23505 which
+ * callers treat as already-joined.
+ */
+export async function joinSummerSolo(): Promise<void> {
+    const { data: auth } = await supabase.auth.getUser();
+    const userId = auth?.user?.id;
+    if (!userId) throw new Error('Not signed in');
+    const { error } = await supabase.from('summer_participants').insert({
+        user_id: userId,
+        mode: 'solo',
+        tos_accepted_at: new Date().toISOString(),
+    });
+    if (error && error.code !== '23505') throw new Error(error.message);
+}
+
+export async function claimSummerTask(taskId: string): Promise<SummerClaimResponse> {
+    const { data, error } = await supabase.functions.invoke<SummerClaimResponse>('summer-day', {
+        body: { action: 'claim', task_id: taskId },
+    });
+    if (error) throw new Error(messageOf(error));
+    if (!data) throw new Error('Empty response from summer-day');
+    return data;
+}
+
+/**
+ * Upload a just-captured proof photo. `attempt` keeps paths unique per redo
+ * without leaning on timestamps the server would have to trust.
+ */
+export async function uploadSummerProof(
+    taskId: string,
+    localUri: string,
+    attempt: number,
+): Promise<{ path: string }> {
+    const { data: auth } = await supabase.auth.getUser();
+    const userId = auth?.user?.id;
+    if (!userId) throw new Error('Not signed in');
+
+    const b64 = await FileSystem.readAsStringAsync(localUri, {
+        encoding: FileSystem.EncodingType.Base64,
+    });
+    if (!b64) throw new Error('Could not read the captured photo.');
+    const bytes = base64ToUint8Array(b64);
+    if (bytes.length > MAX_PROOF_BYTES) throw new Error('Photo is too large (max 8MB).');
+
+    const key = `${attempt}-${Math.random().toString(36).slice(2, 8)}`;
+    const path = `${userId}/${taskId}/${key}.jpg`;
+    const { error } = await supabase.storage.from(BUCKET).upload(path, bytes, {
+        contentType: 'image/jpeg',
+        upsert: false,
+    });
+    if (error) throw new Error(error.message);
+    return { path };
+}
+
+/** Best-effort cleanup when the upload landed but verification never did. */
+export async function deleteSummerProof(path: string): Promise<void> {
+    if (!path) return;
+    try {
+        await supabase.storage.from(BUCKET).remove([path]);
+    } catch {
+        // Never mask the error the caller is about to surface.
+    }
+}
+
+export interface SubmitProofInput {
+    taskId: string;
+    photoPath: string;
+    lat: number;
+    lng: number;
+    capturedAt: string; // ISO — stamped at shutter
+}
+
+export async function submitSummerProof(input: SubmitProofInput): Promise<SummerSubmitResponse> {
+    const { data, error } = await supabase.functions.invoke<SummerSubmitResponse>('summer-submit', {
+        body: {
+            task_id: input.taskId,
+            photo_path: input.photoPath,
+            lat: input.lat,
+            lng: input.lng,
+            captured_at: input.capturedAt,
+        },
+    });
+    if (error) {
+        // Non-2xx: supabase-js wraps the response — pull the server's message
+        // out so "redo pool used up" isn't presented as a mystery failure.
+        const ctx = (error as { context?: Response }).context;
+        if (ctx && typeof ctx.json === 'function') {
+            try {
+                const body = (await ctx.json()) as { error?: string };
+                if (body?.error) throw new Error(body.error);
+            } catch (e) {
+                if (e instanceof Error && e.message) throw e;
+            }
+        }
+        throw new Error(messageOf(error));
+    }
+    if (!data) throw new Error('Empty response from summer-submit');
+    return data;
+}
+
+// ── Small display helpers ───────────────────────────────────────────────────
+
+/** "£7.50" — challenge budgets are minor-unit ints; GBP-first competition. */
+export function formatBudgetMinor(minor: number, currencyCode = 'GBP'): string {
+    try {
+        return new Intl.NumberFormat('en-GB', {
+            style: 'currency',
+            currency: currencyCode,
+            minimumFractionDigits: minor % 100 === 0 ? 0 : 2,
+        }).format(minor / 100);
+    } catch {
+        return `£${(minor / 100).toFixed(2)}`;
+    }
+}
+
+/** Milliseconds until the next London midnight — the daily reset countdown. */
+export function msUntilLondonMidnight(now = new Date()): number {
+    const fmt = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Europe/London',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false,
+    });
+    const parts = fmt.formatToParts(now);
+    const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0);
+    const elapsed = ((get('hour') * 60 + get('minute')) * 60 + get('second')) * 1000;
+    return 24 * 3600 * 1000 - elapsed;
+}

@@ -18,12 +18,13 @@
       "infoPlist": {
         "NSFaceIDUsageDescription": "Stash AI uses Face ID to keep your financial data private and secure.",
         "NSCalendarsUsageDescription": "Stash AI analyzes your finance calendar to provide smarter budget insights.",
-        "NSLocationWhenInUseUsageDescription": "Stash uses your location only when you ask Atlas for nearby recommendations, to find real places and prices around you.",
+        "NSLocationWhenInUseUsageDescription": "Stash uses your location only when you ask Atlas for nearby recommendations, or at the moment you capture a Summer Challenge photo to verify where it was taken.",
         "ITSAppUsesNonExemptEncryption": false,
         "LSApplicationQueriesSchemes": [
           "instagram-stories",
           "snapchat"
-        ]
+        ],
+        "NSCameraUsageDescription": "Stash AI uses the camera only to capture Summer Challenge photo proofs \u2014 gallery uploads are not part of challenges."
       },
       "bundleIdentifier": "com.ammadd04.stashai",
       "buildNumber": "106",
@@ -256,7 +257,13 @@
           "locationWhenInUsePermission": "Stash uses your location only when you ask Atlas for nearby recommendations, to find real places and prices around you."
         }
       ],
-      "./plugins/withBuildReactNativeFromSource"
+      "./plugins/withBuildReactNativeFromSource",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Stash AI uses the camera only to capture Summer Challenge photo proofs \u2014 gallery uploads are not part of challenges."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

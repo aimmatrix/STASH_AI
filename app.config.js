@@ -22,6 +22,11 @@ module.exports = {
       // users see TL's "Testing mode active — do not enter credentials"
       // banner). Manual bank/card entry stays available regardless.
       bankLinking: false,
+      // Summer Challenge client (docs/SUMMER_CHALLENGE_SPEC.md). OFF until
+      // the season launches; flipping this ON is half the launch switch —
+      // the server's summer_config.active row is the other half. Dev builds
+      // force it on via isSummerChallengeEnabled().
+      summerChallenge: false,
     },
   },
 };

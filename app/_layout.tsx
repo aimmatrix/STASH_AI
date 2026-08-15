@@ -781,6 +781,7 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
       <Stack.Screen name="money-personality" />
       <Stack.Screen name="runway" />
       <Stack.Screen name="challenges" options={{ headerShown: false }} />
+      <Stack.Screen name="summer" options={{ headerShown: false }} />
       <Stack.Screen name="family" options={{ headerShown: false }} />
       <Stack.Screen name="challenge-chat/[id]" options={{ headerShown: false }} />
       <Stack.Screen name="compare" />
