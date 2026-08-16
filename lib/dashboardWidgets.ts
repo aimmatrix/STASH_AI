@@ -14,6 +14,7 @@ import {
   ListChecks,
   Phone,
   PieChart,
+  Repeat,
   Scale,
   ShieldAlert,
   Sparkles,
@@ -37,6 +38,7 @@ export type DashboardWidgetId =
   | 'reviewTransactions'
   | 'topGoal'
   | 'solonFlags'
+  | 'atlasCheckins'
   | 'taxCard'
   | 'categoryBudgets'
   | 'monthlyReview'
@@ -167,6 +169,13 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
     title: 'Spending guard',
     description: 'Solon-detected unusual charges and spending anomalies to review.',
     icon: ShieldAlert,
+    defaultHidden: false,
+  },
+  {
+    id: 'atlasCheckins',
+    title: 'Atlas check-ins',
+    description: 'Recurring merchant patterns Atlas spotted and wants to check in on.',
+    icon: Repeat,
     defaultHidden: false,
   },
   {

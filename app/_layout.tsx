@@ -135,6 +135,7 @@ type NotificationData =
   | { type: 'solon_flag'; transactionId: string }
   | { type: 'lifecycle'; touch: string; target: string }
   | { type: 'personality_drift'; drift_id: string; aspect: string }
+  | { type: 'atlas_checkin'; checkin_id: string; target?: string }
   // Family Monitoring: consent events from notify-chore (which also carry
   // `event`) and spending-limit alerts from notify-family-limits.
   | { type: 'family_monitor'; link_id?: string; event?: string };
@@ -324,6 +325,17 @@ function handleTypedNotificationTap(data: unknown): void {
       router.push(target as Href);
     } catch {
       try { Linking.openURL(`stashai://${target}`).catch(() => {}); } catch {}
+    }
+    return;
+  }
+  if (data.type === 'atlas_checkin' && typeof (data as { checkin_id?: unknown }).checkin_id === 'string') {
+    // Server cron nudge for a pending Atlas check-in → the Atlas chat screen,
+    // which reads `checkin` off the query string to open that check-in.
+    const checkinId = (data as { checkin_id: string }).checkin_id;
+    try {
+      router.push(`/assistant/atlas?checkin=${encodeURIComponent(checkinId)}` as Href);
+    } catch {
+      try { Linking.openURL(`stashai:///assistant/atlas?checkin=${encodeURIComponent(checkinId)}`).catch(() => {}); } catch {}
     }
     return;
   }
