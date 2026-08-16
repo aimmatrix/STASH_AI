@@ -2560,7 +2560,6 @@ export default function DashboardScreen() {
             ) : null}
 
             <PromoBanner />
-            <FamilyCard />
 
             {/* Hero Section — Wallet Balance + Safe-to-Spend */}
             <View ref={heroRef} collapsable={false} style={styles.hero}>
@@ -2971,6 +2970,16 @@ export default function DashboardScreen() {
               {/* Split Bills Card — taps through to /split-bill where the user
                   can create new bills or open one to mark paid. */}
               <SplitBillCard userId={user?.id} currencyCode={currencyCode} />
+
+              {/* Family — chores/requests card, relocated from the top of the
+                  dashboard into Your money (2026-08-17): money features live
+                  together, and the hero stays first. Self-gating like its
+                  monitoring sibling below. The grid is a wrapping row, so the
+                  card needs an explicit full-width basis or it collapses into
+                  a cell. */}
+              <View style={{ flexBasis: '100%' }}>
+                <FamilyCard />
+              </View>
 
               {/* Family Monitoring — parent-side spending summaries for linked
                   family members with monitoring consent. Self-gating, like

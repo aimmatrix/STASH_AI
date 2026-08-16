@@ -10,6 +10,13 @@
 -- later want to rotate this job independently (then update this schedule
 -- to match).
 -- Same pattern as 20260514000001_notify_card_alerts_cron.sql.
+--
+-- APPLIED 2026-08-17 — with drift: the app.* settings this file (and its
+-- sibling cron migrations) reference do NOT exist on live. The live job was
+-- re-created directly (cron job 26) with the literal function URL and the
+-- shared cron bearer, matching how every other live notify-* job is wired.
+-- If you ever re-run this file against prod, re-point the job the same way
+-- afterwards or it fails with "unrecognized configuration parameter".
 -- ═══════════════════════════════════════════════════════════════════════════
 
 CREATE EXTENSION IF NOT EXISTS pg_cron;
