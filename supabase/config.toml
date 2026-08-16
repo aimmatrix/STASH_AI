@@ -162,6 +162,18 @@ enabled = true
 verify_jwt = false
 entrypoint = "./functions/notify-merchant-nudge/index.ts"
 
+# Atlas Check-ins weekly sweep. Cron-called Sun 19:00 UTC (Bearer
+# ATLAS_CHECKIN_CRON_SECRET via assertCronAuth), so verify_jwt MUST stay false —
+# an undeclared function deploys with the default `true` and the gateway then
+# 401s every scheduled run with UNAUTHORIZED_INVALID_JWT_FORMAT before the code
+# executes (the failure that killed lifecycle-push for ~20 days). Declared with
+# the function itself so a plain `supabase functions deploy atlas-checkin` is
+# safe from day one.
+[functions.atlas-checkin]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/atlas-checkin/index.ts"
+
 # Family Monitoring spending-limit sweep. Cron-called (Bearer
 # FAMILY_LIMITS_CRON_SECRET via assertCronAuth), so verify_jwt must stay false.
 [functions.notify-family-limits]
