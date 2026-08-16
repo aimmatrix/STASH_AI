@@ -17,6 +17,7 @@ import { DashboardCustomizeModal } from '../../components/DashboardCustomizeModa
 import { NudgeBanner } from '../../components/NudgeBanner';
 import { PromoBanner } from '../../components/PromoBanner';
 import { FamilyCard } from '../../components/FamilyCard';
+import { FamilyMonitorCard } from '../../components/FamilyMonitorCard';
 import { AddCashModal } from '../../components/AddCashModal';
 import { useDashboardLayout } from '../../hooks/useDashboardLayout';
 import { useFeatureNudge } from '../../hooks/useFeatureNudge';
@@ -46,6 +47,7 @@ import { BudgetRebalanceCard } from '../../components/BudgetRebalanceCard';
 import ReviewTransactionsBtn from '../../components/ReviewTransactionsBtn';
 import { SolonFlagsCard } from '../../components/SolonFlagsCard';
 import type { SolonTapPayload } from '../../components/SolonFlagsCard';
+import { AtlasCheckinCard } from '../../components/AtlasCheckinCard';
 import { SubscriptionCarousel } from '../../components/SubscriptionCarousel';
 import { UkTaxCard } from '../../components/UkTaxCard';
 import { RegionTaxCard } from '../../components/RegionTaxCard';
@@ -2402,6 +2404,9 @@ export default function DashboardScreen() {
           />
         );
 
+      case 'atlasCheckins':
+        return <AtlasCheckinCard />;
+
       case 'taxCard':
         if (!regionResolved) return null;
         if (isUk && d.monthlyIncome > 0) {
@@ -2966,6 +2971,11 @@ export default function DashboardScreen() {
               {/* Split Bills Card — taps through to /split-bill where the user
                   can create new bills or open one to mark paid. */}
               <SplitBillCard userId={user?.id} currencyCode={currencyCode} />
+
+              {/* Family Monitoring — parent-side spending summaries for linked
+                  family members with monitoring consent. Self-gating, like
+                  FamilyCard above; renders null for non-parents. */}
+              <FamilyMonitorCard />
 
               {/* Money Profile — compact entry to the full archetype / baselines
                   / drift screen (replaces the old full-width card). */}

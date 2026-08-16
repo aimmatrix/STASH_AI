@@ -121,6 +121,10 @@ const SUB_PRICE_INCREASE_CHIPS = [5, 10, 15, 20, 25] as const;
 // read/written from both places, not shared via a lib module.
 const FAMILY_CARD_HIDDEN_KEY = '@stashai:family_card_hidden';
 
+// Matches HIDDEN_KEY in components/FamilyMonitorCard.tsx — same AsyncStorage
+// key, read/written from both places, not shared via a lib module.
+const FAMILY_MONITOR_CARD_HIDDEN_KEY = '@stashai:family_monitor_card_hidden';
+
 function normalizeCardUtilizationThreshold(raw: unknown): number {
     const fallback = 90;
     const allowed: readonly number[] = UTILIZATION_THRESHOLD_CHIPS;
@@ -339,6 +343,10 @@ export default function Profile() {
     // toggling here and switching back to the dashboard tab reflects
     // instantly via FamilyCard's own useFocusEffect re-check.
     const [showFamilyCardEnabled, setShowFamilyCardEnabled] = useState(true);
+    // Dashboard "Family monitoring" card visibility — same pattern as
+    // showFamilyCardEnabled above, mirroring FamilyMonitorCard.tsx's own
+    // useFocusEffect re-check via AsyncStorage.
+    const [showFamilyMonitorCardEnabled, setShowFamilyMonitorCardEnabled] = useState(true);
     const [siriSheetOpen, setSiriSheetOpen] = useState(false);
     const [stashDoesTourVisible, setStashDoesTourVisible] = useState(false);
     const stashDoesSlides = useMemo(() => buildWhatsStashDoesDeck(), []);
@@ -372,6 +380,9 @@ export default function Profile() {
         AsyncStorage.getItem(FAMILY_CARD_HIDDEN_KEY)
             .then((v) => setShowFamilyCardEnabled(v !== '1'))
             .catch(() => {});
+        AsyncStorage.getItem(FAMILY_MONITOR_CARD_HIDDEN_KEY)
+            .then((v) => setShowFamilyMonitorCardEnabled(v !== '1'))
+            .catch(() => {});
     }, []);
 
     const handleToggleShake = async (value: boolean) => {
@@ -387,6 +398,20 @@ export default function Profile() {
                 await AsyncStorage.removeItem(FAMILY_CARD_HIDDEN_KEY);
             } else {
                 await AsyncStorage.setItem(FAMILY_CARD_HIDDEN_KEY, '1');
+            }
+        } catch {
+            // Best-effort persistence, same discipline as the shake toggle.
+        }
+        Haptics.selectionAsync().catch(() => {});
+    };
+
+    const handleToggleShowFamilyMonitorCard = async (value: boolean) => {
+        setShowFamilyMonitorCardEnabled(value);
+        try {
+            if (value) {
+                await AsyncStorage.removeItem(FAMILY_MONITOR_CARD_HIDDEN_KEY);
+            } else {
+                await AsyncStorage.setItem(FAMILY_MONITOR_CARD_HIDDEN_KEY, '1');
             }
         } catch {
             // Best-effort persistence, same discipline as the shake toggle.
@@ -2321,6 +2346,24 @@ export default function Profile() {
                             accessible={true}
                             accessibilityRole="switch"
                             accessibilityLabel="Show Family card on dashboard"
+                        />
+                    </View>
+
+                    <View style={styles.toggleRow}>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.toggleLabel}>Family monitoring card</Text>
+                            <Text style={styles.toggleHint}>
+                                Show the Family monitoring card on your dashboard. Turn off to hide it — you can bring it back here anytime.
+                            </Text>
+                        </View>
+                        <Switch
+                            value={showFamilyMonitorCardEnabled}
+                            onValueChange={handleToggleShowFamilyMonitorCard}
+                            trackColor={{ false: '#333333', true: '#10B981' }}
+                            thumbColor={showFamilyMonitorCardEnabled ? '#FFFFFF' : '#666666'}
+                            accessible={true}
+                            accessibilityRole="switch"
+                            accessibilityLabel="Show Family monitoring card on dashboard"
                         />
                     </View>
 
