@@ -28,6 +28,7 @@ import { BULK_TRANSLATIONS } from './bulkStrings';
 import { SUPPLEMENTAL_TRANSLATIONS } from './supplementalStrings';
 import { DIALOG_TRANSLATIONS } from './dialogStrings';
 import { SUMMER_TRANSLATIONS } from './summerStrings';
+import { CHECKIN_TRANSLATIONS } from './checkinStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -67,6 +68,11 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // their own module so the seasonal feature's copy stays greppable.
     const summer = SUMMER_TRANSLATIONS[code];
     if (summer) Object.assign(table, summer);
+
+    // 6. Atlas check-ins card copy (components/AtlasCheckinCard.tsx) — kept in
+    // its own module for the same reason as Summer Challenge above.
+    const checkin = CHECKIN_TRANSLATIONS[code];
+    if (checkin) Object.assign(table, checkin);
 
     return table;
 }
