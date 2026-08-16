@@ -14,6 +14,7 @@ import {
     ArrowLeft,
     ChevronRight,
     Copy,
+    Eye,
     Gift,
     HandCoins,
     Plus,
@@ -50,7 +51,9 @@ import {
     createChore,
     createFamilyInvite,
     notifyChore,
+    notifyFamilyLinkEvent,
     requestMoney,
+    respondFamilyMonitoring,
     resolveFamilyFx,
     sendMoney,
     type ChoreDestination,
@@ -207,6 +210,37 @@ export default function FamilyScreen() {
 
     const parentLinks = useMemo(() => links.filter((l) => l.myRole === 'parent'), [links]);
     const memberLinks = useMemo(() => links.filter((l) => l.myRole === 'member'), [links]);
+
+    // ── Monitoring (spending summary) ────────────────────────────────────
+    // A pending request is the only thing on this screen that needs an answer
+    // from the member, so it sits above everything else.
+    const [monitorBusy, setMonitorBusy] = useState<string | null>(null);
+    const monitorRequests = useMemo(
+        () => memberLinks.filter((l) => l.monitoringRequestedAt && !l.monitoringConsentedAt),
+        [memberLinks],
+    );
+    const monitorSharing = useMemo(
+        () => memberLinks.filter((l) => l.monitoringConsentedAt),
+        [memberLinks],
+    );
+
+    const handleMonitorRespond = useCallback(async (linkId: string, accept: boolean) => {
+        setMonitorBusy(linkId);
+        try {
+            const res = await respondFamilyMonitoring(linkId, accept);
+            if (res.error) {
+                Alert.alert('Something went wrong', res.message || 'Please try again.');
+                return;
+            }
+            notifyFamilyLinkEvent(linkId, accept ? 'monitor_accepted' : 'monitor_declined');
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+            await refresh();
+        } catch {
+            Alert.alert('Something went wrong', 'Please try again.');
+        } finally {
+            setMonitorBusy(null);
+        }
+    }, [refresh]);
 
     // The request RPC stores the amount in the GOAL's currency when the
     // destination is a goal, so the amount field must be labelled in that same
@@ -677,6 +711,67 @@ export default function FamilyScreen() {
                     showsVerticalScrollIndicator={false}
                     refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.emerald} />}
                 >
+                    {/* A parent has asked to see this member's spending summary.
+                        Answering it is the whole point of the screen right now,
+                        so it goes above the member list. */}
+                    {monitorRequests.map((l) => (
+                        <View key={`monitor-req-${l.id}`} style={styles.consentCard} testID={`family-monitor-request-${l.id}`}>
+                            <View style={styles.consentHeaderRow}>
+                                <Eye size={16} color={COLORS.amber} />
+                                <Text style={styles.consentTitle}>
+                                    {l.counterpart.name || 'Your parent'} wants to see your spending summary
+                                </Text>
+                            </View>
+                            <Text style={styles.consentBody}>
+                                They'd see your weekly and monthly totals and categories — never your individual transactions.
+                            </Text>
+                            <View style={styles.consentActions}>
+                                <Pressable
+                                    style={styles.consentDeclineBtn}
+                                    onPress={() => handleMonitorRespond(l.id, false)}
+                                    disabled={monitorBusy === l.id}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={translateUiString('Decline')}
+                                    testID={`family-monitor-decline-${l.id}`}
+                                >
+                                    <Text style={styles.consentDeclineText}>Decline</Text>
+                                </Pressable>
+                                <Pressable
+                                    style={styles.consentAcceptBtn}
+                                    onPress={() => handleMonitorRespond(l.id, true)}
+                                    disabled={monitorBusy === l.id}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={translateUiString('Accept')}
+                                    testID={`family-monitor-accept-${l.id}`}
+                                >
+                                    {monitorBusy === l.id ? (
+                                        <ActivityIndicator size="small" color="#000000" />
+                                    ) : (
+                                        <Text style={styles.consentAcceptText}>Accept</Text>
+                                    )}
+                                </Pressable>
+                            </View>
+                        </View>
+                    ))}
+
+                    {/* Already sharing — a quiet reminder with a way out. */}
+                    {monitorSharing.map((l) => (
+                        <Pressable
+                            key={`monitor-sharing-${l.id}`}
+                            style={styles.monitorRow}
+                            onPress={() => router.push(`/family/monitor/${l.id}` as Href)}
+                            accessibilityRole="button"
+                            accessibilityLabel={translateUiString('Sharing spending summary')}
+                            testID={`family-monitor-sharing-${l.id}`}
+                        >
+                            <Eye size={15} color={COLORS.emerald} />
+                            <Text style={styles.monitorRowText} numberOfLines={1}>
+                                Sharing spending summary with {l.counterpart.name || 'your parent'}
+                            </Text>
+                            <ChevronRight size={16} color={COLORS.textFaint} />
+                        </Pressable>
+                    ))}
+
                     {/* Linked members */}
                     <View style={styles.linksRow}>
                         {links.map((l) => (
@@ -729,6 +824,36 @@ export default function FamilyScreen() {
                             </Pressable>
                         )}
                     </View>
+
+                    {/* Parent-side entry into monitoring, one row per member. */}
+                    {parentLinks.length > 0 && (
+                        <View style={styles.section}>
+                            <Text style={styles.sectionTitle}>Monitoring</Text>
+                            {parentLinks.map((l) => (
+                                <Pressable
+                                    key={`monitor-${l.id}`}
+                                    style={styles.monitorRow}
+                                    onPress={() => router.push(`/family/monitor/${l.id}` as Href)}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={translateUiString('Monitoring')}
+                                    testID={`family-monitor-entry-${l.id}`}
+                                >
+                                    <Eye size={15} color={l.monitoringConsentedAt ? COLORS.emerald : COLORS.textFaint} />
+                                    <Text style={styles.monitorRowText} numberOfLines={1}>
+                                        {l.counterpart.name || 'Family member'}
+                                    </Text>
+                                    <Text style={styles.monitorRowStatus}>
+                                        {l.monitoringConsentedAt
+                                            ? 'Sharing'
+                                            : l.monitoringRequestedAt
+                                                ? 'Asked'
+                                                : 'Not set up'}
+                                    </Text>
+                                    <ChevronRight size={16} color={COLORS.textFaint} />
+                                </Pressable>
+                            ))}
+                        </View>
+                    )}
 
                     {needsReview.length > 0 && (
                         <View style={styles.section}>
@@ -1080,6 +1205,33 @@ const styles = StyleSheet.create({
 
     section: { marginBottom: 20 },
     sectionTitle: { color: COLORS.textMuted, fontSize: 12.5, fontFamily: 'Inter_700Bold', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 8 },
+
+    // Monitoring consent + entry rows
+    consentCard: {
+        padding: 14, borderRadius: 16, backgroundColor: COLORS.surface, marginBottom: 12,
+        borderWidth: 1, borderColor: 'rgba(245,158,11,0.35)', gap: 8,
+    },
+    consentHeaderRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+    consentTitle: { flex: 1, color: COLORS.text, fontSize: 14, lineHeight: 19, fontFamily: 'Inter_700Bold' },
+    consentBody: { color: COLORS.textMuted, fontSize: 12.5, lineHeight: 18, fontFamily: 'Inter_400Regular' },
+    consentActions: { flexDirection: 'row', gap: 10, marginTop: 2 },
+    consentDeclineBtn: {
+        flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 11, borderRadius: 12,
+        backgroundColor: COLORS.surfaceAlt, borderWidth: 1, borderColor: COLORS.border,
+    },
+    consentDeclineText: { color: COLORS.text, fontSize: 13.5, fontFamily: 'Inter_600SemiBold' },
+    consentAcceptBtn: {
+        flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 11, borderRadius: 12,
+        backgroundColor: COLORS.emerald,
+    },
+    consentAcceptText: { color: '#000000', fontSize: 13.5, fontFamily: 'Inter_700Bold' },
+
+    monitorRow: {
+        flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: COLORS.surface,
+        borderWidth: 1, borderColor: COLORS.border, borderRadius: 14, padding: 12, marginBottom: 8,
+    },
+    monitorRowText: { flex: 1, color: COLORS.text, fontSize: 13.5, fontFamily: 'Inter_600SemiBold' },
+    monitorRowStatus: { color: COLORS.textFaint, fontSize: 11.5, fontFamily: 'Inter_600SemiBold' },
 
     choreRow: {
         flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: COLORS.surface,

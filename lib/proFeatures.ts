@@ -54,10 +54,12 @@ export const PRO_FEATURES: ProFeature[] = [
   { key: 'scanReceipt', title: 'Receipt scan for splits', blurb: 'Snap the receipt — AI itemises it and splits who-had-what for you.', icon: 'ReceiptText', category: 'ai' },
   { key: 'sharedGoals', title: 'Shared goals + sub-goals', blurb: 'Save together, with group chat and milestone sub-goals.', icon: 'Target', category: 'social' },
   { key: 'familyChores', title: 'Family chores', blurb: 'Set paid chores for the family, approve them when done, and send the reward straight away.', icon: 'HandCoins', category: 'social' },
+  { key: 'familyMonitoring', title: 'Family monitoring', blurb: 'With their consent, see a linked family member’s spending totals and categories, and set spending limits.', icon: 'ShieldCheck', category: 'social' },
   { key: 'scanReceipts', title: 'Screenshot scan', blurb: 'Snap your bank app — AI logs every transaction for you.', icon: 'Camera', category: 'ai' },
   { key: 'insights', title: 'Live AI insights & audits', blurb: 'Monthly audits, reports and subscription audits, on demand.', icon: 'ScanLine', category: 'ai' },
   { key: 'moneyPersonality', title: 'Money Profile', blurb: 'Stash learns how you really spend, notices when your habits shift, and coaches you on it.', icon: 'Brain', category: 'ai' },
   { key: 'nearbyRecommendations', title: 'Nearby spots in your budget', blurb: 'Ask Atlas for real places to eat near you, with accurate prices matched to your budget.', icon: 'MapPin', category: 'ai' },
+  { key: 'atlas_checkin', title: 'Atlas check-ins', blurb: 'Atlas spots the shop you keep going back to, asks what you buy, and finds cheaper swaps for it.', icon: 'ShoppingBasket', category: 'ai' },
   { key: 'unlimited', title: 'Unlimited pots & goals', blurb: 'No 3-pot / 3-goal limit, plus CSV/PDF export.', icon: 'Infinity', category: 'core' },
 ];
 
@@ -106,6 +108,11 @@ export const GATE_COPY: Record<string, { title: string; description: string }> =
   // exists for. Only the history + leak analysis is Pro.
   runwayHistory: { title: 'Your runway history', description: 'Every stretch you have made it through, plus leak analysis — what keeps eating the money, and by how much. With Stash Pro. Creating runways stays free.' },
   nearbyRecommendations: { title: 'Nearby spots in your budget', description: 'Share your location and Atlas finds real places to eat near you — with accurate prices from Google, matched to what you want to spend. With Stash Pro.' },
+  // Atlas check-ins. Noticing the repeat shop and ASKING about it is free —
+  // the nudge is what makes the habit visible, and gating it would gate the
+  // insight. Only the cheaper-swap research (a live product lookup per item)
+  // is Pro, which is also where the cost sits.
+  atlas_checkin: { title: 'Cheaper swaps for your regular shop', description: 'Tell Atlas what you pick up at the shop you keep going back to, and it finds cheaper alternatives for each item — with what you would save every month. With Stash Pro.' },
   // Challenges are a GROWTH feature and stay free: joining is unlimited for
   // everyone forever, because the invited-friend → signup loop is the point.
   // Only RUNNING several of your own at once is Pro. Deliberately absent from
@@ -115,6 +122,11 @@ export const GATE_COPY: Record<string, { title: string; description: string }> =
   // Being IN a family and doing chores is free — only running one (creating
   // chores, approving them, sending the reward) is Pro, mirroring challenges.
   familyChores: { title: 'Family chores is a Pro feature', description: 'Set paid chores for your family, approve them when they are done, and send the reward straight from your balance — with Stash Pro. Joining a family and doing chores stays free.' },
+  // Same shape as familyChores: the MEMBER side (agreeing, seeing the limits
+  // set on them) is free forever — only the parent's summary + limit tools are
+  // Pro. Consent is required either way; Pro never buys a look at someone's
+  // individual transactions, which the server does not return at all.
+  familyMonitoring: { title: 'Family monitoring is a Pro feature', description: 'With their agreement, see a linked family member’s weekly and monthly spending summary — totals and categories only, never individual transactions — and set spending limits with alerts. With Stash Pro.' },
 };
 
 export function getGateCopy(key?: string): { title: string; description: string } | null {

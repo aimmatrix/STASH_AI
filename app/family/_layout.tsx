@@ -17,6 +17,7 @@ export default function FamilyLayout() {
         >
             <Stack.Screen name="index" />
             <Stack.Screen name="chore/[id]" />
+            <Stack.Screen name="monitor/[linkId]" />
         </Stack>
     );
 }

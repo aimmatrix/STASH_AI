@@ -30,6 +30,16 @@ export type FamilyLink = {
     memberId: string;
     status: 'active' | 'removed';
     createdAt: string;
+    /**
+     * When the parent asked to see the member's spending summary. Set with
+     * consent still null = a request awaiting the member's answer.
+     */
+    monitoringRequestedAt: string | null;
+    /**
+     * When the member agreed. Non-null on an 'active' link = monitoring is
+     * live. Cleared (with the request) when either side stops.
+     */
+    monitoringConsentedAt: string | null;
     myRole: FamilyRole;
     counterpart: FamilyCounterpart;
 };
@@ -69,6 +79,8 @@ interface FamilyLinkRow {
     member_id: string;
     status: 'active' | 'removed';
     created_at: string;
+    monitoring_requested_at: string | null;
+    monitoring_consented_at: string | null;
 }
 
 interface FamilyChoreRow {
@@ -144,9 +156,13 @@ export async function fetchFamilyLinks(): Promise<FamilyLink[]> {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return [];
 
+    // '*' (not explicit columns) so this fetch keeps working while the
+    // family-monitoring migration hasn't been applied yet — naming the
+    // monitoring_* columns would 400 and take the whole Family hub down
+    // with it. The mapper null-coalesces the columns either way.
     const { data, error } = await supabase
         .from('family_links')
-        .select('id, parent_id, member_id, status, created_at')
+        .select('*')
         .eq('status', 'active')
         .order('created_at', { ascending: false });
 
@@ -179,6 +195,8 @@ export async function fetchFamilyLinks(): Promise<FamilyLink[]> {
             memberId: row.member_id,
             status: row.status,
             createdAt: row.created_at,
+            monitoringRequestedAt: row.monitoring_requested_at ?? null,
+            monitoringConsentedAt: row.monitoring_consented_at ?? null,
             myRole,
             counterpart: {
                 id: counterpartId,
@@ -398,6 +416,80 @@ export async function removeFamilyLink(linkId: string): Promise<FamilyRpcResult>
     return callRpc('remove_family_link', { p_link_id: linkId });
 }
 
+// ── Monitoring (spending summary + limits) ───────────────────────────────
+//
+// Consent is a two-step handshake on purpose: the parent asks, the member
+// agrees, and only then does the summary RPC return anything. Nothing here
+// ever exposes individual transactions — the server returns period TOTALS and
+// a category→sum map, and that is the whole surface.
+
+/** Parent asks the member to share their spending summary. Pro-gated server-side. */
+export async function requestFamilyMonitoring(linkId: string): Promise<FamilyRpcResult> {
+    return callRpc('request_family_monitoring', { p_link_id: linkId });
+}
+
+/** Member accepts (or declines) a pending monitoring request. Never gated. */
+export async function respondFamilyMonitoring(linkId: string, accept: boolean): Promise<FamilyRpcResult> {
+    return callRpc('respond_family_monitoring', { p_link_id: linkId, p_accept: accept });
+}
+
+/**
+ * Either side ends monitoring. Also used by the parent to cancel a request
+ * that has not been answered yet. The server deletes that link's limits too,
+ * so a later re-consent never resurrects stale ceilings.
+ */
+export async function stopFamilyMonitoring(linkId: string): Promise<FamilyRpcResult> {
+    return callRpc('stop_family_monitoring', { p_link_id: linkId });
+}
+
+/**
+ * Upsert a spending limit — one per (link, category), with `category: null`
+ * meaning an overall ceiling. Pro-gated server-side.
+ */
+export async function setFamilySpendingLimit(
+    linkId: string,
+    category: string | null,
+    period: 'weekly' | 'monthly',
+    amount: number,
+): Promise<FamilyRpcResult> {
+    return callRpc('set_family_spending_limit', {
+        p_link_id: linkId,
+        p_category: category,
+        p_period: period,
+        p_amount: amount,
+    });
+}
+
+export async function removeFamilySpendingLimit(limitId: string): Promise<FamilyRpcResult> {
+    return callRpc('remove_family_spending_limit', { p_limit_id: limitId });
+}
+
+export interface FamilySpendingSummaryWindow {
+    /** Local 'YYYY-MM-DD' the window opened on. */
+    start: string;
+    /** Positive total spend in the window. */
+    total: number;
+    /** RAW (uncanonicalized) category → positive sum. Fold before display. */
+    categories: Record<string, number>;
+}
+
+export interface FamilySpendingSummary {
+    /** The MEMBER's currency — the summary is quoted in their money, not the parent's. */
+    currency_code: string;
+    week: FamilySpendingSummaryWindow;
+    month: FamilySpendingSummaryWindow;
+}
+
+/**
+ * Parent-side spending summary for an actively monitored link. Totals and
+ * category sums only — the server never returns transaction rows.
+ */
+export async function getFamilySpendingSummary(
+    linkId: string,
+): Promise<FamilyRpcResult & Partial<FamilySpendingSummary>> {
+    return callRpc('get_family_spending_summary', { p_link_id: linkId });
+}
+
 /**
  * How many family items are waiting on THIS viewer — the number behind
  * FamilyCard's "N waiting" badge and the app-icon badge. assignee_id is
@@ -439,14 +531,28 @@ export function notifyChore(
         });
 }
 
+export type FamilyLinkEvent =
+    | 'joined'
+    | 'monitor_requested'
+    | 'monitor_accepted'
+    | 'monitor_declined'
+    | 'monitor_stopped';
+
 /**
- * Fire-and-forget push to the other side of a link when an invite is
- * accepted. Same never-throws contract as notifyChore.
+ * Fire-and-forget push to the other side of a LINK (as opposed to a chore) —
+ * invite accepted, monitoring asked for / answered / stopped. Same
+ * never-throws contract as notifyChore: a failed notify must not block the
+ * caller's own success path.
  */
-export function notifyFamilyJoined(linkId: string): void {
+export function notifyFamilyLinkEvent(linkId: string, event: FamilyLinkEvent): void {
     void supabase.functions
-        .invoke('notify-chore', { body: { link_id: linkId, event: 'joined' } })
+        .invoke('notify-chore', { body: { link_id: linkId, event } })
         .catch((err) => {
-            console.warn('notifyFamilyJoined failed', err);
+            console.warn('notifyFamilyLinkEvent failed', err);
         });
+}
+
+/** Back-compat alias for the original invite-accepted notify. */
+export function notifyFamilyJoined(linkId: string): void {
+    notifyFamilyLinkEvent(linkId, 'joined');
 }

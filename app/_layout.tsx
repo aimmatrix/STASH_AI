@@ -134,7 +134,10 @@ type NotificationData =
   | { type: 'obligation_due'; obligationId: string; leadDays: number }
   | { type: 'solon_flag'; transactionId: string }
   | { type: 'lifecycle'; touch: string; target: string }
-  | { type: 'personality_drift'; drift_id: string; aspect: string };
+  | { type: 'personality_drift'; drift_id: string; aspect: string }
+  // Family Monitoring: consent events from notify-chore (which also carry
+  // `event`) and spending-limit alerts from notify-family-limits.
+  | { type: 'family_monitor'; link_id?: string; event?: string };
 
 function isNotificationData(value: unknown): value is NotificationData {
   if (!value || typeof value !== 'object') return false;
@@ -306,6 +309,21 @@ function handleTypedNotificationTap(data: unknown): void {
       router.push('/money-personality' as Href);
     } catch {
       try { Linking.openURL('stashai:///money-personality').catch(() => {}); } catch {}
+    }
+    return;
+  }
+  if (data.type === 'family_monitor') {
+    // Monitoring ask / accept / decline / stop, and the spending-limit alerts
+    // → the link's monitoring screen, which renders each side its own half.
+    // Without a link_id there is nothing to open, so fall back to the hub.
+    const linkId = typeof (data as { link_id?: unknown }).link_id === 'string'
+      ? (data as { link_id: string }).link_id
+      : '';
+    const target = linkId ? `/family/monitor/${linkId}` : '/family';
+    try {
+      router.push(target as Href);
+    } catch {
+      try { Linking.openURL(`stashai://${target}`).catch(() => {}); } catch {}
     }
     return;
   }
