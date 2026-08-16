@@ -162,6 +162,13 @@ enabled = true
 verify_jwt = false
 entrypoint = "./functions/notify-merchant-nudge/index.ts"
 
+# Family Monitoring spending-limit sweep. Cron-called (Bearer
+# FAMILY_LIMITS_CRON_SECRET via assertCronAuth), so verify_jwt must stay false.
+[functions.notify-family-limits]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/notify-family-limits/index.ts"
+
 [functions.payday-autosave]
 enabled = true
 verify_jwt = false

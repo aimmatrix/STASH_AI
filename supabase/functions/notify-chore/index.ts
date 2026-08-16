@@ -2,9 +2,11 @@
 //
 // Sends a push notification to the OTHER side of a family_links pair when
 // something happens to a family_chores row (created / submitted / approved /
-// declined / requested / gift). Caller must be authenticated AND must be the
-// side of the link that legitimately triggers that event — a member cannot
-// fire "approved", a parent cannot fire "submitted".
+// declined / requested / gift), or when the link itself changes state
+// (joined, and the Family Monitoring consent handshake). Caller must be
+// authenticated AND must be the side of the link that legitimately triggers
+// that event — a member cannot fire "approved", a parent cannot fire
+// "submitted", and only the member can accept or decline monitoring.
 //
 // Copy is English-only server-side on purpose: the client renders its own
 // localised copy in-app, the push body is the only place the server speaks.
@@ -49,8 +51,38 @@ const CHORE_EVENTS = [
     'gift',
     'cancelled',
     'joined',
+    'monitor_requested',
+    'monitor_accepted',
+    'monitor_declined',
+    'monitor_stopped',
 ] as const;
 type ChoreEvent = (typeof CHORE_EVENTS)[number];
+
+/**
+ * Link-level events: there is no family_chores row, the link itself is the
+ * subject. They take the link-only path before any chore lookup.
+ */
+const LINK_EVENTS: ReadonlySet<ChoreEvent> = new Set<ChoreEvent>([
+    'joined',
+    'monitor_requested',
+    'monitor_accepted',
+    'monitor_declined',
+    'monitor_stopped',
+]);
+
+/** Family Monitoring consent handshake — a subset of LINK_EVENTS. */
+type MonitorEvent = 'monitor_requested' | 'monitor_accepted' | 'monitor_declined' | 'monitor_stopped';
+
+/**
+ * Which side of the link may fire each monitoring event. The parent asks; only
+ * the member answers (consent is theirs to give); either side can stop.
+ */
+const MONITOR_ACTOR: Record<MonitorEvent, 'parent' | 'member' | 'either'> = {
+    monitor_requested: 'parent',
+    monitor_accepted: 'member',
+    monitor_declined: 'member',
+    monitor_stopped: 'either',
+};
 
 /** Events the PARENT fires; everything else is fired by the member. */
 const PARENT_EVENTS: ReadonlySet<ChoreEvent> = new Set<ChoreEvent>([
@@ -83,6 +115,8 @@ interface LinkRow {
     parent_id: string;
     member_id: string;
     status: string | null;
+    monitoring_requested_at?: string | null;
+    monitoring_consented_at?: string | null;
 }
 
 /** Plain `<amount> <CODE>` — deliberately no Intl.NumberFormat server-side. */
@@ -121,8 +155,43 @@ function buildCopy(event: ChoreEvent, chore: ChoreRow): { title: string; body: s
                 body: `${choreTitle} was cancelled`,
             };
         case 'joined':
-            // Unreachable — 'joined' takes the link-only path before buildCopy.
+        case 'monitor_requested':
+        case 'monitor_accepted':
+        case 'monitor_declined':
+        case 'monitor_stopped':
+            // Unreachable — link-level events take the link-only path and get
+            // their copy from buildMonitorCopy / the 'joined' branch inline.
             return { title: 'Family connected 🎉', body: 'Your invite was accepted' };
+    }
+}
+
+/**
+ * Copy for the monitoring consent handshake. Deliberately plain: the request
+ * push must read as an ask the member can refuse, not as a notice that
+ * watching has started.
+ */
+function buildMonitorCopy(event: MonitorEvent, actorName: string): { title: string; body: string } {
+    switch (event) {
+        case 'monitor_requested':
+            return {
+                title: 'Family monitoring',
+                body: `${actorName} asked to see your spending summary. You choose — open Family to respond.`,
+            };
+        case 'monitor_accepted':
+            return {
+                title: 'Family monitoring',
+                body: `${actorName} accepted spending summary sharing.`,
+            };
+        case 'monitor_declined':
+            return {
+                title: 'Family monitoring',
+                body: `${actorName} declined spending summary sharing.`,
+            };
+        case 'monitor_stopped':
+            return {
+                title: 'Family monitoring',
+                body: `${actorName} turned off spending summary sharing.`,
+            };
     }
 }
 
@@ -230,14 +299,14 @@ Deno.serve(async (req: Request) => {
             return json({ error: 'Invalid event' }, 400, req);
         }
 
-        // ── 'joined' is link-level: there is no chore row yet ─────────────
-        if (event === 'joined') {
+        // ── Link-level events: there is no chore row ──────────────────────
+        if (LINK_EVENTS.has(event)) {
             const linkId = body?.link_id?.trim();
             if (!linkId) return json({ error: 'Missing link_id' }, 400, req);
 
             const { data: joinedLink } = await serviceClient
                 .from('family_links')
-                .select('id, parent_id, member_id, status')
+                .select('id, parent_id, member_id, status, monitoring_requested_at, monitoring_consented_at')
                 .eq('id', linkId)
                 .maybeSingle();
 
@@ -249,20 +318,59 @@ Deno.serve(async (req: Request) => {
             const callerIsMember = jl.member_id === user.id;
             if (!callerIsParent && !callerIsMember) return json({ sent: 0 }, 200, req);
 
-            const { data: joiner } = await serviceClient
+            // Wrong side firing a consent event → silent 200, same posture as
+            // a mismatched chore actor. Never confirm the link's state.
+            if (event !== 'joined') {
+                const expected = MONITOR_ACTOR[event as MonitorEvent];
+                if (expected === 'parent' && !callerIsParent) return json({ sent: 0 }, 200, req);
+                if (expected === 'member' && !callerIsMember) return json({ sent: 0 }, 200, req);
+
+                // …and the LINK must actually be in the state the event claims.
+                // These calls are client-invoked (the RPC succeeds, then the app
+                // fires the push), so without this a caller could replay any
+                // monitor_* event at will and spam the counterpart. The DB is
+                // the witness; a mismatch is a silent 200 like a wrong actor,
+                // never a confirmation of what the state really is.
+                const requestedAt = jl.monitoring_requested_at ?? null;
+                const consentedAt = jl.monitoring_consented_at ?? null;
+                const monitorEvent = event as MonitorEvent;
+                const stateMatches =
+                    monitorEvent === 'monitor_requested'
+                        ? requestedAt !== null && consentedAt === null
+                        : monitorEvent === 'monitor_accepted'
+                            ? consentedAt !== null
+                            : monitorEvent === 'monitor_declined'
+                                ? requestedAt === null && consentedAt === null
+                                : /* monitor_stopped */ consentedAt === null;
+                if (!stateMatches) return json({ sent: 0 }, 200, req);
+            }
+
+            const { data: actor } = await serviceClient
                 .from('profiles')
                 .select('nickname, username, full_name')
                 .eq('id', user.id)
                 .maybeSingle();
 
+            const recipientId = callerIsParent ? jl.member_id : jl.parent_id;
+
+            if (event === 'joined') {
+                return sendToRecipient(
+                    serviceClient,
+                    recipientId,
+                    {
+                        title: 'Family connected 🎉',
+                        body: `${displayName(actor)} accepted your invite`,
+                    },
+                    { type: 'family_link', link_id: jl.id, event },
+                    req,
+                );
+            }
+
             return sendToRecipient(
                 serviceClient,
-                callerIsParent ? jl.member_id : jl.parent_id,
-                {
-                    title: 'Family connected 🎉',
-                    body: `${displayName(joiner)} accepted your invite`,
-                },
-                { type: 'family_link', link_id: jl.id, event },
+                recipientId,
+                buildMonitorCopy(event as MonitorEvent, displayName(actor)),
+                { type: 'family_monitor', link_id: jl.id, event },
                 req,
             );
         }
