@@ -11,7 +11,7 @@ import { ActivityIndicator, Alert, FlatList, Keyboard, KeyboardAvoidingView, Mod
 import { Pressable } from '../../components/Pressable';
 import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
-import { translateUiString } from '../../lib/i18n/translationStore';
+import { fillTokens, translateUiString } from '../../lib/i18n/translationStore';
 import { useNetwork } from '../../context/NetworkContext';
 import { AffordabilityCard } from '../../components/AffordabilityCard';
 import { CascadeCard } from '../../components/CascadeCard';
@@ -47,7 +47,18 @@ import { getNearbyCoords, hasLocationPermission, type NearbyCoords } from '../..
 import { fetchHalalPreference, maybeOfferHalalPreference } from '../../lib/halalPreference';
 import { PlacesCard } from '../../components/PlacesCard';
 import { manualWalletFromProfile } from '../../lib/wallet';
-import { currencyMinorUnitFactor } from '../../constants/Currencies';
+import { currencyMinorUnitFactor, formatMoneyAnyCurrency } from '../../constants/Currencies';
+import {
+    fetchCheckin,
+    requestCheckinAdvice,
+    updateCheckinStatus,
+    type AtlasCheckin,
+    type CheckinAdvice,
+    type CheckinItem,
+} from '../../lib/atlasCheckin';
+import { captureReceiptImage, scanReceipt } from '../../lib/receiptScan';
+import { AFFILIATE_DISCLOSURE, buildProductUrl, wrapAffiliate } from '../../lib/affiliate';
+import { formatIsolatedAmount } from '../../lib/currencyBidi';
 import { maybeSweepRoundup } from '../../lib/roundupSweep';
 import { requestBudgetModalOpen } from '../../lib/dashboardEvents';
 import { getPayCycle } from '../../utils/payCycle';
@@ -96,6 +107,14 @@ const ATLAS_NEARBY_ENABLED_KEY = 'atlasNearbyEnabled';
 // constants exist elsewhere in the app to reuse).
 const ERROR_BORDER = '#EF4444';
 const ERROR_TEXT = '#FCA5A5';
+/**
+ * Consecutive failed check-in advice calls before the interview releases the
+ * composer on its own. Two is the point at which "try again" stops being a
+ * plausible fix and starts being a trap the user can't type their way out of.
+ */
+const CHECKIN_MAX_ADVICE_FAILURES = 2;
+/** Hard ceiling on opener re-seeds, so no state can produce a seeding loop. */
+const CHECKIN_MAX_SEED_ATTEMPTS = 3;
 
 type Persona = 'atlas' | 'solon';
 
@@ -257,6 +276,14 @@ interface Message {
      * about. Local-only bubble that renders the statement-scanner CTA instead.
      */
     roastThin?: boolean;
+    /**
+     * Atlas check-in advice — cheaper swaps for what the user said they buy.
+     * Same contract as findMoney/places_data: the rows (and the ONLY tappable
+     * links) render from this validated payload, never from the prose.
+     */
+    checkinAdvice?: CheckinAdvice;
+    /** ISO currency of the check-in the advice belongs to (prices are in it). */
+    checkinCurrency?: string;
 }
 
 function detectPlannerIntent(text: string): 'pot' | 'goal' | null {
@@ -386,6 +413,19 @@ function fillTemplate(key: string, vars: Record<string, string>): string {
         (acc, [k, v]) => acc.split(k).join(v),
         translateUiString(key),
     );
+}
+
+/**
+ * Bidi-safe money for Atlas check-in copy.
+ *
+ * Every check-in amount is INTERPOLATED into a sentence, which is exactly where
+ * an Arabic-script currency symbol (AED "د.إ", OMR "ر.ع.") flips the token and,
+ * via bidi rule W2, reverses the digits themselves — "د.إ50" reading as "05".
+ * The whole formatted amount rides inside an LTR isolate, the same way
+ * DebtSummaryCard wraps formatMoney. Never hand-build symbol + number.
+ */
+function checkinMoney(amount: number, currencyCode: string): string {
+    return formatIsolatedAmount('', formatMoneyAnyCurrency(amount, currencyCode));
 }
 
 interface FinancialContext {
@@ -533,7 +573,7 @@ const ThinkingLabel = memo(function ThinkingLabel({ labels }: { labels: readonly
 
 export default function Chat() {
     const { user } = useAuth();
-    const { t } = useTranslation();
+    const { t, language } = useTranslation();
     const params = useLocalSearchParams<{
         id?: string;
         ask?: string;
@@ -549,6 +589,13 @@ export default function Chat() {
          * deep-link effect decides whether to ask.
          */
         roast_level?: string;
+        /**
+         * Atlas check-in id — stashai://assistant/atlas?checkin=<uuid>, sent by
+         * the check-in push and the dashboard card. Consumed by the seeding
+         * effect below; cleared from the URL the same way ?ask= is so going
+         * back can't re-open the same check-in.
+         */
+        checkin?: string;
     }>();
     const persona: Persona = useMemo(() => resolvePersona(params.id), [params.id]);
     const personaMeta = PERSONA_META[persona];
@@ -649,6 +696,57 @@ export default function Chat() {
     const [heatSheetVisible, setHeatSheetVisible] = useState(false);
     const heatSheetVisibleRef = useRef(false);
     const [heatSheetInitialLevel, setHeatSheetInitialLevel] = useState<RoastLevel>(DEFAULT_ROAST_LEVEL);
+    // ── Atlas Check-ins ───────────────────────────────────────────────────────
+    // The check-in currently being interviewed about: Atlas asked "what do you
+    // pick up at X?", so the NEXT thing the user does (a typed message or a
+    // scanned receipt) is the answer to that question rather than a chat turn.
+    // Null = normal chat, which is also the state after advice or a gate.
+    const [activeCheckin, setActiveCheckin] = useState<AtlasCheckin | null>(null);
+    // A REF TWIN of activeCheckin, for exactly the reason documented on
+    // halalOnlyRef/roastModeRef: sendMessage is a useCallback whose deps omit
+    // it, so the state read from that closure can be one render stale — and a
+    // stale read here sends the user's ANSWER to Gemini as an ordinary chat
+    // turn (spending a free-tier message) instead of into the check-in flow.
+    const activeCheckinRef = useRef<AtlasCheckin | null>(null);
+    // One-shot guard for CAPTURING the ?checkin= param (per mount, like
+    // roastFiredRef). Capturing is one-shot; SEEDING is not — see below.
+    const checkinFiredRef = useRef(false);
+    // The check-in still owed an opener. Survives the param being cleared from
+    // the URL, so the seeding effect can re-open the same row if the bubble it
+    // appended gets wiped by the conversation auto-resume. Cleared when the
+    // check-in is answered, dismissed, unusable, or explicitly abandoned.
+    const pendingCheckinIdRef = useRef<string | null>(null);
+    // Re-entry guard + hard attempt cap for the seeding effect (it can legally
+    // run more than once, so it needs both).
+    const checkinSeedingRef = useRef(false);
+    const checkinSeedAttemptsRef = useRef(0);
+    // checkin_opened is a funnel event: fire it once per row, not once per
+    // re-seed after a wipe.
+    const checkinOpenedTrackedRef = useRef<string | null>(null);
+    // Consecutive advice failures for the ACTIVE check-in. Two in a row and the
+    // interview releases the composer rather than trapping the user in a retry
+    // loop; reset whenever a new check-in is armed or advice succeeds.
+    const checkinFailuresRef = useRef(0);
+
+    /**
+     * Arm / disarm the check-in interview, keeping the ref twin in lockstep.
+     * Declared HERE, above the conversation-reset effects that call it, because
+     * a useCallback referenced from an effect's dep array further up the
+     * component would be read before its initializer runs (TDZ).
+     */
+    const setInterviewCheckin = useCallback((row: AtlasCheckin | null) => {
+        activeCheckinRef.current = row;
+        setActiveCheckin(row);
+        if (row) checkinFailuresRef.current = 0;
+    }, []);
+
+    /** Abandon the check-in entirely — nothing left pending, nothing armed. */
+    const endCheckinInterview = useCallback(() => {
+        pendingCheckinIdRef.current = null;
+        activeCheckinRef.current = null;
+        setActiveCheckin(null);
+        checkinFailuresRef.current = 0;
+    }, []);
     // Which entry point is waiting on the sheet, so onConfirm resumes the right
     // flow (only 'chat_chip' skips the new-conversation step).
     const heatSheetSourceRef = useRef<RoastSource | null>(null);
@@ -1613,7 +1711,10 @@ export default function Chat() {
         setOpenerResolved(false);
         // New persona → re-evaluate staleness fresh for that persona's chat.
         explicitConversationRef.current = false;
-    }, [persona]);
+        // Check-ins are an Atlas thing; switching coach abandons the interview
+        // outright (Solon must never inherit an armed composer).
+        endCheckinInterview();
+    }, [persona, endCheckinInterview]);
 
     // A2 — clear stale messages the instant the visible conversation changes
     // (drawer pick, new chat, or the auto-resume in loadConversations), before
@@ -1625,6 +1726,22 @@ export default function Chat() {
         if (prevConversationIdRef.current !== currentConversationId) {
             setMessages([]);
             setOpenerResolved(false);
+            // Atlas check-in: the seeded opener has just been wiped along with
+            // everything else, so the interview must NOT stay armed — the first
+            // message the user types in the new thread would be swallowed as
+            // the answer to a question they can no longer see.
+            //
+            // Whether the check-in survives depends on WHY the thread changed.
+            // An EXPLICIT switch (drawer pick, new chat, persona swap) means
+            // the user walked away from it: drop it. The silent auto-resume
+            // that lands just after mount is not a decision at all, so the row
+            // stays pending and the seeding effect re-opens it in the resumed
+            // thread — which is the only reason the two refs are distinct.
+            if (activeCheckinRef.current) {
+                activeCheckinRef.current = null;
+                setActiveCheckin(null);
+            }
+            if (explicitConversationRef.current) pendingCheckinIdRef.current = null;
             prevConversationIdRef.current = currentConversationId;
         }
     }, [currentConversationId]);
@@ -1785,10 +1902,13 @@ export default function Chat() {
             setCurrentConversationId(newConv.id);
             setMessages([]);
             hasFetchedOpener.current = false;
+            // A deliberate fresh thread abandons any check-in interview — its
+            // opener is not coming with us, so the arming must not either.
+            endCheckinInterview();
             return true;
         }
         return false;
-    }, [createNewConversation]);
+    }, [createNewConversation, endCheckinInterview]);
 
     const startNewChat = useCallback(async () => {
         await startNewChatInternal();
@@ -2325,6 +2445,322 @@ export default function Chat() {
         }
     };
 
+    // ── Atlas Check-ins ────────────────────────────────────────────────────────
+    //
+    // A push / dashboard card deep-links here with ?checkin=<uuid>. Atlas opens
+    // the row and SPEAKS FIRST from a template — no model call, no daily-quota
+    // spend — then the next thing the user does is treated as the answer to
+    // that one question. Only the cheaper-swap research that follows is Pro.
+    //
+    // Every bubble in this flow is localOnly: the durable record of the
+    // exchange is the atlas_checkins row (items + advice + status), not
+    // chat_history, and persisting a summary line whose swap rows can't be
+    // replayed would leave a stranded sentence (the same reason the "find me
+    // money" answer is local-only).
+
+    const appendCheckinBubble = useCallback((
+        content: string,
+        extra?: { advice?: CheckinAdvice; currency?: string },
+    ) => {
+        setMessages(prev => [{
+            id: `checkin-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+            role: 'assistant' as const,
+            localOnly: true,
+            content,
+            created_at: new Date().toISOString(),
+            conversation_id: currentConversationIdRef.current ?? undefined,
+            ...(extra?.advice ? { checkinAdvice: extra.advice } : {}),
+            ...(extra?.currency ? { checkinCurrency: extra.currency } : {}),
+        }, ...prev]);
+    }, []);
+
+    /**
+     * Free user (or a server 402) → say what they'd get, then the shared
+     * paywall. The check-in row is already 'answered' by the time this runs,
+     * so nothing the user typed is lost by upgrading later.
+     */
+    const showCheckinGate = useCallback((checkinId: string) => {
+        try { track('checkin_gate_shown', { checkin_id: checkinId }); } catch { /* best-effort */ }
+        appendCheckinBubble(t('checkin_gate_message'));
+        setPaywallTrigger('atlas_checkin');
+        setPaywallVisible(true);
+    }, [appendCheckinBubble, t]);
+
+    /**
+     * "Not now" — the deliberate way out. Without it the only exits were
+     * answering or a failure cascade, which is how a user ends up re-triggering
+     * the same failing call forever. Writes the terminal 'dismissed' status so
+     * the dashboard card and any future push stop offering this one too.
+     */
+    const handleCheckinDismiss = useCallback(() => {
+        const checkin = activeCheckinRef.current;
+        if (!checkin) return;
+        endCheckinInterview();
+        try { track('checkin_dismissed', { checkin_id: checkin.id, status_before: checkin.status }); } catch { /* best-effort */ }
+        void updateCheckinStatus(checkin.id, 'dismissed');
+        appendCheckinBubble(t('checkin_dismissed'));
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => { });
+    }, [appendCheckinBubble, endCheckinInterview, t]);
+
+    /**
+     * Deliberately trivial: split on line breaks / commas / semicolons and pass
+     * each fragment through as a name. "bread £1.20" stays "bread £1.20" —
+     * price parsing is the server's job, and a half-clever client regex here
+     * would silently drop the number it failed to understand.
+     */
+    const parseCheckinItems = useCallback((text: string): CheckinItem[] => {
+        const items = text
+            .split(/[\n,;]+/)
+            .map(s => s.replace(/^[\s\-•*]+/, '').trim())
+            .filter(s => s.length > 0)
+            .slice(0, 25)
+            .map(name => ({ name }));
+        // Nothing splittable (one long sentence, or only punctuation) → send it
+        // whole rather than an empty list the server can do nothing with.
+        return items.length > 0 ? items : [{ name: text.trim() }];
+    }, []);
+
+    const runCheckinAdvice = useCallback(async (
+        checkin: AtlasCheckin,
+        items: CheckinItem[],
+        source: 'text' | 'receipt',
+        opts?: { proConfirmed?: boolean },
+    ) => {
+        try {
+            track('checkin_answered', {
+                checkin_id: checkin.id,
+                source,
+                item_count: items.length,
+            });
+        } catch { /* best-effort */ }
+        setSending(true);
+        try {
+            // Persist the answer BEFORE the fallible advice call, so a failed
+            // request costs a retry rather than everything they just typed.
+            await updateCheckinStatus(checkin.id, 'answered', { items });
+
+            if (!opts?.proConfirmed) {
+                const { isPro: liveIsPro } = await getSubscriptionStatus({ forceSync: true });
+                setIsPro(liveIsPro);
+                if (!liveIsPro) {
+                    endCheckinInterview();
+                    showCheckinGate(checkin.id);
+                    return;
+                }
+            }
+
+            const advice = await requestCheckinAdvice(checkin, items, language);
+
+            const parts: string[] = [];
+            if (advice.summary) parts.push(advice.summary);
+            if (advice.alternatives.length === 0) {
+                if (!advice.summary) parts.push(t('checkin_advice_empty'));
+            } else if (advice.est_monthly_saving != null && advice.est_monthly_saving > 0) {
+                parts.push(fillTokens(t('checkin_advice_saving'), {
+                    '{amount}': checkinMoney(advice.est_monthly_saving, checkin.currency_code),
+                }));
+            }
+            const content = parts.join('\n\n')
+                || (advice.alternatives.length > 0 ? t('checkin_advice_intro') : t('checkin_advice_empty'));
+
+            // Answered → back to normal chat before the bubble lands, so a fast
+            // follow-up message can never be swallowed as a second answer.
+            checkinFailuresRef.current = 0;
+            endCheckinInterview();
+            appendCheckinBubble(content, {
+                advice: advice.alternatives.length > 0 ? advice : undefined,
+                currency: checkin.currency_code,
+            });
+            void updateCheckinStatus(checkin.id, 'advised', {
+                items,
+                advice,
+                est_monthly_saving: advice.est_monthly_saving,
+            });
+            try {
+                track('checkin_advised', {
+                    checkin_id: checkin.id,
+                    alternatives: advice.alternatives.length,
+                    est_monthly_saving: advice.est_monthly_saving,
+                });
+            } catch { /* best-effort */ }
+            await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => { });
+        } catch (error: any) {
+            const msg = error?.message ?? '';
+            if (msg === 'PRO_REQUIRED') {
+                endCheckinInterview();
+                showCheckinGate(checkin.id);
+                return;
+            }
+            if (__DEV__) console.warn('[checkin] advice failed', error);
+            const failures = checkinFailuresRef.current + 1;
+            checkinFailuresRef.current = failures;
+            try {
+                track('checkin_error', {
+                    checkin_id: checkin.id,
+                    reason: msg || 'unknown',
+                    attempt: failures,
+                });
+            } catch { /* best-effort */ }
+            // First failure: the row is already 'answered', so keeping the
+            // interview armed makes the next thing they type a retry.
+            // SECOND consecutive failure: stop. Whatever is broken is not going
+            // to fix itself on attempt three, and an armed composer that keeps
+            // swallowing messages into a failing call is worse than losing the
+            // check-in. Status stays 'answered' — their answer is saved, and
+            // the dashboard card can offer it again later.
+            if (failures >= CHECKIN_MAX_ADVICE_FAILURES) {
+                endCheckinInterview();
+                appendCheckinBubble(t('checkin_error_final'));
+            } else {
+                appendCheckinBubble(t('checkin_error'));
+            }
+        } finally {
+            setSending(false);
+        }
+    }, [appendCheckinBubble, showCheckinGate, endCheckinInterview, language, t]);
+
+    /**
+     * "Scan receipt" — the other half of the opener's offer. Reuses the
+     * split-bill receipt scanner (gemini-proxy scan_receipt_items) and maps its
+     * line items straight onto the check-in answer.
+     *
+     * The Pro check runs BEFORE the camera: shooting a receipt only to be told
+     * the answer is Pro would be a rotten trade, and scan_receipt_items is
+     * itself a Pro action that would 402 anyway.
+     */
+    const handleCheckinScan = useCallback(async () => {
+        const checkin = activeCheckinRef.current;
+        if (!checkin || sending || isSendingRef.current) return;
+        isSendingRef.current = true;
+        setSending(true);
+        try {
+            const { isPro: liveIsPro } = await getSubscriptionStatus({ forceSync: true });
+            setIsPro(liveIsPro);
+            if (!liveIsPro) {
+                endCheckinInterview();
+                showCheckinGate(checkin.id);
+                return;
+            }
+
+            // [] = cancelled or permission denied — both are a silent no-op.
+            const images = await captureReceiptImage('camera');
+            if (images.length === 0) return;
+
+            const scanned = await scanReceipt(images, checkin.currency_code);
+            const items: CheckinItem[] = scanned.lineItems
+                // Drop the synthetic tax/service/discount rows — they aren't
+                // things you can buy somewhere cheaper.
+                .filter(li => li.kind === 'item')
+                .map(li => ({ name: li.name, price: li.lineTotal, qty: li.quantity }));
+            if (items.length === 0) {
+                appendCheckinBubble(t('checkin_scan_empty'));
+                return;
+            }
+            await runCheckinAdvice(checkin, items, 'receipt', { proConfirmed: true });
+        } catch (error) {
+            if (__DEV__) console.warn('[checkin] receipt scan failed', error);
+            appendCheckinBubble(t('checkin_scan_failed'));
+        } finally {
+            setSending(false);
+            isSendingRef.current = false;
+        }
+    }, [sending, appendCheckinBubble, runCheckinAdvice, showCheckinGate, endCheckinInterview, t]);
+
+    // Deep link: stashai://assistant/atlas?checkin=<uuid>.
+    //
+    // Gated on `loading` + `context` like the synthesized persona opener below,
+    // because loadMessages replaces `messages` wholesale and a bubble seeded
+    // before it settles is silently wiped. Those gates alone are NOT enough:
+    // loadConversations resolves independently and may auto-resume a thread
+    // AFTER loading has already gone false, wiping the opener a second time.
+    //
+    // Gating on a non-null currentConversationId (what the persona opener does)
+    // would trade that race for a worse bug — currentConversationId legitimately
+    // stays null when the user has no Atlas thread, or when the last one is too
+    // stale to resume, which is the common case for someone arriving days later
+    // from a check-in push. So instead this effect is RE-RUNNABLE: capturing the
+    // param is one-shot, seeding is not. The conversation-change effect disarms
+    // the interview but leaves the id pending on an auto-resume, and
+    // currentConversationId in the deps brings us back here to re-open it in the
+    // resumed thread. An explicit switch clears the pending id instead, so the
+    // check-in can never follow the user into a thread they chose.
+    useEffect(() => {
+        // Capture the param exactly once, then clear it from the URL so going
+        // back can't re-open the same check-in.
+        if (!checkinFiredRef.current) {
+            const linked = typeof params.checkin === 'string' ? params.checkin.trim() : '';
+            if (linked) {
+                checkinFiredRef.current = true;
+                pendingCheckinIdRef.current = linked;
+                try { router.setParams({ checkin: '' } as never); } catch { /* non-fatal */ }
+            }
+        }
+
+        const checkinId = pendingCheckinIdRef.current;
+        if (!checkinId || persona !== 'atlas') return;
+        if (loading || !context || !user?.id) return;
+        if (checkinSeedingRef.current) return;      // fetch already in flight
+        if (activeCheckinRef.current) return;       // already armed and on screen
+        if (checkinSeedAttemptsRef.current >= CHECKIN_MAX_SEED_ATTEMPTS) return;
+
+        checkinSeedingRef.current = true;
+        checkinSeedAttemptsRef.current += 1;
+        // Suppress the generic "Hey, I'm Atlas" greeting SYNCHRONOUSLY: the
+        // persona-opener effect runs in this same flush, so flipping this after
+        // the awaited fetch below would let both greetings land. Reverted if the
+        // row turns out to be unusable, so a stale deep link doesn't leave the
+        // user with no opener at all.
+        const openerWasPending = !hasFetchedOpener.current;
+        hasFetchedOpener.current = true;
+        const userId = user.id;
+        void (async () => {
+            try {
+                const row = await fetchCheckin(checkinId, userId);
+                // Missing, foreign, or already answered/advised/dismissed → do
+                // nothing at all. No bubble, no alert, no crash; the user just
+                // lands in a normal Atlas chat.
+                if (!row || (row.status !== 'pending' && row.status !== 'opened')) {
+                    pendingCheckinIdRef.current = null;
+                    if (openerWasPending) hasFetchedOpener.current = false;
+                    return;
+                }
+
+                void updateCheckinStatus(row.id, 'opened');
+                // Funnel event — once per row, not once per re-seed.
+                if (checkinOpenedTrackedRef.current !== row.id) {
+                    checkinOpenedTrackedRef.current = row.id;
+                    try {
+                        track('checkin_opened', {
+                            checkin_id: row.id,
+                            merchant: row.merchant,
+                            cadence: row.cadence,
+                        });
+                    } catch { /* best-effort */ }
+                }
+
+                const openerKey = row.cadence === 'weekly'
+                    ? 'checkin_opener_weekly'
+                    : row.cadence === 'monthly'
+                        ? 'checkin_opener_monthly'
+                        : 'checkin_opener_biweekly';
+                const opener = fillTokens(t(openerKey), {
+                    '{amount}': checkinMoney(row.avg_amount, row.currency_code),
+                    '{merchant}': row.merchant_label || row.merchant,
+                    '{monthly}': checkinMoney(row.monthly_estimate, row.currency_code),
+                });
+
+                setInterviewCheckin(row);
+                appendCheckinBubble(opener);
+                setOpenerResolved(true);
+            } finally {
+                checkinSeedingRef.current = false;
+            }
+        })();
+    }, [
+        params.checkin, persona, loading, context, currentConversationId,
+        user?.id, t, appendCheckinBubble, setInterviewCheckin,
+    ]);
+
     const sendMessage = useCallback(async () => {
         if (!inputText.trim() || sending || !context) return;
         // Pre-flight connectivity check — a known-offline device gets a clear
@@ -2347,6 +2783,25 @@ export default function Chat() {
 
         try {
         const userMessage = inputText.trim();
+
+        // Check-in interview — Atlas asked a question, so this message is the
+        // ANSWER to it, not a chat turn: handled entirely locally (no Gemini
+        // chat call, no free-tier message spent) and read from the ref twin
+        // because this closure's state can be one render stale.
+        const interviewCheckin = activeCheckinRef.current;
+        if (interviewCheckin) {
+            setInputText('');
+            setMessages(prev => [{
+                id: `checkin-answer-${Date.now()}`,
+                role: 'user' as const,
+                localOnly: true,
+                content: userMessage,
+                created_at: new Date().toISOString(),
+                conversation_id: currentConversationIdRef.current ?? undefined,
+            }, ...prev]);
+            await runCheckinAdvice(interviewCheckin, parseCheckinItems(userMessage), 'text');
+            return;
+        }
 
         // Live Pro check — always re-check RevenueCat on every send
         const { isPro: liveIsPro } = await getSubscriptionStatus({ forceSync: true });
@@ -3096,6 +3551,73 @@ export default function Chat() {
                     renders from the parsed payload, never from the prose. */}
                 {item.findMoney && <FindMoneyCard result={item.findMoney} />}
 
+                {/* Atlas check-in — cheaper swaps for what the user told us they
+                    buy. Same contract as PlacesCard/FindMoneyCard: rendered from
+                    the validated server payload, never from the prose, and every
+                    outbound URL goes through wrapAffiliate. A row with no url is
+                    plain text, never a dead tap target. */}
+                {item.checkinAdvice && item.checkinAdvice.alternatives.length > 0 && (
+                    <View style={styles.checkinAdviceCard}>
+                        {item.checkinAdvice.alternatives.map((alt, i) => {
+                            const code = item.checkinCurrency || context?.currencyCode || 'GBP';
+                            // A null url is the NORMAL case for a grounded pick
+                            // (lib/atlasCheckin strips the expiring Google
+                            // redirect), not a reason to drop the link: with a
+                            // merchant to search, buildProductUrl constructs a
+                            // stable, affiliate-attributable URL instead. Only a
+                            // row with neither gets no tap target.
+                            const link = (alt.url || alt.merchant)
+                                ? wrapAffiliate(buildProductUrl({
+                                    name: alt.suggestion,
+                                    retailer: alt.merchant,
+                                    url: alt.url ?? undefined,
+                                    regionCode: context?.region,
+                                }))
+                                : null;
+                            const meta = [
+                                alt.merchant || '',
+                                alt.est_price != null
+                                    ? fillTokens(t('checkin_advice_price'), { '{amount}': checkinMoney(alt.est_price, code) })
+                                    : '',
+                                alt.current_est_price != null
+                                    ? fillTokens(t('checkin_advice_instead_of'), { '{amount}': checkinMoney(alt.current_est_price, code) })
+                                    : '',
+                                alt.est_saving_per_cycle != null && alt.est_saving_per_cycle > 0
+                                    ? fillTokens(t('checkin_advice_saves'), { '{amount}': checkinMoney(alt.est_saving_per_cycle, code) })
+                                    : '',
+                            ].filter(Boolean).join(' · ');
+                            // "View at " with nothing after it is the tell of a
+                            // blank merchant — fall back to the domain, then to
+                            // a bare "View".
+                            const linkName = alt.merchant || alt.merchant_domain || '';
+                            const linkLabel = linkName
+                                ? fillTokens(t('checkin_advice_view'), { '{merchant}': linkName })
+                                : t('checkin_advice_view_generic');
+                            return (
+                                <View key={`${item.id}-alt-${i}`} style={styles.checkinAltRow}>
+                                    <Text style={styles.checkinAltTitle}>{alt.suggestion}</Text>
+                                    {!!meta && <Text style={styles.checkinAltMeta}>{meta}</Text>}
+                                    {!!alt.why && <Text style={styles.checkinAltWhy}>{alt.why}</Text>}
+                                    {!!link && (
+                                        <Pressable
+                                            style={styles.checkinAltLink}
+                                            onPress={() => {
+                                                try { Analytics.affiliateLinkClick({ retailer: linkName || 'unknown' }); } catch { /* best-effort */ }
+                                                void WebBrowser.openBrowserAsync(link);
+                                            }}
+                                            accessibilityRole="link"
+                                            accessibilityLabel={linkLabel}
+                                        >
+                                            <Text style={styles.checkinAltLinkText} numberOfLines={1}>{linkLabel}</Text>
+                                        </Pressable>
+                                    )}
+                                </View>
+                            );
+                        })}
+                        <Text style={styles.checkinDisclosure}>{translateUiString(AFFILIATE_DISCLOSURE)}</Text>
+                    </View>
+                )}
+
                 {/* Roast tail — the roast always ends by offering a budget or
                     cheaper swaps, so the offer gets real buttons instead of
                     asking the user to type it out. */}
@@ -3502,6 +4024,46 @@ export default function Chat() {
                             </Pressable>
                         ))}
                     </ScrollView>
+                </View>
+            )}
+
+            {/* Check-in interview — the "or snap a photo of your receipt" half
+                of the opener, as a real affordance. Mounted only while Atlas is
+                waiting on the answer to its own question, so it can never be
+                mistaken for a general chat action. */}
+            {activeCheckin && (
+                <View style={styles.promptStrip} testID="atlas-checkin-strip">
+                    <View style={styles.checkinChipRow}>
+                        <Pressable
+                            style={[styles.promptChip, styles.checkinChip]}
+                            onPress={handleCheckinScan}
+                            disabled={sending}
+                            accessibilityRole="button"
+                            accessibilityLabel={t('checkin_scan_chip_a11y')}
+                            testID="atlas-checkin-scan-chip"
+                        >
+                            <Text style={[styles.promptChipText, styles.checkinChipText]} numberOfLines={1}>
+                                {t('checkin_scan_chip')}
+                            </Text>
+                        </Pressable>
+                        {/* The way out. Answering was never the only thing a
+                            user might want to do with a question they didn't
+                            ask for — and without this the composer stays armed
+                            until they engage. Writes the terminal 'dismissed'
+                            status, so this check-in stops coming back. */}
+                        <Pressable
+                            style={[styles.promptChip, styles.checkinDismissChip]}
+                            onPress={handleCheckinDismiss}
+                            disabled={sending}
+                            accessibilityRole="button"
+                            accessibilityLabel={t('checkin_not_now_a11y')}
+                            testID="atlas-checkin-dismiss-chip"
+                        >
+                            <Text style={[styles.promptChipText, styles.checkinDismissChipText]} numberOfLines={1}>
+                                {t('checkin_not_now')}
+                            </Text>
+                        </Pressable>
+                    </View>
                 </View>
             )}
 
@@ -4097,6 +4659,83 @@ const styles = StyleSheet.create({
     roastChipText: {
         color: '#EF4444',
         fontFamily: 'Inter_700Bold',
+    },
+    // ── Atlas check-ins ───────────────────────────────────────────────────────
+    checkinChipRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        paddingHorizontal: 16,
+    },
+    checkinChip: {
+        backgroundColor: 'rgba(59,130,246,0.14)',
+        borderColor: 'rgba(59,130,246,0.45)',
+    },
+    checkinChipText: {
+        color: '#60A5FA',
+        fontFamily: 'Inter_700Bold',
+    },
+    checkinDismissChip: {
+        backgroundColor: 'rgba(107,114,128,0.12)',
+        borderColor: 'rgba(107,114,128,0.40)',
+    },
+    checkinDismissChipText: {
+        color: '#9CA3AF',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    checkinAdviceCard: {
+        marginTop: 10,
+        maxWidth: 320,
+        backgroundColor: 'rgba(16,185,129,0.06)',
+        borderWidth: 1,
+        borderColor: 'rgba(16,185,129,0.28)',
+        borderRadius: 14,
+        paddingVertical: 12,
+        paddingHorizontal: 14,
+        gap: 12,
+    },
+    checkinAltRow: {
+        gap: 3,
+    },
+    checkinAltTitle: {
+        color: '#E5E7EB',
+        fontSize: 14,
+        fontFamily: 'Inter_700Bold',
+        lineHeight: 19,
+    },
+    checkinAltMeta: {
+        color: '#10B981',
+        fontSize: 12,
+        fontFamily: 'Inter_600SemiBold',
+        lineHeight: 16,
+    },
+    checkinAltWhy: {
+        color: '#9CA3AF',
+        fontSize: 12,
+        fontFamily: 'Inter_400Regular',
+        lineHeight: 17,
+    },
+    checkinAltLink: {
+        alignSelf: 'flex-start',
+        marginTop: 6,
+        backgroundColor: 'rgba(16,185,129,0.12)',
+        borderWidth: 1,
+        borderColor: 'rgba(16,185,129,0.35)',
+        borderRadius: 10,
+        paddingVertical: 7,
+        paddingHorizontal: 12,
+    },
+    checkinAltLinkText: {
+        color: '#10B981',
+        fontSize: 12,
+        fontFamily: 'Inter_700Bold',
+        lineHeight: 16,
+    },
+    checkinDisclosure: {
+        color: '#6B7280',
+        fontSize: 11,
+        fontFamily: 'Inter_400Regular',
+        lineHeight: 15,
     },
     typingIndicator: {
         flexDirection: 'row',
