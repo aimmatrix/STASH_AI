@@ -74,7 +74,11 @@ export const AtlasCheckinCard = React.memo(function AtlasCheckinCard({ limit = 3
 
     const dismissCheckin = useCallback(async (id: string, e?: { stopPropagation?: () => void }) => {
         e?.stopPropagation?.();
-        try { track('checkin_dismissed', { checkin_id: id, source: 'card' }); } catch { /* best-effort */ }
+        try {
+            const row = checkins.find((c) => c.id === id);
+            // status_before matches the in-chat dismiss event's shape.
+            track('checkin_dismissed', { checkin_id: id, source: 'card', status_before: row?.status ?? 'pending' });
+        } catch { /* best-effort */ }
         setCheckins((prev) => prev.filter((c) => c.id !== id));
         // updateCheckinStatus never throws — it reports failure via its return
         // value, so a failed write must be checked, not caught.
@@ -85,7 +89,7 @@ export const AtlasCheckinCard = React.memo(function AtlasCheckinCard({ limit = 3
             // mismatch (row still pending server-side).
             void loadCheckins();
         }
-    }, [loadCheckins]);
+    }, [loadCheckins, checkins]);
 
     if (checkins.length === 0) return null;
 

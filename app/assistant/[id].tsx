@@ -2510,6 +2510,11 @@ export default function Chat() {
         // pre-camera gate has no items yet, and that row is still 'opened', so
         // the dashboard card can simply offer it again.
         pendingCheckinGateRef.current = resume && resume.items.length > 0 ? resume : null;
+        // Wind the row back to 'opened' so a user who closes the paywall and
+        // subscribes some other day isn't stranded: 'answered' is invisible to
+        // the dashboard card and the seed effect, 'opened' is re-offered. The
+        // items already persisted on the row survive this status write.
+        void updateCheckinStatus(checkinId, 'opened');
         try { track('checkin_gate_shown', { checkin_id: checkinId }); } catch { /* best-effort */ }
         appendCheckinBubble(t('checkin_gate_message'));
         setPaywallTrigger('atlas_checkin');
@@ -4274,7 +4279,7 @@ export default function Chat() {
                             onTranscriptReady={(text) => setInputText((prev) => prev ? `${prev} ${text}` : text)}
                             onProRequired={() => setPaywallVisible(true)}
                             onError={(msg) => Alert.alert('Voice Input Failed', msg)}
-                            disabled={isPro === false && atlasRemaining === 0}
+                            disabled={quotaLocked}
                         />
                     ) : (
                         <Pressable

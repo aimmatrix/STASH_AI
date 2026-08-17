@@ -718,11 +718,17 @@ async function runAtlasCheckinJob(serviceClient: SupabaseClient): Promise<RunSum
                 // the Supabase user id, matching revenuecat-webhook. Awaited so
                 // the isolate can't be torn down mid-flight, but it can never
                 // throw or undo a delivered push.
-                await captureAnalytics('checkin_pushed', user.user_id, {
-                    checkin_id: checkinId,
-                    merchant: candidate.merchantKey,
-                    cadence: candidate.cadence,
-                });
+                // Own guard on top of captureAnalytics' internal one: this
+                // sits inside the try whose catch DELETES the check-in and
+                // refunds the cooldown — an analytics failure must never be
+                // able to undo a delivered push.
+                try {
+                    await captureAnalytics('checkin_pushed', user.user_id, {
+                        checkin_id: checkinId,
+                        merchant: candidate.merchantKey,
+                        cadence: candidate.cadence,
+                    });
+                } catch { /* analytics is best-effort, the push already landed */ }
             } else {
                 // Nothing accepted (all dead tokens / ticket errors): undo both
                 // writes so next week retries cleanly.

@@ -189,6 +189,8 @@ SELECT cron.schedule(
 --
 -- Also required before the feature does anything (kill switch is OFF by default):
 --   supabase secrets set ATLAS_CHECKIN_ENABLED=true
+--   supabase secrets set POSTHOG_PROJECT_API_KEY=<key>   -- else the server-side
+--     'checkin_pushed' funnel event is a silent no-op (same var revenuecat-webhook uses)
 --   supabase secrets set ATLAS_CHECKIN_CRON_SECRET=<same secret the cron sends>
 --     (atlas-checkin falls back to TRUELAYER_CRON_SECRET via _shared/cronAuth.ts,
 --      so copying a sibling job's Bearer works without setting a new secret)
