@@ -6,15 +6,12 @@
 // which also covers iMessage. Falls back to the existing text-only profile
 // share as the secondary action.
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
     Dimensions,
     Modal,
-    type NativeScrollEvent,
-    type NativeSyntheticEvent,
-    ScrollView,
     StyleSheet,
     View,
 } from 'react-native';
@@ -23,6 +20,8 @@ import * as Sharing from 'expo-sharing';
 import { Ghost, Instagram, X } from 'lucide-react-native';
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
+import { CardDeck, type CardDeckItem } from '../ui/CardDeck';
+import { ShareButton } from '../ui/ActionButtons';
 import { track } from '../../lib/analytics';
 import { shareInvite } from '../../lib/referral';
 import {
@@ -93,24 +92,16 @@ export function ShareProfileSheet({ visible, onClose, data, username, nickname }
     // story-resolution snapshot. transform:scale on the wrapper doesn't affect these.
     const cardRefs = useRef<(View | null)[]>([null, null, null]);
 
-    // Carousel geometry: each page is the full window width; the scaled card is
-    // centered within it. Reserve vertical room for header + dots + CTAs.
-    const chromeV = 340;
-    const availH = Math.max(320, winH - chromeV);
+    // Deck geometry. The cap is deliberately below the width that would fill the
+    // sheet: the fanned deck only reads as a deck if the neighbouring cards peek
+    // past the active one, so the active card has to leave room at both edges.
+    // Reserve vertical room for header + nav pill + CTAs.
+    const chromeV = 360;
+    const availH = Math.max(300, winH - chromeV);
     const availW = winW - 48;
-    const scale = Math.min(availW / CARD_WIDTH, availH / CARD_HEIGHT, 0.62);
+    const scale = Math.min(availW / CARD_WIDTH, availH / CARD_HEIGHT, 0.55);
     const scaledW = CARD_WIDTH * scale;
     const scaledH = CARD_HEIGHT * scale;
-
-    const onMomentumEnd = useCallback(
-        (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-            const idx = Math.round(e.nativeEvent.contentOffset.x / winW);
-            if (idx !== activeIndex && idx >= 0 && idx < STYLE_ORDER.length) {
-                setActiveIndex(idx);
-            }
-        },
-        [winW, activeIndex],
-    );
 
     const activeStyleId = STYLE_ORDER[activeIndex];
 
@@ -171,42 +162,42 @@ export function ShareProfileSheet({ visible, onClose, data, username, nickname }
         void shareInvite(username, nickname, 'share_card');
     }, [username, nickname]);
 
-    const renderCard = useCallback(
-        (styleId: ShareCardStyleId, index: number) => {
-            const inner = (
-                <View
-                    ref={(r) => {
-                        cardRefs.current[index] = r;
-                    }}
-                    collapsable={false}
-                    style={styles.fullCard}
-                >
-                    {styleId === 'noir' && <ShareCardNoir data={data} tr={tr} />}
-                    {styleId === 'memberPass' && <ShareCardMemberPass data={data} tr={tr} />}
-                    {styleId === 'aurora' && <ShareCardAurora data={data} tr={tr} />}
-                </View>
-            );
-
-            return (
-                <View key={styleId} style={[styles.page, { width: winW }]}>
-                    <View style={{ width: scaledW, height: scaledH }}>
+    // Each deck slide is the card rendered at full 360x640 and scaled down by a
+    // transform, so the ref handed to captureRef still points at an unscaled
+    // node — the deck's own rotate/scale transforms sit on ancestors and don't
+    // affect the capture either.
+    const deckItems = useMemo<CardDeckItem[]>(
+        () => STYLE_ORDER.map((styleId, index) => ({
+            key: styleId,
+            title: t(STYLE_LABEL[styleId]),
+            render: () => (
+                <View style={{ width: scaledW, height: scaledH }}>
+                    <View
+                        style={{
+                            position: 'absolute',
+                            left: (scaledW - CARD_WIDTH) / 2,
+                            top: (scaledH - CARD_HEIGHT) / 2,
+                            width: CARD_WIDTH,
+                            height: CARD_HEIGHT,
+                            transform: [{ scale }],
+                        }}
+                    >
                         <View
-                            style={{
-                                position: 'absolute',
-                                left: (scaledW - CARD_WIDTH) / 2,
-                                top: (scaledH - CARD_HEIGHT) / 2,
-                                width: CARD_WIDTH,
-                                height: CARD_HEIGHT,
-                                transform: [{ scale }],
+                            ref={(r) => {
+                                cardRefs.current[index] = r;
                             }}
+                            collapsable={false}
+                            style={styles.fullCard}
                         >
-                            {inner}
+                            {styleId === 'noir' && <ShareCardNoir data={data} tr={tr} />}
+                            {styleId === 'memberPass' && <ShareCardMemberPass data={data} tr={tr} />}
+                            {styleId === 'aurora' && <ShareCardAurora data={data} tr={tr} />}
                         </View>
                     </View>
                 </View>
-            );
-        },
-        [data, tr, winW, scaledW, scaledH, scale],
+            ),
+        })),
+        [data, tr, t, scaledW, scaledH, scale],
     );
 
     const hasDirectTargets = instagramAvailable || snapchatAvailable;
@@ -231,26 +222,16 @@ export function ShareProfileSheet({ visible, onClose, data, username, nickname }
                         </Pressable>
                     </View>
 
-                    <ScrollView
-                        horizontal
-                        pagingEnabled
-                        showsHorizontalScrollIndicator={false}
-                        onMomentumScrollEnd={onMomentumEnd}
-                        style={styles.carousel}
-                        contentContainerStyle={styles.carouselContent}
-                    >
-                        {STYLE_ORDER.map((styleId, idx) => renderCard(styleId, idx))}
-                    </ScrollView>
-
-                    <View style={styles.dotsRow}>
-                        {STYLE_ORDER.map((styleId, idx) => (
-                            <View
-                                key={styleId}
-                                style={[styles.dot, idx === activeIndex && styles.dotActive]}
-                            />
-                        ))}
+                    <View style={styles.deckWrap}>
+                        <CardDeck
+                            items={deckItems}
+                            cardWidth={scaledW}
+                            cardHeight={scaledH}
+                            viewportWidth={winW}
+                            activeIndex={activeIndex}
+                            onActiveIndexChange={setActiveIndex}
+                        />
                     </View>
-                    <Text style={styles.styleLabel}>{t(STYLE_LABEL[activeStyleId])}</Text>
 
                     {hasDirectTargets && (
                         <View style={styles.targetsRow}>
@@ -316,14 +297,13 @@ export function ShareProfileSheet({ visible, onClose, data, username, nickname }
                         )}
                     </Pressable>
 
-                    <Pressable
-                        onPress={handleShareLink}
-                        accessibilityRole="button"
-                        accessibilityLabel={t('Share link instead')}
-                        style={({ pressed }) => [styles.secondaryBtn, pressed && { opacity: 0.7 }]}
-                    >
-                        <Text style={styles.secondaryBtnText}>{t('Share link instead')}</Text>
-                    </Pressable>
+                    <View style={styles.secondaryRow}>
+                        <ShareButton
+                            onPress={handleShareLink}
+                            label="Share link instead"
+                            accessibilityLabel={t('Share link instead')}
+                        />
+                    </View>
                 </View>
             </View>
         </Modal>
@@ -377,48 +357,16 @@ const styles = StyleSheet.create({
         borderWidth: 1,
         borderColor: shareCardTokens.surfaceBorder,
     },
-    carousel: {
-        // Counteract the panel's horizontal padding so the paging viewport is
-        // exactly the window width — pages are sized to winW, and pagingEnabled
-        // snaps by viewport width, so any mismatch makes pages 2/3 drift.
+    deckWrap: {
+        // Counteract the panel's horizontal padding so the deck's viewport is
+        // exactly the window width — slides are centred against `viewportWidth`,
+        // and any mismatch would push the active card off centre.
         alignSelf: 'stretch',
         marginHorizontal: -20,
-    },
-    carouselContent: {
-        alignItems: 'center',
-    },
-    page: {
-        alignItems: 'center',
-        justifyContent: 'center',
     },
     fullCard: {
         width: CARD_WIDTH,
         height: CARD_HEIGHT,
-    },
-    dotsRow: {
-        flexDirection: 'row',
-        justifyContent: 'center',
-        gap: 8,
-        marginTop: 16,
-    },
-    dot: {
-        width: 7,
-        height: 7,
-        borderRadius: 4,
-        backgroundColor: shareCardTokens.textFaint,
-        opacity: 0.5,
-    },
-    dotActive: {
-        backgroundColor: shareCardTokens.accentBright,
-        opacity: 1,
-        width: 20,
-    },
-    styleLabel: {
-        textAlign: 'center',
-        marginTop: 10,
-        fontSize: 14,
-        color: shareCardTokens.text,
-        fontFamily: shareCardTokens.fontSemi,
     },
     targetsRow: {
         flexDirection: 'row',
@@ -455,15 +403,8 @@ const styles = StyleSheet.create({
         color: shareCardTokens.canvasDeep,
         fontFamily: shareCardTokens.fontBold,
     },
-    secondaryBtn: {
-        marginTop: 10,
-        height: 46,
+    secondaryRow: {
+        marginTop: 12,
         alignItems: 'center',
-        justifyContent: 'center',
-    },
-    secondaryBtnText: {
-        fontSize: 14,
-        color: shareCardTokens.textMuted,
-        fontFamily: shareCardTokens.fontSemi,
     },
 });

@@ -4,7 +4,6 @@
 // anti-cheat measure worded as a feature; "Accept & continue" stamps
 // tos_accepted_at via the solo-join INSERT and returns to the hub.
 
-import { useRouter } from 'expo-router';
 import React, { useCallback, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -14,6 +13,7 @@ import { Text } from '../../components/Text';
 import { accent, border, radius, surface, text } from '../../constants/designTokens';
 import { isSummerChallengeEnabled } from '../../lib/featureFlags';
 import { translateUiString } from '../../lib/i18n/translationStore';
+import { safeGoBack } from '../../lib/navigation';
 import { joinSummerSolo } from '../../lib/summerChallenge';
 
 const t = translateUiString;
@@ -47,7 +47,6 @@ const RULES: { icon: string; title: string; body: string }[] = [
 ];
 
 export default function SummerJoinScreen() {
-    const router = useRouter();
     const [joining, setJoining] = useState(false);
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -56,12 +55,15 @@ export default function SummerJoinScreen() {
         setErrorMsg(null);
         try {
             await joinSummerSolo();
-            router.back();
+            // Deep-link entry has an empty stack — back() would no-op and strand
+            // the screen; safeGoBack always lands somewhere.
+            safeGoBack('/summer');
         } catch (e) {
             setErrorMsg(e instanceof Error ? e.message : String(e));
+        } finally {
             setJoining(false);
         }
-    }, [router]);
+    }, []);
 
     if (!isSummerChallengeEnabled()) {
         return (
@@ -76,7 +78,7 @@ export default function SummerJoinScreen() {
     return (
         <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
             <View style={styles.headerRow}>
-                <Pressable onPress={() => router.back()} style={styles.backBtn} hitSlop={10} accessibilityLabel="Back">
+                <Pressable onPress={() => safeGoBack('/summer')} style={styles.backBtn} hitSlop={10} accessibilityLabel="Back">
                     <Text style={styles.backGlyph}>‹</Text>
                 </Pressable>
                 <Text style={styles.headerTitle}>{t('How it works')}</Text>

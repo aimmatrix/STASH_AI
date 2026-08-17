@@ -57,6 +57,34 @@ WHERE s.user_id = '<WINNER_USER_ID>'
   AND t.day_key <= to_char('2026-09-07'::date + 6, 'YYYY-MM-DD')
 ORDER BY t.day_key, s.created_at;
 
+-- Step 4b — action-claim integrity: action tasks are verified against the
+-- winner's own (client-writable) transactions, so a claim can be farmed by
+-- logging expenses, claiming, then deleting them. The claim stores the counted
+-- expense ids in checks->'claim'->'txn_ids'; this flags any claim whose logged
+-- expenses no longer all exist (i.e. were deleted after the claim). Any hit =
+-- treat that claim as fraudulent (revoke via the review screen before paying).
+SELECT s.id AS submission_id, t.day_key, t.title,
+       jsonb_array_length(s.checks->'claim'->'txn_ids') AS claimed_count,
+       (SELECT COUNT(*) FROM transactions tx
+        WHERE tx.id IN (
+            SELECT (jsonb_array_elements_text(s.checks->'claim'->'txn_ids'))::uuid
+        )) AS still_present
+FROM summer_submissions s
+JOIN summer_tasks t ON t.id = s.task_id
+WHERE s.user_id = '<WINNER_USER_ID>'
+  AND s.status = 'approved'
+  AND t.kind = 'action'
+  AND s.checks->'claim' ? 'txn_ids'
+  AND t.day_key >= '2026-09-07'
+  AND t.day_key <= to_char('2026-09-07'::date + 6, 'YYYY-MM-DD')
+  AND jsonb_array_length(s.checks->'claim'->'txn_ids') <> (
+      SELECT COUNT(*) FROM transactions tx
+      WHERE tx.id IN (
+          SELECT (jsonb_array_elements_text(s.checks->'claim'->'txn_ids'))::uuid
+      )
+  )
+ORDER BY t.day_key;
+
 -- Step 5 — verdict (run exactly ONE, after the eyeball pass):
 
 -- 5a. CLEAR — winner is legitimate; pay, then stamp paid_at.

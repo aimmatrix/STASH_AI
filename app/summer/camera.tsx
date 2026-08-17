@@ -22,6 +22,7 @@ import { Text } from '../../components/Text';
 import { accent, border, surface, text } from '../../constants/designTokens';
 import { isSummerChallengeEnabled } from '../../lib/featureFlags';
 import { translateUiString } from '../../lib/i18n/translationStore';
+import { safeGoBack } from '../../lib/navigation';
 
 const t = translateUiString;
 
@@ -46,27 +47,26 @@ interface CamParams {
 }
 
 export default function SummerCameraScreen() {
-    const router = useRouter();
     const params = useLocalSearchParams<CamParams>();
     const cameraModule = loadCamera();
 
     if (!isSummerChallengeEnabled()) {
         return (
-            <Shell onBack={() => router.back()}>
+            <Shell onBack={() => safeGoBack('/summer')}>
                 <Text style={styles.noteText}>{t('Coming soon.')}</Text>
             </Shell>
         );
     }
     if (!params.taskId) {
         return (
-            <Shell onBack={() => router.back()}>
+            <Shell onBack={() => safeGoBack('/summer')}>
                 <Text style={styles.noteText}>{t('Open a challenge from the Today list first.')}</Text>
             </Shell>
         );
     }
     if (!cameraModule) {
         return (
-            <Shell onBack={() => router.back()}>
+            <Shell onBack={() => safeGoBack('/summer')}>
                 <Text style={styles.noteEmoji}>📷</Text>
                 <Text style={styles.noteTitle}>{t('Camera needs the latest app build')}</Text>
                 <Text style={styles.noteText}>
@@ -160,7 +160,7 @@ function LiveCamera({ module: cam, params }: { module: CameraModule; params: Cam
 
     if (permission && !permission.granted) {
         return (
-            <Shell onBack={() => router.back()}>
+            <Shell onBack={() => safeGoBack('/summer')}>
                 <Text style={styles.noteEmoji}>📷</Text>
                 <Text style={styles.noteTitle}>{t('Camera access needed')}</Text>
                 <Text style={styles.noteText}>
@@ -198,7 +198,7 @@ function LiveCamera({ module: cam, params }: { module: CameraModule; params: Cam
             </View>
 
             <View style={styles.camRow}>
-                <Pressable onPress={() => router.back()} style={styles.camSide} accessibilityLabel={t('Cancel')}>
+                <Pressable onPress={() => safeGoBack('/summer')} style={styles.camSide} accessibilityLabel={t('Cancel')}>
                     <Text style={styles.camSideGlyph}>✕</Text>
                 </Pressable>
                 <Pressable

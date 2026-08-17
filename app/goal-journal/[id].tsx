@@ -4,12 +4,13 @@
 // `user_id` column tracks the last editor (informational only). Realtime
 // subscription lets peers see each other's edits live.
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { ChevronLeft, List, ListOrdered, Paperclip, Plus, Trash2, Type as TypeIcon } from 'lucide-react-native';
+import { ChevronLeft, List, ListOrdered, Paperclip, Plus, Type as TypeIcon } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, AppState, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from '../../components/Pressable';
 import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
+import { DeleteButton } from '../../components/ui/ActionButtons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../../context/AuthContext';
 import JournalSkeleton from '../../components/skeletons/JournalSkeleton';
@@ -576,15 +577,14 @@ export default function GoalJournalScreen() {
                                             testID={`journal-caption-${idx}`}
                                         />
                                     </View>
-                                    <Pressable
-                                        accessibilityRole="button"
+                                    <DeleteButton
                                         accessibilityLabel="Delete attachment"
                                         onPress={() => confirmRemoveBlock(idx, 'attachment')}
+                                        variant="bare"
+                                        iconSize={14}
+                                        color="#6B7280"
                                         style={styles.removeBtn}
-                                        testID={`journal-remove-${idx}`}
-                                    >
-                                        <Trash2 size={14} color="#6B7280" />
-                                    </Pressable>
+                                    />
                                 </View>
                             ) : (
                                 <View key={block.id} style={styles.blockRow}>
@@ -611,15 +611,14 @@ export default function GoalJournalScreen() {
                                         multiline
                                         testID={`journal-input-${idx}`}
                                     />
-                                    <Pressable
-                                        accessibilityRole="button"
+                                    <DeleteButton
                                         accessibilityLabel="Delete block"
                                         onPress={() => confirmRemoveBlock(idx, 'block')}
+                                        variant="bare"
+                                        iconSize={14}
+                                        color="#6B7280"
                                         style={styles.removeBtn}
-                                        testID={`journal-remove-${idx}`}
-                                    >
-                                        <Trash2 size={14} color="#6B7280" />
-                                    </Pressable>
+                                    />
                                 </View>
                             ),
                         )}

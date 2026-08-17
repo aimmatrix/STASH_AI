@@ -8,13 +8,14 @@
 
 import { Stack } from 'expo-router';
 import { HOME_ROUTE, safeGoBack } from '../lib/navigation';
-import { ArrowLeft, Plus, Sparkles, Trash2, X } from 'lucide-react-native';
+import { ArrowLeft, Plus, Sparkles, X } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import { TidyUpSheet } from '../components/TidyUpSheet';
 import { Alert, FlatList, KeyboardAvoidingView, Modal, Platform, RefreshControl, StyleSheet, Switch, View } from 'react-native';
 import { Pressable } from '../components/Pressable';
 import { TextInput } from '../components/TextInput';
 import { Text } from '../components/Text';
+import { DeleteButton } from '../components/ui/ActionButtons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CATEGORY_EMOJIS } from '../constants/Categories';
 import {
@@ -198,15 +199,12 @@ export default function TransactionRulesScreen() {
                         {item.pot_name ? <Text style={styles.rulePotTag}>{`  →  🏦 ${item.pot_name}`}</Text> : null}
                     </Text>
                     {!item.is_active && <Text style={styles.ruleOff}>Paused</Text>}
-                    <Pressable
+                    <DeleteButton
                         onPress={() => handleDelete(item)}
-                        hitSlop={10}
+                        variant="bare"
                         style={styles.ruleDeleteBtn}
-                        accessibilityRole="button"
                         accessibilityLabel={`Delete rule ${item.match_pattern}`}
-                    >
-                        <Trash2 size={16} color={COLORS.rose} />
-                    </Pressable>
+                    />
                 </View>
             </Pressable>
         );

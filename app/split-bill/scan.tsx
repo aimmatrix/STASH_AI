@@ -21,16 +21,15 @@ import {
     Switch,
     View,
 } from 'react-native';
-import * as Clipboard from 'expo-clipboard';
 import { Pressable } from '../../components/Pressable';
 import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
+import { CopyButton } from '../../components/ui/ActionButtons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
     ArrowLeft,
     Camera,
     Check,
-    Copy,
     Hand,
     Image as ImageIcon,
     Link2,
@@ -146,7 +145,6 @@ export default function ScanReceiptScreen() {
     // ── Share step state (self-claim, after create) ──────────────────────────
     const [shareCode, setShareCode] = useState<string | null>(null);
     const [shareBillId, setShareBillId] = useState<string | null>(null);
-    const [copied, setCopied] = useState(false);
 
     // ── Capture step state ─────────────────────────────────────────────────────
     const [capturedUri, setCapturedUri] = useState<string | null>(null);
@@ -567,17 +565,6 @@ export default function ScanReceiptScreen() {
         () => (shareCode ? buildInviteUrl('split', shareCode) : ''),
         [shareCode],
     );
-
-    const handleCopyShare = useCallback(async () => {
-        if (!shareMessage) return;
-        try {
-            await Clipboard.setStringAsync(shareMessage);
-            setCopied(true);
-            setTimeout(() => setCopied(false), 2000);
-        } catch {
-            // Clipboard failures are non-fatal.
-        }
-    }, [shareMessage]);
 
     const handleShareSheet = useCallback(async () => {
         if (!shareMessage) return;
@@ -1211,12 +1198,11 @@ export default function ScanReceiptScreen() {
                         <Text style={styles.nextBtnText}>{translateUiString('Share invite link')}</Text>
                     </Pressable>
 
-                    <Pressable style={styles.shareSecondaryBtn} onPress={handleCopyShare}>
-                        <Copy size={18} color={C.emerald} />
-                        <Text style={styles.shareSecondaryText}>
-                            {copied ? translateUiString('Copied!') : translateUiString('Copy link')}
-                        </Text>
-                    </Pressable>
+                    <CopyButton
+                        value={shareMessage}
+                        label="Copy link"
+                        style={styles.shareSecondaryBtn}
+                    />
 
                     <Pressable
                         style={styles.shareDoneBtn}

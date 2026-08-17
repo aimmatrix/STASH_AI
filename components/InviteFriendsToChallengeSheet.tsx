@@ -16,11 +16,12 @@ import BottomSheet, {
     BottomSheetScrollView,
     BottomSheetTextInput,
 } from '@gorhom/bottom-sheet';
-import { Search, Send, Share2, UserPlus } from 'lucide-react-native';
+import { Search, Send, UserPlus } from 'lucide-react-native';
 import React, { forwardRef, useCallback, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Share, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
+import { ShareButton } from './ui/ActionButtons';
 import { FriendPicker } from './FriendPicker';
 import { useTranslation } from '../context/LanguageContext';
 import { translateUiString } from '../lib/i18n/translationStore';
@@ -172,15 +173,12 @@ export const InviteFriendsToChallengeSheet = forwardRef<InviteFriendsToChallenge
 
                     {feedback ? <Text style={styles.feedback}>{feedback}</Text> : null}
 
-                    <Pressable
+                    <ShareButton
                         onPress={shareLink}
-                        style={styles.secondary}
-                        accessibilityRole="button"
+                        label={t('challenge_share')}
                         accessibilityLabel={t('challenge_share')}
-                    >
-                        <Share2 size={16} color="#9CA3AF" strokeWidth={2.2} />
-                        <Text style={styles.secondaryText}>{t('challenge_share')}</Text>
-                    </Pressable>
+                        style={styles.secondary}
+                    />
 
                     {/* Green fill lives on the inner View, not the Pressable: a
                         Pressable's own backgroundColor does not paint on iOS

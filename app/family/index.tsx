@@ -7,19 +7,16 @@
 // approve) are Pro-gated on submit; member-side actions (invite, join, submit
 // proof, request money, decline, cancel) never are.
 
-import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { Stack, router, type Href } from 'expo-router';
 import {
     ArrowLeft,
     ChevronRight,
-    Copy,
     Eye,
     Gift,
     HandCoins,
     Plus,
     Send,
-    Share2,
     Sparkles,
     Users,
 } from 'lucide-react-native';
@@ -39,6 +36,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
+import { CopyButton, ShareButton } from '../../components/ui/ActionButtons';
 import { TextInput } from '../../components/TextInput';
 import { JoinFamilySheet, type JoinFamilySheetRef } from '../../components/JoinFamilySheet';
 import { useAuth } from '../../context/AuthContext';
@@ -378,15 +376,6 @@ export default function FamilyScreen() {
             Alert.alert('Could not create invite', 'Please try again.');
         } finally {
             setInviteBusy(null);
-        }
-    }, []);
-
-    const handleCopyCode = useCallback(async (code: string) => {
-        try {
-            await Clipboard.setStringAsync(code);
-            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-        } catch {
-            // non-fatal
         }
     }, []);
 
@@ -732,24 +721,19 @@ export default function FamilyScreen() {
                     </Text>
                     <Text style={styles.codeCardCode}>{inviteResult.code}</Text>
                     <View style={styles.codeCardActions}>
-                        <Pressable
-                            style={styles.codeCardBtn}
-                            onPress={() => handleCopyCode(inviteResult.code)}
-                            accessibilityRole="button"
+                        <CopyButton
+                            value={inviteResult.code}
+                            label="Copy"
                             accessibilityLabel={translateUiString('Copy code')}
-                        >
-                            <Copy size={15} color={COLORS.text} />
-                            <Text style={styles.codeCardBtnText}>Copy</Text>
-                        </Pressable>
-                        <Pressable
-                            style={[styles.codeCardBtn, styles.codeCardBtnPrimary]}
+                            onCopied={() => {
+                                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+                            }}
+                        />
+                        <ShareButton
                             onPress={() => handleShareCode(inviteResult.code, inviteResult.role)}
-                            accessibilityRole="button"
+                            label="Share"
                             accessibilityLabel={translateUiString('Share code')}
-                        >
-                            <Share2 size={15} color="#000000" />
-                            <Text style={styles.codeCardBtnTextPrimary}>Share</Text>
-                        </Pressable>
+                        />
                     </View>
                     <Pressable onPress={() => setInviteResult(null)} accessibilityRole="button">
                         <Text style={styles.codeCardBack}>Back</Text>
@@ -1330,9 +1314,6 @@ const styles = StyleSheet.create({
         flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
         paddingVertical: 11, borderRadius: 12, backgroundColor: COLORS.surfaceAlt, borderWidth: 1, borderColor: COLORS.border,
     },
-    codeCardBtnPrimary: { backgroundColor: COLORS.emerald, borderColor: COLORS.emerald },
-    codeCardBtnText: { color: COLORS.text, fontSize: 13.5, fontFamily: 'Inter_600SemiBold' },
-    codeCardBtnTextPrimary: { color: '#000000', fontSize: 13.5, fontFamily: 'Inter_700Bold' },
     codeCardBack: { color: COLORS.textFaint, fontSize: 12.5, fontFamily: 'Inter_600SemiBold', marginTop: 2 },
 
     // Linked state

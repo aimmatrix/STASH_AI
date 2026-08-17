@@ -7,7 +7,7 @@
 // friends-only rule are server-enforced (plus a DB trigger); this screen only
 // renders the answers.
 
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect } from 'expo-router';
 import React, { useCallback, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -18,6 +18,7 @@ import { TextInput } from '../../components/TextInput';
 import { accent, border, mark, moneyFont, radius, surface, text } from '../../constants/designTokens';
 import { isSummerChallengeEnabled } from '../../lib/featureFlags';
 import { translateUiString } from '../../lib/i18n/translationStore';
+import { safeGoBack } from '../../lib/navigation';
 import { useFriends } from '../../hooks/useFriends';
 import {
     acceptSquadInvite,
@@ -32,7 +33,6 @@ import {
 const t = translateUiString;
 
 export default function SummerSquadScreen() {
-    const router = useRouter();
     const { data: friendsOverview } = useFriends();
     const [state, setState] = useState<SquadState | null>(null);
     const [loading, setLoading] = useState(true);
@@ -84,7 +84,7 @@ export default function SummerSquadScreen() {
     if (!isSummerChallengeEnabled()) {
         return (
             <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
-                <Header onBack={() => router.back()} title={t('Squad')} />
+                <Header onBack={() => safeGoBack('/summer')} title={t('Squad')} />
                 <View style={styles.centerFill}><Text style={styles.subText}>{t('Coming soon.')}</Text></View>
             </SafeAreaView>
         );
@@ -92,7 +92,7 @@ export default function SummerSquadScreen() {
 
     return (
         <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
-            <Header onBack={() => router.back()} title={squad ? squad.name : t('Squad')} />
+            <Header onBack={() => safeGoBack('/summer')} title={squad ? squad.name : t('Squad')} />
             <ScrollView contentContainerStyle={styles.scroll}>
                 {loading ? (
                     <Text style={styles.subText}>{t('Loading…')}</Text>

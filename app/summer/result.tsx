@@ -12,23 +12,28 @@
 // acknowledgement, not a write.
 
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, Image, StyleSheet, View } from 'react-native';
+import { useReducedMotion } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { captureRef } from 'react-native-view-shot';
+import * as Haptics from 'expo-haptics';
 import * as Sharing from 'expo-sharing';
 
 import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
+import { ScanOverlay } from '../../components/summer/ScanOverlay';
 import {
     CARD_EXPORT_HEIGHT,
     CARD_EXPORT_WIDTH,
     SummerPhotocard,
 } from '../../components/summer/SummerPhotocard';
+import { useCountUp } from '../../components/summer/SummerPointsRing';
 import { accent, border, moneyFont, radius, surface, text } from '../../constants/designTokens';
 import { track } from '../../lib/analytics';
 import { isSummerChallengeEnabled } from '../../lib/featureFlags';
 import { translateUiString } from '../../lib/i18n/translationStore';
+import { safeGoBack } from '../../lib/navigation';
 import {
     deleteSummerProof,
     submitSummerProof,
@@ -95,7 +100,7 @@ export default function SummerResultScreen() {
     if (!isSummerChallengeEnabled() || !params.taskId || !params.uri) {
         return (
             <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
-                <Header onBack={() => router.back()} title={t('Summer Challenge')} />
+                <Header onBack={() => safeGoBack('/summer')} title={t('Summer Challenge')} />
                 <View style={styles.centerFill}>
                     <Text style={styles.subText}>{t('Nothing to check — open a challenge first.')}</Text>
                 </View>
@@ -108,7 +113,7 @@ export default function SummerResultScreen() {
     return (
         <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
             <Header
-                onBack={() => router.back()}
+                onBack={() => safeGoBack('/summer')}
                 title={
                     phase.name === 'checking'
                         ? t('Checking your shot')
@@ -121,27 +126,27 @@ export default function SummerResultScreen() {
             {phase.name !== 'share' ? (
                 <View style={styles.photoWrap}>
                     <Image source={{ uri: params.uri }} style={styles.photo} resizeMode="cover" />
-                    {phase.name === 'checking' ? <ScanBeam /> : null}
+                    {phase.name === 'checking' ? <ScanOverlay height={PHOTO_HEIGHT} /> : null}
                 </View>
             ) : null}
 
             {phase.name === 'checking' ? (
-                <Text style={styles.checkingMeta}>{t('Scene · selfie · location · originality')}</Text>
+                <ScanCaption kind={params.kind} />
             ) : phase.name === 'error' ? (
-                <ErrorPane message={phase.message} onRetry={run} onClose={() => router.back()} />
+                <ErrorPane message={phase.message} onRetry={run} onClose={() => safeGoBack('/summer')} />
             ) : phase.name === 'share' ? (
                 <SharePane
                     verdict={phase.verdict}
                     photoUri={params.uri}
                     title={params.title}
-                    onDone={() => router.back()}
+                    onDone={() => safeGoBack('/summer')}
                 />
             ) : (
                 <VerdictPane
                     verdict={phase.verdict}
                     maxPoints={maxPoints}
                     kind={params.kind}
-                    onDone={() => router.back()}
+                    onDone={() => safeGoBack('/summer')}
                     onClaim={() => setPhase({ name: 'share', verdict: phase.verdict })}
                     onRetake={() =>
                         router.replace({
@@ -176,32 +181,41 @@ function Header({ onBack, title }: { onBack: () => void; title: string }) {
     );
 }
 
-function ScanBeam() {
-    const y = useRef(new Animated.Value(0)).current;
+const PHOTO_HEIGHT = 200;
+
+/**
+ * Cycles through the checks the server is running while the scan sweeps.
+ * Reuses the already-translated check labels — the ellipsis is appended
+ * outside t() so no new strings enter the i18n catalogue.
+ */
+function ScanCaption({ kind }: { kind: string }) {
+    const reduceMotion = useReducedMotion();
+    const labels = useMemo(() => {
+        const base = [t('Scene match'), t('Location'), t('Original photo')];
+        if (kind === 'selfie' || kind === 'squad_special') base.splice(1, 0, t('Live selfie'));
+        return base;
+    }, [kind]);
+    const [index, setIndex] = useState(0);
+    const fade = useRef(new Animated.Value(1)).current;
+
     useEffect(() => {
-        const loop = Animated.loop(
-            Animated.timing(y, {
-                toValue: 1,
-                duration: 2400,
-                easing: Easing.inOut(Easing.quad),
-                useNativeDriver: true,
-            }),
-        );
-        loop.start();
-        return () => loop.stop();
-    }, [y]);
+        if (reduceMotion) return;
+        const id = setInterval(() => {
+            Animated.timing(fade, { toValue: 0, duration: 180, useNativeDriver: true }).start(() => {
+                setIndex((v) => (v + 1) % labels.length);
+                Animated.timing(fade, { toValue: 1, duration: 220, useNativeDriver: true }).start();
+            });
+        }, 1300);
+        return () => clearInterval(id);
+    }, [labels.length, fade, reduceMotion]);
+
+    if (reduceMotion) {
+        return <Text style={styles.checkingMeta}>{t('Scene · selfie · location · originality')}</Text>;
+    }
     return (
-        <Animated.View
-            pointerEvents="none"
-            style={[
-                styles.beam,
-                {
-                    transform: [{
-                        translateY: y.interpolate({ inputRange: [0, 1], outputRange: [-44, 240] }),
-                    }],
-                },
-            ]}
-        />
+        <Animated.View style={{ opacity: fade }}>
+            <Text style={styles.checkingMeta}>{labels[index]}…</Text>
+        </Animated.View>
     );
 }
 
@@ -221,31 +235,66 @@ function VerdictPane({
     const canRetake = !flagged && verdict.status !== 'approved' && redosLeft > 0;
     const improveRetake = verdict.status === 'approved' && redosLeft > 0;
 
+    const reduceMotion = useReducedMotion();
+    // The allocation reveal: confidence lands first, then — once the check
+    // rows have staggered in — the points it buys count up under them.
+    const confidence = useCountUp(verdict.confidence, 700);
+    const points = useCountUp(verdict.points, 900);
+
+    // Calc line waits for the check rows; its points pop as they finish.
+    const calc = useRef(new Animated.Value(reduceMotion ? 1 : 0)).current;
+    useEffect(() => {
+        if (reduceMotion) return;
+        const anim = Animated.timing(calc, {
+            toValue: 1,
+            duration: 420,
+            delay: 560,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+        });
+        anim.start();
+        return () => anim.stop();
+    }, [calc, reduceMotion]);
+
+    useEffect(() => {
+        if (verdict.status === 'approved') {
+            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        }
+    }, [verdict.status]);
+
     return (
         <View style={styles.fill}>
             <View style={styles.confRow}>
-                <Text style={styles.confBig}>{verdict.confidence}%</Text>
+                <Text style={styles.confBig}>{confidence}%</Text>
                 <Text style={styles.confLabel}>{t('confidence')}</Text>
             </View>
 
             <View style={styles.card}>
-                <CheckRow ok={c.scene_match >= 50} label={t('Scene match')} detail={`${c.scene_match}%`} first />
+                <CheckRow ok={c.scene_match >= 50} label={t('Scene match')} detail={`${c.scene_match}%`} first index={0} />
                 {kind === 'selfie' || kind === 'squad_special' ? (
-                    <CheckRow ok={c.selfie_present && c.people_count >= 1} label={t('Live selfie')} detail={c.selfie_present ? t('person in frame') : t('no person found')} />
+                    <CheckRow ok={c.selfie_present && c.people_count >= 1} label={t('Live selfie')} detail={c.selfie_present ? t('person in frame') : t('no person found')} index={1} />
                 ) : null}
                 <CheckRow
                     ok={c.gps === 'ok' || c.gps === 'no_target'}
                     label={t('Location')}
                     detail={c.gps === 'no_target' ? t('recorded at capture') : c.gps === 'ok' ? t('inside radius') : c.gps === 'missing' ? t('missing') : t('outside radius')}
+                    index={2}
                 />
-                <CheckRow ok={!c.screen_recapture} label={t('Original photo')} detail={c.screen_recapture ? t('screen re-capture suspected') : t('no screen re-capture')} />
+                <CheckRow ok={!c.screen_recapture} label={t('Original photo')} detail={c.screen_recapture ? t('screen re-capture suspected') : t('no screen re-capture')} index={3} />
             </View>
 
             {verdict.status === 'approved' ? (
-                <Text style={styles.calcLine}>
-                    {verdict.confidence}% × {maxPoints} pts → <Text style={styles.calcPts}>{verdict.points} pts</Text>
-                    {verdict.points_awarded < verdict.points ? `  (${t('counted')}: ${verdict.points_awarded})` : ''}
-                </Text>
+                <Animated.View
+                    style={{
+                        opacity: calc,
+                        transform: [{ scale: calc.interpolate({ inputRange: [0, 0.6, 1], outputRange: [0.92, 1.06, 1] }) }],
+                    }}
+                >
+                    <Text style={styles.calcLine}>
+                        {verdict.confidence}% × {maxPoints} pts → <Text style={styles.calcPts}>{points} pts</Text>
+                        {verdict.points_awarded < verdict.points ? `  (${t('counted')}: ${verdict.points_awarded})` : ''}
+                    </Text>
+                </Animated.View>
             ) : flagged ? (
                 <Text style={styles.flaggedLine}>
                     {t('This shot needs a human look — points are on hold while we review it.')}
@@ -353,15 +402,44 @@ function SharePane({
     );
 }
 
-function CheckRow({ ok, label, detail, first }: { ok: boolean; label: string; detail: string; first?: boolean }) {
+function CheckRow({
+    ok, label, detail, first, index,
+}: {
+    ok: boolean; label: string; detail: string; first?: boolean; index: number;
+}) {
+    const reduceMotion = useReducedMotion();
+    const enter = useRef(new Animated.Value(reduceMotion ? 1 : 0)).current;
+
+    useEffect(() => {
+        if (reduceMotion) return;
+        const anim = Animated.timing(enter, {
+            toValue: 1,
+            duration: 380,
+            delay: 140 + index * 110,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+        });
+        anim.start();
+        return () => anim.stop();
+    }, [enter, reduceMotion, index]);
+
+    // The tick overshoots slightly past full size before settling — the "stamp".
+    const dotScale = enter.interpolate({ inputRange: [0, 0.6, 1], outputRange: [0.2, 1.15, 1] });
+
     return (
-        <View style={[styles.checkRow, !first && styles.checkRowBorder]}>
-            <View style={[styles.checkDot, !ok && styles.checkDotBad]}>
+        <Animated.View
+            style={[
+                styles.checkRow,
+                !first && styles.checkRowBorder,
+                { opacity: enter, transform: [{ translateY: enter.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }] },
+            ]}
+        >
+            <Animated.View style={[styles.checkDot, !ok && styles.checkDotBad, { transform: [{ scale: dotScale }] }]}>
                 <Text style={[styles.checkDotGlyph, !ok && styles.checkDotGlyphBad]}>{ok ? '✓' : '✕'}</Text>
-            </View>
+            </Animated.View>
             <Text style={styles.checkLabel}>{label}</Text>
             <Text style={styles.checkDetail} numberOfLines={1}>{detail}</Text>
-        </View>
+        </Animated.View>
     );
 }
 
@@ -398,15 +476,10 @@ const styles = StyleSheet.create({
     headerTitle: { color: text.primary, fontSize: 15, fontWeight: '700' },
 
     photoWrap: {
-        height: 200, borderRadius: radius.control + 2, overflow: 'hidden',
+        height: PHOTO_HEIGHT, borderRadius: radius.control + 2, overflow: 'hidden',
         borderWidth: 1, borderColor: border.hairline, backgroundColor: '#0c1526',
     },
     photo: { width: '100%', height: '100%' },
-    beam: {
-        position: 'absolute', left: 0, right: 0, height: 44,
-        backgroundColor: 'rgba(52,211,153,0.30)',
-        borderBottomWidth: 2, borderBottomColor: 'rgba(52,211,153,0.75)',
-    },
     checkingMeta: { color: text.muted, fontSize: 11, textAlign: 'center', marginTop: 14 },
 
     confRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'center', gap: 8, marginTop: 14 },

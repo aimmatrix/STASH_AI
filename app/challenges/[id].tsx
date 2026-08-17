@@ -13,7 +13,7 @@
 //    enough day.
 
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { ArrowLeft, MessageCircle, RotateCcw, Share2, UserPlus } from 'lucide-react-native';
+import { ArrowLeft, MessageCircle, RotateCcw, UserPlus } from 'lucide-react-native';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, ScrollView, Share, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -24,6 +24,7 @@ import {
 } from '../../components/InviteFriendsToChallengeSheet';
 import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
+import { ShareButton } from '../../components/ui/ActionButtons';
 import { useAuth } from '../../context/AuthContext';
 import { useTranslation } from '../../context/LanguageContext';
 import { useChallenge } from '../../hooks/useChallenges';
@@ -301,15 +302,12 @@ export default function ChallengeDetailScreen() {
                                 <UserPlus size={16} color={COLORS.text} strokeWidth={2.2} />
                                 <Text style={styles.actionText}>{t('challenge_invite_more')}</Text>
                             </Pressable>
-                            <Pressable
+                            <ShareButton
                                 onPress={handleShare}
-                                accessibilityRole="button"
+                                label={t('challenge_share')}
                                 accessibilityLabel={t('challenge_share')}
                                 style={styles.action}
-                            >
-                                <Share2 size={16} color={COLORS.text} strokeWidth={2.2} />
-                                <Text style={styles.actionText}>{t('challenge_share')}</Text>
-                            </Pressable>
+                            />
                         </>
                     ) : (
                         <Pressable

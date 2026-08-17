@@ -1,11 +1,12 @@
 // app/payment-methods.tsx — "How people pay you" manager (pushed route).
 import { Stack, useRouter } from 'expo-router';
-import { ArrowLeft, Banknote, Link2, Plus, Trash2 } from 'lucide-react-native';
+import { ArrowLeft, Banknote, Link2, Plus } from 'lucide-react-native';
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Pressable } from '../components/Pressable';
 import { Text } from '../components/Text';
+import { DeleteButton } from '../components/ui/ActionButtons';
 import { TextInput } from '../components/TextInput';
 import { safeGoBack } from '../lib/navigation';
 import { supabase } from '../lib/supabase';
@@ -115,9 +116,12 @@ export default function PaymentMethodsScreen() {
                                 {h.currency_code ? ` · ${h.currency_code}` : ''}
                             </Text>
                         </View>
-                        <Pressable onPress={() => remove(h)} hitSlop={10} accessibilityRole="button" accessibilityLabel={`Remove ${h.label ?? h.kind}`}>
-                            <Trash2 size={18} color={C.rose} />
-                        </Pressable>
+                        <DeleteButton
+                            onPress={() => remove(h)}
+                            variant="bare"
+                            iconSize={18}
+                            accessibilityLabel={`Remove ${h.label ?? h.kind}`}
+                        />
                     </View>
                 ))}
                 {!draft && (

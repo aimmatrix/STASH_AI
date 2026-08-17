@@ -8,17 +8,15 @@ import {
     ArrowLeft,
     Building2,
     CheckCircle2,
-    Copy,
     Lock,
     Pencil,
-    Share2,
-    Trash2,
     XCircle,
 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Linking, Platform, RefreshControl, ScrollView, Share, StyleSheet, View } from 'react-native';
 import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
+import { CopyButton, DeleteButton, ShareButton } from '../../components/ui/ActionButtons';
 import * as Clipboard from 'expo-clipboard';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { safeGoBack } from '../../lib/navigation';
@@ -208,12 +206,6 @@ export default function SplitBillDetailScreen() {
             return;
         }
         try { await Share.share({ message: sharingPayload }); } catch {}
-    };
-
-    const handleCopy = async () => {
-        if (!bill) return;
-        await Clipboard.setStringAsync(bill.invite_code);
-        Alert.alert('Copied', `Invite code ${bill.invite_code} copied to clipboard.`);
     };
 
     const handleDelete = () => {
@@ -691,26 +683,19 @@ export default function SplitBillDetailScreen() {
                             >
                                 <Pencil size={20} color={C.text} />
                             </Pressable>
-                            <Pressable
+                            <DeleteButton
                                 onPress={handleDelete}
-                                hitSlop={12}
-                                accessibilityRole="button"
+                                iconOnly
+                                busy={actingId === '__delete__'}
                                 accessibilityLabel="Delete this bill"
-                            >
-                                {actingId === '__delete__'
-                                    ? <ActivityIndicator size="small" color={C.rose} />
-                                    : <Trash2 size={20} color={C.rose} />}
-                            </Pressable>
+                            />
                         </>
                     )}
-                    <Pressable
+                    <ShareButton
                         onPress={handleShare}
-                        hitSlop={12}
-                        accessibilityRole="button"
+                        iconOnly
                         accessibilityLabel="Share invite"
-                    >
-                        <Share2 size={22} color={C.emerald} />
-                    </Pressable>
+                    />
                 </View>
             </View>
 
@@ -740,14 +725,16 @@ export default function SplitBillDetailScreen() {
                         <Text style={styles.inviteCodeBig}>{bill.invite_code}</Text>
                     </View>
                     <View style={styles.inviteBtnRow}>
-                        <Pressable onPress={handleCopy} style={styles.inviteBtn} accessibilityRole="button" accessibilityLabel="Copy invite code">
-                            <Copy size={14} color={C.text} />
-                            <Text style={styles.inviteBtnText}>Copy code</Text>
-                        </Pressable>
-                        <Pressable onPress={handleShare} style={[styles.inviteBtn, styles.inviteBtnPrimary]} accessibilityRole="button" accessibilityLabel="Share invite link">
-                            <Share2 size={14} color={C.bg} />
-                            <Text style={[styles.inviteBtnText, styles.inviteBtnPrimaryText]}>Share invite</Text>
-                        </Pressable>
+                        <CopyButton
+                            value={bill.invite_code}
+                            label="Copy code"
+                            accessibilityLabel="Copy invite code"
+                        />
+                        <ShareButton
+                            onPress={handleShare}
+                            label="Share invite"
+                            accessibilityLabel="Share invite link"
+                        />
                     </View>
                 </View>
 
@@ -1206,9 +1193,6 @@ const styles = StyleSheet.create({
         borderColor: C.border,
         backgroundColor: C.surface,
     },
-    inviteBtnPrimary: { backgroundColor: C.emerald, borderColor: C.emerald },
-    inviteBtnText: { color: C.text, fontSize: 13, fontWeight: '600' },
-    inviteBtnPrimaryText: { color: C.bg },
     partCard: {
         backgroundColor: C.surface, borderRadius: 12, padding: 14,
         borderWidth: StyleSheet.hairlineWidth, borderColor: C.border,

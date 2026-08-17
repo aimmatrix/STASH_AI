@@ -31,6 +31,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
+import { CopyButton } from '../../components/ui/ActionButtons';
 import { TextInput } from '../../components/TextInput';
 import { FEATURE_FLAGS } from '../../constants/featureFlags';
 import { COMPLAINT_ISSUES, validateComplaintInput } from '../../lib/complaints';
@@ -107,7 +108,6 @@ export default function NewComplaintScreen() {
   const [draftRights, setDraftRights] = useState('');
   const [draftIsFreeDraft, setDraftIsFreeDraft] = useState(false);
   const [savingComplaint, setSavingComplaint] = useState(false);
-  const [copyDone, setCopyDone] = useState(false);
 
   const draftAbortRef = useRef(false);
 
@@ -183,18 +183,6 @@ export default function NewComplaintScreen() {
     issueType, description, amountRaw, merchant, dateOfIssue, desiredOutcome,
     currencyCode, userName, region, viewerIsPro, proStatusLoading, openPaywall,
   ]);
-
-  const handleCopy = useCallback(async () => {
-    try {
-      const text = `Subject: ${draftSubject}\n\n${draftBody}`;
-      await Clipboard.setStringAsync(text);
-      setCopyDone(true);
-      setTimeout(() => setCopyDone(false), 2000);
-      try { Analytics.complaintCopied({ issue_type: issueType }); } catch { /* best-effort */ }
-    } catch {
-      Alert.alert(translateUiString('Copy failed'), translateUiString('Could not copy. Please try again.'));
-    }
-  }, [draftSubject, draftBody, issueType]);
 
   const handleEmail = useCallback(async () => {
     const subject = encodeURIComponent(draftSubject);
@@ -498,11 +486,14 @@ export default function NewComplaintScreen() {
 
           {/* Action buttons */}
           <View style={styles.actionRow}>
-            <Pressable style={styles.actionBtnSecondary} onPress={handleCopy}>
-              <Text style={styles.actionBtnSecondaryText}>
-                {copyDone ? '✓ Copied' : translateUiString('Copy')}
-              </Text>
-            </Pressable>
+            <CopyButton
+              value={`Subject: ${draftSubject}\n\n${draftBody}`}
+              label="Copy"
+              style={styles.actionBtnFlex}
+              onCopied={() => {
+                try { Analytics.complaintCopied({ issue_type: issueType }); } catch { /* best-effort */ }
+              }}
+            />
             <Pressable style={styles.actionBtnSecondary} onPress={handleEmail}>
               <Text style={styles.actionBtnSecondaryText}>
                 {translateUiString('Email it')}
@@ -735,19 +726,26 @@ const styles = StyleSheet.create({
     gap: 10,
     marginTop: 16,
   },
+  // Geometry mirrors components/ui/ActionButtons so Copy and "Email it" read as
+  // a matched pair rather than two unrelated controls.
+  actionBtnFlex: {
+    flex: 1,
+  },
   actionBtnSecondary: {
     flex: 1,
-    backgroundColor: '#1F2937',
-    borderRadius: 8,
-    paddingVertical: 11,
+    height: 36,
+    justifyContent: 'center',
+    backgroundColor: 'rgba(148,163,184,0.07)',
+    borderRadius: 18,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#374151',
+    borderColor: 'rgba(148,163,184,0.10)',
   },
   actionBtnSecondaryText: {
     color: '#E5E7EB',
-    fontWeight: '600',
-    fontSize: 14,
+    fontWeight: '500',
+    fontSize: 13,
+    letterSpacing: -0.1,
   },
   emptyTitle: {
     color: '#E5E7EB',

@@ -4,12 +4,13 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
-import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, FileText, Lightbulb, Pencil, Sparkles, Trash2 } from 'lucide-react-native';
+import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, FileText, Lightbulb, Pencil, Sparkles } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, LayoutAnimation, Platform, ScrollView, StyleSheet, Switch, UIManager, View, findNodeHandle } from 'react-native';
 import { Pressable } from '../Pressable';
 import { TextInput } from '../TextInput';
 import { Text } from '../Text';
+import { DeleteButton } from '../ui/ActionButtons';
 import { BuildingFinancialDNA } from '../animations/BuildingFinancialDNA';
 import { FirstHello } from '../animations/FirstHello';
 import { PlanRevealCascade } from '../animations/PlanRevealCascade';
@@ -266,9 +267,11 @@ function SmartImportStep({ files, analyzing, maxFiles, onAddFile, onRemoveFile, 
                         <View key={i} style={siStyles.fileRow}>
                             <FileText color="#10B981" size={18} />
                             <Text style={siStyles.fileName} numberOfLines={1}>{f.name}</Text>
-                            <Pressable onPress={() => onRemoveFile(i)} hitSlop={8} accessibilityRole="button" accessibilityLabel="Remove file">
-                                <Trash2 color="#EF4444" size={16} />
-                            </Pressable>
+                            <DeleteButton
+                                onPress={() => onRemoveFile(i)}
+                                variant="bare"
+                                accessibilityLabel="Remove file"
+                            />
                         </View>
                     ))}
                 </View>

@@ -7,9 +7,9 @@
 // or a second cron firing changes nothing and sends nothing.
 //
 // Winners here are PROVISIONAL — audit_status starts 'pending' and payout is
-// manual after human review (spec §review). Ties resolve to the earlier
-// scorer's side implicitly via sort stability; the audit is where a true tie
-// would be split, not here.
+// manual after human review (spec §review). Ties resolve DETERMINISTICALLY:
+// higher points, then whoever reached their final total first (earliest last
+// ledger row), then id — never DB row order, which Postgres does not define.
 //
 // Auth: Bearer LIFECYCLE_CRON_SECRET via assertCronAuth; config.toml declares
 // verify_jwt=false so the gateway lets the cron through.
@@ -70,18 +70,33 @@ Deno.serve(async (req: Request) => {
         // (they are capped upstream); squad rows roll up to the squad.
         const { data: rows, error: ledgerErr } = await serviceClient
             .from('summer_points_ledger')
-            .select('user_id, squad_id, points')
+            .select('user_id, squad_id, points, created_at')
             .eq('week_key', closedWeek);
         if (ledgerErr) throw new Error(ledgerErr.message);
 
-        const solo = new Map<string, number>();
-        const squads = new Map<string, number>();
+        // Real money rides on the winner, so the tie-break must be reproducible:
+        // points desc → earliest FINAL scoring event (whoever got there first)
+        // → id. lastAt covers adjustments too — a clawback re-opens the race.
+        interface Tally { points: number; lastAt: number }
+        const solo = new Map<string, Tally>();
+        const squads = new Map<string, Tally>();
         for (const r of rows ?? []) {
-            if (r.squad_id) squads.set(r.squad_id, (squads.get(r.squad_id) ?? 0) + (r.points ?? 0));
-            else solo.set(r.user_id, (solo.get(r.user_id) ?? 0) + (r.points ?? 0));
+            const at = Date.parse(r.created_at) || 0;
+            const bucket = r.squad_id ? squads : solo;
+            const key = r.squad_id ?? r.user_id;
+            const cur = bucket.get(key) ?? { points: 0, lastAt: 0 };
+            cur.points += r.points ?? 0;
+            cur.lastAt = Math.max(cur.lastAt, at);
+            bucket.set(key, cur);
         }
-        const [winnerUser] = [...solo.entries()].sort((a, b) => b[1] - a[1]);
-        const [winnerSquad] = [...squads.entries()].sort((a, b) => b[1] - a[1]);
+        const byRank = (a: [string, Tally], b: [string, Tally]) =>
+            b[1].points - a[1].points || a[1].lastAt - b[1].lastAt || a[0].localeCompare(b[0]);
+        const [winnerUserRow] = [...solo.entries()].sort(byRank);
+        const [winnerSquadRow] = [...squads.entries()].sort(byRank);
+        const winnerUser: [string, number] | undefined =
+            winnerUserRow ? [winnerUserRow[0], winnerUserRow[1].points] : undefined;
+        const winnerSquad: [string, number] | undefined =
+            winnerSquadRow ? [winnerSquadRow[0], winnerSquadRow[1].points] : undefined;
 
         // The PK is the idempotency guard — a duplicate close inserts nothing
         // and, crucially, pushes nothing.

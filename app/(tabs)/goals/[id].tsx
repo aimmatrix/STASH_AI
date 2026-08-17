@@ -1,13 +1,13 @@
 import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
-import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useFocusEffect } from '@react-navigation/native';
-import { ArrowDownToLine, Check, ChevronLeft, ChevronRight, Coins, Copy, Crown, History, LogOut, MessageSquare, NotebookPen, Share2, Trash2, UserMinus, Users } from 'lucide-react-native';
+import { ArrowDownToLine, ChevronLeft, ChevronRight, Coins, Crown, History, LogOut, MessageSquare, NotebookPen, UserMinus, Users } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, DeviceEventEmitter, Image, Keyboard, Platform, RefreshControl, ScrollView, Share, StyleSheet, View } from 'react-native';
 import { Pressable } from '../../../components/Pressable';
 import { Text } from '../../../components/Text';
+import { CopyButton, DeleteButton, ShareButton } from '../../../components/ui/ActionButtons';
 import { GoalReachedCelebration } from '../../../components/animations/GoalReachedCelebration';
 // NOTE (bug-244): no nested GestureHandlerRootView — see app/(tabs)/index.tsx.
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -313,7 +313,6 @@ function SharedGoalDetailScreen() {
     const [amount, setAmount] = useState('');
     const [note, setNote] = useState('');
     const [submitting, setSubmitting] = useState(false);
-    const [codeCopied, setCodeCopied] = useState(false);
 
     // Currency-aware contribution state.
     // `entryCurrency` is what the contributor is TYPING in. Default to their
@@ -592,19 +591,6 @@ function SharedGoalDetailScreen() {
             message: `Join my "${goal.name}" savings goal on Stash! 🎯\n\nUse invite code: ${goal.invite_code}\n\nOr tap to join directly: ${shareUrl}`,
             ...(Platform.OS !== 'web' && { url: shareUrl }),
         }).catch(() => {}); // non-fatal: web may reject if share is already in progress
-    };
-
-    const handleCopyInviteCode = async () => {
-        if (!goal?.invite_code) return;
-        try {
-            await Clipboard.setStringAsync(goal.invite_code);
-            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-            setCodeCopied(true);
-            setTimeout(() => setCodeCopied(false), 1800);
-        } catch (err) {
-            console.error('Copy invite code failed:', err);
-            Alert.alert('Copy failed', 'Could not copy the code. Try the Share button instead.');
-        }
     };
 
     const handleRemoveContributor = (contributor: Contributor) => {
@@ -1005,9 +991,11 @@ function SharedGoalDetailScreen() {
                         >
                             <MessageSquare size={20} color="#F9FAFB" />
                         </Pressable>
-                        <Pressable style={styles.shareBtn} onPress={handleShareInvite} accessibilityRole="button" accessibilityLabel="Share goal invite">
-                            <Share2 color="#10B981" size={22} />
-                        </Pressable>
+                        <ShareButton
+                            onPress={handleShareInvite}
+                            iconOnly
+                            accessibilityLabel="Share goal invite"
+                        />
                     </View>
                 </View>
 
@@ -1106,39 +1094,22 @@ function SharedGoalDetailScreen() {
                         <View style={styles.inviteCodeCard}>
                             <View style={styles.inviteCodeHeader}>
                                 <Text style={styles.inviteCodeLabel}>Invite Code</Text>
-                                <Pressable onPress={handleShareInvite} style={styles.inviteCodeShareBtn}>
-                                    <Share2 color="#10B981" size={14} />
-                                    <Text style={styles.inviteCodeShareText}>Share</Text>
-                                </Pressable>
+                                <ShareButton
+                                    onPress={handleShareInvite}
+                                    label="Share"
+                                    accessibilityLabel="Share goal invite"
+                                />
                             </View>
-                            <Pressable
-                                onPress={handleCopyInviteCode}
-                                style={({ pressed }) => [
-                                    styles.inviteCodeBox,
-                                    pressed && styles.inviteCodeBoxPressed,
-                                ]}
-                                accessibilityRole="button"
-                                accessibilityLabel="Tap to copy invite code"
-                                accessibilityHint="Copies the invite code to your clipboard"
-                            >
+                            <View style={styles.inviteCodeBox}>
                                 <Text style={styles.inviteCodeText} numberOfLines={1} adjustsFontSizeToFit>{goal.invite_code}</Text>
-                            </Pressable>
+                            </View>
+                            {/* CopyButton owns the copied state and reverts itself, so the
+                                screen no longer tracks one. */}
                             <View style={styles.inviteCodeCopyRow}>
-                                {codeCopied ? (
-                                    <>
-                                        <Check color="#10B981" size={14} />
-                                        <Text style={[styles.inviteCodeHint, styles.inviteCodeCopiedText]}>
-                                            Copied to clipboard
-                                        </Text>
-                                    </>
-                                ) : (
-                                    <>
-                                        <Copy color="#6B7280" size={12} />
-                                        <Text style={styles.inviteCodeHint}>
-                                            Tap code to copy · anyone with it can join via Goals → Join a Goal
-                                        </Text>
-                                    </>
-                                )}
+                                <CopyButton value={goal.invite_code} label="Copy code" />
+                                <Text style={styles.inviteCodeHint}>
+                                    Anyone with this code can join via Goals → Join a Goal
+                                </Text>
                             </View>
                         </View>
                     )}
@@ -1267,15 +1238,11 @@ function SharedGoalDetailScreen() {
                         who didn't create it can leave instead. */}
                     <View style={styles.dangerZone}>
                         {callerIsCreator ? (
-                            <Pressable
-                                style={styles.dangerBtn}
+                            <DeleteButton
                                 onPress={handleDeleteGoal}
-                                accessibilityRole="button"
+                                label="Delete goal"
                                 accessibilityLabel={`${translateUiString('Delete')} ${goal.name}`}
-                            >
-                                <Trash2 color="#EF4444" size={18} />
-                                <Text style={styles.dangerBtnText}>Delete goal</Text>
-                            </Pressable>
+                            />
                         ) : (
                             <Pressable
                                 style={styles.dangerBtn}
@@ -2183,15 +2150,11 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
 
                     {/* Danger zone — owner-only delete (personal goals are single-owner). */}
                     <View style={styles.dangerZone}>
-                        <Pressable
-                            style={styles.dangerBtn}
+                        <DeleteButton
                             onPress={handleDeleteGoal}
-                            accessibilityRole="button"
+                            label="Delete goal"
                             accessibilityLabel={`${translateUiString('Delete')} ${goalRow.name}`}
-                        >
-                            <Trash2 color="#EF4444" size={18} />
-                            <Text style={styles.dangerBtnText}>Delete goal</Text>
-                        </Pressable>
+                        />
                     </View>
 
                     <View style={{ height: 40 }} />
@@ -2593,22 +2556,6 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_600SemiBold',
         color: '#FFFFFF',
     },
-    inviteCodeShareBtn: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 6,
-        backgroundColor: '#10B98120',
-        paddingHorizontal: 12,
-        paddingVertical: 6,
-        borderRadius: 20,
-        borderWidth: 1,
-        borderColor: '#10B981',
-    },
-    inviteCodeShareText: {
-        fontSize: 13,
-        fontFamily: 'Inter_600SemiBold',
-        color: '#10B981',
-    },
     inviteCodeBox: {
         flexDirection: 'row',
         justifyContent: 'center',
@@ -2633,21 +2580,11 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_400Regular',
         lineHeight: 17,
     },
-    inviteCodeBoxPressed: {
-        opacity: 0.65,
-        transform: [{ scale: 0.98 }],
-    },
     inviteCodeCopyRow: {
-        flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'center',
-        gap: 6,
-        marginTop: 8,
+        gap: 10,
+        marginTop: 12,
         paddingHorizontal: 16,
-    },
-    inviteCodeCopiedText: {
-        color: '#10B981',
-        fontFamily: 'Inter_600SemiBold',
     },
     // Contributors
     contributorsRow: {

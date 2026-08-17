@@ -1,9 +1,10 @@
-import { Check, Flame, Snowflake, Trash2, X } from 'lucide-react-native';
+import { Check, Flame, Snowflake, X } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
+import { DeleteButton } from './ui/ActionButtons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { supabase } from '../lib/supabase';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
@@ -216,20 +217,12 @@ export function EditDebtModal({ visible, debt, onClose, onSaved, onDeleted }: Ed
                             {saving ? <ActivityIndicator color="#000000" /> : <Text style={styles.submitText}>Save changes</Text>}
                         </Pressable>
 
-                        <Pressable
+                        <DeleteButton
                             onPress={handleDelete}
-                            disabled={deleting}
-                            style={[styles.deleteBtn, deleting && styles.submitDisabled]}
-                            accessibilityRole="button"
-                            accessibilityLabel="Delete debt"
-                        >
-                            {deleting ? <ActivityIndicator color="#EF4444" /> : (
-                                <>
-                                    <Trash2 color="#EF4444" size={16} />
-                                    <Text style={styles.deleteText}>Delete debt</Text>
-                                </>
-                            )}
-                        </Pressable>
+                            busy={deleting}
+                            label="Delete debt"
+                            style={styles.deleteBtn}
+                        />
                     </ScrollView>
                 </KeyboardAvoidingView>
             </SafeAreaView>

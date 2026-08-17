@@ -11,16 +11,16 @@ import {
     Lightbulb,
     Plus,
     ShoppingBag,
-    Trash2,
     Utensils,
     X,
-    ChevronRight
+    ChevronRight,
 } from 'lucide-react-native';
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
+import { DeleteButton } from './ui/ActionButtons';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { CATEGORY_NAMES } from '../constants/Categories';
@@ -189,16 +189,13 @@ const SubRow = React.memo(function SubRow({
                     {formatMoneyAnyCurrency(Number(sub.amount), sub.currency_code || currencyCode)}
                 </Text>
                 {isBnplPlan && <Text style={styles.subRowPerLabel}>/ payment</Text>}
-                <Pressable
-                    style={({ pressed }) => [styles.inlineDeleteBtn, pressed && { opacity: 0.7 }]}
-                    onPress={(e) => {
-                        e.stopPropagation();
-                        onRemove(sub);
-                    }}
-                    hitSlop={10}
-                >
-                    <Trash2 size={15} color="#EF4444" />
-                </Pressable>
+                <DeleteButton
+                    style={styles.inlineDeleteBtn}
+                    onPress={() => onRemove(sub)}
+                    variant="bare"
+                    iconSize={15}
+                    accessibilityLabel="Remove subscription"
+                />
             </View>
         </Pressable>
     );

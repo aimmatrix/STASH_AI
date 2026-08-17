@@ -12,7 +12,7 @@
 
 import * as Haptics from 'expo-haptics';
 import { Stack, useLocalSearchParams } from 'expo-router';
-import { ArrowLeft, Clock, Eye, Plus, ShieldCheck, Trash2 } from 'lucide-react-native';
+import { ArrowLeft, Clock, Eye, Plus, ShieldCheck } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
     ActivityIndicator,
@@ -28,6 +28,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Pressable } from '../../../components/Pressable';
 import { Text } from '../../../components/Text';
+import { DeleteButton } from '../../../components/ui/ActionButtons';
 import { TextInput } from '../../../components/TextInput';
 import { CATEGORY_COLORS, CATEGORY_EMOJIS, CATEGORY_NAMES } from '../../../constants/Categories';
 import { formatMoneyAnyCurrency, SUPPORTED_CURRENCIES, type CurrencyCode } from '../../../constants/Currencies';
@@ -613,15 +614,13 @@ export default function FamilyMonitorScreen() {
                                                 {' · '}{PERIOD_LABEL[limit.period]}
                                             </Text>
                                         </Pressable>
-                                        <Pressable
+                                        <DeleteButton
                                             onPress={() => handleDeleteLimit(limit)}
-                                            hitSlop={12}
+                                            variant="bare"
+                                            color={COLORS.textFaint}
                                             style={styles.limitDeleteBtn}
-                                            accessibilityRole="button"
                                             accessibilityLabel={translateUiString('Remove limit')}
-                                        >
-                                            <Trash2 size={16} color={COLORS.textFaint} />
-                                        </Pressable>
+                                        />
                                     </View>
                                 );
                             })

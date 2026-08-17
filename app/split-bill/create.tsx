@@ -4,12 +4,13 @@
 // (manual amounts or even-split). On create, share the invite link.
 
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import { ArrowLeft, Building2, Plus, Trash2, Users } from 'lucide-react-native';
+import { ArrowLeft, Building2, Plus, Users } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Platform, ScrollView, Share, StyleSheet, Switch, View } from 'react-native';
 import { Pressable } from '../../components/Pressable';
 import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
+import { DeleteButton } from '../../components/ui/ActionButtons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
 import { Analytics } from '../../lib/analytics';
@@ -548,9 +549,14 @@ export default function CreateSplitBillScreen() {
                                 keyboardType="decimal-pad"
                                 editable={!evenSplit}
                             />
-                            <Pressable onPress={() => removeParticipant(i)} hitSlop={8} disabled={p.isSelf} accessibilityRole="button" accessibilityLabel="Remove participant">
-                                <Trash2 size={18} color={p.isSelf ? C.border : C.muted} />
-                            </Pressable>
+                            <DeleteButton
+                                onPress={() => removeParticipant(i)}
+                                disabled={p.isSelf}
+                                variant="bare"
+                                iconSize={18}
+                                color={p.isSelf ? C.border : C.muted}
+                                accessibilityLabel="Remove participant"
+                            />
                         </View>
                     ))}
                     <Pressable style={styles.addBtn} onPress={addParticipant}>

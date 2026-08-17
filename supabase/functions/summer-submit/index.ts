@@ -333,10 +333,20 @@ Deno.serve(async (req: Request) => {
             cfg,
         );
 
-        // The 120-pt special sits ON TOP of the member's 100/day — widen the
-        // cap for this one award so it can't crowd out coordination points.
-        const memberMax = participant.mode === 'squad' ? cfg.dailyMaxSquadMember : cfg.dailyMaxSolo;
-        const dailyMax = isSpecial ? memberMax + cfg.squadSpecialPoints : memberMax;
+        // Scoring context is derived from the TASK (+ verified membership), not
+        // the participant row: a squad task submitted by an accepted member is
+        // always scored as squad play, even if that member's participant row
+        // ever desynced to solo — otherwise squad play could bank on the solo
+        // board at the 200/day cap.
+        const isSquadTask = !task.owner_user_id && !!task.squad_id;
+        const effectiveMode = isSquadTask ? 'squad' : participant.mode;
+        const effectiveSquadId = isSquadTask
+            ? task.squad_id
+            : (participant.mode === 'squad' ? participant.squad_id : null);
+        const memberMax = effectiveMode === 'squad' ? cfg.dailyMaxSquadMember : cfg.dailyMaxSolo;
+        // The special is its OWN daily bucket in the award RPC (weekly-scoped),
+        // so its cap is the special's points, not memberMax + special.
+        const dailyCap = isSpecial ? cfg.squadSpecialPoints : memberMax;
         const { data: award, error: rpcErr } = await serviceClient.rpc('summer_submit_award', {
             p_user_id: user.id,
             p_task_id: task.id,
@@ -351,9 +361,9 @@ Deno.serve(async (req: Request) => {
             p_status: score.status,
             p_day_key: dayKey,
             p_week_key: weekKey,
-            p_squad_id: participant.mode === 'squad' ? participant.squad_id : null,
+            p_squad_id: effectiveSquadId,
             p_is_redo: isRedo,
-            p_daily_cap: dailyMax,
+            p_daily_cap: dailyCap,
             p_source: isSpecial ? 'squad_special' : 'task',
             // Squad specials are best-of-SQUAD, not best-of-member: a second
             // member's attempt only awards its improvement over the squad's

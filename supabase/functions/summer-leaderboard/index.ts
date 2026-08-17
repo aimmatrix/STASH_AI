@@ -13,7 +13,7 @@
 // board, so the cache stays user-agnostic.
 
 import { AuthError, authErrorResponse, requireAuthenticatedUser } from '../_shared/auth.ts';
-import { londonDayKey, parseSummerConfig, weekKeyFor } from '../_shared/summerLogic.ts';
+import { londonDayKey, parseSummerConfig, seasonWeekNumber, weekKeyFor } from '../_shared/summerLogic.ts';
 
 const ALLOWED_ORIGINS = [
     'https://stash.astraai.co.uk',
@@ -120,10 +120,61 @@ function slice(board: BoardEntry[], selfId: string | null) {
     const selfIdx = selfId ? board.findIndex((e) => e.id === selfId) : -1;
     return {
         top,
+        // Field size, so "rank 37" can be shown as "37 of 1,204" rather than a
+        // rank floating without a denominator.
+        total: board.length,
         you: selfIdx >= 0
             ? { rank: selfIdx + 1, name: board[selfIdx].name, points: board[selfIdx].points }
             : null,
     };
+}
+
+/**
+ * Weeks that have already closed, newest last — the "past winners" strip.
+ *
+ * summer_weeks is world-readable to authenticated users by design (winners are
+ * celebrated in-app), but the winner's *name* needs a profiles join the client
+ * can't do, so it is resolved here. Overturned weeks surface with no winner
+ * rather than the name the audit rejected.
+ */
+async function pastWinners(
+    serviceClient: ServiceClient,
+    cfg: ReturnType<typeof parseSummerConfig>,
+    currentWeekKey: string,
+) {
+    const { data: weeks } = await serviceClient
+        .from('summer_weeks')
+        .select('week_key, winner_user_id, winner_squad_id, points, audit_status, paid_at')
+        .lt('week_key', currentWeekKey)
+        .order('week_key', { ascending: true });
+    if (!weeks?.length) return [];
+
+    const userIds = weeks.map((w: { winner_user_id: string | null }) => w.winner_user_id).filter(Boolean);
+    const squadIds = weeks.map((w: { winner_squad_id: string | null }) => w.winner_squad_id).filter(Boolean);
+    const [{ data: profiles }, { data: squads }] = await Promise.all([
+        userIds.length
+            ? serviceClient.from('profiles').select('id, username, full_name').in('id', userIds)
+            : Promise.resolve({ data: [] }),
+        squadIds.length
+            ? serviceClient.from('summer_squads').select('id, name').in('id', squadIds)
+            : Promise.resolve({ data: [] }),
+    ]);
+
+    return weeks.map((w: Record<string, any>) => {
+        const overturned = w.audit_status === 'overturned';
+        const p = (profiles ?? []).find((x: { id: string }) => x.id === w.winner_user_id);
+        const s = (squads ?? []).find((x: { id: string }) => x.id === w.winner_squad_id);
+        const snapshot = (w.points ?? {}) as { winner_solo?: number; winner_squad?: number };
+        return {
+            week_key: w.week_key,
+            week_no: seasonWeekNumber(w.week_key, cfg),
+            solo: overturned || !p
+                ? null
+                : { name: p.username ? `@${p.username}` : (p.full_name ?? 'Player'), points: snapshot.winner_solo ?? 0 },
+            squad: overturned || !s ? null : { name: s.name, points: snapshot.winner_squad ?? 0 },
+            paid_at: w.paid_at ?? null,
+        };
+    });
 }
 
 Deno.serve(async (req: Request) => {
@@ -150,18 +201,26 @@ Deno.serve(async (req: Request) => {
             cache.set(cacheKey, boards);
         }
 
-        const { data: participant } = await serviceClient
-            .from('summer_participants')
-            .select('mode, squad_id')
-            .eq('user_id', user.id)
-            .maybeSingle();
+        const [{ data: participant }, winners] = await Promise.all([
+            serviceClient
+                .from('summer_participants')
+                .select('mode, squad_id')
+                .eq('user_id', user.id)
+                .maybeSingle(),
+            pastWinners(serviceClient, cfg, weekKey),
+        ]);
 
         return json({
             active: true,
             scope,
             week_key: weekKey,
+            season_start: cfg.seasonStart,
+            season_end: cfg.seasonEnd,
+            week_no: seasonWeekNumber(londonDayKey(), cfg),
+            weeks_total: seasonWeekNumber(cfg.seasonEnd, cfg),
             solo: slice(boards.solo, user.id),
             squads: slice(boards.squads, participant?.squad_id ?? null),
+            winners,
             mode: participant?.mode ?? null,
         }, 200, req);
     } catch (err) {

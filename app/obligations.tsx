@@ -18,7 +18,7 @@ import { Stack } from 'expo-router';
 import { HOME_ROUTE, safeGoBack } from '../lib/navigation';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { currencyFractionDigits, formatMoneyAnyCurrency } from '../constants/Currencies';
-import { AlertTriangle, ArrowLeft, Bell, Calendar, CreditCard, Plus, Trash2, X } from 'lucide-react-native';
+import { AlertTriangle, ArrowLeft, Bell, Calendar, CreditCard, Plus, X } from 'lucide-react-native';
 import { useMemo, useState, useEffect, useCallback } from 'react';
 import { Alert, FlatList, KeyboardAvoidingView, Modal, Platform, RefreshControl, StyleSheet, Switch, View } from 'react-native';
 import { Pressable } from '../components/Pressable';
@@ -26,6 +26,7 @@ import { formatBnplBadge } from '../lib/bnpl';
 import { supabase } from '../lib/supabase';
 import { TextInput } from '../components/TextInput';
 import { Text } from '../components/Text';
+import { DeleteButton } from '../components/ui/ActionButtons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
     DEFAULT_OBLIGATION_LEAD_DAYS,
@@ -353,15 +354,13 @@ export default function ObligationsScreen() {
                     {item.pot_name ? (
                         <Text style={styles.rowPot} numberOfLines={1}>→ 🏦 {item.pot_name}</Text>
                     ) : null}
-                    <Pressable
+                    <DeleteButton
                         onPress={() => handleDelete(item)}
-                        hitSlop={10}
+                        variant="bare"
+                        iconSize={14}
                         style={styles.deleteBtn}
-                        accessibilityRole="button"
                         accessibilityLabel={`Delete ${item.name}`}
-                    >
-                        <Trash2 size={14} color={COLORS.rose} />
-                    </Pressable>
+                    />
                 </View>
             </Pressable>
         );

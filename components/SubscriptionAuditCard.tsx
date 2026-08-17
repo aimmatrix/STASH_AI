@@ -1,10 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { CheckCircle, ChevronRight, RefreshCw, Scissors, ShieldAlert, Sparkles, Tag, Trash2 } from 'lucide-react-native';
+import { CheckCircle, ChevronRight, RefreshCw, Scissors, ShieldAlert, Sparkles, Tag } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { detectDuplicateSubscriptions } from '../lib/duplicateSubscriptions';
 import { Alert, Animated, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
+import { DeleteButton } from './ui/ActionButtons';
 import { formatMoney, formatMoneyAnyCurrency, type CurrencyCode } from '../constants/Currencies';
 import { useGoals } from '../hooks/useGoals';
 import {
@@ -401,13 +402,13 @@ export function SubscriptionAuditCard({ currencySymbol, currencyCode, refreshKey
                                             {config.label}
                                         </Text>
                                     </View>
-                                    <Pressable
+                                    <DeleteButton
                                         onPress={() => handleDeleteSubscription(item.merchant)}
-                                        hitSlop={8}
+                                        variant="bare"
+                                        iconSize={14}
                                         style={styles.deleteBtn}
-                                     accessibilityRole="button" accessibilityLabel="Delete subscription">
-                                        <Trash2 size={14} color="#EF4444" />
-                                    </Pressable>
+                                        accessibilityLabel="Delete subscription"
+                                    />
                                 </View>
                             </View>
                             <Text style={styles.subReason}>{item.reason}</Text>

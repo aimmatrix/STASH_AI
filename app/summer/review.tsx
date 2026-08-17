@@ -10,7 +10,6 @@
 // cap rules) or Guilty (revoked + 1-day ban). Guilty asks for confirmation;
 // both go through the summer_review_resolve RPC in one transaction.
 
-import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Image, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -20,6 +19,7 @@ import { Text } from '../../components/Text';
 import { accent, border, moneyFont, radius, surface, text } from '../../constants/designTokens';
 import { isSummerChallengeEnabled } from '../../lib/featureFlags';
 import { translateUiString } from '../../lib/i18n/translationStore';
+import { safeGoBack } from '../../lib/navigation';
 import {
     fetchReviewQueue,
     resolveReview,
@@ -29,7 +29,6 @@ import {
 const t = translateUiString;
 
 export default function SummerReviewScreen() {
-    const router = useRouter();
     const [items, setItems] = useState<ReviewItem[]>([]);
     const [flaggedTotal, setFlaggedTotal] = useState(0);
     const [loading, setLoading] = useState(true);
@@ -83,7 +82,7 @@ export default function SummerReviewScreen() {
     if (!isSummerChallengeEnabled()) {
         return (
             <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
-                <Header onBack={() => router.back()} />
+                <Header onBack={() => safeGoBack()} />
                 <View style={styles.centerFill}>
                     <Text style={styles.subText}>{t('Coming soon.')}</Text>
                 </View>
@@ -93,7 +92,7 @@ export default function SummerReviewScreen() {
 
     return (
         <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
-            <Header onBack={() => router.back()} count={flaggedTotal} />
+            <Header onBack={() => safeGoBack()} count={flaggedTotal} />
             <ScrollView
                 contentContainerStyle={styles.scroll}
                 refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(true)} tintColor={text.secondary} />}

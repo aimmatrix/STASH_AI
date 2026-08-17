@@ -124,7 +124,14 @@ Deno.serve(async (req: Request) => {
                     squad_id: squad.id,
                     tos_accepted_at: new Date().toISOString(),
                 }, { onConflict: 'user_id' });
-                if (partErr) console.error('[summer-squad] participant upsert failed:', partErr.message);
+                if (partErr) {
+                    // Roll the squad back: membership and the participant row must
+                    // never disagree, or squad play would score on the solo board.
+                    // Deleting the squad cascades the seed member row.
+                    await serviceClient.from('summer_squads').delete().eq('id', squad.id);
+                    console.error('[summer-squad] participant upsert failed:', partErr.message);
+                    return json({ error: 'Could not create the squad — try again' }, 500, req);
+                }
 
                 return json({ ok: true, squad_id: squad.id }, 200, req);
             }
@@ -202,7 +209,16 @@ Deno.serve(async (req: Request) => {
                     squad_id: squadId,
                     tos_accepted_at: new Date().toISOString(),
                 }, { onConflict: 'user_id' });
-                if (partErr) console.error('[summer-squad] participant upsert failed:', partErr.message);
+                if (partErr) {
+                    // Revert acceptance so membership and the participant row can't
+                    // disagree (squad play scoring on the solo board otherwise).
+                    await serviceClient
+                        .from('summer_squad_members')
+                        .update({ status: 'invited', responded_at: null })
+                        .eq('squad_id', squadId).eq('user_id', user.id);
+                    console.error('[summer-squad] participant upsert failed:', partErr.message);
+                    return json({ error: 'Could not accept the invite — try again' }, 500, req);
+                }
 
                 return json({ ok: true, squad_id: squadId }, 200, req);
             }
@@ -257,7 +273,9 @@ Deno.serve(async (req: Request) => {
                         .from('summer_squad_members')
                         .select('squad_id, invited_by, created_at, summer_squads(name)')
                         .eq('user_id', user.id).eq('status', 'invited');
-                    const inviterIds = (invites ?? []).map((i: { invited_by: string }) => i.invited_by);
+                    const inviterIds = (invites ?? [])
+                        .map((i: { invited_by: string | null }) => i.invited_by)
+                        .filter((id: string | null): id is string => !!id);
                     const { data: inviters } = inviterIds.length
                         ? await serviceClient.from('profiles').select('id, username, full_name').in('id', inviterIds)
                         : { data: [] };

@@ -4,11 +4,12 @@ import { BlurView } from 'expo-blur';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import LottieView from 'lottie-react-native';
-import { AlertTriangle, ChevronDown, FileText, Lightbulb, Lock, Plus, Sparkles, Trash2, UploadCloud } from 'lucide-react-native';
+import { AlertTriangle, ChevronDown, FileText, Lightbulb, Lock, Plus, Sparkles, UploadCloud } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
+import { DeleteButton } from './ui/ActionButtons';
 import { formatMoney, roundMoney } from '../constants/Currencies';
 import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
@@ -1319,15 +1320,13 @@ export function BankImportScreen() {
                                                     <Text style={styles.fileName} numberOfLines={1}>
                                                         {file.name}
                                                     </Text>
-                                                    <Pressable
+                                                    <DeleteButton
                                                         onPress={() => handleRemoveFile(idx)}
-                                                        hitSlop={8}
+                                                        variant="bare"
+                                                        iconSize={18}
                                                         style={styles.removeBtn}
-                                                        accessibilityRole="button"
                                                         accessibilityLabel={`Remove ${file.name}`}
-                                                    >
-                                                        <Trash2 color="#EF4444" size={18} />
-                                                    </Pressable>
+                                                    />
                                                 </View>
                                                 {user ? (
                                                     <View style={styles.filePickerRow}>

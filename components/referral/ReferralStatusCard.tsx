@@ -1,9 +1,9 @@
-import { ChevronRight, Copy, Share2, UserPlus } from 'lucide-react-native';
+import { ChevronRight, Share2, UserPlus } from 'lucide-react-native';
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, StyleSheet, View } from 'react-native';
-import * as Clipboard from 'expo-clipboard';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
+import { CopyButton } from '../ui/ActionButtons';
 import { useAuth } from '../../context/AuthContext';
 import { getMyReferralCode, shareInvite } from '../../lib/referral';
 import { translateUiString } from '../../lib/i18n/translationStore';
@@ -96,15 +96,6 @@ export function ReferralStatusCard() {
         void shareInvite(username, nickname, 'profile');
     }, [username, nickname]);
 
-    const handleCopyCode = useCallback(async () => {
-        if (!stats.referralCode) return;
-        await Clipboard.setStringAsync(stats.referralCode);
-        Alert.alert(
-            translateUiString('Copied'),
-            translateUiString('Your invite code is on the clipboard.'),
-        );
-    }, [stats.referralCode]);
-
     const proUntilLabel = formatProUntil(stats.proUntil);
     const subtitle = statusSubtitle(stats.referralCount, proUntilLabel);
 
@@ -128,14 +119,11 @@ export function ReferralStatusCard() {
                 <View style={styles.codeRow}>
                     <Text style={styles.codeLabel}>{translateUiString('Your code')}</Text>
                     <Text style={styles.codeValue} selectable>{stats.referralCode}</Text>
-                    <Pressable
-                        onPress={() => { void handleCopyCode(); }}
-                        style={styles.copyBtn}
-                        accessibilityRole="button"
+                    <CopyButton
+                        value={stats.referralCode}
+                        iconOnly
                         accessibilityLabel={translateUiString('Copy invite code')}
-                    >
-                        <Copy size={16} color="#10B981" />
-                    </Pressable>
+                    />
                 </View>
             ) : null}
 
@@ -195,9 +183,6 @@ const styles = StyleSheet.create({
         fontSize: 15,
         fontWeight: '700',
         letterSpacing: 1,
-    },
-    copyBtn: {
-        padding: 6,
     },
     shareBtn: {
         flexDirection: 'row',

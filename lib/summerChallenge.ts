@@ -59,7 +59,14 @@ export interface SummerReferralState {
     week_earned: number;
 }
 
-/** Union of the shapes summer-day returns as the participant walks the funnel. */
+/**
+ * Union of the shapes summer-day returns as the participant walks the funnel.
+ *
+ * `week_no` / `weeks_total` / `points_season` arrived with the hero points card
+ * and are optional on purpose: a client running against a summer-day that has
+ * not been redeployed yet must degrade to the pre-hero layout, not crash or
+ * render zeros as if they were real totals.
+ */
 export interface SummerDayResponse {
     active: boolean;
     in_season?: boolean;
@@ -67,11 +74,14 @@ export interface SummerDayResponse {
     banned_until?: string;
     season_start?: string;
     season_end?: string;
+    week_no?: number;
+    weeks_total?: number;
     mode?: 'solo' | 'squad';
     day?: SummerDayState;
     tasks?: SummerTask[];
     points_today?: number;
     points_week?: number;
+    points_season?: number;
     referral?: SummerReferralState;
 }
 
@@ -236,7 +246,8 @@ export interface SquadState {
     squad: {
         id: string;
         name: string;
-        created_by: string;
+        // Null once the creator deletes their account — the squad outlives them.
+        created_by: string | null;
         week_key: string;
         week_points: number;
         members: SquadMember[];
@@ -290,15 +301,32 @@ export interface BoardRow {
 
 export interface BoardSlice {
     top: BoardRow[];
+    /** Size of the whole field, so a rank can be shown "37 of 1,204". */
+    total?: number;
     you: { rank: number; name: string; points: number } | null;
+}
+
+/** One closed week of the season — the "past winners" strip. */
+export interface WeekWinner {
+    week_key: string;
+    week_no: number;
+    solo: { name: string; points: number } | null;
+    squad: { name: string; points: number } | null;
+    paid_at: string | null;
 }
 
 export interface LeaderboardResponse {
     active: boolean;
     scope: 'week' | 'season';
     week_key: string;
+    season_start?: string;
+    season_end?: string;
+    week_no?: number;
+    weeks_total?: number;
     solo: BoardSlice;
     squads: BoardSlice;
+    /** Absent on a leaderboard fn that predates the winners strip. */
+    winners?: WeekWinner[];
     mode: 'solo' | 'squad' | null;
 }
 
@@ -358,6 +386,58 @@ export function formatBudgetMinor(minor: number, currencyCode = 'GBP'): string {
         }).format(minor / 100);
     } catch {
         return `£${(minor / 100).toFixed(2)}`;
+    }
+}
+
+/**
+ * Day keys are bare 'YYYY-MM-DD' calendar dates, not instants. Parsing them at
+ * midnight UTC and formatting in a westward zone lands on the previous day, so
+ * every key is anchored at noon before it is ever handed to a formatter.
+ */
+function parseDayKey(dayKey: string): Date {
+    return new Date(`${dayKey}T12:00:00Z`);
+}
+
+/** "Mon 10 – Sun 16 Aug" — the week a Monday `weekKey` opens. */
+export function formatWeekRange(weekKey: string, locale = 'en-GB'): string {
+    try {
+        const start = parseDayKey(weekKey);
+        const end = new Date(start.getTime() + 6 * 86_400_000);
+        const dow = (d: Date) => new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone: 'UTC' }).format(d);
+        const day = (d: Date) => new Intl.DateTimeFormat(locale, { day: 'numeric', timeZone: 'UTC' }).format(d);
+        const month = (d: Date) => new Intl.DateTimeFormat(locale, { month: 'short', timeZone: 'UTC' }).format(d);
+        // The month is stated once when the week doesn't straddle two.
+        const head = month(start) === month(end)
+            ? `${dow(start)} ${day(start)}`
+            : `${dow(start)} ${day(start)} ${month(start)}`;
+        return `${head} – ${dow(end)} ${day(end)} ${month(end)}`;
+    } catch {
+        return weekKey;
+    }
+}
+
+/** "4 Aug" — the short date under a past winner. */
+export function formatShortDate(iso: string, locale = 'en-GB'): string {
+    try {
+        return new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' }).format(new Date(iso));
+    } catch {
+        return '';
+    }
+}
+
+/**
+ * Whole days from today (London) to the season's last day, inclusive of today.
+ * Returns null when the season bounds are absent — the header drops the
+ * countdown rather than guessing at one.
+ */
+export function seasonDaysLeft(seasonEnd: string | undefined, now = new Date()): number | null {
+    if (!seasonEnd) return null;
+    try {
+        const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London' }).format(now);
+        const days = Math.round((parseDayKey(seasonEnd).getTime() - parseDayKey(today).getTime()) / 86_400_000);
+        return Math.max(0, days);
+    } catch {
+        return null;
     }
 }
 

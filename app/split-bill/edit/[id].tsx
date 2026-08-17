@@ -13,12 +13,13 @@
 //     shrink below the already-paid sum.
 
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import { ArrowLeft, Plus, Trash2, Users } from 'lucide-react-native';
+import { ArrowLeft, Plus, Users } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { Pressable } from '../../../components/Pressable';
 import { TextInput } from '../../../components/TextInput';
 import { Text } from '../../../components/Text';
+import { DeleteButton } from '../../../components/ui/ActionButtons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { safeGoBack } from '../../../lib/navigation';
 import { supabase } from '../../../lib/supabase';
@@ -441,9 +442,14 @@ export default function EditSplitBillScreen() {
                                     keyboardType="decimal-pad"
                                     editable={p.status !== 'paid' && !evenSplit}
                                 />
-                                <Pressable onPress={() => removeParticipant(p.key)} hitSlop={8} disabled={removeDisabled} accessibilityRole="button" accessibilityLabel="Remove participant">
-                                    <Trash2 size={18} color={removeDisabled ? C.border : C.muted} />
-                                </Pressable>
+                                <DeleteButton
+                                    onPress={() => removeParticipant(p.key)}
+                                    disabled={removeDisabled}
+                                    variant="bare"
+                                    iconSize={18}
+                                    color={removeDisabled ? C.border : C.muted}
+                                    accessibilityLabel="Remove participant"
+                                />
                             </View>
                         );
                     })}

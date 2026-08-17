@@ -259,12 +259,13 @@ async function ensureDay(
     }
     if (!day) throw new Error('summer_days row unavailable after upsert');
 
-    // The first call of a NEW day is also when yesterday settles: if the user
-    // stayed inside yesterday's budget, the under-budget bonus lands (lazy,
-    // like everything else — no cron). Only the day-insert winner evaluates,
-    // so the check runs once.
+    // The first call of a NEW day is also when prior days settle: any past day
+    // the user stayed inside budget earns the under-budget bonus (lazy, like
+    // everything else — no cron). A bounded catch-up loop means a skipped day
+    // no longer loses the bonus for the day before it. Only the day-insert
+    // winner evaluates, so the sweep runs once per new day.
     if (wonInsert) {
-        await awardYesterdayBudgetBonus(serviceClient, userId, dayKey, cfg, dailyMax);
+        await settlePendingBudgetBonuses(serviceClient, userId, dayKey, cfg, dailyMax);
     }
 
     // Squad members share the SQUAD task set (ensureSquadTasks) — the personal
@@ -315,16 +316,24 @@ async function ensureDay(
     return day;
 }
 
-// ── Under-budget bonus (settled lazily on the first call of the next day) ────
+// ── Under-budget bonus (settled lazily; bounded catch-up over past days) ─────
 //
 // Budget "shapes generation + bonus, never hard-fails" (spec): staying at or
-// under yesterday's spun budget earns budget_bonus_points into YESTERDAY's
-// day/week, still under the daily cap. Spend is the user's logged expenses in
-// yesterday's London window, transport excluded, converted at 2dp (the
-// competition is GBP-centric; a 0dp-currency user would need a factor here).
-// Free days (budget 0) earn nothing — there was no budget to beat.
+// under a day's spun budget earns budget_bonus_points into THAT day/week,
+// still under the daily cap. Spend is the user's logged expenses in the day's
+// London window, transport excluded, converted at 2dp (the competition is
+// GBP-centric; a 0dp-currency user would need a factor here). Free days
+// (budget 0) earn nothing — there was no budget to beat.
+//
+// Each day is evaluated EXACTLY ONCE, stamped via summer_days.bonus_settled_at:
+// a skipped day no longer silently loses the previous day's bonus (the sweep
+// catches up, bounded to the last SETTLE_LOOKBACK_DAYS), and a day that FAILED
+// the check is never re-evaluated — re-evaluation would let later transaction
+// edits flip a settled overspent day into a bonus.
 
-async function awardYesterdayBudgetBonus(
+const SETTLE_LOOKBACK_DAYS = 7;
+
+async function settlePendingBudgetBonuses(
     serviceClient: ServiceClient,
     userId: string,
     todayKey: string,
@@ -332,75 +341,102 @@ async function awardYesterdayBudgetBonus(
     dailyMax: number,
 ): Promise<void> {
     try {
-        const yKey = addDaysToKey(todayKey, -1);
-        const { data: yDay } = await serviceClient
+        const oldest = addDaysToKey(todayKey, -SETTLE_LOOKBACK_DAYS);
+        const { data: pendingDays } = await serviceClient
             .from('summer_days')
-            .select('budget_minor')
+            .select('day_key, budget_minor')
             .eq('user_id', userId)
-            .eq('day_key', yKey)
-            .maybeSingle();
-        if (!yDay || yDay.budget_minor <= 0) return;
+            .lt('day_key', todayKey)
+            .gte('day_key', oldest)
+            .is('bonus_settled_at', null)
+            .order('day_key', { ascending: true });
 
-        // Idempotency: one bonus row per day, ever.
-        const { count: already } = await serviceClient
-            .from('summer_points_ledger')
-            .select('id', { count: 'exact', head: true })
-            .eq('user_id', userId)
-            .eq('day_key', yKey)
-            .eq('source', 'budget_bonus');
-        if ((already ?? 0) > 0) return;
-
-        const { data: txns } = await serviceClient
-            .from('transactions')
-            .select('amount, category')
-            .eq('user_id', userId)
-            .eq('type', 'expense')
-            .gte('created_at', londonDayStartIso(yKey))
-            .lt('created_at', londonDayStartIso(todayKey));
-        const spentMinor = Math.round(
-            (txns ?? [])
-                .filter((t: { category: string | null }) => (t.category ?? '').toLowerCase() !== 'transport')
-                .reduce((s: number, t: { amount: number | string }) => s + Math.abs(Number(t.amount) || 0), 0) * 100,
-        );
-
-        await serviceClient
-            .from('summer_days')
-            .update({ spent_logged_minor: spentMinor })
-            .eq('user_id', userId)
-            .eq('day_key', yKey);
-
-        if (spentMinor > yDay.budget_minor) return;
-
-        // Bonus respects yesterday's daily cap, same rule as every award.
-        const { data: yLedger } = await serviceClient
-            .from('summer_points_ledger')
-            .select('points')
-            .eq('user_id', userId)
-            .eq('day_key', yKey)
-            .neq('source', 'referral');
-        const yAwarded = (yLedger ?? []).reduce((s: number, r: { points: number }) => s + (r.points ?? 0), 0);
-        const award = Math.min(cfg.budgetBonusPoints, Math.max(dailyMax - yAwarded, 0));
-        if (award <= 0) return;
-
-        const { data: participant } = await serviceClient
-            .from('summer_participants')
-            .select('squad_id')
-            .eq('user_id', userId)
-            .maybeSingle();
-
-        const { error } = await serviceClient.from('summer_points_ledger').insert({
-            user_id: userId,
-            squad_id: participant?.squad_id ?? null,
-            day_key: yKey,
-            week_key: weekKeyFor(yKey),
-            source: 'budget_bonus',
-            points: award,
-        });
-        if (error) console.error('[summer-day] budget bonus insert failed:', error.message);
+        for (const pending of pendingDays ?? []) {
+            await settleOneBudgetBonus(serviceClient, userId, pending, cfg, dailyMax);
+        }
     } catch (err) {
         // A missed bonus must never break the day load.
-        console.error('[summer-day] budget bonus evaluation failed:', err instanceof Error ? err.message : String(err));
+        console.error('[summer-day] budget bonus sweep failed:', err instanceof Error ? err.message : String(err));
     }
+}
+
+async function settleOneBudgetBonus(
+    serviceClient: ServiceClient,
+    userId: string,
+    day: { day_key: string; budget_minor: number },
+    cfg: SummerConfig,
+    dailyMax: number,
+): Promise<void> {
+    const yKey = day.day_key;
+
+    const { data: txns } = await serviceClient
+        .from('transactions')
+        .select('amount, category')
+        .eq('user_id', userId)
+        .eq('type', 'expense')
+        .gte('created_at', londonDayStartIso(yKey))
+        .lt('created_at', londonDayStartIso(addDaysToKey(yKey, 1)));
+    const loggedExpenses = (txns ?? []).length;
+    const spentMinor = Math.round(
+        (txns ?? [])
+            .filter((t: { category: string | null }) => (t.category ?? '').toLowerCase() !== 'transport')
+            .reduce((s: number, t: { amount: number | string }) => s + Math.abs(Number(t.amount) || 0), 0) * 100,
+    );
+
+    // Stamp FIRST — whatever the outcome, this day is settled and never
+    // re-evaluated (see header). The stamp doubles as the idempotency guard.
+    await serviceClient
+        .from('summer_days')
+        .update({ spent_logged_minor: spentMinor, bonus_settled_at: new Date().toISOString() })
+        .eq('user_id', userId)
+        .eq('day_key', yKey);
+
+    if (day.budget_minor <= 0) return;
+
+    // Belt-and-braces: one bonus row per day, ever (pre-marker rows).
+    const { count: already } = await serviceClient
+        .from('summer_points_ledger')
+        .select('id', { count: 'exact', head: true })
+        .eq('user_id', userId)
+        .eq('day_key', yKey)
+        .eq('source', 'budget_bonus');
+    if ((already ?? 0) > 0) return;
+
+    // Anti-abuse: the bonus rewards TRACKING spending and staying under
+    // budget. A day with nothing logged is non-engagement, not budgeting —
+    // otherwise a user who never opens the app banks +bonus/day passively.
+    if (loggedExpenses === 0) return;
+
+    if (spentMinor > day.budget_minor) return;
+
+    // Bonus respects the day's daily cap, same rule as every award. The cap is
+    // the regular daily bucket, so the weekly squad_special (which sits ON TOP
+    // of the daily cap) must not count against it.
+    const { data: yLedger } = await serviceClient
+        .from('summer_points_ledger')
+        .select('points')
+        .eq('user_id', userId)
+        .eq('day_key', yKey)
+        .not('source', 'in', '(referral,squad_special)');
+    const yAwarded = (yLedger ?? []).reduce((s: number, r: { points: number }) => s + (r.points ?? 0), 0);
+    const award = Math.min(cfg.budgetBonusPoints, Math.max(dailyMax - yAwarded, 0));
+    if (award <= 0) return;
+
+    const { data: participant } = await serviceClient
+        .from('summer_participants')
+        .select('squad_id')
+        .eq('user_id', userId)
+        .maybeSingle();
+
+    const { error } = await serviceClient.from('summer_points_ledger').insert({
+        user_id: userId,
+        squad_id: participant?.squad_id ?? null,
+        day_key: yKey,
+        week_key: weekKeyFor(yKey),
+        source: 'budget_bonus',
+        points: award,
+    });
+    if (error) console.error('[summer-day] budget bonus insert failed:', error.message);
 }
 
 // ── Squad task set (shared rows; first member after midnight generates) ──────
@@ -486,7 +522,9 @@ async function ensureSquadTasks(
             generated_by: 'static',
             meta: {},
         });
-        if (spErr) console.error('[summer-day] squad special insert failed:', spErr.message);
+        // A concurrent caller may win the squad-special uniqueness index
+        // (squad_id, day_key); that 23505 is expected and benign, not an error.
+        if (spErr && spErr.code !== '23505') console.error('[summer-day] squad special insert failed:', spErr.message);
     }
 }
 
@@ -563,7 +601,7 @@ Deno.serve(async (req: Request) => {
                 .order('max_points', { ascending: true });
         const tasksRes = { data: taskRows };
 
-        const [subsRes, dayPointsRes, weekPointsRes, referralPointsRes, profileRes] = await Promise.all([
+        const [subsRes, dayPointsRes, weekPointsRes, seasonPointsRes, referralPointsRes, profileRes] = await Promise.all([
             serviceClient
                 .from('summer_submissions')
                 .select('task_id, attempt_no, points, status')
@@ -581,6 +619,12 @@ Deno.serve(async (req: Request) => {
                 .select('points')
                 .eq('user_id', user.id)
                 .eq('week_key', weekKey),
+            // Season total — the hero card's biggest number. No week filter;
+            // the ledger only ever holds this season's rows.
+            serviceClient
+                .from('summer_points_ledger')
+                .select('points')
+                .eq('user_id', user.id),
             serviceClient
                 .from('summer_points_ledger')
                 .select('points')
@@ -613,6 +657,13 @@ Deno.serve(async (req: Request) => {
             in_season: true,
             joined: true,
             mode: participant.mode,
+            // Season framing for the hub header ("Week 3 of 5 · 19 days left").
+            // The client can derive week ranges from week_key alone, but not
+            // where the season starts or how long it runs.
+            season_start: cfg.seasonStart,
+            season_end: cfg.seasonEnd,
+            week_no: seasonWeekNumber(dayKey, cfg),
+            weeks_total: seasonWeekNumber(cfg.seasonEnd, cfg),
             day: {
                 day_key: dayKey,
                 week_key: weekKey,
@@ -628,6 +679,7 @@ Deno.serve(async (req: Request) => {
             })),
             points_today: sum(dayPointsRes.data),
             points_week: sum(weekPointsRes.data),
+            points_season: sum(seasonPointsRes.data),
             referral: {
                 code: profileRes.data?.referral_code ?? null,
                 points_each: cfg.referralPoints,
@@ -679,22 +731,27 @@ async function handleClaim(
         .eq('status', 'approved');
     if ((priorApproved ?? 0) > 0) return json({ error: 'Already claimed' }, 409, req);
 
-    // The only M2 rule type: N+ transactions logged during the London day.
+    // The only M2 rule type: N+ EXPENSES logged during the London day. The
+    // theme is spending awareness, so income rows don't satisfy a "log every
+    // penny you spend" task (matches the budget-bonus expense filter).
     const rule = task.meta?.rule;
     const minTxns = rule?.type === 'txn_count' ? Math.max(1, Number(rule.min) || 1) : 3;
     const dayStart = londonDayStartIso(dayKey);
     const dayEnd = londonDayStartIso(addDaysToKey(dayKey, 1));
-    const { count: txns } = await serviceClient
+    const { data: txnRows } = await serviceClient
         .from('transactions')
-        .select('id', { count: 'exact', head: true })
+        .select('id')
         .eq('user_id', userId)
+        .eq('type', 'expense')
         .gte('created_at', dayStart)
         .lt('created_at', dayEnd);
+    const txnIds = (txnRows ?? []).map((t: { id: string }) => t.id);
+    const txnCount = txnIds.length;
 
-    if ((txns ?? 0) < minTxns) {
+    if (txnCount < minTxns) {
         return json({
             claimed: false,
-            progress: { logged: txns ?? 0, needed: minTxns },
+            progress: { logged: txnCount, needed: minTxns },
         }, 200, req);
     }
 
@@ -707,7 +764,10 @@ async function handleClaim(
         p_lng: null,
         p_captured_at: new Date().toISOString(),
         p_confidence: 100,
-        p_checks: { claim: { type: 'txn_count', logged: txns, needed: minTxns } },
+        // Store the counted expense ids so the winner audit can detect the
+        // insert-claim-delete trick: self-logged transactions that no longer
+        // exist at audit time disqualify the claim (winner audit is the gate).
+        p_checks: { claim: { type: 'txn_count', logged: txnCount, needed: minTxns, txn_ids: txnIds } },
         p_points: task.max_points,
         p_status: 'approved',
         p_day_key: dayKey,

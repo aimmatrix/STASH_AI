@@ -8,10 +8,11 @@
 // bank account.
 
 import * as Haptics from 'expo-haptics';
-import { Trash2, X } from 'lucide-react-native';
+import { X } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, StyleSheet, View } from 'react-native';
 import { Text } from './Text';
+import { DeleteButton } from './ui/ActionButtons';
 import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { CATEGORIES } from '../constants/Categories';
@@ -172,16 +173,12 @@ export function EditTransactionSheet({ visible, transaction, currencySymbol = 'Â
                             {busy ? <ActivityIndicator color="#0B1220" /> : <Text style={styles.saveText}>Save changes</Text>}
                         </Pressable>
 
-                        <Pressable
+                        <DeleteButton
                             style={styles.deleteBtn}
                             onPress={handleDelete}
                             disabled={busy}
-                            accessibilityRole="button"
-                            accessibilityLabel="Delete transaction"
-                        >
-                            <Trash2 size={16} color="#EF4444" />
-                            <Text style={styles.deleteText}>Delete transaction</Text>
-                        </Pressable>
+                            label="Delete transaction"
+                        />
                     </Pressable>
                 </KeyboardAvoidingView>
             </Pressable>

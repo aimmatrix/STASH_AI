@@ -15,12 +15,12 @@ import {
     Link as LinkIcon,
     Loader,
     RefreshCw,
-    Trash2,
 } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, Image, RefreshControl, StyleSheet, View } from 'react-native';
 import { Pressable } from '../components/Pressable';
 import { Text } from '../components/Text';
+import { DeleteButton } from '../components/ui/ActionButtons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CATEGORY_COLORS, CATEGORY_EMOJIS } from '../constants/Categories';
 import { currencyFractionDigits, currencyMinorUnitFactor } from '../constants/Currencies';
@@ -673,10 +673,11 @@ export default function ConnectedAccountsScreen() {
                     ),
                 )}
 
-                <Pressable onPress={() => handleDisconnect(conn)} style={styles.disconnectBtn} hitSlop={6}>
-                    <Trash2 size={14} color={COLORS.rose} />
-                    <Text style={styles.disconnectText}>{isManualConnection ? 'Remove manual cards' : 'Disconnect'}</Text>
-                </Pressable>
+                <DeleteButton
+                    onPress={() => handleDisconnect(conn)}
+                    label={isManualConnection ? 'Remove manual cards' : 'Disconnect'}
+                    style={styles.disconnectBtn}
+                />
 
                 {!isManualConnection && conn.last_synced_at && (
                     <Text style={styles.metaText}>
