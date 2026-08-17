@@ -51,6 +51,7 @@ const CHORE_EVENTS = [
     'gift',
     'cancelled',
     'joined',
+    'link_requested',
     'monitor_requested',
     'monitor_accepted',
     'monitor_declined',
@@ -61,9 +62,15 @@ type ChoreEvent = (typeof CHORE_EVENTS)[number];
 /**
  * Link-level events: there is no family_chores row, the link itself is the
  * subject. They take the link-only path before any chore lookup.
+ *
+ * 'link_requested' is the friend→family request (request_family_link): the
+ * only link event that fires on a PENDING row, from its requester. The accept
+ * deliberately reuses 'joined' — "accepted your invite" is exactly the copy,
+ * and the active-link + other-side-recipient verification already fits.
  */
 const LINK_EVENTS: ReadonlySet<ChoreEvent> = new Set<ChoreEvent>([
     'joined',
+    'link_requested',
     'monitor_requested',
     'monitor_accepted',
     'monitor_declined',
@@ -117,6 +124,8 @@ interface LinkRow {
     status: string | null;
     monitoring_requested_at?: string | null;
     monitoring_consented_at?: string | null;
+    /** Initiator of a friend→family request; NULL on invite-code links. */
+    requested_by?: string | null;
 }
 
 /** Plain `<amount> <CODE>` — deliberately no Intl.NumberFormat server-side. */
@@ -306,17 +315,46 @@ Deno.serve(async (req: Request) => {
 
             const { data: joinedLink } = await serviceClient
                 .from('family_links')
-                .select('id, parent_id, member_id, status, monitoring_requested_at, monitoring_consented_at')
+                .select('id, parent_id, member_id, status, monitoring_requested_at, monitoring_consented_at, requested_by')
                 .eq('id', linkId)
                 .maybeSingle();
 
             if (!joinedLink) return json({ sent: 0 }, 200, req);
             const jl = joinedLink as LinkRow;
-            if (jl.status !== 'active') return json({ sent: 0 }, 200, req);
+            // 'link_requested' is the one event whose subject is a PENDING row;
+            // every other link event only exists on a live link.
+            if (event === 'link_requested') {
+                if (jl.status !== 'pending') return json({ sent: 0 }, 200, req);
+            } else if (jl.status !== 'active') {
+                return json({ sent: 0 }, 200, req);
+            }
 
             const callerIsParent = jl.parent_id === user.id;
             const callerIsMember = jl.member_id === user.id;
             if (!callerIsParent && !callerIsMember) return json({ sent: 0 }, 200, req);
+
+            // Only the requester announces their own request; the DB row is
+            // the witness, same replay posture as the monitor_* gates below.
+            if (event === 'link_requested') {
+                if (!jl.requested_by || jl.requested_by !== user.id) {
+                    return json({ sent: 0 }, 200, req);
+                }
+                const { data: requester } = await serviceClient
+                    .from('profiles')
+                    .select('nickname, username, full_name')
+                    .eq('id', user.id)
+                    .maybeSingle();
+                return sendToRecipient(
+                    serviceClient,
+                    callerIsParent ? jl.member_id : jl.parent_id,
+                    {
+                        title: 'Family request 👋',
+                        body: `${displayName(requester)} wants to add you as family`,
+                    },
+                    { type: 'family_link', link_id: jl.id, event },
+                    req,
+                );
+            }
 
             // Wrong side firing a consent event → silent 200, same posture as
             // a mismatched chore actor. Never confirm the link's state.

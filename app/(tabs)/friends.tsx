@@ -62,6 +62,7 @@ import {
     type FriendActionSheetRef,
 } from '../../components/friends/FriendActionSheet';
 import { ShareGoalSheet, type ShareGoalSheetRef } from '../../components/friends/ShareGoalSheet';
+import { AddFamilySheet, type AddFamilySheetRef } from '../../components/friends/AddFamilySheet';
 import { friendsRemoveDialogCopy, useFriendsCopy } from '../../components/friends/friendsCopy';
 import { F, MOTION, SPACING } from '../../components/friends/friendsTokens';
 import { Pressable } from '../../components/Pressable';
@@ -99,6 +100,7 @@ export default function FriendsScreen() {
     const searchToken = useRef(0);
     const actionSheet = useRef<FriendActionSheetRef>(null);
     const shareGoalSheet = useRef<ShareGoalSheetRef>(null);
+    const addFamilySheet = useRef<AddFamilySheetRef>(null);
 
     const trimmedQuery = query.trim();
     const isSearchMode = trimmedQuery.length > 0;
@@ -487,10 +489,13 @@ export default function FriendsScreen() {
                 copy={c.actions}
                 onShareGoal={(friend) => shareGoalSheet.current?.open(friend)}
                 onSplitBill={handleSplitBill}
+                onAddFamily={(friend) => addFamilySheet.current?.open(friend)}
                 onRemove={setPendingRemoval}
             />
 
             <ShareGoalSheet ref={shareGoalSheet} copy={c.shareGoal} onResult={showToast} />
+
+            <AddFamilySheet ref={addFamilySheet} copy={c.addFamily} onResult={showToast} />
 
             <RemoveFriendDialog
                 visible={pendingRemoval !== null}

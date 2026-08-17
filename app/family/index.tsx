@@ -50,17 +50,21 @@ import { useGoals } from '../../hooks/useGoals';
 import {
     createChore,
     createFamilyInvite,
+    fetchPendingFamilyLinks,
     notifyChore,
     notifyFamilyLinkEvent,
     requestMoney,
+    respondFamilyLink,
     respondFamilyMonitoring,
     resolveFamilyFx,
     sendMoney,
     type ChoreDestination,
     type FamilyChore,
     type FamilyLink,
+    type FamilyRelationship,
     type FamilyRole,
     type FamilyRpcResult,
+    type PendingFamilyLink,
 } from '../../lib/family';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { safeGoBack } from '../../lib/navigation';
@@ -307,14 +311,57 @@ export default function FamilyScreen() {
         [chores],
     );
 
+    // ── Friend→family requests (pending links) ───────────────────────────
+    // Fetched separately from useFamily(): that hook (and everything else on
+    // this screen) pins status='active', and a fetch failure here must not
+    // take the whole hub down. Errors keep the previous list — same posture
+    // as useFamily — so a flaky refresh can't flash a request away.
+    const [pendingLinks, setPendingLinks] = useState<PendingFamilyLink[]>([]);
+    const [pendingBusy, setPendingBusy] = useState<string | null>(null);
+
+    const reloadPending = useCallback(async () => {
+        try {
+            setPendingLinks(await fetchPendingFamilyLinks());
+        } catch {
+            // Pre-migration backend (missing columns) or transport failure —
+            // keep whatever we had. The section self-hides when empty.
+        }
+    }, []);
+
+    React.useEffect(() => {
+        void reloadPending();
+    }, [reloadPending]);
+
+    const handlePendingRespond = useCallback(async (linkId: string, accept: boolean) => {
+        setPendingBusy(linkId);
+        try {
+            const res = await respondFamilyLink(linkId, accept);
+            if (res.error) {
+                Alert.alert('Something went wrong', res.message || 'Please try again.');
+                return;
+            }
+            if (accept) {
+                // Reuses the invite-accepted push — the copy ("accepted your
+                // invite") and the recipient (the requester) both fit.
+                notifyFamilyLinkEvent(linkId, 'joined');
+            }
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+            await Promise.all([refresh(), reloadPending()]);
+        } catch {
+            Alert.alert('Something went wrong', 'Please try again.');
+        } finally {
+            setPendingBusy(null);
+        }
+    }, [refresh, reloadPending]);
+
     const onRefresh = useCallback(async () => {
         setRefreshing(true);
         try {
-            await refresh();
+            await Promise.all([refresh(), reloadPending()]);
         } finally {
             setRefreshing(false);
         }
-    }, [refresh]);
+    }, [refresh, reloadPending]);
 
     // ── Invite / join handlers ───────────────────────────────────────────
     const handleGenerateInvite = useCallback(async (role: FamilyRole) => {
@@ -569,6 +616,112 @@ export default function FamilyScreen() {
         }
     }, [requestLinkId, requestAmount, requestNote, requestDestination, requestGoalId, goals, requestCurrencyCode, handleRpcResult, refresh]);
 
+    // ── Friend→family request cards (both branches: a user whose ONLY link
+    //    is a pending request sits in the empty state) ─────────────────────
+    const relationshipLabel = (rel: FamilyRelationship | null): string | null => {
+        switch (rel) {
+            case 'parent': return translateUiString('Parent');
+            case 'guardian': return translateUiString('Guardian');
+            case 'grandparent': return translateUiString('Grandparent');
+            case 'child': return translateUiString('Child');
+            case 'sibling': return translateUiString('Sibling');
+            case 'partner': return translateUiString('Partner');
+            case 'other': return translateUiString('Other');
+            default: return null;
+        }
+    };
+
+    const renderPendingBlock = () => {
+        if (pendingLinks.length === 0) return null;
+        return (
+            <>
+                {pendingLinks.map((p) => {
+                    const busy = pendingBusy === p.id;
+                    const relLabel = relationshipLabel(p.relationship);
+                    if (p.direction === 'outgoing') {
+                        return (
+                            <View key={`pending-${p.id}`} style={styles.consentCard} testID={`family-pending-outgoing-${p.id}`}>
+                                <View style={styles.consentHeaderRow}>
+                                    <Users size={16} color={COLORS.textMuted} />
+                                    <Text style={styles.consentTitle}>
+                                        Waiting for {p.counterpart.name || 'your friend'} to accept
+                                    </Text>
+                                </View>
+                                <View style={styles.consentActions}>
+                                    <Pressable
+                                        style={styles.consentDeclineBtn}
+                                        onPress={() => handlePendingRespond(p.id, false)}
+                                        disabled={busy}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={translateUiString('Cancel request')}
+                                        testID={`family-pending-cancel-${p.id}`}
+                                    >
+                                        {busy ? (
+                                            <ActivityIndicator size="small" color={COLORS.text} />
+                                        ) : (
+                                            <Text style={styles.consentDeclineText}>Cancel request</Text>
+                                        )}
+                                    </Pressable>
+                                </View>
+                            </View>
+                        );
+                    }
+                    // Incoming: p.myRole is MY role if this activates — so
+                    // monitoring copy reads from the side I'd be standing on.
+                    const monitoringLine = p.monitoringConsented && p.myRole === 'parent'
+                        ? translateUiString("They're happy for you to set spending limits for them.")
+                        : p.monitoringRequested && !p.monitoringConsented && p.myRole === 'member'
+                            ? translateUiString('They are asking to set spending limits for you — you choose after accepting.')
+                            : null;
+                    return (
+                        <View key={`pending-${p.id}`} style={styles.consentCard} testID={`family-pending-incoming-${p.id}`}>
+                            <View style={styles.consentHeaderRow}>
+                                <Users size={16} color={COLORS.emerald} />
+                                <Text style={styles.consentTitle}>
+                                    {p.counterpart.name || 'A friend'} wants to add you as family
+                                </Text>
+                            </View>
+                            {relLabel ? (
+                                <Text style={styles.consentBody} translate={false}>
+                                    {`${translateUiString('They said you are their:')} ${relLabel}`}
+                                </Text>
+                            ) : null}
+                            {monitoringLine ? (
+                                <Text style={styles.consentBody} translate={false}>{monitoringLine}</Text>
+                            ) : null}
+                            <View style={styles.consentActions}>
+                                <Pressable
+                                    style={styles.consentDeclineBtn}
+                                    onPress={() => handlePendingRespond(p.id, false)}
+                                    disabled={busy}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={translateUiString('Decline')}
+                                    testID={`family-pending-decline-${p.id}`}
+                                >
+                                    <Text style={styles.consentDeclineText}>Decline</Text>
+                                </Pressable>
+                                <Pressable
+                                    style={styles.consentAcceptBtn}
+                                    onPress={() => handlePendingRespond(p.id, true)}
+                                    disabled={busy}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={translateUiString('Accept')}
+                                    testID={`family-pending-accept-${p.id}`}
+                                >
+                                    {busy ? (
+                                        <ActivityIndicator size="small" color="#000000" />
+                                    ) : (
+                                        <Text style={styles.consentAcceptText}>Accept</Text>
+                                    )}
+                                </Pressable>
+                            </View>
+                        </View>
+                    );
+                })}
+            </>
+        );
+    };
+
     // ── Shared invite block JSX (empty state + add-member modal) ────────
     const renderInviteBlock = () => (
         <>
@@ -694,6 +847,9 @@ export default function FamilyScreen() {
                 </View>
             ) : showEmptyState ? (
                 <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+                    {/* A pending friend→family request is the actionable thing
+                        on this screen — it outranks the pitch. */}
+                    {renderPendingBlock()}
                     <View style={styles.heroWrap}>
                         <View style={styles.heroIconRing}>
                             <HandCoins size={30} color={COLORS.emerald} />
@@ -711,6 +867,8 @@ export default function FamilyScreen() {
                     showsVerticalScrollIndicator={false}
                     refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.emerald} />}
                 >
+                    {renderPendingBlock()}
+
                     {/* A parent has asked to see this member's spending summary.
                         Answering it is the whole point of the screen right now,
                         so it goes above the member list. */}

@@ -21,7 +21,7 @@ import BottomSheet, {
     BottomSheetView,
 } from '@gorhom/bottom-sheet';
 import * as Haptics from 'expo-haptics';
-import { DollarSign, Target, Trash2 } from 'lucide-react-native';
+import { DollarSign, Target, Trash2, Users } from 'lucide-react-native';
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
 import type { FriendRow as FriendRowData } from '../../hooks/useFriends';
@@ -36,6 +36,7 @@ export interface FriendActionSheetRef {
 export interface FriendActionCopy {
     shareGoal: string;
     splitBill: string;
+    addFamily: string;
     removeFriend: string;
 }
 
@@ -45,9 +46,10 @@ export const FriendActionSheet = forwardRef<
         copy: FriendActionCopy;
         onShareGoal: (friend: FriendRowData) => void;
         onSplitBill: (friend: FriendRowData) => void;
+        onAddFamily: (friend: FriendRowData) => void;
         onRemove: (friend: FriendRowData) => void;
     }
->(function FriendActionSheet({ copy, onShareGoal, onSplitBill, onRemove }, ref) {
+>(function FriendActionSheet({ copy, onShareGoal, onSplitBill, onAddFamily, onRemove }, ref) {
     const sheetRef = useRef<BottomSheet>(null);
     const [friend, setFriend] = useState<FriendRowData | null>(null);
 
@@ -59,7 +61,8 @@ export const FriendActionSheet = forwardRef<
         close: () => sheetRef.current?.close(),
     }));
 
-    const snapPoints = useMemo(() => ['42%'], []);
+    // Four items + header since the add-as-family entry landed.
+    const snapPoints = useMemo(() => ['50%'], []);
 
     const renderBackdrop = useCallback(
         (props: BottomSheetBackdropProps) => (
@@ -125,6 +128,11 @@ export const FriendActionSheet = forwardRef<
                     label={copy.splitBill}
                     icon={<DollarSign size={21} color={F.textSecondary} strokeWidth={1.8} />}
                     onPress={() => run(onSplitBill)}
+                />
+                <ActionItem
+                    label={copy.addFamily}
+                    icon={<Users size={21} color={F.textSecondary} strokeWidth={1.8} />}
+                    onPress={() => run(onAddFamily)}
                 />
 
                 <View style={styles.divider} />

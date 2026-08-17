@@ -314,6 +314,150 @@ export async function joinFamily(code: string): Promise<FamilyRpcResult & { link
     return callRpc('join_family', { p_code: code });
 }
 
+// ── Friend → family requests ─────────────────────────────────────────────
+// Direct request/accept between two users who are already friends — no invite
+// code. Server contract: request_family_link / respond_family_link in
+// supabase/migrations/20260817120000_family_friend_requests.sql.
+
+/** Relationship labels the server accepts (family_links.relationship CHECK). */
+export const FAMILY_RELATIONSHIPS = [
+    'parent',
+    'guardian',
+    'grandparent',
+    'child',
+    'sibling',
+    'partner',
+    'other',
+] as const;
+export type FamilyRelationship = (typeof FAMILY_RELATIONSHIPS)[number];
+
+/** Relationships where the label alone can't place the parent side. */
+export const SYMMETRIC_RELATIONSHIPS: ReadonlySet<FamilyRelationship> =
+    new Set(['sibling', 'partner', 'other']);
+
+/**
+ * Derive who stands on the PARENT side of the link from the relationship
+ * label. Parent/guardian/grandparent put the counterpart there; child puts
+ * the viewer there; symmetric labels defer to `theyManage` (the explicit
+ * "who looks after the money?" answer).
+ *
+ * Returns true when the COUNTERPART is the parent side (viewer = member).
+ */
+export function counterpartIsParent(
+    relationship: FamilyRelationship,
+    theyManage: boolean,
+): boolean {
+    if (relationship === 'parent' || relationship === 'guardian' || relationship === 'grandparent') {
+        return true;
+    }
+    if (relationship === 'child') return false;
+    return theyManage;
+}
+
+export type PendingFamilyLink = {
+    id: string;
+    /** 'incoming' → someone asked me; 'outgoing' → I asked them. */
+    direction: 'incoming' | 'outgoing';
+    /** My role IF the link activates. */
+    myRole: FamilyRole;
+    relationship: FamilyRelationship | null;
+    /** The requester pre-offered/asked for monitoring on this link. */
+    monitoringRequested: boolean;
+    /** Member-side consent already given (member-initiated offers only). */
+    monitoringConsented: boolean;
+    createdAt: string;
+    counterpart: FamilyCounterpart;
+};
+
+/**
+ * Ask a friend to become family. `myRole` is the CALLER's role if accepted
+ * (matches create_family_invite's p_role). Only ONE of the monitoring flags
+ * can be meaningful per role — consent comes from the member, a request from
+ * the parent — and the server enforces that; passing both is harmless.
+ */
+export async function requestFamilyLink(args: {
+    counterpartId: string;
+    myRole: FamilyRole;
+    relationship: FamilyRelationship | null;
+    requestMonitoring?: boolean;
+    consentMonitoring?: boolean;
+}): Promise<FamilyRpcResult & { link_id?: string }> {
+    return callRpc('request_family_link', {
+        p_counterpart: args.counterpartId,
+        p_role: args.myRole,
+        p_relationship: args.relationship,
+        p_request_monitoring: args.requestMonitoring ?? false,
+        p_consent_monitoring: args.consentMonitoring ?? false,
+    });
+}
+
+/** Accept/decline an incoming request — or cancel your own with accept=false. */
+export async function respondFamilyLink(
+    linkId: string,
+    accept: boolean,
+): Promise<FamilyRpcResult & { link_id?: string; monitoring_active?: boolean }> {
+    return callRpc('respond_family_link', { p_link_id: linkId, p_accept: accept });
+}
+
+/**
+ * Pending friend→family requests involving the signed-in user, both
+ * directions, joined with the counterpart's profile.
+ *
+ * THROWS on a query error, same contract as fetchFamilyLinks: `[]` must mean
+ * "no pending requests", never "the fetch failed". select('*') — NOT explicit
+ * columns — so a pre-migration backend (no relationship/requested_by columns)
+ * 400s into the caller's catch instead of silently narrowing the row.
+ */
+export async function fetchPendingFamilyLinks(): Promise<PendingFamilyLink[]> {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return [];
+
+    const { data, error } = await supabase
+        .from('family_links')
+        .select('*')
+        .eq('status', 'pending')
+        .order('created_at', { ascending: false });
+    if (error) throw error;
+    if (!data || data.length === 0) return [];
+
+    const rows = data as (FamilyLinkRow & {
+        relationship?: FamilyRelationship | null;
+        requested_by?: string | null;
+    })[];
+
+    const counterpartIds = Array.from(new Set(
+        rows.map((row) => (row.parent_id === user.id ? row.member_id : row.parent_id)),
+    ));
+    let profilesById = new Map<string, ProfileRow>();
+    if (counterpartIds.length > 0) {
+        const { data: profiles } = await supabase
+            .from('profiles')
+            .select('id, nickname, username, full_name, avatar_url')
+            .in('id', counterpartIds);
+        profilesById = new Map((profiles ?? []).map((p: ProfileRow) => [p.id, p]));
+    }
+
+    return rows.map((row) => {
+        const myRole: FamilyRole = row.parent_id === user.id ? 'parent' : 'member';
+        const counterpartId = myRole === 'parent' ? row.member_id : row.parent_id;
+        const profile = profilesById.get(counterpartId);
+        return {
+            id: row.id,
+            direction: row.requested_by === user.id ? 'outgoing' as const : 'incoming' as const,
+            myRole,
+            relationship: row.relationship ?? null,
+            monitoringRequested: row.monitoring_requested_at !== null,
+            monitoringConsented: row.monitoring_consented_at !== null,
+            createdAt: row.created_at,
+            counterpart: {
+                id: counterpartId,
+                name: resolveName(profile),
+                avatarUrl: profile?.avatar_url ?? null,
+            },
+        };
+    });
+}
+
 export async function createChore(args: {
     linkId: string;
     title: string;
@@ -533,6 +677,7 @@ export function notifyChore(
 
 export type FamilyLinkEvent =
     | 'joined'
+    | 'link_requested'
     | 'monitor_requested'
     | 'monitor_accepted'
     | 'monitor_declined'

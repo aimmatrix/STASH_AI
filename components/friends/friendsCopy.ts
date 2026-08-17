@@ -137,7 +137,42 @@ export function friendsActionCopy() {
     return {
         shareGoal: t('Share a goal'),
         splitBill: t('Split a bill'),
+        addFamily: t('Add as family'),
         removeFriend: t('Remove friend'),
+    };
+}
+
+/** Add-as-family sheet (components/friends/AddFamilySheet.tsx). */
+export function friendsAddFamilyCopy() {
+    return {
+        title: (name: string) => fill('Add {name} as family', { '{name}': name }),
+        subtitle: t('Family can set up chores, send money, and share spending summaries.'),
+        relationshipLabel: t('They are my…'),
+        relationships: {
+            parent: t('Parent'),
+            guardian: t('Guardian'),
+            grandparent: t('Grandparent'),
+            child: t('Child'),
+            sibling: t('Sibling'),
+            partner: t('Partner'),
+            other: t('Other'),
+        },
+        moneyRoleLabel: t('Who looks after the money?'),
+        moneyRoleThem: t('They do'),
+        moneyRoleMe: t('I do'),
+        consentSwitch: t('They can set spending limits for me'),
+        consentHint: t("They'd see weekly totals and categories — never individual transactions."),
+        requestSwitch: t('Ask to set spending limits for them'),
+        requestHint: t('They choose whether to share their spending summary with you.'),
+        send: t('Send family request'),
+        sent: (name: string) => fill('Family request sent to {name}', { '{name}': name }),
+        // Error toasts — worded for THIS flow, not the friend-request one.
+        alreadyLinked: t('You are already family.'),
+        alreadyPending: t('There is already a pending family request between you.'),
+        notFriends: t('You can only add friends as family.'),
+        memberLimit: t('That family already has 2 members linked.'),
+        needsUpdate: t('Family requests need an app update.'),
+        failed: t('Could not send the family request.'),
     };
 }
 
@@ -182,6 +217,7 @@ export function useFriendsCopy() {
             requests: friendsRequestsCopy(),
             search: friendsSearchCopy(),
             actions: friendsActionCopy(),
+            addFamily: friendsAddFamilyCopy(),
             shareGoal: friendsShareGoalCopy(),
             alerts: friendsAlertCopy(),
         }),

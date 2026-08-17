@@ -3,7 +3,7 @@ import BottomSheet, { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import { useRouter, type Href } from 'expo-router';
-import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Pencil, Plus, ScanLine, SlidersHorizontal, Target, Timer, TrendingUp, Upload, Wallet, WifiOff, X, Zap } from 'lucide-react-native';
+import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Minus, Pencil, Plus, ScanLine, SlidersHorizontal, Target, Timer, TrendingUp, Upload, Wallet, WifiOff, X, Zap } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Alert, Animated, Dimensions, InteractionManager, Modal, RefreshControl, ScrollView, StyleSheet, View, type GestureResponderEvent } from 'react-native';
 // Aliased to avoid colliding with RN's own `Animated` (already imported above,
@@ -2698,37 +2698,35 @@ export default function DashboardScreen() {
               })}
 
             {/* EDIT MODE: the map covers the FULL order — hidden widgets render
-                in place as low-opacity "ghosts" with a "+" add badge, showing
-                the registry placeholder (icon + title + description) so the
-                user sees what they'd be adding back. Each row has a grip handle
-                (long-press to drag-reorder) and its badge lives in a flex
-                header — no absolute corner badge that could overlap a
-                neighbour. Rendering from `dragOrder` while a drag is active
-                lets siblings slide via LinearTransition. */}
+                in place as low-opacity "ghosts" with a "+" add badge, visible
+                ones full-opacity with a "−". EVERY row renders the registry
+                placeholder card (icon + title + description), never the live
+                widget body:
+                  - most widget bodies self-gate to null (Pro locks, zero-count
+                    empty states), and `renderDashboardWidget` returns a mounted
+                    ELEMENT — truthy even when the component renders null — so
+                    "live body with placeholder fallback" produced empty dashed
+                    boxes for every self-hiding VISIBLE widget (the dead-space
+                    bug, 2026-08-17; ghosts hit the same trap earlier);
+                  - a second mount of a live body can run side effects
+                    (monthlyReview fires a calendar prompt + a Gemini audit);
+                  - uniform compact rows keep drag targets close together.
+                Each row has a grip handle (long-press to drag-reorder) and its
+                badge lives in a flex header — no absolute corner badge that
+                could overlap a neighbour. Rendering from `dragOrder` while a
+                drag is active lets siblings slide via LinearTransition. */}
             {editMode && (
               <View style={styles.editStack}>
                 {(dragOrder ?? dashboardLayout.order).map((id) => {
                   const isGhost = dashboardLayout.isHidden(id);
-                  // A ghost NEVER mounts the live widget body — it always
-                  // renders the registry placeholder below. This is not just a
-                  // side-effect guard (monthlyReview's mount fires a calendar
-                  // prompt + Gemini audit): `renderDashboardWidget` returns a
-                  // mounted ELEMENT, which is truthy even when the component's
-                  // own render returns null (Pro gates, zero-count empty
-                  // states). So `widgetEl ?? placeholder` could never fall
-                  // through, and every self-hiding hidden widget became an
-                  // empty dashed box with a "+" badge and nothing inside.
-                  const meta = isGhost ? getWidgetMeta(id) : undefined;
-                  const widgetEl = isGhost ? null : renderDashboardWidget(id);
-                  if (!widgetEl && !meta) return null;
+                  const meta = getWidgetMeta(id);
+                  if (!meta) return null;
                   // Only a RESOLVED non-Pro gets the lock — viewerIsPro reads
                   // `false` while entitlement is still loading, and the lock
                   // routes taps to the paywall.
-                  const ghostLocked = isGhost && Boolean(meta?.proFeature) && !viewerIsPro && !proStatusLoading;
-                  const GhostIcon = meta?.icon;
-                  const content =
-                    widgetEl ??
-                    (meta && GhostIcon ? (
+                  const ghostLocked = isGhost && Boolean(meta.proFeature) && !viewerIsPro && !proStatusLoading;
+                  const GhostIcon = meta.icon;
+                  const content = (
                       <View style={styles.ghostPlaceholderCard}>
                         <View style={styles.ghostPlaceholderIconWrap}>
                           <GhostIcon size={20} color="#9CA3AF" strokeWidth={1.8} />
@@ -2740,7 +2738,7 @@ export default function DashboardScreen() {
                           </Text>
                         </View>
                       </View>
-                    ) : null);
+                    );
                   return (
                     <DashboardEditRow
                       key={id}
@@ -2748,7 +2746,7 @@ export default function DashboardScreen() {
                       content={content}
                       isGhost={isGhost}
                       ghostLocked={ghostLocked}
-                      widgetName={translateUiString(getWidgetMeta(id)?.title ?? id)}
+                      widgetName={translateUiString(meta.title)}
                       animate={!reduceMotion}
                       isActive={draggingIdJS === id}
                       draggingId={draggingId}
@@ -2759,7 +2757,7 @@ export default function DashboardScreen() {
                       onDragEnd={handleDragEnd}
                       onSettleDone={handleSettleDone}
                       onToggleHidden={(wid, hidden) => dashboardLayout.setHidden(wid as DashboardWidgetId, hidden)}
-                      onLockedPress={() => openPaywall(meta?.proFeature)}
+                      onLockedPress={() => openPaywall(meta.proFeature)}
                     />
                   );
                 })}
@@ -2810,9 +2808,58 @@ export default function DashboardScreen() {
                 lib/dashboardWidgets.ts): hidden from the Customize dashboard
                 screen or from its own X, never reordered. It also self-gates —
                 users with no family links, and any client that can't reach the
-                family tables, get nothing. */}
-            {!dashboardLayout.isHidden('family') && (
-              <FamilyHubCard onHide={() => dashboardLayout.setHidden('family', true)} />
+                family tables, get nothing.
+
+                In EDIT MODE the slot renders an edit card instead — the same
+                placeholder-card + add/remove-badge language as the widget
+                stack above, minus the grip (pinned means nothing to drag) —
+                so a hidden Family card is added back from the same surface as
+                every other widget, at the spot where it actually lives. */}
+            {editMode ? (() => {
+              const familyMeta = getWidgetMeta('family')!;
+              const familyHidden = dashboardLayout.isHidden('family');
+              const FamilyIcon = familyMeta.icon;
+              return (
+                <View style={styles.pinnedEditWrap}>
+                  <View style={styles.pinnedEditHeader}>
+                    <Text style={styles.pinnedEditLabel}>{translateUiString('Fixed here')}</Text>
+                    <Pressable
+                      onPress={() => {
+                        try { Haptics.selectionAsync().catch(() => {}); } catch {}
+                        dashboardLayout.setHidden('family', !familyHidden);
+                      }}
+                      style={styles.pinnedEditBadge}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel={familyHidden ? translateUiString('Add widget') : translateUiString('Remove widget')}
+                      testID="family-pinned-edit-toggle"
+                    >
+                      {familyHidden ? (
+                        <Plus size={16} color="#10B981" strokeWidth={2.5} />
+                      ) : (
+                        <Minus size={16} color="#EF4444" strokeWidth={2.5} />
+                      )}
+                    </Pressable>
+                  </View>
+                  <View pointerEvents="none" style={familyHidden ? styles.pinnedEditGhostBody : undefined}>
+                    <View style={styles.ghostPlaceholderCard}>
+                      <View style={styles.ghostPlaceholderIconWrap}>
+                        <FamilyIcon size={20} color="#9CA3AF" strokeWidth={1.8} />
+                      </View>
+                      <View style={styles.ghostPlaceholderText}>
+                        <Text style={styles.ghostPlaceholderTitle}>{translateUiString(familyMeta.title)}</Text>
+                        <Text style={styles.ghostPlaceholderDesc} numberOfLines={2}>
+                          {translateUiString(familyMeta.description)}
+                        </Text>
+                      </View>
+                    </View>
+                  </View>
+                </View>
+              );
+            })() : (
+              !dashboardLayout.isHidden('family') && (
+                <FamilyHubCard onHide={() => dashboardLayout.setHidden('family', true)} />
+              )
             )}
 
             {/* Debt summary — auto-updates from useDashboardData. Only renders
@@ -3808,6 +3855,47 @@ const styles = StyleSheet.create({
     color: '#9CA3AF',
     fontFamily: 'Inter_400Regular',
     lineHeight: 16,
+  },
+  // Edit-mode card for the PINNED Family slot — mirrors DashboardEditRow's
+  // dashed wrap + header-bar badge, minus the grip (nothing to drag).
+  pinnedEditWrap: {
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: '#374151',
+    borderRadius: 16,
+    paddingHorizontal: 6,
+    paddingBottom: 6,
+    marginHorizontal: 16,
+    marginBottom: 12,
+    backgroundColor: '#111827',
+  },
+  pinnedEditHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    height: 34,
+    marginBottom: 4,
+    paddingStart: 8,
+  },
+  pinnedEditLabel: {
+    fontSize: 11,
+    color: '#6B7280',
+    fontFamily: 'Inter_600SemiBold',
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
+  },
+  pinnedEditBadge: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: '#1F2937',
+    borderWidth: 1,
+    borderColor: '#374151',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pinnedEditGhostBody: {
+    opacity: 0.35,
   },
   heroSubtext: {
     fontSize: 14,
