@@ -333,7 +333,10 @@ function handleTypedNotificationTap(data: unknown): void {
     // which reads `checkin` off the query string to open that check-in.
     const checkinId = (data as { checkin_id: string }).checkin_id;
     try {
-      router.push(`/assistant/atlas?checkin=${encodeURIComponent(checkinId)}` as Href);
+      // navigate, not push: if the Atlas chat is already mounted this re-uses
+      // it (the screen re-arms per checkin id) instead of stacking a duplicate
+      // chat behind the new one.
+      router.navigate(`/assistant/atlas?checkin=${encodeURIComponent(checkinId)}` as Href);
     } catch {
       try { Linking.openURL(`stashai:///assistant/atlas?checkin=${encodeURIComponent(checkinId)}`).catch(() => {}); } catch {}
     }

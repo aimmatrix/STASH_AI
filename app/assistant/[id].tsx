@@ -708,18 +708,36 @@ export default function Chat() {
     // stale read here sends the user's ANSWER to Gemini as an ordinary chat
     // turn (spending a free-tier message) instead of into the check-in flow.
     const activeCheckinRef = useRef<AtlasCheckin | null>(null);
-    // One-shot guard for CAPTURING the ?checkin= param (per mount, like
-    // roastFiredRef). Capturing is one-shot; SEEDING is not — see below.
-    const checkinFiredRef = useRef(false);
+    // The LAST ?checkin= id captured from the URL. Latching per id rather than
+    // per mount matters because a second check-in can be delivered to a screen
+    // that is already mounted (a push tapped while Atlas is open): a per-mount
+    // boolean would silently swallow it, and today that only appears to work
+    // because router.push stacks a fresh screen — leaving a duplicate Atlas
+    // chat behind, which is its own bug.
+    const capturedCheckinIdRef = useRef<string | null>(null);
     // The check-in still owed an opener. Survives the param being cleared from
     // the URL, so the seeding effect can re-open the same row if the bubble it
     // appended gets wiped by the conversation auto-resume. Cleared when the
     // check-in is answered, dismissed, unusable, or explicitly abandoned.
     const pendingCheckinIdRef = useRef<string | null>(null);
-    // Re-entry guard + hard attempt cap for the seeding effect (it can legally
-    // run more than once, so it needs both).
+    // Re-entry guard + FAILED-attempt cap for the seeding effect (it can legally
+    // run more than once, so it needs both). Only failures count against the
+    // cap: the success paths all block re-entry on their own (armed interview /
+    // cleared pending id), so a retry budget spent on successes would just cut
+    // recovery short after a couple of dropped connections.
     const checkinSeedingRef = useRef(false);
     const checkinSeedAttemptsRef = useRef(0);
+    // Bumped whenever a NEW check-in id is captured, so an in-flight fetch for
+    // the previous one can tell that it has been superseded and bail instead of
+    // arming the wrong interview.
+    const checkinSeedGenRef = useRef(0);
+    // "Couldn't load that check-in" is said once per check-in, not once per
+    // retry — the effect re-runs on every context/focus tick.
+    const checkinLoadErrorShownRef = useRef(false);
+    // The answer the Pro gate refused, held so a conversion can resume it.
+    const pendingCheckinGateRef = useRef<
+        { checkin: AtlasCheckin; items: CheckinItem[]; source: 'text' | 'receipt' } | null
+    >(null);
     // checkin_opened is a funnel event: fire it once per row, not once per
     // re-seed after a wipe.
     const checkinOpenedTrackedRef = useRef<string | null>(null);
@@ -2476,10 +2494,22 @@ export default function Chat() {
 
     /**
      * Free user (or a server 402) → say what they'd get, then the shared
-     * paywall. The check-in row is already 'answered' by the time this runs,
-     * so nothing the user typed is lost by upgrading later.
+     * paywall.
+     *
+     * `resume` is the answer the gate just refused. It MUST be stashed: by this
+     * point the row is already 'answered', and 'answered' is excluded from both
+     * fetchPendingCheckins and the seeding effect — so a user who converts on
+     * this very paywall would otherwise be left with their answer stranded and
+     * no way back to it. The paywall's onSubscribe replays it.
      */
-    const showCheckinGate = useCallback((checkinId: string) => {
+    const showCheckinGate = useCallback((
+        checkinId: string,
+        resume?: { checkin: AtlasCheckin; items: CheckinItem[]; source: 'text' | 'receipt' },
+    ) => {
+        // Only worth resuming when there is an actual answer to act on — the
+        // pre-camera gate has no items yet, and that row is still 'opened', so
+        // the dashboard card can simply offer it again.
+        pendingCheckinGateRef.current = resume && resume.items.length > 0 ? resume : null;
         try { track('checkin_gate_shown', { checkin_id: checkinId }); } catch { /* best-effort */ }
         appendCheckinBubble(t('checkin_gate_message'));
         setPaywallTrigger('atlas_checkin');
@@ -2544,7 +2574,7 @@ export default function Chat() {
                 setIsPro(liveIsPro);
                 if (!liveIsPro) {
                     endCheckinInterview();
-                    showCheckinGate(checkin.id);
+                    showCheckinGate(checkin.id, { checkin, items, source });
                     return;
                 }
             }
@@ -2566,7 +2596,16 @@ export default function Chat() {
             if (advice.summary) parts.push(advice.summary);
             if (advice.alternatives.length === 0) {
                 if (!advice.summary && advice.verdict !== 'fair') parts.push(t('checkin_advice_empty'));
-            } else if (advice.est_monthly_saving != null && advice.est_monthly_saving > 0) {
+                // A 'fair' verdict has just told them this habit is good value.
+                // Following that with "that's about £X back in your pocket"
+                // takes it straight back — the prose must not argue with
+                // itself. The per-item rows below can still stand: each one is
+                // framed as a swap for that item, not as a verdict on the habit.
+            } else if (
+                advice.verdict !== 'fair'
+                && advice.est_monthly_saving != null
+                && advice.est_monthly_saving > 0
+            ) {
                 parts.push(fillTokens(t('checkin_advice_saving'), {
                     '{amount}': checkinMoney(advice.est_monthly_saving, checkin.currency_code),
                 }));
@@ -2600,7 +2639,7 @@ export default function Chat() {
             const msg = error?.message ?? '';
             if (msg === 'PRO_REQUIRED') {
                 endCheckinInterview();
-                showCheckinGate(checkin.id);
+                showCheckinGate(checkin.id, { checkin, items, source });
                 return;
             }
             if (__DEV__) console.warn('[checkin] advice failed', error);
@@ -2697,15 +2736,24 @@ export default function Chat() {
     // resumed thread. An explicit switch clears the pending id instead, so the
     // check-in can never follow the user into a thread they chose.
     useEffect(() => {
-        // Capture the param exactly once, then clear it from the URL so going
-        // back can't re-open the same check-in.
-        if (!checkinFiredRef.current) {
-            const linked = typeof params.checkin === 'string' ? params.checkin.trim() : '';
-            if (linked) {
-                checkinFiredRef.current = true;
-                pendingCheckinIdRef.current = linked;
-                try { router.setParams({ checkin: '' } as never); } catch { /* non-fatal */ }
-            }
+        // Capture the param once PER ID, then clear it from the URL so going
+        // back can't re-open the same check-in. A different id arriving on an
+        // already-mounted screen is a new check-in and re-arms everything.
+        const linked = typeof params.checkin === 'string' ? params.checkin.trim() : '';
+        if (linked && linked !== capturedCheckinIdRef.current) {
+            // Whatever the previous check-in was doing, it is superseded.
+            endCheckinInterview();
+            capturedCheckinIdRef.current = linked;
+            pendingCheckinIdRef.current = linked;
+            // A new check-in must not inherit the previous one's exhausted
+            // retry budget, its "already told them it failed" latch, or its
+            // in-flight guard.
+            checkinSeedAttemptsRef.current = 0;
+            checkinSeedingRef.current = false;
+            checkinLoadErrorShownRef.current = false;
+            // Supersede any fetch still in flight for the previous id.
+            checkinSeedGenRef.current += 1;
+            try { router.setParams({ checkin: '' } as never); } catch { /* non-fatal */ }
         }
 
         const checkinId = pendingCheckinIdRef.current;
@@ -2716,7 +2764,6 @@ export default function Chat() {
         if (checkinSeedAttemptsRef.current >= CHECKIN_MAX_SEED_ATTEMPTS) return;
 
         checkinSeedingRef.current = true;
-        checkinSeedAttemptsRef.current += 1;
         // Suppress the generic "Hey, I'm Atlas" greeting SYNCHRONOUSLY: the
         // persona-opener effect runs in this same flush, so flipping this after
         // the awaited fetch below would let both greetings land. Reverted if the
@@ -2725,12 +2772,32 @@ export default function Chat() {
         const openerWasPending = !hasFetchedOpener.current;
         hasFetchedOpener.current = true;
         const userId = user.id;
+        const seedGen = checkinSeedGenRef.current;
         void (async () => {
             try {
-                const row = await fetchCheckin(checkinId, userId);
-                // Missing, foreign, or already answered/advised/dismissed → do
-                // nothing at all. No bubble, no alert, no crash; the user just
-                // lands in a normal Atlas chat.
+                const result = await fetchCheckin(checkinId, userId);
+                // A newer check-in was captured while this was in flight — its
+                // seed owns the screen now, so drop this one entirely.
+                if (seedGen !== checkinSeedGenRef.current) return;
+
+                // The READ failed (offline, dropped connection). Do NOT burn
+                // the deep link: keep it pending, say so once, and let the
+                // effect's next context/focus tick retry. Only these failed
+                // attempts count against the cap.
+                if (!result.ok) {
+                    checkinSeedAttemptsRef.current += 1;
+                    if (openerWasPending) hasFetchedOpener.current = false;
+                    if (!checkinLoadErrorShownRef.current) {
+                        checkinLoadErrorShownRef.current = true;
+                        appendCheckinBubble(t('checkin_load_error'));
+                    }
+                    return;
+                }
+
+                const row = result.row;
+                // Genuinely missing, foreign, or already answered/advised/
+                // dismissed → do nothing at all. No bubble, no alert, no crash;
+                // the user just lands in a normal Atlas chat.
                 if (!row || (row.status !== 'pending' && row.status !== 'opened')) {
                     pendingCheckinIdRef.current = null;
                     if (openerWasPending) hasFetchedOpener.current = false;
@@ -2761,16 +2828,21 @@ export default function Chat() {
                     '{monthly}': checkinMoney(row.monthly_estimate, row.currency_code),
                 });
 
+                // Opened cleanly — a later transient failure on this same
+                // check-in gets to speak up again.
+                checkinLoadErrorShownRef.current = false;
                 setInterviewCheckin(row);
                 appendCheckinBubble(opener);
                 setOpenerResolved(true);
             } finally {
-                checkinSeedingRef.current = false;
+                // Only release the guard if a newer capture hasn't already
+                // reset it for its own seed.
+                if (seedGen === checkinSeedGenRef.current) checkinSeedingRef.current = false;
             }
         })();
     }, [
         params.checkin, persona, loading, context, currentConversationId,
-        user?.id, t, appendCheckinBubble, setInterviewCheckin,
+        user?.id, t, appendCheckinBubble, setInterviewCheckin, endCheckinInterview,
     ]);
 
     const sendMessage = useCallback(async () => {
@@ -3460,8 +3532,13 @@ export default function Chat() {
                 <View style={[styles.bubbleWrapper, styles.atlasWrapper]}>
                     <View style={[styles.bubble, styles.atlasBubble]}>
                         <Text style={styles.atlasText}>{item.content}</Text>
-                        {renderCheckinAdviceCard(item)}
                     </View>
+                    {/* SIBLING of the bubble, not a child: styles.bubble caps
+                        width at 80% and adds 12pt of padding, which left the
+                        card's own maxWidth dead and over-truncated every row on
+                        a small screen. bubbleWrapper is full-width, so out here
+                        the card's 320 actually applies. */}
+                    {renderCheckinAdviceCard(item)}
                 </View>
             );
         }
@@ -3776,6 +3853,11 @@ export default function Chat() {
             </View>
         );
     }
+
+    // Free user out of daily Atlas messages → composer locked. An armed
+    // check-in interview is the one exception: that answer never reaches the
+    // chat quota, so the lock would only stop the user replying to Atlas.
+    const quotaLocked = isPro === false && atlasRemaining === 0 && !activeCheckin;
 
     return (
         <KeyboardAvoidingView
@@ -4108,6 +4190,12 @@ export default function Chat() {
             )}
 
             {/* Input */}
+            {/* The daily-cap lock must NOT apply while a check-in interview is
+                armed: answering one costs no Atlas quota (sendMessage's
+                interception returns before the quota gate), so locking the
+                composer here would have Atlas ask a question and then refuse to
+                let the user answer it — with "Upgrade to Pro to keep chatting"
+                sitting under a question they never asked for. */}
             <View style={[styles.inputContainer, { paddingBottom: Math.max(insets.bottom, 10) + 16 }]}>
                 {/* Atlas Nearby toggle — atlas persona only. Pro users toggle
                     live-location on/off; free users see a locked pin that opens
@@ -4150,15 +4238,15 @@ export default function Chat() {
                     </Pressable>
                 )}
                 <TextInput
-                    style={[styles.input, (isPro === false && atlasRemaining === 0) && styles.inputLocked]}
-                    placeholder={translateUiString(isPro === false && atlasRemaining === 0 ? "Upgrade to Pro to keep chatting →" : persona === 'solon' ? "Ask Solon..." : "Ask Atlas...")}
-                    placeholderTextColor={isPro === false && atlasRemaining === 0 ? "#EF4444" : "#6B7280"}
+                    style={[styles.input, quotaLocked && styles.inputLocked]}
+                    placeholder={translateUiString(quotaLocked ? "Upgrade to Pro to keep chatting →" : persona === 'solon' ? "Ask Solon..." : "Ask Atlas...")}
+                    placeholderTextColor={quotaLocked ? "#EF4444" : "#6B7280"}
                     value={inputText}
                     onChangeText={setInputText}
                     multiline
                     maxLength={500}
                     textAlignVertical="center"
-                    editable={!sending && !!context && (isPro === true || isPro === null || atlasRemaining > 0)}
+                    editable={!sending && !!context && !quotaLocked}
                     inputAccessoryViewID={INPUT_ACCESSORY_ID}
                     accessible={true}
                     accessibilityLabel="Type a message to Atlas"
@@ -4166,7 +4254,10 @@ export default function Chat() {
                         // Live Pro check on input focus
                         const { isPro: liveIsPro } = await getSubscriptionStatus({ forceSync: true });
                         setIsPro(liveIsPro);
-                        if (!liveIsPro) {
+                        // Never pop the cap paywall while a check-in interview
+                        // is armed — tapping the composer to answer Atlas's own
+                        // question is not an attempt to spend a free message.
+                        if (!liveIsPro && !activeCheckinRef.current) {
                             const check = await canUseAtlas();
                             setAtlasResetAt(check.resetAt);
                             if (!check.allowed) {
@@ -4285,7 +4376,14 @@ export default function Chat() {
                 visible={paywallVisible}
                 trigger={paywallTrigger}
                 variant={paywallTrigger === 'value_moment' ? 'warm' : 'default'}
-                onClose={() => setPaywallVisible(false)}
+                onClose={() => {
+                    setPaywallVisible(false);
+                    // Dismissed without converting → drop the stashed check-in
+                    // answer, so an unrelated subscribe later can't replay it.
+                    // (onSubscribe runs BEFORE this and clears the ref itself,
+                    // so a real conversion is unaffected.)
+                    if (paywallTrigger === 'atlas_checkin') pendingCheckinGateRef.current = null;
+                }}
                 onSubscribe={async () => {
                     // User just subscribed — immediately unlock Atlas + Solon
                     await ensureStashProSync();
@@ -4293,6 +4391,24 @@ export default function Chat() {
                     setAtlasRemaining(Infinity);
                     setSolonFreeCallAvailable(false);
                     fetchContext();
+                    // They hit the check-in gate mid-interview and converted on
+                    // it. Their answer is already saved as 'answered', which is
+                    // excluded from BOTH fetchPendingCheckins and the seeding
+                    // effect — so without replaying it here, the thing they just
+                    // paid for silently never happens. Fires on restore too,
+                    // which is the same entitlement outcome.
+                    const resume = pendingCheckinGateRef.current;
+                    pendingCheckinGateRef.current = null;
+                    if (resume && paywallTrigger === 'atlas_checkin') {
+                        try {
+                            track('checkin_gate_converted', {
+                                checkin_id: resume.checkin.id,
+                                source: resume.source,
+                                item_count: resume.items.length,
+                            });
+                        } catch { /* best-effort */ }
+                        void runCheckinAdvice(resume.checkin, resume.items, resume.source, { proConfirmed: true });
+                    }
                 }}
             />
 

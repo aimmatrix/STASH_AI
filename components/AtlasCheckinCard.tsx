@@ -8,6 +8,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
 import { formatMoneyAnyCurrency } from '../constants/Currencies';
 import { fetchPendingCheckins, updateCheckinStatus } from '../lib/atlasCheckin';
+import { track } from '../lib/analytics';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { formatIsolatedAmount } from '../lib/currencyBidi';
 
@@ -67,11 +68,13 @@ export const AtlasCheckinCard = React.memo(function AtlasCheckinCard({ limit = 3
     useFocusEffect(useCallback(() => { void loadCheckins(); }, [loadCheckins]));
 
     const openCheckin = useCallback((id: string) => {
+        try { track('checkin_card_opened', { checkin_id: id }); } catch { /* best-effort */ }
         router.push(`/assistant/atlas?checkin=${encodeURIComponent(id)}` as Href);
     }, [router]);
 
     const dismissCheckin = useCallback(async (id: string, e?: { stopPropagation?: () => void }) => {
         e?.stopPropagation?.();
+        try { track('checkin_dismissed', { checkin_id: id, source: 'card' }); } catch { /* best-effort */ }
         setCheckins((prev) => prev.filter((c) => c.id !== id));
         // updateCheckinStatus never throws — it reports failure via its return
         // value, so a failed write must be checked, not caught.

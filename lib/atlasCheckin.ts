@@ -94,15 +94,31 @@ const CHECKIN_COLUMNS =
 // ─── Reads ───────────────────────────────────────────────────────────────────
 
 /**
- * Fetch one check-in by id. Returns null when the row is missing, not visible
- * to this user, or the query fails — every caller treats "no row" as "do
- * nothing", so a failure must never surface as a crash on a deep link.
+ * Outcome of a check-in read.
+ *
+ * The two failure modes are NOT interchangeable and collapsing them to `null`
+ * is a real bug: "this row does not exist / is not yours" is permanent and the
+ * caller should give up, whereas "the query failed" is usually just a dropped
+ * connection and the caller should keep the deep link armed and retry. Reading
+ * a network blip as a missing row burns the check-in forever and leaves the
+ * user staring at a chat that never says anything.
+ */
+export type FetchCheckinResult =
+    | { ok: true; row: AtlasCheckin | null }
+    | { ok: false };
+
+/**
+ * Fetch one check-in by id.
+ *
+ * `ok: true, row: null` = genuinely absent or invisible under RLS (give up).
+ * `ok: false`           = the read itself failed (retryable).
+ * Never throws: a deep link must not be able to crash the chat screen.
  */
 export async function fetchCheckin(
     id: string,
     userId?: string,
-): Promise<AtlasCheckin | null> {
-    if (!id) return null;
+): Promise<FetchCheckinResult> {
+    if (!id) return { ok: true, row: null };
     try {
         let query = supabase
             .from('atlas_checkins')
@@ -110,11 +126,13 @@ export async function fetchCheckin(
             .eq('id', id);
         if (userId) query = query.eq('user_id', userId);
 
+        // maybeSingle(): no matching row is data=null WITHOUT an error, so a
+        // populated `error` really does mean the request failed.
         const { data, error } = await query.maybeSingle();
-        if (error || !data) return null;
-        return data as unknown as AtlasCheckin;
+        if (error) return { ok: false };
+        return { ok: true, row: (data as unknown as AtlasCheckin) ?? null };
     } catch {
-        return null;
+        return { ok: false };
     }
 }
 
@@ -127,10 +145,15 @@ export async function fetchPendingCheckins(
     userId?: string,
 ): Promise<AtlasCheckin[]> {
     try {
+        // 60-day horizon mirrors the server sweep (STALE_CHECKIN_DAYS in
+        // atlas-checkin/index.ts): even before the cron expires a stale row,
+        // the card must not offer a months-old habit snapshot.
+        const cutoff = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toISOString();
         let query = supabase
             .from('atlas_checkins')
             .select(CHECKIN_COLUMNS)
             .in('status', ['pending', 'opened'])
+            .gte('created_at', cutoff)
             .order('created_at', { ascending: false })
             .limit(limit);
         if (userId) query = query.eq('user_id', userId);
