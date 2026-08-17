@@ -46,7 +46,8 @@ export default function SubscriptionsCard({
                         accessibilityLabel={
                             `${row.merchant}${row.isPro ? ', Pro plan' : ''}, ` +
                             `${formatMoneyAnyCurrency(row.amount, row.currency)} ${row.cycleSuffix.replace('/', 'per ')}, ` +
-                            (row.daysLabel ? `next ${row.dateLabel}, ${row.daysLabel}` : `bills on ${row.dateLabel}`)
+                            (row.daysLabel ? `next ${row.dateLabel}, ${row.daysLabel}` : `bills on ${row.dateLabel}`) +
+                            (row.accountName ? `, from ${row.accountName}` : '')
                         }
                     >
                         <View style={styles.iconBox}>
@@ -73,6 +74,7 @@ export default function SubscriptionsCard({
                                         {row.daysLabel}
                                     </Text>
                                 )}
+                                {row.accountName ? ` · ${row.accountName}` : ''}
                             </Text>
                         </View>
 

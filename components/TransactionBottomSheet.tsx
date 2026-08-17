@@ -329,7 +329,11 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                             amountValue,
                             'Subscriptions',
                             today.getDate(),
-                            'monthly'
+                            'monthly',
+                            undefined,
+                            undefined,
+                            undefined,
+                            selectedAccountId,
                         );
                         if (__DEV__) console.log('[TxnSheet] confirmSubscription result:', added);
                     } catch (subErr) {

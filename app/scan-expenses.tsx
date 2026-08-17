@@ -247,6 +247,7 @@ export default function ScanExpensesScreen() {
                         suggestedCycle: r.suggestedCycle,
                         action,
                         match: match ?? undefined,
+                        sourceBankAccountId: r.bankAccountId,
                     });
                 }
                 if (queue.length > 0) {

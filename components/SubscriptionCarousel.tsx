@@ -3,6 +3,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import {
     Calendar,
+    Check,
     CreditCard,
     Film,
     Gift,
@@ -30,7 +31,8 @@ import { requestImportHistoryOpen } from '../lib/dashboardEvents';
 import { DEMO_SUBSCRIPTIONS, USE_DEMO_DATA } from '../lib/demoData';
 import { isForeignCurrencyRow, monthlyAmountOf } from '../lib/subscriptionMath';
 import { NUDGE_KEYS } from '../lib/featureNudges';
-import { confirmSubscription, Subscription } from '../lib/subscriptionDetector';
+import { accountDisplayLabel, fetchBankAccountOptions, shortAccountName, type BankAccountOption } from '../lib/accountOptions';
+import { confirmSubscription, hydrateSubscriptionSource, SUBSCRIPTION_WITH_SOURCE_SELECT, Subscription } from '../lib/subscriptionDetector';
 import { markBnplInstallmentPaid } from '../lib/subscriptionBilling';
 import { bnplProgress, bnplCountLabel, formatBnplBadge, resolveBnplTotal, bnplExtraOverSimpleSum, planTotal } from '../lib/bnpl';
 import { notifySubscriptionsChanged, subscribeToSubscriptionChanges } from '../lib/subscriptionEvents';
@@ -143,6 +145,14 @@ const SubRow = React.memo(function SubRow({
                         <Text style={styles.subMetaText}>{cycleLabel}</Text>
                         <View style={styles.metaDot} />
                         <Text style={styles.subMetaText}>{dateLabel}</Text>
+                        {!!sub.source_account_name && (
+                            <>
+                                <View style={styles.metaDot} />
+                                <View style={styles.accountPill}>
+                                    <Text style={styles.accountPillText} numberOfLines={1}>{sub.source_account_name}</Text>
+                                </View>
+                            </>
+                        )}
                         {isUrgent && (
                             <View style={styles.urgentPill}>
                                 <Text style={styles.urgentPillText}>{daysUntil}d</Text>
@@ -244,6 +254,9 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
     // Optional total-to-repay override — blank means per-payment × count.
     const [addBnplTotal, setAddBnplTotal] = useState('');
     const [markingPaidId, setMarkingPaidId] = useState<string | null>(null);
+    const [bankAccounts, setBankAccounts] = useState<BankAccountOption[]>([]);
+    const [editSourceAccountId, setEditSourceAccountId] = useState<string | null>(null);
+    const [addSourceAccountId, setAddSourceAccountId] = useState<string | null>(null);
 
     const fetchSubscriptions = useCallback(async () => {
         if (__DEV__ && USE_DEMO_DATA) {
@@ -258,13 +271,13 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
 
             const { data, error } = await supabase
                 .from('subscriptions')
-                .select('*')
+                .select(SUBSCRIPTION_WITH_SOURCE_SELECT)
                 .eq('user_id', user.id)
                 .eq('is_active', true)
                 .order('next_billing_date', { ascending: true });
 
             if (!error && data) {
-                setSubscriptions(data as Subscription[]);
+                setSubscriptions((data as Record<string, unknown>[]).map(hydrateSubscriptionSource));
             }
         } catch (err) {
             console.error('[SubCarousel] Fetch error:', err);
@@ -276,6 +289,15 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
     useEffect(() => {
         fetchSubscriptions();
     }, [fetchSubscriptions]);
+
+    useEffect(() => {
+        if (!modalVisible) return;
+        void (async () => {
+            const { data: { user } } = await supabase.auth.getUser();
+            if (!user) return;
+            setBankAccounts(await fetchBankAccountOptions(user.id));
+        })();
+    }, [modalVisible]);
 
     useEffect(() => {
         if (refetchToken == null || refetchToken === 0) return;
@@ -374,6 +396,7 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                 })()
         );
         setShowEditTrialDatePicker(false);
+        setEditSourceAccountId(sub.source_bank_account_id ?? null);
         setModalMode('edit');
     }, []);
 
@@ -410,6 +433,7 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                 next_billing_date: editNextDate.toISOString(),
                 is_free_trial: editIsFreeTrial,
                 trial_end_date: trialEndIso,
+                source_bank_account_id: editSourceAccountId,
             })
             .eq('id', selectedSub.id);
 
@@ -425,14 +449,22 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                     next_billing_date: editNextDate.toISOString(),
                     is_free_trial: editIsFreeTrial,
                     trial_end_date: trialEndIso,
+                    source_bank_account_id: editSourceAccountId,
+                    source_account_name: shortAccountName(
+                        bankAccounts.find(a => a.id === editSourceAccountId) ?? null,
+                    ),
                 } : s)
+            );
+            const editAccountName = shortAccountName(
+                bankAccounts.find(a => a.id === editSourceAccountId) ?? null,
             );
             await scheduleSubscriptionReminder(
                 selectedSub.id,
                 merchant,
                 newAmount,
                 editNextDate.toISOString(),
-                currencySymbol
+                currencySymbol,
+                editAccountName,
             );
             if (editIsFreeTrial) {
                 await scheduleFreeTrialEndingReminder(
@@ -440,7 +472,8 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                     merchant,
                     newAmount,
                     editTrialEndDate.toISOString(),
-                    currencySymbol
+                    currencySymbol,
+                    editAccountName,
                 );
             } else {
                 await cancelFreeTrialEndingReminder(selectedSub.id);
@@ -469,6 +502,7 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
         setAddBnplProvider('');
         setAddBnplInstallments('');
         setAddBnplTotal('');
+        setAddSourceAccountId(null);
         setModalMode('add');
     };
 
@@ -513,7 +547,8 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                     installmentCount: bnplCount,
                     totalAmount: resolveBnplTotal(amount, bnplCount, parseMoneyInput(addBnplTotal), currencyCode),
                 }
-                : undefined
+                : undefined,
+            addSourceAccountId,
         );
         if (success) {
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -777,7 +812,7 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                                     </View>
 
                                     <Text style={styles.addLabel}>Category</Text>
-                                    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll}>
+                                    <ScrollView horizontal directionalLockEnabled showsHorizontalScrollIndicator={false} style={styles.chipScroll}>
                                         <View style={styles.chipRow}>
                                             {CATEGORY_OPTIONS.map(cat => (
                                                 <Pressable
@@ -792,6 +827,40 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                                             ))}
                                         </View>
                                     </ScrollView>
+
+
+                                    {bankAccounts.length > 0 && (
+                                        <>
+                                            <Text style={styles.addLabel}>{translateUiString('Charged from')}</Text>
+                                            <ScrollView horizontal directionalLockEnabled showsHorizontalScrollIndicator={false} style={styles.chipScroll}>
+                                                <View style={styles.chipRow}>
+                                                    <Pressable
+                                                        style={[styles.chip, editSourceAccountId === null && styles.chipActive]}
+                                                        onPress={() => setEditSourceAccountId(null)}
+                                                    >
+                                                        <Text style={[styles.chipText, editSourceAccountId === null && styles.chipTextActive]}>
+                                                            {translateUiString('Not set')}
+                                                        </Text>
+                                                    </Pressable>
+                                                    {bankAccounts.map((account) => {
+                                                        const active = editSourceAccountId === account.id;
+                                                        return (
+                                                            <Pressable
+                                                                key={account.id}
+                                                                style={[styles.chip, active && styles.chipActive]}
+                                                                onPress={() => setEditSourceAccountId(account.id)}
+                                                            >
+                                                                {active ? <Check size={12} color="#10B981" /> : null}
+                                                                <Text style={[styles.chipText, active && styles.chipTextActive]} numberOfLines={1}>
+                                                                    {accountDisplayLabel(account)}
+                                                                </Text>
+                                                            </Pressable>
+                                                        );
+                                                    })}
+                                                </View>
+                                            </ScrollView>
+                                        </>
+                                    )}
 
                                     <Text style={styles.addLabel}>Next Billing Date</Text>
                                     <Pressable
@@ -966,7 +1035,7 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                                     </View>
 
                                     <Text style={styles.addLabel}>Category</Text>
-                                    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll}>
+                                    <ScrollView horizontal directionalLockEnabled showsHorizontalScrollIndicator={false} style={styles.chipScroll}>
                                         <View style={styles.chipRow}>
                                             {CATEGORY_OPTIONS.map(cat => (
                                                 <Pressable
@@ -981,6 +1050,40 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                                             ))}
                                         </View>
                                     </ScrollView>
+
+
+                                    {bankAccounts.length > 0 && (
+                                        <>
+                                            <Text style={styles.addLabel}>{translateUiString('Charged from')}</Text>
+                                            <ScrollView horizontal directionalLockEnabled showsHorizontalScrollIndicator={false} style={styles.chipScroll}>
+                                                <View style={styles.chipRow}>
+                                                    <Pressable
+                                                        style={[styles.chip, addSourceAccountId === null && styles.chipActive]}
+                                                        onPress={() => setAddSourceAccountId(null)}
+                                                    >
+                                                        <Text style={[styles.chipText, addSourceAccountId === null && styles.chipTextActive]}>
+                                                            {translateUiString('Not set')}
+                                                        </Text>
+                                                    </Pressable>
+                                                    {bankAccounts.map((account) => {
+                                                        const active = addSourceAccountId === account.id;
+                                                        return (
+                                                            <Pressable
+                                                                key={account.id}
+                                                                style={[styles.chip, active && styles.chipActive]}
+                                                                onPress={() => setAddSourceAccountId(account.id)}
+                                                            >
+                                                                {active ? <Check size={12} color="#10B981" /> : null}
+                                                                <Text style={[styles.chipText, active && styles.chipTextActive]} numberOfLines={1}>
+                                                                    {accountDisplayLabel(account)}
+                                                                </Text>
+                                                            </Pressable>
+                                                        );
+                                                    })}
+                                                </View>
+                                            </ScrollView>
+                                        </>
+                                    )}
 
                                     <Text style={styles.addLabel}>Next Billing Date</Text>
                                     <Pressable
@@ -1407,7 +1510,19 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         gap: 5,
-        flexWrap: 'nowrap',
+        flexWrap: 'wrap',
+    },
+    accountPill: {
+        backgroundColor: 'rgba(16, 185, 129, 0.12)',
+        borderRadius: 5,
+        paddingHorizontal: 6,
+        paddingVertical: 1,
+        maxWidth: 120,
+    },
+    accountPillText: {
+        fontSize: 10,
+        color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
     },
     subMetaText: {
         color: '#6B7280',
@@ -1703,6 +1818,9 @@ const styles = StyleSheet.create({
         marginBottom: 16,
     },
     chip: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
         paddingVertical: 8,
         paddingHorizontal: 14,
         borderRadius: 20,

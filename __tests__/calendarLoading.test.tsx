@@ -56,6 +56,13 @@ jest.mock('../context/CurrencyContext', () => ({
     useCurrency: () => ({ currencyCode: 'GBP' }),
 }));
 
+// The screen now imports runtime values (not just types) from the detector,
+// which would otherwise pull lib/subscriptionNotifications → expo-notifications.
+jest.mock('../lib/subscriptionDetector', () => ({
+    SUBSCRIPTION_WITH_SOURCE_SELECT: '*',
+    hydrateSubscriptionSource: (row: Record<string, unknown>) => row,
+}));
+
 jest.mock('../utils/paydayLogic', () => ({
     calculateNextPayday: () => new Date('2026-07-25'),
     daysUntil: () => 14,

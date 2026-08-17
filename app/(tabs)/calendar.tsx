@@ -23,7 +23,7 @@ import {
 import { coerceGoalKind, isMissingEventColumn, type GoalKind } from '../../lib/goalEvents';
 import { useIncomeMode } from '../../hooks/useIncomeMode';
 import { useCurrency } from '../../context/CurrencyContext';
-import { Subscription } from '../../lib/subscriptionDetector';
+import { hydrateSubscriptionSource, SUBSCRIPTION_WITH_SOURCE_SELECT, Subscription } from '../../lib/subscriptionDetector';
 import { supabase } from '../../lib/supabase';
 import {
     calculateNextPayday,
@@ -141,13 +141,13 @@ export default function PaydayCalendar() {
             // Likewise subscriptions — billing dots plus the list below.
             const { data: subsData } = await supabase
                 .from('subscriptions')
-                .select('*')
+                .select(SUBSCRIPTION_WITH_SOURCE_SELECT)
                 .eq('user_id', user.id)
                 .eq('is_active', true)
                 .order('next_billing_date', { ascending: true, nullsFirst: false });
 
             if (subsData) {
-                setSubscriptions(subsData as Subscription[]);
+                setSubscriptions((subsData as Record<string, unknown>[]).map(hydrateSubscriptionSource));
             }
         } finally {
             setProfileLoading(false);

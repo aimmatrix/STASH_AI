@@ -86,6 +86,7 @@ export const DEMO_SUBSCRIPTIONS: Subscription[] = [
         next_billing_date: nextBillingDate(14),
         is_active: true,
         created_at: daysAgo(90),
+        source_account_name: 'Monzo',
     },
     {
         id: 'demo-sub-2',
@@ -98,6 +99,7 @@ export const DEMO_SUBSCRIPTIONS: Subscription[] = [
         next_billing_date: nextBillingDate(21),
         is_active: true,
         created_at: daysAgo(120),
+        source_account_name: 'Revolut',
     },
     {
         id: 'demo-sub-3',

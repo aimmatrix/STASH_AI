@@ -52,6 +52,8 @@ export interface ReconcileItem {
     action: 'add' | 'mismatch';
     /** The tracked subscription this charge matched — present for 'mismatch'. */
     match?: ReconcileSubscription;
+    /** Account the scanned charge was paid from. */
+    sourceBankAccountId?: string | null;
 }
 
 interface Props {
@@ -168,6 +170,7 @@ export function ScanSubscriptionReconcile({ items, currencySymbol, onComplete, o
                 category: item.category,
                 dateISO: item.dateISO,
                 suggestedCycle: item.suggestedCycle,
+                sourceBankAccountId: item.sourceBankAccountId,
             },
             nameOverride,
             selectedCycle,

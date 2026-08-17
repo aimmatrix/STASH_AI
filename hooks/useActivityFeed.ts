@@ -3,6 +3,7 @@ import { supabase } from '../lib/supabase';
 import { useCurrency } from '../context/CurrencyContext';
 import { emojiForTransaction, inferCategoryFromMerchant } from '../lib/transactionEmoji';
 import { computeCategoryPie, enrichWithAI } from '../lib/activityFeedEnrichment';
+import { orderByRecordedAt } from '../lib/activityFilter';
 
 export interface ActivityItem {
     id: string;
@@ -118,8 +119,12 @@ export function useActivityFeed() {
                     };
                 });
             } else {
-                // Map feed data to ActivityItem format
-                activityItems = feedData.map(item => {
+                // The view UNIONs live transactions with pot/goal *snapshots*
+                // (entity created_at, current total). Those are not recordings —
+                // actual pot/goal moves already exist as transactions — and they
+                // shuffle the feed away from "order things were logged".
+                const recordedRows = feedData.filter(item => item.type !== 'pot' && item.type !== 'goal');
+                activityItems = recordedRows.map(item => {
                     // Check if this is a goal transaction based on category
                     const isGoalTransaction = item.category === 'Goal' || (item.type === 'transaction' && item.category === 'Goal');
                     const type = isGoalTransaction ? 'goal' : (item.type || 'transaction');
@@ -136,6 +141,11 @@ export function useActivityFeed() {
                     };
                 });
             }
+
+            // Newest-recorded first. The user_activity_feed view UNIONs
+            // transactions with pot/goal snapshots and does not guarantee
+            // recording order, so two same-day logs can come back oldest-first.
+            activityItems = orderByRecordedAt(activityItems);
 
             setActivities(activityItems);
             setCategorySpending(computeCategoryPie(activityItems));

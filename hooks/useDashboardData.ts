@@ -22,6 +22,7 @@ import {
 import { cacheDashboardData, getCachedDashboardData, getQueue } from '../lib/offlineQueue';
 import { getUpcomingSubscriptionTotal } from '../lib/subscriptionDetector';
 import { supabase } from '../lib/supabase';
+import { orderByRecordedAt } from '../lib/activityFilter';
 import { isCountableIncome, isCountableSpend, isForeignLinkedTxn } from '../lib/transactionFilters';
 import { calculateDailySafeToSpend, daysUntilPayday, getPayCycle } from '../utils/payCycle';
 import { deriveLiquidCash, deriveSafeToSpend } from '../lib/safeToSpend';
@@ -784,7 +785,9 @@ export function useDashboardData() {
                 is_one_off?: boolean | null;
                 bank_account_id?: string | null;
             };
-            const recentTransactions: Transaction[] = ((recentFeedRows ?? []) as RecentFeedRow[])
+            const recentTransactions: Transaction[] = orderByRecordedAt(
+                ((recentFeedRows ?? []) as RecentFeedRow[]),
+            )
                 .slice(0, 3)
                 .map((t) => {
                     const acctLabel =

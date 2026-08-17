@@ -18,6 +18,8 @@ import { maybeRequestReview } from '../lib/reviewPrompt';
 import { getCurrentOffering, getSubscriptionStatus, purchasePackage } from '../lib/subscription';
 import { emitProWelcome } from '../lib/proWelcome';
 import { notifySubscriptionsChanged } from '../lib/subscriptionEvents';
+import { scheduleAllSubscriptionReminders } from '../lib/subscriptionNotifications';
+import { shortAccountName } from '../lib/accountOptions';
 import { supabase } from '../lib/supabase';
 import { uint8ArrayToBase64 } from '../lib/base64';
 import { track } from '../lib/analytics';
@@ -62,6 +64,8 @@ interface SubscriptionMatch {
     /** User opted to also log the already-passed charge into their history. */
     includePassedCharge?: boolean;
     keep: boolean;
+    /** bank_accounts.id this subscription should be charged from. */
+    sourceAccountId?: string | null;
 }
 
 /**
@@ -203,6 +207,22 @@ function stashBudgetToBuckets(b: StashBudgetResponse, currencyCode: string): Bud
         ),
     });
     return { needs: section(b.needs), wants: section(b.wants), savings: section(b.savings) };
+}
+
+/**
+ * The one account every uploaded statement maps to, or null. The analysis
+ * response carries no per-file attribution, so unassigned subscription rows
+ * may only default to an account when the whole import is from that account —
+ * a file with no pick, or two files on different accounts, returns null.
+ */
+export function uniformImportAccountId(
+    uploadedFiles: { name: string }[],
+    fileAccountMap: Record<string, string>,
+): string | null {
+    if (uploadedFiles.length === 0) return null;
+    const ids = uploadedFiles.map((f) => fileAccountMap[f.name]);
+    if (ids.some((id) => !id)) return null;
+    return new Set(ids).size === 1 ? ids[0] : null;
 }
 
 const ANALYSIS_ERROR_MESSAGES = {
@@ -541,6 +561,10 @@ export function BankImportScreen() {
                         lastOccurrenceDate: schedule.lastOccurrenceDate,
                         includePassedCharge: false,
                         keep: true,
+                        // The analysis response has no per-file attribution, so a
+                        // paying account is only known when every uploaded
+                        // statement maps to the same one — resolved at apply time.
+                        sourceAccountId: null,
                     };
                 }).filter((sub: SubscriptionMatch) => Number.isFinite(sub.amount) && sub.amount > 0);
                 setSubscriptions(subs);
@@ -682,6 +706,14 @@ export function BankImportScreen() {
         setSubscriptions(prev => {
             const copy = [...prev];
             copy[index] = { ...copy[index], includePassedCharge: !copy[index].includePassedCharge };
+            return copy;
+        });
+    };
+
+    const setSubSourceAccount = (index: number, accountId: string) => {
+        setSubscriptions(prev => {
+            const copy = [...prev];
+            copy[index] = { ...copy[index], sourceAccountId: accountId };
             return copy;
         });
     };
@@ -943,12 +975,11 @@ export function BankImportScreen() {
             // Keep only selected
             const selectedSubs = subscriptions.filter(s => s.keep);
 
-            // Determine which account this batch came from. If the user
-            // selected an account for any uploaded file, pick the first one
-            // as the source (typical case is a single statement → single
-            // account). NULL means "no account linkage", which is fine — the
-            // migration left the column nullable for legacy imports.
-            const sourceAccountId = Object.values(fileAccountMap).find(Boolean) ?? null;
+            // Per-subscription paying account. Fall back only when the whole
+            // import is from one account — with mixed or unassigned files a
+            // blanket default would silently mis-attribute rows the user never
+            // assigned. NULL means no linkage — fine for legacy / skipped picker.
+            const fallbackAccountId = uniformImportAccountId(uploadedFiles, fileAccountMap);
 
             // 1. Upsert recurring payments — preserve each subscription's
             //    actual billing day, do NOT collapse every row onto the 1st
@@ -965,7 +996,9 @@ export function BankImportScreen() {
                         frequency: sub.frequency || 'monthly',
                         next_due_date: nextBillingDate,
                         source: 'ai_detected',
-                        ...(sourceAccountId ? { source_bank_account_id: sourceAccountId } : {}),
+                        ...((sub.sourceAccountId || fallbackAccountId)
+                            ? { source_bank_account_id: sub.sourceAccountId || fallbackAccountId }
+                            : {}),
                     };
                 });
 
@@ -1001,7 +1034,9 @@ export function BankImportScreen() {
                         billing_day: resolved.billingDay,
                         next_billing_date: resolved.nextBillingDate,
                         is_active: true,
-                        ...(sourceAccountId ? { source_bank_account_id: sourceAccountId } : {}),
+                        ...((sub.sourceAccountId || fallbackAccountId)
+                            ? { source_bank_account_id: sub.sourceAccountId || fallbackAccountId }
+                            : {}),
                     };
                 });
 
@@ -1028,6 +1063,7 @@ export function BankImportScreen() {
                 }
 
                 notifySubscriptionsChanged();
+                scheduleAllSubscriptionReminders(currencySymbol).catch(() => {});
 
                 // 1b. Log any already-passed charges the user opted to include,
                 //     so their account history reflects the real spend. Uses the
@@ -1276,6 +1312,12 @@ export function BankImportScreen() {
             </View>
         );
     }
+
+    const selectedImportAccounts = accounts.filter((a) => Object.values(fileAccountMap).includes(a.id));
+    // Mirrors the apply-time fallback so the "From X" label is only shown when
+    // that account will actually be saved for unassigned rows.
+    const importAccountId = uniformImportAccountId(uploadedFiles, fileAccountMap);
+    const importAccount = importAccountId ? accounts.find((a) => a.id === importAccountId) ?? null : null;
 
     return (
         <BottomSheetModalProvider>
@@ -1569,6 +1611,33 @@ export function BankImportScreen() {
                                             <Text style={importStyles.subNextDate}>
                                                 Next charge {formatBillingDate(sub.nextBillingDate)}
                                             </Text>
+                                        )}
+                                        {selectedImportAccounts.length > 0 && (
+                                            <View style={importStyles.accountPickRow}>
+                                                {importAccount ? (
+                                                    <Text style={importStyles.subAccountLabel}>
+                                                        {translateUiString('From {account}').replace(
+                                                            '{account}',
+                                                            shortAccountName(importAccount) || translateUiString('this account'),
+                                                        )}
+                                                    </Text>
+                                                ) : (
+                                                    selectedImportAccounts.map((account) => {
+                                                        const active = sub.sourceAccountId === account.id;
+                                                        return (
+                                                            <Pressable
+                                                                key={account.id}
+                                                                style={[importStyles.accountChip, active && importStyles.accountChipActive]}
+                                                                onPress={() => setSubSourceAccount(idx, account.id)}
+                                                            >
+                                                                <Text style={[importStyles.accountChipText, active && importStyles.accountChipTextActive]} numberOfLines={1}>
+                                                                    {shortAccountName(account) || 'Account'}
+                                                                </Text>
+                                                            </Pressable>
+                                                        );
+                                                    })
+                                                )}
+                                            </View>
                                         )}
                                         {sub.keep && sub.alreadyPassedThisPeriod && !!sub.lastOccurrenceDate && (
                                             <Pressable
@@ -2109,6 +2178,39 @@ const importStyles = StyleSheet.create({
         color: '#9CA3AF',
         fontFamily: 'Inter_400Regular',
         marginTop: 4,
+    },
+    subAccountLabel: {
+        fontSize: 12,
+        color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
+        marginTop: 6,
+    },
+    accountPickRow: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 6,
+        marginTop: 8,
+    },
+    accountChip: {
+        paddingVertical: 4,
+        paddingHorizontal: 10,
+        borderRadius: 999,
+        backgroundColor: '#111827',
+        borderWidth: 1,
+        borderColor: '#374151',
+    },
+    accountChipActive: {
+        backgroundColor: 'rgba(16, 185, 129, 0.12)',
+        borderColor: '#10B981',
+    },
+    accountChipText: {
+        fontSize: 11,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_400Regular',
+    },
+    accountChipTextActive: {
+        color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
     },
     subNameRow: {
         flexDirection: 'row',

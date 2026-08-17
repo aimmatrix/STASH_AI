@@ -9,7 +9,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { formatMoney, type CurrencyCode } from '../../constants/Currencies';
 import { useCurrency } from '../../context/CurrencyContext';
 import { safeGoBack } from '../../lib/navigation';
-import { Subscription } from '../../lib/subscriptionDetector';
+import { hydrateSubscriptionSource, SUBSCRIPTION_WITH_SOURCE_SELECT, Subscription } from '../../lib/subscriptionDetector';
 import { subscribeToSubscriptionChanges } from '../../lib/subscriptionEvents';
 import { supabase } from '../../lib/supabase';
 import {
@@ -68,11 +68,11 @@ export default function BillingCalendar() {
         // Active subscriptions
         const { data: subs } = await supabase
             .from('subscriptions')
-            .select('*')
+            .select(SUBSCRIPTION_WITH_SOURCE_SELECT)
             .eq('user_id', user.id)
             .eq('is_active', true);
 
-        if (subs) setSubscriptions(subs as Subscription[]);
+        if (subs) setSubscriptions((subs as Record<string, unknown>[]).map(hydrateSubscriptionSource));
 
         // One-off windfalls (positive is_one_off transactions in the next 60 days)
         const future = new Date();
@@ -426,7 +426,7 @@ export default function BillingCalendar() {
                                             </View>
                                             <View style={styles.detailInfo}>
                                                 <Text style={styles.detailName}>{sub.merchant}</Text>
-                                                <Text style={styles.detailSub}>{sub.category || 'Subscription'} · {sub.cycle}</Text>
+                                                <Text style={styles.detailSub}>{sub.category || 'Subscription'} · {sub.cycle}{sub.source_account_name ? ` · ${sub.source_account_name}` : ''}</Text>
                                                 {sub.is_sample ? (
                                                     <Text style={{ fontSize: 11, fontWeight: '700', color: '#F59E0B', marginTop: 2 }}>Sample</Text>
                                                 ) : null}

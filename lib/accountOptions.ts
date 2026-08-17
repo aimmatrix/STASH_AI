@@ -24,8 +24,29 @@ export function accountKindLabel(accountType: string | null): string {
 }
 
 export function accountDisplayLabel(account: BankAccountOption): string {
-    const name = account.card_name || account.account_name || 'Account';
+    // Same precedence as shortAccountName: for linked cards account_name is the
+    // bank/product name while card_name is the embossed cardholder name — the
+    // picker and every "from X" surface must agree on one name per account.
+    const name = shortAccountName(account) || 'Account';
     return `${name} · ${accountKindLabel(account.account_type)}`;
+}
+
+/** Short bank/card name for list rows and notifications — "Monzo", not "Monzo · debit". */
+export function shortAccountName(
+    account?: { account_name?: string | null; card_name?: string | null } | null,
+): string | null {
+    const name = account?.account_name?.trim() || account?.card_name?.trim();
+    return name || null;
+}
+
+/** PostgREST may return an embedded FK as an object or a one-item array. */
+export function unwrapEmbeddedAccount(raw: unknown): { account_name?: string | null; card_name?: string | null } | null {
+    if (!raw || typeof raw !== 'object') return null;
+    if (Array.isArray(raw)) {
+        const first = raw[0];
+        return first && typeof first === 'object' ? first as { account_name?: string | null; card_name?: string | null } : null;
+    }
+    return raw as { account_name?: string | null; card_name?: string | null };
 }
 
 /** Visible accounts for the picker, manual ones last, alphabetical within. */

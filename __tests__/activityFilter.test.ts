@@ -1,6 +1,7 @@
 import {
     filterActivitiesByCategory,
     categoryOutflowTotal,
+    orderByRecordedAt,
     type FilterableActivity,
 } from '../lib/activityFilter';
 
@@ -93,5 +94,39 @@ describe('categoryOutflowTotal', () => {
 
     it('works with an empty input array', () => {
         expect(categoryOutflowTotal([], 'Groceries')).toBe(0);
+    });
+});
+
+describe('orderByRecordedAt', () => {
+    it('puts the most recently recorded row first', () => {
+        const items = [
+            { id: 'income', created_at: '2026-08-17T12:00:00.000Z' },
+            { id: 'expense', created_at: '2026-08-17T14:30:00.000Z' },
+        ];
+        expect(orderByRecordedAt(items).map((i) => i.id)).toEqual(['expense', 'income']);
+    });
+
+    it('keeps a later same-day log above earlier money added that day', () => {
+        // Date-only created_at values parse to the same instant; insertion
+        // order (oldest first) must still put the later-recorded row on top.
+        const items = [
+            { id: 'added-money', created_at: '2026-08-17' },
+            { id: 'logged-expense', created_at: '2026-08-17' },
+        ];
+        expect(orderByRecordedAt(items).map((i) => i.id)).toEqual(['logged-expense', 'added-money']);
+    });
+
+    it('does not mutate the input array', () => {
+        const items = [
+            { id: 'a', created_at: '2026-08-17T10:00:00.000Z' },
+            { id: 'b', created_at: '2026-08-17T11:00:00.000Z' },
+        ];
+        const copy = [...items];
+        orderByRecordedAt(items);
+        expect(items).toEqual(copy);
+    });
+
+    it('works with an empty input array', () => {
+        expect(orderByRecordedAt([])).toEqual([]);
     });
 });

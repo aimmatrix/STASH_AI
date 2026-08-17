@@ -24,6 +24,8 @@ export interface ScannedSubscriptionRow {
     category: string;
     dateISO: string;
     suggestedCycle: SubscriptionCycle | null;
+    /** bank_accounts.id the scanned charge was paid from, when the user picked one. */
+    sourceBankAccountId?: string | null;
 }
 
 /**
@@ -72,6 +74,9 @@ export async function addSubscriptionFromScan(
         billingDay,
         cycle,
         nextBillingDate,
+        undefined,
+        undefined,
+        row.sourceBankAccountId,
     );
     if (ok) notifySubscriptionsChanged();
     return ok;

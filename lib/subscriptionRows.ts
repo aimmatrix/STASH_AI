@@ -26,6 +26,8 @@ export interface SubscriptionRow {
     cycleSuffix: string;
     /** True for the user's own Stash Pro plan, which is billed by the store. */
     isPro: boolean;
+    /** Paying account, e.g. "Monzo", when the sub was imported from a statement. */
+    accountName: string | null;
 }
 
 function cycleSuffixFor(cycle: Subscription['cycle']): string {
@@ -76,6 +78,7 @@ export function buildSubscriptionRows(
                     currency: sub.currency_code || fallbackCurrency,
                     cycleSuffix: cycleSuffixFor(sub.cycle),
                     isPro: sub.merchant === STASH_PRO_NAME,
+                    accountName: sub.source_account_name?.trim() || null,
                 } as SubscriptionRow,
                 // Undated rows sort last rather than to the epoch.
                 sortKey: nextDate ? nextDate.getTime() : Number.POSITIVE_INFINITY,

@@ -1,10 +1,24 @@
 import { roundMoney } from '../constants/Currencies';
+import { shortAccountName, unwrapEmbeddedAccount } from './accountOptions';
 import {
     scheduleFreeTrialEndingReminder,
     scheduleSubscriptionReminder,
 } from './subscriptionNotifications';
 import { supabase } from './supabase';
 import { Analytics } from './analytics';
+
+/** Join the paying bank account so lists and reminders can say "from Monzo". */
+export const SUBSCRIPTION_WITH_SOURCE_SELECT =
+    '*, source_account:bank_accounts!source_bank_account_id(account_name, card_name)';
+
+export function hydrateSubscriptionSource(row: Record<string, unknown>): Subscription {
+    const source = unwrapEmbeddedAccount(row.source_account);
+    return {
+        ...(row as unknown as Subscription),
+        source_bank_account_id: (row.source_bank_account_id as string | null | undefined) ?? null,
+        source_account_name: shortAccountName(source),
+    };
+}
 
 export interface DetectedSubscription {
     merchant: string;
@@ -49,6 +63,10 @@ export interface Subscription {
     bnpl_installments_paid?: number;
     /** Total cost of the plan; `amount` is the per-installment charge. */
     bnpl_total_amount?: number | null;
+    /** bank_accounts.id the charge is paid from (statement import / scan). */
+    source_bank_account_id?: string | null;
+    /** Display name of that account — "Monzo", "Revolut" — hydrated client-side. */
+    source_account_name?: string | null;
 }
 
 /** Options for marking a confirmed subscription as a BNPL installment plan. */
@@ -205,7 +223,8 @@ export async function confirmSubscription(
     cycle: 'weekly' | 'biweekly' | 'monthly' | 'yearly',
     nextBillingDateOverride?: Date,
     trial?: ConfirmSubscriptionTrial,
-    bnpl?: ConfirmSubscriptionBnpl
+    bnpl?: ConfirmSubscriptionBnpl,
+    sourceBankAccountId?: string | null,
 ): Promise<boolean> {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return false;
@@ -247,6 +266,7 @@ export async function confirmSubscription(
             is_active: true,
             is_free_trial: trialActive,
             trial_end_date: trialActive ? trial!.trialEndDate!.toISOString() : null,
+            ...(sourceBankAccountId ? { source_bank_account_id: sourceBankAccountId } : {}),
             ...bnplCols,
         })
         .select('id')
@@ -263,11 +283,31 @@ export async function confirmSubscription(
 
     // Schedule notification 48h before billing
     if (insertedData?.id) {
+        let accountName: string | null = null;
+        if (sourceBankAccountId) {
+            const { data: sourceAccount } = await supabase
+                .from('bank_accounts')
+                .select('account_name, card_name')
+                .eq('id', sourceBankAccountId)
+                .maybeSingle();
+            accountName = shortAccountName(sourceAccount);
+        }
+
+        // Reminder copy must quote the user's real currency, not a literal '$'.
+        const { data: profileRow } = await supabase
+            .from('profiles')
+            .select('currency_symbol')
+            .eq('id', user.id)
+            .maybeSingle();
+        const currencySymbol = profileRow?.currency_symbol || '$';
+
         await scheduleSubscriptionReminder(
             insertedData.id,
             merchant,
             amount,
-            nextBillingDate.toISOString()
+            nextBillingDate.toISOString(),
+            currencySymbol,
+            accountName,
         );
 
         if (trialActive) {
@@ -275,7 +315,9 @@ export async function confirmSubscription(
                 insertedData.id,
                 merchant,
                 amount,
-                trial!.trialEndDate!.toISOString()
+                trial!.trialEndDate!.toISOString(),
+                currencySymbol,
+                accountName,
             );
         }
     }
@@ -295,7 +337,7 @@ export async function getUpcomingSubscriptions(withinDays: number = 7): Promise<
 
     const { data, error } = await supabase
         .from('subscriptions')
-        .select('*')
+        .select(SUBSCRIPTION_WITH_SOURCE_SELECT)
         .eq('user_id', user.id)
         .eq('is_active', true)
         .lte('next_billing_date', futureDate.toISOString())
@@ -306,7 +348,7 @@ export async function getUpcomingSubscriptions(withinDays: number = 7): Promise<
         return [];
     }
 
-    return (data || []) as Subscription[];
+    return ((data || []) as Record<string, unknown>[]).map(hydrateSubscriptionSource);
 }
 
 /**

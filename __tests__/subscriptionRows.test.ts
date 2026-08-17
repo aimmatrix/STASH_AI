@@ -147,4 +147,16 @@ describe('buildSubscriptionRows', () => {
         const [row] = buildSubscriptionRows([sub({ id: 'a', next_billing_date: '2026-08-03' })], 'GBP', NOW);
         expect(row.dateLabel).toBe('Aug 3');
     });
+
+    it('carries the paying account name when the subscription was imported from a statement', () => {
+        const [named] = buildSubscriptionRows(
+            [sub({ id: 'a', source_account_name: 'Monzo' })],
+            'GBP',
+            NOW,
+        );
+        const [blank] = buildSubscriptionRows([sub({ id: 'b' })], 'GBP', NOW);
+
+        expect(named.accountName).toBe('Monzo');
+        expect(blank.accountName).toBeNull();
+    });
 });

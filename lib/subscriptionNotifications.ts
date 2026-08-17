@@ -1,5 +1,6 @@
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
+import { shortAccountName, unwrapEmbeddedAccount } from './accountOptions';
 import { supabase } from './supabase';
 
 // Configure notification handler (shows notification while app is in foreground)
@@ -55,6 +56,48 @@ function getTrial1dNotificationId(subscriptionId: string): string {
     return `sub_trial_end_1d_${subscriptionId}`;
 }
 
+/** " from Monzo" when we know the paying account, otherwise empty. */
+export function chargedFromClause(accountName?: string | null): string {
+    const name = accountName?.trim();
+    return name ? ` from ${name}` : '';
+}
+
+export function bodyForSubscriptionReminder48h(
+    merchant: string,
+    currencySymbol: string,
+    amount: number,
+    accountName?: string | null,
+): string {
+    return `📅 ${merchant} will charge ${currencySymbol}${amount.toFixed(2)}${chargedFromClause(accountName)} in 2 days. Check your Safe-to-Spend.`;
+}
+
+export function bodyForSubscriptionReminder24h(
+    merchant: string,
+    currencySymbol: string,
+    amount: number,
+    accountName?: string | null,
+): string {
+    return `⏰ Final reminder: ${merchant} charges ${currencySymbol}${amount.toFixed(2)}${chargedFromClause(accountName)} tomorrow. Make sure you're covered.`;
+}
+
+export function bodyForTrialEndingReminder3d(
+    merchant: string,
+    currencySymbol: string,
+    amount: number,
+    accountName?: string | null,
+): string {
+    return `🆓 Heads up: your ${merchant} free trial ends in 3 days. After that, you'll be charged ${currencySymbol}${amount.toFixed(2)}${chargedFromClause(accountName)}. Cancel now if you don't want to continue.`;
+}
+
+export function bodyForTrialEndingReminder1d(
+    merchant: string,
+    currencySymbol: string,
+    amount: number,
+    accountName?: string | null,
+): string {
+    return `⏰ Last chance: ${merchant} converts from free trial to ${currencySymbol}${amount.toFixed(2)}${chargedFromClause(accountName)} tomorrow. Cancel today if you're not keeping it.`;
+}
+
 /**
  * Schedule a notification 48 hours before the next_billing_date.
  * If the trigger date is in the past, skip scheduling.
@@ -64,7 +107,8 @@ export async function scheduleSubscriptionReminder(
     merchant: string,
     amount: number,
     nextBillingDate: string,
-    currencySymbol: string = '$'
+    currencySymbol: string = '$',
+    accountName?: string | null,
 ): Promise<void> {
     try {
         const hasPermission = await areNotificationsEnabled();
@@ -88,7 +132,7 @@ export async function scheduleSubscriptionReminder(
                 identifier: getNotificationId(subscriptionId),
                 content: {
                     title: 'Stash AI',
-                    body: `📅 ${merchant} will charge ${currencySymbol}${amount.toFixed(2)} in 2 days. Check your Safe-to-Spend.`,
+                    body: bodyForSubscriptionReminder48h(merchant, currencySymbol, amount, accountName),
                     ...(Platform.OS === 'android' ? { color: '#10B981' } : {}),
                     sound: 'default',
                     data: { subscriptionId, merchant, amount },
@@ -107,7 +151,7 @@ export async function scheduleSubscriptionReminder(
                 identifier: get24hNotificationId(subscriptionId),
                 content: {
                     title: 'Stash AI',
-                    body: `⏰ Final reminder: ${merchant} charges ${currencySymbol}${amount.toFixed(2)} tomorrow. Make sure you're covered.`,
+                    body: bodyForSubscriptionReminder24h(merchant, currencySymbol, amount, accountName),
                     ...(Platform.OS === 'android' ? { color: '#F59E0B' } : {}),
                     sound: 'default',
                     data: { subscriptionId, merchant, amount },
@@ -162,7 +206,8 @@ export async function scheduleFreeTrialEndingReminder(
     merchant: string,
     amount: number,
     trialEndDate: string,
-    currencySymbol: string = '$'
+    currencySymbol: string = '$',
+    accountName?: string | null,
 ): Promise<void> {
     try {
         const hasPermission = await areNotificationsEnabled();
@@ -184,7 +229,7 @@ export async function scheduleFreeTrialEndingReminder(
                 identifier: getTrial3dNotificationId(subscriptionId),
                 content: {
                     title: 'Stash AI',
-                    body: `🆓 Heads up: your ${merchant} free trial ends in 3 days. After that, you'll be charged ${currencySymbol}${amount.toFixed(2)}. Cancel now if you don't want to continue.`,
+                    body: bodyForTrialEndingReminder3d(merchant, currencySymbol, amount, accountName),
                     ...(Platform.OS === 'android' ? { color: '#10B981' } : {}),
                     sound: 'default',
                     data: { subscriptionId, merchant, amount, kind: 'trial_end_3d' },
@@ -202,7 +247,7 @@ export async function scheduleFreeTrialEndingReminder(
                 identifier: getTrial1dNotificationId(subscriptionId),
                 content: {
                     title: 'Stash AI',
-                    body: `⏰ Last chance: ${merchant} converts from free trial to ${currencySymbol}${amount.toFixed(2)} tomorrow. Cancel today if you're not keeping it.`,
+                    body: bodyForTrialEndingReminder1d(merchant, currencySymbol, amount, accountName),
                     ...(Platform.OS === 'android' ? { color: '#F59E0B' } : {}),
                     sound: 'default',
                     data: { subscriptionId, merchant, amount, kind: 'trial_end_1d' },
@@ -252,19 +297,23 @@ export async function scheduleAllSubscriptionReminders(currencySymbol: string = 
 
         const { data: subs } = await supabase
             .from('subscriptions')
-            .select('id, merchant, amount, next_billing_date')
+            .select('id, merchant, amount, next_billing_date, source_account:bank_accounts!source_bank_account_id(account_name, card_name)')
             .eq('user_id', user.id)
             .eq('is_active', true);
 
         if (!subs || subs.length === 0) return;
 
         for (const sub of subs) {
+            const accountName = shortAccountName(unwrapEmbeddedAccount(
+                (sub as { source_account?: unknown }).source_account,
+            ));
             await scheduleSubscriptionReminder(
                 sub.id,
                 sub.merchant,
                 Number(sub.amount),
                 sub.next_billing_date,
-                currencySymbol
+                currencySymbol,
+                accountName,
             );
         }
 

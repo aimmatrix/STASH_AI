@@ -29,6 +29,11 @@ jest.mock('../lib/subscriptionEvents', () => ({
   notifySubscriptionsChanged: jest.fn(),
 }));
 
+jest.mock('../lib/analytics', () => ({
+  track: jest.fn(),
+  Analytics: { subscriptionDetected: jest.fn() },
+}));
+
 import { isWithinBillingWindow, getNextCycleDate } from '../lib/subscriptionBilling';
 
 describe('isWithinBillingWindow', () => {

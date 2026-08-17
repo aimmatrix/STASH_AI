@@ -1,5 +1,5 @@
 import { supabase } from './supabase';
-import { Subscription } from './subscriptionDetector';
+import { hydrateSubscriptionSource, SUBSCRIPTION_WITH_SOURCE_SELECT, Subscription } from './subscriptionDetector';
 import { scheduleSubscriptionReminder } from './subscriptionNotifications';
 import { applyBnplPayment, catchUpBnpl, type BnplAdvance } from './bnpl';
 import { notifySubscriptionsChanged } from './subscriptionEvents';
@@ -44,7 +44,7 @@ export async function processSubscriptionBilling(): Promise<BillingResult | null
 
         const { data: dueSubs, error } = await supabase
             .from('subscriptions')
-            .select('*')
+            .select(SUBSCRIPTION_WITH_SOURCE_SELECT)
             .eq('user_id', user.id)
             .eq('is_active', true)
             .neq('merchant', 'Stash AI Pro') // RevenueCat handles Stash Pro billing — never auto-deduct it
@@ -72,7 +72,7 @@ export async function processSubscriptionBilling(): Promise<BillingResult | null
         const billed: BilledSubscription[] = [];
         let totalDeducted = 0;
 
-        for (const sub of dueSubs as Subscription[]) {
+        for (const sub of (dueSubs as Record<string, unknown>[]).map(hydrateSubscriptionSource)) {
             // --- BNPL installment plans: tracked, never wallet-billed ---
             // Advance the installment counter for every due date that has passed
             // (catch-up after the app was closed) and deactivate the plan once the
@@ -164,7 +164,8 @@ export async function processSubscriptionBilling(): Promise<BillingResult | null
                 sub.merchant,
                 amount,
                 nextDate.toISOString(),
-                currencySymbol
+                currencySymbol,
+                sub.source_account_name,
             ).catch(() => { /* non-critical */ });
 
             currentBalance -= amount;
