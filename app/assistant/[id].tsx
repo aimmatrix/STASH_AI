@@ -3340,6 +3340,78 @@ export default function Chat() {
         }
     }, [isPro, nearbyEnabled, nearbyRequesting, user?.id]);
 
+    // Atlas check-in — cheaper swaps for what the user told us they buy. Same
+    // contract as PlacesCard/FindMoneyCard: rendered from the validated server
+    // payload, never from the prose, and every outbound URL goes through
+    // wrapAffiliate. A row with no url is plain text, never a dead tap target.
+    // Lives OUTSIDE the main render path because check-in bubbles are
+    // localOnly and take renderMessage's localOnly early return.
+    const renderCheckinAdviceCard = (item: Message) => {
+        if (!item.checkinAdvice || item.checkinAdvice.alternatives.length === 0) return null;
+        return (
+            <View style={styles.checkinAdviceCard}>
+                {item.checkinAdvice.alternatives.map((alt, i) => {
+                    const code = item.checkinCurrency || context?.currencyCode || 'GBP';
+                    // A null url is the NORMAL case for a grounded pick
+                    // (lib/atlasCheckin strips the expiring Google redirect),
+                    // not a reason to drop the link: with a merchant to search,
+                    // buildProductUrl constructs a stable, affiliate-attributable
+                    // URL instead. Only a row with neither gets no tap target.
+                    const link = (alt.url || alt.merchant)
+                        ? wrapAffiliate(buildProductUrl({
+                            name: alt.suggestion,
+                            retailer: alt.merchant,
+                            url: alt.url ?? undefined,
+                            regionCode: context?.region,
+                        }))
+                        : null;
+                    const meta = [
+                        alt.merchant || '',
+                        // > 0, not != null: the model emits 0 for "price unknown"
+                        // (e.g. the user never priced the item) and "instead of
+                        // £0.00" is worse than saying nothing.
+                        alt.est_price != null && alt.est_price > 0
+                            ? fillTokens(t('checkin_advice_price'), { '{amount}': checkinMoney(alt.est_price, code) })
+                            : '',
+                        alt.current_est_price != null && alt.current_est_price > 0
+                            ? fillTokens(t('checkin_advice_instead_of'), { '{amount}': checkinMoney(alt.current_est_price, code) })
+                            : '',
+                        alt.est_saving_per_cycle != null && alt.est_saving_per_cycle > 0
+                            ? fillTokens(t('checkin_advice_saves'), { '{amount}': checkinMoney(alt.est_saving_per_cycle, code) })
+                            : '',
+                    ].filter(Boolean).join(' · ');
+                    // "View at " with nothing after it is the tell of a blank
+                    // merchant — fall back to the domain, then to a bare "View".
+                    const linkName = alt.merchant || alt.merchant_domain || '';
+                    const linkLabel = linkName
+                        ? fillTokens(t('checkin_advice_view'), { '{merchant}': linkName })
+                        : t('checkin_advice_view_generic');
+                    return (
+                        <View key={`${item.id}-alt-${i}`} style={styles.checkinAltRow}>
+                            <Text style={styles.checkinAltTitle}>{alt.suggestion}</Text>
+                            {!!meta && <Text style={styles.checkinAltMeta}>{meta}</Text>}
+                            {!!alt.why && <Text style={styles.checkinAltWhy}>{alt.why}</Text>}
+                            {!!link && (
+                                <Pressable
+                                    style={styles.checkinAltLink}
+                                    onPress={() => {
+                                        try { Analytics.affiliateLinkClick({ retailer: linkName || 'unknown' }); } catch { /* best-effort */ }
+                                        void WebBrowser.openBrowserAsync(link);
+                                    }}
+                                    accessibilityRole="link"
+                                    accessibilityLabel={linkLabel}
+                                >
+                                    <Text style={styles.checkinAltLinkText} numberOfLines={1}>{linkLabel}</Text>
+                                </Pressable>
+                            )}
+                        </View>
+                    );
+                })}
+                <Text style={styles.checkinDisclosure}>{translateUiString(AFFILIATE_DISCLOSURE)}</Text>
+            </View>
+        );
+    };
+
     const renderMessage = ({ item }: { item: Message }) => {
         const isUser = item.role === 'user';
 
@@ -3376,6 +3448,7 @@ export default function Chat() {
                 <View style={[styles.bubbleWrapper, styles.atlasWrapper]}>
                     <View style={[styles.bubble, styles.atlasBubble]}>
                         <Text style={styles.atlasText}>{item.content}</Text>
+                        {renderCheckinAdviceCard(item)}
                     </View>
                 </View>
             );
@@ -3550,73 +3623,6 @@ export default function Chat() {
                     links into the Get money in hub. Same contract as PlacesCard:
                     renders from the parsed payload, never from the prose. */}
                 {item.findMoney && <FindMoneyCard result={item.findMoney} />}
-
-                {/* Atlas check-in — cheaper swaps for what the user told us they
-                    buy. Same contract as PlacesCard/FindMoneyCard: rendered from
-                    the validated server payload, never from the prose, and every
-                    outbound URL goes through wrapAffiliate. A row with no url is
-                    plain text, never a dead tap target. */}
-                {item.checkinAdvice && item.checkinAdvice.alternatives.length > 0 && (
-                    <View style={styles.checkinAdviceCard}>
-                        {item.checkinAdvice.alternatives.map((alt, i) => {
-                            const code = item.checkinCurrency || context?.currencyCode || 'GBP';
-                            // A null url is the NORMAL case for a grounded pick
-                            // (lib/atlasCheckin strips the expiring Google
-                            // redirect), not a reason to drop the link: with a
-                            // merchant to search, buildProductUrl constructs a
-                            // stable, affiliate-attributable URL instead. Only a
-                            // row with neither gets no tap target.
-                            const link = (alt.url || alt.merchant)
-                                ? wrapAffiliate(buildProductUrl({
-                                    name: alt.suggestion,
-                                    retailer: alt.merchant,
-                                    url: alt.url ?? undefined,
-                                    regionCode: context?.region,
-                                }))
-                                : null;
-                            const meta = [
-                                alt.merchant || '',
-                                alt.est_price != null
-                                    ? fillTokens(t('checkin_advice_price'), { '{amount}': checkinMoney(alt.est_price, code) })
-                                    : '',
-                                alt.current_est_price != null
-                                    ? fillTokens(t('checkin_advice_instead_of'), { '{amount}': checkinMoney(alt.current_est_price, code) })
-                                    : '',
-                                alt.est_saving_per_cycle != null && alt.est_saving_per_cycle > 0
-                                    ? fillTokens(t('checkin_advice_saves'), { '{amount}': checkinMoney(alt.est_saving_per_cycle, code) })
-                                    : '',
-                            ].filter(Boolean).join(' · ');
-                            // "View at " with nothing after it is the tell of a
-                            // blank merchant — fall back to the domain, then to
-                            // a bare "View".
-                            const linkName = alt.merchant || alt.merchant_domain || '';
-                            const linkLabel = linkName
-                                ? fillTokens(t('checkin_advice_view'), { '{merchant}': linkName })
-                                : t('checkin_advice_view_generic');
-                            return (
-                                <View key={`${item.id}-alt-${i}`} style={styles.checkinAltRow}>
-                                    <Text style={styles.checkinAltTitle}>{alt.suggestion}</Text>
-                                    {!!meta && <Text style={styles.checkinAltMeta}>{meta}</Text>}
-                                    {!!alt.why && <Text style={styles.checkinAltWhy}>{alt.why}</Text>}
-                                    {!!link && (
-                                        <Pressable
-                                            style={styles.checkinAltLink}
-                                            onPress={() => {
-                                                try { Analytics.affiliateLinkClick({ retailer: linkName || 'unknown' }); } catch { /* best-effort */ }
-                                                void WebBrowser.openBrowserAsync(link);
-                                            }}
-                                            accessibilityRole="link"
-                                            accessibilityLabel={linkLabel}
-                                        >
-                                            <Text style={styles.checkinAltLinkText} numberOfLines={1}>{linkLabel}</Text>
-                                        </Pressable>
-                                    )}
-                                </View>
-                            );
-                        })}
-                        <Text style={styles.checkinDisclosure}>{translateUiString(AFFILIATE_DISCLOSURE)}</Text>
-                    </View>
-                )}
 
                 {/* Roast tail — the roast always ends by offering a budget or
                     cheaper swaps, so the offer gets real buttons instead of
