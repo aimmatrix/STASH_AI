@@ -1,5 +1,13 @@
 -- Family friend-requests: add a friend as family directly, no invite code.
 --
+-- STATUS: APPLIED TO PROD 2026-08-17 (recorded version 20260817004756 — this
+-- file is named for the version the remote history recorded, not the version
+-- it was authored under, so `supabase db push` sees it as already applied).
+-- Verified live: both columns present, status CHECK now allows 'pending',
+-- both functions SECURITY DEFINER + search_path=public, authenticated CAN
+-- execute / anon CANNOT (advisor sweep shows neither function in the
+-- anon_security_definer_function_executable set).
+--
 -- A friend picks "Add as family" on a friend row, chooses who the person is to
 -- them (relationship label) and whether limits/monitoring is on the table, and
 -- the counterpart accepts or declines from the Family hub. The pair must
