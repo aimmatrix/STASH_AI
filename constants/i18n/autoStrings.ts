@@ -29,6 +29,7 @@ import { SUPPLEMENTAL_TRANSLATIONS } from './supplementalStrings';
 import { DIALOG_TRANSLATIONS } from './dialogStrings';
 import { SUMMER_TRANSLATIONS } from './summerStrings';
 import { CHECKIN_TRANSLATIONS } from './checkinStrings';
+import { FAMILY_TRANSLATIONS } from './familyStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -73,6 +74,11 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // its own module for the same reason as Summer Challenge above.
     const checkin = CHECKIN_TRANSLATIONS[code];
     if (checkin) Object.assign(table, checkin);
+
+    // 7. Merged Family card + pinned-widget group (components/FamilyHubCard.tsx,
+    // DashboardCustomizeModal) — own module, same reason as the two above.
+    const family = FAMILY_TRANSLATIONS[code];
+    if (family) Object.assign(table, family);
 
     return table;
 }

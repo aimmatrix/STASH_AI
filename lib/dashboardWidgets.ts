@@ -21,6 +21,7 @@ import {
   Target,
   Timer,
   TrendingUp,
+  Users,
   Wallet,
 } from 'lucide-react-native';
 import { effectiveIncomeMode, type IncomeMode } from './incomeMode';
@@ -43,7 +44,8 @@ export type DashboardWidgetId =
   | 'categoryBudgets'
   | 'monthlyReview'
   | 'cashflow'
-  | 'netWorth';
+  | 'netWorth'
+  | 'family';
 
 export interface DashboardWidgetMeta {
   id: DashboardWidgetId;
@@ -67,6 +69,19 @@ export interface DashboardWidgetMeta {
    * want to preview a widget live.
    */
   mountSideEffects?: boolean;
+  /**
+   * true => this widget does NOT live in the reorderable widget stack. It
+   * renders at a fixed spot elsewhere on the dashboard (today: the Family card,
+   * pinned directly under the "Your money" header) and is therefore excluded
+   * from the layout ORDER entirely — only its hidden state is user-controlled.
+   *
+   * Keeping pinned ids out of `order` is what stops the drag-to-reorder stack,
+   * `visibleOrder`, and the customize modal's move controls from ever having to
+   * special-case them: they simply aren't in the list being ordered. The
+   * customize modal reads PINNED_WIDGET_IDS and renders them in their own
+   * show/hide group.
+   */
+  pinnedSection?: boolean;
 }
 
 /**
@@ -218,14 +233,38 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
     defaultHidden: true,
     proFeature: 'netWorth',
   },
+  {
+    id: 'family',
+    title: 'Family',
+    description: 'Chores, money requests, and spending monitoring for linked family members.',
+    icon: Users,
+    // Pinned: renders directly under the "Your money" header, not in the widget
+    // stack — so it is never part of the order (see pinnedSection above).
+    pinnedSection: true,
+    // Visible by default, but the card self-gates: users with no family links
+    // (and any user whose family tables are unreachable) see nothing at all.
+    defaultHidden: false,
+  },
 ];
+
+/** Widgets rendered at a fixed spot on the dashboard — hideable, never ordered. */
+export const PINNED_WIDGET_IDS: DashboardWidgetId[] = DASHBOARD_WIDGETS
+  .filter((w) => w.pinnedSection === true)
+  .map((w) => w.id);
 
 /**
  * The canonical default widget order (derived from DASHBOARD_WIDGETS).
  * This IS the salary / 'unset' order — non-salary modes derive from it via
  * defaultWidgetOrderForIncomeMode() rather than reading this directly.
+ *
+ * Pinned widgets are deliberately absent: they have no position to order.
  */
-export const DEFAULT_WIDGET_ORDER: DashboardWidgetId[] = DASHBOARD_WIDGETS.map((w) => w.id);
+export const DEFAULT_WIDGET_ORDER: DashboardWidgetId[] = DASHBOARD_WIDGETS
+  .filter((w) => w.pinnedSection !== true)
+  .map((w) => w.id);
+
+/** Every registered id — ordered stack + pinned. Used to validate stored ids. */
+export const ALL_WIDGET_IDS: DashboardWidgetId[] = DASHBOARD_WIDGETS.map((w) => w.id);
 
 /**
  * Widgets that lead the dashboard for a non-salary user, in this order.
@@ -311,8 +350,10 @@ export function defaultHiddenWidgetsForIncomeMode(
   if (effectiveIncomeMode(mode) !== 'none') return base;
   const seen = new Set(base);
   for (const id of INCOME_CENTRIC_WIDGETS) seen.add(id);
-  // Keep registry order so the hidden array is stable across calls.
-  return DEFAULT_WIDGET_ORDER.filter((id) => seen.has(id));
+  // Keep registry order so the hidden array is stable across calls. Filtered
+  // over ALL ids (not just the ordered ones) so a pinned widget that ships
+  // defaultHidden can't be dropped from the hidden set here.
+  return ALL_WIDGET_IDS.filter((id) => seen.has(id));
 }
 
 /** Look up a widget's metadata by id. Returns undefined for unknown ids. */

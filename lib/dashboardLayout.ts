@@ -6,6 +6,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from './supabase';
 import {
+  ALL_WIDGET_IDS,
   DEFAULT_WIDGET_ORDER,
   defaultHiddenWidgetsForIncomeMode,
   defaultWidgetOrderForIncomeMode,
@@ -32,15 +33,27 @@ function legacyV1StorageKey(userId: string | null): string {
   return `dashboard_layout_v1:${userId ?? 'anon'}`;
 }
 
-/** The set of all currently registered widget ids. */
-const REGISTRY_IDS = new Set<DashboardWidgetId>(DEFAULT_WIDGET_ORDER);
+/**
+ * The set of all currently registered widget ids — the ordered stack PLUS the
+ * pinned widgets. sanitizeHidden validates against this (a pinned widget can be
+ * hidden), while resolveOrder only ever grows the order from
+ * DEFAULT_WIDGET_ORDER, which excludes pinned ids by construction.
+ */
+const REGISTRY_IDS = new Set<DashboardWidgetId>(ALL_WIDGET_IDS);
+
+/**
+ * Ids that may appear in the ORDER. Pinned widgets are excluded, so a stored
+ * order that somehow contains one (hand-edited profile row, future rollback)
+ * is cleaned up on load instead of leaving a phantom slot in the drag stack.
+ */
+const ORDERABLE_IDS = new Set<DashboardWidgetId>(DEFAULT_WIDGET_ORDER);
 
 /**
  * resolveOrder — pure, no side effects.
  *
- * Returns a full, valid ordered list of every known widget id:
+ * Returns a full, valid ordered list of every orderable widget id:
  * 1. Start from savedOrder.
- * 2. DROP ids that are no longer in the registry (stale / removed widgets).
+ * 2. DROP ids that are no longer orderable (stale / removed / pinned widgets).
  * 3. Remove any duplicates (keep first occurrence).
  * 4. APPEND any registry ids that are missing from the saved order, inserted in their
  *    canonical position relative to the other already-placed widgets.
@@ -51,7 +64,7 @@ export function resolveOrder(savedOrder: DashboardWidgetId[]): DashboardWidgetId
   const seen = new Set<DashboardWidgetId>();
   const filtered: DashboardWidgetId[] = [];
   for (const id of savedOrder) {
-    if (REGISTRY_IDS.has(id) && !seen.has(id)) {
+    if (ORDERABLE_IDS.has(id) && !seen.has(id)) {
       seen.add(id);
       filtered.push(id);
     }

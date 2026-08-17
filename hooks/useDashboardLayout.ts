@@ -3,6 +3,7 @@
 // All mutations are optimistic: state updates immediately, then persist best-effort.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   defaultLayout,
   fetchRemoteLayout,
@@ -16,6 +17,16 @@ import {
 import type { DashboardWidgetId } from '../lib/dashboardWidgets';
 import { effectiveIncomeMode, type IncomeMode } from '../lib/incomeMode';
 import { Analytics } from '../lib/analytics';
+
+// ── Legacy Family-card visibility migration ─────────────────────────────────
+// The standalone Family card used to hide itself with its own AsyncStorage key
+// (written from the card's X and from a Profile toggle, both now gone). The
+// merged Family card is the pinned 'family' widget, so that preference has to
+// become a hidden-widget entry — otherwise a user who deliberately hid Family
+// gets it back on upgrade. Runs at most once per device.
+const LEGACY_FAMILY_HIDDEN_KEY = '@stashai:family_card_hidden';
+const LEGACY_FAMILY_MONITOR_HIDDEN_KEY = '@stashai:family_monitor_card_hidden';
+const FAMILY_WIDGET_MIGRATED_KEY = '@stashai:family_widget_migrated';
 
 export interface UseDashboardLayout {
   /** Full resolved order — every known widget id, in user's preferred sequence. */
@@ -272,6 +283,33 @@ export function useDashboardLayout(
     },
     [hiddenArr, persist],
   );
+
+  // One-shot legacy migration (see the keys above). Deliberately runs AFTER the
+  // first load settles so setHidden persists on top of the user's real layout —
+  // local AND remote, so the preference follows them to their other devices.
+  // The marker is written before the toggle: a device that already migrated must
+  // never re-hide a Family card the user has since chosen to show again.
+  useEffect(() => {
+    if (loading) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const done = await AsyncStorage.getItem(FAMILY_WIDGET_MIGRATED_KEY);
+        if (done === '1' || cancelled) return;
+        const legacy = await AsyncStorage.getItem(LEGACY_FAMILY_HIDDEN_KEY);
+        await AsyncStorage.setItem(FAMILY_WIDGET_MIGRATED_KEY, '1');
+        AsyncStorage.multiRemove([
+          LEGACY_FAMILY_HIDDEN_KEY,
+          LEGACY_FAMILY_MONITOR_HIDDEN_KEY,
+        ]).catch(() => {});
+        if (cancelled) return;
+        if (legacy === '1') setHidden('family', true);
+      } catch {
+        // Best-effort: a storage failure just means the card stays visible.
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [loading, setHidden]);
 
   const reset = useCallback(() => {
     const d = defaultLayout(modeRef.current);

@@ -117,13 +117,11 @@ const DEFAULT_CARD_LEAD_DAYS: CardLeadChipValue[] = [7, 3, 1];
 const UTILIZATION_THRESHOLD_CHIPS = [50, 60, 70, 80, 90, 100] as const;
 const SUB_PRICE_INCREASE_CHIPS = [5, 10, 15, 20, 25] as const;
 
-// Matches HIDDEN_KEY in components/FamilyCard.tsx — same AsyncStorage key,
-// read/written from both places, not shared via a lib module.
-const FAMILY_CARD_HIDDEN_KEY = '@stashai:family_card_hidden';
-
-// Matches HIDDEN_KEY in components/FamilyMonitorCard.tsx — same AsyncStorage
-// key, read/written from both places, not shared via a lib module.
-const FAMILY_MONITOR_CARD_HIDDEN_KEY = '@stashai:family_monitor_card_hidden';
+// NB: the two "show the Family card / Family monitoring card" toggles that used
+// to live here are gone. Family is now a single dashboard widget ('family',
+// pinned under the "Your money" header), so its visibility belongs to the same
+// Customize dashboard screen as every other widget — one switch, one place.
+// hooks/useDashboardLayout.ts migrates the old AsyncStorage preference over.
 
 function normalizeCardUtilizationThreshold(raw: unknown): number {
     const fallback = 90;
@@ -338,15 +336,6 @@ export default function Profile() {
     const [proPaywallVisible, setProPaywallVisible] = useState(false);
     const [shakeToLogEnabled, setShakeToLogEnabled] = useState(false);
     const [biometricLockEnabled, setBiometricLockEnabledState] = useState(true);
-    // Dashboard "Family" card visibility — persisted the same way
-    // FamilyCard.tsx itself reads it (AsyncStorage, not a server column), so
-    // toggling here and switching back to the dashboard tab reflects
-    // instantly via FamilyCard's own useFocusEffect re-check.
-    const [showFamilyCardEnabled, setShowFamilyCardEnabled] = useState(true);
-    // Dashboard "Family monitoring" card visibility — same pattern as
-    // showFamilyCardEnabled above, mirroring FamilyMonitorCard.tsx's own
-    // useFocusEffect re-check via AsyncStorage.
-    const [showFamilyMonitorCardEnabled, setShowFamilyMonitorCardEnabled] = useState(true);
     const [siriSheetOpen, setSiriSheetOpen] = useState(false);
     const [stashDoesTourVisible, setStashDoesTourVisible] = useState(false);
     const stashDoesSlides = useMemo(() => buildWhatsStashDoesDeck(), []);
@@ -377,12 +366,6 @@ export default function Profile() {
     useEffect(() => {
         getShakeEnabled().then(setShakeToLogEnabled);
         getBiometricLockEnabled().then(setBiometricLockEnabledState);
-        AsyncStorage.getItem(FAMILY_CARD_HIDDEN_KEY)
-            .then((v) => setShowFamilyCardEnabled(v !== '1'))
-            .catch(() => {});
-        AsyncStorage.getItem(FAMILY_MONITOR_CARD_HIDDEN_KEY)
-            .then((v) => setShowFamilyMonitorCardEnabled(v !== '1'))
-            .catch(() => {});
     }, []);
 
     const handleToggleShake = async (value: boolean) => {
@@ -391,33 +374,6 @@ export default function Profile() {
         Haptics.selectionAsync().catch(() => {});
     };
 
-    const handleToggleShowFamilyCard = async (value: boolean) => {
-        setShowFamilyCardEnabled(value);
-        try {
-            if (value) {
-                await AsyncStorage.removeItem(FAMILY_CARD_HIDDEN_KEY);
-            } else {
-                await AsyncStorage.setItem(FAMILY_CARD_HIDDEN_KEY, '1');
-            }
-        } catch {
-            // Best-effort persistence, same discipline as the shake toggle.
-        }
-        Haptics.selectionAsync().catch(() => {});
-    };
-
-    const handleToggleShowFamilyMonitorCard = async (value: boolean) => {
-        setShowFamilyMonitorCardEnabled(value);
-        try {
-            if (value) {
-                await AsyncStorage.removeItem(FAMILY_MONITOR_CARD_HIDDEN_KEY);
-            } else {
-                await AsyncStorage.setItem(FAMILY_MONITOR_CARD_HIDDEN_KEY, '1');
-            }
-        } catch {
-            // Best-effort persistence, same discipline as the shake toggle.
-        }
-        Haptics.selectionAsync().catch(() => {});
-    };
 
     // FIX (BUG-26-8): Face ID / Touch ID preference. Disabling it here
     // unlocks the vault immediately (BiometricVault subscribes to changes)
@@ -2291,7 +2247,7 @@ export default function Profile() {
                     icon={<Settings2 size={18} color="#9CA3AF" />}
                     iconBg="#16202E"
                     title="App settings"
-                    summary={`Shake-to-log ${shakeToLogEnabled ? 'on' : 'off'} · Face ID ${biometricLockEnabled ? 'on' : 'off'} · Family ${showFamilyCardEnabled ? 'on' : 'off'} · Siri`}
+                    summary={`Shake-to-log ${shakeToLogEnabled ? 'on' : 'off'} · Face ID ${biometricLockEnabled ? 'on' : 'off'} · Siri`}
                     expanded={expandedCard === 'appsettings'}
                     onToggle={() => toggleCard('appsettings')}
                 >
@@ -2328,42 +2284,6 @@ export default function Profile() {
                             accessible={true}
                             accessibilityRole="switch"
                             accessibilityLabel="Enable biometric lock"
-                        />
-                    </View>
-
-                    <View style={styles.toggleRow}>
-                        <View style={{ flex: 1 }}>
-                            <Text style={styles.toggleLabel}>Show Family on dashboard</Text>
-                            <Text style={styles.toggleHint}>
-                                Show the Family chores card on your dashboard. Turn off to hide it — you can bring it back here anytime.
-                            </Text>
-                        </View>
-                        <Switch
-                            value={showFamilyCardEnabled}
-                            onValueChange={handleToggleShowFamilyCard}
-                            trackColor={{ false: '#333333', true: '#10B981' }}
-                            thumbColor={showFamilyCardEnabled ? '#FFFFFF' : '#666666'}
-                            accessible={true}
-                            accessibilityRole="switch"
-                            accessibilityLabel="Show Family card on dashboard"
-                        />
-                    </View>
-
-                    <View style={styles.toggleRow}>
-                        <View style={{ flex: 1 }}>
-                            <Text style={styles.toggleLabel}>Family monitoring card</Text>
-                            <Text style={styles.toggleHint}>
-                                Show the Family monitoring card on your dashboard. Turn off to hide it — you can bring it back here anytime.
-                            </Text>
-                        </View>
-                        <Switch
-                            value={showFamilyMonitorCardEnabled}
-                            onValueChange={handleToggleShowFamilyMonitorCard}
-                            trackColor={{ false: '#333333', true: '#10B981' }}
-                            thumbColor={showFamilyMonitorCardEnabled ? '#FFFFFF' : '#666666'}
-                            accessible={true}
-                            accessibilityRole="switch"
-                            accessibilityLabel="Show Family monitoring card on dashboard"
                         />
                     </View>
 

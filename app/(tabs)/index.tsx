@@ -16,8 +16,7 @@ import { Pressable, Pressable as StashPressable } from '../../components/Pressab
 import { DashboardCustomizeModal } from '../../components/DashboardCustomizeModal';
 import { NudgeBanner } from '../../components/NudgeBanner';
 import { PromoBanner } from '../../components/PromoBanner';
-import { FamilyCard } from '../../components/FamilyCard';
-import { FamilyMonitorCard } from '../../components/FamilyMonitorCard';
+import { FamilyHubCard } from '../../components/FamilyHubCard';
 import { AddCashModal } from '../../components/AddCashModal';
 import { useDashboardLayout } from '../../hooks/useDashboardLayout';
 import { useFeatureNudge } from '../../hooks/useFeatureNudge';
@@ -2805,6 +2804,17 @@ export default function DashboardScreen() {
               </ScrollView>
             </View>
 
+            {/* Family — the single family entry (chores/requests + parent-side
+                monitoring), pinned directly under the section header. Family is
+                optional, so it is a real dashboard widget ('family', pinned in
+                lib/dashboardWidgets.ts): hidden from the Customize dashboard
+                screen or from its own X, never reordered. It also self-gates —
+                users with no family links, and any client that can't reach the
+                family tables, get nothing. */}
+            {!dashboardLayout.isHidden('family') && (
+              <FamilyHubCard onHide={() => dashboardLayout.setHidden('family', true)} />
+            )}
+
             {/* Debt summary — auto-updates from useDashboardData. Only renders
                 when the user is tracking at least one debt. Lets the user
                 flip avalanche/snowball per debt inline. */}
@@ -2970,21 +2980,6 @@ export default function DashboardScreen() {
               {/* Split Bills Card — taps through to /split-bill where the user
                   can create new bills or open one to mark paid. */}
               <SplitBillCard userId={user?.id} currencyCode={currencyCode} />
-
-              {/* Family — chores/requests card, relocated from the top of the
-                  dashboard into Your money (2026-08-17): money features live
-                  together, and the hero stays first. Self-gating like its
-                  monitoring sibling below. The grid is a wrapping row, so the
-                  card needs an explicit full-width basis or it collapses into
-                  a cell. */}
-              <View style={{ flexBasis: '100%' }}>
-                <FamilyCard />
-              </View>
-
-              {/* Family Monitoring — parent-side spending summaries for linked
-                  family members with monitoring consent. Self-gating, like
-                  FamilyCard above; renders null for non-parents. */}
-              <FamilyMonitorCard />
 
               {/* Money Profile — compact entry to the full archetype / baselines
                   / drift screen (replaces the old full-width card). */}

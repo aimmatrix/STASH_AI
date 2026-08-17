@@ -18,7 +18,7 @@ import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { useProStatus } from '../context/ProStatusContext';
 import type { UseDashboardLayout } from '../hooks/useDashboardLayout';
-import { getWidgetMeta } from '../lib/dashboardWidgets';
+import { getWidgetMeta, PINNED_WIDGET_IDS } from '../lib/dashboardWidgets';
 import type { DashboardWidgetId } from '../lib/dashboardWidgets';
 import { translateUiString } from '../lib/i18n/translationStore';
 
@@ -104,12 +104,51 @@ export function DashboardCustomizeModal({
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
-          {layout.order.map((id, index) => {
+          {/* Ordered stack, then the pinned group. `position` is null for a
+              pinned widget — it lives at a fixed spot on the dashboard, so it
+              gets the eye toggle and no move controls (see `pinnedSection` in
+              lib/dashboardWidgets.ts). */}
+          {renderRows(layout.order.map((id, index) => ({ id, index })))}
+
+          {PINNED_WIDGET_IDS.length > 0 && (
+            <>
+              <View style={styles.groupHeader}>
+                <Text style={styles.groupHeaderTitle}>
+                  {translateUiString('Fixed on the dashboard')}
+                </Text>
+                <Text style={styles.groupHeaderHint}>
+                  {translateUiString('These sit in their own spot and never move. Hide what you don’t use.')}
+                </Text>
+              </View>
+              {renderRows(PINNED_WIDGET_IDS.map((id) => ({ id, index: null })))}
+            </>
+          )}
+
+          {/* ── Divider + Reset ── */}
+          <View style={styles.divider} />
+          <Pressable
+            onPress={handleReset}
+            style={styles.resetBtn}
+            accessibilityLabel={translateUiString('Reset dashboard to default')}
+            accessibilityRole="button"
+          >
+            <Text style={styles.resetBtnText}>
+              {translateUiString('Reset to default')}
+            </Text>
+          </Pressable>
+        </ScrollView>
+      </View>
+    </Modal>
+  );
+
+  function renderRows(entries: { id: DashboardWidgetId; index: number | null }[]) {
+    return entries.map(({ id, index }) => {
             const meta = getWidgetMeta(id);
             if (!meta) return null;
 
             const Icon = meta.icon;
             const isHidden = layout.isHidden(id);
+            const pinned = index === null;
             const isFirst = index === 0;
             const isLast = index === layout.order.length - 1;
             // Only a RESOLVED non-Pro gets the PRO pill — viewerIsPro reads
@@ -162,6 +201,10 @@ export function DashboardCustomizeModal({
 
                 {/* Controls */}
                 <View style={styles.controls}>
+                  {/* Move controls — ordered widgets only. A pinned widget has
+                      no position to move, so it gets the eye toggle alone. */}
+                  {!pinned && (
+                  <>
                   {/* Pin to top */}
                   <Pressable
                     onPress={() => handleMoveToTop(id)}
@@ -206,6 +249,8 @@ export function DashboardCustomizeModal({
                       strokeWidth={2}
                     />
                   </Pressable>
+                  </>
+                  )}
 
                   {/* Eye toggle — or a paywall lock for Pro-gated widgets a free user can't show */}
                   {showProPill ? (
@@ -238,24 +283,8 @@ export function DashboardCustomizeModal({
                 </View>
               </View>
             );
-          })}
-
-          {/* ── Divider + Reset ── */}
-          <View style={styles.divider} />
-          <Pressable
-            onPress={handleReset}
-            style={styles.resetBtn}
-            accessibilityLabel={translateUiString('Reset dashboard to default')}
-            accessibilityRole="button"
-          >
-            <Text style={styles.resetBtnText}>
-              {translateUiString('Reset to default')}
-            </Text>
-          </Pressable>
-        </ScrollView>
-      </View>
-    </Modal>
-  );
+    });
+  }
 }
 
 // ─── Styles ───────────────────────────────────────────────────────────────────
@@ -303,6 +332,27 @@ const styles = StyleSheet.create({
   listContent: {
     paddingTop: 8,
     paddingBottom: 40,
+  },
+
+  /* ── Pinned group header ── */
+  groupHeader: {
+    paddingHorizontal: 16,
+    paddingTop: 22,
+    paddingBottom: 10,
+  },
+  groupHeaderTitle: {
+    fontSize: 12,
+    color: '#9CA3AF',
+    fontFamily: 'Inter_700Bold',
+    letterSpacing: 0.4,
+    textTransform: 'uppercase',
+    marginBottom: 3,
+  },
+  groupHeaderHint: {
+    fontSize: 11.5,
+    color: '#6B7280',
+    fontFamily: 'Inter_400Regular',
+    lineHeight: 16,
   },
 
   /* ── Widget row ── */
