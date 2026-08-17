@@ -55,9 +55,19 @@ export interface CheckinAlternative {
 }
 
 export interface CheckinAdvice {
+    /** 'fair' = honest verdict that the habit is good value and on budget —
+     *  the client leads with an affirmation instead of manufactured savings.
+     *  Anything else from the server normalizes to 'savings'. */
+    verdict: 'fair' | 'savings';
     alternatives: CheckinAlternative[];
     est_monthly_saving: number | null;
     summary: string;
+}
+
+/** Budget snapshot handed to the server so "you're on track" is grounded. */
+export interface CheckinBudgetContext {
+    monthly_income?: number;
+    safe_to_spend?: number;
 }
 
 export interface AtlasCheckin {
@@ -218,6 +228,7 @@ function toHttpUrlOrNull(value: unknown): string | null {
 /** Coerce whatever the proxy returned into a well-formed CheckinAdvice. */
 function normalizeAdvice(raw: unknown): CheckinAdvice {
     const src = (raw ?? {}) as {
+        verdict?: unknown;
         alternatives?: unknown;
         est_monthly_saving?: unknown;
         summary?: unknown;
@@ -242,6 +253,7 @@ function normalizeAdvice(raw: unknown): CheckinAdvice {
         : [];
 
     return {
+        verdict: src.verdict === 'fair' ? 'fair' : 'savings',
         alternatives,
         est_monthly_saving: toFiniteOrNull(src.est_monthly_saving),
         summary: typeof src.summary === 'string' ? src.summary : '',
@@ -297,7 +309,18 @@ export async function requestCheckinAdvice(
     >,
     items: CheckinItem[],
     language?: string,
+    budgetContext?: CheckinBudgetContext,
 ): Promise<CheckinAdvice> {
+    // Only forward positive finite numbers — the server treats the block as
+    // optional and a 0/NaN income would poison the fairness judgment.
+    const budget: CheckinBudgetContext = {};
+    if (budgetContext?.monthly_income != null && Number.isFinite(budgetContext.monthly_income) && budgetContext.monthly_income > 0) {
+        budget.monthly_income = budgetContext.monthly_income;
+    }
+    if (budgetContext?.safe_to_spend != null && Number.isFinite(budgetContext.safe_to_spend) && budgetContext.safe_to_spend > 0) {
+        budget.safe_to_spend = budgetContext.safe_to_spend;
+    }
+
     const { result, data } = await withCheckinTimeout(
         invokeGeminiProxyRaw('checkin_advise', {
             checkin: {
@@ -309,6 +332,7 @@ export async function requestCheckinAdvice(
             },
             items,
             ...(language ? { language } : {}),
+            ...(Object.keys(budget).length > 0 ? { budget_context: budget } : {}),
         }),
     );
 

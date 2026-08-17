@@ -2549,12 +2549,23 @@ export default function Chat() {
                 }
             }
 
-            const advice = await requestCheckinAdvice(checkin, items, language);
+            // Budget snapshot rides along so "you're on track" is a grounded
+            // judgment, not flattery. Reading via the ref-less state is fine
+            // here: context is loaded before the interview can start (the
+            // seed effect gates on it).
+            const advice = await requestCheckinAdvice(checkin, items, language, {
+                monthly_income: context?.monthlyIncome,
+                safe_to_spend: context?.safeToSpend,
+            });
 
             const parts: string[] = [];
+            // Honest coaching cuts both ways: when the verdict is that the
+            // habit is fair value and on budget, LEAD with the affirmation —
+            // the user should hear they're doing something right.
+            if (advice.verdict === 'fair') parts.push(t('checkin_fair_intro'));
             if (advice.summary) parts.push(advice.summary);
             if (advice.alternatives.length === 0) {
-                if (!advice.summary) parts.push(t('checkin_advice_empty'));
+                if (!advice.summary && advice.verdict !== 'fair') parts.push(t('checkin_advice_empty'));
             } else if (advice.est_monthly_saving != null && advice.est_monthly_saving > 0) {
                 parts.push(fillTokens(t('checkin_advice_saving'), {
                     '{amount}': checkinMoney(advice.est_monthly_saving, checkin.currency_code),
@@ -2579,6 +2590,7 @@ export default function Chat() {
             try {
                 track('checkin_advised', {
                     checkin_id: checkin.id,
+                    verdict: advice.verdict,
                     alternatives: advice.alternatives.length,
                     est_monthly_saving: advice.est_monthly_saving,
                 });
@@ -2617,7 +2629,7 @@ export default function Chat() {
         } finally {
             setSending(false);
         }
-    }, [appendCheckinBubble, showCheckinGate, endCheckinInterview, language, t]);
+    }, [appendCheckinBubble, showCheckinGate, endCheckinInterview, language, t, context]);
 
     /**
      * "Scan receipt" — the other half of the opener's offer. Reuses the
