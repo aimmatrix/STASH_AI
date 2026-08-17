@@ -7,6 +7,7 @@ import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
+import { SPRING } from '../lib/motion';
 
 const REVIEW_INPUT_ACCESSORY_ID = 'reviewQueueInput';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -219,8 +220,8 @@ export const ReviewQueue = () => {
                 } else if (event.translationY < -SWIPE_THRESHOLD) {
                     runOnJS(handleCreateRule)(currentCard);
                 } else {
-                    translateX.value = withSpring(0);
-                    translateY.value = withSpring(0);
+                    translateX.value = withSpring(0, SPRING.smooth);
+                    translateY.value = withSpring(0, SPRING.smooth);
                 }
             }
         });

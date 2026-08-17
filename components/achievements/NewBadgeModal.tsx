@@ -11,6 +11,7 @@ import Animated, {
     withSpring,
     withTiming
 } from 'react-native-reanimated';
+import { SPRING } from '../../lib/motion';
 import { supabase } from '../../lib/supabase';
 
 const { width, height } = Dimensions.get('window');
@@ -81,10 +82,13 @@ export const NewBadgeModal = () => {
 
         // 3. Slide Up Animation
         opacity.value = withTiming(1, { duration: 300 });
-        translateY.value = withSpring(0, { damping: 12, stiffness: 90 });
+        translateY.value = withSpring(0, SPRING.gentle);
         scale.value = withSequence(
             withTiming(1.2, { duration: 200 }),
-            withSpring(1, { damping: 10 })
+            // Was `{ damping: 10 }` alone, which inherited Reanimated's default
+            // stiffness of 900 and mass of 4 — a damping ratio of 0.08, so the
+            // badge rang visibly for seconds after the 1.2 overshoot.
+            withSpring(1, SPRING.bouncy)
         );
 
         // 4. Additional Haptic

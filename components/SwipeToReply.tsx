@@ -31,6 +31,7 @@ import Animated, {
     withSpring,
     Extrapolation,
 } from 'react-native-reanimated';
+import { SPRING } from '../lib/motion';
 
 export type SwipeDirection = 'left' | 'right';
 
@@ -93,7 +94,7 @@ export function SwipeToReply({
                     ? translateX.value >= threshold
                     : translateX.value <= -threshold;
             if (crossed) runOnJS(onReply)();
-            translateX.value = withSpring(0, { damping: 18, stiffness: 220 });
+            translateX.value = withSpring(0, SPRING.smooth);
             past.value = false;
         });
 

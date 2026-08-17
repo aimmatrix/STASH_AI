@@ -37,6 +37,7 @@ import {
     readSeenGoalInvites,
 } from '../lib/goalInviteStore';
 import { emitGoalsChanged } from '../lib/goals';
+import { SPRING } from '../lib/motion';
 import { respondToGoalInvite, type IncomingGoalInvite } from '../hooks/useGoalInvites';
 import { resolveDisplayName } from '../lib/userDisplay';
 import { translateUiString } from '../lib/i18n/translationStore';
@@ -82,8 +83,8 @@ export function GoalInviteCard() {
 
     const animateIn = useCallback(() => {
         opacity.value = withTiming(1, { duration: 220 });
-        scale.value = withSpring(1, { damping: 14, stiffness: 140 });
-        translateY.value = withSpring(0, { damping: 14, stiffness: 140 });
+        scale.value = withSpring(1, SPRING.gentle);
+        translateY.value = withSpring(0, SPRING.gentle);
     }, [opacity, scale, translateY]);
 
     const closeModal = useCallback((after?: () => void) => {
