@@ -179,11 +179,19 @@ interface MerchantBucket {
  *   6. Mean charge ≥ 8 (major currency units).
  *   7. NOT a subscription per subscriptionDetection.classifyRecurringMerchant —
  *      we check in about habits, never about Netflix.
+ *   8. Not in `excludeMerchantKeys` — merchants the user has already said "not
+ *      now" to. Keys are the same lowercased canonical form as
+ *      CheckinCandidate.merchantKey (and atlas_checkins.merchant), so the
+ *      caller can pass dismissed rows' `merchant` values straight through.
  *
  * Ranked by monthlyEstimate desc, then occurrences desc, then merchantKey asc
  * (deterministic — same input always yields the same order).
  */
-export function detectAtlasCheckins(txns: CheckinTxn[], now: Date): CheckinCandidate[] {
+export function detectAtlasCheckins(
+    txns: CheckinTxn[],
+    now: Date,
+    excludeMerchantKeys?: ReadonlySet<string>,
+): CheckinCandidate[] {
     const windowStart = new Date(now.getTime() - WINDOW_DAYS * 24 * 60 * 60 * 1000);
     const buckets = new Map<string, MerchantBucket>();
 
@@ -216,6 +224,10 @@ export function detectAtlasCheckins(txns: CheckinTxn[], now: Date): CheckinCandi
     const candidates: CheckinCandidate[] = [];
 
     for (const [key, bucket] of buckets.entries()) {
+        // "Not now" has to stick: a merchant the user already dismissed must not
+        // come back as the same candidate next cycle.
+        if (excludeMerchantKeys?.has(key)) continue;
+
         const occurrences = bucket.amounts.length;
         if (occurrences < MIN_OCCURRENCES) continue;
 
@@ -258,6 +270,10 @@ export function detectAtlasCheckins(txns: CheckinTxn[], now: Date): CheckinCandi
 }
 
 /** The single check-in worth sending this user, or null. */
-export function pickBestAtlasCheckin(txns: CheckinTxn[], now: Date): CheckinCandidate | null {
-    return detectAtlasCheckins(txns, now)[0] ?? null;
+export function pickBestAtlasCheckin(
+    txns: CheckinTxn[],
+    now: Date,
+    excludeMerchantKeys?: ReadonlySet<string>,
+): CheckinCandidate | null {
+    return detectAtlasCheckins(txns, now, excludeMerchantKeys)[0] ?? null;
 }

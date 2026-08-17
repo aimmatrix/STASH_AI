@@ -181,6 +181,12 @@ SELECT cron.schedule(
 --
 --   SELECT status_code, content FROM net._http_response ORDER BY created DESC LIMIT 5;
 --
+-- ORDERING — CLIENT FIRST, THEN THE SWITCH:
+--   Do NOT set ATLAS_CHECKIN_ENABLED=true until the app build that carries the
+--   `atlas_checkin` push-routing (union member + tap case in app/_layout.tsx)
+--   is live on the stores. Older builds no-op gracefully on the tap, but every
+--   push sent to them is a wasted (and confusing) notification.
+--
 -- Also required before the feature does anything (kill switch is OFF by default):
 --   supabase secrets set ATLAS_CHECKIN_ENABLED=true
 --   supabase secrets set ATLAS_CHECKIN_CRON_SECRET=<same secret the cron sends>

@@ -352,6 +352,63 @@ describe('boundary: transaction type', () => {
     });
 });
 
+// ─── Dismissed-merchant exclusion ─────────────────────────────────────────────
+//
+// "Not now" has to stick. The exclusion set holds merchantKey values — the same
+// lowercased canonical form stored in atlas_checkins.merchant — so the caller
+// can pass dismissed rows straight through without a translation step.
+
+describe('dismissed-merchant exclusion', () => {
+    const tesco = txns('TESCO STORES 3492', [
+        ['2026-06-06', 14.2],
+        ['2026-06-20', 16.1],
+        ['2026-07-04', 15.35],
+        ['2026-07-18', 13.9],
+    ]);
+    const waitrose = txns('WAITROSE', [
+        ['2026-06-27', 30],
+        ['2026-07-04', 32],
+        ['2026-07-11', 28.5],
+        ['2026-07-18', 31],
+    ]);
+
+    it('suppresses a dismissed merchant', () => {
+        expect(pickBestAtlasCheckin(tesco, NOW, new Set(['tesco']))).toBeNull();
+        expect(detectAtlasCheckins(tesco, NOW, new Set(['tesco']))).toHaveLength(0);
+    });
+
+    it('falls through to the next-best candidate instead of going silent', () => {
+        const both = [...tesco, ...waitrose];
+        // Waitrose outranks Tesco anyway, so dismiss the winner and expect Tesco.
+        expect(pickBestAtlasCheckin(both, NOW)?.merchantLabel).toBe('Waitrose');
+        const next = pickBestAtlasCheckin(both, NOW, new Set(['waitrose']));
+        expect(next?.merchantLabel).toBe('Tesco');
+    });
+
+    it('excludes on the canonical key, so bank noise cannot slip past it', () => {
+        // 'TESCO STORES 3492' and 'TESCO EXPRESS' both normalize to key 'tesco'.
+        const mixed = [
+            ...txns('TESCO STORES 3492', [['2026-06-06', 14.2], ['2026-06-20', 16.1]]),
+            ...txns('TESCO EXPRESS', [['2026-07-04', 15.35], ['2026-07-18', 13.9]]),
+        ];
+        expect(pickBestAtlasCheckin(mixed, NOW)).not.toBeNull();
+        expect(pickBestAtlasCheckin(mixed, NOW, new Set(['tesco']))).toBeNull();
+    });
+
+    it('the exclusion key matches the merchantKey the caller would have stored', () => {
+        const best = pickBestAtlasCheckin(tesco, NOW);
+        expect(best).not.toBeNull();
+        // Round-trip: feeding the emitted key back in must suppress it.
+        expect(pickBestAtlasCheckin(tesco, NOW, new Set([best!.merchantKey]))).toBeNull();
+    });
+
+    it('an unrelated or empty exclusion set changes nothing', () => {
+        expect(pickBestAtlasCheckin(tesco, NOW, new Set())?.merchantLabel).toBe('Tesco');
+        expect(pickBestAtlasCheckin(tesco, NOW, new Set(['greggs']))?.merchantLabel).toBe('Tesco');
+        expect(pickBestAtlasCheckin(tesco, NOW, undefined)?.merchantLabel).toBe('Tesco');
+    });
+});
+
 // ─── Tunables lock ────────────────────────────────────────────────────────────
 //
 // These constants are the product decision, not an implementation detail — the

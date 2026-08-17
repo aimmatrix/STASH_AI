@@ -48,6 +48,16 @@ const MAX_USERS_PER_RUN = 500;
 const CHECKIN_COOLDOWN_DAYS = 28;
 
 /**
+ * A pending/opened check-in older than this is swept to 'dismissed' at the top
+ * of each run. Without it a user who simply ignores the card accumulates
+ * permanent rows whose avg_amount / cadence snapshots have long gone stale.
+ *
+ * This SAME constant also bounds the dismissed-merchant exclusion below, and
+ * that coupling is load-bearing — see fetchDismissedMerchants.
+ */
+const STALE_CHECKIN_DAYS = 60;
+
+/**
  * merchant_nudge_log.category value written by THIS function.
  *
  * Safe because merchant_nudge_log has no unique constraint on (user_id, category)
@@ -367,6 +377,147 @@ async function fetchEligibleUsers(serviceClient: SupabaseClient, now: Date): Pro
     });
 }
 
+// ─── Stale check-in expiry ────────────────────────────────────────────────────
+
+/**
+ * One batched statement per run: sweep check-ins the user never acted on to
+ * 'dismissed' once they pass STALE_CHECKIN_DAYS.
+ *
+ * Deliberately GLOBAL rather than scoped to this run's cohort — users who are
+ * permanently opted out, or perpetually inside someone else's cooldown, never
+ * appear in a cohort and would otherwise keep their stale rows forever.
+ *
+ * Runs before the cohort is resolved. Ordering is safe: the 28-day cooldown
+ * keys off `created_at`, which this never touches.
+ */
+async function expireStaleCheckins(serviceClient: SupabaseClient, now: Date): Promise<number> {
+    const staleBefore = new Date(
+        now.getTime() - STALE_CHECKIN_DAYS * 24 * 60 * 60 * 1000,
+    ).toISOString();
+
+    const { data, error } = await serviceClient
+        .from('atlas_checkins')
+        .update({ status: 'dismissed' })
+        .in('status', ['pending', 'opened'])
+        .lt('created_at', staleBefore)
+        .select('id');
+
+    if (error) {
+        // Never fatal — an expiry miss costs tidiness, not correctness.
+        console.error('[atlas-checkin] stale expiry failed:', error.message);
+        return 0;
+    }
+    // NOTE: the UPDATE itself affects every matching row; PostgREST caps only
+    // the returned representation at 1000, so this count can under-report on a
+    // very large first sweep. It is a log line, not a control value.
+    const expired = data?.length ?? 0;
+    if (expired > 0) {
+        console.log(`[atlas-checkin] expired ${expired} stale pending/opened check-in(s)`);
+    }
+    return expired;
+}
+
+// ─── Dismissed-merchant exclusion ─────────────────────────────────────────────
+
+/**
+ * Per-user set of merchant keys the user has said "not now" to, so the next run
+ * doesn't serve the identical Tesco card again.
+ *
+ * The `created_at >= staleCutoff` filter is NOT an optimisation — it is what
+ * separates a real dismissal from an auto-expiry. expireStaleCheckins() writes
+ * the SAME 'dismissed' status (the table's CHECK constraint has no 'expired'
+ * value), and every row it touches is by definition older than
+ * STALE_CHECKIN_DAYS. Restricting to rows YOUNGER than that cutoff therefore
+ * guarantees every key here came from a deliberate user action, never from the
+ * sweep. Without it, merely ignoring a card would silently blacklist that
+ * merchant forever — "ignored" is not "declined".
+ *
+ * The side effect is that a genuine dismissal stops suppressing after
+ * STALE_CHECKIN_DAYS. That is the safe direction: re-asking about Tesco after
+ * two months is reasonable, permanently silencing a merchant on an ambiguous
+ * signal is not.
+ */
+async function fetchDismissedMerchants(
+    serviceClient: SupabaseClient,
+    userIds: string[],
+    now: Date,
+): Promise<Map<string, Set<string>>> {
+    const byUser = new Map<string, Set<string>>();
+    if (userIds.length === 0) return byUser;
+
+    const staleCutoff = new Date(
+        now.getTime() - STALE_CHECKIN_DAYS * 24 * 60 * 60 * 1000,
+    ).toISOString();
+
+    // Paged: dismissals accumulate over time and can pass 1000 rows across a
+    // 500-user cohort. A truncated set silently re-sends a dismissed card.
+    const rows = await fetchAllRows<{ user_id: string; merchant: string }>(
+        'atlas_checkins (dismissed)',
+        async (from, to) => {
+            const { data, error } = await serviceClient
+                .from('atlas_checkins')
+                .select('user_id, merchant')
+                .in('user_id', userIds)
+                .eq('status', 'dismissed')
+                .gte('created_at', staleCutoff)
+                .order('id')
+                .range(from, to);
+            return { data, error };
+        },
+    );
+
+    for (const row of rows) {
+        const set = byUser.get(row.user_id) ?? new Set<string>();
+        set.add(row.merchant);
+        byUser.set(row.user_id, set);
+    }
+    return byUser;
+}
+
+// ─── Analytics breadcrumb ─────────────────────────────────────────────────────
+
+/**
+ * Server-side PostHog capture.
+ *
+ * There is no shared analytics helper in _shared/ — the only server-side capture
+ * in the whole functions tree is a local helper in revenuecat-webhook/index.ts.
+ * This mirrors it exactly (same env var, same EU endpoint, same fail-soft
+ * semantics) rather than inventing new infra. The duplication is deliberate and
+ * should be resolved by extracting BOTH into _shared/analytics.ts as a separate
+ * change that can redeploy revenuecat-webhook.
+ *
+ * Fail-soft by contract: analytics must never cost a user their push. If
+ * POSTHOG_PROJECT_API_KEY is unset this is a silent no-op.
+ */
+async function captureAnalytics(
+    event: string,
+    distinctId: string,
+    props: Record<string, unknown>,
+): Promise<void> {
+    const apiKey = Deno.env.get('POSTHOG_PROJECT_API_KEY');
+    if (!apiKey) return;
+
+    try {
+        const res = await fetch('https://eu.posthog.com/capture/', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                api_key: apiKey,
+                event,
+                distinct_id: distinctId,
+                properties: props,
+            }),
+        });
+        if (!res.ok) {
+            const body = await res.text();
+            console.warn('[atlas-checkin] PostHog capture failed:', res.status, body);
+        }
+    } catch (e) {
+        console.warn('[atlas-checkin] PostHog capture error (continuing):',
+            e instanceof Error ? e.message : e);
+    }
+}
+
 // ─── Per-user push-token fetch ────────────────────────────────────────────────
 
 async function fetchPushTokensForUsers(
@@ -440,6 +591,8 @@ interface RunSummary {
     candidates: number;
     pushed: number;
     skipped: number;
+    /** Stale pending/opened rows swept to 'dismissed' this run. */
+    expired: number;
     errors: string[];
 }
 
@@ -448,8 +601,12 @@ interface RunSummary {
 async function runAtlasCheckinJob(serviceClient: SupabaseClient): Promise<RunSummary> {
     const now = new Date();
     const summary: RunSummary = {
-        enabled: true, scanned: 0, candidates: 0, pushed: 0, skipped: 0, errors: [],
+        enabled: true, scanned: 0, candidates: 0, pushed: 0, skipped: 0, expired: 0, errors: [],
     };
+
+    // Housekeeping first, and unconditionally — it is global, not cohort-scoped,
+    // so it must not be short-circuited by an empty cohort below.
+    summary.expired = await expireStaleCheckins(serviceClient, now);
 
     const eligibleUsers = await fetchEligibleUsers(serviceClient, now);
     summary.scanned = eligibleUsers.length;
@@ -457,6 +614,7 @@ async function runAtlasCheckinJob(serviceClient: SupabaseClient): Promise<RunSum
 
     const userIds = eligibleUsers.map((u) => u.user_id);
     const pushTokensByUser = await fetchPushTokensForUsers(serviceClient, userIds);
+    const dismissedByUser = await fetchDismissedMerchants(serviceClient, userIds, now);
 
     const windowStart = new Date(now.getTime() - TXN_WINDOW_DAYS * 24 * 60 * 60 * 1000).toISOString();
 
@@ -497,7 +655,9 @@ async function runAtlasCheckinJob(serviceClient: SupabaseClient): Promise<RunSum
             }),
         );
 
-        const candidate = pickBestAtlasCheckin(txns, now);
+        // Merchants this user already said "not now" to are excluded, so the
+        // next cycle doesn't serve the identical card again.
+        const candidate = pickBestAtlasCheckin(txns, now, dismissedByUser.get(user.user_id));
         if (!candidate) {
             summary.skipped += 1;
             continue;
@@ -553,6 +713,16 @@ async function runAtlasCheckinJob(serviceClient: SupabaseClient): Promise<RunSum
             const result = await sendPushAndReconcile(serviceClient, messages, 'atlas-checkin');
             if (result.okCount > 0) {
                 summary.pushed += 1;
+                // Server-side leg of the funnel: 'checkin_pushed' here, the
+                // open/answer/advise legs come from the client. distinct_id is
+                // the Supabase user id, matching revenuecat-webhook. Awaited so
+                // the isolate can't be torn down mid-flight, but it can never
+                // throw or undo a delivered push.
+                await captureAnalytics('checkin_pushed', user.user_id, {
+                    checkin_id: checkinId,
+                    merchant: candidate.merchantKey,
+                    cadence: candidate.cadence,
+                });
             } else {
                 // Nothing accepted (all dead tokens / ticket errors): undo both
                 // writes so next week retries cleanly.
@@ -571,7 +741,8 @@ async function runAtlasCheckinJob(serviceClient: SupabaseClient): Promise<RunSum
 
     console.log(
         `[atlas-checkin] scanned=${summary.scanned} candidates=${summary.candidates} ` +
-        `pushed=${summary.pushed} skipped=${summary.skipped} errors=${summary.errors.length}`,
+        `pushed=${summary.pushed} skipped=${summary.skipped} expired=${summary.expired} ` +
+        `errors=${summary.errors.length}`,
     );
     return summary;
 }
@@ -598,7 +769,7 @@ Deno.serve(async (req: Request) => {
         const message = getErrorMessage(err);
         console.error('[atlas-checkin] run failed:', message);
         return json(
-            { enabled: true, scanned: 0, candidates: 0, pushed: 0, skipped: 0, errors: [message] },
+            { enabled: true, scanned: 0, candidates: 0, pushed: 0, skipped: 0, expired: 0, errors: [message] },
             500,
             req,
         );
