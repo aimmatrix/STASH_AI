@@ -3,10 +3,11 @@
 // Sends a push notification to the OTHER side of a family_links pair when
 // something happens to a family_chores row (created / submitted / approved /
 // declined / requested / gift), or when the link itself changes state
-// (joined, and the Family Monitoring consent handshake). Caller must be
-// authenticated AND must be the side of the link that legitimately triggers
-// that event — a member cannot fire "approved", a parent cannot fire
-// "submitted", and only the member can accept or decline monitoring.
+// (joined, the friend→family request, and the Family Monitoring consent
+// handshake). Caller must be authenticated AND must be the side of the link
+// that legitimately triggers that event — a member cannot fire "approved", a
+// parent cannot fire "submitted", and only the member can accept or decline
+// monitoring.
 //
 // Copy is English-only server-side on purpose: the client renders its own
 // localised copy in-app, the push body is the only place the server speaks.
@@ -164,12 +165,13 @@ function buildCopy(event: ChoreEvent, chore: ChoreRow): { title: string; body: s
                 body: `${choreTitle} was cancelled`,
             };
         case 'joined':
+        case 'link_requested':
         case 'monitor_requested':
         case 'monitor_accepted':
         case 'monitor_declined':
         case 'monitor_stopped':
             // Unreachable — link-level events take the link-only path and get
-            // their copy from buildMonitorCopy / the 'joined' branch inline.
+            // their copy from buildMonitorCopy / the inline branches.
             return { title: 'Family connected 🎉', body: 'Your invite was accepted' };
     }
 }
