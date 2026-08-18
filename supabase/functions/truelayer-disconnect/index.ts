@@ -19,8 +19,8 @@ import {
 } from '../_shared/auth.ts';
 
 const ALLOWED_ORIGINS = [
-    'https://stashai.app',
-    'https://www.stashai.app',
+    'https://stashai.co.uk',
+    'https://www.stashai.co.uk',
     'http://localhost:8081',
     'http://localhost:19006',
 ];

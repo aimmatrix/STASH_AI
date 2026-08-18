@@ -1,10 +1,10 @@
 // app/join/[code].tsx
 //
 // Universal-link landing route. The canonical share URL is
-// `https://stashai.app/join/<CODE>?k=split|goal`. iOS Universal Links and
+// `https://stashai.co.uk/join/<CODE>?k=split|goal`. iOS Universal Links and
 // Android App Links open this directly inside the app; for users without
 // the app installed it's served as a small web landing page by the
-// stashai.app marketing site.
+// stashai.co.uk marketing site.
 //
 // Once we're in the app, we just forward to the kind-specific join route:
 //   /join-split/<CODE>   (split bill)

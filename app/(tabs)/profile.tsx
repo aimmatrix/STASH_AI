@@ -402,7 +402,7 @@ export default function Profile() {
             avatarUrl: avatarUrl ?? null,
             isVerified,
             isPro: viewerIsPro,
-            profileUrl: `stash.astraai.co.uk/u/${username ?? ''}`,
+            profileUrl: `stashai.co.uk/u/${username ?? ''}`,
         }),
         [nickname, username, avatarUrl, isVerified, viewerIsPro],
     );

@@ -12,7 +12,7 @@ import { AuthError, authErrorResponse, requireAuthenticatedUser } from '../_shar
 import { markParticipantPaid } from '../_shared/splitLedger.ts';
 import { ocrAmountWithinTolerance } from '../_shared/splitLedgerPure.ts';
 
-const ALLOWED_ORIGINS = ['https://stashai.app', 'https://www.stashai.app', 'http://localhost:8081', 'http://localhost:19006'];
+const ALLOWED_ORIGINS = ['https://stashai.co.uk', 'https://www.stashai.co.uk', 'http://localhost:8081', 'http://localhost:19006'];
 const PROOF_BUCKET = 'split-bill-proofs';
 
 function getCorsHeaders(req?: Request) {

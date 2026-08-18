@@ -4,7 +4,7 @@
 import { AuthError, authErrorResponse, requireAuthenticatedUser } from '../_shared/auth.ts';
 import { decryptToken } from '../_shared/cryptoTokens.ts';
 
-const ALLOWED_ORIGINS = ['https://stashai.app', 'https://www.stashai.app', 'http://localhost:8081', 'http://localhost:19006'];
+const ALLOWED_ORIGINS = ['https://stashai.co.uk', 'https://www.stashai.co.uk', 'http://localhost:8081', 'http://localhost:19006'];
 function getCorsHeaders(req?: Request) {
     const origin = req?.headers.get('Origin') ?? '';
     const allowedOrigin = ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0];

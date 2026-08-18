@@ -38,8 +38,8 @@ import {
 } from '../_shared/expoPush.ts';
 
 const ALLOWED_ORIGINS = [
-    'https://stashai.app',
-    'https://www.stashai.app',
+    'https://stashai.co.uk',
+    'https://www.stashai.co.uk',
     'http://localhost:8081',
     'http://localhost:19006',
 ];
@@ -47,8 +47,8 @@ const ALLOWED_ORIGINS = [
 const RESEND_API_URL = 'https://api.resend.com/emails';
 // Sender + reply identity for the email arm. Overridable via env so the human
 // can point it at whatever sending domain they verify in Resend.
-const DEFAULT_EMAIL_FROM = 'Stash <hello@stash.astraai.co.uk>';
-const APP_OPEN_URL = 'https://stash.astraai.co.uk';
+const DEFAULT_EMAIL_FROM = 'Stash <hello@stashai.co.uk>';
+const APP_OPEN_URL = 'https://stashai.co.uk';
 
 function buildEmailCtaUrl(touchKey: string): string {
     const params = new URLSearchParams({

@@ -29,7 +29,8 @@
       "bundleIdentifier": "com.ammadd04.stashai",
       "buildNumber": "107",
       "associatedDomains": [
-        "applinks:stash.astraai.co.uk"
+        "applinks:stash.astraai.co.uk",
+        "applinks:stashai.co.uk"
       ],
       "privacyManifests": {
         "NSPrivacyTracking": false,
@@ -179,6 +180,11 @@
               "scheme": "https",
               "host": "stash.astraai.co.uk",
               "pathPrefix": "/join"
+            },
+            {
+              "scheme": "https",
+              "host": "stashai.co.uk",
+              "pathPrefix": "/join"
             }
           ],
           "category": [
@@ -194,6 +200,11 @@
               "scheme": "https",
               "host": "stash.astraai.co.uk",
               "pathPrefix": "/add-friend"
+            },
+            {
+              "scheme": "https",
+              "host": "stashai.co.uk",
+              "pathPrefix": "/add-friend"
             }
           ],
           "category": [
@@ -208,6 +219,11 @@
             {
               "scheme": "https",
               "host": "stash.astraai.co.uk",
+              "pathPrefix": "/reset-password"
+            },
+            {
+              "scheme": "https",
+              "host": "stashai.co.uk",
               "pathPrefix": "/reset-password"
             }
           ],

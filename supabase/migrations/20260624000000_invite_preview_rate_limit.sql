@@ -1,7 +1,7 @@
 -- Invite-preview rate limiting (2026-06-24)
 --
 -- Backs the PUBLIC `invite-preview` edge function (no auth — called from the
--- marketing-site landing pages stash.astraai.co.uk/join|add-friend). The
+-- marketing-site landing pages stashai.co.uk/join|add-friend). The
 -- function returns non-sensitive invite context (inviter nickname, goal/bill
 -- title) by invite code, so the abuse vector is code enumeration to harvest
 -- titles. A per-IP, per-minute counter keeps that in check. Only the

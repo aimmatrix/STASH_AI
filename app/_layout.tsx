@@ -915,7 +915,7 @@ export default function RootLayout() {
         return;
       }
 
-      // Universal invite links — both the new https://stashai.app/join/<CODE>
+      // Universal invite links — both the new https://stashai.co.uk/join/<CODE>
       // form and the legacy stashai://join-{split,goal}/<CODE> schemes. The
       // parser tells us which kind it is so we stash the right pending key
       // and let Expo Router's own Linking listener navigate the user to the
@@ -932,7 +932,7 @@ export default function RootLayout() {
       }
 
       // Referral capture (growth plan #6): stash the ?ref code from an add-friend
-      // link (scheme stashai://add-friend/... or universal stash.astraai.co.uk/
+      // link (scheme stashai://add-friend/... or universal stashai.co.uk/
       // add-friend/...) so it survives even if route mounting is delayed by an
       // auth redirect. The add-friend screen also captures on mount; first valid
       // code wins, so this is safe. Do NOT return — expo-router still routes the

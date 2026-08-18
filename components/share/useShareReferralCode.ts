@@ -7,7 +7,7 @@
 // cards with the previous user's code (referral rewards would misattribute).
 //
 // Renders as null until the code loads so cards fall back to a plain
-// "stashai.app" watermark (no blank placeholder flicker) — see
+// "stashai.co.uk" watermark (no blank placeholder flicker) — see
 // ShareCardWatermark.
 
 import { useEffect, useState } from 'react';

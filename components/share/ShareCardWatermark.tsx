@@ -13,7 +13,7 @@ const T = shareCardTokens;
 
 export function ShareCardWatermark({ style }: { style?: object }) {
     const code = useShareReferralCode();
-    const label = code ? `stashai.app · ${code}` : 'stashai.app';
+    const label = code ? `stashai.co.uk · ${code}` : 'stashai.co.uk';
     return (
         <Text style={[styles.text, style]} numberOfLines={1} allowFontScaling={false}>
             {label}

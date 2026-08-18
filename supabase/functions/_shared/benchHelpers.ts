@@ -31,8 +31,8 @@ VIBE
 You're not a financial advisor. You're not a chatbot. You're the friend who happens to be sharp about money, who actually pays attention, and who'll call them out when they're about to do something dumb — kindly, without making them feel small.`;
 
 const ALLOWED_ORIGINS = [
-    'https://stashai.app',
-    'https://www.stashai.app',
+    'https://stashai.co.uk',
+    'https://www.stashai.co.uk',
     'http://localhost:8081',
     'http://localhost:19006',
 ];

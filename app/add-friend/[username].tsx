@@ -1,7 +1,7 @@
 // app/add-friend/[username].tsx
 //
 // Receiver screen for shared profile links. Opened when the user taps a
-// stashai:///add-friend/<username> deep link (or the https://stashai.app/u/<username>
+// stashai:///add-friend/<username> deep link (or the https://stashai.co.uk/u/<username>
 // universal link via the parser in app/_layout.tsx).
 //
 // Looks up the target user via find_user_by_username, shows their public

@@ -40,7 +40,7 @@ arm (Resend) is **inert until you provide a key**.
 1. **Secrets** (Supabase → Edge Functions → Secrets). `TRUELAYER_CRON_SECRET` is
    already set (shared cron secret). Optional:
    - `RESEND_API_KEY` — enables the email arm (until set, email is a no-op).
-   - `LIFECYCLE_EMAIL_FROM` — defaults to `Stash <hello@stash.astraai.co.uk>`; must be
+   - `LIFECYCLE_EMAIL_FROM` — defaults to `Stash <hello@stashai.co.uk>`; must be
      a **domain you've verified in Resend**.
    - `LIFECYCLE_UNSUB_SECRET` — HMAC key for unsubscribe links; falls back to
      `TRUELAYER_CRON_SECRET` if unset (fine).

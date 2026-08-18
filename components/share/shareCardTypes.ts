@@ -22,7 +22,7 @@ export interface ShareCardData {
     isVerified: boolean;
     /** Renders the gold PRO pill. */
     isPro: boolean;
-    /** Public profile URL, e.g. stash.astraai.co.uk/u/ammad (no scheme). */
+    /** Public profile URL, e.g. stashai.co.uk/u/ammad (no scheme). */
     profileUrl: string;
 }
 

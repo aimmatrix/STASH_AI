@@ -4,7 +4,7 @@
 //
 // - deepLink (stashai://add-friend/<u>?ref=): opens the app directly when it's
 //   already installed (expo-router routes it to app/add-friend/[username].tsx).
-// - webLink (https://stash.astraai.co.uk/add-friend/<u>?ref=): the human-tappable
+// - webLink (https://stashai.co.uk/add-friend/<u>?ref=): the human-tappable
 //   link embedded in the share message. It uses the app's REGISTERED
 //   universal-link host on the add-friend route path so it deep-links into the
 //   app. For this to open the app, the marketing-site AASA
@@ -22,6 +22,6 @@ export function buildAddFriendLinks(
   const ref = referralCode ? `?ref=${encodeURIComponent(referralCode)}` : '';
   return {
     deepLink: `stashai://add-friend/${u}${ref}`,
-    webLink: `https://stash.astraai.co.uk/add-friend/${u}${ref}`,
+    webLink: `https://stashai.co.uk/add-friend/${u}${ref}`,
   };
 }

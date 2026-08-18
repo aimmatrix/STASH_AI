@@ -18,9 +18,10 @@
 import { AuthError, authErrorResponse, requireBenchAdmin } from '../_shared/auth.ts';
 
 const ALLOWED_ORIGINS = [
+    'https://stashai.co.uk',
+    'https://www.stashai.co.uk',
+    // Legacy host — kept so links already shared keep resolving.
     'https://stash.astraai.co.uk',
-    'https://stashai.app',
-    'https://www.stashai.app',
     'http://localhost:8081',
     'http://localhost:19006',
 ];

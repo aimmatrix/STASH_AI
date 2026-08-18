@@ -587,7 +587,7 @@ function SharedGoalDetailScreen() {
         Share.share({
             // message shown on all platforms; url is iOS-only tappable link.
             // Universal Link: installed app opens directly; non-installed
-            // recipients land on the stash.astraai.co.uk/join landing page.
+            // recipients land on the stashai.co.uk/join landing page.
             message: `Join my "${goal.name}" savings goal on Stash! 🎯\n\nUse invite code: ${goal.invite_code}\n\nOr tap to join directly: ${shareUrl}`,
             ...(Platform.OS !== 'web' && { url: shareUrl }),
         }).catch(() => {}); // non-fatal: web may reject if share is already in progress

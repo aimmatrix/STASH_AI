@@ -1,6 +1,6 @@
-# stash.astraai.co.uk marketing site
+# stashai.co.uk marketing site
 
-Static landing page + Universal Link verification files for `stash.astraai.co.uk`.
+Static landing page + Universal Link verification files for `stashai.co.uk`.
 
 ## What's here
 
@@ -19,9 +19,9 @@ marketing-site/
 
 ## Why this exists
 
-`app.json` declares `applinks:stash.astraai.co.uk` (iOS) and an `autoVerify` intent
+`app.json` declares `applinks:stashai.co.uk` (iOS) and an `autoVerify` intent
 filter for `/join` (Android). Neither platform will actually open the app
-for `https://stash.astraai.co.uk/join/<CODE>` links until the two `.well-known`
+for `https://stashai.co.uk/join/<CODE>` links until the two `.well-known`
 files below are live at the right URLs with the right MIME type. Until
 then we fall back to the legacy `stashai://join-{split,goal}/<CODE>`
 custom scheme — works in-app, but link previews and pasted links degrade.
@@ -73,7 +73,7 @@ npx vercel --prod
 ```
 
 Then in the Vercel dashboard: **Project → Settings → Domains → Add
-`stash.astraai.co.uk`**.
+`stashai.co.uk`**.
 
 ### Netlify
 
@@ -83,7 +83,7 @@ npx netlify-cli deploy --prod
 ```
 
 Or connect this folder via Git → Netlify dashboard → **Domain settings**
-→ point `stash.astraai.co.uk` at the deploy.
+→ point `stashai.co.uk` at the deploy.
 
 ### Cloudflare Pages
 
@@ -92,7 +92,7 @@ Push `marketing-site/` to a GitHub repo, then:
   → **Pages** → **Connect to Git**
 - Build settings: framework preset **None**, build command empty,
   publish directory **`/`** (root of the connected folder).
-- Add custom domain `stash.astraai.co.uk`.
+- Add custom domain `stashai.co.uk`.
 
 ## Verify after deploy
 
@@ -100,12 +100,12 @@ After DNS is pointed at the host:
 
 ```bash
 # AASA must return 200, Content-Type: application/json, no redirect
-curl -I https://stash.astraai.co.uk/.well-known/apple-app-site-association
-curl    https://stash.astraai.co.uk/.well-known/apple-app-site-association
+curl -I https://stashai.co.uk/.well-known/apple-app-site-association
+curl    https://stashai.co.uk/.well-known/apple-app-site-association
 
 # assetlinks.json
-curl -I https://stash.astraai.co.uk/.well-known/assetlinks.json
-curl    https://stash.astraai.co.uk/.well-known/assetlinks.json
+curl -I https://stashai.co.uk/.well-known/assetlinks.json
+curl    https://stashai.co.uk/.well-known/assetlinks.json
 ```
 
 Both should show `Content-Type: application/json` and return the file
@@ -114,13 +114,13 @@ contents (not a redirect to the index page).
 Then use Apple's and Google's validators:
 
 - Apple: https://search.developer.apple.com/appsearch-validation-tool/
-  (enter `stash.astraai.co.uk`)
+  (enter `stashai.co.uk`)
 - Google: https://developers.google.com/digital-asset-links/tools/generator
-  (enter `stash.astraai.co.uk`, `com.ammadd04.stashai`, the SHA-256)
+  (enter `stashai.co.uk`, `com.ammadd04.stashai`, the SHA-256)
 
 ## End-to-end test (after deploy)
 
-1. **iOS Safari long-press**: copy a link like `https://stash.astraai.co.uk/join/ABC123?k=split`
+1. **iOS Safari long-press**: copy a link like `https://stashai.co.uk/join/ABC123?k=split`
    into iMessage. Long-press the bubble. The first action should read
    **"Open in Stash AI"**, not "Open in Safari".
 2. **Android Chrome tap**: tap the same link. The app should open
@@ -133,7 +133,7 @@ Then use Apple's and Google's validators:
 
 ## DNS
 
-Add a CNAME for `stash.astraai.co.uk` pointing at the host
+Add a CNAME for `stashai.co.uk` pointing at the host
 (Vercel: `cname.vercel-dns.com`). Vercel/Netlify both autoprovision
 SSL via Let's Encrypt — wait ~5 minutes after the DNS change before
 re-testing.

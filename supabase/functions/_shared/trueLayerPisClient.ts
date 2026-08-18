@@ -287,7 +287,7 @@ function defaultPaymentUser(): PisUser {
     return {
         id: crypto.randomUUID(),
         name: 'Stash AI User',
-        email: Deno.env.get('TRUELAYER_PIS_DEFAULT_USER_EMAIL') ?? 'payments@stashai.app',
+        email: Deno.env.get('TRUELAYER_PIS_DEFAULT_USER_EMAIL') ?? 'payments@stashai.co.uk',
     };
 }
 

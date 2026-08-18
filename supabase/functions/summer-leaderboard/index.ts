@@ -16,9 +16,10 @@ import { AuthError, authErrorResponse, requireAuthenticatedUser } from '../_shar
 import { londonDayKey, parseSummerConfig, seasonWeekNumber, weekKeyFor } from '../_shared/summerLogic.ts';
 
 const ALLOWED_ORIGINS = [
+    'https://stashai.co.uk',
+    'https://www.stashai.co.uk',
+    // Legacy host — kept so links already shared keep resolving.
     'https://stash.astraai.co.uk',
-    'https://stashai.app',
-    'https://www.stashai.app',
     'http://localhost:8081',
     'http://localhost:19006',
 ];

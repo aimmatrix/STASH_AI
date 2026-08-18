@@ -40,7 +40,7 @@ jest.mock('../lib/i18n/translationStore', () => ({ translateUiString: (s: string
 jest.mock('../lib/shareProfile', () => ({
   buildAddFriendLinks: (username: string, code?: string | null) => ({
     deepLink: `stashai://add-friend/${username}${code ? `?ref=${code}` : ''}`,
-    webLink: `https://stash.astraai.co.uk/add-friend/${username}${code ? `?ref=${code}` : ''}`,
+    webLink: `https://stashai.co.uk/add-friend/${username}${code ? `?ref=${code}` : ''}`,
   }),
 }));
 

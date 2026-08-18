@@ -1,7 +1,7 @@
 // app/join-challenge/[code].tsx
 //
 // Invite landing route — shows what the challenge is, then in / not now.
-// Reached via https://stash.astraai.co.uk/join/<CODE>?k=challenge, the legacy
+// Reached via https://stashai.co.uk/join/<CODE>?k=challenge, the legacy
 // stashai://join-challenge/<CODE> scheme, or the challenge-invite push.
 //
 // Same shape as app/join-split/[code].tsx and for the same reason: RLS on

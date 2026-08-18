@@ -5,8 +5,8 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import Stripe from 'https://esm.sh/stripe@14.19.0?target=deno';
 
 const ALLOWED_ORIGINS = [
-    'https://stashai.app',
-    'https://www.stashai.app',
+    'https://stashai.co.uk',
+    'https://www.stashai.co.uk',
     'http://localhost:8081',
     'http://localhost:19006',
 ];

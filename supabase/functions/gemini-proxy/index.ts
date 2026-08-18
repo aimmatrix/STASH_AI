@@ -114,8 +114,8 @@ const PRO_ACTIONS = new Set<string>([
 ]);
 
 const ALLOWED_ORIGINS = [
-    'https://stashai.app',
-    'https://www.stashai.app',
+    'https://stashai.co.uk',
+    'https://www.stashai.co.uk',
     'http://localhost:8081',  // Expo dev
     'http://localhost:19006', // Expo web
 ];
