@@ -808,15 +808,15 @@ export default function Profile() {
                         <Text style={styles.rowLabel}>Frequently asked questions</Text>
                         <ChevronRight size={18} color={C.fainter} strokeWidth={2.5} />
                     </Pressable>
-                    <Pressable ph-label="profile.help" style={[styles.footerRow, styles.footerDivider]} onPress={() => Linking.openURL(LEGAL_URLS.support)} accessibilityRole="link" accessibilityLabel="Help and feedback">
+                    <Pressable ph-label="profile.help" style={[styles.footerRow, styles.footerDivider]} onPress={() => Linking.openURL(LEGAL_URLS.support).catch(() => {})} accessibilityRole="link" accessibilityLabel="Help and feedback">
                         <Text style={styles.rowLabel}>Help & feedback</Text>
                         <ChevronRight size={18} color={C.fainter} strokeWidth={2.5} />
                     </Pressable>
-                    <Pressable style={[styles.footerRow, styles.footerDivider]} onPress={() => Linking.openURL(LEGAL_URLS.privacy)} accessibilityRole="link" accessibilityLabel="Privacy policy">
+                    <Pressable style={[styles.footerRow, styles.footerDivider]} onPress={() => Linking.openURL(LEGAL_URLS.privacy).catch(() => {})} accessibilityRole="link" accessibilityLabel="Privacy policy">
                         <Text style={styles.rowLabel}>Privacy policy</Text>
                         <ChevronRight size={18} color={C.fainter} strokeWidth={2.5} />
                     </Pressable>
-                    <Pressable style={styles.footerRow} onPress={() => Linking.openURL(LEGAL_URLS.terms)} accessibilityRole="link" accessibilityLabel="Terms of service">
+                    <Pressable style={styles.footerRow} onPress={() => Linking.openURL(LEGAL_URLS.terms).catch(() => {})} accessibilityRole="link" accessibilityLabel="Terms of service">
                         <Text style={styles.rowLabel}>Terms of service</Text>
                         <ChevronRight size={18} color={C.fainter} strokeWidth={2.5} />
                     </Pressable>
