@@ -1123,7 +1123,12 @@ export const getAtlasResponse = async (
                     name: c.name,
                     network: c.network ?? 'other',
                     is_manual: c.is_manual,
-                    last4: c.last4,
+                    // last4 is deliberately NOT sent to the model. Card/account
+                    // last-four digits are a payment identifier and add nothing
+                    // the prompt actually needs — Atlas is instructed to match
+                    // cards by name/network/institution, never by last4. Keeping
+                    // it out of the outbound payload is what lets the privacy
+                    // policy say no card identifiers reach the AI provider.
                     currency: cardCs,
                     balance: c.balance_minor != null ? formatBalance(c.balance_minor, cardCs) : null,
                     credit_limit: c.credit_limit_minor != null ? formatBalance(c.credit_limit_minor, cardCs) : null,
@@ -1149,7 +1154,7 @@ export const getAtlasResponse = async (
             account_type: a.account_type ?? 'OTHER',
             institution: a.institution,
             is_manual: a.is_manual,
-            last4: a.last4,
+            // last4 intentionally omitted — see the credit-card map above.
             currency: a.currency,
             balance: a.balance_minor != null ? formatBalance(a.balance_minor, a.currency) : null,
         })),
@@ -1162,7 +1167,7 @@ export const getAtlasResponse = async (
                 network: d.network ?? 'other',
                 institution: d.institution,
                 is_manual: d.is_manual,
-                last4: d.last4,
+                // last4 intentionally omitted — see the credit-card map above.
                 currency: cardCs,
                 balance: d.balance_minor != null ? formatBalance(d.balance_minor, cardCs) : null,
                 available_balance: d.available_balance_minor != null ? formatBalance(d.available_balance_minor, cardCs) : null,

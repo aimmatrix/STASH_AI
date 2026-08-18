@@ -21,7 +21,7 @@ This Privacy Notice for Stash AI ('we', 'us', or 'our') describes how and why we
 
 **How do we process your information?** We use your data to provide the app's features, generate AI-powered insights, send notifications, and keep your account secure.
 
-**Who do we share your data with?** We share data only with the essential service providers that power the app: Supabase (database and authentication), RevenueCat (subscription management), Apple (in-app purchases), Google Cloud AI / Gemini (AI insights), Sentry (crash reporting), and PostHog (analytics).
+**Who do we share your data with?** We share data only with the essential service providers that power the app: Supabase (database and authentication), RevenueCat (subscription management), Apple (in-app purchases), Google Cloud AI / Gemini (AI insights), Groq and OpenAI (voice transcription and read-aloud speech), Sentry (crash reporting), and PostHog (analytics).
 
 **How do we keep your data safe?** We use bank-grade encryption, biometric authentication (Face ID / Touch ID), and secure cloud infrastructure via Supabase.
 
@@ -77,7 +77,7 @@ If you subscribe to Stash AI Premium, payment is processed through Apple In-App 
 - **Calendar access** — used to track your payday cycle and upcoming bills. You can revoke this in your device settings at any time.
 - **Push notifications** — used to alert you about budget limits, upcoming bills, and payday reminders. You can turn these off in your device settings at any time.
 - **Face ID / Touch ID** — used for biometric login to keep your account secure. Biometric data is processed entirely on your device and never sent to our servers.
-- **Microphone (optional)** — used only when you tap the microphone button in the Atlas chat to dictate a message. Audio is streamed to OpenAI's Whisper speech-to-text API via our secure edge function, transcribed once, and discarded — it is not retained by us or by OpenAI for model training. You can revoke microphone access in your device settings at any time without losing any other functionality.
+- **Microphone (optional)** — used only when you tap the microphone button in the Atlas chat to dictate a message. Audio is streamed via our secure edge function to a speech-to-text provider, transcribed once, and discarded. We use **Groq** (Whisper large v3 Turbo) as the primary transcription provider and fall back to **OpenAI** (Whisper) if Groq is unavailable, so a given clip may be processed by either. Neither provider retains the audio after transcription or uses it to train models. You can revoke microphone access in your device settings at any time without losing any other functionality.
 - **Photo library (optional)** — used only if you choose to set a profile picture. The image you pick is uploaded to our Supabase storage; the rest of your photo library is never read.
 
 **Crash and Performance Data:**
@@ -121,7 +121,8 @@ We do not sell your personal data. We share data only with the following essenti
 | RevenueCat | Subscription management and entitlement verification | https://www.revenuecat.com/privacy |
 | Apple | In-app purchase payment processing | https://www.apple.com/legal/privacy/ |
 | Google Cloud AI (Gemini) | Powers the Atlas AI assistant and spending insights | https://policies.google.com/privacy |
-| OpenAI (Whisper API) | Optional speech-to-text for the Atlas voice-input button (audio sent only when you tap the microphone, then discarded — never used for model training) | https://openai.com/policies/privacy-policy |
+| Groq (Whisper API) | Primary speech-to-text for the Atlas voice-input button and Solon voice calls (audio sent only when you speak, then discarded — never used for model training) | https://groq.com/privacy-policy/ |
+| OpenAI (Whisper API + Text-to-Speech API) | Fallback speech-to-text when Groq is unavailable, and the text-to-speech voice used for Atlas read-aloud and Solon voice replies (the reply text Stash generates is sent to produce the audio) | https://openai.com/policies/privacy-policy |
 | Sentry | Anonymised crash reporting and error tracking | https://sentry.io/privacy/ |
 | Expo / EAS | Push notification delivery and OTA update infrastructure | https://expo.dev/privacy |
 | PostHog | Product analytics and feature usage tracking | https://posthog.com/privacy |
@@ -134,9 +135,20 @@ We may also share your information if required by law or in connection with a bu
 
 Yes. Stash AI includes Atlas, an AI-powered financial assistant. Atlas uses Google Cloud AI (Gemini) to analyse your spending patterns and generate personalised insights and recommendations.
 
-When you use Atlas, your financial data (such as transaction history and budget information) is sent to Google Cloud AI for processing. This is done securely and in accordance with our agreement with Google. We do not use your data to train AI models, and per our agreements with Google (Gemini) and OpenAI (Whisper) neither provider uses API content to train their models. You must not input sensitive personal information unrelated to your finances (such as health or identity data) into the Atlas chat.
+When you use Atlas, your financial data is sent to Google Cloud AI for processing. So that Atlas can answer questions about your actual money, this includes:
 
-If you choose to use the **voice input** button in the Atlas chat, the audio clip is streamed to OpenAI's Whisper speech-to-text API via our secure edge function for transcription only. We do not store the audio, and OpenAI does not retain it after transcription. You can use Atlas without voice input by simply typing your message — denying the microphone permission has no other effect on the app.
+- your **first name**, so Atlas can address you naturally;
+- **merchant names** and categories from your transactions, and your typical spend at places you visit repeatedly;
+- **account, card and goal names**, the **card network** (Visa, Mastercard, Amex), and the **name of the bank or institution** holding each account;
+- balances, credit limits, utilisation, statement and due dates, budgets, income and savings figures.
+
+We deliberately do **not** send: your surname, email address, postal address, phone number, date of birth, bank account numbers, sort codes, full card numbers, or card and account **last-four digits**. We do not send your Stash account identifier or any advertising identifier.
+
+This is done securely and in accordance with our agreement with Google. We do not use your data to train AI models, and per our agreements with Google (Gemini), Groq and OpenAI, none of these providers uses API content to train their models. You must not input sensitive personal information unrelated to your finances (such as health or identity data) into the Atlas chat.
+
+If you choose to use the **voice input** button in the Atlas chat, or speak to Solon on a voice call, the audio clip is streamed via our secure edge function for transcription only — to **Groq** (our primary provider), or to **OpenAI** if Groq is unavailable. We do not store the audio, and neither provider retains it after transcription.
+
+If you use **read-aloud** or a Solon voice call, the reply text that Stash has generated for you is sent to **OpenAI's text-to-speech API** to synthesise the spoken audio. That text can include your first name and figures drawn from your finances, because it is the same answer shown on screen. You can use Atlas entirely in text by typing your message and not using read-aloud — denying the microphone permission has no other effect on the app.
 
 ---
 
@@ -156,7 +168,7 @@ We protect your data using:
 - Row-level security policies ensuring users can only access their own data
 - Automated crash monitoring via Sentry to quickly identify and resolve vulnerabilities
 
-**Where your data is stored.** Your account and financial data are stored on Supabase infrastructure in the **European Union — specifically the `eu-north-1` region (Stockholm, Sweden)**. Product analytics events are sent to PostHog's EU cloud (`eu.i.posthog.com`). TrueLayer processes Open Banking data in the UK / EU. A small number of subprocessors (Sentry crash reports, RevenueCat subscription metadata, Google Gemini, OpenAI Whisper) may process data in the United States; in each case the transfer is covered by the provider's Standard Contractual Clauses (SCCs) under UK GDPR Article 46, and we minimise what is sent to those US providers (no identifier sent to Gemini or Whisper; no user identifier set in Sentry).
+**Where your data is stored.** Your account and financial data are stored on Supabase infrastructure in the **European Union — specifically the `eu-north-1` region (Stockholm, Sweden)**. Product analytics events are sent to PostHog's EU cloud (`eu.i.posthog.com`). TrueLayer processes Open Banking data in the UK / EU. A small number of subprocessors (Sentry crash reports, RevenueCat subscription metadata, Google Gemini, Groq, OpenAI) may process data in the United States; in each case the transfer is covered by the provider's Standard Contractual Clauses (SCCs) under UK GDPR Article 46. We minimise what is sent to those US providers: no Stash account identifier, email address or device identifier is sent to Gemini, Groq or OpenAI, and no user identifier is set in Sentry. Gemini does receive your first name and the merchant, account, card and institution **names** needed to answer questions about your own money — see "Does the app use AI?" above for the full list of what is and is not sent.
 
 No system is 100% secure. While we take every reasonable precaution, we cannot guarantee absolute security against all threats.
 

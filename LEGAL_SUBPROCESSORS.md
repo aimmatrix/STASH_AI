@@ -4,7 +4,7 @@ This document lists every third-party service that processes Stash AI user data.
 Your Privacy Policy (`PRIVACY_POLICY.md`) must list each of these with a brief
 description of the data shared.
 
-Last updated: 2026-05-20
+Last updated: 2026-08-18
 
 | Subprocessor | Purpose | Data shared | Region |
 |---|---|---|---|
@@ -14,8 +14,10 @@ Last updated: 2026-05-20
 | **Apple App Store** | iOS IAP payment processing | Purchase metadata | Global |
 | **Google Play** | Android IAP payment processing | Purchase metadata | Global |
 | **Expo / EAS** (650 Industries, Inc.) | Push notifications (Expo push), OTA updates | Expo push token | US |
-| **Google — Gemini API** (via Supabase edge function `gemini-proxy`) | AI Whisper, Atlas chat, monthly audits, bank-statement analysis | Prompt contents derived from budget summary + anonymised spending patterns + credit-card aggregates (utilization, top categories, upcoming payments) + net-worth aggregates. No raw transaction descriptions sent by default. PDF/CSV bank statements uploaded by the user are processed via this API. | US |
-| **OpenAI — Whisper API** (via Supabase edge function `whisper-stt`) | Speech-to-text for the Atlas voice-input button | Raw audio bytes captured when the user taps the microphone. Audio is streamed once, transcribed, and discarded — not retained server-side. Per OpenAI API data policy, audio sent via the API is not used to train OpenAI models. | US |
+| **Google — Gemini API** (via Supabase edge function `gemini-proxy`) | AI Whisper, Atlas chat, monthly audits, bank-statement analysis | Prompt contents include: user's **first name**; **merchant names** and per-merchant averages from real transactions; **account, card, pot and goal names**; card **network**; **institution / bank names**; balances, credit limits, utilisation, statement and payment-due dates, budgets, income and net-worth aggregates. PDF/CSV bank statements uploaded by the user are processed via this API and DO contain raw transaction descriptions. NOT sent: surname, email, address, phone, DOB, account numbers, sort codes, full card numbers, card/account **last-four digits**, Stash user ID, advertising identifiers. | US |
+| **Groq** (Groq Inc.) (via Supabase edge function `whisper-stt`) | **Primary** speech-to-text for the Atlas voice-input button and Solon voice calls (`whisper-large-v3-turbo`) | Raw audio bytes captured when the user taps the microphone or speaks on a voice call. Streamed once, transcribed, discarded — not retained server-side and not used for model training. | US |
+| **OpenAI — Whisper API** (via Supabase edge function `whisper-stt`) | **Fallback** speech-to-text, used only when Groq is unavailable or errors (`whisper-1`) | Raw audio bytes, as above. Streamed once, transcribed, discarded. Per OpenAI API data policy, audio sent via the API is not used to train OpenAI models. | US |
+| **OpenAI — Text-to-Speech API** (via Supabase edge function `tts-stream`) | Read-aloud for Atlas replies and spoken Solon voice replies (`tts-1` / `tts-1-hd`) | The **reply text Stash generated for the user**, sent to synthesise audio. This text can contain the user's first name and figures/merchants drawn from their finances, as it is the same answer shown on screen. Not retained server-side; not used for model training. | US |
 | **PostHog** (PostHog Inc.) | Product analytics, screen tracking | Hashed user ID, pseudonymous events, screen names | **EU — `eu.i.posthog.com`** (confirmed in `.env.example` / `DEPLOYMENT_ENV.md`) |
 | **Sentry** (Functional Software, Inc.) | Crash reporting (production only) | Error stack traces, device model, app version, user ID | EU / US |
 | **Apple Sign in with Apple** | Social auth | Apple relay email, full name (once) | Global |
