@@ -2385,7 +2385,7 @@ export default function Profile() {
                     {/* Feedback */}
                     <Pressable
                         style={styles.legalRow}
-                        onPress={() => Linking.openURL(LEGAL_URLS.support)}
+                        onPress={() => Linking.openURL(LEGAL_URLS.support).catch(() => {})}
                         accessible={true}
                         accessibilityRole="button"
                         accessibilityLabel="Send feedback email to support@astraai.co.uk"
@@ -2397,7 +2397,7 @@ export default function Profile() {
                     <View style={styles.legalDivider} />
                     <Pressable
                         style={styles.legalRow}
-                        onPress={() => Linking.openURL(LEGAL_URLS.privacy)}
+                        onPress={() => Linking.openURL(LEGAL_URLS.privacy).catch(() => {})}
                         accessible={true}
                         accessibilityRole="link"
                         accessibilityLabel="Open privacy policy"
@@ -2409,7 +2409,7 @@ export default function Profile() {
                     <View style={styles.legalDivider} />
                     <Pressable
                         style={styles.legalRow}
-                        onPress={() => Linking.openURL(LEGAL_URLS.terms)}
+                        onPress={() => Linking.openURL(LEGAL_URLS.terms).catch(() => {})}
                         accessible={true}
                         accessibilityRole="link"
                         accessibilityLabel="Open terms of service"

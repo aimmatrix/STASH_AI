@@ -508,11 +508,11 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                                 <Text style={styles.legalLink}>Restore Purchase</Text>
                             </Pressable>
                             <Text style={styles.legalDot}>·</Text>
-                            <Pressable onPress={() => Linking.openURL(LEGAL_URLS.terms)}>
+                            <Pressable onPress={() => Linking.openURL(LEGAL_URLS.terms).catch(() => {})}>
                                 <Text style={styles.legalLink}>Terms of Service</Text>
                             </Pressable>
                             <Text style={styles.legalDot}>·</Text>
-                            <Pressable onPress={() => Linking.openURL(LEGAL_URLS.privacy)}>
+                            <Pressable onPress={() => Linking.openURL(LEGAL_URLS.privacy).catch(() => {})}>
                                 <Text style={styles.legalLink}>Privacy Policy</Text>
                             </Pressable>
                         </View>

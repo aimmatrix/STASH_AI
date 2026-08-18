@@ -159,11 +159,11 @@ export default function SignupScreen() {
                     label="I agree to the Terms and Privacy Policy"
                 >
                     I agree to the{' '}
-                    <AuthInlineLink onPress={() => Linking.openURL(LEGAL_URLS.terms)}>
+                    <AuthInlineLink onPress={() => Linking.openURL(LEGAL_URLS.terms).catch(() => {})}>
                         Terms
                     </AuthInlineLink>{' '}
                     and{' '}
-                    <AuthInlineLink onPress={() => Linking.openURL(LEGAL_URLS.privacy)}>
+                    <AuthInlineLink onPress={() => Linking.openURL(LEGAL_URLS.privacy).catch(() => {})}>
                         Privacy Policy
                     </AuthInlineLink>
                     .
