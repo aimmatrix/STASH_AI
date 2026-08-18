@@ -3,10 +3,26 @@ import { AuthError } from './auth.ts';
 
 const MAX_STT_DURATION_MS = 60 * 60 * 1000;
 
+// Audio uploads can contain container/metadata overhead, and uncompressed PCM
+// can legitimately be much larger than AAC/MP3. These deliberately generous
+// ceilings let the server reject materially understated durations without
+// rejecting normal compressed audio (or common WAV recordings).
+const AUDIO_CONTAINER_ALLOWANCE_BYTES = 64 * 1024;
+const MAX_COMPRESSED_AUDIO_BYTES_PER_SECOND = 96 * 1024;
+const MAX_PCM_AUDIO_BYTES_PER_SECOND = 768 * 1024;
+
+export function minimumPlausibleAudioDurationMs(byteLength: number, hasPcmHeader = false): number {
+    const maxBytesPerSecond = hasPcmHeader
+        ? MAX_PCM_AUDIO_BYTES_PER_SECOND
+        : MAX_COMPRESSED_AUDIO_BYTES_PER_SECOND;
+    const payloadBytes = Math.max(0, Math.floor(byteLength) - AUDIO_CONTAINER_ALLOWANCE_BYTES);
+    return Math.max(1, Math.ceil((payloadBytes * 1000) / maxBytesPerSecond));
+}
+
 export const whisperSttBody = z.object({
     audio_base64: z.string().min(1),
     mime_type: z.string().optional(),
-    duration_ms: z.coerce.number().finite().min(0).max(MAX_STT_DURATION_MS).optional().default(0),
+    duration_ms: z.coerce.number().finite().int().min(1).max(MAX_STT_DURATION_MS),
     voice_call: z.boolean().optional(),
 });
 

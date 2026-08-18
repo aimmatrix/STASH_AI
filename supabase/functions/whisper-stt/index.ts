@@ -2,8 +2,8 @@
 // Pro-only Whisper STT proxy — OpenAI key stays server-side.
 
 import { AuthError, authErrorResponse, requireProUser, requireSolonVoiceAccess } from '../_shared/auth.ts';
-import { assertVoiceUsageAllowed, recordVoiceUsage } from '../_shared/voiceUsage.ts';
-import { parseJsonBody, whisperSttBody } from '../_shared/validation.ts';
+import { releaseVoiceUsage, reserveVoiceUsage } from '../_shared/voiceUsage.ts';
+import { minimumPlausibleAudioDurationMs, parseJsonBody, whisperSttBody } from '../_shared/validation.ts';
 
 const ALLOWED_ORIGINS = [
   'https://stashai.co.uk',
@@ -36,6 +36,12 @@ function decodeBase64(b64: string): Uint8Array {
   return bytes;
 }
 
+function hasWaveHeader(bytes: Uint8Array): boolean {
+  return bytes.byteLength >= 12
+    && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46
+    && bytes[8] === 0x57 && bytes[9] === 0x41 && bytes[10] === 0x56 && bytes[11] === 0x45;
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: getCorsHeaders(req) });
 
@@ -64,8 +70,6 @@ Deno.serve(async (req: Request) => {
     const b64 = body.audio_base64;
     const durationMs = body.duration_ms;
 
-    await assertVoiceUsageAllowed(authCtx.serviceClient, authCtx.user.id, { sttMs: durationMs });
-
     let bytes: Uint8Array;
     try {
       bytes = decodeBase64(b64);
@@ -82,6 +86,22 @@ Deno.serve(async (req: Request) => {
       ? body.mime_type
       : 'audio/mp4';
 
+    // duration_ms is required, but still comes from an untrusted client. Reject
+    // values that are impossible for the decoded payload under a deliberately
+    // generous maximum bitrate, then reserve before incurring provider cost.
+    // Use the decoded file signature, not the caller-controlled MIME type, when
+    // granting the larger uncompressed-audio allowance.
+    const minimumDurationMs = minimumPlausibleAudioDurationMs(bytes.byteLength, hasWaveHeader(bytes));
+    if (durationMs < minimumDurationMs) {
+      return json({ error: 'Audio duration does not match payload size' }, 400, req);
+    }
+    // The quota magnitude is derived exclusively from decoded server-side
+    // bytes. duration_ms remains an integrity/analytics hint, never accounting.
+    const usageDelta = { sttBytes: bytes.byteLength };
+    await reserveVoiceUsage(authCtx.serviceClient, authCtx.user.id, usageDelta);
+    let keepReservation = false;
+
+    try {
     // verbose_json gives us Whisper's OWN per-segment silence confidence
     // (no_speech_prob) and mean token log-probability (avg_logprob). The client
     // uses those to reject the stock phrases Whisper invents when handed
@@ -185,9 +205,13 @@ Deno.serve(async (req: Request) => {
       text = trText.trim();
     }
 
-    await recordVoiceUsage(authCtx.serviceClient, authCtx.user.id, { sttMs: durationMs });
-
+    keepReservation = true;
     return json({ text, no_speech_prob: noSpeechProb, avg_logprob: avgLogprob }, 200, req);
+    } finally {
+      if (!keepReservation) {
+        await releaseVoiceUsage(authCtx.serviceClient, authCtx.user.id, usageDelta);
+      }
+    }
   } catch (e: unknown) {
     if (e instanceof AuthError) {
       return authErrorResponse(e, getCorsHeaders(req));

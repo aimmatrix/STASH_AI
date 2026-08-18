@@ -113,7 +113,9 @@ export async function transcribeAudioWithWhisper(
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error('Sign in required for voice transcription.');
 
-  const ms = Math.min(Math.max(0, durationMs), VOICE_MAX_CLIP_MS);
+  // The edge contract requires a positive duration. Quota accounting itself is
+  // server-authoritative and uses decoded bytes; this remains a UX budget hint.
+  const ms = Math.min(Math.max(1, durationMs), VOICE_MAX_CLIP_MS);
   const budget = await checkVoiceSttBudget(user.id, ms);
   if (!budget.allowed) {
     throw new Error(budget.reason);
