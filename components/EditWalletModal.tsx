@@ -1,7 +1,7 @@
 import * as Haptics from 'expo-haptics';
 import { X } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Keyboard, KeyboardAvoidingView, Modal, StyleSheet, View } from 'react-native';
+import { Alert, Animated, Keyboard, KeyboardAvoidingView, Modal, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
@@ -83,36 +83,27 @@ export function EditWalletModal({
         Keyboard.dismiss();
 
         try {
-            // 1. Update manual_wallet_balance (and legacy wallet_balance) in profiles
-            const { error: profileError } = await supabase
-                .from('profiles')
-                .update({
-                    manual_wallet_balance: parsed,
-                    wallet_balance: parsed, // keep legacy column in sync
-                })
-                .eq('id', user.id);
-
-            if (profileError) {
-                console.error('[EditWallet] Profile update failed:', profileError);
-                setSaving(false);
-                return;
-            }
-
-            // 2. Insert an Adjustment transaction so history explains the shift
             const description = reason.trim()
                 ? `Balance Adjustment: ${reason.trim()}`
                 : 'Manual Balance Adjustment';
 
-            await supabase.from('transactions').insert({
-                user_id: user.id,
-                amount: difference, // positive if balance went up, negative if down
-                merchant: description,
-                category: 'Adjustment',
-                is_one_off: false,
-                created_at: new Date().toISOString(),
+            // The balance update and its audit row are one database transaction.
+            // This also timestamps the adjustment on the database clock, which
+            // gives Recent Activity an authoritative recorded order.
+            const { error: adjustmentError } = await supabase.rpc('set_manual_wallet_balance_with_adjustment', {
+                p_user_id: user.id,
+                p_new_balance: parsed,
+                p_description: description,
             });
 
-            // 3. Success feedback
+            if (adjustmentError) {
+                console.error('[EditWallet] Atomic adjustment failed:', adjustmentError);
+                Alert.alert('Could not update wallet', 'Your wallet was not changed. Please try again.');
+                setSaving(false);
+                return;
+            }
+
+            // Success feedback
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
             // 4. Show toast, then close

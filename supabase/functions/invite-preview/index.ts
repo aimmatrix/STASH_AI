@@ -22,7 +22,9 @@ import { parseInvitePreviewQuery } from '../_shared/validation.ts';
 const ALLOWED_ORIGINS = [
     'https://stashai.co.uk',
     'https://www.stashai.co.uk',
-    // Legacy host — kept so links already shared keep resolving.
+    // Inbound compatibility only: landing pages at the former host are embedded
+    // in already-shared invites and must still be allowed to fetch a preview.
+    // Do not use either legacy origin when producing new links.
     'https://stash.astraai.co.uk',
     'https://www.stash.astraai.co.uk',
     'http://localhost:3000',

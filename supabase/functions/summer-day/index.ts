@@ -39,8 +39,6 @@ import {
 const ALLOWED_ORIGINS = [
     'https://stashai.co.uk',
     'https://www.stashai.co.uk',
-    // Legacy host — kept so links already shared keep resolving.
-    'https://stash.astraai.co.uk',
     'http://localhost:8081',
     'http://localhost:19006',
 ];

@@ -41,6 +41,14 @@
     {
       "source": "/reset-password/(.*)",
       "destination": "/reset-password.html"
+    },
+    {
+      "source": "/privacy",
+      "destination": "/privacy/index.html"
+    },
+    {
+      "source": "/terms",
+      "destination": "/terms/index.html"
     }
   ],
   "headers": [

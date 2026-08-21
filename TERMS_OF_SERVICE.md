@@ -237,7 +237,7 @@ We may update, modify, or discontinue the App or any of its features at any time
 
 ## 18. PRIVACY POLICY
 
-Your use of the App is also governed by our Privacy Policy, which is incorporated into these Terms by reference. Please review it at: https://diamond-canid-0ba.notion.site/Stash-AI-Privacy-Policy-31ede97f6717809591a6c8130deef04a?pvs=73.
+Your use of the App is also governed by our Privacy Policy, which is incorporated into these Terms by reference. Please review it at: https://stashai.co.uk/privacy.
 
 The App is hosted in the United Kingdom. By using the App from outside the UK, you consent to your data being transferred to and processed in the UK.
 

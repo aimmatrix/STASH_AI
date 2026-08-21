@@ -1,10 +1,9 @@
 # Netlify / Cloudflare Pages _redirects format
 # Order matters — first match wins.
 
-# Shared-goal invite (with ?k=goal query) → invite-goal.html
-/join/*    k=goal    /invite-goal.html    200!
-
-# Default /join/<CODE> (no ?k= or ?k=split) → join.html (split-bill landing)
+# Query-conditioned shared-goal routing is defined in netlify.toml and
+# vercel.json. Cloudflare Pages ignores query strings when matching _redirects.
+# Default /join/<CODE> → join.html (split-bill landing).
 /join/*    /join.html    200
 /join      /join.html    200
 
@@ -15,6 +14,7 @@
 # Referral / add-friend invite landing (growth plan #6). The app opens these via
 # the AASA /add-friend/* association; non-installed users get the friend landing.
 /add-friend/*  /invite-friend.html    200
+/add-friend    /invite-friend.html    200
 
 # "No job? Perfect." landing page — the no-income positioning entry point.
 /no-job    /no-job.html    200
@@ -24,3 +24,7 @@
 # and, failing that, explains the in-app 6-digit-code wizard.
 /reset-password      /reset-password.html    200
 /reset-password/*    /reset-password.html    200
+
+# First-party legal pages.
+/privacy    /privacy/index.html    200
+/terms      /terms/index.html      200

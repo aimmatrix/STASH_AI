@@ -26,38 +26,16 @@ files below are live at the right URLs with the right MIME type. Until
 then we fall back to the legacy `stashai://join-{split,goal}/<CODE>`
 custom scheme — works in-app, but link previews and pasted links degrade.
 
-## Required: fill in two placeholders before deploying
+## App-link identity values
 
-### 1. `<APPLE_TEAM_ID>` in `.well-known/apple-app-site-association`
+The checked-in association files already contain the production identities:
 
-Find it in App Store Connect:
-- Sign in at https://appstoreconnect.apple.com
-- Click your name (top-right) → **Edit Profile** (or **App Store Connect**
-  → **Users and Access** → **Integrations** → **API Keys** also shows it)
-- The 10-character alphanumeric ID under your account name is the Team ID.
+- Apple app ID: `3SMVT3F46H.com.ammadd04.stashai`
+- Android package: `com.ammadd04.stashai`
+- Android app-signing SHA-256: stored in `.well-known/assetlinks.json`
 
-Or via Apple Developer:
-- https://developer.apple.com/account → **Membership details** → **Team ID**
-
-Replace `<APPLE_TEAM_ID>` in the file. Bundle ID stays `com.ammadd04.stashai`.
-
-### 2. `<SHA_256_FINGERPRINT>` in `.well-known/assetlinks.json`
-
-This is the **app signing key** SHA-256 (the one Google ultimately uses,
-NOT your upload key). Two ways to get it:
-
-**a) From Play Console (after first upload):**
-- Play Console → **Setup** → **App integrity** → **App signing**
-- Copy **SHA-256 certificate fingerprint** (already colon-separated UPPER hex).
-
-**b) From EAS (interactive — needs a TTY):**
-```bash
-eas credentials --platform android
-# → select your build profile → "App signing key" → SHA-256 Fingerprint
-```
-
-Paste the fingerprint into the `sha256_cert_fingerprints` array.
-Format: colon-separated UPPERCASE hex (e.g. `AB:CD:12:34:...`).
+If either signing identity changes, update the corresponding association file
+before releasing that build.
 
 ## Deploy
 
@@ -133,17 +111,19 @@ Then use Apple's and Google's validators:
 
 ## DNS
 
-Add a CNAME for `stashai.co.uk` pointing at the host
-(Vercel: `cname.vercel-dns.com`). Vercel/Netlify both autoprovision
-SSL via Let's Encrypt — wait ~5 minutes after the DNS change before
-re-testing.
+The domain is attached to the Vercel `marketing-site` project. When DNS is
+managed outside Vercel, configure the provider with Vercel's current values:
+
+- Apex (`@`) A record: `76.76.21.21`
+- `www` CNAME: `cname.vercel-dns-0.com`
+
+Remove conflicting Squarespace web A/CNAME records, but preserve unrelated
+TXT/MX records. Vercel provisions TLS automatically after DNS validates.
+
+Customer support intentionally remains at `support@astraai.co.uk`, whose mail
+routing is managed separately from the Stash AI website domain.
 
 ## App Store / Play Store URLs
 
-The two `index.html` / `join.html` files have placeholder `idAPPLE_APP_ID`
-in the App Store URL. After the app is approved:
-- App Store Connect → your app → **App Information** → **Apple ID**
-  (a 10-digit number, NOT the bundle ID). Replace `idAPPLE_APP_ID` with
-  `id<that number>`.
-- The Google Play URL is already correct (`?id=com.ammadd04.stashai`)
-  and will work as soon as the app is published.
+The marketing pages use the production Apple app ID `6760971684`. The Google
+Play URL uses `com.ammadd04.stashai` and will work when that listing is public.

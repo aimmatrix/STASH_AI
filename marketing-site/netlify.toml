@@ -39,6 +39,45 @@
   to = "/invite-friend.html"
   status = 200
 
+# Referral / add-friend invite landing
+[[redirects]]
+  from = "/add-friend/*"
+  to = "/invite-friend.html"
+  status = 200
+
+[[redirects]]
+  from = "/add-friend"
+  to = "/invite-friend.html"
+  status = 200
+
+# "No job? Perfect." landing page
+[[redirects]]
+  from = "/no-job"
+  to = "/no-job.html"
+  status = 200
+
+# Password-recovery landing
+[[redirects]]
+  from = "/reset-password/*"
+  to = "/reset-password.html"
+  status = 200
+
+[[redirects]]
+  from = "/reset-password"
+  to = "/reset-password.html"
+  status = 200
+
+# First-party legal pages
+[[redirects]]
+  from = "/privacy"
+  to = "/privacy/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/terms"
+  to = "/terms/index.html"
+  status = 200
+
 # Apple AASA must be served as application/json with no extension
 [[headers]]
   for = "/.well-known/apple-app-site-association"

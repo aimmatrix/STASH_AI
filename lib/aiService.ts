@@ -1,6 +1,7 @@
 import { invokeAuthedFunction } from './functionAuth';
 import { auditFromCategoryAverages, buildBudgetFromAudit } from './spendingAudit';
 import { isProRequiredError } from './functionsErrorInfo';
+import { canonicalizeBudgetCategory } from './budgetCategories';
 
 export interface StashBudgetRequest {
     age: number;
@@ -39,6 +40,88 @@ export interface StashBudgetResponse {
         breakdown: { category: string; amount: number }[];
     };
     advice: string;
+}
+
+const BUDGET_BUCKETS = ['needs', 'wants', 'savings'] as const;
+
+/**
+ * Validate an untrusted model response and fold its free-form category labels
+ * onto the app's canonical category set. Model JSON is data, not a trusted
+ * StashBudgetResponse: reject type coercions, negative/NaN values, arithmetic
+ * contradictions and plans that promise to allocate more than the income.
+ */
+export function validateAndNormalizeBudgetResponse(
+    value: unknown,
+    profile: StashBudgetRequest,
+): StashBudgetResponse | null {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    const input = value as Record<string, unknown>;
+    const income = Number(profile.income);
+    if (!Number.isFinite(income) || income < 0) return null;
+
+    const normalized: Partial<StashBudgetResponse> = {};
+    let planTotal = 0;
+    let positiveLines = 0;
+
+    for (const bucket of BUDGET_BUCKETS) {
+        const rawSection = input[bucket];
+        if (!rawSection || typeof rawSection !== 'object' || Array.isArray(rawSection)) return null;
+        const section = rawSection as Record<string, unknown>;
+        const amount = section.amount;
+        const percentage = section.percentage;
+        const rawBreakdown = section.breakdown;
+
+        if (
+            typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0 ||
+            typeof percentage !== 'number' || !Number.isFinite(percentage) || percentage < 0 || percentage > 100 ||
+            !Array.isArray(rawBreakdown) || rawBreakdown.length === 0 || rawBreakdown.length > 50
+        ) return null;
+
+        const folded = new Map<string, number>();
+        let breakdownTotal = 0;
+        for (const rawLine of rawBreakdown) {
+            if (!rawLine || typeof rawLine !== 'object' || Array.isArray(rawLine)) return null;
+            const line = rawLine as Record<string, unknown>;
+            if (typeof line.category !== 'string' || !line.category.trim()) return null;
+            if (typeof line.amount !== 'number' || !Number.isFinite(line.amount) || line.amount < 0) return null;
+
+            const category = canonicalizeBudgetCategory(line.category);
+            folded.set(category, (folded.get(category) ?? 0) + line.amount);
+            breakdownTotal += line.amount;
+            if (line.amount > 0) positiveLines += 1;
+        }
+
+        // Permit only tiny representation/rounding drift. Larger disagreement
+        // means the headline and editable category limits describe two plans.
+        const amountTolerance = Math.max(0.01, amount * 0.001);
+        if (Math.abs(breakdownTotal - amount) > amountTolerance) return null;
+
+        const expectedPercentage = income > 0 ? (amount / income) * 100 : 0;
+        if (Math.abs(percentage - expectedPercentage) > 1) return null;
+
+        normalized[bucket] = {
+            amount,
+            // Derive this value after validation so the UI always displays the
+            // same arithmetic it will use when the user edits the plan.
+            percentage: Math.round(expectedPercentage),
+            breakdown: Array.from(folded, ([category, lineAmount]) => ({
+                category,
+                amount: lineAmount,
+            })),
+        };
+        planTotal += amount;
+    }
+
+    if (positiveLines === 0) return null;
+    if (planTotal > income + 0.01) return null;
+    if (typeof input.advice !== 'string' || !input.advice.trim()) return null;
+
+    return {
+        needs: normalized.needs!,
+        wants: normalized.wants!,
+        savings: normalized.savings!,
+        advice: input.advice.trim(),
+    };
 }
 
 /**
@@ -141,15 +224,13 @@ export const generateStashBudget = async (profile: StashBudgetRequest): Promise<
 
         // Clean up markdown if present
         const jsonStr = text.replace(/```json/g, '').replace(/```/g, '').trim();
-        const parsed = JSON.parse(jsonStr) as StashBudgetResponse;
-
-        // Sanity-check the AI output. If anything is missing, fall back rather
-        // than handing the UI a half-broken object.
-        if (!parsed?.needs?.breakdown || !parsed?.wants?.breakdown || !parsed?.savings?.breakdown) {
-            if (__DEV__) console.warn('[AI Service] AI budget missing sections, using fallback');
+        const parsed: unknown = JSON.parse(jsonStr);
+        const validated = validateAndNormalizeBudgetResponse(parsed, profile);
+        if (!validated) {
+            if (__DEV__) console.warn('[AI Service] AI budget failed validation, using fallback');
             return buildFallbackBudget(profile);
         }
-        return parsed;
+        return validated;
     } catch (error) {
         // Free users can't hit the Pro-gated budget action (402) — that's the
         // designed free path, not an error, so don't log it as one.

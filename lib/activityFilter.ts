@@ -44,6 +44,12 @@ export function categoryOutflowTotal<T extends FilterableActivity>(
 /** Minimal shape required for recorded-at ordering. */
 export interface RecordedActivity {
     created_at: string;
+    /**
+     * When the row was actually written to Stash. `created_at` can represent
+     * the date the money moved (for example, a statement backfill), so it is
+     * not always safe to use it as insertion order.
+     */
+    recorded_at?: string | null;
 }
 
 /**
@@ -51,19 +57,24 @@ export interface RecordedActivity {
  *
  * Activity is a log of what the user entered, not a calendar of when money
  * moved: two same-day rows must still follow the order they were saved.
- * `created_at` is compared as an instant. Ties (date-only timestamps, or a
- * feed that came back in insertion order) keep the later row first so a
- * newly logged expense cannot sit under money added earlier the same day.
+ * `recorded_at` is the database clock captured at insert time. Legacy rows
+ * fall back to `created_at`. Exact ties preserve the database's existing
+ * newest-first order; reversing tied rows would invent an order that the
+ * timestamps do not support.
  */
 export function orderByRecordedAt<T extends RecordedActivity>(items: T[]): T[] {
     return items
-        .map((item, index) => ({ item, index, time: Date.parse(item.created_at) }))
+        .map((item, index) => ({
+            item,
+            index,
+            time: Date.parse(item.recorded_at ?? item.created_at),
+        }))
         .sort((a, b) => {
             const aOk = Number.isFinite(a.time);
             const bOk = Number.isFinite(b.time);
             if (aOk && bOk && a.time !== b.time) return b.time - a.time;
             if (aOk !== bOk) return aOk ? -1 : 1;
-            return b.index - a.index;
+            return a.index - b.index;
         })
         .map(({ item }) => item);
 }

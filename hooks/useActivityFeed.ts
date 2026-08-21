@@ -13,6 +13,8 @@ export interface ActivityItem {
     amount: number;
     category: string | null;
     created_at: string;
+    /** Server-recorded insertion time used only for stable feed ordering. */
+    recorded_at?: string | null;
 }
 
 export interface CategorySpending {
@@ -77,7 +79,7 @@ export function useActivityFeed() {
                 .select('*')
                 .eq('user_id', user.id)
                 .gte('created_at', windowStartISO)
-                .order('created_at', { ascending: false })
+                .order('recorded_at', { ascending: false })
                 .limit(100);
 
             if (feedError || !feedData) {
@@ -91,10 +93,10 @@ export function useActivityFeed() {
                 // one un-virtualized list (slow first paint + janky scroll).
                 const { data: transactions, error: transactionsError } = await supabase
                     .from('transactions')
-                    .select('id, amount, merchant, description, category, created_at')
+                    .select('id, amount, merchant, description, category, created_at, recorded_at')
                     .eq('user_id', user.id)
                     .gte('created_at', windowStartISO)
-                    .order('created_at', { ascending: false })
+                    .order('recorded_at', { ascending: false })
                     .limit(100);
 
                 if (transactionsError) {
@@ -116,6 +118,7 @@ export function useActivityFeed() {
                         amount: Number(t.amount),
                         category: resolvedCategory,
                         created_at: t.created_at,
+                        recorded_at: t.recorded_at ?? t.created_at,
                     };
                 });
             } else {
@@ -138,6 +141,7 @@ export function useActivityFeed() {
                         amount: Number(item.amount),
                         category: resolvedCategory,
                         created_at: item.created_at,
+                        recorded_at: item.recorded_at ?? item.created_at,
                     };
                 });
             }

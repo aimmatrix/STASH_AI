@@ -106,14 +106,31 @@ describe('orderByRecordedAt', () => {
         expect(orderByRecordedAt(items).map((i) => i.id)).toEqual(['expense', 'income']);
     });
 
-    it('keeps a later same-day log above earlier money added that day', () => {
-        // Date-only created_at values parse to the same instant; insertion
-        // order (oldest first) must still put the later-recorded row on top.
+    it('uses server-recorded order when the activity dates are the same', () => {
         const items = [
-            { id: 'added-money', created_at: '2026-08-17' },
-            { id: 'logged-expense', created_at: '2026-08-17' },
+            {
+                id: 'added-money',
+                created_at: '2026-08-17',
+                recorded_at: '2026-08-17T12:00:00.000001Z',
+            },
+            {
+                id: 'logged-expense',
+                created_at: '2026-08-17',
+                recorded_at: '2026-08-17T12:01:00.000001Z',
+            },
         ];
         expect(orderByRecordedAt(items).map((i) => i.id)).toEqual(['logged-expense', 'added-money']);
+    });
+
+    it('preserves the existing database order for exact legacy ties', () => {
+        const items = [
+            { id: 'first-from-database', created_at: '2026-08-17' },
+            { id: 'second-from-database', created_at: '2026-08-17' },
+        ];
+        expect(orderByRecordedAt(items).map((i) => i.id)).toEqual([
+            'first-from-database',
+            'second-from-database',
+        ]);
     });
 
     it('does not mutate the input array', () => {

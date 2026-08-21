@@ -6,7 +6,7 @@
  */
 
 import { supabase } from './supabase';
-import { invokeGeminiProxy } from './gemini_v2';
+import { invokeGeminiProxyRaw } from './gemini_v2';
 import { isProRequiredError } from './functionsErrorInfo';
 import { getRightsInfo, toIsoDateOnly } from './complaints';
 import type { ComplaintIssueType, ComplaintStatus } from './complaints';
@@ -103,7 +103,7 @@ export async function draftComplaint(params: {
     const region = params.region ?? '';
     const { rightsSummary, escalation } = getRightsInfo(params.issueType, region);
 
-    const raw = await invokeGeminiProxy('complaint_draft', {
+    const { result: raw, data } = await invokeGeminiProxyRaw('complaint_draft', {
         issueType: params.issueType,
         issueLabel: params.issueLabel,
         merchant: params.merchant ?? '',
@@ -118,32 +118,6 @@ export async function draftComplaint(params: {
         escalation,
     });
 
-    // invokeGeminiProxy returns the raw `result` string from gemini-proxy.
-    // The complaint_draft case returns { result, is_free_draft } at the top
-    // level (not wrapped in `result`), so we parse the whole response.
-    let parsed: {
-        result?: string;
-        is_free_draft?: boolean;
-        subject?: string;
-        body?: string;
-        rights_summary?: string;
-        key_points?: string[];
-    } = {};
-
-    try {
-        parsed = JSON.parse(raw);
-    } catch {
-        // raw may itself be the stringified inner result
-        try {
-            parsed = { result: raw, is_free_draft: false };
-        } catch {
-            parsed = {};
-        }
-    }
-
-    // The complaint_draft case returns json({ result, is_free_draft }, 200, req)
-    // and invokeGeminiProxy extracts data.result — so `raw` is the inner JSON
-    // string that was the `result` field value.
     let inner: { subject?: string; body?: string; rights_summary?: string; key_points?: string[] } = {};
     try {
         // raw = the sliced JSON string from the model
@@ -152,22 +126,12 @@ export async function draftComplaint(params: {
         inner = {};
     }
 
-    // is_free_draft comes via a second parse of the outer envelope
-    // (invokeGeminiProxy exposes data.result but not data.is_free_draft directly;
-    // we include it in the result JSON string so the model response carries it).
-    // The complaint_draft case puts is_free_draft into the outer json() body,
-    // not into the `result` string. To surface it we need the caller to handle
-    // it. For now, default false — the UI can re-read from profile refresh.
-    const isFreeDraft = typeof (parsed as { is_free_draft?: boolean }).is_free_draft === 'boolean'
-        ? (parsed as { is_free_draft?: boolean }).is_free_draft!
-        : false;
-
     return {
         subject: inner.subject ?? '',
         body: inner.body ?? '',
         rightsSummary: inner.rights_summary ?? rightsSummary,
         keyPoints: Array.isArray(inner.key_points) ? inner.key_points as string[] : [],
-        isFreeDraft,
+        isFreeDraft: data?.is_free_draft === true,
     };
 }
 
