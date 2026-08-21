@@ -3,7 +3,7 @@
 // Single proxy for all Gemini AI calls. Keeps the API key server-side.
 
 import { GoogleGenerativeAI } from "npm:@google/generative-ai";
-import { AuthError, authErrorResponse, reconcileProEntitlement, requireAuthenticatedUser, requireProUser, type AuthContext } from '../_shared/auth.ts';
+import { AuthError, authErrorResponse, reconcileProEntitlement, requireAuthenticatedUser } from '../_shared/auth.ts';
 import { executeNearbyFoodSearch, NEARBY_FOOD_TOOL, type NearbyPlacesData } from './nearby.ts';
 import { buildHmrcKnowledgeContext } from '../_shared/hmrcKnowledge.ts';
 import { buildRegionTaxKnowledgeContext, REGION_TAX_KNOWLEDGE } from '../_shared/regionTaxKnowledge.ts';
@@ -13,6 +13,120 @@ const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
 // actions that need no flash-tier reasoning. Persona chat, verdicts, vision
 // scans and the strategic audit stay on DEFAULT_GEMINI_MODEL.
 const LITE_GEMINI_MODEL = 'gemini-2.5-flash-lite';
+
+// The vision actions legitimately carry up to six base64 images, so the HTTP
+// ceiling has to be roomier than the normal prompt ceiling below. Reject from
+// Content-Length before parsing whenever the client supplied it; action-level
+// checks remain authoritative when it did not.
+const MAX_HTTP_BODY_BYTES = 50 * 1024 * 1024;
+const MAX_TEXT_PAYLOAD_CHARS = 250_000;
+const MAX_CHAT_HISTORY_ITEMS = 50;
+const MAX_USER_MESSAGE_CHARS = 8_000;
+
+async function readJsonBodyBounded(req: Request): Promise<unknown> {
+    if (!req.body) throw new AuthError(400, 'Missing request body');
+    const reader = req.body.getReader();
+    const decoder = new TextDecoder();
+    let receivedBytes = 0;
+    let bodyText = '';
+    try {
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            receivedBytes += value.byteLength;
+            if (receivedBytes > MAX_HTTP_BODY_BYTES) {
+                await reader.cancel();
+                throw new AuthError(413, 'Request body is too large');
+            }
+            bodyText += decoder.decode(value, { stream: true });
+        }
+        bodyText += decoder.decode();
+    } finally {
+        reader.releaseLock();
+    }
+
+    try {
+        return JSON.parse(bodyText);
+    } catch {
+        throw new AuthError(400, 'Invalid JSON body');
+    }
+}
+
+function assertStringBound(value: unknown, max: number, field: string): void {
+    if (value == null) return;
+    if (typeof value !== 'string') throw new AuthError(400, `${field} must be a string`);
+    if (value.length > max) throw new AuthError(413, `${field} is too large`);
+}
+
+function assertHistoryBound(value: unknown, field = 'history'): void {
+    if (value == null) return;
+    if (!Array.isArray(value)) throw new AuthError(400, `${field} must be an array`);
+    if (value.length > MAX_CHAT_HISTORY_ITEMS) throw new AuthError(413, `${field} has too many entries`);
+}
+
+/** Bound paid-provider work independently of request-count quotas. */
+function assertPayloadBounds(action: string, payload: unknown): asserts payload is Record<string, unknown> {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+        throw new AuthError(400, 'payload must be an object');
+    }
+
+    const body = payload as Record<string, unknown>;
+    const isVision = action === 'scan_transactions' || action === 'scan_receipt_items';
+    if (!isVision) {
+        const serialized = JSON.stringify(body);
+        if (serialized.length > MAX_TEXT_PAYLOAD_CHARS) {
+            throw new AuthError(413, 'AI request payload is too large');
+        }
+    }
+
+    switch (action) {
+        case 'chat':
+            assertHistoryBound(body.history);
+            assertStringBound(body.userContext, 100_000, 'userContext');
+            assertStringBound(body.userMessage, MAX_USER_MESSAGE_CHARS, 'userMessage');
+            break;
+        case 'atlas_chat':
+            assertHistoryBound(body.history);
+            assertStringBound(body.contextJSON, 150_000, 'contextJSON');
+            assertStringBound(body.userMessage, MAX_USER_MESSAGE_CHARS, 'userMessage');
+            assertStringBound(body.exchangeRateNote, 2_000, 'exchangeRateNote');
+            break;
+        case 'group_chat':
+            assertStringBound(body.userContext, 80_000, 'userContext');
+            assertStringBound(body.transcript, 50_000, 'transcript');
+            assertStringBound(body.userMessage, MAX_USER_MESSAGE_CHARS, 'userMessage');
+            break;
+        case 'uk_tax_chat':
+        case 'tax_chat':
+            assertHistoryBound(body.history);
+            assertStringBound(body.userMessage, MAX_USER_MESSAGE_CHARS, 'userMessage');
+            assertStringBound(body.calculatorContext, 20_000, 'calculatorContext');
+            break;
+        case 'simulate':
+            assertStringBound(body.systemInstruction, 100_000, 'systemInstruction');
+            assertStringBound(body.prompt, 50_000, 'prompt');
+            break;
+        case 'budget': {
+            const profile = body.profile as Record<string, unknown> | undefined;
+            if (!profile || typeof profile !== 'object' || Array.isArray(profile)) {
+                throw new AuthError(400, 'profile must be an object');
+            }
+            if (Array.isArray(profile.recent_spending) && profile.recent_spending.length > 50) {
+                throw new AuthError(413, 'recent_spending has too many entries');
+            }
+            break;
+        }
+        case 'complaint_draft':
+            assertStringBound(body.description, 12_000, 'description');
+            assertStringBound(body.rightsSummary, 12_000, 'rightsSummary');
+            assertStringBound(body.escalation, 8_000, 'escalation');
+            assertStringBound(body.merchant, 500, 'merchant');
+            assertStringBound(body.userName, 500, 'userName');
+            break;
+        default:
+            break;
+    }
+}
 
 const AUDIT_CURRENCY_LOCALES: Record<string, string> = {
     GBP: 'en-GB',
@@ -139,23 +253,41 @@ Deno.serve(async (req: Request) => {
     if (req.method === 'OPTIONS') return new Response('ok', { headers: getCorsHeaders(req) });
 
     try {
+        if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405, req);
+
+        const declaredLength = Number(req.headers.get('Content-Length') ?? 0);
+        if (Number.isFinite(declaredLength) && declaredLength > MAX_HTTP_BODY_BYTES) {
+            return json({ error: 'Request body is too large' }, 413, req);
+        }
+
+        // Authenticate before reading a potentially expensive JSON/base64 body.
+        // The Pro decision happens after the action is known, using this same
+        // trusted context so we do not validate the JWT twice.
+        const authContext = await requireAuthenticatedUser(req);
+
         const apiKey = Deno.env.get('GEMINI_API_KEY');
         if (!apiKey) return json({ error: 'GEMINI_API_KEY not configured on server' }, 500, req);
 
         const genAI = new GoogleGenerativeAI(apiKey);
 
-        const { action, payload } = await req.json();
+        const rawRequestBody = await readJsonBodyBounded(req);
+        if (!rawRequestBody || typeof rawRequestBody !== 'object' || Array.isArray(rawRequestBody)) {
+            return json({ error: 'Request body must be an object' }, 400, req);
+        }
+        const requestBody = rawRequestBody as { action?: unknown; payload?: unknown };
+        const { action, payload } = requestBody;
         if (!action || !payload) return json({ error: 'Missing action or payload' }, 400, req);
+        if (typeof action !== 'string') return json({ error: 'action must be a string' }, 400, req);
+        assertPayloadBounds(action, payload);
 
         // Server-side gate: every action must be explicitly allow-listed.
         // Pro actions require an active entitlement (the client gate is UX
         // only; the anon key is trivially extractable from a release build).
-        let authContext: AuthContext;
         if (PRO_ACTIONS.has(action)) {
-            authContext = await requireProUser(req);
-        } else if (FREE_ACTIONS.has(action)) {
-            authContext = await requireAuthenticatedUser(req);
-        } else {
+            if (!(await reconcileProEntitlement(authContext.serviceClient, authContext.user.id))) {
+                throw new AuthError(402, 'Pro subscription required');
+            }
+        } else if (!FREE_ACTIONS.has(action)) {
             return json({ error: `Unknown action: ${action}` }, 400, req);
         }
 
@@ -403,7 +535,7 @@ RULES:
                 const personaIntro = persona === 'solon'
                     ? 'You are Solon — the group\'s stern-but-caring older sibling and anti-regret spending coach, helping them reach a shared savings goal. Direct, slightly dry, never condescending; cite real numbers from the goal context when you push back, and be honest when a spend or plan IS fine.'
                     : persona === 'simulator'
-                    ? 'You are the Time-Travel Simulator — a what-if affordability forecaster for a group with a shared savings goal. Lead with the money figure, give a clear verdict (yes / yes, but / no), and say how the scenario moves the goal\'s timeline or target.'
+                    ? 'You are the Time-Travel Simulator — a hypothetical what-if forecaster for a group with a shared savings goal. Always run the scenario, even when the spend exceeds money currently available. Lead with the money figure, give a clear verdict (yes / yes, but / no), quantify any cash shortfall, and say how the scenario moves the goal\'s timeline or target. Make clear this is a forecast and never imply real money moved.'
                     : 'You are Atlas — a smart, encouraging financial copilot helping a group reach a shared savings goal.';
 
                 // ── Group Nearby (Pro-only, client-flag gated) ───────────────
@@ -824,10 +956,13 @@ Use this for ALL of these: "Should I…?", "Is it worth…?", "Can I…?", "Do y
 
 Rule 2 — SIMULATION (type: "simulation"):
 ONLY use this when the user is EXPLICITLY asking for a forecast or what-if scenario: "What happens if I buy X?", "What if I saved X per week?", "Show me what happens if…", "Run a simulation for…", "What would it cost me to…?".
+→ THIS IS A HYPOTHETICAL SANDBOX: always run the requested scenario, including spending more than the user currently has. Do not refuse, stop, or hide the forecast because the result is unaffordable. No real transaction is created.
 → Base affordability on true_safe_to_spend AND monthly_income.
 → is_affordable = true ONLY if: (true_safe_to_spend >= purchase_amount) AND (purchase_amount <= monthly_income × 0.5).
 → monthly_requirement MUST be ≤ 25% of monthly_income. If goal requires more, mark is_affordable = false and explain.
-→ Name specific pots/goals impacted with exact ${cs} amounts and month delays.
+→ When purchase_amount exceeds wallet_balance, state the exact unfunded amount. When it exceeds true_safe_to_spend, state the exact post-purchase shortfall after imminent obligations and name the first bill or goal affected.
+→ If future income would be required, estimate a realistic recovery time after commitments. Never describe unearned income as available today and never recommend borrowing.
+→ Name specific pots/goals impacted with exact ${cs} amounts and month delays. Do not assume pot money is automatically spent.
 → suggested_action: "Create Sinking Fund" for large one-off purchases, "Adjust Budget" for recurring overspend.
 
 Rule 4 — CASCADE (type: "cascade"):
@@ -2495,11 +2630,24 @@ Rules:
 
             // ── AI Complaint Draft ──────────────────────────────────────────────
             case 'complaint_draft': {
-                // 1. Gate: Pro = unlimited; free = 1 lifetime draft.
+                // 1. Gate: Pro = unlimited; free = 1 lifetime draft. The legacy
+                // consume RPC reserves the free slot atomically up front so two
+                // parallel requests cannot both spend provider tokens. Any failed
+                // or malformed generation below refunds that reservation.
                 const { data: grantData, error: grantError } = await authContext.serviceClient
                     .rpc('consume_complaint_draft', { p_user_id: authContext.user.id });
                 const grant = Array.isArray(grantData) ? grantData[0] : grantData;
-                if (grantError || !grant?.allowed) {
+                if (grantError) {
+                    console.error('[gemini-proxy] complaint draft grant failed (fail-closed)', {
+                        userId: authContext.user.id,
+                        message: grantError.message,
+                    });
+                    return json({
+                        error: 'quota_check_unavailable',
+                        reason: 'Unable to verify complaint draft allowance',
+                    }, 503, req);
+                }
+                if (!grant?.allowed) {
                     return json({
                         error: 'Upgrade to STASH Pro for unlimited complaint drafts.',
                         code: 'pro_required',
@@ -2553,19 +2701,55 @@ Rules:
                     },
                 });
 
-                const complaintRes = await complaintModel.generateContent(complaintPrompt);
-                let complaintResult = complaintRes.response.text();
+                const refundFreeDraft = async () => {
+                    if (grant.is_free_draft !== true) return;
+                    try {
+                        const { error } = await authContext.serviceClient
+                            .from('profiles')
+                            .update({ complaint_free_used: false, complaint_free_used_at: null })
+                            .eq('id', authContext.user.id)
+                            .eq('complaint_free_used', true);
+                        if (error) {
+                            console.error('[gemini-proxy] complaint draft refund failed', {
+                                userId: authContext.user.id,
+                                message: error.message,
+                            });
+                        }
+                    } catch (refundError) {
+                        console.error('[gemini-proxy] complaint draft refund threw', {
+                            userId: authContext.user.id,
+                            message: refundError instanceof Error ? refundError.message : String(refundError),
+                        });
+                    }
+                };
 
-                // Truncation repair: slice first '{' to last '}'
-                const firstBrace = complaintResult.indexOf('{');
-                const lastBrace  = complaintResult.lastIndexOf('}');
-                if (firstBrace !== -1 && lastBrace > firstBrace) {
-                    complaintResult = complaintResult.slice(firstBrace, lastBrace + 1);
-                } else {
-                    complaintResult = '{"subject":"","body":"","rights_summary":"","key_points":[]}';
+                try {
+                    const complaintRes = await complaintModel.generateContent(complaintPrompt);
+                    let complaintResult = complaintRes.response.text()?.trim() ?? '';
+
+                    // Slice the model's JSON envelope, then require a useful letter
+                    // before the one-time allowance is considered spent.
+                    const firstBrace = complaintResult.indexOf('{');
+                    const lastBrace  = complaintResult.lastIndexOf('}');
+                    if (firstBrace !== -1 && lastBrace > firstBrace) {
+                        complaintResult = complaintResult.slice(firstBrace, lastBrace + 1);
+                    }
+                    let parsed: Record<string, unknown>;
+                    try {
+                        parsed = JSON.parse(complaintResult) as Record<string, unknown>;
+                    } catch {
+                        throw new Error('Complaint draft returned invalid JSON');
+                    }
+                    if (typeof parsed.subject !== 'string' || !parsed.subject.trim()
+                        || typeof parsed.body !== 'string' || !parsed.body.trim()) {
+                        throw new Error('Complaint draft returned an incomplete letter');
+                    }
+
+                    return json({ result: JSON.stringify(parsed), is_free_draft: grant.is_free_draft }, 200, req);
+                } catch (generationError) {
+                    await refundFreeDraft();
+                    throw generationError;
                 }
-
-                return json({ result: complaintResult, is_free_draft: grant.is_free_draft }, 200, req);
             }
 
             default:
