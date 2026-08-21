@@ -76,7 +76,23 @@ import {
     type PayFrequency,
 } from '../../utils/paydayLogic';
 import { getSubscriptionStatus, resetProSyncState } from '../../lib/subscription';
-import { cancelPaydayMidnightNotification, cancelStreakReminder, schedulePaydayMidnightNotification, getNotificationStatus, requestPermissionsInteractively, registerPushToken } from '../../lib/notificationService';
+import {
+    cancelHourlyHoursNotification,
+    cancelPaydayMidnightNotification,
+    cancelStreakReminder,
+    scheduleHourlyHoursNotification,
+    schedulePaydayMidnightNotification,
+    getNotificationStatus,
+    requestPermissionsInteractively,
+    registerPushToken,
+    rescheduleSavedIncomeNotification,
+} from '../../lib/notificationService';
+import {
+    estimateHourlyMonthlyIncome,
+    estimateHourlyPaycheck,
+    isHourlyPayType,
+    type IncomePayType,
+} from '../../lib/hourlyPay';
 import { getShakeEnabled, setShakeEnabled } from '../../lib/shakePrefs';
 import { shareInvite } from '../../lib/referral';
 import { ReferralStatusCard } from '../../components/referral/ReferralStatusCard';
@@ -286,6 +302,9 @@ export default function Profile() {
     const { jurisdiction: taxJurisdiction } = useRegionTax();
     const router = useRouter();
     const [incomeAmount, setIncomeAmount] = useState('');
+    const [incomePayType, setIncomePayType] = useState<IncomePayType>('fixed');
+    const [averageWeeklyHours, setAverageWeeklyHours] = useState('');
+    const [hoursPromptEnabled, setHoursPromptEnabled] = useState(true);
     const [payFrequency, setPayFrequency] = useState<PayFrequency>('monthly');
     const [payDay, setPayDay] = useState(25); // Default: 25th
     // Weekly/bi-weekly users anchor on an actual next-payday DATE (the 7/14-day
@@ -413,7 +432,7 @@ export default function Profile() {
             if (!user) return;
             const { data } = await supabase
                 .from('profiles')
-                .select('region, currency_code, currency_symbol, income_amount, pay_frequency, pay_day, working_days_only, stretch_horizon_days, next_payday')
+                .select('region, currency_code, currency_symbol, income_amount, pay_frequency, pay_day, working_days_only, stretch_horizon_days, next_payday, income_pay_type, hourly_rate, average_weekly_hours, hours_prompt_enabled')
                 .eq('id', user.id)
                 .single();
 
@@ -421,7 +440,15 @@ export default function Profile() {
                 setRegion(data.region || '');
                 setCurrencyCode(data.currency_code || '');
                 setCurrencySymbol(data.currency_symbol || '$');
-                if (data.income_amount) setIncomeAmount(String(data.income_amount));
+                const savedPayType: IncomePayType = isHourlyPayType((data as any).income_pay_type) ? 'hourly' : 'fixed';
+                setIncomePayType(savedPayType);
+                if (savedPayType === 'hourly') {
+                    if ((data as any).hourly_rate != null) setIncomeAmount(String((data as any).hourly_rate));
+                    if ((data as any).average_weekly_hours != null) setAverageWeeklyHours(String((data as any).average_weekly_hours));
+                    setHoursPromptEnabled((data as any).hours_prompt_enabled !== false);
+                } else if (data.income_amount) {
+                    setIncomeAmount(String(data.income_amount));
+                }
                 if (data.pay_frequency) setPayFrequency(toAppPayFrequency(data.pay_frequency));
                 if (data.pay_day) setPayDay(data.pay_day);
                 if ((data as any).next_payday) {
@@ -469,15 +496,18 @@ export default function Profile() {
         (async () => {
             const { data } = await supabase
                 .from('profiles')
-                .select('income_amount')
+                .select('income_amount, hourly_rate')
                 .eq('id', user.id)
                 .single();
-            if (!cancelled && data?.income_amount != null) {
-                setIncomeAmount(String(data.income_amount));
+            if (!cancelled) {
+                const convertedAmount = incomePayType === 'hourly'
+                    ? (data as any)?.hourly_rate
+                    : data?.income_amount;
+                if (convertedAmount != null) setIncomeAmount(String(convertedAmount));
             }
         })();
         return () => { cancelled = true; };
-    }, [conversionVersion, user]);
+    }, [conversionVersion, user, incomePayType]);
 
     useEffect(() => {
         let cancelled = false;
@@ -612,6 +642,7 @@ export default function Profile() {
             setOsNotifStatus(status);
             if (status === 'granted' && user?.id) {
                 registerPushToken(user.id).catch(() => {});
+                rescheduleSavedIncomeNotification(user.id).catch(() => {});
             }
         })();
     }, [osNotifStatus, user?.id]);
@@ -701,13 +732,28 @@ export default function Profile() {
     }, [isShortCycle, anchorPayday, payFrequency, payDay, workingDaysOnly, holidays]);
 
     // Compute normalized monthly for display
-    const normalizedMonthly = incomeAmount
-        ? getNormalizedMonthly(parseFloat(incomeAmount) || 0, payFrequency)
-        : 0;
+    const hourlyRate = parseFloat(incomeAmount) || 0;
+    const averageHours = parseFloat(averageWeeklyHours) || 0;
+    const normalizedMonthly = incomePayType === 'hourly'
+        ? estimateHourlyMonthlyIncome(hourlyRate, averageHours)
+        : incomeAmount
+            ? getNormalizedMonthly(parseFloat(incomeAmount) || 0, payFrequency)
+            : 0;
+    const estimatedPaycheck = incomePayType === 'hourly'
+        ? estimateHourlyPaycheck(hourlyRate, averageHours, payFrequency)
+        : parseFloat(incomeAmount) || 0;
 
     const handleUpdateIncome = async () => {
         const isIrregular = isIrregularFrequency(payFrequency);
         const rawAmount = parseFloat(incomeAmount) || 0;
+
+        if (incomePayType === 'hourly' && (rawAmount <= 0 || averageHours <= 0 || averageHours > 168)) {
+            Alert.alert(
+                translateUiString('Error'),
+                'Enter a valid hourly rate and average weekly hours between 0 and 168.',
+            );
+            return;
+        }
 
         // Irregular users, and anyone without a paycheck, may leave the amount
         // blank and log money from Home when it lands. A job still needs a figure.
@@ -724,15 +770,29 @@ export default function Profile() {
         setLoading(true);
 
         try {
-            const normalizedValue = isIrregular ? rawAmount : getNormalizedMonthly(rawAmount, payFrequency);
+            const normalizedValue = incomePayType === 'hourly'
+                ? estimateHourlyMonthlyIncome(rawAmount, averageHours)
+                : isIrregular ? rawAmount : getNormalizedMonthly(rawAmount, payFrequency);
+            const rawPaycheck = incomePayType === 'hourly'
+                ? estimateHourlyPaycheck(rawAmount, averageHours, payFrequency)
+                : rawAmount;
 
             const upsertPayload: Record<string, unknown> = {
                 id: user.id,
-                income_amount: rawAmount,
+                income_amount: rawPaycheck,
                 pay_frequency: toDbPayFrequency(payFrequency),
                 monthly_income: normalizedValue,
                 stretch_horizon_days: stretchHorizonDays,
+                income_pay_type: incomePayType,
+                hourly_rate: incomePayType === 'hourly' ? rawAmount : null,
+                average_weekly_hours: incomePayType === 'hourly' ? averageHours : null,
+                hours_prompt_enabled: incomePayType === 'hourly' ? hoursPromptEnabled : false,
             };
+
+            if (incomePayType !== 'hourly') {
+                upsertPayload.pending_payday_hours = null;
+                upsertPayload.pending_payday_date = null;
+            }
 
             if (isIrregular) {
                 upsertPayload.pay_day = null;
@@ -747,7 +807,10 @@ export default function Profile() {
                 // serialized through UTC lands on the previous day for UTC+
                 // timezones (UK BST), silently shifting payday (audit F10).
                 upsertPayload.next_payday = toDateString(nextPayday);
-                upsertPayload.working_days_only = workingDaysOnly;
+                // A short-cycle anchor is an explicit weekday choice. Preserve
+                // Sunday/Thursday exactly; working-day shifting is only a
+                // meaningful option for monthly day-of-month payroll.
+                upsertPayload.working_days_only = isShortCycle ? false : workingDaysOnly;
             }
 
             const { error } = await supabase
@@ -767,17 +830,30 @@ export default function Profile() {
             if (isIrregular) {
                 // Cancel any previously-scheduled payday push — there's no payday now.
                 cancelPaydayMidnightNotification().catch(() => {});
+                cancelHourlyHoursNotification().catch(() => {});
                 Alert.alert(
                     translateUiString('Saved'),
                     rawAmount > 0
                         ? `${translateUiString('Saved as')} ${formatMoney(rawAmount, currencyCode as CurrencyCode)}${translateUiString('/month estimate')}\n${translateUiString('Log money in via Add Cash')}`
                         : `${translateUiString('Saved — your wallet stretches across')} ${stretchHorizonDisplay(stretchHorizonDays, stretchHorizonUnit)} ${stretchHorizonUnit === 'weeks' ? 'weeks' : translateUiString('days')}\n${translateUiString('Log money in via Add Cash when it arrives')}`,
                 );
+            } else if (incomePayType === 'hourly') {
+                cancelPaydayMidnightNotification().catch(() => {});
+                if (hoursPromptEnabled) {
+                    scheduleHourlyHoursNotification(nextPayday, 1).catch(() => {});
+                } else {
+                    cancelHourlyHoursNotification().catch(() => {});
+                }
+                Alert.alert(
+                    translateUiString('Saved'),
+                    `Planning estimate: ${formatMoney(normalizedValue, currencyCode as CurrencyCode)}/month\nNext payday: ${nextPayday.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}\nActual pay will only be added after you confirm your hours.`,
+                );
             } else {
                 // Schedule the OS-level midnight notification for the next payday.
+                cancelHourlyHoursNotification().catch(() => {});
                 schedulePaydayMidnightNotification(
                     nextPayday,
-                    normalizedValue,
+                    rawPaycheck,
                     currencySymbol,
                 ).catch(() => {});
                 Alert.alert(
@@ -1313,18 +1389,66 @@ export default function Profile() {
                         </Pressable>
                     </View>
 
+                    {/* Fixed pay may be auto-recorded. Hourly pay always waits
+                        for the worker to confirm the real hours for that period. */}
+                    {!isNonSalary && (
+                        <View style={styles.inputGroup}>
+                            <Text style={styles.label}>How are you paid?</Text>
+                            <View style={styles.frequencyRow}>
+                                {([
+                                    { label: 'Fixed amount', value: 'fixed' },
+                                    { label: 'Hourly', value: 'hourly' },
+                                ] as const).map((option) => (
+                                    <Pressable
+                                        key={option.value}
+                                        style={[
+                                            styles.frequencyBtn,
+                                            incomePayType === option.value && styles.frequencyBtnActive,
+                                        ]}
+                                        onPress={() => {
+                                            if (incomePayType === option.value) return;
+                                            setIncomePayType(option.value);
+                                            setIncomeAmount('');
+                                            if (option.value === 'hourly' && isIrregularFrequency(payFrequency)) {
+                                                setPayFrequency('weekly');
+                                            }
+                                            if (option.value === 'hourly') setWorkingDaysOnly(false);
+                                        }}
+                                        accessibilityRole="button"
+                                        accessibilityState={{ selected: incomePayType === option.value }}
+                                        accessibilityLabel={`Set pay type to ${option.label}`}
+                                    >
+                                        <Text style={[
+                                            styles.frequencyBtnText,
+                                            incomePayType === option.value && styles.frequencyBtnTextActive,
+                                        ]}>
+                                            {option.label}
+                                        </Text>
+                                    </Pressable>
+                                ))}
+                            </View>
+                        </View>
+                    )}
+
                     {/* Frequency Selector */}
                     <View style={styles.inputGroup}>
                         <Text style={styles.label}>{tm('profile_pay_frequency_label')}</Text>
                         <View style={styles.frequencyRow}>
-                            {PAY_FREQUENCIES.map((freq) => (
+                            {PAY_FREQUENCIES
+                                .filter((freq) => incomePayType !== 'hourly' || freq.value !== 'ondemand')
+                                .map((freq) => (
                                 <Pressable
                                     key={freq.value}
                                     style={[
                                         styles.frequencyBtn,
                                         payFrequency === freq.value && styles.frequencyBtnActive,
                                     ]}
-                                    onPress={() => setPayFrequency(freq.value)}
+                                    onPress={() => {
+                                        setPayFrequency(freq.value);
+                                        if (freq.value === 'weekly' || freq.value === 'biweekly') {
+                                            setWorkingDaysOnly(false);
+                                        }
+                                    }}
                                     accessible={true}
                                     accessibilityRole="button"
                                     accessibilityLabel={`${translateUiString('Set pay frequency to')} ${freq.label}`}
@@ -1365,7 +1489,9 @@ export default function Profile() {
                     <View style={profileStyles.incomeFieldRow}>
                         <View style={{ flex: 1 }}>
                             <Text style={styles.label} numberOfLines={1}>
-                                {isIrregularFrequency(payFrequency)
+                                {incomePayType === 'hourly'
+                                    ? 'Hourly rate'
+                                    : isIrregularFrequency(payFrequency)
                                     ? 'Monthly estimate'
                                     : `Amount per ${payFrequency === 'biweekly' ? 'Pay Period' : payFrequency === 'weekly' ? 'Week' : 'Month'}`}
                             </Text>
@@ -1423,6 +1549,26 @@ export default function Profile() {
                         )}
                     </View>
 
+                    {incomePayType === 'hourly' && (
+                        <View style={styles.inputGroup}>
+                            <Text style={styles.label}>Average weekly hours</Text>
+                            <Text style={[styles.toggleHint, { marginBottom: 8 }]}>Used for planning only — it will never be recorded as your actual hours.</Text>
+                            <View style={styles.inputWithPrefix}>
+                                <TextInput
+                                    style={[styles.input, styles.inputWithPrefixField]}
+                                    placeholder="e.g. 20"
+                                    placeholderTextColor="#666666"
+                                    value={averageWeeklyHours}
+                                    onChangeText={setAverageWeeklyHours}
+                                    keyboardType="decimal-pad"
+                                    returnKeyType="done"
+                                    inputAccessoryViewID={Platform.OS === 'ios' ? inputAccessoryViewID : undefined}
+                                    accessibilityLabel="Average weekly hours"
+                                />
+                            </View>
+                        </View>
+                    )}
+
                     {/* Inline date picker for the weekly/bi-weekly payday anchor */}
                     {isShortCycle && anchorPickerVisible && (
                         <View style={{ marginTop: 8 }}>
@@ -1448,6 +1594,27 @@ export default function Profile() {
                                     <Text style={profileStyles.anchorPickerDoneText}>Confirm Date</Text>
                                 </Pressable>
                             )}
+                        </View>
+                    )}
+
+                    {incomePayType === 'hourly' && (
+                        <View style={styles.toggleRow}>
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.toggleLabel}>Hours reminder</Text>
+                                <Text style={styles.toggleHint}>Notify me the evening before payday to confirm my actual hours.</Text>
+                            </View>
+                            <Switch
+                                value={hoursPromptEnabled}
+                                onValueChange={(enabled) => {
+                                    setHoursPromptEnabled(enabled);
+                                    if (!enabled) cancelHourlyHoursNotification().catch(() => {});
+                                    Haptics.selectionAsync().catch(() => {});
+                                }}
+                                trackColor={{ false: '#333333', true: '#10B981' }}
+                                thumbColor={hoursPromptEnabled ? '#FFFFFF' : '#666666'}
+                                accessibilityRole="switch"
+                                accessibilityLabel="Remind me to confirm hours before payday"
+                            />
                         </View>
                     )}
 
@@ -1503,9 +1670,11 @@ export default function Profile() {
                     )}
 
                     {/* Normalized Preview — hidden for irregular */}
-                    {!isIrregularFrequency(payFrequency) && normalizedMonthly > 0 && payFrequency !== 'monthly' && (
+                    {!isIrregularFrequency(payFrequency) && normalizedMonthly > 0 && (payFrequency !== 'monthly' || incomePayType === 'hourly') && (
                         <View style={styles.normalizedPreview}>
-                            <Text style={styles.normalizedLabel}>Monthly equivalent</Text>
+                            <Text style={styles.normalizedLabel}>
+                                {incomePayType === 'hourly' ? 'Planning estimate' : 'Monthly equivalent'}
+                            </Text>
                             <Text style={styles.normalizedValue}>
                                 {formatMoney(normalizedMonthly, currencyCode as CurrencyCode)}/mo
                             </Text>
@@ -1513,7 +1682,7 @@ export default function Profile() {
                     )}
 
                     {/* Working Days Toggle — payroll convention, not family transfers. */}
-                    {!isIrregularFrequency(payFrequency) && !isNonSalary && (
+                    {!isIrregularFrequency(payFrequency) && !isNonSalary && !isShortCycle && (
                         <View style={styles.toggleRow}>
                             <View style={{ flex: 1 }}>
                                 <Text style={styles.toggleLabel}>Only on Working Days</Text>
@@ -1550,7 +1719,10 @@ export default function Profile() {
                                         {PAY_FREQUENCIES.find((f) => f.value === payFrequency)?.label ?? ''}
                                     </Text>
                                     <Text style={profileStyles.nextPaydayAmount}>
-                                        ≈ {formatMoney(normalizedMonthly, currencyCode as CurrencyCode)}
+                                        ≈ {formatMoney(
+                                            incomePayType === 'hourly' ? estimatedPaycheck : normalizedMonthly,
+                                            currencyCode as CurrencyCode,
+                                        )}
                                     </Text>
                                 </View>
                             ) : null}

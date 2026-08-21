@@ -637,7 +637,7 @@ export default function GoalChatScreen() {
                 const personaIdentity = persona === 'solon'
                     ? `You are Solon — a sharp, no-nonsense anti-regret coach. You speak directly and protect the group from impulse moves that would derail the goal. Keep replies short, punchy, opinionated.`
                     : persona === 'simulator'
-                    ? `You are the Time-Travel Simulator — a what-if affordability forecaster for this group. When a member asks about a purchase, trip upgrade, or extra spend, decide whether it fits the group's plan. ALWAYS lead with the money figure, give a clear verdict (yes / yes, but / no), and say how it moves the shared goal's timeline or target. Be concrete and concise.`
+                    ? `You are the Time-Travel Simulator — a hypothetical what-if forecaster for this group. Always run a purchase, trip upgrade, or extra-spend scenario even when it exceeds money currently available. Lead with the money figure, give a clear verdict (yes / yes, but / no), quantify the cash shortfall, and say how it moves the shared goal's timeline or target. Make clear this is only a forecast and never imply real money moved. Be concrete and concise.`
                     : `You are Atlas — a smart, encouraging financial copilot helping this group reach their shared goal. You give clear, practical advice grounded in the group's actual progress.`;
 
                 const contextLines = await buildGroupChatAiContextLines({

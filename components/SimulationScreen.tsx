@@ -1,35 +1,39 @@
 import { LinearGradient } from 'expo-linear-gradient';
+import BottomSheet from '@gorhom/bottom-sheet';
 import { ArrowRight, ChevronLeft, Info, Plus } from 'lucide-react-native';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
 import { SimulatorForecast } from './animations/SimulatorForecast';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
-
-const SIMULATION_INPUT_ACCESSORY_ID = 'simulationInput';
 import Animated, { FadeIn, FadeInDown, FadeOut } from 'react-native-reanimated';
 import { useAuth } from '../context/AuthContext';
+import { useCurrency } from '../context/CurrencyContext';
 import { useProStatus } from '../context/ProStatusContext';
 import { ProGate } from './ProGate';
-import { simulatePurchase } from '../lib/simulator';
+import { simulatePurchase, type SimulationResult as SimulatorResult } from '../lib/simulator';
+import { deriveSimulationStatus, extractHypotheticalAmount, type SimulationStatus } from '../lib/simulationProjection';
+import { formatMoneyAnyCurrency } from '../constants/Currencies';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { GoalBottomSheet } from './GoalBottomSheet';
 
-// Types for the simulation result
-interface SimulationResult {
-    is_affordable: boolean;
-    affordability_status: 'yes' | 'yes_but' | 'no';
+const SIMULATION_INPUT_ACCESSORY_ID = 'simulationInput';
+
+type SimulationViewResult = Omit<SimulatorResult, 'impact_summary'> & {
+    affordability_status: SimulationStatus;
     impact_summary: string[];
-    ai_whisper: string;
-}
+};
 
 export function SimulationScreen() {
     const { user } = useAuth();
+    const { currencyCode, currencySymbol } = useCurrency();
     const { viewerIsPro } = useProStatus();
     const router = useRouter();
     const insets = useSafeAreaInsets();
+    const goalSheetRef = useRef<BottomSheet>(null);
     // Opened as a pushed screen from the Chat hub (tab header hidden), so render
     // our own back affordance. Fall back to the Chat hub for deep-link entry.
     const handleBack = () => {
@@ -37,9 +41,10 @@ export function SimulationScreen() {
         else router.replace('/chat' as never);
     };
     const [query, setQuery] = useState('');
+    const [inputError, setInputError] = useState<string | null>(null);
     const [isSimulating, setIsSimulating] = useState(false);
     const [loadingText, setLoadingText] = useState('Checking obligations...');
-    const [result, setResult] = useState<SimulationResult | null>(null);
+    const [result, setResult] = useState<SimulationViewResult | null>(null);
 
     const animationTexts = [
         'Checking obligations...',
@@ -66,25 +71,30 @@ export function SimulationScreen() {
         if (!viewerIsPro) return;
         if (!query.trim() || !user) return;
 
+        const amount = extractHypotheticalAmount(query, currencySymbol, currencyCode);
+        if (amount === null) {
+            Keyboard.dismiss();
+            setInputError('Add the purchase price so I can verify the forecast — for example, “spend 5000 on a car”.');
+            return;
+        }
+
         Keyboard.dismiss();
+        setInputError(null);
         setIsSimulating(true);
         setResult(null);
 
         try {
             const raw = await simulatePurchase(user.id, query);
 
-            // Derive the affordability_status from the ai_whisper prefix
-            const whisper = raw.ai_whisper.toLowerCase();
-            const affordability_status: 'yes' | 'yes_but' | 'no' =
-                whisper.startsWith('no') ? 'no'
-                : whisper.startsWith('yes, but') || whisper.startsWith('yes but') ? 'yes_but'
-                : 'yes';
+            const affordability_status = deriveSimulationStatus(raw.is_affordable, raw.ai_whisper);
 
             setResult({
                 is_affordable: raw.is_affordable,
                 affordability_status,
                 impact_summary: [raw.impact_summary],
                 ai_whisper: raw.ai_whisper,
+                projection: raw.projection,
+                currency_code: raw.currency_code,
             });
         } catch {
             setResult({
@@ -92,6 +102,8 @@ export function SimulationScreen() {
                 affordability_status: 'no',
                 impact_summary: ['Unable to run simulation at this time.'],
                 ai_whisper: 'Something went sideways. Your wallet is safe for now.',
+                projection: null,
+                currency_code: currencyCode,
             });
         } finally {
             setIsSimulating(false);
@@ -99,16 +111,16 @@ export function SimulationScreen() {
     };
 
     const handleCreateSinkingFund = () => {
-        // Here you would trigger navigation to create a new Pot or open a modal
-        if (__DEV__) console.log('Open Pot Creation Modal for:', query);
+        goalSheetRef.current?.expand();
     };
 
     const resetSimulation = () => {
         setResult(null);
         setQuery('');
+        setInputError(null);
     };
 
-    const getStatusColor = (status: 'yes' | 'yes_but' | 'no') => {
+    const getStatusColor = (status: SimulationStatus) => {
         switch (status) {
             case 'yes': return '#10B981'; // Emerald
             case 'yes_but': return '#F59E0B'; // Amber
@@ -117,11 +129,11 @@ export function SimulationScreen() {
         }
     };
 
-    const getStatusTitle = (status: 'yes' | 'yes_but' | 'no') => {
+    const getStatusTitle = (status: SimulationStatus) => {
         switch (status) {
-            case 'yes': return 'Yes, definitely.';
-            case 'yes_but': return 'Yes, but be careful.';
-            case 'no': return 'No, not recommended.';
+            case 'yes': return 'This fits.';
+            case 'yes_but': return 'Possible, with a trade-off.';
+            case 'no': return 'This creates a shortfall.';
             default: return 'Analysis Complete';
         }
     };
@@ -150,7 +162,11 @@ export function SimulationScreen() {
                 {/* Header */}
                 <View style={styles.header}>
                     <Text style={styles.title}>Time Travel Simulator 🔮</Text>
-                    <Text style={styles.subtitle}>Ask Stash AI how future purchases impact your budget</Text>
+                    <Text style={styles.subtitle}>Try any purchase — even money you do not have yet — and see the future impact.</Text>
+                    <View style={styles.sandboxNote}>
+                        <Info size={14} color="#22D3EE" />
+                        <Text style={styles.sandboxNoteText}>Forecast only. This never moves or spends real money.</Text>
+                    </View>
                 </View>
 
                 {/* Whole feature is Pro-only */}
@@ -185,6 +201,49 @@ export function SimulationScreen() {
                             </Text>
                         </View>
 
+                        {result.projection && (
+                            <View style={styles.projectionContainer}>
+                                <View
+                                    style={styles.projectionRow}
+                                    accessible
+                                    accessibilityLabel={`Purchase ${formatMoneyAnyCurrency(result.projection.purchase_amount, result.currency_code)}`}
+                                >
+                                    <Text style={styles.projectionLabel} numberOfLines={1}>Purchase</Text>
+                                    <Text style={styles.projectionValue} numberOfLines={1}>
+                                        {formatMoneyAnyCurrency(result.projection.purchase_amount, result.currency_code)}
+                                    </Text>
+                                </View>
+                                <View style={[
+                                    styles.projectionRow,
+                                    result.projection.obligation_shortfall <= 0 && styles.projectionRowLast,
+                                ]} accessible accessibilityLabel={`Cash after if bought today ${formatMoneyAnyCurrency(result.projection.wallet_after_purchase, result.currency_code)}`}>
+                                    <Text style={styles.projectionLabel} numberOfLines={1}>Cash after if bought today</Text>
+                                    <Text style={[
+                                        styles.projectionValue,
+                                        result.projection.wallet_after_purchase < 0 && styles.projectionValueNegative,
+                                    ]} numberOfLines={1}>
+                                        {formatMoneyAnyCurrency(result.projection.wallet_after_purchase, result.currency_code)}
+                                    </Text>
+                                </View>
+                                {result.projection.unfunded_amount > 0 && (
+                                    <View style={styles.projectionRow} accessible accessibilityLabel={`Money not available yet ${formatMoneyAnyCurrency(result.projection.unfunded_amount, result.currency_code)}`}>
+                                        <Text style={styles.projectionLabel} numberOfLines={1}>Money not available yet</Text>
+                                        <Text style={[styles.projectionValue, styles.projectionValueNegative]} numberOfLines={1}>
+                                            {formatMoneyAnyCurrency(result.projection.unfunded_amount, result.currency_code)}
+                                        </Text>
+                                    </View>
+                                )}
+                                {result.projection.obligation_shortfall > 0 && (
+                                    <View style={[styles.projectionRow, styles.projectionRowLast]} accessible accessibilityLabel={`Shortfall after bills ${formatMoneyAnyCurrency(result.projection.obligation_shortfall, result.currency_code)}`}>
+                                        <Text style={styles.projectionLabel} numberOfLines={1}>Shortfall after bills</Text>
+                                        <Text style={[styles.projectionValue, styles.projectionValueNegative]} numberOfLines={1}>
+                                            {formatMoneyAnyCurrency(result.projection.obligation_shortfall, result.currency_code)}
+                                        </Text>
+                                    </View>
+                                )}
+                            </View>
+                        )}
+
                         {/* Impact Summary */}
                         <View style={styles.summaryContainer}>
                             <Text style={styles.sectionTitle}>Expected Impact:</Text>
@@ -213,13 +272,17 @@ export function SimulationScreen() {
 
                         {/* Action Buttons */}
                         <View style={styles.actionsContainer}>
-                            <Pressable
-                                style={styles.primaryActionBtn}
-                                onPress={handleCreateSinkingFund}
-                            >
-                                <Plus size={18} color="#000000" />
-                                <Text style={styles.primaryActionText}>Create a Sinking Fund for this</Text>
-                            </Pressable>
+                            {result.projection && (
+                                <Pressable
+                                    style={styles.primaryActionBtn}
+                                    onPress={handleCreateSinkingFund}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Create a savings goal for this purchase"
+                                >
+                                    <Plus size={18} color="#000000" />
+                                    <Text style={styles.primaryActionText}>Create a Sinking Fund for this</Text>
+                                </Pressable>
+                            )}
 
                             <Pressable
                                 style={styles.secondaryActionBtn}
@@ -239,31 +302,49 @@ export function SimulationScreen() {
                     styles.inputContainer,
                     isSimulating && styles.inputContainerDisabled
                 ]}>
-                    <TextInput
-                        style={styles.textInput}
-                        placeholder="What are you planning to buy? (e.g. £1,200 MacBook in Oct)"
-                        placeholderTextColor="#666666"
-                        value={query}
-                        onChangeText={setQuery}
-                        multiline
-                        maxLength={150}
-                        editable={!isSimulating}
-                        onSubmitEditing={handleSimulate}
-                        inputAccessoryViewID={SIMULATION_INPUT_ACCESSORY_ID}
-                    />
-                    <Pressable
-                        style={[
-                            styles.sendButton,
-                            (!query.trim() || isSimulating) && styles.sendButtonDisabled
-                        ]}
-                        onPress={handleSimulate}
-                        disabled={!query.trim() || isSimulating}
-                     accessibilityRole="button" accessibilityLabel="Run simulation">
-                        <ArrowRight size={20} color={query.trim() && !isSimulating ? "#000000" : "#666666"} />
-                    </Pressable>
+                    {inputError && (
+                        <Text style={styles.inputError} accessibilityRole="alert">{inputError}</Text>
+                    )}
+                    <View style={styles.inputRow}>
+                        <TextInput
+                            style={styles.textInput}
+                            placeholder="What are you planning to buy? (e.g. £1,200 MacBook in Oct)"
+                            placeholderTextColor="#666666"
+                            value={query}
+                            onChangeText={(text) => {
+                                setQuery(text);
+                                if (inputError) setInputError(null);
+                            }}
+                            multiline
+                            maxLength={150}
+                            editable={!isSimulating}
+                            onSubmitEditing={handleSimulate}
+                            inputAccessoryViewID={SIMULATION_INPUT_ACCESSORY_ID}
+                        />
+                        <Pressable
+                            style={[
+                                styles.sendButton,
+                                (!query.trim() || isSimulating) && styles.sendButtonDisabled
+                            ]}
+                            onPress={handleSimulate}
+                            disabled={!query.trim() || isSimulating}
+                            accessibilityRole="button"
+                            accessibilityLabel="Run simulation"
+                        >
+                            <ArrowRight size={20} color={query.trim() && !isSimulating ? "#000000" : "#666666"} />
+                        </Pressable>
+                    </View>
                 </View>
             )}
             <KeyboardDoneBar nativeID={SIMULATION_INPUT_ACCESSORY_ID} />
+            <GoalBottomSheet
+                ref={goalSheetRef}
+                onGoalAdded={() => {}}
+                currencySymbol={currencySymbol}
+                initialName="Planned purchase fund"
+                initialTargetAmount={result?.projection ? String(result.projection.purchase_amount) : ''}
+                initialTargetDate={null}
+            />
         </KeyboardAvoidingView>
     );
 }
@@ -275,7 +356,7 @@ const styles = StyleSheet.create({
     },
     scrollContent: {
         padding: 20,
-        paddingBottom: 120, // space for fixed input
+        paddingBottom: 170, // space for fixed input + validation message
         flexGrow: 1,
     },
     backBtn: {
@@ -302,6 +383,24 @@ const styles = StyleSheet.create({
         fontSize: 16,
         color: '#888888',
         fontFamily: 'Inter_400Regular',
+    },
+    sandboxNote: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        alignSelf: 'flex-start',
+        gap: 7,
+        marginTop: 14,
+        paddingHorizontal: 11,
+        paddingVertical: 8,
+        borderRadius: 10,
+        borderWidth: 1,
+        borderColor: 'rgba(34, 211, 238, 0.28)',
+        backgroundColor: 'rgba(34, 211, 238, 0.08)',
+    },
+    sandboxNoteText: {
+        color: '#BAE6FD',
+        fontSize: 12,
+        fontFamily: 'Inter_500Medium',
     },
     // Loading State
     loadingContainer: {
@@ -357,6 +456,44 @@ const styles = StyleSheet.create({
         fontSize: 24,
         fontWeight: '700',
         fontFamily: 'Inter_700Bold',
+    },
+    projectionContainer: {
+        marginBottom: 20,
+        borderRadius: 14,
+        paddingHorizontal: 16,
+        backgroundColor: '#172033',
+        borderWidth: 1,
+        borderColor: 'rgba(34, 211, 238, 0.25)',
+    },
+    projectionRow: {
+        minHeight: 48,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: '#334155',
+    },
+    projectionRowLast: {
+        borderBottomWidth: 0,
+    },
+    projectionLabel: {
+        flex: 1,
+        flexShrink: 1,
+        marginRight: 12,
+        color: '#94A3B8',
+        fontSize: 13,
+        fontFamily: 'Inter_500Medium',
+    },
+    projectionValue: {
+        flexShrink: 1,
+        textAlign: 'right',
+        color: '#F8FAFC',
+        fontSize: 15,
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
+    },
+    projectionValueNegative: {
+        color: '#F87171',
     },
     summaryContainer: {
         marginBottom: 24,
@@ -481,9 +618,18 @@ const styles = StyleSheet.create({
         borderTopColor: '#222222',
         padding: 16,
         paddingBottom: Platform.OS === 'ios' ? 34 : 16,
+    },
+    inputRow: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 12,
+    },
+    inputError: {
+        color: '#FCA5A5',
+        fontSize: 12,
+        lineHeight: 17,
+        fontFamily: 'Inter_500Medium',
+        marginBottom: 10,
     },
     inputContainerDisabled: {
         opacity: 0.5,

@@ -20,6 +20,12 @@ import {
     parseProxyErrorFields,
     resolveProxyErrorSentinel,
 } from './userFacingError';
+import {
+    buildVerifiedPurchaseVerdict,
+    calculateHypotheticalProjection,
+    extractHypotheticalAmount,
+    isHypotheticalSpendQuestion,
+} from './simulationProjection';
 
 // ── Proxy helper ─────────────────────────────────────────────────────────────
 
@@ -968,6 +974,12 @@ export const getAtlasResponse = async (
     },
 ): Promise<AtlasReply> => {
     const cs = context.currency_symbol;
+    const verifiedPurchaseProjection = (() => {
+        if (!isHypotheticalSpendQuestion(userMessage)) return null;
+        const amount = extractHypotheticalAmount(userMessage, context.currency_symbol, context.currency_code);
+        if (amount === null) return null;
+        return calculateHypotheticalProjection(context.wallet_balance, context.true_safe_to_spend, amount);
+    })();
     const now = new Date();
     const currentDate = now.toLocaleDateString('en-GB', {
         weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
@@ -1362,19 +1374,34 @@ export const getAtlasResponse = async (
             : parsed.type === 'complaint' ? 'complaint'
             : 'chat';
 
+        const parsedSimulation = parsed.simulation_data
+            ? {
+                is_affordable: Boolean(parsed.simulation_data.is_affordable),
+                impact_summary: String(parsed.simulation_data.impact_summary ?? ''),
+                impact_amount: Number(parsed.simulation_data.impact_amount ?? 0),
+                monthly_requirement: Number(parsed.simulation_data.monthly_requirement ?? 0),
+                fund_name: String(parsed.simulation_data.fund_name ?? ''),
+                suggested_action: parsed.simulation_data.suggested_action === 'Adjust Budget'
+                    ? 'Adjust Budget' as const
+                    : 'Create Sinking Fund' as const,
+            }
+            : null;
+        const verifiedPurchase = responseType === 'simulation' && parsedSimulation && verifiedPurchaseProjection
+            ? buildVerifiedPurchaseVerdict(
+                verifiedPurchaseProjection,
+                context.wallet_balance,
+                context.monthly_income,
+                context.currency_code,
+            )
+            : null;
+
         return {
             type: responseType,
             text_reply: cleanReply,
-            simulation_data: parsed.simulation_data
+            simulation_data: parsedSimulation
                 ? {
-                    is_affordable: Boolean(parsed.simulation_data.is_affordable),
-                    impact_summary: String(parsed.simulation_data.impact_summary ?? ''),
-                    impact_amount: Number(parsed.simulation_data.impact_amount ?? 0),
-                    monthly_requirement: Number(parsed.simulation_data.monthly_requirement ?? 0),
-                    fund_name: String(parsed.simulation_data.fund_name ?? ''),
-                    suggested_action: parsed.simulation_data.suggested_action === 'Adjust Budget'
-                        ? 'Adjust Budget'
-                        : 'Create Sinking Fund',
+                    ...parsedSimulation,
+                    ...(verifiedPurchase ?? {}),
                 }
                 : null,
             cascade_data: responseType === 'cascade' && parsed.cascade_data

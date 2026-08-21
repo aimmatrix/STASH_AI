@@ -126,7 +126,7 @@ export default function AuditScreen() {
             // 2. Fetch Profile for Balance + payday fields
             const { data: profile } = await supabase
                 .from('profiles')
-                .select('manual_wallet_balance, wallet_balance, monthly_income, next_payday, last_income_processed_at, pay_day')
+                .select('manual_wallet_balance, wallet_balance, monthly_income, next_payday, last_income_processed_at, pay_day, income_pay_type')
                 .eq('id', user.id)
                 .single();
             const balance = manualWalletFromProfile(profile);
@@ -155,11 +155,15 @@ export default function AuditScreen() {
 
                 const paydayToday = isSameDay(profile?.next_payday);
                 const alreadyProcessedToday = isSameDay(profile?.last_income_processed_at);
+                const isHourlyPay = (profile as any)?.income_pay_type === 'hourly';
 
-                if (paydayToday || alreadyProcessedToday) {
+                // An hourly payday is not income until actual hours have been
+                // confirmed and processed. Never celebrate the planning
+                // estimate merely because the calendar date arrived.
+                if ((!isHourlyPay && paydayToday) || alreadyProcessedToday) {
                     setPaydayBanner({
                         isPayday: true,
-                        incomeAmount: Number(profile?.monthly_income) || 0,
+                        incomeAmount: isHourlyPay ? 0 : Number(profile?.monthly_income) || 0,
                         alreadyProcessed: alreadyProcessedToday,
                     });
                 } else {

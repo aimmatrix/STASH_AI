@@ -41,7 +41,13 @@ import { resolveBillingSchedule } from '../../lib/importBillingSchedule';
 import { uint8ArrayToBase64 } from '../../lib/base64';
 import { getSubscriptionStatus } from '../../lib/subscription';
 import { isOnboardingPaywallDeferred } from '../../lib/featureFlags';
-import { cancelPaydayMidnightNotification, schedulePaydayMidnightNotification } from '../../lib/notificationService';
+import {
+    cancelHourlyHoursNotification,
+    cancelPaydayMidnightNotification,
+    scheduleHourlyHoursNotification,
+    schedulePaydayMidnightNotification,
+} from '../../lib/notificationService';
+import { estimateHourlyMonthlyIncome, estimateHourlyPaycheck } from '../../lib/hourlyPay';
 import { Analytics, markActivatedOnce } from '../../lib/analytics';
 import IncomeSourceChips from '../IncomeSourceChips';
 import { useIncomeMode } from '../../hooks/useIncomeMode';
@@ -199,8 +205,6 @@ interface SmartImportStepProps {
     onRemoveFile: (index: number) => void;
     onAnalyse: () => void;
     onSkip: () => void;
-    onShowPaywall: () => void;
-    proRefreshKey?: number;
 }
 
 interface ImportedSubscription {
@@ -214,39 +218,7 @@ interface ImportedSubscription {
     keep: boolean;
 }
 
-function SmartImportStep({ files, analyzing, maxFiles, onAddFile, onRemoveFile, onAnalyse, onSkip, onShowPaywall, proRefreshKey }: SmartImportStepProps) {
-    const [isPro, setIsPro] = React.useState<boolean | null>(null);
-
-    React.useEffect(() => {
-        setIsPro(null); // show spinner while re-checking
-        getSubscriptionStatus({ forceSync: true })
-            .then(({ isPro: pro }) => setIsPro(pro))
-            .catch(() => setIsPro(false));
-    }, [proRefreshKey]);
-
-    if (isPro === null) return <ActivityIndicator color="#10B981" style={{ marginTop: 40 }} />;
-
-    if (!isPro) {
-        return (
-            <View style={siStyles.container}>
-                <View style={siStyles.iconRow}>
-                    <View style={siStyles.iconBox}><Text style={{ fontSize: 36 }}>📄</Text></View>
-                    <ChevronRight size={28} color="#10B981" />
-                    <View style={siStyles.iconBox}><Sparkles size={36} color="#10B981" /></View>
-                </View>
-                <Text style={siStyles.hint}>
-                    Upload up to 3 months of bank statements and Atlas will build your entire budget and detect all subscriptions automatically.
-                </Text>
-                <Pressable style={({ pressed }) => [siStyles.proBtn, pressed && siStyles.pressed]} onPress={onShowPaywall}>
-                    <Text style={siStyles.proBtnText}>👑 Unlock Smart Import (Pro)</Text>
-                </Pressable>
-                <Pressable style={({ pressed }) => [siStyles.skipLink, pressed && { opacity: 0.6 }]} onPress={onSkip}>
-                    <Text style={siStyles.skipText}>Skip & set up manually</Text>
-                </Pressable>
-            </View>
-        );
-    }
-
+function SmartImportStep({ files, analyzing, maxFiles, onAddFile, onRemoveFile, onAnalyse, onSkip }: SmartImportStepProps) {
     if (analyzing) {
         return (
             <View style={siStyles.container}>
@@ -439,6 +411,8 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         living_situation: '',
         other_living_situation: '',
         monthly_income: '',
+        income_pay_type: 'fixed' as 'fixed' | 'hourly',
+        average_weekly_hours: '',
         pay_frequency: 'Monthly',
         next_payday: new Date(),
         current_balance: '',
@@ -466,9 +440,17 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         return t(key);
     };
     const rawIncomeAmount = parseFloat(formData.monthly_income) || 0;
-    const setupMonthlyIncome = isIrregularFrequency(formData.pay_frequency)
-        ? rawIncomeAmount
-        : getNormalizedMonthly(rawIncomeAmount, toAppPayFrequency(formData.pay_frequency));
+    const setupAverageWeeklyHours = parseFloat(formData.average_weekly_hours) || 0;
+    const isHourlySetup = !isNonSalarySetup && formData.income_pay_type === 'hourly';
+    const appPayFrequency = toAppPayFrequency(formData.pay_frequency);
+    const setupMonthlyIncome = isHourlySetup
+        ? estimateHourlyMonthlyIncome(rawIncomeAmount, setupAverageWeeklyHours)
+        : isIrregularFrequency(formData.pay_frequency)
+            ? rawIncomeAmount
+            : getNormalizedMonthly(rawIncomeAmount, appPayFrequency);
+    const setupPaycheckAmount = isHourlySetup
+        ? estimateHourlyPaycheck(rawIncomeAmount, setupAverageWeeklyHours, appPayFrequency)
+        : rawIncomeAmount;
 
     // Username availability check state — drives the inline hint on the
     // identity step and gates the Continue button. Cooldown / cache uses
@@ -662,7 +644,6 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     // Kept whole so the confidence chip reads its evidence (months / txns /
     // accounts) from the same object the maths used.
     const [scanAnalysis, setScanAnalysis] = useState<StatementAnalysisLike | null>(null);
-    const [smartImportProRefreshKey, setSmartImportProRefreshKey] = useState(0);
     const SMART_IMPORT_MAX_FILES = 3;
     const [isNavigating, setIsNavigating] = useState(false);
     // Keyboard height so the footer (Back/Next) rides ABOVE the keyboard on
@@ -672,7 +653,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     // nothing happened, and they "kept tapping around". (bug: blocked Next.)
     const [keyboardHeight, setKeyboardHeight] = useState(0);
     // Track which income field is currently focused so we show raw vs. formatted value
-    const [focusedIncomeField, setFocusedIncomeField] = useState<'monthly_income' | 'current_balance' | null>(null);
+    const [focusedIncomeField, setFocusedIncomeField] = useState<'monthly_income' | 'average_weekly_hours' | 'current_balance' | null>(null);
 
     const progress = useSharedValue(0);
     const scrollViewRef = useRef<ScrollView>(null);
@@ -900,12 +881,6 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         setSmartImportAnalyzing(true);
 
         try {
-            const { isPro: liveIsPro } = await getSubscriptionStatus({ forceSync: true });
-            if (!liveIsPro) {
-                setShowPaywall(true);
-                return;
-            }
-
             Analytics.smartImportStarted({ source: 'onboarding' });
 
             setImportedSubscriptions([]);
@@ -956,6 +931,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 body: {
                     file_texts: fileTexts,
                     file_pdfs: filePdfs,
+                    context: 'onboarding',
                     // Onboarding never shows the Recent Activity backfill, so the
                     // server can skip the itemized-extraction Gemini call — the
                     // analysis-only path is several times faster, which matters
@@ -972,6 +948,14 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         statusMessages: ANALYSIS_ERROR_MESSAGES,
                     },
                 );
+                if (
+                    parsedError.status === 402 ||
+                    parsedError.code === 'PRO_REQUIRED' ||
+                    /\bPRO_REQUIRED\b|pro subscription required/i.test(parsedError.rawMessage ?? parsedError.message)
+                ) {
+                    setShowPaywall(true);
+                    return;
+                }
                 Alert.alert('Analysis Failed', parsedError.message);
                 return;
             }
@@ -1112,6 +1096,14 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 defaultMessage: 'Something went wrong while analysing your statements.',
                 statusMessages: ANALYSIS_ERROR_MESSAGES,
             });
+            if (
+                parsedError.status === 402 ||
+                parsedError.code === 'PRO_REQUIRED' ||
+                /\bPRO_REQUIRED\b|pro subscription required/i.test(parsedError.rawMessage ?? parsedError.message)
+            ) {
+                setShowPaywall(true);
+                return;
+            }
             Alert.alert('Analysis Failed', parsedError.message);
         } finally {
             setSmartImportAnalyzing(false);
@@ -1374,7 +1366,12 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     age: parseInt(formData.age) || null,
                     living_situation,
                     monthly_income: setupMonthlyIncome,
-                    income_amount: rawIncomeAmount,
+                    income_amount: setupPaycheckAmount,
+                    income_pay_type: isHourlySetup ? 'hourly' : 'fixed',
+                    hourly_rate: isHourlySetup ? rawIncomeAmount : null,
+                    average_weekly_hours: isHourlySetup ? setupAverageWeeklyHours : null,
+                    hours_prompt_enabled: isHourlySetup,
+                    hours_prompt_lead_days: 1,
                     pay_frequency,
                     next_payday,
                     pay_day: isIrregular
@@ -1387,7 +1384,13 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     // nominal date and miscounts the days until money arrives.
                     // Onboarding doesn't ask, so derive the regional default here —
                     // the Profile → Income "Only on Working Days" toggle overrides it.
-                    working_days_only: isIrregular || isNonSalarySetup ? false : (regionCode === 'GB' || regionCode === 'EU'),
+                    // A weekly/bi-weekly anchor is an explicit weekday choice
+                    // (including Sunday). Only infer the regional working-day
+                    // convention for fixed monthly salaries; every other
+                    // schedule keeps the exact date the user selected.
+                    working_days_only: isIrregular || isNonSalarySetup || isHourlySetup || appPayFrequency !== 'monthly'
+                        ? false
+                        : (regionCode === 'GB' || regionCode === 'EU'),
                     stretch_horizon_days: formData.stretch_horizon_days ?? 30,
                     // How money actually reaches this user. Drives payday-feature
                     // suppression and the AI's framing app-wide.
@@ -1420,10 +1423,15 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             // re-doing onboarding after switching to irregular).
             if (isIrregular) {
                 cancelPaydayMidnightNotification().catch(() => {});
+                cancelHourlyHoursNotification().catch(() => {});
+            } else if (isHourlySetup && formData.next_payday instanceof Date && rawIncomeAmount > 0) {
+                cancelPaydayMidnightNotification().catch(() => {});
+                scheduleHourlyHoursNotification(formData.next_payday, 1).catch(() => {});
             } else if (formData.next_payday instanceof Date && rawIncomeAmount > 0) {
+                cancelHourlyHoursNotification().catch(() => {});
                 schedulePaydayMidnightNotification(
                     formData.next_payday,
-                    income,
+                    setupPaycheckAmount,
                     currencySymbol,
                 ).catch(() => {});
             }
@@ -1639,7 +1647,13 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             const isIrregular = isIrregularFrequency(formData.pay_frequency);
             // Salary still needs an amount. Everyone else can skip it and log
             // money from Home when it lands.
-            const incomeOK = isNonSalarySetup || isIrregular || rawIncomeAmount > 0;
+            const hourlyOK = !isHourlySetup || (
+                rawIncomeAmount > 0 &&
+                setupAverageWeeklyHours > 0 &&
+                setupAverageWeeklyHours <= 168 &&
+                !isIrregular
+            );
+            const incomeOK = (isNonSalarySetup || isIrregular || rawIncomeAmount > 0) && hourlyOK;
             const paydayOK = isIrregular || formData.next_payday instanceof Date;
             return incomeOK && parseFloat(formData.current_balance) >= 0 && paydayOK;
         }
@@ -2019,6 +2033,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                         ...prev,
                                         income_sources: next,
                                         pay_frequency: defaultOnboardingPayFrequency(nextMode),
+                                        income_pay_type: nextMode === 'salary' ? prev.income_pay_type : 'fixed',
                                     };
                                 });
                             }}
@@ -2065,12 +2080,55 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             </ScrollView>
                         </View>
 
+                        {!isNonSalarySetup && (
+                            <View>
+                                <Text style={styles.fieldLabel}>How are you paid?</Text>
+                                <View style={styles.segmentedControl}>
+                                    {([
+                                        { label: 'Fixed amount', value: 'fixed' },
+                                        { label: 'Hourly', value: 'hourly' },
+                                    ] as const).map((option) => (
+                                        <Pressable
+                                            key={option.value}
+                                            style={({ pressed }) => [
+                                                styles.segmentButton,
+                                                formData.income_pay_type === option.value && styles.segmentButtonActive,
+                                                pressed && styles.pressed,
+                                            ]}
+                                            onPress={() => {
+                                                void Haptics.selectionAsync().catch(() => {});
+                                                setFormData((prev: typeof formData) => ({
+                                                    ...prev,
+                                                    income_pay_type: option.value,
+                                                    monthly_income: prev.income_pay_type === option.value ? prev.monthly_income : '',
+                                                    pay_frequency: option.value === 'hourly' && isIrregularFrequency(prev.pay_frequency)
+                                                        ? 'Weekly'
+                                                        : prev.pay_frequency,
+                                                }));
+                                            }}
+                                            accessibilityRole="button"
+                                            accessibilityState={{ selected: formData.income_pay_type === option.value }}
+                                        >
+                                            <Text style={[
+                                                styles.segmentText,
+                                                formData.income_pay_type === option.value && styles.segmentTextActive,
+                                            ]}>
+                                                {option.label}
+                                            </Text>
+                                        </Pressable>
+                                    ))}
+                                </View>
+                            </View>
+                        )}
+
                         {/* How often — asked of everyone. Pocket money is often
                             weekly even though it isn't a paycheck. */}
                         <View>
                             <Text style={styles.fieldLabel}>{tSetup('profile_pay_frequency_label')}</Text>
                             <View style={styles.segmentedControl}>
-                                {['Weekly', 'Bi-Weekly', 'Monthly', 'Irregular'].map((freq) => {
+                                {['Weekly', 'Bi-Weekly', 'Monthly', 'Irregular']
+                                    .filter((freq) => !isHourlySetup || freq !== 'Irregular')
+                                    .map((freq) => {
                                     const label = freq === 'Irregular'
                                         ? (isNonSalarySetup ? t('onboarding_freq_no_set_day') : 'Irregular')
                                         : freq;
@@ -2096,7 +2154,9 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
 
                         <View>
                             <Text style={styles.fieldLabel}>
-                                {isIrregularFrequency(formData.pay_frequency)
+                                {isHourlySetup
+                                    ? 'Hourly rate'
+                                    : isIrregularFrequency(formData.pay_frequency)
                                     ? (isNonSalarySetup ? 'Rough amount (optional)' : 'Rough monthly estimate (optional)')
                                     : formData.pay_frequency === 'Weekly'
                                         ? tSetup('onboarding_income_weekly_label')
@@ -2132,6 +2192,41 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             </View>
                         </View>
 
+                        {isHourlySetup && (
+                            <View>
+                                <Text style={styles.fieldLabel}>Average weekly hours</Text>
+                                <Text style={styles.fieldSubLabel}>
+                                    This is for your budget estimate only. We will ask for your actual hours before every payday.
+                                </Text>
+                                <View style={styles.inputWrapper}>
+                                    <TextInput
+                                        style={styles.largeInput}
+                                        value={formData.average_weekly_hours}
+                                        onChangeText={(text) => updateField('average_weekly_hours', cleanDecimalInput(text))}
+                                        placeholder="e.g. 20"
+                                        placeholderTextColor="#666"
+                                        inputMode="decimal"
+                                        keyboardType="decimal-pad"
+                                        returnKeyType="done"
+                                        inputAccessoryViewID="onboardingInput"
+                                        blurOnSubmit
+                                        onSubmitEditing={dismissKeyboard}
+                                        onFocus={(e) => {
+                                            setFocusedIncomeField('average_weekly_hours');
+                                            scrollFocusedInputIntoView(e);
+                                        }}
+                                        onBlur={() => setFocusedIncomeField(null)}
+                                        accessibilityLabel="Average weekly hours"
+                                    />
+                                </View>
+                                {setupMonthlyIncome > 0 && (
+                                    <Text style={[styles.fieldSubLabel, { marginTop: 8, color: '#10B981' }]}>
+                                        Planning estimate: {currencySymbol}{setupMonthlyIncome.toLocaleString(undefined, { maximumFractionDigits: 2 })}/month
+                                    </Text>
+                                )}
+                            </View>
+                        )}
+
                         {!isIrregularFrequency(formData.pay_frequency) && (
                             <View>
                                 <Text style={styles.fieldLabel}>{tSetup('profile_next_payday_label')}</Text>
@@ -2157,7 +2252,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                         }}
                                     >
                                         <Text style={styles.datePickerButtonText}>
-                                            {formData.next_payday.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}
+                                            {formData.next_payday.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}
                                         </Text>
                                     </Pressable>
                                     {showDatePicker && (
@@ -2286,13 +2381,11 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     <SmartImportStep
                         files={smartImportFiles}
                         analyzing={smartImportAnalyzing}
-                        proRefreshKey={smartImportProRefreshKey}
                         maxFiles={SMART_IMPORT_MAX_FILES}
                         onAddFile={handleSmartImportAddFile}
                         onRemoveFile={(i) => setSmartImportFiles(prev => prev.filter((_, idx) => idx !== i))}
                         onAnalyse={handleSmartImportAnalyse}
                         onSkip={handleNext}
-                        onShowPaywall={() => setShowPaywall(true)}
                     />
                 );
 
@@ -2829,14 +2922,12 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     }}
                 />
 
-                {/* Paywall Modal — Smart Statement Import is a Pro feature */}
+                {/* Shown when the server says the onboarding allowance is spent. */}
                 <ProPaywallModal
                     visible={showPaywall}
                     onClose={() => setShowPaywall(false)}
                     onSubscribe={() => {
                         setShowPaywall(false);
-                        // Signal SmartImportStep to re-check its own Pro state
-                        setSmartImportProRefreshKey(k => k + 1);
                     }}
                 />
 

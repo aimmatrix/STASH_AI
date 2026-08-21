@@ -20,7 +20,7 @@ jest.mock('expo-calendar', () => ({
   EntityTypes: { EVENT: 'event' },
 }));
 
-import { checkAndProcessPayday, computeMissedPaydays } from '../lib/paydayTrigger';
+import { checkAndProcessPayday, computeMissedPaydays, submitHourlyHours } from '../lib/paydayTrigger';
 
 jest.mock('../lib/supabase', () => ({
   supabase: {
@@ -33,6 +33,7 @@ jest.mock('../lib/supabase', () => ({
 jest.mock('../lib/notificationService', () => ({
   schedulePaydayNotification: jest.fn().mockResolvedValue(undefined),
   schedulePaydayMidnightNotification: jest.fn().mockResolvedValue(undefined),
+  scheduleHourlyHoursNotification: jest.fn().mockResolvedValue(undefined),
   requestPermissionsOnStartup: jest.fn(),
   scheduleWeeklySummaryNotification: jest.fn().mockResolvedValue(undefined),
 }));
@@ -549,6 +550,532 @@ describe('checkAndProcessPayday', () => {
 
     const result = await checkAndProcessPayday();
     expect(result.status).toBe('not_payday');
+  });
+
+  // ── Hourly pay confirmation ────────────────────────────────────────────
+
+  it('asks for actual hours in the lead window instead of crediting the average', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date(2026, 7, 20)); // day before payday
+
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
+    supabase.from.mockImplementationOnce(() =>
+      makeProfileSelectChain({
+        next_payday: '2026-08-21',
+        monthly_income: 1299.9, // £15 × 20 average weekly hours × 4.333
+        income_amount: 300,
+        income_pay_type: 'hourly',
+        hourly_rate: 15,
+        average_weekly_hours: 20,
+        hours_prompt_enabled: true,
+        hours_prompt_lead_days: 1,
+        pending_payday_hours: null,
+        pending_payday_date: null,
+        currency_symbol: '£',
+        last_income_processed_at: null,
+        pay_frequency: 'weekly',
+      }),
+    );
+
+    const result = await checkAndProcessPayday();
+
+    expect(result.status).toBe('hours_required');
+    if (result.status === 'hours_required') {
+      expect(result.hourlyRate).toBe(15);
+      expect(result.suggestedHours).toBe(20);
+      expect(result.paydayDate).toBe('2026-08-21');
+    }
+    expect(supabase.rpc).not.toHaveBeenCalled();
+  });
+
+  it('credits hourly pay from confirmed actual hours, never the average', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date(2026, 7, 21));
+
+    const captureUpdate = { value: null as any };
+    const captureCredit = { value: null as any };
+    const captureInsert = { value: null as any };
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
+    setupSuccessfulPayday({
+      profile: {
+        next_payday: '2026-08-21',
+        monthly_income: 1299.9,
+        income_amount: 300,
+        income_pay_type: 'hourly',
+        hourly_rate: 15,
+        average_weekly_hours: 20,
+        hours_prompt_enabled: true,
+        hours_prompt_lead_days: 1,
+        pending_payday_hours: 8,
+        pending_payday_date: '2026-08-21',
+        currency_symbol: '£',
+        last_income_processed_at: null,
+        pay_day: null,
+        working_days_only: false,
+        pay_frequency: 'weekly',
+      },
+      captureUpdate,
+      captureCredit,
+      captureInsert,
+    });
+
+    const result = await checkAndProcessPayday();
+
+    expect(result.status).toBe('success');
+    if (result.status === 'success') expect(result.amount).toBe(120);
+    expect(captureCredit.value).toEqual({ p_user_id: 'user-1', p_delta: 120 });
+    expect(captureUpdate.value).toMatchObject({
+      next_payday: '2026-08-28',
+      pending_payday_hours: null,
+      pending_payday_date: null,
+    });
+    expect(captureInsert.value).toHaveLength(1);
+    expect(captureInsert.value[0].amount).toBe(120);
+    expect(captureInsert.value[0].description).toContain('8 hours');
+  });
+
+  it('credits a bi-weekly hourly worker from confirmed pay-period hours and advances 14 days', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date(2026, 7, 21));
+
+    const captureUpdate = { value: null as any };
+    const captureCredit = { value: null as any };
+    const captureInsert = { value: null as any };
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
+    setupSuccessfulPayday({
+      profile: {
+        next_payday: '2026-08-21',
+        monthly_income: 541.63, // £12.50 × 20avg × 2.166 (planning estimate only)
+        income_pay_type: 'hourly',
+        hourly_rate: 12.5,
+        average_weekly_hours: 20,
+        hours_prompt_enabled: true,
+        hours_prompt_lead_days: 1,
+        pending_payday_hours: 27.5, // actual pay-period hours, not 2×average
+        pending_payday_date: '2026-08-21',
+        currency_symbol: '£',
+        last_income_processed_at: null,
+        pay_day: null,
+        working_days_only: false,
+        pay_frequency: 'bi_weekly',
+      },
+      captureUpdate,
+      captureCredit,
+      captureInsert,
+    });
+
+    const result = await checkAndProcessPayday();
+
+    expect(result.status).toBe('success');
+    if (result.status === 'success') expect(result.amount).toBe(343.75);
+    expect(captureCredit.value).toEqual({ p_user_id: 'user-1', p_delta: 343.75 });
+    expect(captureUpdate.value.next_payday).toBe('2026-09-04'); // +14 days exactly
+    expect(captureInsert.value).toHaveLength(1);
+    expect(captureInsert.value[0].amount).toBe(343.75);
+  });
+
+  it('credits a monthly hourly worker from confirmed pay-period hours only, never the average estimate', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date(2026, 7, 21));
+
+    const captureUpdate = { value: null as any };
+    const captureCredit = { value: null as any };
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
+    setupSuccessfulPayday({
+      profile: {
+        next_payday: '2026-08-21',
+        monthly_income: 1299.9, // £15 × 20avg × 4.333 — planning estimate only
+        income_pay_type: 'hourly',
+        hourly_rate: 15,
+        average_weekly_hours: 20,
+        hours_prompt_enabled: true,
+        hours_prompt_lead_days: 1,
+        pending_payday_hours: 90, // actual monthly hours confirmed by the user
+        pending_payday_date: '2026-08-21',
+        currency_symbol: '£',
+        last_income_processed_at: null,
+        pay_day: 21,
+        working_days_only: false,
+        pay_frequency: 'monthly',
+      },
+      captureUpdate,
+      captureCredit,
+    });
+
+    const result = await checkAndProcessPayday();
+
+    expect(result.status).toBe('success');
+    // 15 × 90 = 1350, NOT the 1299.9 planning estimate.
+    if (result.status === 'success') expect(result.amount).toBe(1350);
+    expect(captureCredit.value).toEqual({ p_user_id: 'user-1', p_delta: 1350 });
+    // Monthly hourly advances by day-of-month, not a fixed-day step.
+    expect(captureUpdate.value.next_payday).toBe('2026-09-21');
+  });
+
+  it('processes zero confirmed hours without crediting any amount, but still clears the pending period', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date(2026, 7, 21));
+
+    const captureUpdate = { value: null as any };
+    const captureCredit = { value: null as any };
+    const captureInsert = { value: null as any };
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
+    setupSuccessfulPayday({
+      profile: {
+        next_payday: '2026-08-21',
+        monthly_income: 1299.9,
+        income_pay_type: 'hourly',
+        hourly_rate: 15,
+        average_weekly_hours: 20,
+        hours_prompt_enabled: true,
+        hours_prompt_lead_days: 1,
+        pending_payday_hours: 0, // confirmed — worked no hours this period
+        pending_payday_date: '2026-08-21',
+        currency_symbol: '£',
+        last_income_processed_at: null,
+        pay_day: null,
+        working_days_only: false,
+        pay_frequency: 'weekly',
+      },
+      captureUpdate,
+      captureCredit,
+      captureInsert,
+    });
+
+    const result = await checkAndProcessPayday();
+
+    expect(result.status).toBe('success');
+    if (result.status === 'success') expect(result.amount).toBe(0);
+    // No fake positive balance: the wallet delta is exactly zero.
+    expect(captureCredit.value).toEqual({ p_user_id: 'user-1', p_delta: 0 });
+    // The period is still recorded/cleared consistently, same as a paid period.
+    expect(captureUpdate.value).toMatchObject({
+      next_payday: '2026-08-28',
+      pending_payday_hours: null,
+      pending_payday_date: null,
+    });
+    expect(captureInsert.value).toHaveLength(1);
+    expect(captureInsert.value[0].amount).toBe(0);
+  });
+
+  it('asks for hours on the OLDEST unconfirmed period, never inventing hours for cycles missed in between', async () => {
+    // next_payday stuck 3 weekly cycles in the past; the app has not been
+    // opened since, and no hours were ever confirmed for any of them.
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date(2026, 7, 21)); // "now" — 3 cycles after the stale anchor
+
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
+    supabase.from.mockImplementationOnce(() =>
+      makeProfileSelectChain({
+        next_payday: '2026-07-31', // 3 weekly cycles stale (Jul 31 -> Aug 7 -> 14 -> 21)
+        monthly_income: 1299.9,
+        income_pay_type: 'hourly',
+        hourly_rate: 15,
+        average_weekly_hours: 20,
+        hours_prompt_enabled: true,
+        hours_prompt_lead_days: 1,
+        pending_payday_hours: null,
+        pending_payday_date: null,
+        currency_symbol: '£',
+        last_income_processed_at: null,
+        pay_frequency: 'weekly',
+      }),
+    );
+
+    const result = await checkAndProcessPayday();
+
+    expect(result.status).toBe('hours_required');
+    if (result.status === 'hours_required') {
+      // Must request the OLDEST missed period first, not "now"'s nearest cycle.
+      expect(result.paydayDate).toBe('2026-07-31');
+    }
+    expect(supabase.rpc).not.toHaveBeenCalled();
+  });
+
+  it('credits exactly ONE cycle when confirming hours for a stale (multi-cycle-missed) period, never multiplying', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date(2026, 7, 21)); // 3 cycles after the stale anchor
+
+    const captureUpdate = { value: null as any };
+    const captureCredit = { value: null as any };
+    const captureInsert = { value: null as any };
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
+    setupSuccessfulPayday({
+      profile: {
+        next_payday: '2026-07-31', // still stale — only THIS cycle's hours were confirmed
+        monthly_income: 1299.9,
+        income_pay_type: 'hourly',
+        hourly_rate: 15,
+        average_weekly_hours: 20,
+        hours_prompt_enabled: true,
+        hours_prompt_lead_days: 1,
+        pending_payday_hours: 10,
+        pending_payday_date: '2026-07-31',
+        currency_symbol: '£',
+        last_income_processed_at: null,
+        pay_day: null,
+        working_days_only: false,
+        pay_frequency: 'weekly',
+      },
+      captureUpdate,
+      captureCredit,
+      captureInsert,
+    });
+
+    const result = await checkAndProcessPayday();
+
+    expect(result.status).toBe('success');
+    // Exactly one cycle's pay (15 × 10 = 150) — NOT 150 × 3 for the 3 stale cycles.
+    if (result.status === 'success') expect(result.amount).toBe(150);
+    expect(captureCredit.value).toEqual({ p_user_id: 'user-1', p_delta: 150 });
+    expect(captureInsert.value).toHaveLength(1);
+    // next_payday advances exactly one 7-day step from the stale anchor, so the
+    // NEXT unconfirmed cycle is asked for individually rather than skipped.
+    expect(captureUpdate.value.next_payday).toBe('2026-08-07');
+  });
+
+  it("the CAS claim predicate pins pending_payday_hours/date so a stale confirmation can't be credited or cleared", async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date(2026, 7, 21));
+
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
+    const eqCalls: any[] = [];
+    const chain: any = {};
+    chain.eq = jest.fn((...args: any[]) => { eqCalls.push(args); return chain; });
+    chain.is = jest.fn(() => chain);
+    chain.select = jest.fn(() => Promise.resolve({ data: [], error: null })); // lost race
+    supabase.from
+      .mockImplementationOnce(() =>
+        makeProfileSelectChain({
+          next_payday: '2026-08-21',
+          monthly_income: 1299.9,
+          income_pay_type: 'hourly',
+          hourly_rate: 15,
+          average_weekly_hours: 20,
+          hours_prompt_enabled: true,
+          hours_prompt_lead_days: 1,
+          pending_payday_hours: 8,
+          pending_payday_date: '2026-08-21',
+          currency_symbol: '£',
+          last_income_processed_at: null,
+          pay_frequency: 'weekly',
+        }),
+      )
+      .mockImplementationOnce(() => ({ update: jest.fn(() => chain) }));
+
+    const result = await checkAndProcessPayday();
+
+    // Another device changed/cleared the confirmed hours between our read and
+    // our write — the predicate no longer matches, so we lose the race cleanly.
+    expect(result.status).toBe('already_processed');
+    expect(supabase.rpc).not.toHaveBeenCalled();
+    expect(eqCalls).toContainEqual(['pending_payday_hours', 8]);
+    expect(eqCalls).toContainEqual(['pending_payday_date', '2026-08-21']);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// submitHourlyHours — saving the confirmed hours for the current pay period.
+//  1. from('profiles').select('next_payday, income_pay_type, hourly_rate, currency_symbol').eq().single()
+//  2. from('profiles').update({pending_payday_hours, pending_payday_date}).eq('id').eq('next_payday').select('id')
+//  3. (only if today >= payday) delegates straight to checkAndProcessPayday()
+// ---------------------------------------------------------------------------
+
+describe('submitHourlyHours', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.useRealTimers();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  /**
+   * `.update(payload).eq('id', …).eq('next_payday', …).select('id')` — TWO
+   * chained `.eq()` calls before the terminal `.select()`, so the stub must
+   * stay chainable across both, not just the first.
+   */
+  function makeSubmitChain(
+    profile: any,
+    { savedRows = [{ id: 'user-1' }] as any[] | null, saveError = null as any, captureUpdate = null as { value: any } | null } = {},
+  ) {
+    const updateChain: any = {};
+    updateChain.eq = jest.fn(() => updateChain);
+    updateChain.select = jest.fn(() => Promise.resolve({ data: savedRows, error: saveError }));
+    return {
+      select: jest.fn().mockReturnValue({
+        eq: jest.fn().mockReturnValue({ single: jest.fn().mockResolvedValue({ data: profile, error: null }) }),
+      }),
+      update: jest.fn((data: any) => {
+        if (captureUpdate) captureUpdate.value = data;
+        return updateChain;
+      }),
+    };
+  }
+
+  it('saves pending hours BEFORE payday without touching the wallet (scenario F)', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date(2026, 7, 20)); // one day before payday
+
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
+    const captureUpdate = { value: null as any };
+    // `.from('profiles')` is called TWICE (select, then update) — a persistent
+    // (non-once) implementation lets the same chain serve both calls.
+    supabase.from.mockImplementation(() =>
+      makeSubmitChain(
+        { next_payday: '2026-08-21', income_pay_type: 'hourly', hourly_rate: 15, currency_symbol: '£' },
+        { captureUpdate },
+      ),
+    );
+
+    const result = await submitHourlyHours(8);
+
+    expect(result.status).toBe('hours_saved');
+    if (result.status === 'hours_saved') {
+      expect(result.amount).toBe(120);
+      expect(result.hours).toBe(8);
+      expect(result.paydayDate).toBe('2026-08-21');
+    }
+    // Only the pending fields are written — no wallet RPC, no transaction insert.
+    expect(captureUpdate.value).toEqual({ pending_payday_hours: 8, pending_payday_date: '2026-08-21' });
+    expect(supabase.rpc).not.toHaveBeenCalled();
+  });
+
+  it('allows entering exactly 0 hours (scenario E)', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date(2026, 7, 20));
+
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
+    const captureUpdate = { value: null as any };
+    supabase.from.mockImplementation(() =>
+      makeSubmitChain(
+        { next_payday: '2026-08-21', income_pay_type: 'hourly', hourly_rate: 15, currency_symbol: '£' },
+        { captureUpdate },
+      ),
+    );
+
+    const result = await submitHourlyHours(0);
+
+    expect(result.status).toBe('hours_saved');
+    if (result.status === 'hours_saved') expect(result.amount).toBe(0);
+    expect(captureUpdate.value.pending_payday_hours).toBe(0);
+  });
+
+  it('rejects hours outside the 0–744 range', async () => {
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
+
+    const negative = await submitHourlyHours(-1);
+    expect(negative.status).toBe('error');
+
+    const tooMany = await submitHourlyHours(1000);
+    expect(tooMany.status).toBe('error');
+
+    // Neither attempt should have touched the database.
+    expect(supabase.from).not.toHaveBeenCalled();
+  });
+
+  it('errors when hourly pay is not configured for this profile', async () => {
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
+    supabase.from.mockImplementationOnce(() =>
+      makeSubmitChain({ next_payday: '2026-08-21', income_pay_type: 'fixed', hourly_rate: null, currency_symbol: '£' }),
+    );
+
+    const result = await submitHourlyHours(8);
+
+    expect(result.status).toBe('error');
+    if (result.status === 'error') expect(result.message).toMatch(/not configured/i);
+    expect(supabase.rpc).not.toHaveBeenCalled();
+  });
+
+  it('errors when the hourly rate is missing or invalid', async () => {
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
+    supabase.from.mockImplementationOnce(() =>
+      makeSubmitChain({ next_payday: '2026-08-21', income_pay_type: 'hourly', hourly_rate: 0, currency_symbol: '£' }),
+    );
+
+    const result = await submitHourlyHours(8);
+
+    expect(result.status).toBe('error');
+  });
+
+  it("surfaces an error when the pay period changed underneath the save (CAS 0 rows)", async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date(2026, 7, 20));
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
+    supabase.from.mockImplementation(() =>
+      makeSubmitChain(
+        { next_payday: '2026-08-21', income_pay_type: 'hourly', hourly_rate: 15, currency_symbol: '£' },
+        { savedRows: [] }, // another write already advanced next_payday
+      ),
+    );
+
+    const result = await submitHourlyHours(8);
+
+    expect(result.status).toBe('error');
+    if (result.status === 'error') expect(result.message).toMatch(/pay period changed/i);
+    expect(supabase.rpc).not.toHaveBeenCalled();
+  });
+
+  it('confirming hours ON payday runs the normal claim immediately and credits once (scenario F, tail)', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date(2026, 7, 21)); // payday itself
+
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
+    const captureCredit = { value: null as any };
+    const captureInsert = { value: null as any };
+
+    // Calls 1–2: submitHourlyHours' own select+update save (same chain serves
+    // both, so it is queued twice).
+    const saveChain = makeSubmitChain({
+      next_payday: '2026-08-21',
+      income_pay_type: 'hourly',
+      hourly_rate: 15,
+      currency_symbol: '£',
+    });
+    supabase.from
+      .mockImplementationOnce(() => saveChain)
+      .mockImplementationOnce(() => saveChain);
+
+    // Calls 3–5: the delegated checkAndProcessPayday() run (profile select, CAS
+    // claim, transaction insert).
+    supabase.from
+      .mockImplementationOnce(() =>
+        makeProfileSelectChain({
+          next_payday: '2026-08-21',
+          monthly_income: 1299.9,
+          income_pay_type: 'hourly',
+          hourly_rate: 15,
+          average_weekly_hours: 20,
+          hours_prompt_enabled: true,
+          hours_prompt_lead_days: 1,
+          pending_payday_hours: 8, // the value submitHourlyHours just saved
+          pending_payday_date: '2026-08-21',
+          currency_symbol: '£',
+          last_income_processed_at: null,
+          pay_frequency: 'weekly',
+        }),
+      )
+      .mockImplementationOnce(() => makeClaimChain(null, { claimed: true }))
+      .mockImplementationOnce(() => ({
+        insert: jest.fn().mockImplementation((rows: any) => {
+          captureInsert.value = rows;
+          return Promise.resolve({ error: null });
+        }),
+      }));
+    supabase.rpc.mockImplementation((fn: string, args: any) => {
+      if (fn === 'adjust_wallet_balance') captureCredit.value = args;
+      return Promise.resolve({ data: null, error: null });
+    });
+
+    const result = await submitHourlyHours(8);
+
+    expect(result.status).toBe('success');
+    if (result.status === 'success') expect(result.amount).toBe(120);
+    // Credited exactly once — the save call itself never touches the wallet,
+    // only the delegated checkAndProcessPayday() claim does.
+    expect(captureCredit.value).toEqual({ p_user_id: 'user-1', p_delta: 120 });
+    expect(captureInsert.value).toHaveLength(1);
   });
 });
 

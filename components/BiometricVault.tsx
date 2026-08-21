@@ -1,15 +1,17 @@
 import * as LocalAuthentication from 'expo-local-authentication';
 import { Fingerprint } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, StyleSheet, View } from 'react-native';
+import { Alert, AppState, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { supabase } from '../lib/supabase';
 import { invokeAuthedFunction } from '../lib/functionAuth';
-import { checkAndProcessPayday, PaydayResult } from '../lib/paydayTrigger';
+import { checkAndProcessPayday, PaydayResult, submitHourlyHours } from '../lib/paydayTrigger';
 import { PaydaySuccessModal } from './PaydaySuccessModal';
+import { HourlyHoursModal } from './HourlyHoursModal';
 import { getBiometricLockEnabled, onBiometricLockChange } from '../lib/biometricPrefs';
 import { useIncomeMode } from '../hooks/useIncomeMode';
+import { onHourlyHoursPrompt } from '../lib/hourlyPayPromptEvents';
 
 interface BiometricVaultProps {
     children: React.ReactNode;
@@ -40,6 +42,9 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
     const [paydayAmount, setPaydayAmount] = useState(0);
     const [paydayCurrency, setPaydayCurrency] = useState('$');
     const [aiWhisperMessage, setAiWhisperMessage] = useState('');
+    const [hoursPrompt, setHoursPrompt] = useState<Extract<PaydayResult, { status: 'hours_required' }> | null>(null);
+    const [hoursSubmitting, setHoursSubmitting] = useState(false);
+    const [hoursError, setHoursError] = useState('');
 
     // Generate a "Fresh Start" AI whisper message
     const generateFreshStartWhisper = useCallback(async (amount: number, currencySymbol: string) => {
@@ -77,11 +82,45 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
 
                 // Show the modal
                 setPaydayModalVisible(true);
+            } else if (result.status === 'hours_required') {
+                setHoursError('');
+                setHoursPrompt(result);
             } else {
                 if (__DEV__) console.log(`[PaydayTrigger] Status: ${result.status}`);
             }
         } catch (err) {
             console.error('[PaydayTrigger] Check failed:', err);
+        }
+    }, [generateFreshStartWhisper]);
+
+    const handleHoursSubmit = useCallback(async (hours: number) => {
+        setHoursSubmitting(true);
+        setHoursError('');
+        try {
+            const result = await submitHourlyHours(hours);
+            if (result.status === 'error') {
+                setHoursError(result.message);
+                return;
+            }
+
+            setHoursPrompt(null);
+            if (result.status === 'hours_saved') {
+                Alert.alert(
+                    'Hours confirmed',
+                    `${result.hours.toLocaleString()} hours saved. ${result.currencySymbol}${result.amount.toLocaleString(undefined, { maximumFractionDigits: 2 })} will be added on payday.`,
+                );
+                return;
+            }
+
+            if (result.status === 'success') {
+                setPaydayAmount(result.amount);
+                setPaydayCurrency(result.currencySymbol);
+                const whisper = await generateFreshStartWhisper(result.amount, result.currencySymbol);
+                setAiWhisperMessage(whisper);
+                setPaydayModalVisible(true);
+            }
+        } finally {
+            setHoursSubmitting(false);
         }
     }, [generateFreshStartWhisper]);
 
@@ -141,6 +180,14 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
         }
     }, [isLocked, runPaydayCheck, onUnlock, incomeModeLoading, hidePaydayFeatures]);
 
+    // A reminder can be tapped while the app is already active, in which case
+    // AppState does not change. Re-run the guard explicitly so the hours modal
+    // still opens instead of the tap appearing to do nothing.
+    useEffect(() => onHourlyHoursPrompt(() => {
+        paydayChecked.current = false;
+        if (!isLocked && !incomeModeLoading && !hidePaydayFeatures) runPaydayCheck();
+    }), [isLocked, incomeModeLoading, hidePaydayFeatures, runPaydayCheck]);
+
     // AppState listener for background/foreground
     useEffect(() => {
         const subscription = AppState.addEventListener('change', nextAppState => {
@@ -150,12 +197,15 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
 
             if (nextAppState === 'active') {
                 if (wasBackgrounded.current) {
+                    paydayChecked.current = false;
                     // FIX (BUG-26-8): respect the user's biometric preference on
                     // resume. Without this the vault re-locks even if the user
                     // turned the pref off during the previous session.
                     if (hasBiometrics && lockPrefEnabled) {
                         setIsLocked(true);
                         authenticate();
+                    } else if (!incomeModeLoading && !hidePaydayFeatures) {
+                        runPaydayCheck();
                     }
                     wasBackgrounded.current = false;
                 }
@@ -167,7 +217,7 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
         return () => {
             subscription.remove();
         };
-    }, [hasBiometrics, lockPrefEnabled]);
+    }, [hasBiometrics, lockPrefEnabled, hidePaydayFeatures, incomeModeLoading, runPaydayCheck]);
 
     // FIX (push-notif-batch U1): re-entrancy guard + 30s timeout race.
     //
@@ -249,6 +299,17 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
                 currencySymbol={paydayCurrency}
                 aiMessage={aiWhisperMessage}
                 onDismiss={() => setPaydayModalVisible(false)}
+            />
+            <HourlyHoursModal
+                visible={!!hoursPrompt}
+                paydayDate={hoursPrompt?.paydayDate ?? ''}
+                hourlyRate={hoursPrompt?.hourlyRate ?? 0}
+                suggestedHours={hoursPrompt?.suggestedHours ?? 0}
+                currencySymbol={hoursPrompt?.currencySymbol ?? '$'}
+                submitting={hoursSubmitting}
+                errorMessage={hoursError}
+                onSubmit={handleHoursSubmit}
+                onDismiss={() => setHoursPrompt(null)}
             />
             {isLocked && (
                 <View style={[styles.container, StyleSheet.absoluteFill]}>

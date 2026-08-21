@@ -1,12 +1,32 @@
 import { isIrregularFrequency, parseLocalDate, toAppPayFrequency, toDateString } from '../utils/paydayLogic';
-import { schedulePaydayMidnightNotification, schedulePaydayNotification } from './notificationService';
+import { calculateConfirmedHourlyPay, hoursPromptDate, isHourlyPayType } from './hourlyPay';
+import {
+    scheduleHourlyHoursNotification,
+    schedulePaydayMidnightNotification,
+    schedulePaydayNotification,
+} from './notificationService';
 import { supabase } from './supabase';
 
 export type PaydayResult =
     | { status: 'success'; amount: number; currencySymbol: string }
+    | {
+        status: 'hours_required';
+        paydayDate: string;
+        hourlyRate: number;
+        suggestedHours: number;
+        currencySymbol: string;
+    }
     | { status: 'not_payday' }
     | { status: 'already_processed' }
     | { status: 'error'; message: string };
+
+export type HourlyHoursSubmissionResult = PaydayResult | {
+    status: 'hours_saved';
+    amount: number;
+    hours: number;
+    paydayDate: string;
+    currencySymbol: string;
+};
 
 /** Runaway guard: never credit more than this many missed cycles in one pass. */
 const MAX_CATCH_UP_CYCLES = 12;
@@ -82,7 +102,7 @@ export async function checkAndProcessPayday(): Promise<PaydayResult> {
         // Fetch profile with payday settings
         const { data: profile, error: profileError } = await supabase
             .from('profiles')
-            .select('next_payday, monthly_income, income_amount, currency_symbol, last_income_processed_at, pay_day, working_days_only, pay_frequency')
+            .select('next_payday, monthly_income, income_amount, currency_symbol, last_income_processed_at, pay_day, working_days_only, pay_frequency, income_pay_type, hourly_rate, average_weekly_hours, hours_prompt_enabled, hours_prompt_lead_days, pending_payday_hours, pending_payday_date')
             .eq('id', user.id)
             .single();
 
@@ -96,8 +116,12 @@ export async function checkAndProcessPayday(): Promise<PaydayResult> {
             return { status: 'not_payday' };
         }
 
-        // No payday configured
-        if (!profile.next_payday || !profile.monthly_income) {
+        const isHourly = isHourlyPayType((profile as any).income_pay_type);
+
+        // No usable payday configuration. Hourly workers can still record a
+        // real paycheck when their planning estimate is zero, as long as their
+        // hourly rate is configured.
+        if (!profile.next_payday || (isHourly ? Number((profile as any).hourly_rate) <= 0 : !profile.monthly_income)) {
             return { status: 'not_payday' };
         }
 
@@ -110,6 +134,30 @@ export async function checkAndProcessPayday(): Promise<PaydayResult> {
         // (review M2).
         const nextPayday = parseLocalDate(String(profile.next_payday));
         const paydayDate = new Date(nextPayday.getFullYear(), nextPayday.getMonth(), nextPayday.getDate());
+        const paydayDateString = toDateString(paydayDate);
+        const pendingDateMatches = String((profile as any).pending_payday_date ?? '').slice(0, 10) === paydayDateString;
+        const pendingHours = Number((profile as any).pending_payday_hours);
+        const hasConfirmedHours = pendingDateMatches && Number.isFinite(pendingHours) && pendingHours >= 0;
+
+        // Hourly pay is never inferred from the average. During the configured
+        // lead window (and on/after payday), pause and ask for this period's
+        // actual hours unless they have already been confirmed.
+        if (isHourly && !hasConfirmedHours) {
+            const promptEnabled = (profile as any).hours_prompt_enabled !== false;
+            const leadDays = Number((profile as any).hours_prompt_lead_days ?? 1);
+            const promptDay = hoursPromptDate(paydayDate, promptEnabled ? leadDays : 0);
+            if (today >= promptDay) {
+                return {
+                    status: 'hours_required',
+                    paydayDate: paydayDateString,
+                    hourlyRate: Number((profile as any).hourly_rate),
+                    suggestedHours: Math.max(0, Number((profile as any).average_weekly_hours) || 0) *
+                        (toAppPayFrequency((profile as any).pay_frequency) === 'biweekly' ? 2 :
+                            toAppPayFrequency((profile as any).pay_frequency) === 'monthly' ? 4.333 : 1),
+                    currencySymbol: profile.currency_symbol || '$',
+                };
+            }
+        }
 
         // Check if today has reached the payday
         if (today < paydayDate) {
@@ -140,11 +188,13 @@ export async function checkAndProcessPayday(): Promise<PaydayResult> {
         const stepDays = appFrequency === 'weekly' ? 7 : appFrequency === 'biweekly' ? 14 : null;
         const monthlyIncome = Number(profile.monthly_income);
         const rawPerPaycheck = Number((profile as any).income_amount);
-        const amount = stepDays
-            ? (Number.isFinite(rawPerPaycheck) && rawPerPaycheck > 0
-                ? rawPerPaycheck
-                : monthlyIncome / (stepDays === 7 ? 4.333 : 2.166))
-            : monthlyIncome;
+        const amount = isHourly
+            ? calculateConfirmedHourlyPay(Number((profile as any).hourly_rate), pendingHours)
+            : stepDays
+                ? (Number.isFinite(rawPerPaycheck) && rawPerPaycheck > 0
+                    ? rawPerPaycheck
+                    : monthlyIncome / (stepDays === 7 ? 4.333 : 2.166))
+                : monthlyIncome;
         const currencySymbol = profile.currency_symbol || '$';
 
         // 1. Catch up on every missed cycle (app closed across multiple
@@ -152,11 +202,13 @@ export async function checkAndProcessPayday(): Promise<PaydayResult> {
         // Weekly/bi-weekly advance in 7/14-day steps so the weekday cadence
         // survives (review B1); monthly keeps the day-of-month advance.
         const payDay = profile.pay_day || paydayDate.getDate();
-        const { missed, finalNextPayday } = computeMissedPaydays(paydayDate, now, {
+        const computedCycles = computeMissedPaydays(paydayDate, isHourly ? paydayDate : now, {
             payDay,
             workingDaysOnly: !!profile.working_days_only,
             stepDays,
         });
+        const missed = computedCycles.missed;
+        const finalNextPayday = computedCycles.finalNextPayday;
 
         // Guard: should be unreachable since `today >= paydayDate` was already
         // checked above, but keep the function total in case of a race.
@@ -180,12 +232,18 @@ export async function checkAndProcessPayday(): Promise<PaydayResult> {
         // next_payday is stored as a local 'YYYY-MM-DD' string (audit F10): the
         // local-calendar toDateString(), NOT toISOString(), which would shift a
         // local-midnight Date to the previous day in every UTC+ timezone.
+        const claimPayload: Record<string, unknown> = {
+            last_income_processed_at: now.toISOString(),
+            next_payday: toDateString(newNextPayday),
+        };
+        if (isHourly) {
+            claimPayload.pending_payday_hours = null;
+            claimPayload.pending_payday_date = null;
+        }
+
         let claimQuery = supabase
             .from('profiles')
-            .update({
-                last_income_processed_at: now.toISOString(),
-                next_payday: toDateString(newNextPayday),
-            })
+            .update(claimPayload)
             .eq('id', user.id)
             .eq('next_payday', String(profile.next_payday));
 
@@ -194,6 +252,13 @@ export async function checkAndProcessPayday(): Promise<PaydayResult> {
         claimQuery = profile.last_income_processed_at
             ? claimQuery.eq('last_income_processed_at', profile.last_income_processed_at)
             : claimQuery.is('last_income_processed_at', null);
+        if (isHourly) {
+            // If another device edits the hours while this run is claiming the
+            // payday, do not clear or credit a stale value.
+            claimQuery = claimQuery
+                .eq('pending_payday_hours', (profile as any).pending_payday_hours)
+                .eq('pending_payday_date', String((profile as any).pending_payday_date));
+        }
 
         const { data: claimedRows, error: claimError } = await claimQuery.select('id');
 
@@ -225,6 +290,10 @@ export async function checkAndProcessPayday(): Promise<PaydayResult> {
                 .update({
                     last_income_processed_at: profile.last_income_processed_at,
                     next_payday: profile.next_payday,
+                    ...(isHourly ? {
+                        pending_payday_hours: (profile as any).pending_payday_hours,
+                        pending_payday_date: (profile as any).pending_payday_date,
+                    } : {}),
                 })
                 .eq('id', user.id);
             return { status: 'error', message: creditError.message };
@@ -233,7 +302,9 @@ export async function checkAndProcessPayday(): Promise<PaydayResult> {
         // 4. Insert one income transaction PER missed cycle, dated at that
         // cycle's payday, AFTER the balance is credited.
         const cycleWord = stepDays === 7 ? 'Weekly' : stepDays === 14 ? 'Bi-weekly' : 'Monthly';
-        const description = missed.length > 1 ? `${cycleWord} Income - Payday (catch-up ${missed.length}x)` : `${cycleWord} Income - Payday`;
+        const description = isHourly
+            ? `${cycleWord} hourly pay — ${pendingHours.toLocaleString()} hours × ${currencySymbol}${Number((profile as any).hourly_rate).toLocaleString()}`
+            : missed.length > 1 ? `${cycleWord} Income - Payday (catch-up ${missed.length}x)` : `${cycleWord} Income - Payday`;
         const { error: txError } = await supabase
             .from('transactions')
             .insert(
@@ -263,6 +334,10 @@ export async function checkAndProcessPayday(): Promise<PaydayResult> {
                 .update({
                     last_income_processed_at: profile.last_income_processed_at,
                     next_payday: profile.next_payday,
+                    ...(isHourly ? {
+                        pending_payday_hours: (profile as any).pending_payday_hours,
+                        pending_payday_date: (profile as any).pending_payday_date,
+                    } : {}),
                 })
                 .eq('id', user.id);
             return { status: 'error', message: 'Failed to record income transaction' };
@@ -278,11 +353,82 @@ export async function checkAndProcessPayday(): Promise<PaydayResult> {
 
         // 5b. Schedule the NEXT month's payday notification at OS level so it
         //     fires at midnight automatically, even if the app isn't opened.
-        schedulePaydayMidnightNotification(newNextPayday, amount, currencySymbol).catch(() => {});
+        if (isHourly && (profile as any).hours_prompt_enabled !== false) {
+            scheduleHourlyHoursNotification(
+                newNextPayday,
+                Number((profile as any).hours_prompt_lead_days ?? 1),
+            ).catch(() => {});
+        } else {
+            schedulePaydayMidnightNotification(newNextPayday, amount, currencySymbol).catch(() => {});
+        }
 
         return { status: 'success', amount: totalAmount, currencySymbol };
     } catch (err: any) {
         if (__DEV__) console.error('[PaydayTrigger] Unexpected error:', err);
         return { status: 'error', message: err?.message || 'Unknown error' };
+    }
+}
+
+/**
+ * Save the actual hours for the current pay period. Before payday this creates
+ * a pending, reviewable amount; on/after payday it immediately runs the normal
+ * atomic payday claim and records the income transaction.
+ */
+export async function submitHourlyHours(actualHours: number): Promise<HourlyHoursSubmissionResult> {
+    if (!Number.isFinite(actualHours) || actualHours < 0 || actualHours > 744) {
+        return { status: 'error', message: 'Enter hours between 0 and 744' };
+    }
+
+    try {
+        const { data: { user } } = await supabase.auth.getUser();
+        if (!user) return { status: 'error', message: 'Not authenticated' };
+
+        const { data: profile, error } = await supabase
+            .from('profiles')
+            .select('next_payday, income_pay_type, hourly_rate, currency_symbol')
+            .eq('id', user.id)
+            .single();
+
+        if (error || !profile) return { status: 'error', message: error?.message || 'Profile not found' };
+        if (!isHourlyPayType((profile as any).income_pay_type) || !profile.next_payday) {
+            return { status: 'error', message: 'Hourly pay is not configured' };
+        }
+
+        const hourlyRate = Number((profile as any).hourly_rate);
+        if (!Number.isFinite(hourlyRate) || hourlyRate <= 0) {
+            return { status: 'error', message: 'Enter a valid hourly rate in your income settings' };
+        }
+
+        const payday = parseLocalDate(String(profile.next_payday));
+        const paydayDate = toDateString(payday);
+        const { data: savedRows, error: saveError } = await supabase
+            .from('profiles')
+            .update({
+                pending_payday_hours: Math.round(actualHours * 100) / 100,
+                pending_payday_date: paydayDate,
+            })
+            .eq('id', user.id)
+            .eq('next_payday', String(profile.next_payday))
+            .select('id');
+
+        if (saveError) return { status: 'error', message: saveError.message };
+        if (!savedRows || savedRows.length === 0) {
+            return { status: 'error', message: 'That pay period changed. Please review the latest payday.' };
+        }
+
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        const payDay = new Date(payday.getFullYear(), payday.getMonth(), payday.getDate());
+        if (today >= payDay) return checkAndProcessPayday();
+
+        return {
+            status: 'hours_saved',
+            amount: calculateConfirmedHourlyPay(hourlyRate, actualHours),
+            hours: actualHours,
+            paydayDate,
+            currencySymbol: profile.currency_symbol || '$',
+        };
+    } catch (err: any) {
+        return { status: 'error', message: err?.message || 'Could not save hours' };
     }
 }

@@ -172,7 +172,7 @@ const ToolsSection = memo(function ToolsSection({ onSimulator }: { onSimulator: 
                         </Text>
                         <View style={styles.statusRow}>
                             <Text style={[styles.statusLabel, styles.statusLabelDelivered]} numberOfLines={1}>
-                                {translateUiString('See the future impact of a purchase')}
+                                {translateUiString('Try any spend, even before you have the money')}
                             </Text>
                         </View>
                     </View>

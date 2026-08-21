@@ -128,7 +128,7 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             // any write that touches profiles.currency_code.
             const { data: profile } = await supabase
                 .from('profiles')
-                .select('currency_code, manual_wallet_balance, monthly_income, income_amount, monthly_budget, budget_limits')
+                .select('currency_code, manual_wallet_balance, monthly_income, income_amount, hourly_rate, monthly_budget, budget_limits')
                 .eq('id', user.id)
                 .single();
 
@@ -247,7 +247,7 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         oldCode: CurrencyCode,
         newCode: CurrencyCode,
         rate: number,
-        profile: { manual_wallet_balance?: number | null; monthly_income?: number | null; income_amount?: number | null; monthly_budget?: number | null; budget_limits?: any } | null,
+        profile: { manual_wallet_balance?: number | null; monthly_income?: number | null; income_amount?: number | null; hourly_rate?: number | null; monthly_budget?: number | null; budget_limits?: any } | null,
     ): Promise<void> {
         // ── profiles ────────────────────────────────────────────────────────
         const walletBalance = Number(profile?.manual_wallet_balance ?? 0);
@@ -266,6 +266,11 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         // monthly_income from it, and paydayTrigger credits paychecks from it.
         if (profile?.income_amount) {
             profileUpdate.income_amount = roundTo(Number(profile.income_amount) * rate, newCode);
+        }
+        // Hourly rate is currency-denominated. Average and confirmed hours are
+        // quantities, so they intentionally remain unchanged.
+        if (profile?.hourly_rate) {
+            profileUpdate.hourly_rate = roundTo(Number(profile.hourly_rate) * rate, newCode);
         }
         if (profile?.monthly_budget) {
             profileUpdate.monthly_budget = roundTo(Number(profile.monthly_budget) * rate, newCode);

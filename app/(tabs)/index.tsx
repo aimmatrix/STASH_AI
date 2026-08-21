@@ -109,6 +109,7 @@ import {
   getNotificationStatus,
   registerPushToken,
   requestPermissionsInteractively,
+  rescheduleSavedIncomeNotification,
   scheduleDailyCheckInReminder,
   scheduleReviewQueueReminder,
 } from '../../lib/notificationService';
@@ -1300,6 +1301,7 @@ export default function DashboardScreen() {
     // cold start when AuthContext re-registers (growth plan §6).
     if (status === 'granted' && user?.id) {
       registerPushToken(user.id).catch(() => {});
+      rescheduleSavedIncomeNotification(user.id).catch(() => {});
     }
   }, [user?.id]);
 
@@ -3190,7 +3192,7 @@ export default function DashboardScreen() {
             currentBalance={data.walletBalance}
             currencySymbol={currencySymbol}
             currencyCode={currencyCode}
-            onBalanceUpdated={refetch}
+            onBalanceUpdated={() => { refetch(); refetchFeed(); }}
           />
 
           {/* Subscription Toast */}

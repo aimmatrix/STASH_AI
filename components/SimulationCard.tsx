@@ -19,14 +19,19 @@ export const SimulationCard = ({ is_affordable, impact_summary, suggested_action
         <View style={[styles.cardContainer, { borderColor: statusColor }]}>
             <View style={styles.header}>
                 <Text style={[styles.statusTitle, { color: statusColor }]}>
-                    {is_affordable ? '✅ Forecast: Cleared' : '⚠️ Forecast: Warning'}
+                    {is_affordable ? '✅ Forecast: Cleared' : '⚠️ Hypothetical shortfall'}
                 </Text>
             </View>
 
             <Text style={styles.impactText}>{impact_summary}</Text>
 
             {/* The actionable button right inside the chat */}
-            <Pressable style={styles.actionButton} onPress={onActionPress}>
+            <Pressable
+                style={styles.actionButton}
+                onPress={onActionPress}
+                accessibilityRole="button"
+                accessibilityLabel={suggested_action}
+            >
                 <Text style={styles.actionText}>{suggested_action}</Text>
             </Pressable>
         </View>

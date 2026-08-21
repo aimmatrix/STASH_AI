@@ -65,6 +65,7 @@ import { syncProfileTimezone } from '../lib/timezoneSync';
 import { supabase } from '../lib/supabase';
 import { canUseSolonCall, getSubscriptionStatus } from '../lib/subscription';
 import { Analytics } from '../lib/analytics';
+import { emitHourlyHoursPrompt } from '../lib/hourlyPayPromptEvents';
 import "../global.css";
 
 // Storage key for a pending split-bill invite. Read by app/join-split/[code]
@@ -716,6 +717,8 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
           navigateToScanExpenses();
         } else if (data?.action === 'rate_app') {
           void openReviewFlow();
+        } else if (data?.action === 'hourly_hours_prompt') {
+          emitHourlyHoursPrompt();
         } else if (!data?.action) {
           // Typed `data.type` notifications (push, sent from edge functions).
           handleTypedNotificationTap(data);
@@ -739,6 +742,8 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
           // One-time App Store rating push — open the rating flow (native sheet,
           // falling back to the store page).
           void openReviewFlow();
+        } else if (data?.action === 'hourly_hours_prompt') {
+          emitHourlyHoursPrompt();
         } else {
           // Typed `data.type` notifications (push, sent from edge functions).
           // See `NotificationData` union: card_due, large_transaction, goal_payout, ...

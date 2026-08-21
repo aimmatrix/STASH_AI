@@ -8,6 +8,13 @@ import { translateUiString } from './i18n/translationStore';
 import { shouldScheduleRatingPush } from './reviewPrompt';
 import { WeeklyPushSummary, computeWeeklyPushSummary } from './weeklyRecap';
 import { track } from './analytics';
+import { isHourlyPayType } from './hourlyPay';
+
+function parseLocalNotificationDate(value: string): Date {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+    if (match) return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+    return new Date(value);
+}
 
 // Expo project ID (from app.json extra.eas.projectId)
 const EXPO_PROJECT_ID = '5c01fc7b-8dd4-4ca5-8a23-75d5762ec940';
@@ -23,6 +30,7 @@ const ID = {
     REVIEW_QUEUE: 'review_queue',
     WEEKLY_SUMMARY: 'weekly_summary',
     PAYDAY: 'payday_notification',
+    HOURLY_HOURS: 'hourly_hours_prompt',
     TRIAL_ENDING: 'trial_ending',
     RATING_PROMPT: 'rating_prompt',
     STREAK_REMINDER: 'streak_reminder',
@@ -269,6 +277,95 @@ export async function cancelPaydayNotification(): Promise<void> {
  * any previously-scheduled midnight payday push must be cleared.
  */
 export const cancelPaydayMidnightNotification = cancelPaydayNotification;
+
+/**
+ * Remind an hourly worker to confirm the real hours for the upcoming pay
+ * period. This intentionally replaces the "your pay has landed" notification:
+ * no amount is treated as earned until the user confirms their hours.
+ */
+export async function scheduleHourlyHoursNotification(
+    paydayDate: Date,
+    leadDays = 1,
+): Promise<void> {
+    try {
+        if (!(await hasPermission())) return;
+
+        await Notifications.cancelScheduledNotificationAsync(ID.HOURLY_HOURS).catch(() => {});
+
+        const safeLeadDays = Number.isFinite(leadDays) ? Math.max(0, Math.floor(leadDays)) : 1;
+        const trigger = new Date(
+            paydayDate.getFullYear(),
+            paydayDate.getMonth(),
+            paydayDate.getDate() - safeLeadDays,
+            18, 0, 0, 0,
+        );
+        if (trigger.getTime() <= Date.now()) return;
+
+        await Notifications.scheduleNotificationAsync({
+            identifier: ID.HOURLY_HOURS,
+            content: {
+                title: 'How many hours did you work?',
+                body: 'Confirm this pay period before payday so Stash AI records the right amount.',
+                sound: 'default',
+                data: { action: 'hourly_hours_prompt' },
+                ...(Platform.OS === 'android' ? { color: '#10B981' } : {}),
+            },
+            trigger: {
+                type: Notifications.SchedulableTriggerInputTypes.DATE,
+                date: trigger,
+            },
+        });
+    } catch (err) {
+        console.warn('[Notifications] Hourly-hours reminder schedule error:', err);
+    }
+}
+
+export async function cancelHourlyHoursNotification(): Promise<void> {
+    try {
+        await Notifications.cancelScheduledNotificationAsync(ID.HOURLY_HOURS);
+    } catch {
+        // already cancelled
+    }
+}
+
+/** Rebuild the saved income reminder after notification permission is granted. */
+export async function rescheduleSavedIncomeNotification(userId: string): Promise<void> {
+    try {
+        const { data: profile } = await supabase
+            .from('profiles')
+            .select('next_payday, income_pay_type, hours_prompt_enabled, hours_prompt_lead_days, income_amount, monthly_income, currency_symbol')
+            .eq('id', userId)
+            .single();
+
+        if (!profile?.next_payday) {
+            await Promise.all([cancelPaydayNotification(), cancelHourlyHoursNotification()]);
+            return;
+        }
+
+        const payday = parseLocalNotificationDate(String(profile.next_payday));
+        if (isHourlyPayType((profile as any).income_pay_type)) {
+            await cancelPaydayNotification();
+            if ((profile as any).hours_prompt_enabled !== false) {
+                await scheduleHourlyHoursNotification(
+                    payday,
+                    Number((profile as any).hours_prompt_lead_days ?? 1),
+                );
+            } else {
+                await cancelHourlyHoursNotification();
+            }
+            return;
+        }
+
+        await cancelHourlyHoursNotification();
+        await schedulePaydayMidnightNotification(
+            payday,
+            Number(profile.income_amount || profile.monthly_income || 0),
+            profile.currency_symbol || '$',
+        );
+    } catch (err) {
+        console.warn('[Notifications] Could not restore saved income reminder:', err);
+    }
+}
 
 // ─── Goal Reached ────────────────────────────────────────────────────────────
 
