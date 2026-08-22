@@ -6,6 +6,8 @@ import { Pressable } from './Pressable';
 import Svg, { Circle, Defs, LinearGradient as SvgLinearGradient, Stop } from 'react-native-svg';
 import { Text } from './Text';
 import { formatMoney, formatMoneyAnyCurrency, type CurrencyCode } from '../constants/Currencies';
+import { formatIsolatedAmount } from '../lib/currencyBidi';
+import { translateUiString } from '../lib/i18n/translationStore';
 import { HiddenAmount } from './HiddenAmount';
 
 const BALANCE_HIDDEN_KEY = 'balance_hidden';
@@ -185,6 +187,13 @@ interface BalanceHeaderProps {
     safeToSpendPages?: SafeToSpendPage[];
     /** Current logging streak count. Chip shown when >= 2. */
     loggingStreak?: number;
+    /** Tomorrow's per-day allowance from deriveSafeToSpend (null = new cycle
+     *  tomorrow). Drives the quiet "from tomorrow" note on spent-out days —
+     *  the replacement for the deleted overspend alert: the plan adjusting IS
+     *  the consequence, so the hero states the adjustment and nothing else. */
+    projectedTomorrowAllowance?: number | null;
+    /** Days left in the pay cycle INCLUDING today (payCycle.daysRemaining). */
+    payCycleDaysRemaining?: number;
     /** Flanking hero actions (customize / reports) — same row as the label. */
     leftAction?: React.ReactNode;
     rightAction?: React.ReactNode;
@@ -205,6 +214,8 @@ const BalanceHeaderImpl = ({
     stretchHorizonDays = 30,
     safeToSpendPages,
     loggingStreak,
+    projectedTomorrowAllowance,
+    payCycleDaysRemaining,
     leftAction,
     rightAction,
     ringRef,
@@ -363,6 +374,43 @@ const BalanceHeaderImpl = ({
     };
 
     const displayedAmount = pagerActive && pages ? pages[pageIdx]?.amount ?? safeToSpend : safeToSpend;
+
+    // Spent-out day → quiet forward-looking note. This replaced the blocking
+    // "you went over" alert: the allowance auto-rebases (deriveSafeToSpend),
+    // so the honest message is the new number, stated once, with no verdict
+    // attached. Single-account (non-pager) hero only — the pager's total page
+    // mixes linked-account spreads whose "day" isn't the same envelope.
+    const showAdjustedNote =
+        !isBalanceHidden &&
+        !pagerActive &&
+        safeToSpend <= 0 &&
+        (dailyBudget ?? 0) > 0 &&
+        projectedTomorrowAllowance != null &&
+        projectedTomorrowAllowance > 0;
+    const adjustedNoteOpacity = useRef(new Animated.Value(0)).current;
+    useEffect(() => {
+        Animated.timing(adjustedNoteOpacity, {
+            toValue: showAdjustedNote ? 1 : 0,
+            duration: 450,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+        }).start();
+    }, [showAdjustedNote, adjustedNoteOpacity]);
+    let adjustedNoteText: string | null = null;
+    if (showAdjustedNote) {
+        // Pre-translate the template, then substitute — components/Text only
+        // matches exact keys, so an interpolated string must arrive finished.
+        // LRI/PDI isolates keep the amount intact inside RTL prose (Arabic
+        // currency-bidi gotcha).
+        const amount = formatIsolatedAmount(
+            '', formatMoney(projectedTomorrowAllowance as number, currencyCode as CurrencyCode));
+        const tomorrowDays = (payCycleDaysRemaining ?? 0) - 1;
+        adjustedNoteText = !isStretchMode && tomorrowDays >= 2
+            ? translateUiString('From tomorrow: {amount}/day for the next {days} days')
+                .replace('{amount}', amount)
+                .replace('{days}', String(tomorrowDays))
+            : translateUiString('From tomorrow: {amount}/day').replace('{amount}', amount);
+    }
 
     return (
         <View style={styles.container}>
@@ -544,6 +592,15 @@ const BalanceHeaderImpl = ({
                     ) : null}
                 </SafeToSpendRing>
             )}
+
+            {adjustedNoteText ? (
+                <Animated.Text
+                    style={[styles.adjustedNote, { opacity: adjustedNoteOpacity }]}
+                    accessibilityLiveRegion="polite"
+                >
+                    {adjustedNoteText}
+                </Animated.Text>
+            ) : null}
 
             {isStretchMode && (
                 <Text style={styles.stretchSubtitle}>
@@ -768,6 +825,16 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_400Regular',
         marginTop: -8,
         marginBottom: 12,
+    },
+    // Constructive sky tone (operant-conditioning "negative" accent) — never
+    // red/amber: the note is information about tomorrow, not a verdict on today.
+    adjustedNote: {
+        color: '#38BDF8',
+        fontSize: 13,
+        fontFamily: 'Inter_500Medium',
+        textAlign: 'center',
+        marginTop: 2,
+        marginBottom: 8,
     },
     rawBalanceRow: {
         flexDirection: 'row',

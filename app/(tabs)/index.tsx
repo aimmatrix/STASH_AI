@@ -5,7 +5,7 @@ import * as Haptics from 'expo-haptics';
 import { useRouter, type Href } from 'expo-router';
 import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Minus, Pencil, Plus, ScanLine, SlidersHorizontal, Target, Timer, TrendingUp, Upload, Wallet, WifiOff, X, Zap } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Alert, Animated, Dimensions, InteractionManager, Modal, RefreshControl, ScrollView, StyleSheet, View, type GestureResponderEvent } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Animated, Dimensions, InteractionManager, Modal, RefreshControl, ScrollView, StyleSheet, View, type GestureResponderEvent } from 'react-native';
 // Aliased to avoid colliding with RN's own `Animated` (already imported above,
 // used for pulseAnim) — reanimated drives the edit-mode widget layout/exit
 // transitions per the idiom already used in app/solon-call.tsx.
@@ -41,6 +41,7 @@ import { EditBudgetModal } from '../../components/EditBudgetModal';
 import { EditWalletModal } from '../../components/EditWalletModal';
 import { MonthlyReviewCardNew } from '../../components/MonthlyReviewCardNew';
 import { HabitChangeCard } from '../../components/HabitChangeCard';
+import { RecalibrateCard } from '../../components/RecalibrateCard';
 import { MoneyProfileTile } from '../../components/MoneyProfileTile';
 import { BudgetRebalanceCard } from '../../components/BudgetRebalanceCard';
 import ReviewTransactionsBtn from '../../components/ReviewTransactionsBtn';
@@ -127,6 +128,15 @@ import { fetchReviewQueueCount } from '../../lib/reviewQueue';
 import { getFunctionsErrorInfo } from '../../lib/functionsErrorInfo';
 import { Analytics, track } from '../../lib/analytics';
 import { getLoggingStreak } from '../../lib/loggingStreak';
+import {
+  RECALIBRATE_THRESHOLD,
+  avgRecentOverSpend,
+  isRecalibrationSnoozed,
+  recordOverDayObservation,
+  resetOverDays,
+  snoozeRecalibration,
+  type OverDaysState,
+} from '../../lib/overDays';
 import { markTourSeen, resolvePendingTour, type FeatureTourMode } from '../../lib/featureTour';
 import { isSolonFreeCallEligible } from '../../lib/solonFreeCall';
 import { currentAppVersion, isWhatsNewDue, markWhatsNewSeen } from '../../lib/whatsNew';
@@ -630,6 +640,12 @@ export default function DashboardScreen() {
   // Phase 3: when set, EditBudgetModal opens seeded with this proposed rebalance
   // for the user to review + approve (cleared on close → normal edit otherwise).
   const [budgetProposal, setBudgetProposal] = useState<{ limits: Record<string, number>; rationale: string } | null>(null);
+  // Non-null only when the recalibration offer should show: >= RECALIBRATE_THRESHOLD
+  // consecutive over-days and not snoozed (set by the over-day observation effect).
+  const [overDaysState, setOverDaysState] = useState<OverDaysState | null>(null);
+  // True while EditBudgetModal was opened FROM the RecalibrateCard — a save in
+  // that flow resets the over-day chain (the plan changed; the slate is clean).
+  const recalibrateOpenedBudget = useRef(false);
   const [walletModalVisible, setWalletModalVisible] = useState(false);
   // Debt-paid celebration — hoisted to the dashboard so the modal isn't
   // unmounted when the paid-off debt is removed from DebtSummaryCard.
@@ -1677,35 +1693,34 @@ export default function DashboardScreen() {
 
   // Overspend Notification — at most once per calendar day.
   //
-  // Canonical comparison (audit F11): today's COUNTABLE spending vs the day's
-  // FULL allowance, both from the safe-to-spend snapshot the hero shows.
-  // The previous version summed the activity feed's raw negative rows
-  // (transfers/adjustments included, foreign rows included) against the
-  // REMAINING safeToSpend — which floors at 0 exactly when overspent, so the
-  // `> 0` guard suppressed the true-overspend case and transfers could fire
-  // it spuriously. The AsyncStorage key uses the LOCAL calendar day: the old
-  // UTC key rolled the "once per day" window at midnight UTC, not midnight
-  // local, double-warning (or muting) users away from UTC.
-  const hasWarnedOverspend = useRef(false); // in-memory guard to prevent double-alert in one session
+  // Over-day observation — the blocking "you went over" Alert used to live
+  // here. Deleted deliberately: the allowance auto-rebases every derivation
+  // (deriveSafeToSpend), so the hero's quiet "From tomorrow: £X/day" note IS
+  // the day's message, with no verdict attached. This effect now only feeds
+  // lib/overDays: same canonical comparison as before (audit F11 — countable
+  // todaySpending vs the day's FULL allowance, both from the safe-to-spend
+  // snapshot the hero shows). After RECALIBRATE_THRESHOLD consecutive over-
+  // days the RecalibrateCard offers to fix the PLAN — three straight misses
+  // means the target is wrong, not the user.
   useEffect(() => {
-    if (!data || !user || hasWarnedOverspend.current) return;
-
-    const nowLocal = new Date();
-    const localDayKey = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, '0')}-${String(nowLocal.getDate()).padStart(2, '0')}`;
-
+    if (!data || !user) return;
     const allowance = data.dailyAllowance ?? 0;
-    if (allowance > 0 && data.todaySpending > allowance) {
-      const key = `overspend_warned_${user.id}_${localDayKey}`;
-      AsyncStorage.getItem(key).then(already => {
-        if (already) return; // Already warned today
-        hasWarnedOverspend.current = true;
-        AsyncStorage.setItem(key, '1');
-        Alert.alert(
-          translateUiString('Spending faster than planned'),
-          translateUiString("You've gone over today's limit. We've adjusted the rest so your money still stretches.")
-        );
+    if (allowance <= 0) return; // no meaningful envelope today (broke states belong to runway)
+    let cancelled = false;
+    (async () => {
+      const state = await recordOverDayObservation(user.id, {
+        wasOver: data.todaySpending > allowance,
+        spent: data.todaySpending,
+        allowance,
       });
-    }
+      if (cancelled) return;
+      if (state.count >= RECALIBRATE_THRESHOLD && !(await isRecalibrationSnoozed(user.id))) {
+        if (!cancelled) setOverDaysState(state);
+      } else if (!cancelled) {
+        setOverDaysState(null);
+      }
+    })();
+    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data?.todaySpending, data?.dailyAllowance, user]);
 
@@ -1874,6 +1889,16 @@ export default function DashboardScreen() {
   const handleOpenHabitDetail = useCallback(() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/money-personality' as Href); }, [router]);
   const handleReviewTransactionsPress = useCallback(() => setShowSwipeQueue(true), []);
   const handleWhisperWeeklyRecap = useCallback(() => openWeeklyRecap(), [openWeeklyRecap]);
+  const handleRecalibrateEditBudget = useCallback(() => {
+    recalibrateOpenedBudget.current = true;
+    setBudgetModalVisible(true);
+  }, []);
+
+  const handleRecalibrateSnooze = useCallback(() => {
+    if (user) void snoozeRecalibration(user.id);
+    setOverDaysState(null);
+  }, [user]);
+
   const handleBudgetRebalanceApply = useCallback((limits: Record<string, number>, rationale: string) => {
     setBudgetProposal({ limits, rationale });
     setBudgetModalVisible(true);
@@ -2386,6 +2411,20 @@ export default function DashboardScreen() {
           />
         );
 
+      case 'recalibrate':
+        // Card does not self-gate — the observation effect only sets
+        // overDaysState when the chain is >= threshold and not snoozed.
+        return overDaysState ? (
+          <RecalibrateCard
+            overDayCount={overDaysState.count}
+            avgDailySpent={avgRecentOverSpend(overDaysState)}
+            dailyAllowance={d.dailyAllowance ?? 0}
+            currencyCode={currencyCode}
+            onEditBudget={handleRecalibrateEditBudget}
+            onSnooze={handleRecalibrateSnooze}
+          />
+        ) : null;
+
       case 'budgetRebalance':
         return (
           <BudgetRebalanceCard
@@ -2579,6 +2618,8 @@ export default function DashboardScreen() {
                 stretchHorizonDays={data.stretchHorizonDays}
                 safeToSpendPages={safeToSpendPages}
                 loggingStreak={loggingStreak}
+                projectedTomorrowAllowance={data.projectedTomorrowAllowance ?? null}
+                payCycleDaysRemaining={data.payCycleDaysRemaining}
                 leftAction={
                   !editMode ? (
                     <StashPressable
@@ -3174,12 +3215,25 @@ export default function DashboardScreen() {
           {/* Budget Edit Modal */}
           <EditBudgetModal
             visible={budgetModalVisible}
-            onClose={() => { setBudgetModalVisible(false); setBudgetProposal(null); }}
+            onClose={() => {
+              setBudgetModalVisible(false);
+              setBudgetProposal(null);
+              recalibrateOpenedBudget.current = false;
+            }}
             monthlyBudget={data.monthlyBudget}
             currencySymbol={currencySymbol}
             currencyCode={currencyCode}
             onUpdateBudget={updateBudget}
-            onSaved={refetch}
+            onSaved={() => {
+              // A save from the RecalibrateCard flow wipes the over-day chain:
+              // the plan changed, so yesterday's misses no longer count against it.
+              if (recalibrateOpenedBudget.current && user) {
+                recalibrateOpenedBudget.current = false;
+                void resetOverDays(user.id);
+                setOverDaysState(null);
+              }
+              refetch();
+            }}
             proposedCategoryLimits={budgetProposal?.limits}
             proposalRationale={budgetProposal?.rationale}
             goals={goals}

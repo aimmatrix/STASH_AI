@@ -17,6 +17,7 @@ import {
   Repeat,
   Scale,
   ShieldAlert,
+  SlidersHorizontal,
   Sparkles,
   Target,
   Timer,
@@ -30,6 +31,7 @@ export type DashboardWidgetId =
   | 'aiWhisper'
   | 'solonCall'
   | 'habitChange'
+  | 'recalibrate'
   | 'budgetRebalance'
   | 'firstWins'
   | 'incomeModeCatchUp'
@@ -126,6 +128,17 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
     icon: Activity,
     defaultHidden: false,
     proFeature: 'moneyPersonality',
+  },
+  {
+    id: 'recalibrate',
+    // Appears only after 3+ consecutive days over the daily allowance —
+    // "the plan is off, not you". Deliberately NOT Pro-gated: it replaces
+    // the deleted overspend alert, and charging for the fix to a bad target
+    // would keep free users in the guilt loop the alert created.
+    title: 'Plan reality check',
+    description: 'An offer to adjust your daily plan when it keeps missing real life.',
+    icon: SlidersHorizontal,
+    defaultHidden: false,
   },
   {
     id: 'budgetRebalance',

@@ -81,6 +81,10 @@ export interface DashboardData {
     primaryIntent: string;
     yesterdaySafeToSpend: number | undefined;
     payCycleDaysRemaining?: number;
+    /** Tomorrow's per-day allowance if nothing else moves today (null when
+     *  tomorrow starts a new pay cycle) — the overspent-day hero note reads
+     *  this. Straight passthrough from deriveSafeToSpend. */
+    projectedTomorrowAllowance?: number | null;
     /** Derived credit utilization — dashboard chip uses when limits exist */
     creditSummary?: CreditSummary;
     // Irregular-income mode (freelancers / students with no estimate)
@@ -1177,6 +1181,7 @@ export function useDashboardData() {
                 primaryIntent,
                 yesterdaySafeToSpend,
                 payCycleDaysRemaining: daysRemaining,
+                projectedTomorrowAllowance: sts.projectedTomorrowAllowance,
                 isStretchMode,
                 stretchHorizonDays,
                 incomeCadenceLabel: formatIncomeCadenceLine({

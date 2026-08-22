@@ -226,6 +226,16 @@ export interface SafeToSpendResult {
      *  'cash' = the liquid-cash cap (or stretch mode, which is cash-based by
      *  definition), null = no cash input was provided so only budget pace ran. */
     limitingConstraint: 'budget' | 'cash' | null;
+    /** Tomorrow's per-day allowance if no further money moves today: the same
+     *  branch pipeline re-run with today's spend folded into the cycle, zero
+     *  spend-so-far, and one fewer remaining day (stretch mode keeps its
+     *  rolling horizon). The goal reserve is re-derived against the projected
+     *  base so the figure matches what the hero will actually show tomorrow.
+     *  `null` when tomorrow starts a NEW pay cycle (daysRemaining <= 1) —
+     *  next cycle's allowance depends on payday, not on today's pace. The
+     *  overspent-day hero note ("£X/day for the next N days") reads THIS,
+     *  never an ad-hoc division. */
+    projectedTomorrowAllowance: number | null;
 }
 
 function startOfLocalDay(value: Date): Date {
@@ -546,6 +556,12 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
     let dailyAllowance: number;
     let upcomingBillsReserve: number;
     let limitingConstraint: SafeToSpendResult['limitingConstraint'];
+    // Tomorrow's base allowance (pre goal-reserve), mirroring whichever branch
+    // ran. The bill reserve is reused as-is: a bill due TODAY will have been
+    // paid by tomorrow, so reusing today's reserve is conservative (never
+    // overstates tomorrow), and recomputing the window buys nothing the
+    // morning refresh won't correct anyway.
+    let projectedBase: number | null;
     if (isStretchMode) {
         const horizonEnd = new Date(todayStart);
         horizonEnd.setDate(horizonEnd.getDate() + Math.max(1, stretchHorizonDays));
@@ -560,6 +576,11 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
             (startOfDayWallet - upcomingBillsReserve) / Math.max(1, stretchHorizonDays));
         safeToSpend = Math.max(0, dailyAllowance - todaySpending);
         limitingConstraint = 'cash';
+
+        // Tomorrow: the wallet (already net of today's manual spend — no
+        // add-back) spread over the SAME rolling horizon.
+        projectedBase = Math.max(0,
+            (walletBalance - upcomingBillsReserve) / Math.max(1, stretchHorizonDays));
     } else {
         upcomingBillsReserve = sumUpcomingBills(inputs.subscriptions, todayStart, payCycle.nextPayday, inputs.homeCurrency);
         const budgetAllowance = calculateDailyAllowance(cycleBudget, cycleSpent, todaySpending, payCycle.daysRemaining, upcomingBillsReserve);
@@ -587,6 +608,28 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
             limitingConstraint = null;
         }
         safeToSpend = dailyAllowance <= 0 ? 0 : Math.max(0, dailyAllowance - todaySpending);
+
+        // Tomorrow, composed the same way: today's spend folds into the cycle
+        // (spentBeforeToday' = cycleSpent, todaySpending' = 0), one fewer day.
+        // daysRemaining <= 1 means tomorrow is a NEW cycle — no projection.
+        if (payCycle.daysRemaining <= 1) {
+            projectedBase = null;
+        } else {
+            const tomorrowDays = payCycle.daysRemaining - 1;
+            const tomorrowBudget = calculateDailyAllowance(
+                cycleBudget, cycleSpent, 0, tomorrowDays, upcomingBillsReserve);
+            if (inputs.liquidCash != null && Number.isFinite(Number(inputs.liquidCash))) {
+                // Current liquid IS tomorrow's start-of-day figure (today's
+                // manual spend has already left it — no add-back).
+                const tomorrowCash = Math.max(0,
+                    (Number(inputs.liquidCash) - upcomingBillsReserve) / tomorrowDays);
+                projectedBase = cycleBudget <= 0
+                    ? tomorrowCash
+                    : Math.min(tomorrowBudget, tomorrowCash);
+            } else {
+                projectedBase = tomorrowBudget;
+            }
+        }
     }
 
     // Priority-weighted target reservation (lib/goalReserve.ts). Applied LAST,
@@ -610,6 +653,21 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
         safeToSpend = dailyAllowance <= 0 ? 0 : Math.max(0, dailyAllowance - todaySpending);
     }
 
+    // The projection takes the SAME goal haircut, re-derived against its own
+    // base — the reserve is a capped fraction of the allowance, so reusing
+    // today's absolute figure would over- or under-reserve tomorrow.
+    let projectedTomorrowAllowance = projectedBase;
+    if (projectedBase != null && projectedBase > 0 && goalReserve.appliedPerDay > 0) {
+        const projectedReserve = deriveGoalReserve({
+            goals: inputs.goals,
+            viewerPrefs: inputs.goalPriorityPrefs,
+            now,
+            homeCurrency: inputs.homeCurrency,
+            allowancePerDay: projectedBase,
+        });
+        projectedTomorrowAllowance = Math.max(0, projectedBase - projectedReserve.appliedPerDay);
+    }
+
     return {
         safeToSpend,
         dailyAllowance,
@@ -626,6 +684,7 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
         goalReservePerDay: goalReserve.appliedPerDay,
         goalReserve,
         limitingConstraint,
+        projectedTomorrowAllowance,
     };
 }
 

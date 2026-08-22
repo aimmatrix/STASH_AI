@@ -859,3 +859,69 @@ describe('safe-to-spend subscription fetches', () => {
         for (const select of selects) expect(select).toContain('merchant');
     });
 });
+
+// ---------------------------------------------------------------------------
+// projectedTomorrowAllowance — the overspent-day hero note reads this figure,
+// so it must EXACTLY mirror the branch pipeline run for "tomorrow" (today's
+// spend folded into the cycle, zero spent-so-far, one fewer day; stretch mode
+// keeps its rolling horizon). An ad-hoc division drifting from these rules is
+// the bug class this block guards against.
+// ---------------------------------------------------------------------------
+describe('deriveSafeToSpend — projectedTomorrowAllowance', () => {
+    it('budget mode: folds today into the cycle and divides by one fewer day', () => {
+        const r = deriveSafeToSpend({ profile: monthlyProfile, transactions: txns, totalLocked: 0, walletBalance: 1000, now: NOW });
+        // cycleSpent=30, daysRemaining=28 → tomorrow: (548 − 30) / 27.
+        expect(r.projectedTomorrowAllowance).toBeCloseTo((548 - 30) / 27, 4);
+        expect(r.projectedTomorrowAllowance).toBeCloseTo(
+            calculateDailyAllowance(548, 30, 0, 27), 4);
+    });
+
+    it('drops as today\'s overspend grows — the projection IS the consequence', () => {
+        const calm = deriveSafeToSpend({ profile: monthlyProfile, transactions: txns, totalLocked: 0, walletBalance: 1000, now: NOW });
+        const blowout = deriveSafeToSpend({
+            profile: monthlyProfile,
+            transactions: [...txns, { amount: -120, category: 'Shopping', created_at: '2026-06-22T10:00:00Z' }],
+            totalLocked: 0, walletBalance: 1000, now: NOW,
+        });
+        expect(blowout.projectedTomorrowAllowance!).toBeLessThan(calm.projectedTomorrowAllowance!);
+        expect(blowout.projectedTomorrowAllowance).toBeCloseTo((548 - 150) / 27, 4);
+    });
+
+    it('applies tomorrow\'s cash cap from the CURRENT liquid figure (no add-back)', () => {
+        // Liquid cash low enough that the cash constraint binds tomorrow:
+        // budget pace (548−30)/27 ≈ 19.19 vs cash 100/27 ≈ 3.70.
+        const r = deriveSafeToSpend({
+            profile: monthlyProfile, transactions: txns, totalLocked: 0,
+            walletBalance: 100, liquidCash: 100, now: NOW,
+        });
+        expect(r.projectedTomorrowAllowance).toBeCloseTo(100 / 27, 4);
+    });
+
+    it('is null on the last day of the cycle — tomorrow is a new payday, not a pace', () => {
+        const lastDay = new Date(2026, 6, 19, 12, 0, 0); // payday 2026-07-20 → daysRemaining 1
+        const r = deriveSafeToSpend({ profile: monthlyProfile, transactions: [], totalLocked: 0, walletBalance: 1000, now: lastDay });
+        expect(r.payCycle.daysRemaining).toBe(1);
+        expect(r.projectedTomorrowAllowance).toBeNull();
+    });
+
+    it('stretch mode: current wallet over the SAME rolling horizon, never null', () => {
+        const stretchProfile: SafeToSpendProfile = {
+            pay_frequency: 'ondemand',
+            monthly_income: 0,
+            stretch_horizon_days: 30,
+        };
+        // txns include a manual −10 today: today's envelope adds it back
+        // ((689.17+10)/30) but tomorrow starts from the drained wallet.
+        const r = deriveSafeToSpend({ profile: stretchProfile, transactions: txns, totalLocked: 0, walletBalance: 689.17, now: NOW });
+        expect(r.projectedTomorrowAllowance).toBeCloseTo(689.17 / 30, 4);
+    });
+
+    it('floors at 0 when the budget is fully spent — shown as "nothing to give", not negative', () => {
+        const r = deriveSafeToSpend({
+            profile: monthlyProfile,
+            transactions: [{ amount: -600, category: 'Rent', created_at: '2026-06-21T09:00:00Z' }],
+            totalLocked: 0, walletBalance: 1000, now: NOW,
+        });
+        expect(r.projectedTomorrowAllowance).toBe(0);
+    });
+});
