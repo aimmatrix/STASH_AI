@@ -3,14 +3,84 @@
 // Receives Resend delivery events and records permanent failures in
 // email_suppressions so _shared/email.ts never sends to that address again.
 //
-// Auth: shared secret in the Authorization header, configured as the webhook's
-// custom header in the Resend dashboard. Fails CLOSED when unset — matching
-// revenuecat-webhook, whose guard exists because an unset secret turned the
-// expected value into the literal string "Bearer undefined".
+// Auth: Resend signs every webhook with Svix and offers NO custom-header field
+// in its dashboard, so the shared-secret-in-Authorization design this function
+// originally shipped with would have rejected 100% of real callbacks. The
+// secret is therefore the webhook's SIGNING SECRET (whsec_...), copied from
+// Resend → Webhooks → the endpoint, and verified over the raw body.
+//
+// A plain `Authorization: Bearer <secret>` is still accepted so the endpoint
+// stays curl-testable, but no Resend traffic ever takes that path.
+//
+// Fails CLOSED when unset — matching revenuecat-webhook, whose guard exists
+// because an unset secret turned the expected value into "Bearer undefined".
 //
 // Deployed with verify_jwt = false (Resend cannot present a Supabase JWT).
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+
+/** Reject replays. Svix's own tolerance is 5 minutes; match it. */
+const SIGNATURE_TOLERANCE_SECONDS = 300;
+
+function timingSafeEqual(a: string, b: string): boolean {
+    if (a.length !== b.length) return false;
+    let diff = 0;
+    for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+    return diff === 0;
+}
+
+/**
+ * Verifies a Svix signature: base64 HMAC-SHA256 of `${id}.${timestamp}.${body}`
+ * keyed by the base64-decoded secret. The header carries a space-separated list
+ * of versioned signatures ("v1,xxx v1,yyy") because Svix supports key rotation,
+ * so any one matching v1 entry authenticates the call.
+ */
+async function verifySvixSignature(
+    req: Request,
+    rawBody: string,
+    secret: string,
+): Promise<boolean> {
+    const id = req.headers.get('svix-id') ?? req.headers.get('webhook-id');
+    const timestamp = req.headers.get('svix-timestamp') ?? req.headers.get('webhook-timestamp');
+    const signatures = req.headers.get('svix-signature') ?? req.headers.get('webhook-signature');
+    if (!id || !timestamp || !signatures) return false;
+
+    const sent = Number(timestamp);
+    if (!Number.isFinite(sent)) return false;
+    if (Math.abs(Date.now() / 1000 - sent) > SIGNATURE_TOLERANCE_SECONDS) {
+        console.warn('[resend-webhook] rejecting: signature timestamp outside tolerance');
+        return false;
+    }
+
+    // The dashboard shows the secret prefixed; the key material is what follows.
+    const raw = secret.startsWith('whsec_') ? secret.slice('whsec_'.length) : secret;
+    let keyBytes: Uint8Array;
+    try {
+        keyBytes = Uint8Array.from(atob(raw), (c) => c.charCodeAt(0));
+    } catch {
+        console.error('[resend-webhook] RESEND_WEBHOOK_SECRET is not valid base64');
+        return false;
+    }
+
+    const key = await crypto.subtle.importKey(
+        'raw',
+        keyBytes,
+        { name: 'HMAC', hash: 'SHA-256' },
+        false,
+        ['sign'],
+    );
+    const mac = await crypto.subtle.sign(
+        'HMAC',
+        key,
+        new TextEncoder().encode(`${id}.${timestamp}.${rawBody}`),
+    );
+    const expected = btoa(String.fromCharCode(...new Uint8Array(mac)));
+
+    return signatures.split(' ').some((entry) => {
+        const [version, value] = entry.split(',');
+        return version === 'v1' && !!value && timingSafeEqual(value, expected);
+    });
+}
 
 /** Only permanent failures suppress. A soft bounce is a transient mailbox-full type error. */
 const SUPPRESSING_EVENTS: Record<string, 'hard_bounce' | 'complaint'> = {
@@ -26,13 +96,18 @@ Deno.serve(async (req: Request) => {
         console.error('[resend-webhook] RESEND_WEBHOOK_SECRET unset — rejecting all calls');
         return new Response('Unauthorized', { status: 401 });
     }
-    if (req.headers.get('Authorization') !== `Bearer ${expectedSecret}`) {
+    // Read the body ONCE, as text: the signature covers the exact bytes sent, so
+    // re-serialising parsed JSON would change them and never verify.
+    const rawBody = await req.text();
+
+    const bearerOk = req.headers.get('Authorization') === `Bearer ${expectedSecret}`;
+    if (!bearerOk && !(await verifySvixSignature(req, rawBody, expectedSecret))) {
         return new Response('Unauthorized', { status: 401 });
     }
 
     let event: Record<string, unknown>;
     try {
-        event = await req.json();
+        event = JSON.parse(rawBody);
     } catch {
         return new Response('Bad request', { status: 400 });
     }
