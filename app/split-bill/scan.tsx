@@ -56,7 +56,8 @@ import { invokeAuthedFunction } from '../../lib/functionAuth';
 import { Analytics, track } from '../../lib/analytics';
 import { buildInviteUrl, buildShareMessage } from '../../lib/inviteLinks';
 import { createSplitBill } from '../../lib/splitBill';
-import { captureReceiptImage, scanReceipt } from '../../lib/receiptScan';
+import { captureReceiptImage, readCapturedReceiptImages, scanReceipt, type PickedReceiptImage } from '../../lib/receiptScan';
+import { useStashCamera } from '../../components/StashCamera';
 import {
     computeSplit,
     reconcileReceipt,
@@ -82,6 +83,9 @@ const C = {
     rose: '#EF4444',
     amber: '#F59E0B',
 };
+
+/** Pages one receipt run may capture — long till rolls need more than one. */
+const MAX_RECEIPT_PAGES = 5;
 
 // ─── Step type ────────────────────────────────────────────────────────────────
 
@@ -134,6 +138,7 @@ export default function ScanReceiptScreen() {
     const { currencyCode } = useCurrency();
     const { data: friendsData } = useFriends();
     const handleEdgeError = useEdgeFunctionError();
+    const { open: openCamera, cameraElement } = useStashCamera();
 
     // ── Stepper ────────────────────────────────────────────────────────────────
     const [step, setStep] = useState<Step>('capture');
@@ -217,7 +222,21 @@ export default function ScanReceiptScreen() {
     const handleCapture = useCallback(
         async (mode: 'camera' | 'library') => {
             try {
-                const images = await captureReceiptImage(mode);
+                // 'camera' opens the in-app camera so a multi-page receipt can be
+                // shot in one run; 'library' keeps the single-image picker path.
+                let images: PickedReceiptImage[];
+                if (mode === 'camera') {
+                    const shots = await openCamera({
+                        mode: 'receipt',
+                        subject: translateUiString('Receipt'),
+                        maxShots: MAX_RECEIPT_PAGES,
+                        footnote: translateUiString('Photos are read, then discarded — never stored'),
+                    });
+                    if (!shots.length) return;
+                    images = await readCapturedReceiptImages(shots);
+                } else {
+                    images = await captureReceiptImage(mode);
+                }
                 if (!images.length) {
                     return;
                 }
@@ -253,7 +272,7 @@ export default function ScanReceiptScreen() {
                 setScanning(false);
             }
         },
-        [currencyCode, goNext],
+        [currencyCode, goNext, openCamera],
     );
 
     // ─── Review step handlers ──────────────────────────────────────────────────
@@ -1215,6 +1234,8 @@ export default function ScanReceiptScreen() {
                     </Pressable>
                 </ScrollView>
             )}
+
+            {cameraElement}
         </SafeAreaView>
     );
 }

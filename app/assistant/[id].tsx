@@ -56,7 +56,8 @@ import {
     type CheckinAdvice,
     type CheckinItem,
 } from '../../lib/atlasCheckin';
-import { captureReceiptImage, scanReceipt } from '../../lib/receiptScan';
+import { readCapturedReceiptImages, scanReceipt } from '../../lib/receiptScan';
+import { useStashCamera } from '../../components/StashCamera';
 import { AFFILIATE_DISCLOSURE, buildProductUrl, wrapAffiliate } from '../../lib/affiliate';
 import { formatIsolatedAmount } from '../../lib/currencyBidi';
 import { maybeSweepRoundup } from '../../lib/roundupSweep';
@@ -574,6 +575,7 @@ const ThinkingLabel = memo(function ThinkingLabel({ labels }: { labels: readonly
 export default function Chat() {
     const { user } = useAuth();
     const { t, language } = useTranslation();
+    const { open: openCamera, cameraElement } = useStashCamera();
     const params = useLocalSearchParams<{
         id?: string;
         ask?: string;
@@ -2699,8 +2701,14 @@ export default function Chat() {
             }
 
             // [] = cancelled or permission denied — both are a silent no-op.
-            const images = await captureReceiptImage('camera');
-            if (images.length === 0) return;
+            const shots = await openCamera({
+                mode: 'receipt',
+                subject: translateUiString('Receipt'),
+                maxShots: 1,
+                footnote: translateUiString('Photos are read, then discarded — never stored'),
+            });
+            if (shots.length === 0) return;
+            const images = await readCapturedReceiptImages(shots);
 
             const scanned = await scanReceipt(images, checkin.currency_code);
             const items: CheckinItem[] = scanned.lineItems
@@ -2720,7 +2728,7 @@ export default function Chat() {
             setSending(false);
             isSendingRef.current = false;
         }
-    }, [sending, appendCheckinBubble, runCheckinAdvice, showCheckinGate, endCheckinInterview, t]);
+    }, [sending, appendCheckinBubble, runCheckinAdvice, showCheckinGate, endCheckinInterview, openCamera, t]);
 
     // Deep link: stashai://assistant/atlas?checkin=<uuid>.
     //
@@ -4498,6 +4506,8 @@ export default function Chat() {
                     </View>
                 </View>
             </Modal>
+
+            {cameraElement}
         </KeyboardAvoidingView>
     );
 }

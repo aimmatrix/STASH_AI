@@ -23,12 +23,13 @@ import { CATEGORIES } from '../constants/Categories';
 import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
 import { useNetwork } from '../context/NetworkContext';
+import { useStashCamera } from '../components/StashCamera';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { accountDisplayLabel, fetchBankAccountOptions, type BankAccountOption } from '../lib/accountOptions';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { type ScannedTransaction, looksLikeSubscription, normalizeMerchant, totalOutgoing } from '../lib/scanParsing';
 import {
-    applyScannedTransactions, MAX_SCAN_SCREENSHOTS, pickTransactionScreenshots,
+    applyScannedTransactions, MAX_SCAN_SCREENSHOTS, pickTransactionScreenshots, readCapturedScreenshots,
     scanTransactionScreenshots, type ApplyResult, type PickedScreenshot,
 } from '../lib/scanTransactions';
 import { fetchReconcileSubscriptions } from '../lib/scanSubscriptionActions';
@@ -76,6 +77,7 @@ export default function ScanExpensesScreen() {
     const { user } = useAuth();
     const { currencyCode, currencySymbol } = useCurrency();
     const { isOnline } = useNetwork();
+    const { open: openCamera, cameraElement } = useStashCamera();
 
     const [step, setStep] = useState<Step>('pick');
     const [screenshots, setScreenshots] = useState<PickedScreenshot[]>([]);
@@ -107,14 +109,28 @@ export default function ScanExpensesScreen() {
         return account ? accountDisplayLabel(account) : 'Wallet';
     }, [bankAccounts]);
 
-    const handlePickAndScan = useCallback(async () => {
+    const handlePickAndScan = useCallback(async (source: 'library' | 'camera' = 'library') => {
         if (!user) return;
         if (!isOnline) {
             Alert.alert('You’re offline', 'Scanning needs an internet connection — reconnect and try again.');
             return;
         }
         try {
-            const picked = await pickTransactionScreenshots();
+            // Camera path is for a paper statement or another phone's screen;
+            // the library path stays the fast route for your own screenshots.
+            let picked;
+            if (source === 'camera') {
+                const shots = await openCamera({
+                    mode: 'statement',
+                    subject: 'Statement',
+                    maxShots: MAX_SCAN_SCREENSHOTS,
+                    footnote: 'Photos are read, then discarded — never stored',
+                });
+                if (shots.length === 0) return;
+                picked = await readCapturedScreenshots(shots);
+            } else {
+                picked = await pickTransactionScreenshots();
+            }
             if (picked.length === 0) return;
             setScreenshots(picked);
             setStep('scanning');
@@ -143,7 +159,7 @@ export default function ScanExpensesScreen() {
             setScreenshots([]);
             Alert.alert('Scan failed', scanErrorMessage(err));
         }
-    }, [user, isOnline, currencyCode]);
+    }, [user, isOnline, currencyCode, openCamera]);
 
     const updateRow = useCallback((id: string, patch: Partial<ReviewRow>) => {
         setRows((prev) => prev.map((row) => (row.id === id ? { ...row, ...patch } : row)));
@@ -341,9 +357,12 @@ export default function ScanExpensesScreen() {
                             </View>
                         </View>
 
-                        <Pressable style={styles.primaryBtn} onPress={handlePickAndScan} accessibilityRole="button" accessibilityLabel="Choose screenshots to scan">
+                        <Pressable style={styles.primaryBtn} onPress={() => handlePickAndScan('library')} accessibilityRole="button" accessibilityLabel="Choose screenshots to scan">
                             <Images size={18} color="#000000" />
                             <Text style={styles.primaryBtnText}>Choose Screenshots</Text>
+                        </Pressable>
+                        <Pressable style={styles.secondaryBtn} onPress={() => handlePickAndScan('camera')} accessibilityRole="button" accessibilityLabel="Photograph a statement with the camera">
+                            <Text style={styles.secondaryBtnText}>Or photograph a paper statement</Text>
                         </Pressable>
                         {!isOnline && (
                             <Text style={styles.offlineHint}>You’re offline — scanning needs a connection.</Text>
@@ -694,6 +713,8 @@ export default function ScanExpensesScreen() {
                     }}
                 />
             )}
+
+            {cameraElement}
         </SafeAreaView>
     );
 }

@@ -105,6 +105,32 @@ export async function captureReceiptImage(
 }
 
 /**
+ * Read photos taken by the in-app camera (components/StashCamera.tsx) into the
+ * base64 shape scanReceipt wants. The camera hands back file URIs only — it
+ * never touches the bytes — so the read and the size ceiling live here, next
+ * to the picker path that shares them.
+ *
+ * Throws on an unreadable or oversized frame so the caller surfaces one alert,
+ * matching captureReceiptImage.
+ */
+export async function readCapturedReceiptImages(
+    shots: { uri: string }[],
+): Promise<PickedReceiptImage[]> {
+    const images: PickedReceiptImage[] = [];
+    for (const shot of shots) {
+        const base64 = await readBase64(shot.uri);
+        if (!base64) throw new Error('Could not read the captured photo.');
+        if (base64.length > MAX_IMAGE_B64_CHARS) {
+            throw new Error('The photo is too large (max ~5MB). Try a lower-resolution photo.');
+        }
+        // takePictureAsync writes JPEG, and the library picker is quality-capped
+        // to the same on the way in.
+        images.push({ uri: shot.uri, base64, mimeType: 'image/jpeg' });
+    }
+    return images;
+}
+
+/**
  * Send receipt image(s) to gemini-proxy's `scan_receipt_items` action and
  * parse the response into a typed ScannedReceipt.
  *

@@ -84,6 +84,26 @@ export async function pickTransactionScreenshots(): Promise<PickedScreenshot[]> 
     return picked;
 }
 
+/**
+ * Read frames taken by the in-app camera (components/StashCamera.tsx) into the
+ * base64 shape scanTransactionScreenshots wants. Same size ceiling as the
+ * picker path — gemini-proxy applies it either way.
+ */
+export async function readCapturedScreenshots(
+    shots: { uri: string }[],
+): Promise<PickedScreenshot[]> {
+    const picked: PickedScreenshot[] = [];
+    for (const shot of shots.slice(0, MAX_SCAN_SCREENSHOTS)) {
+        const base64 = await readBase64(shot.uri);
+        if (!base64) throw new Error('Could not read a captured photo.');
+        if (base64.length > MAX_IMAGE_B64_CHARS) {
+            throw new Error('One of the photos is too large (max ~5MB each).');
+        }
+        picked.push({ uri: shot.uri, base64, mimeType: 'image/jpeg' });
+    }
+    return picked;
+}
+
 function localTodayISO(): string {
     const now = new Date();
     const y = now.getFullYear();

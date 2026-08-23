@@ -7,7 +7,7 @@
 
 import * as Haptics from 'expo-haptics';
 import { Stack, useLocalSearchParams } from 'expo-router';
-import { ArrowLeft, Check, ImagePlus, X } from 'lucide-react-native';
+import { ArrowLeft, Camera, Check, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
     ActivityIndicator,
@@ -40,7 +40,8 @@ import {
     type FamilyChore,
     type FamilyRpcResult,
 } from '../../../lib/family';
-import { deleteChoreProof, getSignedProofUrl, pickProofImage, uploadChoreProof, type PickedProof } from '../../../lib/choreProofs';
+import { deleteChoreProof, getSignedProofUrl, uploadChoreProof, type PickedProof } from '../../../lib/choreProofs';
+import { useStashCamera } from '../../../components/StashCamera';
 import { translateUiString } from '../../../lib/i18n/translationStore';
 import { safeGoBack } from '../../../lib/navigation';
 import { parseMoneyInput } from '../../../lib/parseMoneyInput';
@@ -125,6 +126,7 @@ export default function ChoreDetailScreen() {
     const { currencyCode } = useCurrency();
     const { viewerIsPro, proStatusLoading, openPaywall } = useProStatus();
     const { links, chores, loading, refresh } = useFamily();
+    const { open: openCamera, cameraElement } = useStashCamera();
 
     const chore = useMemo(() => chores.find((c) => c.id === id), [chores, id]);
     const link = useMemo(() => links.find((l) => l.id === chore?.linkId), [links, chore]);
@@ -150,14 +152,32 @@ export default function ChoreDetailScreen() {
     const [pickedProof, setPickedProof] = useState<PickedProof | null>(null);
     const [uploadingProof, setUploadingProof] = useState(false);
 
+    // Proof is shot in the app's own camera rather than the photo library, so
+    // "I did the chore" is a picture of the finished job, not whatever was
+    // already on the roll. The library is still reachable from inside the
+    // camera — flip allowLibrary to false to make proof camera-only.
+    const rewardLabel = chore?.rewardAmount != null
+        ? formatMoneyAnyCurrency(chore.rewardAmount, chore.rewardCurrency || currencyCode)
+        : null;
+
     const handlePickProof = useCallback(async () => {
-        try {
-            const picked = await pickProofImage();
-            if (picked) setPickedProof(picked);
-        } catch {
-            Alert.alert('Could not open photos', 'Please try again.');
+        // An empty result is a cancel, not a failure — the camera owns its own
+        // library button and its own permission and missing-module states, so
+        // there is nothing to fall back to here.
+        const shots = await openCamera({
+            mode: 'proof',
+            subject: chore?.title || translateUiString('Chore proof'),
+            maxShots: 1,
+            allowLibrary: true,
+            confirmNote: rewardLabel
+                ? `${translateUiString('A parent checks the photo, then')} ${rewardLabel} ${translateUiString('lands in your pot.')}`
+                : translateUiString('A parent checks the photo before it counts.'),
+            footnote: translateUiString('Only a parent sees this photo'),
+        });
+        if (shots.length) {
+            setPickedProof({ uri: shots[0].uri, mime: 'image/jpeg', name: null });
         }
-    }, []);
+    }, [chore?.title, openCamera, rewardLabel]);
 
     const handleSubmitProof = useCallback(async () => {
         if (!chore || !pickedProof) return;
@@ -530,11 +550,11 @@ export default function ChoreDetailScreen() {
                                 style={styles.pickPhotoBtn}
                                 onPress={handlePickProof}
                                 accessibilityRole="button"
-                                accessibilityLabel={translateUiString(isReplacingProof ? 'Replace photo' : 'Add a photo')}
+                                accessibilityLabel={translateUiString(isReplacingProof ? 'Replace photo' : 'Take a photo')}
                                 testID="chore-pick-proof"
                             >
-                                <ImagePlus size={18} color={COLORS.emerald} />
-                                <Text style={styles.pickPhotoBtnText}>{isReplacingProof ? 'Replace photo' : 'Add a photo'}</Text>
+                                <Camera size={18} color={COLORS.emerald} />
+                                <Text style={styles.pickPhotoBtnText}>{isReplacingProof ? 'Replace photo' : 'Take a photo'}</Text>
                             </Pressable>
                         )}
                     </View>
@@ -671,6 +691,8 @@ export default function ChoreDetailScreen() {
                     </View>
                 </KeyboardAvoidingView>
             </Modal>
+
+            {cameraElement}
         </SafeAreaView>
     );
 }
