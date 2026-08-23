@@ -10,6 +10,8 @@ import { useAuth } from '../context/AuthContext';
 import { accountDisplayLabel, fetchBankAccountOptions, type BankAccountOption } from '../lib/accountOptions';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { supabase } from '../lib/supabase';
+import { useSingleFlight } from '../lib/singleFlight';
+import { isDuplicateTxnInsertError, mintTxnExternalId } from '../lib/txnIdempotency';
 import { AddCashReveal } from './animations/AddCashReveal';
 import { PotLockedReveal } from './animations/PotLockedReveal';
 
@@ -115,7 +117,7 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess }: Ad
         setRecentAmounts(distinct);
     };
 
-    const handleSave = async () => {
+    const saveCash = async () => {
         if (!user) return;
 
         const value = parseMoneyInput(amount);
@@ -132,6 +134,23 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess }: Ad
         // money logged with zero typing (irregular earners do this weekly).
         const sourceLabel = source.trim() || 'Income';
         const toAccount = selectedAccountId !== null;
+
+        // ONE idempotency key per save attempt, minted before the first network
+        // call so a retry of a lost response hits the transactions dedup index
+        // instead of logging the income twice.
+        const externalId = mintTxnExternalId();
+
+        // Shared success beat — also used on the already-inserted (23505) path.
+        const showSuccess = async () => {
+            await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+            setLoading(false);
+            setSuccess({
+                kind: (moveToPot && !toAccount) ? 'pot' : 'cash',
+                amountLabel: `${currencySymbol}${value.toLocaleString(undefined, { maximumFractionDigits: 2 })}`,
+                destinationLabel: toAccount ? 'Bank' : moveToPot ? (selectedPot?.name ?? 'Pot') : 'Wallet',
+                potEmoji: selectedPot?.icon || '🏖️',
+            });
+        };
 
         setLoading(true);
         try {
@@ -152,10 +171,20 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess }: Ad
                     type: 'income',
                     is_one_off: !(moveToPot && !toAccount),
                     created_at: new Date().toISOString(),
+                    external_id: externalId,
                     ...(toAccount ? { bank_account_id: selectedAccountId } : {}),
                 })
                 .select('id')
                 .single();
+
+            // 23505 on the dedup index = a previous attempt of THIS save already
+            // inserted the row (lost response). Finish as if it just saved, but
+            // SKIP step 2 below — the attempt that inserted owns the wallet/pot/
+            // account credit, and there is no row of ours to roll back.
+            if (isDuplicateTxnInsertError(txError, { sentExternalId: true })) {
+                await showSuccess();
+                return;
+            }
 
             if (txError || !inserted) throw txError ?? new Error('Insert failed');
 
@@ -197,17 +226,10 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess }: Ad
                 }
             }
 
-            await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
             // B10/B11 — play a brief success beat, THEN refresh + close. Moving
             // to a pot shows the "vault clicks shut" (B11); cash to wallet/bank
             // shows the snappy coin-into-pocket (B10).
-            setLoading(false);
-            setSuccess({
-                kind: (moveToPot && !toAccount) ? 'pot' : 'cash',
-                amountLabel: `${currencySymbol}${value.toLocaleString(undefined, { maximumFractionDigits: 2 })}`,
-                destinationLabel: toAccount ? 'Bank' : moveToPot ? (selectedPot?.name ?? 'Pot') : 'Wallet',
-                potEmoji: selectedPot?.icon || '🏖️',
-            });
+            await showSuccess();
             return;
 
         } catch (error) {
@@ -216,6 +238,11 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess }: Ad
             setLoading(false);
         }
     };
+
+    // Double-tap guard: `loading` is state, so a second same-tick tap lands
+    // before the button disables. The single-flight claim is synchronous.
+    const guardSave = useSingleFlight();
+    const handleSave = () => guardSave(saveCash);
 
     const finishSuccess = () => {
         setSuccess(null);

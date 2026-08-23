@@ -24,6 +24,8 @@ import { Analytics, markActivatedOnce } from '../lib/analytics';
 import { bumpLoggingStreak } from '../lib/loggingStreak';
 import { redeemPendingReferral } from '../lib/referral';
 import { maybeSweepRoundup } from '../lib/roundupSweep';
+import { useSingleFlight } from '../lib/singleFlight';
+import { isDuplicateTxnInsertError, txnExternalIdForLocalId } from '../lib/txnIdempotency';
 import 'react-native-get-random-values';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -87,7 +89,7 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
         onClose();
     };
 
-    const handleSave = async () => {
+    const saveExpense = async () => {
         const amountValue = parseMoneyInput(amount);
         if (isNaN(amountValue) || amountValue <= 0) {
             Alert.alert('Invalid Amount', 'Please enter an amount greater than zero.');
@@ -98,6 +100,12 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
             return;
         }
         if (!user) return;
+
+        // ONE idempotency key per save attempt, minted before the first
+        // network call and reused by the offline-queue fallback (localId ===
+        // opId, so the flush re-sends this same external_id).
+        const opId = uuidv4();
+        const externalId = txnExternalIdForLocalId(opId);
 
         Keyboard.dismiss();
 
@@ -113,7 +121,7 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
             setLoading(true);
             try {
                 const offlineTxn: OfflineTransaction = {
-                    localId: uuidv4(),
+                    localId: opId,
                     user_id: user.id,
                     amount: -Math.abs(amountValue),
                     merchant: merchant.trim(),
@@ -170,7 +178,7 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
             if (expenseSnapshot.bankAccountId) return false;
             try {
                 const offlineTxn: OfflineTransaction = {
-                    localId: uuidv4(),
+                    localId: opId,
                     user_id: user.id,
                     amount: -Math.abs(amountValue),
                     merchant: expenseSnapshot.merchant,
@@ -198,10 +206,17 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
                 merchant: expenseSnapshot.merchant,
                 category: expenseSnapshot.category,
                 created_at: new Date().toISOString(),
+                external_id: externalId,
                 ...(expenseSnapshot.bankAccountId ? { bank_account_id: expenseSnapshot.bankAccountId } : {}),
             }).select('id').single();
 
             if (error || !inserted) {
+                // 23505 on the dedup index = a previous attempt of THIS save
+                // already inserted the row (lost response). Success: the modal
+                // is already closed and the haptic already fired. Skip the
+                // balance RPC below — the attempt that inserted owns it, so
+                // re-running it would debit the account/wallet twice.
+                if (isDuplicateTxnInsertError(error, { sentExternalId: true })) return;
                 if (error && isNetworkFailure(error) && await tryOfflineFallback()) return;
                 Alert.alert(
                     "Couldn't save expense",
@@ -258,6 +273,9 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
             });
             cancelDailyCheckInReminder().catch(() => {});
         } catch (e) {
+            // Same already-inserted case, if the client throws instead of
+            // returning the error — skip the balance RPC for the same reason.
+            if (isDuplicateTxnInsertError(e as { code?: string }, { sentExternalId: true })) return;
             if (isNetworkFailure(e) && await tryOfflineFallback()) return;
             Alert.alert(
                 "Couldn't save expense",
@@ -265,6 +283,12 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
             );
         }
     };
+
+    // Double-tap guard. `loading` is only set on the offline branch and
+    // handleClose is state-driven, so two same-tick taps both reached the
+    // insert; the single-flight claim happens synchronously with the tap.
+    const guardSave = useSingleFlight();
+    const handleSave = () => guardSave(saveExpense);
 
     const doneBar = Platform.OS === 'ios' ? (
         <InputAccessoryView nativeID={INPUT_ACCESSORY_ID}>

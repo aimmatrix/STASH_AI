@@ -26,6 +26,8 @@ import { Analytics, markActivatedOnce } from '../lib/analytics';
 import { bumpLoggingStreak } from '../lib/loggingStreak';
 import { redeemPendingReferral } from '../lib/referral';
 import { maybeSweepRoundup } from '../lib/roundupSweep';
+import { useSingleFlight } from '../lib/singleFlight';
+import { isDuplicateTxnInsertError, txnExternalIdForLocalId } from '../lib/txnIdempotency';
 import 'react-native-get-random-values';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -85,7 +87,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
             void loadBankAccounts();
         }, [loadBankAccounts]);
 
-        const handleSubmit = async () => {
+        const submitTransaction = async () => {
             const amountValue = parseMoneyInput(amount);
             if (isNaN(amountValue) || amountValue <= 0) {
                 Alert.alert('Error', 'Please enter a valid amount');
@@ -112,6 +114,12 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
 
             setLoading(true);
 
+            // ONE idempotency key per submit attempt, minted before the first
+            // network call and reused by the offline-queue fallback (localId
+            // === opId, so the flush re-sends this same external_id).
+            const opId = uuidv4();
+            const externalId = txnExternalIdForLocalId(opId);
+
             try {
                 const selectedAccountId = selectedBankAccountId;
                 const amountMinor = Math.round(amountValue * 100);
@@ -128,7 +136,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                     }
 
                     const offlineTxn: OfflineTransaction = {
-                        localId: uuidv4(),
+                        localId: opId,
                         user_id: user.id,
                         amount: -amountValue,
                         merchant: merchant.trim(),
@@ -195,6 +203,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         merchant: merchant.trim(),
                         category: selectedCategory,
                         created_at: new Date().toISOString(),
+                        external_id: externalId,
                         ...(selectedAccountId ? { bank_account_id: selectedAccountId } : {}),
                     };
 
@@ -215,6 +224,26 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
 
                 const err = insertResult?.error;
                 if (err) {
+                    // 23505 on the dedup index = a previous attempt of THIS
+                    // submit already inserted the row (lost response). Finish
+                    // as if it just saved, but SKIP the balance RPC below —
+                    // the attempt that inserted owns it, so re-running it
+                    // would move the account/wallet twice.
+                    if (isDuplicateTxnInsertError(err, { sentExternalId: true })) {
+                        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                        setAmount('');
+                        setMerchant('');
+                        setSelectedCategory('Food');
+                        setSelectedBankAccountId(null);
+                        setSplitWithOthers(false);
+                        setLoading(false);
+                        onTransactionAdded();
+                        if (ref && typeof ref !== 'function' && ref.current) {
+                            ref.current.close();
+                        }
+                        return;
+                    }
+
                     const isNetworkError =
                         err.code === 'NETWORK' ||
                         String(err.message ?? '').toLowerCase().includes('network') ||
@@ -232,7 +261,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
 
                         // Offline save fallback
                         const offlineTxn: OfflineTransaction = {
-                            localId: uuidv4(),
+                            localId: opId,
                             user_id: user.id,
                             amount: -amountValue,
                             merchant: merchant.trim(),
@@ -404,6 +433,12 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                 setLoading(false);
             }
         };
+
+        // Correctness layer for double-taps: `loading` is state AND is only set
+        // after an awaited auth call, so a second tap lands before it disables
+        // the button. The single-flight claim happens synchronously with the tap.
+        const guardSubmit = useSingleFlight();
+        const handleSubmit = () => guardSubmit(submitTransaction);
 
         return (
             <>

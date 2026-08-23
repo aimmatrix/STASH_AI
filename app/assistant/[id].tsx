@@ -61,6 +61,8 @@ import { useStashCamera } from '../../components/StashCamera';
 import { AFFILIATE_DISCLOSURE, buildProductUrl, wrapAffiliate } from '../../lib/affiliate';
 import { formatIsolatedAmount } from '../../lib/currencyBidi';
 import { maybeSweepRoundup } from '../../lib/roundupSweep';
+import { useSingleFlight } from '../../lib/singleFlight';
+import { isDuplicateTxnInsertError, txnExternalIdForLocalId } from '../../lib/txnIdempotency';
 import { requestBudgetModalOpen } from '../../lib/dashboardEvents';
 import { getPayCycle } from '../../utils/payCycle';
 import { hasIncomeEstimate, isIrregularFrequency } from '../../utils/paydayLogic';
@@ -1514,9 +1516,18 @@ export default function Chat() {
     // decided to make the purchase, so we log it as a one-off expense (type drives
     // the balance update — see cerebrum transactions.type) and refresh the chat
     // context so safe-to-spend immediately reflects it.
-    const handleAddPlannedExpense = useCallback(async (result: AffordabilityResult, itemLabel: string | null) => {
+    // One idempotency key per CARD, not per press: the user's intent is "add
+    // this suggestion once". The key is DERIVED from the persisted assistant-
+    // message id (already a DB uuid), so it survives re-renders, screen
+    // re-entry, and app restarts — tapping the same card next week still hits
+    // the same external_id and the transactions dedup index rejects it.
+    // Synchronous claim so a double-tap can't reach the insert twice while the
+    // first request is still in flight (this button has no disabled state).
+    const guardPlannedExpense = useSingleFlight();
+    const addPlannedExpense = useCallback(async (result: AffordabilityResult, itemLabel: string | null, cardId: string) => {
         if (!user || result.price == null || result.price <= 0) return;
         const label = itemLabel ? itemLabel.replace(/^an?\s+/i, '').trim() : translateUiString('Planned purchase');
+        const externalId = txnExternalIdForLocalId(cardId);
         try {
             const { error } = await supabase.from('transactions').insert({
                 user_id: user.id,
@@ -1526,7 +1537,20 @@ export default function Chat() {
                 type: 'expense',
                 is_one_off: true,
                 created_at: new Date().toISOString(),
+                external_id: externalId,
             });
+            // 23505 on the dedup index = this card was already added (earlier
+            // tap, or a retry after a lost response). Show the same confirmation
+            // and skip the analytics/round-up follow-ups — this surface has no
+            // balance RPC, and the insert that landed already owns them.
+            if (error && isDuplicateTxnInsertError(error, { sentExternalId: true })) {
+                await fetchContext();
+                Alert.alert(
+                    translateUiString('Added'),
+                    translateUiString('Logged as a planned expense — your safe-to-spend is updated.'),
+                );
+                return;
+            }
             if (error) throw error;
             try { Analytics.transactionLogged({ category: 'Shopping', amount: result.price, currency: context?.currencySymbol ?? '£' }); } catch { /* best-effort */ }
             // Round-up sweep — this is a real discretionary expense surface too.
@@ -1540,6 +1564,9 @@ export default function Chat() {
             Alert.alert(translateUiString('Could not add'), translateUiString('Please try again.'));
         }
     }, [user, fetchContext, context?.currencySymbol]);
+    const handleAddPlannedExpense = useCallback((result: AffordabilityResult, itemLabel: string | null, cardId: string) => (
+        guardPlannedExpense(() => addPlannedExpense(result, itemLabel, cardId))
+    ), [guardPlannedExpense, addPlannedExpense]);
 
     // Funnel: fire once per mount when the user opens the Atlas assistant.
     const atlasOpenedRef = useRef(false);
@@ -3619,7 +3646,7 @@ export default function Chat() {
                             // and target = the price, horizon = the save plan's weeks.
                             handleCreateSavePlan(r, affEntry.itemLabel);
                         }}
-                        onAddPlannedExpense={() => handleAddPlannedExpense(affEntry.result, affEntry.itemLabel)}
+                        onAddPlannedExpense={() => handleAddPlannedExpense(affEntry.result, affEntry.itemLabel, item.id)}
                         onRemindPress={undefined}
                     />
                 </View>
