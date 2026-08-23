@@ -9,7 +9,7 @@
 import React from 'react';
 import { render, waitFor } from '@testing-library/react-native';
 
-jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
+jest.mock('expo-router', () => ({ router: { push: jest.fn() }, useFocusEffect: jest.fn() }));
 jest.mock('../lib/notificationService', () => ({ setAppBadgeCount: jest.fn() }));
 jest.mock('../components/Pressable', () => ({
     Pressable: jest.requireActual('react-native').Pressable,
@@ -24,7 +24,7 @@ const UID = 'parent-1';
 /** Thenable query builder — every chained method returns itself. */
 function builder(result: unknown) {
     const b: Record<string, unknown> = {};
-    for (const m of ['select', 'eq', 'neq', 'or', 'in', 'limit']) {
+    for (const m of ['select', 'eq', 'neq', 'or', 'in', 'limit', 'order']) {
         b[m] = () => b;
     }
     b.then = (resolve: (v: unknown) => unknown) => Promise.resolve(result).then(resolve);
@@ -35,6 +35,7 @@ interface TableResults {
     family_links: unknown;
     family_chores?: unknown;
     profiles?: unknown;
+    family_spending_limits?: unknown;
 }
 
 function mockSupabase(tables: TableResults, rpcResult: unknown = { data: null, error: null }) {
@@ -111,6 +112,35 @@ it('shows the monitoring entry point for a parent whose member has not consented
     await findByTestId('family-hub-card');
     expect(queryByText('See spending summaries and set limits')).toBeTruthy();
     expect(queryByText('2 waiting')).toBeNull();
+});
+
+it("renders the kid's own limits row when they are monitored with limits set", async () => {
+    mockSupabase(
+        {
+            family_links: {
+                data: [{ id: 'link-1', parent_id: 'mum-1', member_id: UID, monitoring_consented_at: '2026-08-01T00:00:00Z' }],
+                error: null,
+            },
+            family_chores: { count: 0, error: null },
+            profiles: { data: [{ id: 'mum-1', nickname: 'Mum' }], error: null },
+            family_spending_limits: {
+                data: [{
+                    id: 'lim-1', link_id: 'link-1', category: null, period: 'weekly',
+                    limit_amount: 30, currency_code: 'GBP', created_by: 'mum-1',
+                    created_at: '2026-08-01T00:00:00Z',
+                }],
+                error: null,
+            },
+        },
+        // The member-read summary: £17.60 spent this week → £12.40 left.
+        { data: { currency_code: 'GBP', week: { total: 17.6, categories: { food: 17.6 } }, month: { total: 17.6, categories: { food: 17.6 } } }, error: null },
+    );
+
+    const { findByTestId, queryByText } = render(<FamilyHubCard />);
+    await findByTestId('family-hub-card-member-row');
+    expect(queryByText('Your limits')).toBeTruthy();
+    expect(queryByText(/12\.40 left this week/)).toBeTruthy();
+    expect(queryByText(/Shared with Mum/)).toBeTruthy();
 });
 
 it('is silent on the member side — no monitoring row when the viewer is not the parent', async () => {

@@ -11,9 +11,9 @@
 // family member's individual transactions, so no amount of Pro buys one.
 
 import * as Haptics from 'expo-haptics';
-import { Stack, useLocalSearchParams } from 'expo-router';
+import { Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { ArrowLeft, Clock, Eye, Plus, ShieldCheck } from 'lucide-react-native';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
@@ -116,22 +116,45 @@ function foldBreakdown(categories: Record<string, number> | undefined): Breakdow
         .sort((a, b) => b.amount - a.amount);
 }
 
+/**
+ * "€45.20 · $12.00" — linked-account spend in other currencies, biggest
+ * first. These sums are EXCLUDED from the window total (no conversion is
+ * attempted server-side), so surfacing them is what keeps a kid spending
+ * abroad from looking like a kid not spending. null → nothing to show.
+ */
+function foreignSpendLine(foreign: Record<string, number> | undefined): string | null {
+    const entries = Object.entries(foreign ?? {})
+        .map(([code, value]) => [code, Number(value) || 0] as const)
+        .filter(([, value]) => value > 0)
+        .sort((a, b) => b[1] - a[1]);
+    if (entries.length === 0) return null;
+    return entries.map(([code, value]) => formatMoneyAnyCurrency(value, code)).join(' · ');
+}
+
 function SummaryBlock({
     title,
     total,
     lines,
     currencyCode,
+    foreign,
 }: {
     title: string;
     total: number;
     lines: BreakdownLine[];
     currencyCode: string;
+    foreign?: Record<string, number>;
 }) {
     const max = lines.length > 0 ? lines[0].amount : 0;
+    const foreignLine = foreignSpendLine(foreign);
     return (
         <View style={styles.summaryCard}>
             <Text style={styles.summaryLabel}>{title}</Text>
             <Text style={styles.summaryTotal}>{formatMoneyAnyCurrency(total, currencyCode)}</Text>
+            {foreignLine ? (
+                <Text style={styles.summaryForeign} translate={false}>
+                    {`${translateUiString('Also, in other currencies (not in the total):')} ${foreignLine}`}
+                </Text>
+            ) : null}
             {lines.length === 0 ? (
                 <Text style={styles.summaryEmpty}>Nothing spent yet.</Text>
             ) : (
@@ -177,6 +200,12 @@ export default function FamilyMonitorScreen() {
     const [limits, setLimits] = useState<FamilySpendingLimit[]>([]);
     const [dataLoading, setDataLoading] = useState(false);
     const [dataError, setDataError] = useState(false);
+    /**
+     * The summary RPC refused for a reason that is a STATE, not a failure:
+     * the parent's Pro lapsed. Distinct from dataError so the screen can say
+     * "resubscribe" instead of a misleading "pull to refresh".
+     */
+    const [summaryBlocked, setSummaryBlocked] = useState<'pro_required' | null>(null);
     const [refreshing, setRefreshing] = useState(false);
     const [busy, setBusy] = useState(false);
 
@@ -206,30 +235,53 @@ export default function FamilyMonitorScreen() {
             setSummary(null);
             setLimits([]);
             setDataError(false);
+            setSummaryBlocked(null);
             return;
         }
         setDataLoading(true);
         try {
             const limitRows = await withTimeout(fetchFamilyLimits([linkId]), RPC_TIMEOUT_MS, 'family limits');
             setLimits(limitRows);
-            if (role === 'parent') {
-                const res = await withTimeout(getFamilySpendingSummary(linkId), RPC_TIMEOUT_MS, 'family summary');
-                if (!res.error && res.week && res.month) {
-                    setSummary({
-                        currency_code: res.currency_code ?? '',
-                        week: res.week,
-                        month: res.month,
-                    });
-                } else {
-                    setSummary(null);
-                }
+            // BOTH sides fetch the summary now: the parent to monitor, the
+            // member to see their own usage against the limits (the RPC lets
+            // either participant read since 2026-08-23 — it is the member's
+            // own data, and one server fold beats a second client one that
+            // could drift from what the parent is shown).
+            const res = await withTimeout(getFamilySpendingSummary(linkId), RPC_TIMEOUT_MS, 'family summary');
+            if (!res.error && res.week && res.month) {
+                setSummary({
+                    currency_code: res.currency_code ?? '',
+                    week: res.week,
+                    month: res.month,
+                });
+                setSummaryBlocked(null);
+            } else if (res.error === 'pro_required') {
+                // A refusal, not a failure — surface the resubscribe path
+                // instead of a blank where the summary used to be.
+                setSummary(null);
+                setSummaryBlocked('pro_required');
+            } else if (
+                (role === 'member' && res.error === 'not_authorized')
+                || res.error === 'not_consented'
+                || res.error === 'link_not_found'
+            ) {
+                // Pre-2026-08-23 backend (member reads not supported yet), or
+                // a link whose state moved under us (consent revoked, link
+                // removed) — the family refresh will re-render the right
+                // branch. Absence of data, not an error.
+                setSummary(null);
+                setSummaryBlocked(null);
+            } else if (res.error) {
+                throw new Error(res.error);
             } else {
                 setSummary(null);
+                setSummaryBlocked(null);
             }
             setDataError(false);
         } catch {
             // Keep whatever was last loaded — a flaky refresh must not read as
-            // "they spent nothing this week".
+            // "they spent nothing this week" (or, on the limits list, "no
+            // limits exist").
             setDataError(true);
         } finally {
             setDataLoading(false);
@@ -239,6 +291,21 @@ export default function FamilyMonitorScreen() {
     useEffect(() => {
         void loadData();
     }, [loadData]);
+
+    // Coming BACK to this screen refetches: consent may have landed, a limit
+    // may have been added from the other side, spend moves all day. The first
+    // focus is skipped — the mount effect above already loaded.
+    const focusedOnceRef = useRef(false);
+    useFocusEffect(
+        useCallback(() => {
+            if (!focusedOnceRef.current) {
+                focusedOnceRef.current = true;
+                return;
+            }
+            void refreshFamilySafe();
+            void loadData();
+        }, [refreshFamilySafe, loadData]),
+    );
 
     const onRefresh = useCallback(async () => {
         setRefreshing(true);
@@ -526,7 +593,26 @@ export default function FamilyMonitorScreen() {
                             </Text>
                         </View>
 
-                        {dataLoading && !summary ? (
+                        {summaryBlocked === 'pro_required' ? (
+                            // A lapsed subscription is a state with a way
+                            // forward, not a load failure — this used to
+                            // render as an unexplained blank.
+                            <View style={styles.summaryCard}>
+                                <Text style={styles.summaryLabel}>Summary paused</Text>
+                                <Text style={styles.emptyText}>
+                                    Your Stash Pro has ended, so spending summaries and limit alerts are paused. The limits you set are kept and pick up where they left off when you resubscribe.
+                                </Text>
+                                <Pressable
+                                    style={styles.primaryCta}
+                                    onPress={() => openPaywall('familyMonitoring')}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={translateUiString('See Stash Pro plans')}
+                                    testID="family-monitor-resubscribe-btn"
+                                >
+                                    <Text style={styles.primaryCtaText}>See Stash Pro plans</Text>
+                                </Pressable>
+                            </View>
+                        ) : dataLoading && !summary ? (
                             <View style={styles.loadingWrap}>
                                 <ActivityIndicator size="small" color={COLORS.emerald} />
                             </View>
@@ -539,12 +625,14 @@ export default function FamilyMonitorScreen() {
                                     total={summary.week.total}
                                     lines={weekLines}
                                     currencyCode={displayCurrency}
+                                    foreign={summary.week.foreign}
                                 />
                                 <SummaryBlock
                                     title="This month"
                                     total={summary.month.total}
                                     lines={monthLines}
                                     currencyCode={displayCurrency}
+                                    foreign={summary.month.foreign}
                                 />
                             </>
                         ) : null}
@@ -563,7 +651,14 @@ export default function FamilyMonitorScreen() {
                         </View>
 
                         {limits.length === 0 ? (
-                            <Text style={styles.emptyText}>No limits yet — add one to cap what they spend.</Text>
+                            // A failed fetch is UNKNOWN, not "no limits" —
+                            // asserting an empty list on a flaky network told
+                            // the parent their caps were gone.
+                            <Text style={styles.emptyText}>
+                                {dataError
+                                    ? "Couldn't load the limits. Pull to refresh."
+                                    : 'No limits yet — add one to cap what they spend.'}
+                            </Text>
                         ) : (
                             limits.map((limit) => {
                                 // No summary (failed fetch, or not loaded yet) means the SPEND
@@ -696,24 +791,91 @@ export default function FamilyMonitorScreen() {
                                 <ActivityIndicator size="small" color={COLORS.emerald} />
                             </View>
                         ) : limits.length === 0 ? (
-                            <Text style={styles.emptyText}>No limits set on you.</Text>
+                            // Same discipline as the parent side: a failed
+                            // fetch must never read as "you're uncapped".
+                            <Text style={styles.emptyText}>
+                                {dataError
+                                    ? "Couldn't load your limits. Pull to refresh."
+                                    : 'No limits set on you.'}
+                            </Text>
                         ) : (
-                            limits.map((limit) => (
-                                <View key={limit.id} style={styles.limitCard} testID={`family-limit-${limit.id}`}>
-                                    <View style={styles.limitMain}>
-                                        <Text style={styles.limitTitle} numberOfLines={1}>
-                                            {limit.category
-                                                ? `${CATEGORY_EMOJIS[limit.category] ?? '📦'} ${limit.category}`
-                                                : 'Overall'}
-                                        </Text>
-                                        <Text style={styles.limitMeta}>
-                                            {formatMoneyAnyCurrency(limit.limitAmount, limit.currencyCode || displayCurrency)}
-                                            {' · '}{PERIOD_LABEL[limit.period]}
-                                        </Text>
+                            limits.map((limit) => {
+                                // The member's own usage against the limit —
+                                // same fold, same summary payload the parent
+                                // sees, so the two sides can never disagree.
+                                // No summary (pre-migration backend, or a
+                                // failed fetch) → ceiling only, no bar: the
+                                // spend is unknown, not zero.
+                                const spent = summary ? computeLimitSpend(limit, categorySums) : null;
+                                const status = spent == null ? null : limitStatus(spent, limit.limitAmount);
+                                const color = status ? STATUS_COLOR[status] : COLORS.textFaint;
+                                const pct = spent != null && limit.limitAmount > 0
+                                    ? Math.min(100, Math.round((spent / limit.limitAmount) * 100))
+                                    : 0;
+                                const remaining = Math.max(0, limit.limitAmount - (spent ?? 0));
+                                return (
+                                    <View key={limit.id} style={styles.limitCard} testID={`family-limit-${limit.id}`}>
+                                        <View style={styles.limitMain}>
+                                            <View style={styles.limitTopRow}>
+                                                <Text style={styles.limitTitle} numberOfLines={1}>
+                                                    {limit.category
+                                                        ? `${CATEGORY_EMOJIS[limit.category] ?? '📦'} ${limit.category}`
+                                                        : 'Overall'}
+                                                </Text>
+                                                {status ? (
+                                                    <Text style={[styles.limitStatusText, { color }]} translate={false}>
+                                                        {status === 'over'
+                                                            ? translateUiString('Limit reached')
+                                                            : translateUiString('{amount} left')
+                                                                .replace('{amount}', formatMoneyAnyCurrency(remaining, limit.currencyCode || displayCurrency))}
+                                                    </Text>
+                                                ) : null}
+                                            </View>
+                                            {spent != null ? (
+                                                <View style={styles.barTrack}>
+                                                    <View style={[styles.barFill, { width: `${pct}%`, backgroundColor: color }]} />
+                                                </View>
+                                            ) : null}
+                                            <Text style={styles.limitMeta}>
+                                                {spent != null
+                                                    ? `${formatMoneyAnyCurrency(spent, limit.currencyCode || displayCurrency)} of `
+                                                    : ''}
+                                                {formatMoneyAnyCurrency(limit.limitAmount, limit.currencyCode || displayCurrency)}
+                                                {' · '}{PERIOD_LABEL[limit.period]}
+                                            </Text>
+                                        </View>
                                     </View>
-                                </View>
-                            ))
+                                );
+                            })
                         )}
+
+                        {/* What the parent actually sees — shown to the member
+                            verbatim. Transparency is the product here: consent
+                            given to an unknown quantity gets revoked; consent
+                            given to a visible, bounded summary sticks. */}
+                        {summary ? (
+                            <>
+                                <View style={styles.sectionHeader}>
+                                    <Text style={styles.sectionTitle} translate={false}>
+                                        {`${translateUiString('What they see')} — ${name}`}
+                                    </Text>
+                                </View>
+                                <SummaryBlock
+                                    title="This week"
+                                    total={summary.week.total}
+                                    lines={weekLines}
+                                    currencyCode={displayCurrency}
+                                    foreign={summary.week.foreign}
+                                />
+                                <SummaryBlock
+                                    title="This month"
+                                    total={summary.month.total}
+                                    lines={monthLines}
+                                    currencyCode={displayCurrency}
+                                    foreign={summary.month.foreign}
+                                />
+                            </>
+                        ) : null}
 
                         <Pressable
                             style={[styles.dangerBtn, busy && styles.btnDisabled]}
@@ -908,6 +1070,7 @@ const styles = StyleSheet.create({
     summaryLabel: { color: COLORS.textMuted, fontSize: 12, fontFamily: 'Inter_700Bold', textTransform: 'uppercase', letterSpacing: 0.5 },
     summaryTotal: { color: COLORS.text, fontSize: 26, fontFamily: 'Inter_700Bold', marginTop: 4, marginBottom: 10 },
     summaryEmpty: { color: COLORS.textFaint, fontSize: 12.5, fontFamily: 'Inter_400Regular' },
+    summaryForeign: { color: COLORS.textMuted, fontSize: 12, fontFamily: 'Inter_400Regular', marginTop: 2, marginBottom: 4 },
 
     barRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 },
     barLabel: { width: 108, color: COLORS.textMuted, fontSize: 12, fontFamily: 'Inter_600SemiBold' },

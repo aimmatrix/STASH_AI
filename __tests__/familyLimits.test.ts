@@ -32,6 +32,7 @@ import {
     mapLimitRow,
     computeLimitSpend,
     limitStatus,
+    pickHeadlineLimit,
 } from '../lib/familyLimits';
 
 // ── mapLimitRow ───────────────────────────────────────────────────────────
@@ -199,5 +200,58 @@ describe('limitStatus', () => {
         expect(limitStatus(0, 0)).toBe('ok');
         expect(limitStatus(50, 0)).toBe('ok');
         expect(limitStatus(50, -10)).toBe('ok');
+    });
+});
+
+// ── pickHeadlineLimit ─────────────────────────────────────────────────────
+
+describe('pickHeadlineLimit', () => {
+    const base = {
+        id: 'x',
+        linkId: 'l',
+        currencyCode: 'GBP',
+        createdBy: 'u',
+        createdAt: '2026-08-01T00:00:00Z',
+    };
+    const mk = (id: string, category: string | null, period: 'weekly' | 'monthly', amount: number) =>
+        ({ ...base, id, category, period, limitAmount: amount });
+
+    it('returns null for an empty list', () => {
+        expect(pickHeadlineLimit([])).toBeNull();
+    });
+
+    it('prefers an overall weekly cap over everything else', () => {
+        const picked = pickHeadlineLimit([
+            mk('cat-w', 'Food', 'weekly', 5),
+            mk('all-m', null, 'monthly', 200),
+            mk('all-w', null, 'weekly', 50),
+        ]);
+        expect(picked?.id).toBe('all-w');
+    });
+
+    it('falls back to overall monthly, then tightest weekly category', () => {
+        expect(pickHeadlineLimit([
+            mk('cat-w', 'Food', 'weekly', 5),
+            mk('all-m', null, 'monthly', 200),
+        ])?.id).toBe('all-m');
+        expect(pickHeadlineLimit([
+            mk('cat-w-loose', 'Transport', 'weekly', 40),
+            mk('cat-w-tight', 'Food', 'weekly', 5),
+            mk('cat-m', 'Shopping', 'monthly', 10),
+        ])?.id).toBe('cat-w-tight');
+    });
+
+    it('breaks same-rank ties by the tighter ceiling', () => {
+        expect(pickHeadlineLimit([
+            mk('m-loose', 'Fun', 'monthly', 90),
+            mk('m-tight', 'Food', 'monthly', 30),
+        ])?.id).toBe('m-tight');
+    });
+
+    it('does not mutate the input array', () => {
+        const limits = [mk('b', null, 'monthly', 100), mk('a', null, 'weekly', 10)];
+        const before = limits.map((l) => l.id);
+        pickHeadlineLimit(limits);
+        expect(limits.map((l) => l.id)).toEqual(before);
     });
 });

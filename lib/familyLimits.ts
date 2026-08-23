@@ -81,6 +81,29 @@ export function computeLimitSpend(
     return total;
 }
 
+/**
+ * The ONE limit worth putting on a dashboard card when there is room for a
+ * single line. Preference order: an overall weekly cap (the thing a family
+ * most likely means by "their budget"), then overall monthly, then the
+ * TIGHTEST category weekly, then the tightest category monthly. null when
+ * there are no limits at all.
+ */
+export function pickHeadlineLimit(
+    limits: readonly FamilySpendingLimit[],
+): FamilySpendingLimit | null {
+    if (!limits || limits.length === 0) return null;
+    const rank = (l: FamilySpendingLimit): number =>
+        l.category == null
+            ? (l.period === 'weekly' ? 0 : 1)
+            : (l.period === 'weekly' ? 2 : 3);
+    return [...limits].sort((a, b) => {
+        const byRank = rank(a) - rank(b);
+        if (byRank !== 0) return byRank;
+        // Same rank → the tightest ceiling is the one that bites first.
+        return a.limitAmount - b.limitAmount;
+    })[0];
+}
+
 export type LimitStatus = 'ok' | 'approaching' | 'over';
 
 /**

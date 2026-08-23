@@ -104,30 +104,42 @@ export function useFamily(): UseFamilyReturn {
     // No server-side filter is possible here (link membership isn't a column
     // on family_chores we can filter by in the channel), so every event just
     // triggers the same refresh() the mount effect uses.
+    //
+    // family_links changes are watched too, filtered to the viewer's own seat
+    // (same two-filter idiom as useFriends): monitoring consent/decline/stop
+    // and friend→family accepts are all UPDATEs on this table, and without
+    // them the OTHER side's screen sat on "Waiting on {name}" until a manual
+    // pull-to-refresh.
     const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     useEffect(() => {
         if (!userId) return;
+        const debouncedRefresh = () => {
+            if (debounceRef.current) clearTimeout(debounceRef.current);
+            debounceRef.current = setTimeout(() => {
+                void refresh();
+            }, REFRESH_DEBOUNCE_MS);
+        };
         const channel = supabase
             .channel(`family-chores-${userId}`)
             .on(
                 'postgres_changes',
                 { event: 'INSERT', schema: 'public', table: 'family_chores' },
-                () => {
-                    if (debounceRef.current) clearTimeout(debounceRef.current);
-                    debounceRef.current = setTimeout(() => {
-                        void refresh();
-                    }, REFRESH_DEBOUNCE_MS);
-                },
+                debouncedRefresh,
             )
             .on(
                 'postgres_changes',
                 { event: 'UPDATE', schema: 'public', table: 'family_chores' },
-                () => {
-                    if (debounceRef.current) clearTimeout(debounceRef.current);
-                    debounceRef.current = setTimeout(() => {
-                        void refresh();
-                    }, REFRESH_DEBOUNCE_MS);
-                },
+                debouncedRefresh,
+            )
+            .on(
+                'postgres_changes',
+                { event: '*', schema: 'public', table: 'family_links', filter: `parent_id=eq.${userId}` },
+                debouncedRefresh,
+            )
+            .on(
+                'postgres_changes',
+                { event: '*', schema: 'public', table: 'family_links', filter: `member_id=eq.${userId}` },
+                debouncedRefresh,
             )
             .subscribe();
         return () => {

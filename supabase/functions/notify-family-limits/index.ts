@@ -376,6 +376,15 @@ async function runSweep(serviceClient: SupabaseClient, now: Date): Promise<RunSu
                         `${kidName()} has used ${Math.round(pct)}% of their ${scope} ${period} limit.`,
                         link.id,
                     );
+                    // The MEMBER gets the 80% nudge too — a heads-up they can
+                    // still act on is worth more than the 100% notice they
+                    // can't. Same claimed row, so it can never fire twice.
+                    await queue(
+                        link.member_id,
+                        'Heads-up on your limit',
+                        `You've used ${Math.round(pct)}% of your ${scope} ${period} limit — ${formatMoney(Math.max(0, limitAmount - spent), limit.currency_code)} left.`,
+                        link.id,
+                    );
                     continue;
                 }
 

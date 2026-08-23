@@ -615,6 +615,12 @@ export interface FamilySpendingSummaryWindow {
     total: number;
     /** RAW (uncanonicalized) category → positive sum. Fold before display. */
     categories: Record<string, number>;
+    /**
+     * Linked-account spend in OTHER currencies, per currency code — excluded
+     * from `total` (a €50 charge is not £50) but reported so it never
+     * silently vanishes: {"EUR": 45.20}. Absent on pre-2026-08-23 backends.
+     */
+    foreign?: Record<string, number>;
 }
 
 export interface FamilySpendingSummary {

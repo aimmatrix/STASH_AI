@@ -18,6 +18,7 @@ import {
     Plus,
     Send,
     Sparkles,
+    UserPlus,
     Users,
 } from 'lucide-react-native';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
@@ -39,6 +40,11 @@ import { Text } from '../../components/Text';
 import { CopyButton, ShareButton } from '../../components/ui/ActionButtons';
 import { TextInput } from '../../components/TextInput';
 import { JoinFamilySheet, type JoinFamilySheetRef } from '../../components/JoinFamilySheet';
+import { AddFamilySheet, type AddFamilySheetRef } from '../../components/friends/AddFamilySheet';
+import { FriendAvatar } from '../../components/friends/FriendAvatar';
+import { friendsAddFamilyCopy } from '../../components/friends/friendsCopy';
+import type { FriendRow as FriendRowData } from '../../hooks/useFriends';
+import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
 import { useCurrency } from '../../context/CurrencyContext';
 import { useProStatus } from '../../context/ProStatusContext';
@@ -180,6 +186,29 @@ export default function FamilyScreen() {
 
     const [refreshing, setRefreshing] = useState(false);
     const joinSheetRef = useRef<JoinFamilySheetRef>(null);
+    const addFamilySheetRef = useRef<AddFamilySheetRef>(null);
+
+    // ── Friends who could become family (the no-code path) ───────────────
+    // The invite-code flow asks a user to generate, share, and re-type a code
+    // to link someone who is very often ALREADY on their friends list. One
+    // lazy read of the same overview RPC the Friends tab uses; failure just
+    // hides the section (the code path always remains).
+    const [friendCandidates, setFriendCandidates] = useState<FriendRowData[]>([]);
+    React.useEffect(() => {
+        let cancelled = false;
+        (async () => {
+            try {
+                const { data, error } = await supabase.rpc('list_friends_overview');
+                if (cancelled || error || !data || data.error) return;
+                setFriendCandidates((data.friends ?? []) as FriendRowData[]);
+            } catch {
+                // Section self-hides.
+            }
+        })();
+        return () => {
+            cancelled = true;
+        };
+    }, []);
 
     // ── Invite generation (empty state + "add another member") ─────────────
     const [addMemberVisible, setAddMemberVisible] = useState(false);
@@ -397,35 +426,56 @@ export default function FamilyScreen() {
         setInviteResult(null);
     }, []);
 
-    // "I have a code" is rendered both in the empty state and INSIDE the
-    // add-member Modal. Opening the join sheet while that Modal is up mounts
-    // it BEHIND the Modal (nested-modal gotcha — sim-verified 2026-08-06:
-    // "Join a Family" visibly peeking behind the add-member sheet, dead until
-    // the modal was dismissed by hand). So from the modal context: close the
-    // modal first and open the sheet only after teardown — iOS signals that
-    // via the Modal's onDismiss; Android never fires onDismiss, so fall back
-    // to a short timer covering the slide-out animation.
-    const pendingJoinRef = useRef(false);
-    const openJoinSheet = useCallback(() => {
+    // "I have a code" and the friend rows are rendered both in the empty
+    // state and INSIDE the add-member Modal. Opening a bottom sheet while
+    // that Modal is up mounts it BEHIND the Modal (nested-modal gotcha —
+    // sim-verified 2026-08-06: "Join a Family" visibly peeking behind the
+    // add-member sheet, dead until the modal was dismissed by hand). So from
+    // the modal context: close the modal first and open the sheet only after
+    // teardown — iOS signals that via the Modal's onDismiss; Android never
+    // fires onDismiss, so fall back to a short timer covering the slide-out
+    // animation. Generalized to a callback so the join sheet and the
+    // add-family sheet share one deferral slot.
+    const pendingSheetRef = useRef<(() => void) | null>(null);
+    const openSheetFromInvite = useCallback((open: () => void) => {
         if (!addMemberVisible) {
-            joinSheetRef.current?.open();
+            open();
             return;
         }
-        pendingJoinRef.current = true;
+        pendingSheetRef.current = open;
         closeAddMember();
         if (Platform.OS !== 'ios') {
             setTimeout(() => {
-                if (!pendingJoinRef.current) return;
-                pendingJoinRef.current = false;
-                joinSheetRef.current?.open();
+                const fn = pendingSheetRef.current;
+                if (!fn) return;
+                pendingSheetRef.current = null;
+                fn();
             }, 350);
         }
     }, [addMemberVisible, closeAddMember]);
+    const openJoinSheet = useCallback(
+        () => openSheetFromInvite(() => joinSheetRef.current?.open()),
+        [openSheetFromInvite],
+    );
+    const openAddFamily = useCallback(
+        (friend: FriendRowData) => openSheetFromInvite(() => addFamilySheetRef.current?.open(friend)),
+        [openSheetFromInvite],
+    );
     const handleAddMemberDismissed = useCallback(() => {
-        if (!pendingJoinRef.current) return;
-        pendingJoinRef.current = false;
-        joinSheetRef.current?.open();
+        const fn = pendingSheetRef.current;
+        if (!fn) return;
+        pendingSheetRef.current = null;
+        fn();
     }, []);
+
+    // Friends already linked (either side) or mid-request don't get offered
+    // again.
+    const addableFriends = useMemo(() => {
+        const taken = new Set<string>();
+        for (const l of links) taken.add(l.counterpart.id);
+        for (const p of pendingLinks) taken.add(p.counterpart.id);
+        return friendCandidates.filter((f) => !taken.has(f.user_id)).slice(0, 5);
+    }, [friendCandidates, links, pendingLinks]);
 
     // ── Pro gate + RPC result helpers ────────────────────────────────────
     const requirePro = useCallback((): boolean => {
@@ -741,6 +791,34 @@ export default function FamilyScreen() {
                 </View>
             ) : (
                 <>
+                    {/* The no-code path first: most people's family is already
+                        on their friends list, and "tap → pick relationship →
+                        send" beats generate/share/re-type a code. */}
+                    {addableFriends.length > 0 ? (
+                        <View style={styles.friendPickWrap}>
+                            <Text style={styles.friendPickTitle}>Add from your friends</Text>
+                            {addableFriends.map((f) => (
+                                <Pressable
+                                    key={f.user_id}
+                                    style={styles.friendPickRow}
+                                    onPress={() => openAddFamily(f)}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`${translateUiString('Add as family')} — ${f.nickname?.trim() || f.full_name || f.username}`}
+                                    testID={`family-add-friend-${f.user_id}`}
+                                >
+                                    <FriendAvatar username={f.username} avatarUrl={f.avatar_url} size={40} />
+                                    <Text style={styles.friendPickName} numberOfLines={1} translate={false}>
+                                        {f.nickname?.trim() || f.full_name || `@${f.username}`}
+                                    </Text>
+                                    <View style={styles.friendPickAddBtn}>
+                                        <UserPlus size={14} color="#000000" />
+                                    </View>
+                                </Pressable>
+                            ))}
+                            <Text style={styles.friendPickOr}>Or invite with a code</Text>
+                        </View>
+                    ) : null}
+
                     <Pressable
                         style={styles.primaryCta}
                         onPress={() => handleGenerateInvite('parent')}
@@ -1047,6 +1125,16 @@ export default function FamilyScreen() {
 
             <JoinFamilySheet ref={joinSheetRef} onJoined={handleJoined} />
 
+            {/* Same sheet the Friends tab uses — one flow, two entry points. */}
+            <AddFamilySheet
+                ref={addFamilySheetRef}
+                copy={friendsAddFamilyCopy()}
+                onResult={(message) => Alert.alert(message)}
+                onSent={() => {
+                    void reloadPending();
+                }}
+            />
+
             {/* Add another family member */}
             <Modal
                 visible={addMemberVisible}
@@ -1298,6 +1386,27 @@ const styles = StyleSheet.create({
     secondaryCta: {
         alignItems: 'center', justifyContent: 'center', borderRadius: 14, paddingVertical: 14, marginTop: 10,
         borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.surface,
+    },
+
+    friendPickWrap: {
+        marginBottom: 14, padding: 14, borderRadius: 16, backgroundColor: COLORS.surface,
+        borderWidth: 1, borderColor: COLORS.border,
+    },
+    friendPickTitle: {
+        color: COLORS.text, fontSize: 13.5, fontFamily: 'Inter_700Bold', marginBottom: 4,
+    },
+    friendPickRow: {
+        flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8,
+    },
+    friendPickName: {
+        flex: 1, color: COLORS.text, fontSize: 13.5, fontFamily: 'Inter_600SemiBold',
+    },
+    friendPickAddBtn: {
+        width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center',
+        backgroundColor: COLORS.emerald,
+    },
+    friendPickOr: {
+        color: COLORS.textFaint, fontSize: 11.5, fontFamily: 'Inter_400Regular', marginTop: 8, textAlign: 'center',
     },
     secondaryCtaText: { color: COLORS.text, fontSize: 15, fontFamily: 'Inter_600SemiBold' },
     askParentRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 18, paddingVertical: 4 },

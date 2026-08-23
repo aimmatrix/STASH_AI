@@ -26,15 +26,21 @@
 //     monitoring_consented_at set. Links awaiting consent are excluded from
 //     both states rather than described as pending.
 
-import { router } from 'expo-router';
-import { ChevronRight, ShieldCheck, Users, X } from 'lucide-react-native';
-import React, { useEffect, useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import { ChevronRight, ShieldCheck, Users, Wallet, X } from 'lucide-react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { supabase } from '../lib/supabase';
 import { setAppBadgeCount } from '../lib/notificationService';
 import { canonicalizeTransactionCategory } from '../lib/budgetCategories';
+import {
+    computeLimitSpend,
+    fetchFamilyLimits,
+    limitStatus,
+    pickHeadlineLimit,
+} from '../lib/familyLimits';
 import { formatMoneyAnyCurrency } from '../constants/Currencies';
 import { translateUiString } from '../lib/i18n/translationStore';
 
@@ -56,15 +62,19 @@ function resolveName(p: ProfileRow | undefined): string {
     return 'Family member';
 }
 
+interface SpendingSummaryWindowPayload {
+    start?: string;
+    total?: number;
+    /** RAW (uncanonicalized) category → positive sum — a jsonb OBJECT, not a list. */
+    categories?: Record<string, number>;
+}
+
 interface SpendingSummaryPayload {
     error?: string;
     currency_code?: string;
-    week?: {
-        start?: string;
-        total?: number;
-        /** RAW (uncanonicalized) category → positive sum — a jsonb OBJECT, not a list. */
-        categories?: Record<string, number>;
-    };
+    week?: SpendingSummaryWindowPayload;
+    /** Needed for the member row: a headline limit can be monthly. */
+    month?: SpendingSummaryWindowPayload;
 }
 
 interface MonitorRow {
@@ -82,6 +92,12 @@ interface HubState {
     isParent: boolean;
     /** Monitored members with consent — empty while isParent means "teaser". */
     monitorRows: MonitorRow[];
+    /**
+     * The KID's half: the viewer is a monitored member with limits set on
+     * them, and this is the one line that changes behaviour — how much of
+     * the headline limit is left. null → not monitored, or no limits.
+     */
+    memberRow: { linkId: string; name: string; line: string } | null;
 }
 
 /**
@@ -121,114 +137,193 @@ export interface FamilyHubCardProps {
 export const FamilyHubCard = React.memo(function FamilyHubCard({ onHide }: FamilyHubCardProps) {
     const [state, setState] = useState<HubState | null>(null);
 
-    // ONE pass on mount. The old cards ran two independent query chains (and
+    // ONE query chain per load. The old cards ran two independent chains (and
     // two head-count reads of family_links); a single links read answers both
     // "am I linked to anyone" and "am I a parent, and to whom".
-    useEffect(() => {
-        let cancelled = false;
+    //
+    // Loads on mount AND on dashboard focus, throttled to once a minute: the
+    // mount-only version froze "This week: £X" for the whole app session,
+    // while an unthrottled focus refetch would re-run the summary RPC (a
+    // transactions fold) on every tab switch of the app's hottest screen.
+    const generationRef = useRef(0);
+    const lastLoadRef = useRef(0);
 
-        (async () => {
-            try {
-                const { data: sessionData } = await supabase.auth.getSession();
-                const uid = sessionData.session?.user?.id;
-                if (!uid) {
-                    if (!cancelled) setState(null);
-                    return;
-                }
+    const load = useCallback(async () => {
+        const generation = ++generationRef.current;
+        const cancelled = () => generation !== generationRef.current;
+        lastLoadRef.current = Date.now();
 
-                // GET, not HEAD — see the header comment. RLS already limits
-                // this to links the caller is on (either side).
-                const { data: links, error: linkError } = await supabase
-                    .from('family_links')
-                    .select('id, parent_id, member_id, monitoring_consented_at')
-                    .eq('status', 'active');
-                if (cancelled) return;
-                if (linkError || !links) {
-                    setState(null);
-                    return;
-                }
+        try {
+            const { data: sessionData } = await supabase.auth.getSession();
+            const uid = sessionData.session?.user?.id;
+            if (!uid) {
+                if (!cancelled()) setState(null);
+                return;
+            }
 
-                // Chores waiting on THIS viewer, not everything on the link.
-                // assignee_id is always the member side (chore → member does it,
-                // request → member receives, gift → pre-approved), so with RLS:
-                //   assignee = me  → I'm the member: chores I still have to do.
-                //   assignee ≠ me  → I'm the parent: proof to review, or a money
-                //                    request to decide.
-                const { count: actionableCount, error: choreError } = await supabase
-                    .from('family_chores')
-                    .select('id', { count: 'exact' })
-                    .or(
-                        `and(assignee_id.eq.${uid},kind.eq.chore,status.eq.open),`
-                        + `and(assignee_id.neq.${uid},kind.eq.chore,status.eq.submitted),`
-                        + `and(assignee_id.neq.${uid},kind.eq.request,status.eq.open)`,
-                    )
-                    .limit(1);
-                if (cancelled) return;
-                if (choreError) {
-                    setState(null);
-                    return;
-                }
+            // GET, not HEAD — see the header comment. RLS already limits
+            // this to links the caller is on (either side).
+            const { data: links, error: linkError } = await supabase
+                .from('family_links')
+                .select('id, parent_id, member_id, monitoring_consented_at')
+                .eq('status', 'active');
+            if (cancelled()) return;
+            if (linkError || !links) {
+                setState(null);
+                return;
+            }
 
-                const parentLinks = links.filter((l) => l.parent_id === uid);
-                const consented = parentLinks
-                    .filter((l) => !!l.monitoring_consented_at)
-                    .slice(0, MAX_MONITOR_ROWS);
+            // Chores waiting on THIS viewer, not everything on the link.
+            // assignee_id is always the member side (chore → member does it,
+            // request → member receives, gift → pre-approved), so with RLS:
+            //   assignee = me  → I'm the member: chores I still have to do.
+            //   assignee ≠ me  → I'm the parent: proof to review, or a money
+            //                    request to decide.
+            const { count: actionableCount, error: choreError } = await supabase
+                .from('family_chores')
+                .select('id', { count: 'exact' })
+                .or(
+                    `and(assignee_id.eq.${uid},kind.eq.chore,status.eq.open),`
+                    + `and(assignee_id.neq.${uid},kind.eq.chore,status.eq.submitted),`
+                    + `and(assignee_id.neq.${uid},kind.eq.request,status.eq.open)`,
+                )
+                .limit(1);
+            if (cancelled()) return;
+            if (choreError) {
+                setState(null);
+                return;
+            }
 
-                let monitorRows: MonitorRow[] = [];
-                if (consented.length > 0) {
-                    const memberIds = Array.from(new Set(consented.map((l) => l.member_id)));
-                    const { data: profiles } = await supabase
-                        .from('profiles')
-                        .select('id, nickname, username, full_name')
-                        .in('id', memberIds);
-                    const profilesById = new Map((profiles ?? []).map((p: ProfileRow) => [p.id, p]));
+            const parentLinks = links.filter((l) => l.parent_id === uid);
+            const consented = parentLinks
+                .filter((l) => !!l.monitoring_consented_at)
+                .slice(0, MAX_MONITOR_ROWS);
+            // The viewer's OWN monitored seat — first consented link where
+            // they are the member. One row max: the card is a glance, not
+            // the monitor screen.
+            const memberLink = links.find((l) => l.member_id === uid && !!l.monitoring_consented_at) ?? null;
 
-                    monitorRows = await Promise.all(
-                        consented.map(async (link): Promise<MonitorRow> => {
-                            const name = resolveName(profilesById.get(link.member_id));
-                            try {
-                                const { data, error } = await supabase.rpc('get_family_spending_summary', {
-                                    p_link_id: link.id,
-                                });
-                                const payload = data as SpendingSummaryPayload | null;
-                                if (error || !payload || payload.error || !payload.week || !payload.currency_code) {
-                                    return { linkId: link.id, name, weekLabel: null, statusLine: null };
-                                }
-                                const total = Number.isFinite(payload.week.total) ? (payload.week.total as number) : 0;
-                                return {
-                                    linkId: link.id,
-                                    name,
-                                    weekLabel: formatMoneyAnyCurrency(total, payload.currency_code),
-                                    statusLine: categoryLabel(payload.week.categories),
-                                };
-                            } catch {
+            const profileIds = Array.from(new Set([
+                ...consented.map((l) => l.member_id),
+                ...(memberLink ? [memberLink.parent_id] : []),
+            ]));
+            const profilesById = new Map<string, ProfileRow>();
+            if (profileIds.length > 0) {
+                const { data: profiles } = await supabase
+                    .from('profiles')
+                    .select('id, nickname, username, full_name')
+                    .in('id', profileIds);
+                for (const p of (profiles ?? []) as ProfileRow[]) profilesById.set(p.id, p);
+            }
+
+            let monitorRows: MonitorRow[] = [];
+            if (consented.length > 0) {
+                monitorRows = await Promise.all(
+                    consented.map(async (link): Promise<MonitorRow> => {
+                        const name = resolveName(profilesById.get(link.member_id));
+                        try {
+                            const { data, error } = await supabase.rpc('get_family_spending_summary', {
+                                p_link_id: link.id,
+                            });
+                            const payload = data as SpendingSummaryPayload | null;
+                            if (error || !payload || payload.error || !payload.week || !payload.currency_code) {
                                 return { linkId: link.id, name, weekLabel: null, statusLine: null };
                             }
-                        }),
-                    );
-                }
-
-                if (cancelled) return;
-                setState({
-                    linkCount: links.length,
-                    actionableCount: actionableCount ?? 0,
-                    isParent: parentLinks.length > 0,
-                    monitorRows,
-                });
-                // Dashboard is the first thing a returning user sees — sync the
-                // app-icon badge to the same count the card shows.
-                if (links.length > 0) void setAppBadgeCount(actionableCount ?? 0);
-            } catch {
-                // Transport failure — stay a silent no-op rather than teasing a
-                // feature this client may not be able to reach.
-                if (!cancelled) setState(null);
+                            const total = Number.isFinite(payload.week.total) ? (payload.week.total as number) : 0;
+                            return {
+                                linkId: link.id,
+                                name,
+                                weekLabel: formatMoneyAnyCurrency(total, payload.currency_code),
+                                statusLine: categoryLabel(payload.week.categories),
+                            };
+                        } catch {
+                            return { linkId: link.id, name, weekLabel: null, statusLine: null };
+                        }
+                    }),
+                );
             }
-        })();
 
-        return () => {
-            cancelled = true;
-        };
+            // ── The kid's row: "£12.40 left this week" ────────────────
+            // Limits are the behaviour-changing number, and the dashboard
+            // is where behaviour happens — the monitor screen alone made
+            // the limit invisible until the 100% push. fetchFamilyLimits
+            // THROWS on failure, which lands in the outer catch: the card
+            // renders nothing rather than asserting "no limits".
+            let memberRow: HubState['memberRow'] = null;
+            if (memberLink) {
+                const memberLimits = await fetchFamilyLimits([memberLink.id]);
+                const headline = pickHeadlineLimit(memberLimits);
+                if (headline) {
+                    // Summary is best-effort: pre-2026-08-23 backends
+                    // refuse member reads, and the row is still worth
+                    // rendering as a plain pointer at the limits.
+                    let line = translateUiString('See your limits');
+                    try {
+                        const { data, error } = await supabase.rpc('get_family_spending_summary', {
+                            p_link_id: memberLink.id,
+                        });
+                        const payload = data as SpendingSummaryPayload | null;
+                        if (!error && payload && !payload.error && payload.week && payload.currency_code) {
+                            const sums = {
+                                week: payload.week.categories ?? {},
+                                month: payload.month?.categories ?? {},
+                            };
+                            const spent = computeLimitSpend(headline, sums);
+                            const remaining = Math.max(0, headline.limitAmount - spent);
+                            const amount = formatMoneyAnyCurrency(
+                                remaining,
+                                headline.currencyCode || payload.currency_code,
+                            );
+                            line = limitStatus(spent, headline.limitAmount) === 'over'
+                                ? translateUiString('Limit reached')
+                                : (headline.period === 'weekly'
+                                    ? translateUiString('{amount} left this week')
+                                    : translateUiString('{amount} left this month')
+                                ).replace('{amount}', amount);
+                        }
+                    } catch {
+                        // Keep the fallback line.
+                    }
+                    memberRow = {
+                        linkId: memberLink.id,
+                        name: resolveName(profilesById.get(memberLink.parent_id)),
+                        line,
+                    };
+                }
+            }
+
+            if (cancelled()) return;
+            setState({
+                linkCount: links.length,
+                actionableCount: actionableCount ?? 0,
+                isParent: parentLinks.length > 0,
+                monitorRows,
+                memberRow,
+            });
+            // Dashboard is the first thing a returning user sees — sync the
+            // app-icon badge to the same count the card shows.
+            if (links.length > 0) void setAppBadgeCount(actionableCount ?? 0);
+        } catch {
+            // Transport failure — stay a silent no-op rather than teasing a
+            // feature this client may not be able to reach.
+            if (!cancelled()) setState(null);
+        }
     }, []);
+
+    useEffect(() => {
+        void load();
+        return () => {
+            // Invalidate in-flight resolves on unmount.
+            generationRef.current += 1;
+        };
+    }, [load]);
+
+    useFocusEffect(
+        useCallback(() => {
+            if (Date.now() - lastLoadRef.current < 60_000) return;
+            void load();
+        }, [load]),
+    );
 
     if (!state) return null;
 
@@ -377,6 +472,31 @@ export const FamilyHubCard = React.memo(function FamilyHubCard({ onHide }: Famil
                         <ChevronRight size={16} color="#6B7280" />
                     </Pressable>
                 ))}
+
+                {/* The kid's own row — how much of their headline limit is
+                    left, right where spending decisions happen. Only renders
+                    when they're monitored AND limits exist. */}
+                {state.memberRow ? (
+                    <Pressable
+                        style={styles.row}
+                        onPress={() => router.push(`/family/monitor/${state.memberRow!.linkId}` as never)}
+                        accessibilityRole="button"
+                        accessibilityLabel={translateUiString('Your limits')}
+                        testID="family-hub-card-member-row"
+                    >
+                        <View style={styles.rowIconWrap}>
+                            <Wallet size={15} color="#10B981" />
+                        </View>
+                        <View style={styles.textWrap}>
+                            <Text style={styles.rowName}>Your limits</Text>
+                            <Text style={styles.body} translate={false}>{state.memberRow.line}</Text>
+                            <Text style={styles.rowStatus} translate={false}>
+                                {translateUiString('Shared with {name}').replace('{name}', state.memberRow.name)}
+                            </Text>
+                        </View>
+                        <ChevronRight size={16} color="#6B7280" />
+                    </Pressable>
+                ) : null}
             </View>
             {dismissButton}
         </View>
