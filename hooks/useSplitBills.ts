@@ -536,6 +536,168 @@ export function netMinorInUserCurrency(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Exposure: the two headline totals ("You owe" / "Owed to you")
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** One bill's outstanding exposure, split by leg because the two sides can be
+ *  denominated differently: a participant's owe-side sits in their own LOCKED
+ *  currency (post-20260522 migration) while the creator's owed-side aggregates
+ *  in the bill currency. */
+export interface ExposureContribution {
+    oweMinor: number;
+    oweCurrency: string;
+    owedMinor: number;
+    owedCurrency: string;
+}
+
+export interface Exposure {
+    contributions: ExposureContribution[];
+    /** Bills with something still outstanding either way. */
+    activeCount: number;
+    /** Every currency the contributions are denominated in — feed to fetchRatesBillToUser. */
+    activeCurrencies: string[];
+}
+
+function toMinorAmount(n: number): number {
+    return Math.round(Number(n || 0) * 100);
+}
+
+/**
+ * Per-bill outstanding exposure for the viewer, in each leg's OWN currency.
+ *
+ * This is the single source of the "You owe / Owed to you" pair — the dashboard
+ * card and the Split Bills hub both read it, so the two can never disagree.
+ * Deliberately NOT derived from computeNetByPerson: that drops legs it cannot
+ * label with a person, which is right for a per-friend list and wrong for a
+ * total.
+ */
+export function computeExposure(
+    bills: DebtBill[],
+    participantsByBill: Record<string, SplitBillParticipant[]>,
+    userId: string | undefined,
+): Exposure {
+    const contributions: ExposureContribution[] = [];
+    let active = 0;
+    if (!userId) return { contributions, activeCount: 0, activeCurrencies: [] };
+
+    for (const bill of bills) {
+        if (bill.status === 'cancelled') continue;
+        const parts = participantsByBill[bill.id] ?? [];
+        const isCreator = bill.creator_id === userId;
+        const myPart = parts.find((p) => p.user_id === userId) ?? null;
+        const creatorOwes = bill.direction === 'i_owe_them';
+        const billCur = (bill.currency || 'GBP').toUpperCase();
+        let billOwe = 0;
+        let billOwed = 0;
+        let oweCurrency = billCur;
+        let owedCurrency = billCur;
+
+        if (isCreator) {
+            if (creatorOwes) {
+                for (const p of parts) {
+                    if (!p.is_self || !isLiveParticipant(p)) continue;
+                    // Creator is also a participant on i_owe_them bills, and
+                    // that row carries its own locked snapshot.
+                    billOwe += Math.max(0, participantOwedMinor(p) - participantPaidMinor(p));
+                    oweCurrency = participantCurrency(p, bill);
+                }
+            } else {
+                for (const p of parts) {
+                    if (p.is_self || p.user_id === userId || !isLiveParticipant(p)) continue;
+                    // Other participants — sum at bill-currency level so a
+                    // single owedCurrency dimension works.
+                    billOwed += Math.max(0, toMinorAmount(p.amount_owed) - toMinorAmount(p.amount_paid));
+                }
+            }
+        } else if (myPart && isLiveParticipant(myPart)) {
+            const pendingMinor = Math.max(
+                0,
+                participantOwedMinor(myPart) - participantPaidMinor(myPart),
+            );
+            if (creatorOwes) {
+                billOwed = pendingMinor;
+                // pendingMinor came from the LOCKED local columns, so it is
+                // denominated in this participant's own currency — not the
+                // bill's. Labelling it billCur converted it with the wrong
+                // leg's rate for cross-currency joiners.
+                owedCurrency = participantCurrency(myPart, bill);
+            } else {
+                billOwe = pendingMinor;
+                oweCurrency = participantCurrency(myPart, bill);
+            }
+        }
+
+        if (billOwe > 0 || billOwed > 0) {
+            active += 1;
+            contributions.push({ oweMinor: billOwe, oweCurrency, owedMinor: billOwed, owedCurrency });
+        }
+    }
+
+    const activeCurrencies = [
+        ...new Set([
+            ...contributions.filter((c) => c.oweMinor > 0).map((c) => c.oweCurrency),
+            ...contributions.filter((c) => c.owedMinor > 0).map((c) => c.owedCurrency),
+        ]),
+    ];
+    return { contributions, activeCount: active, activeCurrencies };
+}
+
+/**
+ * Roll the per-bill contributions up into the viewer's currency. A leg whose
+ * rate is missing is SKIPPED rather than guessed — callers gate on
+ * `exposureRatesUsable` before showing the figures at all.
+ */
+export function sumExposureInUserCurrency(
+    contributions: ExposureContribution[],
+    userCurrency: string,
+    rates: Record<string, number>,
+): { youOweMinor: number; owesYouMinor: number } {
+    const target = (userCurrency || 'GBP').trim().toUpperCase();
+    let owe = 0;
+    let owed = 0;
+    for (const row of contributions) {
+        if (row.oweMinor > 0) {
+            const r = row.oweCurrency === target ? 1 : rates[row.oweCurrency];
+            if (r !== undefined) owe += convertMinorAcrossCurrencies(row.oweMinor, r);
+        }
+        if (row.owedMinor > 0) {
+            const r = row.owedCurrency === target ? 1 : rates[row.owedCurrency];
+            if (r !== undefined) owed += convertMinorAcrossCurrencies(row.owedMinor, r);
+        }
+    }
+    return { youOweMinor: owe, owesYouMinor: owed };
+}
+
+/** Every listed currency either matches the viewer's or has a live rate. */
+export function exposureRatesUsable(
+    currencies: string[],
+    userCurrency: string,
+    rates: Record<string, number>,
+): boolean {
+    const target = (userCurrency || 'GBP').trim().toUpperCase();
+    return currencies.every((c) => c === target || rates[c] !== undefined);
+}
+
+/**
+ * Split-bill invites the viewer hasn't responded to yet — pending, not their
+ * own bill, bill still open. Drives the dashboard badge and the hub's nudge.
+ */
+export function countPendingInvites(
+    bills: DebtBill[],
+    participantsByBill: Record<string, SplitBillParticipant[]>,
+    userId: string | undefined,
+): number {
+    if (!userId) return 0;
+    let n = 0;
+    for (const bill of bills) {
+        if (bill.status !== 'open' || bill.creator_id === userId) continue;
+        const myPart = (participantsByBill[bill.id] ?? []).find((p) => p.user_id === userId);
+        if (myPart && myPart.status === 'pending') n += 1;
+    }
+    return n;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Self-claim: live line items + claims for ONE bill
 // ─────────────────────────────────────────────────────────────────────────────
 

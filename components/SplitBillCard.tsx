@@ -3,8 +3,8 @@
 // Half-width dashboard grid card matching Budget/Net Worth/In Pots/Goals etc.
 // Shows the signed-in user's split-bill exposure (You owe vs Owes you) plus the
 // single most significant counterparty ("Sara owes you £12"), and taps through
-// to /split-bill/debts — the people-first view, with the full bills list one
-// tap further in.
+// to /split-bill — the hub, which shows bills in flight, who owes you, and the
+// three entry points (scan a receipt, split manually, log an IOU).
 //
 // This card ALWAYS renders. With nothing tracked it shows an inviting empty
 // state (log an IOU) rather than a "--" placeholder that reads as a dead tile.
@@ -18,18 +18,16 @@ import { ChevronRight, HandCoins, Receipt } from 'lucide-react-native';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import {
     collectDebtCurrencies,
+    computeExposure,
     computeNetByPerson,
+    countPendingInvites,
+    exposureRatesUsable,
     netMinorInUserCurrency,
-    participantCurrency as partCurrency,
-    participantOwedMinor as partOwedMinor,
-    participantPaidMinor as partPaidMinor,
     personDisplayLabel,
+    sumExposureInUserCurrency,
     useSplitBills,
 } from '../hooks/useSplitBills';
-import {
-    convertMinorAcrossCurrencies,
-    fetchRatesBillToUser,
-} from '../lib/splitBillConversion';
+import { fetchRatesBillToUser } from '../lib/splitBillConversion';
 import { formatSplitAmountIsolated } from '../lib/splitBill';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 
@@ -38,116 +36,26 @@ interface Props {
     currencyCode: string;
 }
 
-function toMinor(n: number): number {
-    return Math.round(Number(n || 0) * 100);
-}
-
 function SplitBillCardBase({ userId, currencyCode }: Props) {
     const router = useRouter();
     const { bills, participantsByBill, loading } = useSplitBills();
     const [rates, setRates] = useState<Record<string, number>>({});
     const [ratesLoading, setRatesLoading] = useState(false);
 
-    /**
-     * Each contribution row carries SEPARATE source currencies for "I owe"
-     * and "is owed to me", because a participant's owe-side now lives in
-     * their own locked currency (post 20260522 migration) while the
-     * creator's owed-side still aggregates in the bill currency.
-     */
-    const breakdown = useMemo(() => {
-        const contributions: {
-            oweMinor: number;
-            oweCurrency: string;
-            owedMinor: number;
-            owedCurrency: string;
-        }[] = [];
-        let active = 0;
-        if (!userId)
-            return {
-                contributions,
-                activeCount: 0,
-                activeCurrencies: [] as string[],
-            };
-        for (const bill of bills) {
-            if (bill.status === 'cancelled') continue;
-            const parts = participantsByBill[bill.id] ?? [];
-            const isCreator = bill.creator_id === userId;
-            const myPart = parts.find((p) => p.user_id === userId) ?? null;
-            const creatorOwes = bill.direction === 'i_owe_them';
-            const billCur = (bill.currency || 'GBP').toUpperCase();
-            let billOwe = 0;
-            let billOwed = 0;
-            let oweCurrency = billCur;
-            let owedCurrency = billCur;
-            if (isCreator) {
-                if (creatorOwes) {
-                    for (const p of parts) {
-                        if (!p.is_self) continue;
-                        if (p.status !== 'paid' && p.status !== 'declined') {
-                            // Creator is also a participant on i_owe_them bills,
-                            // and that row carries its own locked snapshot.
-                            billOwe += Math.max(0, partOwedMinor(p) - partPaidMinor(p));
-                            oweCurrency = partCurrency(p, bill);
-                        }
-                    }
-                } else {
-                    for (const p of parts) {
-                        if (p.is_self || p.user_id === userId) continue;
-                        if (p.status !== 'paid' && p.status !== 'declined') {
-                            // Other participants — sum at bill-currency level
-                            // so a single owedCurrency dimension works.
-                            billOwed += Math.max(0, toMinor(p.amount_owed) - toMinor(p.amount_paid));
-                        }
-                    }
-                }
-            } else if (myPart) {
-                if (myPart.status !== 'paid' && myPart.status !== 'declined') {
-                    const pendingMinor = Math.max(0, partOwedMinor(myPart) - partPaidMinor(myPart));
-                    if (creatorOwes) {
-                        billOwed = pendingMinor;
-                        // pendingMinor came from the LOCKED local columns, so it
-                        // is denominated in this participant's own currency —
-                        // not the bill's. Labelling it billCur here converted it
-                        // with the wrong leg's rate for cross-currency joiners.
-                        owedCurrency = partCurrency(myPart, bill);
-                    } else {
-                        billOwe = pendingMinor;
-                        oweCurrency = partCurrency(myPart, bill);
-                    }
-                }
-            }
-            if (billOwe > 0 || billOwed > 0) {
-                active += 1;
-                contributions.push({
-                    oweMinor: billOwe,
-                    oweCurrency,
-                    owedMinor: billOwed,
-                    owedCurrency,
-                });
-            }
-        }
-        const activeCurrencies = [
-            ...new Set([
-                ...contributions.filter((c) => c.oweMinor > 0).map((c) => c.oweCurrency),
-                ...contributions.filter((c) => c.owedMinor > 0).map((c) => c.owedCurrency),
-            ]),
-        ];
-        return { contributions, activeCount: active, activeCurrencies };
-    }, [bills, participantsByBill, userId]);
+    // The exposure pair lives in the hook so this card and the Split Bills hub
+    // read the SAME money math — see computeExposure.
+    const breakdown = useMemo(
+        () => computeExposure(bills, participantsByBill, userId),
+        [bills, participantsByBill, userId],
+    );
 
-    // Split-bill invites I haven't responded to yet (status='pending', I'm not
-    // the creator, bill still open). Drives the dashboard nudge: a count badge +
-    // highlighted border so the user remembers to join or decline.
-    const pendingInviteCount = useMemo(() => {
-        if (!userId) return 0;
-        let n = 0;
-        for (const bill of bills) {
-            if (bill.status !== 'open' || bill.creator_id === userId) continue;
-            const myPart = (participantsByBill[bill.id] ?? []).find((p) => p.user_id === userId);
-            if (myPart && myPart.status === 'pending') n += 1;
-        }
-        return n;
-    }, [bills, participantsByBill, userId]);
+    // Split-bill invites I haven't responded to yet. Drives the dashboard
+    // nudge: a count badge + highlighted border so the user remembers to join
+    // or decline.
+    const pendingInviteCount = useMemo(
+        () => countPendingInvites(bills, participantsByBill, userId),
+        [bills, participantsByBill, userId],
+    );
 
     // Same exposure, rolled up per counterparty instead of per bill, so the
     // tile can name the person who matters most ("Sara owes you £12"). Reads
@@ -188,25 +96,12 @@ function SplitBillCardBase({ userId, currencyCode }: Props) {
         };
     }, [activeCurrencies, currencyCode, needsFx]);
 
-    const fxTotalsUsable =
-        !needsFx ||
-        activeCurrencies.every((c) => c === userCurUpper || rates[c] !== undefined);
+    const fxTotalsUsable = !needsFx || exposureRatesUsable(activeCurrencies, userCurUpper, rates);
 
-    const { youOweMinor, owesYouMinor } = useMemo(() => {
-        let owe = 0;
-        let owed = 0;
-        for (const row of breakdown.contributions) {
-            if (row.oweMinor > 0) {
-                const r = row.oweCurrency === userCurUpper ? 1 : rates[row.oweCurrency];
-                if (r !== undefined) owe += convertMinorAcrossCurrencies(row.oweMinor, r);
-            }
-            if (row.owedMinor > 0) {
-                const r = row.owedCurrency === userCurUpper ? 1 : rates[row.owedCurrency];
-                if (r !== undefined) owed += convertMinorAcrossCurrencies(row.owedMinor, r);
-            }
-        }
-        return { youOweMinor: owe, owesYouMinor: owed };
-    }, [breakdown.contributions, rates, userCurUpper]);
+    const { youOweMinor, owesYouMinor } = useMemo(
+        () => sumExposureInUserCurrency(breakdown.contributions, userCurUpper, rates),
+        [breakdown.contributions, rates, userCurUpper],
+    );
 
     const activeCount = breakdown.activeCount;
 
@@ -242,25 +137,24 @@ function SplitBillCardBase({ userId, currencyCode }: Props) {
                 '{amount}': formatSplitAmountIsolated(Math.abs(best.net) / 100, currencyCode),
             },
         );
-        // `fmt` is a stable closure over currencyCode — listed via currencyCode.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [people, rates, currencyCode, showAmounts]);
 
     return (
         <Pressable
             style={[styles.card, pendingInviteCount > 0 && styles.cardHighlight]}
-            // People first: the debts screen breaks the totals down per friend
-            // and keeps the full bills list one tap further in.
-            onPress={() => router.push('/split-bill/debts' as any)}
+            // The hub: bills in flight, who owes you, and the three ways in
+            // (scan / split manually / IOU). Per-friend netting is one tap
+            // further in, from the "Who owes you" section's See all.
+            onPress={() => router.push('/split-bill' as any)}
             accessibilityRole="button"
             accessibilityLabel={
                 showAmounts && !fxPending
-                    ? `Split bills: you owe ${fmt(youOweMinor)}, others owe you ${fmt(owesYouMinor)}. Tap to view who owes what`
+                    ? `Split bills: you owe ${fmt(youOweMinor)}, others owe you ${fmt(owesYouMinor)}. Tap to open split bills`
                     : hasActive && fxPending
                       ? 'Split bills loading exchange rates. Tap to view'
                       : hasActive && fxFailed
                         ? `Split bills: ${activeCount} active bills in mixed currencies — tap for details`
-                      : 'Split bills: no debts tracked yet. Tap to log an IOU'
+                      : 'Split bills: nothing being split yet. Tap to start one'
             }
         >
             <View style={styles.header}>

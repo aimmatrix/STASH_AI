@@ -1,57 +1,92 @@
 // app/split-bill/index.tsx
 //
-// List view of split bills the user is creator of OR participant in.
+// The Split Bills HUB — where the dashboard's Split Bills card lands.
+//
+// One screen answers the four questions the card raises: how exposed am I,
+// who owes me, what's in flight, and how do I start another one. The three
+// entry points (scan a receipt · split manually · log an IOU) are buttons in
+// the body rather than 22px glyphs in the header bar, because starting a
+// split IS the job of this screen.
+//
+// MONEY MATH: the headline pair comes from computeExposure and the per-friend
+// rows from computeNetByPerson — both in hooks/useSplitBills, both reading the
+// LOCKED local-currency columns. FX into the viewer's currency happens exactly
+// once, here, off one rate fetch shared by both.
 
 import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import {
     ArrowLeft,
     ArrowRight,
     CheckCircle2,
+    ChevronRight,
     Clock,
-    Crown,
     HandCoins,
-    Plus,
     Receipt,
     ScanLine,
     Users,
 } from 'lucide-react-native';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, RefreshControl, StyleSheet, View } from 'react-native';
-import { Pressable } from '../../components/Pressable';
-import { TextInput } from '../../components/TextInput';
-import { Text } from '../../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Pressable } from '../../components/Pressable';
+import { Text } from '../../components/Text';
+import { TextInput } from '../../components/TextInput';
+import { useAuth } from '../../context/AuthContext';
+import { useCurrency } from '../../context/CurrencyContext';
 import { useProStatus } from '../../context/ProStatusContext';
-import { useSplitBills } from '../../hooks/useSplitBills';
-import { formatSplitAmount, SplitBill } from '../../lib/splitBill';
+import {
+    collectDebtCurrencies,
+    computeExposure,
+    computeNetByPerson,
+    exposureRatesUsable,
+    netMinorInUserCurrency,
+    personDisplayLabel,
+    sumExposureInUserCurrency,
+    useSplitBills,
+    type PersonDebt,
+} from '../../hooks/useSplitBills';
+import { fillTokens, translateUiString } from '../../lib/i18n/translationStore';
 import { safeGoBack } from '../../lib/navigation';
-import { supabase } from '../../lib/supabase';
-import { useCallback, useEffect, useState } from 'react';
+import { formatSplitAmount, formatSplitAmountIsolated, SplitBill } from '../../lib/splitBill';
+import { fetchRatesBillToUser } from '../../lib/splitBillConversion';
 
 const C = {
     bg: '#111827', surface: '#1F2937', border: '#374151',
-    text: '#F9FAFB', muted: '#9CA3AF', emerald: '#10B981', amber: '#F59E0B',
+    text: '#F9FAFB', muted: '#9CA3AF', emerald: '#10B981', amber: '#F59E0B', red: '#EF4444',
 };
 
-export default function SplitBillsListScreen() {
+/** How many friends the hub shows before deferring to the full debts screen. */
+const PEOPLE_PREVIEW = 3;
+
+/** A counterparty plus their net in the viewer's currency (`null` = rate missing). */
+interface PersonRow {
+    person: PersonDebt;
+    net: number | null;
+}
+
+export default function SplitBillsHubScreen() {
     const router = useRouter();
+    const { user } = useAuth();
+    const { currencyCode } = useCurrency();
     const { viewerIsPro, proStatusLoading, openPaywall } = useProStatus();
     const { bills, participantsByBill, loading, refreshing, refresh } = useSplitBills();
-    const [viewerId, setViewerId] = useState<string | null>(null);
+    const [rates, setRates] = useState<Record<string, number>>({});
+    const [ratesLoading, setRatesLoading] = useState(false);
     const [joinCode, setJoinCode] = useState('');
 
+    const viewerId = user?.id;
+
+    // ── the three ways in ────────────────────────────────────────────────────
+
     // Creating and settling a split bill is FREE. Only the AI receipt-scan is Pro.
-    const handleCreatePress = () => {
-        router.push('/split-bill/create');
-    };
+    const handleCreatePress = () => router.push('/split-bill/create');
 
     // An IOU is just a one-person split bill — same table, same settle sheet,
     // same payment history. This is only a shorter road to it.
-    const handleIouPress = () => {
-        router.push('/split-bill/iou' as any);
-    };
+    const handleIouPress = () => router.push('/split-bill/iou' as any);
 
     // viewerIsPro reads `false` while entitlement is still loading — only a
-    // resolved false may show the Pro markers or open the paywall.
+    // resolved false may show the Pro marker or open the paywall.
     const scanLockedForViewer = !viewerIsPro && !proStatusLoading;
 
     const handleScanPress = () => {
@@ -65,26 +100,82 @@ export default function SplitBillsListScreen() {
         router.push('/split-bill/scan' as any);
     };
 
-    useEffect(() => {
-        supabase.auth.getUser().then(({ data: { user } }) => setViewerId(user?.id ?? null));
-    }, []);
+    // ── money ────────────────────────────────────────────────────────────────
 
-    // Refetch whenever the list screen regains focus so a bill deleted from
-    // the detail screen doesn't linger after back-navigation.
-    useFocusEffect(
-        useCallback(() => {
-            refresh();
-        }, [refresh]),
+    const exposure = useMemo(
+        () => computeExposure(bills, participantsByBill, viewerId),
+        [bills, participantsByBill, viewerId],
     );
+    const people = useMemo(
+        () => computeNetByPerson(bills, participantsByBill, viewerId),
+        [bills, participantsByBill, viewerId],
+    );
+
+    const userCur = (currencyCode || 'GBP').toUpperCase();
+
+    // One rate fetch covers the totals AND the per-friend rows. The two sets
+    // are equal by construction; the union just guarantees neither view can
+    // render with a rate the other one fetched.
+    const activeCurrencies = useMemo(
+        () => [...new Set([...exposure.activeCurrencies, ...collectDebtCurrencies(people)])],
+        [exposure.activeCurrencies, people],
+    );
+    const needsFx = activeCurrencies.some((c) => c !== userCur);
+
+    useEffect(() => {
+        if (activeCurrencies.length === 0 || !needsFx) {
+            setRates({});
+            setRatesLoading(false);
+            return;
+        }
+        let cancelled = false;
+        setRatesLoading(true);
+        fetchRatesBillToUser(activeCurrencies, currencyCode)
+            .then((r) => { if (!cancelled) setRates(r); })
+            .finally(() => { if (!cancelled) setRatesLoading(false); });
+        return () => { cancelled = true; };
+    }, [activeCurrencies, currencyCode, needsFx]);
+
+    const fxUsable = !needsFx || exposureRatesUsable(activeCurrencies, userCur, rates);
+    const { youOweMinor, owesYouMinor } = useMemo(
+        () => sumExposureInUserCurrency(exposure.contributions, userCur, rates),
+        [exposure.contributions, userCur, rates],
+    );
+
+    const hasExposure = exposure.activeCount > 0;
+    const fxPending = hasExposure && !fxUsable && ratesLoading;
+
+    // Biggest exposure first — the debt you're most likely to act on. Rows we
+    // can't convert yet sink to the bottom rather than sorting as zero.
+    const personRows: PersonRow[] = useMemo(() => {
+        const mapped = people.map((person) => ({
+            person,
+            net: netMinorInUserCurrency(person, currencyCode, rates),
+        }));
+        return mapped.sort((a, b) => {
+            if (a.net === null && b.net === null) return 0;
+            if (a.net === null) return 1;
+            if (b.net === null) return -1;
+            return Math.abs(b.net) - Math.abs(a.net);
+        });
+    }, [people, currencyCode, rates]);
+
+    // A bill settled on the detail screen must not linger here.
+    useFocusEffect(useCallback(() => { refresh(); }, [refresh]));
 
     const handleJoin = () => {
         const code = joinCode.trim().toUpperCase();
         if (code.length < 4) {
-            Alert.alert('Enter a code', 'Paste the invite code your friend sent.');
+            Alert.alert(
+                translateUiString('Enter a code'),
+                translateUiString('Paste the invite code your friend sent.'),
+            );
             return;
         }
         router.push(`/join-split/${code}` as any);
     };
+
+    // ── rows ─────────────────────────────────────────────────────────────────
 
     const renderBill = ({ item: bill }: { item: SplitBill }) => {
         const parts = participantsByBill[bill.id] ?? [];
@@ -94,33 +185,253 @@ export default function SplitBillsListScreen() {
 
         return (
             <Pressable
-                style={styles.card}
+                style={styles.billCard}
                 onPress={() => router.push(`/split-bill/${bill.id}`)}
+                accessibilityRole="button"
             >
-                <View style={styles.cardHeader}>
+                <View style={styles.billHeader}>
                     <Receipt size={18} color={C.emerald} />
-                    <Text style={styles.cardTitle} numberOfLines={1}>{bill.title}</Text>
+                    {/* translate={false}: a user-entered title must never be run
+                        through the UI-string table. */}
+                    <Text style={styles.billTitle} numberOfLines={1} translate={false}>{bill.title}</Text>
                     {bill.status === 'completed' ? (
                         <CheckCircle2 size={16} color={C.emerald} />
                     ) : (
                         <Clock size={16} color={C.amber} />
                     )}
                 </View>
-                <Text style={styles.cardTotal}>{formatSplitAmount(bill.total_amount, bill.currency)}</Text>
-                <View style={styles.cardMeta}>
+                <Text style={styles.billTotal} translate={false}>
+                    {formatSplitAmount(bill.total_amount, bill.currency)}
+                </Text>
+                <View style={styles.billMeta}>
                     <View style={styles.metaRow}>
                         <Users size={12} color={C.muted} />
-                        <Text style={styles.metaText}>{paidCount} of {parts.length} paid</Text>
+                        <Text style={styles.metaText} translate={false}>
+                            {fillTokens(translateUiString('{paid} of {total} paid'), {
+                                '{paid}': String(paidCount),
+                                '{total}': String(parts.length),
+                            })}
+                        </Text>
                     </View>
                     {!isCreator && myRow && (
-                        <Text style={styles.youOwe}>
-                            You owe {formatSplitAmount(myRow.amount_owed, bill.currency)} · {myRow.status}
+                        <Text style={styles.youOwe} translate={false}>
+                            {fillTokens(translateUiString('You owe {amount} · {status}'), {
+                                '{amount}': formatSplitAmountIsolated(myRow.amount_owed, bill.currency),
+                                '{status}': translateUiString(myRow.status),
+                            })}
                         </Text>
                     )}
                 </View>
             </Pressable>
         );
     };
+
+    const renderPerson = (row: PersonRow, isLast: boolean) => {
+        const { person, net } = row;
+        const label = personDisplayLabel(person);
+        const owesYou = net !== null && net > 0;
+        const amountText = net === null
+            ? '—'
+            : `${owesYou ? '+' : net === 0 ? '' : '−'}${formatSplitAmountIsolated(Math.abs(net) / 100, currencyCode)}`;
+        const summary = net === null
+            ? translateUiString('Rates unavailable — open a bill for amounts')
+            : net === 0
+              ? translateUiString('All square')
+              : person.legs.length === 1
+                ? // One bill behind the figure — name it instead of counting to 1.
+                  legLabel(person)
+                : fillTokens(translateUiString('{n} bills'), { '{n}': String(person.legs.length) });
+
+        return (
+            <View key={person.key}>
+                <Pressable
+                    style={styles.personRow}
+                    onPress={() => router.push('/split-bill/debts' as any)}
+                    accessibilityRole="button"
+                    accessibilityLabel={fillTokens(
+                        translateUiString('{who}: {amount}. Tap for the bills behind it'),
+                        { '{who}': label, '{amount}': amountText },
+                    )}
+                >
+                    <View style={styles.avatar}>
+                        <Text style={styles.avatarText} translate={false}>
+                            {label.slice(0, 1).toUpperCase()}
+                        </Text>
+                    </View>
+                    <View style={styles.personText}>
+                        <Text style={styles.personName} numberOfLines={1} translate={false}>{label}</Text>
+                        <Text style={styles.personSub} numberOfLines={1} translate={false}>{summary}</Text>
+                    </View>
+                    <Text
+                        style={[
+                            styles.personAmount,
+                            { color: net === null || net === 0 ? C.muted : owesYou ? C.emerald : C.red },
+                        ]}
+                        numberOfLines={1}
+                        translate={false}
+                    >
+                        {amountText}
+                    </Text>
+                </Pressable>
+                {!isLast && <View style={styles.divider} />}
+            </View>
+        );
+    };
+
+    // ── screen ───────────────────────────────────────────────────────────────
+
+    const visiblePeople = personRows.slice(0, PEOPLE_PREVIEW);
+
+    const header = (
+        <View style={styles.headerBlock}>
+            {/* The two figures the dashboard card promised, restated. Hidden
+                with nothing outstanding — two zeroes is a dead row. */}
+            {hasExposure && (
+                <View style={styles.totals}>
+                    <View style={styles.totalsHalf}>
+                        <Text style={styles.totalsLabel}>You owe</Text>
+                        {fxPending ? (
+                            <ActivityIndicator color={C.red} />
+                        ) : (
+                            <Text
+                                style={[styles.totalsAmount, { color: fxUsable && youOweMinor > 0 ? C.red : C.muted }]}
+                                numberOfLines={1}
+                                translate={false}
+                            >
+                                {fxUsable ? formatSplitAmountIsolated(youOweMinor / 100, currencyCode) : '—'}
+                            </Text>
+                        )}
+                    </View>
+                    <View style={styles.totalsDivider} />
+                    <View style={styles.totalsHalf}>
+                        <Text style={styles.totalsLabel}>Owed to you</Text>
+                        {fxPending ? (
+                            <ActivityIndicator color={C.emerald} />
+                        ) : (
+                            <Text
+                                style={[styles.totalsAmount, { color: fxUsable && owesYouMinor > 0 ? C.emerald : C.muted }]}
+                                numberOfLines={1}
+                                translate={false}
+                            >
+                                {fxUsable ? formatSplitAmountIsolated(owesYouMinor / 100, currencyCode) : '—'}
+                            </Text>
+                        )}
+                    </View>
+                </View>
+            )}
+
+            {/* Both ways to start a split, equal weight, above the fold. */}
+            <View style={styles.actions}>
+                <Pressable
+                    style={[styles.actionTile, styles.actionTilePrimary]}
+                    onPress={handleScanPress}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                        scanLockedForViewer
+                            ? 'Scan a receipt to split it (Stash Pro)'
+                            : 'Scan a receipt to split it'
+                    }
+                >
+                    <View style={styles.actionTileTop}>
+                        <ScanLine size={22} color={C.emerald} strokeWidth={1.8} />
+                        {scanLockedForViewer && <Text style={styles.proPill}>PRO</Text>}
+                    </View>
+                    <Text style={styles.actionTitle}>Scan a receipt</Text>
+                    <Text style={styles.actionSub}>Snap it, we read the items</Text>
+                </Pressable>
+
+                <Pressable
+                    style={styles.actionTile}
+                    onPress={handleCreatePress}
+                    accessibilityRole="button"
+                    accessibilityLabel="Split a bill manually"
+                >
+                    <View style={styles.actionTileTop}>
+                        <Users size={22} color={C.emerald} strokeWidth={1.8} />
+                    </View>
+                    <Text style={styles.actionTitle}>Split manually</Text>
+                    <Text style={styles.actionSub}>Type a total, pick who's in</Text>
+                </Pressable>
+            </View>
+
+            {/* Who owes you — the people cut, netted per friend. */}
+            {visiblePeople.length > 0 && (
+                <View style={styles.section}>
+                    <View style={styles.sectionHead}>
+                        <Text style={styles.sectionLabel}>Who owes you</Text>
+                        <Pressable
+                            onPress={() => router.push('/split-bill/debts' as any)}
+                            hitSlop={10}
+                            accessibilityRole="button"
+                            accessibilityLabel="See every friend's balance"
+                        >
+                            <Text style={styles.sectionLink}>See all</Text>
+                        </Pressable>
+                    </View>
+                    <View style={styles.peopleCard}>
+                        {visiblePeople.map((row, i) =>
+                            renderPerson(row, i === visiblePeople.length - 1),
+                        )}
+                    </View>
+                </View>
+            )}
+
+            {/* No count beside the label: `activeCount` means "bills with money
+                outstanding", which reads as a contradiction above a longer list
+                of bills. Each card carries its own clock/check status instead. */}
+            {bills.length > 0 && (
+                <View style={styles.sectionHead}>
+                    <Text style={styles.sectionLabel}>Bills you're splitting</Text>
+                </View>
+            )}
+        </View>
+    );
+
+    const footer = (
+        <View style={styles.footerBlock}>
+            {/* The third way in, kept at the bottom: money owed with no bill
+                behind it. */}
+            <Pressable
+                style={styles.iouButton}
+                onPress={handleIouPress}
+                accessibilityRole="button"
+                accessibilityLabel="Log an IOU — one friend, one amount"
+            >
+                <HandCoins size={20} color={C.emerald} strokeWidth={1.8} />
+                <View style={styles.iouText}>
+                    <Text style={styles.iouTitle}>Log an IOU</Text>
+                    <Text style={styles.iouSub}>One friend, one amount — no bill needed</Text>
+                </View>
+                <ChevronRight size={16} color={C.emerald} />
+            </Pressable>
+
+            <View style={styles.joinRow}>
+                <Text style={styles.joinLabel}>Have an invite code?</Text>
+                <TextInput
+                    style={styles.joinInput}
+                    value={joinCode}
+                    onChangeText={(v) => setJoinCode(v.toUpperCase())}
+                    placeholder="e.g. 8X57U7"
+                    placeholderTextColor={C.muted}
+                    autoCapitalize="characters"
+                    autoCorrect={false}
+                    maxLength={10}
+                    returnKeyType="go"
+                    onSubmitEditing={handleJoin}
+                />
+                <Pressable
+                    style={[styles.joinBtn, joinCode.trim().length < 4 && { opacity: 0.5 }]}
+                    onPress={handleJoin}
+                    disabled={joinCode.trim().length < 4}
+                    accessibilityRole="button"
+                    accessibilityLabel="Join split bill with this code"
+                >
+                    <Text style={styles.joinBtnText}>Join</Text>
+                    <ArrowRight size={14} color={C.bg} />
+                </Pressable>
+            </View>
+        </View>
+    );
 
     return (
         <SafeAreaView style={styles.container} edges={['top']}>
@@ -135,27 +446,6 @@ export default function SplitBillsListScreen() {
                     <ArrowLeft size={24} color={C.text} />
                 </Pressable>
                 <Text style={styles.headerTitle}>Split Bills</Text>
-                <View style={styles.headerActions}>
-                    <Pressable
-                        onPress={handleScanPress}
-                        hitSlop={12}
-                        accessibilityRole="button"
-                        accessibilityLabel={scanLockedForViewer ? 'Scan a receipt (Stash Pro)' : 'Scan a receipt'}
-                        style={styles.headerCreate}
-                    >
-                        <ScanLine size={22} color={C.emerald} />
-                        {scanLockedForViewer && <Crown size={13} color="#FBBF24" fill="#FBBF24" />}
-                    </Pressable>
-                    <Pressable
-                        onPress={handleCreatePress}
-                        hitSlop={12}
-                        accessibilityRole="button"
-                        accessibilityLabel="Create split bill"
-                        style={styles.headerCreate}
-                    >
-                        <Plus size={24} color={C.emerald} />
-                    </Pressable>
-                </View>
             </View>
 
             {loading ? (
@@ -166,97 +456,19 @@ export default function SplitBillsListScreen() {
                     keyExtractor={(b) => b.id}
                     renderItem={renderBill}
                     contentContainerStyle={styles.list}
-                    refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={C.emerald} />}
-                    ListHeaderComponent={
-                        <View>
-                        {/* People-first cut of the same data — "who owes who"
-                            rather than "what did we split". */}
-                        <Pressable
-                            onPress={() => router.push('/split-bill/debts' as any)}
-                            style={styles.iouCard}
-                            accessibilityRole="button"
-                            accessibilityLabel="See who owes who"
-                        >
-                            <Users size={18} color={C.emerald} />
-                            <View style={{ flex: 1 }}>
-                                <Text style={styles.iouTitle}>Who owes who</Text>
-                                <Text style={styles.iouSub}>
-                                    Net balance per friend, across every bill and IOU.
-                                </Text>
-                            </View>
-                            <ArrowRight size={16} color={C.muted} />
-                        </Pressable>
-                        <Pressable
-                            onPress={handleIouPress}
-                            style={styles.iouCard}
-                            accessibilityRole="button"
-                            accessibilityLabel="Add a quick IOU"
-                        >
-                            <HandCoins size={18} color={C.emerald} />
-                            <View style={{ flex: 1 }}>
-                                <Text style={styles.iouTitle}>Quick IOU</Text>
-                                {/* No hardcoded currency in copy — this screen
-                                    serves every storefront. */}
-                                <Text style={styles.iouSub}>
-                                    One friend, one amount. Settle it in parts later.
-                                </Text>
-                            </View>
-                            <ArrowRight size={16} color={C.muted} />
-                        </Pressable>
-                        <View style={styles.joinCard}>
-                            <Text style={styles.joinLabel}>Have an invite code?</Text>
-                            <View style={styles.joinRow}>
-                                <TextInput
-                                    style={styles.joinInput}
-                                    value={joinCode}
-                                    onChangeText={(v) => setJoinCode(v.toUpperCase())}
-                                    placeholder="e.g. 8X57U7"
-                                    placeholderTextColor={C.muted}
-                                    autoCapitalize="characters"
-                                    autoCorrect={false}
-                                    maxLength={10}
-                                    returnKeyType="go"
-                                    onSubmitEditing={handleJoin}
-                                />
-                                <Pressable
-                                    style={[styles.joinBtn, joinCode.trim().length < 4 && { opacity: 0.5 }]}
-                                    onPress={handleJoin}
-                                    disabled={joinCode.trim().length < 4}
-                                    accessibilityRole="button"
-                                    accessibilityLabel="Join split bill with this code"
-                                >
-                                    <Text style={styles.joinBtnText}>Join</Text>
-                                    <ArrowRight size={14} color={C.bg} />
-                                </Pressable>
-                            </View>
-                        </View>
-                        </View>
+                    keyboardShouldPersistTaps="handled"
+                    refreshControl={
+                        <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={C.emerald} />
                     }
+                    ListHeaderComponent={header}
+                    ListFooterComponent={footer}
                     ListEmptyComponent={
                         <View style={styles.emptyState}>
-                            <Receipt size={48} color={C.muted} />
-                            <Text style={styles.emptyTitle}>No split bills yet</Text>
+                            <Receipt size={44} color={C.border} strokeWidth={1.5} />
+                            <Text style={styles.emptyTitle}>Nothing split yet</Text>
                             <Text style={styles.emptyBody}>
-                                Split a dinner, rent, or trip cost across friends. Each person pays their share via bank transfer or marks paid in cash.
+                                Split a dinner, the rent, or a trip across friends. Everyone sees their share and marks it paid.
                             </Text>
-                            <Pressable
-                                onPress={handleCreatePress}
-                                style={styles.emptyBtn}
-                                accessibilityRole="button"
-                                accessibilityLabel="Create your first split bill"
-                            >
-                                <Text style={styles.emptyBtnText}>Create your first split bill</Text>
-                            </Pressable>
-                            <Pressable
-                                onPress={handleScanPress}
-                                style={[styles.emptyBtn, styles.emptyBtnOutline]}
-                                accessibilityRole="button"
-                                accessibilityLabel={scanLockedForViewer ? 'Scan a receipt (Stash Pro)' : 'Scan a receipt'}
-                            >
-                                <ScanLine size={15} color={C.emerald} />
-                                <Text style={[styles.emptyBtnText, { color: C.emerald }]}>Scan a receipt</Text>
-                                {scanLockedForViewer && <Text style={[styles.emptyBtnPro, { color: C.emerald, backgroundColor: 'rgba(16,185,129,0.15)' }]}>Pro</Text>}
-                            </Pressable>
                         </View>
                     }
                 />
@@ -265,70 +477,107 @@ export default function SplitBillsListScreen() {
     );
 }
 
+/** The one bill behind a single-leg person row, safe to show verbatim. */
+function legLabel(person: PersonDebt): string {
+    const leg = person.legs[0];
+    if (!leg) return '';
+    return leg.titleIsFallback ? translateUiString(leg.billTitle) : leg.billTitle;
+}
+
 const styles = StyleSheet.create({
     container: { flex: 1, backgroundColor: C.bg },
     header: {
-        flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+        flexDirection: 'row', alignItems: 'center', gap: 12,
         paddingHorizontal: 16, paddingVertical: 12,
         borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.border,
     },
     headerTitle: { color: C.text, fontSize: 17, fontWeight: '600' },
     center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
     list: { padding: 16, paddingBottom: 32 },
-    card: {
-        backgroundColor: C.surface, borderRadius: 14, padding: 16, marginBottom: 12,
+
+    headerBlock: { gap: 20, marginBottom: 12 },
+    footerBlock: { gap: 20, marginTop: 8 },
+
+    totals: {
+        flexDirection: 'row',
+        backgroundColor: C.surface, borderRadius: 14,
+        borderWidth: StyleSheet.hairlineWidth, borderColor: C.border,
+        overflow: 'hidden',
+    },
+    totalsHalf: { flex: 1, gap: 4, paddingHorizontal: 16, paddingVertical: 14 },
+    totalsDivider: { width: StyleSheet.hairlineWidth, backgroundColor: C.border },
+    totalsLabel: { color: C.muted, fontSize: 12 },
+    totalsAmount: { fontSize: 20, fontWeight: '700' },
+
+    actions: { flexDirection: 'row', gap: 12 },
+    actionTile: {
+        flex: 1, gap: 8, padding: 14, borderRadius: 14, minHeight: 116,
+        backgroundColor: C.surface,
         borderWidth: StyleSheet.hairlineWidth, borderColor: C.border,
     },
-    cardHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 },
-    cardTitle: { color: C.text, fontSize: 15, fontWeight: '600', flex: 1 },
-    cardTotal: { color: C.text, fontSize: 22, fontWeight: '700' },
-    cardMeta: { marginTop: 8, gap: 4 },
+    actionTilePrimary: {
+        backgroundColor: 'rgba(16, 185, 129, 0.07)',
+        borderWidth: 1, borderColor: 'rgba(16, 185, 129, 0.22)',
+    },
+    actionTileTop: {
+        flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+        marginBottom: 'auto',
+    },
+    proPill: {
+        color: C.emerald, fontSize: 10, fontWeight: '800', letterSpacing: 0.5,
+        backgroundColor: 'rgba(16,185,129,0.15)',
+        paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6, overflow: 'hidden',
+    },
+    actionTitle: { color: C.text, fontSize: 15, fontWeight: '600' },
+    actionSub: { color: C.muted, fontSize: 12, lineHeight: 16 },
+
+    section: { gap: 8 },
+    sectionHead: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
+    sectionLabel: { color: C.muted, fontSize: 13, fontWeight: '600' },
+    sectionLink: { color: C.emerald, fontSize: 13, fontWeight: '600' },
+
+    peopleCard: {
+        backgroundColor: C.surface, borderRadius: 14, overflow: 'hidden',
+        borderWidth: StyleSheet.hairlineWidth, borderColor: C.border,
+    },
+    personRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 12 },
+    divider: { height: StyleSheet.hairlineWidth, backgroundColor: C.border },
+    avatar: {
+        width: 34, height: 34, borderRadius: 17,
+        backgroundColor: 'rgba(16,185,129,0.15)', alignItems: 'center', justifyContent: 'center',
+    },
+    avatarText: { color: C.emerald, fontSize: 14, fontWeight: '700' },
+    personText: { flex: 1 },
+    personName: { color: C.text, fontSize: 15, fontWeight: '600' },
+    personSub: { color: C.muted, fontSize: 12, marginTop: 2 },
+    personAmount: { fontSize: 16, fontWeight: '700', maxWidth: '38%' },
+
+    billCard: {
+        backgroundColor: C.surface, borderRadius: 14, padding: 14, marginBottom: 10,
+        borderWidth: StyleSheet.hairlineWidth, borderColor: C.border,
+    },
+    billHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 },
+    billTitle: { color: C.text, fontSize: 15, fontWeight: '600', flex: 1 },
+    billTotal: { color: C.text, fontSize: 22, fontWeight: '700' },
+    billMeta: { marginTop: 8, gap: 4 },
     metaRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
     metaText: { color: C.muted, fontSize: 12 },
     youOwe: { color: C.amber, fontSize: 12, fontWeight: '500' },
-    emptyState: { alignItems: 'center', paddingVertical: 64, gap: 12, paddingHorizontal: 32 },
-    emptyTitle: { color: C.text, fontSize: 17, fontWeight: '600' },
-    emptyBody: { color: C.muted, fontSize: 14, textAlign: 'center', lineHeight: 20 },
-    emptyBtn: {
-        flexDirection: 'row', alignItems: 'center', gap: 8,
-        backgroundColor: C.emerald, paddingHorizontal: 20, paddingVertical: 12, borderRadius: 12, marginTop: 8,
+
+    iouButton: {
+        flexDirection: 'row', alignItems: 'center', gap: 12,
+        padding: 14, borderRadius: 12,
+        borderWidth: 1.5, borderColor: C.emerald, backgroundColor: 'transparent',
     },
-    emptyBtnText: { color: C.bg, fontSize: 14, fontWeight: '600' },
-    emptyBtnPro: {
-        color: C.bg, fontSize: 11, fontWeight: '800', letterSpacing: 0.5,
-        backgroundColor: 'rgba(0,0,0,0.12)', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6, overflow: 'hidden',
-    },
-    emptyBtnOutline: {
-        backgroundColor: 'transparent', borderWidth: 1.5, borderColor: C.emerald,
-    },
-    headerCreate: { flexDirection: 'row', alignItems: 'center', gap: 2 },
-    headerActions: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-    joinCard: {
-        backgroundColor: 'rgba(16, 185, 129, 0.07)',
-        borderRadius: 12,
-        borderWidth: 1,
-        borderColor: 'rgba(16, 185, 129, 0.22)',
-        padding: 14,
-        marginBottom: 16,
-    },
-    iouCard: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 12,
-        backgroundColor: C.surface,
-        borderRadius: 12,
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: C.border,
-        padding: 14,
-        marginBottom: 12,
-    },
-    iouTitle: { color: C.text, fontSize: 15, fontWeight: '600' },
+    iouText: { flex: 1 },
+    iouTitle: { color: C.emerald, fontSize: 15, fontWeight: '600' },
     iouSub: { color: C.muted, fontSize: 12, marginTop: 2 },
-    joinLabel: { color: C.muted, fontSize: 12, marginBottom: 8 },
+
     joinRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    joinLabel: { color: C.muted, fontSize: 12 },
     joinInput: {
         flex: 1,
-        backgroundColor: C.bg,
+        backgroundColor: C.surface,
         color: C.text,
         borderRadius: 10,
         paddingHorizontal: 12,
@@ -340,13 +589,13 @@ const styles = StyleSheet.create({
         borderColor: C.border,
     },
     joinBtn: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 6,
+        flexDirection: 'row', alignItems: 'center', gap: 6,
         backgroundColor: C.emerald,
-        paddingHorizontal: 14,
-        paddingVertical: 11,
-        borderRadius: 10,
+        paddingHorizontal: 14, paddingVertical: 11, borderRadius: 10,
     },
     joinBtnText: { color: C.bg, fontSize: 14, fontWeight: '700' },
+
+    emptyState: { alignItems: 'center', paddingVertical: 40, gap: 10, paddingHorizontal: 24 },
+    emptyTitle: { color: C.text, fontSize: 17, fontWeight: '600' },
+    emptyBody: { color: C.muted, fontSize: 14, textAlign: 'center', lineHeight: 20 },
 });
