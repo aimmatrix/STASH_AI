@@ -28,6 +28,7 @@ import { useAuth } from '../../../context/AuthContext';
 import { useCurrency } from '../../../context/CurrencyContext';
 import { useProStatus } from '../../../context/ProStatusContext';
 import { formatMoneyAnyCurrency } from '../../../constants/Currencies';
+import { formatIsolatedAmount } from '../../../lib/currencyBidi';
 import { useFamily } from '../../../hooks/useFamily';
 import {
     approveChore,
@@ -42,7 +43,7 @@ import {
 } from '../../../lib/family';
 import { deleteChoreProof, getSignedProofUrl, uploadChoreProof, type PickedProof } from '../../../lib/choreProofs';
 import { useStashCamera } from '../../../components/StashCamera';
-import { translateUiString } from '../../../lib/i18n/translationStore';
+import { fillTokens, translateUiString } from '../../../lib/i18n/translationStore';
 import { safeGoBack } from '../../../lib/navigation';
 import { parseMoneyInput } from '../../../lib/parseMoneyInput';
 
@@ -152,25 +153,35 @@ export default function ChoreDetailScreen() {
     const [pickedProof, setPickedProof] = useState<PickedProof | null>(null);
     const [uploadingProof, setUploadingProof] = useState(false);
 
-    // Proof is shot in the app's own camera rather than the photo library, so
-    // "I did the chore" is a picture of the finished job, not whatever was
-    // already on the roll. The library is still reachable from inside the
-    // camera — flip allowLibrary to false to make proof camera-only.
+    // Proof is shot live, in the app, with no route to the photo library — the
+    // same rule Summer Challenge proofs follow. A picture chosen from the roll
+    // is a picture of something, not evidence the job was just done, and the
+    // reward moves real money on the strength of it.
+    //
+    // The amount is wrapped in an LTR isolate because it is dropped into a
+    // sentence: an Arabic-script symbol (AED, OMR) otherwise reorders against
+    // the words around it. See lib/currencyBidi.ts.
     const rewardLabel = chore?.rewardAmount != null
-        ? formatMoneyAnyCurrency(chore.rewardAmount, chore.rewardCurrency || currencyCode)
+        ? formatIsolatedAmount('', formatMoneyAnyCurrency(chore.rewardAmount, chore.rewardCurrency || currencyCode))
         : null;
 
     const handlePickProof = useCallback(async () => {
         // An empty result is a cancel, not a failure — the camera owns its own
-        // library button and its own permission and missing-module states, so
-        // there is nothing to fall back to here.
+        // permission and missing-module states, so there is nothing to fall
+        // back to here.
         const shots = await openCamera({
             mode: 'proof',
             subject: chore?.title || translateUiString('Chore proof'),
             maxShots: 1,
-            allowLibrary: true,
+            allowLibrary: false,
+            // One template with a token, not three translated fragments glued
+            // together — word order moves between languages and the amount does
+            // not sit after the verb in all of them.
             confirmNote: rewardLabel
-                ? `${translateUiString('A parent checks the photo, then')} ${rewardLabel} ${translateUiString('lands in your pot.')}`
+                ? fillTokens(
+                    translateUiString('A parent checks the photo, then {amount} lands in your pot.'),
+                    { '{amount}': rewardLabel },
+                )
                 : translateUiString('A parent checks the photo before it counts.'),
             footnote: translateUiString('Only a parent sees this photo'),
         });

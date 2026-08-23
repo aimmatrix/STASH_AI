@@ -63,6 +63,8 @@ export interface StashCameraRequest {
     allowLibrary?: boolean;
     /** Which camera opens first. */
     facing?: 'back' | 'front';
+    /** Heading on the confirm step. Falls back to a per-mode default. */
+    confirmTitle?: string;
     /** Line under the confirm step's heading (single-shot only). */
     confirmNote?: string;
     /** Footnote under the shutter row. */
@@ -78,6 +80,30 @@ const DEFAULT_HINT: Record<StashCameraMode, string> = {
     receipt: 'Fit the whole receipt in the frame',
     statement: 'Fit the transaction list in the frame',
     proof: 'Show the finished job — one photo is enough',
+};
+
+// A proof is going to someone for a decision; a receipt is going to the
+// scanner. Asking "Send this for approval?" about a receipt reads as nonsense,
+// so the confirm step says what actually happens next in each mode.
+const DEFAULT_CONFIRM_TITLE: Record<StashCameraMode, string> = {
+    receipt: 'Use this photo?',
+    statement: 'Use this photo?',
+    proof: 'Send this for approval?',
+};
+
+const CONFIRM_ACTION: Record<StashCameraMode, string> = {
+    receipt: 'Use this photo',
+    statement: 'Use this photo',
+    proof: 'Send photo',
+};
+
+// Why the camera matters differs by mode, and so does the way out of a refusal:
+// a receipt can come from the library, a proof cannot — it has to be shot now,
+// or it is not proof of anything.
+const NO_ACCESS_BODY: Record<StashCameraMode, string> = {
+    receipt: 'Stash reads receipts on the spot so you never have to leave the app. Turn the camera on in Settings, or pick a photo you already have.',
+    statement: 'Stash reads statements on the spot so you never have to leave the app. Turn the camera on in Settings, or pick a photo you already have.',
+    proof: 'Proof has to be taken here and now, so the photo shows the job you just finished. Turn the camera on in Settings to send it.',
 };
 
 // ─── Lazy native-module loaders ──────────────────────────────────────────────
@@ -167,6 +193,7 @@ function LiveCamera({ module: cam, ...props }: StashCameraProps & { module: Came
         maxShots = 1,
         allowLibrary = true,
         facing: initialFacing = 'back',
+        confirmTitle,
         confirmNote,
         footnote,
         onDone,
@@ -237,6 +264,7 @@ function LiveCamera({ module: cam, ...props }: StashCameraProps & { module: Came
     if (permission && !permission.granted) {
         return (
             <NoAccessNotice
+                mode={mode}
                 allowLibrary={allowLibrary}
                 onLibrary={async () => {
                     const picked = await pickFromLibrary(Math.max(1, maxShots));
@@ -263,17 +291,19 @@ function LiveCamera({ module: cam, ...props }: StashCameraProps & { module: Came
                 />
                 <View style={[styles.bottom, { paddingBottom: Math.max(insets.bottom, 18) }]}>
                     <View style={styles.panel}>
-                        <Text style={styles.panelTitle}>{t('Send this for approval?')}</Text>
+                        <Text style={styles.panelTitle}>
+                            {confirmTitle ?? t(DEFAULT_CONFIRM_TITLE[mode])}
+                        </Text>
                         {confirmNote ? <Text style={styles.panelBody}>{confirmNote}</Text> : null}
                         <Pressable
                             style={styles.btnPrimary}
                             onPress={() => onDone([confirming])}
                             accessibilityRole="button"
-                            accessibilityLabel={t('Use this photo')}
+                            accessibilityLabel={t(CONFIRM_ACTION[mode])}
                             testID="stash-camera-use"
                         >
                             <Check size={18} color={accent.onAccent} strokeWidth={2.4} />
-                            <Text style={styles.btnPrimaryText}>{t('Use this photo')}</Text>
+                            <Text style={styles.btnPrimaryText}>{t(CONFIRM_ACTION[mode])}</Text>
                         </Pressable>
                         <Pressable
                             style={styles.btnGhost}
@@ -339,8 +369,12 @@ function LiveCamera({ module: cam, ...props }: StashCameraProps & { module: Came
                 <View style={styles.camRow}>
                     {allowLibrary ? (
                         <Pressable
-                            style={styles.sideBtn}
-                            onPress={handleLibrary}
+                            // At the page limit this is inert rather than gone:
+                            // in a multi-page run it is also the page counter,
+                            // and a pick here would be silently trimmed away.
+                            style={[styles.sideBtn, atLimit && styles.sideBtnOff]}
+                            onPress={atLimit ? undefined : handleLibrary}
+                            disabled={atLimit}
                             hitSlop={10}
                             accessibilityRole="button"
                             accessibilityLabel={t('Choose from library')}
@@ -512,11 +546,13 @@ function PageStrip({
 }
 
 function NoAccessNotice({
+    mode,
     allowLibrary,
     onLibrary,
     onCancel,
     footnote,
 }: {
+    mode: StashCameraMode;
     allowLibrary: boolean;
     onLibrary: () => void;
     onCancel: () => void;
@@ -537,9 +573,7 @@ function NoAccessNotice({
                     <CameraOff size={34} color={accent.light} strokeWidth={1.7} />
                 </View>
                 <Text style={styles.noticeTitle}>{t('Camera access needed')}</Text>
-                <Text style={styles.noticeBody}>
-                    {t('Stash reads receipts on the spot so you never have to leave the app. Turn the camera on in Settings, or pick a photo you already have.')}
-                </Text>
+                <Text style={styles.noticeBody}>{t(NO_ACCESS_BODY[mode])}</Text>
             </View>
             <View style={[styles.bottom, { paddingBottom: Math.max(insets.bottom, 18) }]}>
                 <Pressable
@@ -561,9 +595,11 @@ function NoAccessNotice({
                         <Text style={styles.btnGhostText}>{t('Choose from library')}</Text>
                     </Pressable>
                 ) : null}
-                <Text style={styles.meta}>
-                    {footnote ?? t('Chore and challenge proofs stay camera-only')}
-                </Text>
+                {footnote || !allowLibrary ? (
+                    <Text style={styles.meta}>
+                        {footnote ?? t('Proofs stay camera-only')}
+                    </Text>
+                ) : null}
             </View>
         </View>
     );
@@ -738,6 +774,7 @@ const styles = StyleSheet.create({
         borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)',
         alignItems: 'center', justifyContent: 'center',
     },
+    sideBtnOff: { opacity: 0.4 },
     sideSpacer: { width: 44, height: 44 },
     sideThumb: { width: '100%', height: '100%', borderRadius: 11 },
     countBadge: {
