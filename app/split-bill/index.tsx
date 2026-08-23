@@ -47,6 +47,7 @@ import {
 } from '../../hooks/useSplitBills';
 import { fillTokens, translateUiString } from '../../lib/i18n/translationStore';
 import { safeGoBack } from '../../lib/navigation';
+import { formatIsolatedAmount } from '../../lib/currencyBidi';
 import { formatSplitAmount, formatSplitAmountIsolated, SplitBill } from '../../lib/splitBill';
 import { fetchRatesBillToUser } from '../../lib/splitBillConversion';
 
@@ -230,9 +231,13 @@ export default function SplitBillsHubScreen() {
         const { person, net } = row;
         const label = personDisplayLabel(person);
         const owesYou = net !== null && net > 0;
+        // The sign goes INSIDE the bidi isolate via formatIsolatedAmount, not
+        // concatenated in front of it: an un-isolated '+' next to RTL text
+        // reorders to the far side of the figure in Arabic. See lib/currencyBidi.
+        const sign = net === null || net === 0 ? '' : owesYou ? '+' : '−';
         const amountText = net === null
             ? '—'
-            : `${owesYou ? '+' : net === 0 ? '' : '−'}${formatSplitAmountIsolated(Math.abs(net) / 100, currencyCode)}`;
+            : formatIsolatedAmount(sign, formatSplitAmount(Math.abs(net) / 100, currencyCode));
         const summary = net === null
             ? translateUiString('Rates unavailable — open a bill for amounts')
             : net === 0
@@ -326,11 +331,11 @@ export default function SplitBillsHubScreen() {
                     style={[styles.actionTile, styles.actionTilePrimary]}
                     onPress={handleScanPress}
                     accessibilityRole="button"
-                    accessibilityLabel={
+                    accessibilityLabel={translateUiString(
                         scanLockedForViewer
                             ? 'Scan a receipt to split it (Stash Pro)'
-                            : 'Scan a receipt to split it'
-                    }
+                            : 'Scan a receipt to split it',
+                    )}
                 >
                     <View style={styles.actionTileTop}>
                         <ScanLine size={22} color={C.emerald} strokeWidth={1.8} />
@@ -344,7 +349,7 @@ export default function SplitBillsHubScreen() {
                     style={styles.actionTile}
                     onPress={handleCreatePress}
                     accessibilityRole="button"
-                    accessibilityLabel="Split a bill manually"
+                    accessibilityLabel={translateUiString('Split a bill manually')}
                 >
                     <View style={styles.actionTileTop}>
                         <Users size={22} color={C.emerald} strokeWidth={1.8} />
@@ -363,7 +368,7 @@ export default function SplitBillsHubScreen() {
                             onPress={() => router.push('/split-bill/debts' as any)}
                             hitSlop={10}
                             accessibilityRole="button"
-                            accessibilityLabel="See every friend's balance"
+                            accessibilityLabel={translateUiString("See every friend's balance")}
                         >
                             <Text style={styles.sectionLink}>See all</Text>
                         </Pressable>
@@ -395,7 +400,7 @@ export default function SplitBillsHubScreen() {
                 style={styles.iouButton}
                 onPress={handleIouPress}
                 accessibilityRole="button"
-                accessibilityLabel="Log an IOU — one friend, one amount"
+                accessibilityLabel={translateUiString('Log an IOU — one friend, one amount')}
             >
                 <HandCoins size={20} color={C.emerald} strokeWidth={1.8} />
                 <View style={styles.iouText}>
@@ -411,7 +416,7 @@ export default function SplitBillsHubScreen() {
                     style={styles.joinInput}
                     value={joinCode}
                     onChangeText={(v) => setJoinCode(v.toUpperCase())}
-                    placeholder="e.g. 8X57U7"
+                    placeholder={translateUiString('e.g. 8X57U7')}
                     placeholderTextColor={C.muted}
                     autoCapitalize="characters"
                     autoCorrect={false}
@@ -424,7 +429,7 @@ export default function SplitBillsHubScreen() {
                     onPress={handleJoin}
                     disabled={joinCode.trim().length < 4}
                     accessibilityRole="button"
-                    accessibilityLabel="Join split bill with this code"
+                    accessibilityLabel={translateUiString('Join split bill with this code')}
                 >
                     <Text style={styles.joinBtnText}>Join</Text>
                     <ArrowRight size={14} color={C.bg} />
@@ -441,7 +446,7 @@ export default function SplitBillsHubScreen() {
                     onPress={() => safeGoBack('/')}
                     hitSlop={12}
                     accessibilityRole="button"
-                    accessibilityLabel="Back"
+                    accessibilityLabel={translateUiString('Back')}
                 >
                     <ArrowLeft size={24} color={C.text} />
                 </Pressable>

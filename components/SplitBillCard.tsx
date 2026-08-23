@@ -147,14 +147,27 @@ function SplitBillCardBase({ userId, currencyCode }: Props) {
             // further in, from the "Who owes you" section's See all.
             onPress={() => router.push('/split-bill' as any)}
             accessibilityRole="button"
+            // Token templates rather than interpolated literals: a template
+            // literal can never match the source-keyed table, so the label
+            // shipped in English to every non-English screen-reader user.
             accessibilityLabel={
                 showAmounts && !fxPending
-                    ? `Split bills: you owe ${fmt(youOweMinor)}, others owe you ${fmt(owesYouMinor)}. Tap to open split bills`
+                    ? fillTokens(
+                          translateUiString(
+                              'Split bills: you owe {owe}, others owe you {owed}. Tap to open split bills',
+                          ),
+                          { '{owe}': fmt(youOweMinor), '{owed}': fmt(owesYouMinor) },
+                      )
                     : hasActive && fxPending
-                      ? 'Split bills loading exchange rates. Tap to view'
+                      ? translateUiString('Split bills loading exchange rates. Tap to view')
                       : hasActive && fxFailed
-                        ? `Split bills: ${activeCount} active bills in mixed currencies — tap for details`
-                      : 'Split bills: nothing being split yet. Tap to start one'
+                        ? fillTokens(
+                              translateUiString(
+                                  'Split bills: {n} active bills in mixed currencies — tap for details',
+                              ),
+                              { '{n}': String(activeCount) },
+                          )
+                        : translateUiString('Split bills: nothing being split yet. Tap to start one')
             }
         >
             <View style={styles.header}>

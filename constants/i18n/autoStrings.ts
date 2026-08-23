@@ -31,6 +31,7 @@ import { SUMMER_TRANSLATIONS } from './summerStrings';
 import { CHECKIN_TRANSLATIONS } from './checkinStrings';
 import { FAMILY_TRANSLATIONS } from './familyStrings';
 import { STATEMENT_TRANSLATIONS } from './statementStrings';
+import { SPLIT_BILL_TRANSLATIONS } from './splitBillStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -85,6 +86,11 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // own module, same reason as the three above.
     const statement = STATEMENT_TRANSLATIONS[code];
     if (statement) Object.assign(table, statement);
+
+    // 9. Split Bills hub copy (app/split-bill/index.tsx, components/
+    // SplitBillCard.tsx) — own module, same reason as the four above.
+    const splitBill = SPLIT_BILL_TRANSLATIONS[code];
+    if (splitBill) Object.assign(table, splitBill);
 
     return table;
 }
