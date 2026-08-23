@@ -1,9 +1,12 @@
 // Fixes local iOS builds under Xcode 26.x, whose stricter C++20 `consteval`
 // enforcement rejects the `fmt` pod that RN 0.81 pins (5 errors of the shape
 // "call to consteval function 'fmt::basic_format_string<…>' is not a constant
-// expression" in fmt/format-inl.h). We compile fmt at all only because
-// withBuildReactNativeFromSource builds RN from source (see that plugin);
-// EAS never hit this because its image pins an older Xcode.
+// expression" in fmt/format-inl.h). fmt compiles because
+// withBuildReactNativeFromSource builds RN from source EVERYWHERE — EAS
+// included — but EAS's pinned older Xcode accepts the consteval as-is; only
+// newer local Xcode rejects it. The patch applies on both and is benign where
+// consteval worked: RN's fmt call sites use literal format strings, and the
+// non-consteval path still constexpr-checks them via check_format_string.
 //
 // The fix patches Pods/fmt/include/fmt/base.h directly in post_install,
 // flipping `#define FMT_USE_CONSTEVAL 1` → 0 so fmt's format-string checks

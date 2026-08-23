@@ -13,6 +13,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import { ExtensionStorage } from '@bacons/apple-targets';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
+import { formatIsolatedAmount } from './currencyBidi';
 import { getLoggingStreak } from './loggingStreak';
 import { translateUiString } from './i18n/translationStore';
 
@@ -24,9 +25,23 @@ export const WIDGET_KIND = 'StashWidget';
  *  than imported so this module doesn't drag the notification stack into
  *  every consumer (a jest source-assertion keeps the two in sync). */
 const HEALTH_SCORE_KEY = '@stashai:last_health_score';
+/** Mirror of BalanceHeader's BALANCE_HIDDEN_KEY (same jest tether). The user
+ *  asked the APP to hide money — the widget must not show what the hero
+ *  hides. */
+const BALANCE_HIDDEN_KEY = 'balance_hidden';
 
-const MIN_WRITE_INTERVAL_MS = 60_000;
+// Debounce on CONTENT, not time (review P1-5): a time window silently kept a
+// stale figure on the widget right after the user logged an expense. Identity
+// excludes updatedAt (it always changes); a periodic touch keeps updatedAt
+// ahead of the Swift side's 48h staleness cutoff on content-quiet days.
+const STALENESS_TOUCH_MS = 6 * 3600_000;
+let lastContentKey: string | null = null;
 let lastWriteAt = 0;
+// The reload signal must fire at least once per app launch even when content
+// is unchanged — after an app/extension update or device reboot, WidgetKit
+// may hold a timeline built by the OLD binary, and skipping the reload along
+// with the write would leave it stuck there.
+let reloadedThisLaunch = false;
 
 export interface WidgetSubscription {
     merchant?: string | null;
@@ -74,8 +89,11 @@ export function pickNextBill(
         : days === 1
             ? translateUiString('Tomorrow')
             : best.date.toLocaleDateString(undefined, { weekday: 'short' });
+    // Isolate the amount (and the frequently-Latin merchant) so RTL prose
+    // can't reorder the digits — same idiom as BalanceHeader's note.
+    const amountStr = formatIsolatedAmount('', formatMoney(best.amount, currencyCode as CurrencyCode));
     return {
-        line: `${best.merchant} · ${formatMoney(best.amount, currencyCode as CurrencyCode)}`,
+        line: `${formatIsolatedAmount('', best.merchant)} · ${amountStr}`,
         when,
     };
 }
@@ -89,11 +107,12 @@ export async function buildWidgetSnapshot(
 
     const spentOut = safeToSpend <= 0 && dailyAllowance > 0;
     const projected = projectedTomorrowAllowance ?? null;
+    // LRI/PDI isolation on every amount embedded in prose — identical idiom
+    // to BalanceHeader's hero note (Arabic currency-bidi gotcha).
+    const iso = (n: number) => formatIsolatedAmount('', formatMoney(n, currencyCode as CurrencyCode));
     const safeSubline = spentOut && projected != null && projected > 0
-        ? translateUiString('From tomorrow: {amount}/day')
-            .replace('{amount}', formatMoney(projected, currencyCode as CurrencyCode))
-        : translateUiString('of {amount}/day')
-            .replace('{amount}', formatMoney(dailyAllowance, currencyCode as CurrencyCode));
+        ? translateUiString('From tomorrow: {amount}/day').replace('{amount}', iso(projected))
+        : translateUiString('of {amount}/day').replace('{amount}', iso(dailyAllowance));
 
     let scoreValue = -1;
     try {
@@ -109,28 +128,54 @@ export async function buildWidgetSnapshot(
 
     const bill = pickNextBill(inputs.subscriptions, currencyCode, now);
 
+    // Balance-hidden parity (review P2): the hero masks these exact figures
+    // behind the eye toggle — the widget must not display what the app hides.
+    // Score and streak stay: they're the non-money metrics.
+    let balanceHidden = false;
+    try {
+        balanceHidden = (await AsyncStorage.getItem(BALANCE_HIDDEN_KEY)) === 'true';
+    } catch { /* treat as visible */ }
+
     return {
-        safeRemaining: formatMoney(Math.max(0, safeToSpend), currencyCode as CurrencyCode),
-        safeSubline,
+        safeRemaining: balanceHidden
+            ? '••••'
+            : formatMoney(Math.max(0, safeToSpend), currencyCode as CurrencyCode),
+        safeSubline: balanceHidden ? '' : safeSubline,
         ringFraction: dailyAllowance > 0 ? Math.min(1, Math.max(0, safeToSpend / dailyAllowance)) : 0,
         scoreValue,
         streakDays,
-        nextBillLine: bill?.line ?? '',
-        nextBillWhen: bill?.when ?? '',
+        nextBillLine: balanceHidden ? '' : bill?.line ?? '',
+        nextBillWhen: balanceHidden ? '' : bill?.when ?? '',
         updatedAt: Math.round(now.getTime() / 1000),
     };
 }
 
-/** Write + reload, iOS only, best-effort, debounced. */
+/** Write + reload, iOS only, best-effort, content-debounced. */
 export async function writeWidgetSnapshot(inputs: WidgetSnapshotInputs): Promise<void> {
     if (Platform.OS !== 'ios') return;
-    const now = Date.now();
-    if (now - lastWriteAt < MIN_WRITE_INTERVAL_MS) return;
-    lastWriteAt = now;
     try {
         const snapshot = await buildWidgetSnapshot(inputs);
+        // Content identity excludes updatedAt (it changes every build). Skip
+        // only when nothing the widget shows has changed AND updatedAt was
+        // touched recently enough to stay clear of the 48h staleness cutoff.
+        const { updatedAt: _touched, ...content } = snapshot;
+        const contentKey = JSON.stringify(content);
+        const now = Date.now();
+        if (contentKey === lastContentKey && now - lastWriteAt < STALENESS_TOUCH_MS) {
+            if (!reloadedThisLaunch) {
+                reloadedThisLaunch = true;
+                ExtensionStorage.reloadWidget(WIDGET_KIND);
+            }
+            return;
+        }
+        reloadedThisLaunch = true;
+        lastContentKey = contentKey;
+        lastWriteAt = now;
+        // ONE JSON STRING via setString — the Swift side reads string(forKey:)
+        // and parses. Never pass the object: setObject stores JSON *Data*,
+        // which the widget's read API sees as nil (review P0-1).
         const storage = new ExtensionStorage(WIDGET_APP_GROUP);
-        storage.set(WIDGET_SNAPSHOT_KEY, snapshot);
+        storage.set(WIDGET_SNAPSHOT_KEY, JSON.stringify(snapshot));
         ExtensionStorage.reloadWidget(WIDGET_KIND);
     } catch {
         // Widgets are a mirror, never a dependency — dashboard flow proceeds.
@@ -145,6 +190,7 @@ export function clearWidgetSnapshot(): void {
         const storage = new ExtensionStorage(WIDGET_APP_GROUP);
         storage.remove(WIDGET_SNAPSHOT_KEY);
         ExtensionStorage.reloadWidget(WIDGET_KIND);
+        lastContentKey = null;
         lastWriteAt = 0;
     } catch { /* best-effort */ }
 }

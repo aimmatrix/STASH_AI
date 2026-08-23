@@ -7,9 +7,24 @@ jest.mock('../lib/loggingStreak', () => ({
     getLoggingStreak: jest.fn(async () => 6),
 }));
 
+// Capturing mock (overrides the automatic no-op __mocks__ one) so the
+// ENCODING contract is asserted, not just key names — the widget once shipped
+// dark because setObject stores JSON Data while Swift read dictionary(forKey:).
+const setCalls: { key: string; value: unknown }[] = [];
+const reloadCalls: string[] = [];
+jest.mock('@bacons/apple-targets', () => ({
+    ExtensionStorage: class {
+        set(key: string, value: unknown) { setCalls.push({ key, value }); }
+        remove() {}
+        static reloadWidget(name: string) { reloadCalls.push(name); }
+        static reloadControls() {}
+    },
+}));
+
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import { buildWidgetSnapshot, pickNextBill } from '../lib/widgetSnapshot';
+import { stripIsolates } from '../lib/currencyBidi';
+import { buildWidgetSnapshot, pickNextBill, writeWidgetSnapshot, clearWidgetSnapshot } from '../lib/widgetSnapshot';
 
 // Deterministic "now": Monday 2026-06-22, noon local.
 const NOW = new Date(2026, 5, 22, 12, 0, 0);
@@ -88,6 +103,57 @@ describe('buildWidgetSnapshot', () => {
     });
 });
 
+describe('writeWidgetSnapshot — encoding contract + content debounce', () => {
+    beforeEach(async () => {
+        await AsyncStorage.clear();
+        setCalls.length = 0;
+        reloadCalls.length = 0;
+        clearWidgetSnapshot(); // resets module debounce state between tests
+        setCalls.length = 0;   // drop the remove-side effects
+        reloadCalls.length = 0;
+    });
+
+    it('writes ONE JSON STRING (never an object) and reloads the widget', async () => {
+        await writeWidgetSnapshot(baseInputs);
+        expect(setCalls).toHaveLength(1);
+        expect(typeof setCalls[0].value).toBe('string'); // object → setObject → JSON Data → Swift reads nil
+        const parsed = JSON.parse(setCalls[0].value as string);
+        expect(parsed.safeRemaining).toBe('£38.20');
+        expect(parsed.updatedAt).toBeGreaterThan(0);
+        expect(reloadCalls).toEqual(['StashWidget']);
+    });
+
+    it('skips identical content but writes immediately when a figure changes', async () => {
+        await writeWidgetSnapshot(baseInputs);
+        await writeWidgetSnapshot(baseInputs); // same content, seconds apart
+        expect(setCalls).toHaveLength(1);
+        await writeWidgetSnapshot({ ...baseInputs, safeToSpend: 20 }); // user logged an expense
+        expect(setCalls).toHaveLength(2);
+        expect(JSON.parse(setCalls[1].value as string).safeRemaining).toBe('£20.00');
+    });
+
+    it('masks every money field when the app-side balance-hidden toggle is on', async () => {
+        await AsyncStorage.setItem('balance_hidden', 'true');
+        const snap = await buildWidgetSnapshot({
+            ...baseInputs,
+            subscriptions: [{ merchant: 'Netflix', amount: 9.99, next_billing_date: '2026-06-24' }],
+        }, NOW);
+        expect(snap.safeRemaining).toBe('••••');
+        expect(snap.safeSubline).toBe('');
+        expect(snap.nextBillLine).toBe('');
+        expect(snap.streakDays).toBe(6);  // non-money metrics survive
+    });
+
+    it('amounts embedded in prose carry bidi isolates (Arabic gotcha)', async () => {
+        const snap = await buildWidgetSnapshot({
+            ...baseInputs,
+            subscriptions: [{ merchant: 'Netflix', amount: 9.99, next_billing_date: '2026-06-24' }],
+        }, NOW);
+        expect(String(snap.nextBillLine)).not.toBe(stripIsolates(String(snap.nextBillLine)));
+        expect(String(snap.safeSubline)).not.toBe(stripIsolates(String(snap.safeSubline)));
+    });
+});
+
 describe('key sync with notificationService', () => {
     it('widgetSnapshot mirrors LAST_HEALTH_SCORE_KEY exactly', () => {
         // The literal is redeclared to avoid dragging the notification stack
@@ -106,5 +172,23 @@ describe('key sync with notificationService', () => {
             expect(swift).toContain(literal);
             expect(widget).toContain(literal);
         }
+    });
+
+    it('Swift decodes the STRING contract, never dictionary(forKey:)', () => {
+        // Matching key names shipped a dark widget once: JS setObject stores
+        // JSON Data while dictionary(forKey:) reads nil. The contract is a
+        // JSON string end to end.
+        const swift = fs.readFileSync(path.join(__dirname, '..', 'targets', 'widget', 'index.swift'), 'utf8');
+        expect(swift).toContain('string(forKey: SNAPSHOT_KEY)');
+        expect(swift).toContain('JSONSerialization');
+        expect(swift).not.toContain('dictionary(forKey: SNAPSHOT_KEY)');
+    });
+
+    it('widgetSnapshot mirrors BalanceHeader\'s balance-hidden key exactly', () => {
+        const header = fs.readFileSync(path.join(__dirname, '..', 'components', 'BalanceHeader.tsx'), 'utf8');
+        const widget = fs.readFileSync(path.join(__dirname, '..', 'lib', 'widgetSnapshot.ts'), 'utf8');
+        const m = header.match(/BALANCE_HIDDEN_KEY = '([^']+)'/);
+        expect(m).not.toBeNull();
+        expect(widget).toContain(`'${m![1]}'`);
     });
 });

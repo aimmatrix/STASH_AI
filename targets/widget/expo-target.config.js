@@ -9,6 +9,13 @@ module.exports = (config) => ({
     $accent: '#10B981',
     $widgetBackground: '#111827',
   },
-  // App Group is mirrored automatically from app.json's
-  // ios.entitlements['com.apple.security.application-groups'].
+  // EXPLICIT, not relying on the README's "mirrored automatically from
+  // app.json" behavior — a built .appex came out with NO entitlements that
+  // way (codesign -d --entitlements showed none), and without the app-group
+  // entitlement the extension's UserDefaults(suiteName:) never maps to the
+  // shared container: the widget reads nil forever and renders its empty
+  // state. Keep in sync with app.json ios.entitlements.
+  entitlements: {
+    'com.apple.security.application-groups': ['group.com.ammadd04.stashai'],
+  },
 });

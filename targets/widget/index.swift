@@ -11,6 +11,7 @@
 // instead of showing yesterday's figure as if it were live.
 
 import AppIntents
+import Foundation
 import SwiftUI
 import WidgetKit
 
@@ -31,8 +32,16 @@ struct WidgetSnapshot {
     var updatedAt: Double          // epoch seconds
 
     static func load() -> WidgetSnapshot? {
+        // The JS side writes ONE JSON STRING (ExtensionStorage.setString) —
+        // deliberately the simplest cross-boundary contract. Do not switch to
+        // dictionary(forKey:): setObject stores serialized JSON *Data*, which
+        // dictionary(forKey:) reads as nil, and the widget silently renders
+        // its empty state forever (review P0-1 — shipped exactly that way once).
         guard let defaults = UserDefaults(suiteName: APP_GROUP),
-              let dict = defaults.dictionary(forKey: SNAPSHOT_KEY) else { return nil }
+              let raw = defaults.string(forKey: SNAPSHOT_KEY),
+              let data = raw.data(using: .utf8),
+              let dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        else { return nil }
         func s(_ key: String) -> String { dict[key] as? String ?? "" }
         func n(_ key: String) -> Double { (dict[key] as? NSNumber)?.doubleValue ?? 0 }
         // JS writes scoreValue: -1 when no score exists yet, so a plain read

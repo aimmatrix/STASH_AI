@@ -839,9 +839,12 @@ export function useDashboardData() {
             const dailyAllowance = sts.dailyAllowance;
 
             // Home/lock-screen widget mirror — display-ready strings into the
-            // App Group (debounced + best-effort inside; never blocks the
-            // dashboard). Same derivation snapshot the hero shows.
-            void writeWidgetSnapshot({
+            // App Group (content-debounced + best-effort inside; never blocks
+            // the dashboard). Same derivation snapshot the hero shows. Same
+            // generation guard as the cache write below (line ~1217): a
+            // superseded in-flight fetch for the PREVIOUS account must not
+            // stamp its figures onto the new account's widget.
+            if (currentUserIdRef.current === user.id && isCurrent()) void writeWidgetSnapshot({
                 userId: user.id,
                 safeToSpend,
                 dailyAllowance,
