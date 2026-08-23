@@ -1545,9 +1545,9 @@ export function BankImportScreen() {
                             No export, no download, no desktop detour — this is
                             the path almost everyone can actually complete. ── */}
                         <View style={styles.scanCard}>
-                            <Text style={styles.scanTitle}>Scan your banking app</Text>
+                            <Text style={styles.scanTitle}>Scan your bank statement</Text>
                             <Text style={styles.scanSubtitle}>
-                                Screenshot your transactions list — no exports, no downloads
+                                Screenshot it in your banking app — no exports, no downloads
                             </Text>
 
                             <Pressable style={styles.scanBtn} onPress={handleAddScreenshots}>
@@ -1583,7 +1583,7 @@ export function BankImportScreen() {
                                     <View style={styles.coachRow}>
                                         <Camera color="#10B981" size={14} />
                                         <Text style={styles.coachText}>
-                                            Screenshot your recent transactions — scroll and take a few
+                                            Open your statement and screenshot it — scroll and take a few
                                         </Text>
                                     </View>
                                     <View style={styles.coachRow}>
