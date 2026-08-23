@@ -156,6 +156,24 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         handleClose();
 
+        // Guarded region ends HERE (review F2): this modal mounts ONCE at the
+        // root layout, so the single-flight ref lives for the whole app
+        // session — holding the claim through the network tail made the NEXT
+        // expense's Save a silent no-op while this one was still in flight.
+        // The tail runs unguarded; distinct saves mint distinct opIds, so
+        // overlapping tails are safe.
+        void finishOnlineSave(amountValue, opId, externalId, expenseSnapshot);
+    };
+
+    // The online network tail — insert + balance RPC + follow-ups. Runs
+    // OUTSIDE the single-flight guard (see saveExpense).
+    const finishOnlineSave = async (
+        amountValue: number,
+        opId: string,
+        externalId: string,
+        expenseSnapshot: { merchant: string; amount: string; category: string; bankAccountId?: string | null },
+    ) => {
+        if (!user) return;
         const expensePrefix = buildKey(user.id, 'cashflow');
         const spendingPrefix = buildKey(user.id, 'spending');
         // Invalidate eagerly so any visible screen that re-mounts refetches.

@@ -283,12 +283,30 @@ describe('flushQueue — retry idempotency', () => {
         expect(second.inserts[0].external_id).toBe(first.inserts[0].external_id);
     });
 
-    it('treats a duplicate-key rejection as synced and does NOT re-run the wallet adjust', async () => {
-        // A wallet-funded row: on a genuine success the flush follows the insert
-        // with adjust_wallet_balance. Here the row is already on the server from
-        // a prior attempt, which owns that adjust — firing it again would debit
-        // the wallet twice.
+    it('treats a duplicate-key rejection as synced and STILL runs the wallet adjust', async () => {
+        // A wallet-funded row whose insert 23505s: the prior attempt inserted
+        // the row but the insert alone never moves the visible wallet (the
+        // trigger only touches the dead current_account_balance column), and
+        // in the dominant lost-response case that attempt died BEFORE its
+        // adjust_wallet_balance call. Running the adjust here is correct in
+        // that case and merely conservative (understates cash) in the rare
+        // died-after-RPC window. The staged log_manual_transaction RPC makes
+        // this atomic and retires the ambiguity.
         await enqueue(txn({ skipWalletAdjust: undefined, type: 'expense' }));
+
+        const sb = capturingSupabase(DUPLICATE_EXTERNAL_ID);
+        const result = await flushQueue(sb.client);
+
+        expect(result).toEqual({ synced: 1, failed: 0, parked: 0 });
+        expect(sb.rpc).toHaveBeenCalledWith('adjust_wallet_balance', expect.objectContaining({
+            p_delta: expect.any(Number),
+        }));
+    });
+
+    it('does NOT run the wallet adjust on the dedup path for skipWalletAdjust rows', async () => {
+        // Audit/mirror rows (goal saves, wallet-audit trails) never adjust —
+        // the money already moved through their own RPC.
+        await enqueue(txn({ skipWalletAdjust: true, type: 'expense' }));
 
         const sb = capturingSupabase(DUPLICATE_EXTERNAL_ID);
         const result = await flushQueue(sb.client);

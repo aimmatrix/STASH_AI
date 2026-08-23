@@ -380,12 +380,29 @@ export async function flushQueue(
                 // app kill, dropped connection). Dequeue it exactly like a fresh
                 // success — it is synced.
                 //
-                // Deliberately NOT re-running adjust_wallet_balance or the
-                // round-up sweep: the attempt that actually inserted owns those
-                // follow-ups, and firing them here would move money a second
-                // time. Note this is strictly better than the pre-fix behaviour,
-                // which inserted a DUPLICATE transactions row *and* fired a
-                // second wallet adjust on every retry.
+                // Wallet adjust on this path (review F1): the insert alone
+                // never moves the VISIBLE wallet — trg_on_transaction_insert
+                // only touches the dead current_account_balance column; the
+                // real wallet moves via adjust_wallet_balance, a SEPARATE
+                // client call. On a 23505 we cannot know whether the prior
+                // attempt got that far. The lost-response window (a whole
+                // network round trip, before the RPC) dwarfs the died-after-
+                // RPC-before-dequeue window (an AsyncStorage write), so running
+                // the adjust is correct in the dominant case — and when wrong
+                // it UNDERSTATES cash (conservative) instead of silently
+                // overstating safe-to-spend. The round-up sweep stays skipped
+                // (money not swept beats money swept twice). The staged
+                // log_manual_transaction RPC (migrations/20260823120000) makes
+                // insert+adjust atomic and retires this ambiguity for good.
+                if (!txn.bank_account_id && !txn.skipWalletAdjust) {
+                    const { error: walletError } = await supabase.rpc('adjust_wallet_balance', {
+                        p_user_id: txn.user_id,
+                        p_delta: Number(txn.amount),
+                    });
+                    if (walletError) {
+                        console.warn('[OfflineQueue] Wallet debit failed on dedup path:', txn.localId, walletError.message);
+                    }
+                }
                 //
                 // Must be checked before handleFailure: isPermanentFailure()
                 // classifies every 23xxx as permanent, so a bare 23505 would

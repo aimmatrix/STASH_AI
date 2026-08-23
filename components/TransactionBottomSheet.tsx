@@ -230,6 +230,12 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                     // the attempt that inserted owns it, so re-running it
                     // would move the account/wallet twice.
                     if (isDuplicateTxnInsertError(err, { sentExternalId: true })) {
+                        // Capture the split intent BEFORE the reset wipes it —
+                        // the user explicitly ticked it, and dropping the
+                        // handoff on this path would lose that intent (F5).
+                        const dupHandoffToSplit = splitWithOthers;
+                        const dupHandoffMerchant = merchant.trim();
+                        const dupHandoffAmount = amountValue;
                         await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
                         setAmount('');
                         setMerchant('');
@@ -240,6 +246,15 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         onTransactionAdded();
                         if (ref && typeof ref !== 'function' && ref.current) {
                             ref.current.close();
+                        }
+                        if (dupHandoffToSplit) {
+                            router.push({
+                                pathname: '/split-bill/create',
+                                params: {
+                                    merchant: dupHandoffMerchant,
+                                    amount: dupHandoffAmount.toFixed(2),
+                                },
+                            } as never);
                         }
                         return;
                     }
