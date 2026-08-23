@@ -96,6 +96,24 @@ describe('buildWidgetSnapshot', () => {
         expect(after.scoreValue).toBe(72);
     });
 
+    it('floors the Lock Screen compact figure — never rounds it up', async () => {
+        // formatMoneyWhole's contract forbids dropping pence on a real
+        // balance because it misstates the figure; flooring can only
+        // understate spendable money, which is the safe direction.
+        const snap = await buildWidgetSnapshot({ ...baseInputs, safeToSpend: 26.71 }, NOW);
+        expect(snap.safeRemainingCompact).toBe('£26');   // not £27
+        expect(snap.safeRemaining).toBe('£26.71');       // full figure unchanged
+
+        const nearly = await buildWidgetSnapshot({ ...baseInputs, safeToSpend: 42.99 }, NOW);
+        expect(nearly.safeRemainingCompact).toBe('£42'); // not £43
+    });
+
+    it('masks the compact figure too when balances are hidden', async () => {
+        await AsyncStorage.setItem('balance_hidden', 'true');
+        const snap = await buildWidgetSnapshot(baseInputs, NOW);
+        expect(snap.safeRemainingCompact).toBe('••');
+    });
+
     it('never emits a negative remaining figure', async () => {
         const snap = await buildWidgetSnapshot({ ...baseInputs, safeToSpend: -12 }, NOW);
         expect(snap.safeRemaining).toBe('£0.00');

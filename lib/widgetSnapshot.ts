@@ -12,7 +12,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import { ExtensionStorage } from '@bacons/apple-targets';
-import { formatMoney, type CurrencyCode } from '../constants/Currencies';
+import { formatMoney, formatMoneyWhole, type CurrencyCode } from '../constants/Currencies';
 import { formatIsolatedAmount } from './currencyBidi';
 import { getLoggingStreak } from './loggingStreak';
 import { translateUiString } from './i18n/translationStore';
@@ -140,6 +140,14 @@ export async function buildWidgetSnapshot(
         safeRemaining: balanceHidden
             ? '••••'
             : formatMoney(Math.max(0, safeToSpend), currencyCode as CurrencyCode),
+        // Lock Screen figure: at 76pt across, pence are unreadable and the ring
+        // already carries the precision. FLOORED, never rounded —
+        // formatMoneyWhole's own contract forbids dropping minor units on a
+        // real balance because it misstates the figure; flooring can only ever
+        // understate spendable money, which is the safe direction.
+        safeRemainingCompact: balanceHidden
+            ? '••'
+            : formatMoneyWhole(Math.floor(Math.max(0, safeToSpend)), currencyCode as CurrencyCode),
         safeSubline: balanceHidden ? '' : safeSubline,
         ringFraction: dailyAllowance > 0 ? Math.min(1, Math.max(0, safeToSpend / dailyAllowance)) : 0,
         scoreValue,
