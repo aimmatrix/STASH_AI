@@ -30,6 +30,38 @@ function timingSafeEqual(a: string, b: string): boolean {
 }
 
 /**
+ * Svix key material is the base64 body of the `whsec_...` secret. Copy-paste
+ * reality is messier than the spec: values arrive wrapped in quotes, with a
+ * trailing newline, base64url-encoded, or stripped of `=` padding, and a bare
+ * `atob` throws on every one of those. Normalise first, then fall back to hex
+ * and finally to raw UTF-8 bytes so a secret that is merely oddly encoded still
+ * verifies — while a genuinely WRONG secret still fails the HMAC below.
+ */
+function decodeSecret(secret: string): Uint8Array | null {
+    let raw = secret.trim().replace(/^["']|["']$/g, '');
+    if (raw.startsWith('whsec_')) raw = raw.slice('whsec_'.length);
+    if (!raw) return null;
+
+    const b64 = raw.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+    try {
+        return Uint8Array.from(atob(padded), (c) => c.charCodeAt(0));
+    } catch {
+        // fall through
+    }
+
+    if (/^[0-9a-f]+$/i.test(raw) && raw.length % 2 === 0) {
+        const out = new Uint8Array(raw.length / 2);
+        for (let i = 0; i < out.length; i++) out[i] = parseInt(raw.slice(i * 2, i * 2 + 2), 16);
+        console.warn('[resend-webhook] secret decoded as hex, not base64 — check it is the whsec_ signing secret');
+        return out;
+    }
+
+    console.warn('[resend-webhook] secret is neither base64 nor hex; using raw bytes');
+    return new TextEncoder().encode(raw);
+}
+
+/**
  * Verifies a Svix signature: base64 HMAC-SHA256 of `${id}.${timestamp}.${body}`
  * keyed by the base64-decoded secret. The header carries a space-separated list
  * of versioned signatures ("v1,xxx v1,yyy") because Svix supports key rotation,
@@ -52,15 +84,8 @@ async function verifySvixSignature(
         return false;
     }
 
-    // The dashboard shows the secret prefixed; the key material is what follows.
-    const raw = secret.startsWith('whsec_') ? secret.slice('whsec_'.length) : secret;
-    let keyBytes: Uint8Array;
-    try {
-        keyBytes = Uint8Array.from(atob(raw), (c) => c.charCodeAt(0));
-    } catch {
-        console.error('[resend-webhook] RESEND_WEBHOOK_SECRET is not valid base64');
-        return false;
-    }
+    const keyBytes = decodeSecret(secret);
+    if (!keyBytes) return false;
 
     const key = await crypto.subtle.importKey(
         'raw',
