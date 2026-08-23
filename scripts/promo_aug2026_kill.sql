@@ -1,7 +1,11 @@
 -- STAGED EARLY-KILL for the "all Pro, free" 2026-08 promo.
 --
+-- DATES: kept in lockstep with the live grant. The promo has been extended
+-- twice (Aug 15 -> Sep 1 -> Oct 1); the constants below MUST match the
+-- current referral_pro_until value or this restore silently matches nothing.
+--
 -- This is NOT a migration and is never auto-applied. It is staged here so
--- that, if the promo needs to end before 2026-08-15 00:00 UTC, a human
+-- that, if the promo needs to end before 2026-10-01 00:00 UTC, a human
 -- reviews this file and runs it deliberately (e.g. via the Supabase SQL
 -- editor or `psql`) as postgres/service role.
 --
@@ -41,15 +45,15 @@ set is_pro = s.is_pro,
     referral_pro_until = s.referral_pro_until
 from public.promo_aug2026_snapshot s
 where s.id = p.id
-  and p.referral_pro_until = timestamptz '2026-08-15 00:00:00+00'
-  and coalesce(s.referral_pro_until, timestamptz '1970-01-01 00:00:00+00') <> timestamptz '2026-08-15 00:00:00+00'
+  and p.referral_pro_until = timestamptz '2026-10-01 00:00:00+00'
+  and coalesce(s.referral_pro_until, timestamptz '1970-01-01 00:00:00+00') <> timestamptz '2026-10-01 00:00:00+00'
   -- A billing webhook never writes referral_pro_until, so someone who REALLY
   -- subscribed mid-promo still matches the two conditions above — but their
   -- period end will have moved off the promo constant (or their snapshot was
   -- open-ended NULL). Guard on it so this restore only touches rows whose
   -- period end is still exactly the promo value; anyone a webhook rewrote is
   -- left for RevenueCat/reconcile-stale-pro to settle.
-  and p.subscription_current_period_end = timestamptz '2026-08-15 00:00:00+00';
+  and p.subscription_current_period_end = timestamptz '2026-10-01 00:00:00+00';
 
 -- 3. Optional cleanup — keep the snapshot table around until after the promo
 --    post-mortem (it's the only record of who was on what plan before the

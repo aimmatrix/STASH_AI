@@ -260,13 +260,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Live exchange rate unavailable — budget shown as you typed it.": "سعر الصرف المباشر غير متاح — الميزانية معروضة كما كتبتها.",
     // All-Pro promo banner (2026-07-31)
     "All Pro features are free 🎉": "جميع ميزات Pro مجانية 🎉",
-    "Everything is unlocked for everyone until 31 August — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "كل شيء مُتاح للجميع حتى 31 أغسطس — Atlas غير محدود، مكالمات Solon، ربط البنك، التدفق النقدي والمزيد.",
+    "Everything is unlocked for everyone until 30 September — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "كل شيء مُتاح للجميع حتى 30 سبتمبر — Atlas غير محدود، مكالمات Solon، ربط البنك، التدفق النقدي والمزيد.",
     "{days} days left": "تبقّى {days} يومًا",
     "Dismiss promo banner": "إغلاق شريط العرض الترويجي",
     // What-Stash-does deck promo intro (2026-08-11)
     "Limited time": "لفترة محدودة",
-    "Everything is free until the end of August!": "كل شيء مجاني حتى نهاية أغسطس!",
-    "Every Pro feature is unlocked for everyone until 31 August. Swipe through and tap in — each card takes you straight to trying it.": "كل ميزات Pro مُتاحة للجميع حتى 31 أغسطس. تصفّح واضغط — كل بطاقة تأخذك مباشرة لتجربة الميزة.",
+    "Everything is free until the end of September!": "كل شيء مجاني حتى نهاية سبتمبر!",
+    "Every Pro feature is unlocked for everyone until 30 September. Swipe through and tap in — each card takes you straight to trying it.": "كل ميزات Pro مُتاحة للجميع حتى 30 سبتمبر. تصفّح واضغط — كل بطاقة تأخذك مباشرة لتجربة الميزة.",
     // Make-your-money-last rename + runway tour slide (2026-08-11)
     "Make your money last": "اجعل أموالك تدوم",
     "Stretch it": "أطِل عمر المال",
@@ -2720,13 +2720,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Live exchange rate unavailable — budget shown as you typed it.": "Live-Wechselkurs nicht verfügbar — Budget wird so angezeigt, wie du es eingegeben hast.",
     // All-Pro promo banner (2026-07-31)
     "All Pro features are free 🎉": "Alle Pro-Funktionen sind kostenlos 🎉",
-    "Everything is unlocked for everyone until 31 August — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "Für alle freigeschaltet bis zum 31. August — unbegrenztes Atlas, Solon-Anrufe, Bankverknüpfung, Cashflow und mehr.",
+    "Everything is unlocked for everyone until 30 September — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "Für alle freigeschaltet bis zum 30. September — unbegrenztes Atlas, Solon-Anrufe, Bankverknüpfung, Cashflow und mehr.",
     "{days} days left": "Noch {days} Tage",
     "Dismiss promo banner": "Promo-Banner schließen",
     // What-Stash-does deck promo intro (2026-08-11)
     "Limited time": "Nur für kurze Zeit",
-    "Everything is free until the end of August!": "Alles ist bis Ende August kostenlos!",
-    "Every Pro feature is unlocked for everyone until 31 August. Swipe through and tap in — each card takes you straight to trying it.": "Bis zum 31. August sind alle Pro-Funktionen für alle freigeschaltet. Wische durch und tippe hinein — jede Karte bringt dich direkt zum Ausprobieren.",
+    "Everything is free until the end of September!": "Alles ist bis Ende September kostenlos!",
+    "Every Pro feature is unlocked for everyone until 30 September. Swipe through and tap in — each card takes you straight to trying it.": "Bis zum 30. September sind alle Pro-Funktionen für alle freigeschaltet. Wische durch und tippe hinein — jede Karte bringt dich direkt zum Ausprobieren.",
     // Make-your-money-last rename + runway tour slide (2026-08-11)
     "Make your money last": "Lass dein Geld reichen",
     "Stretch it": "Geld strecken",
@@ -5185,13 +5185,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Live exchange rate unavailable — budget shown as you typed it.": "Taux de change en direct indisponible — budget affiché tel que vous l'avez saisi.",
     // All-Pro promo banner (2026-07-31)
     "All Pro features are free 🎉": "Toutes les fonctionnalités Pro sont gratuites 🎉",
-    "Everything is unlocked for everyone until 31 August — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "Tout est débloqué pour tout le monde jusqu'au 31 août — Atlas illimité, appels Solon, connexion bancaire, flux de trésorerie et plus encore.",
+    "Everything is unlocked for everyone until 30 September — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "Tout est débloqué pour tout le monde jusqu'au 30 septembre — Atlas illimité, appels Solon, connexion bancaire, flux de trésorerie et plus encore.",
     "{days} days left": "Encore {days} jours",
     "Dismiss promo banner": "Fermer la bannière promo",
     // What-Stash-does deck promo intro (2026-08-11)
     "Limited time": "Offre limitée",
-    "Everything is free until the end of August!": "Tout est gratuit jusqu'à fin août !",
-    "Every Pro feature is unlocked for everyone until 31 August. Swipe through and tap in — each card takes you straight to trying it.": "Toutes les fonctionnalités Pro sont débloquées pour tout le monde jusqu'au 31 août. Fais défiler et appuie — chaque carte t'amène directement à l'essayer.",
+    "Everything is free until the end of September!": "Tout est gratuit jusqu'à fin septembre !",
+    "Every Pro feature is unlocked for everyone until 30 September. Swipe through and tap in — each card takes you straight to trying it.": "Toutes les fonctionnalités Pro sont débloquées pour tout le monde jusqu'au 30 septembre. Fais défiler et appuie — chaque carte t'amène directement à l'essayer.",
     // Make-your-money-last rename + runway tour slide (2026-08-11)
     "Make your money last": "Faire durer ton argent",
     "Stretch it": "Fais-le durer",
@@ -7651,13 +7651,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Live exchange rate unavailable — budget shown as you typed it.": "Tipo de cambio en vivo no disponible — el presupuesto se muestra tal como lo escribiste.",
     // All-Pro promo banner (2026-07-31)
     "All Pro features are free 🎉": "Todas las funciones Pro son gratis 🎉",
-    "Everything is unlocked for everyone until 31 August — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "Todo está desbloqueado para todos hasta el 31 de agosto — Atlas ilimitado, llamadas Solon, vinculación bancaria, flujo de caja y más.",
+    "Everything is unlocked for everyone until 30 September — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "Todo está desbloqueado para todos hasta el 30 de septiembre — Atlas ilimitado, llamadas Solon, vinculación bancaria, flujo de caja y más.",
     "{days} days left": "Quedan {days} días",
     "Dismiss promo banner": "Cerrar banner promocional",
     // What-Stash-does deck promo intro (2026-08-11)
     "Limited time": "Por tiempo limitado",
-    "Everything is free until the end of August!": "¡Todo es gratis hasta finales de agosto!",
-    "Every Pro feature is unlocked for everyone until 31 August. Swipe through and tap in — each card takes you straight to trying it.": "Todas las funciones Pro están desbloqueadas para todos hasta el 31 de agosto. Desliza y toca — cada tarjeta te lleva directo a probarla.",
+    "Everything is free until the end of September!": "¡Todo es gratis hasta finales de septiembre!",
+    "Every Pro feature is unlocked for everyone until 30 September. Swipe through and tap in — each card takes you straight to trying it.": "Todas las funciones Pro están desbloqueadas para todos hasta el 30 de septiembre. Desliza y toca — cada tarjeta te lleva directo a probarla.",
     // Make-your-money-last rename + runway tour slide (2026-08-11)
     "Make your money last": "Haz que tu dinero dure",
     "Stretch it": "Estíralo",
@@ -10117,13 +10117,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Live exchange rate unavailable — budget shown as you typed it.": "Tasso di cambio in tempo reale non disponibile — budget mostrato come l'hai digitato.",
     // All-Pro promo banner (2026-07-31)
     "All Pro features are free 🎉": "Tutte le funzioni Pro sono gratuite 🎉",
-    "Everything is unlocked for everyone until 31 August — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "Tutto è sbloccato per tutti fino al 31 agosto — Atlas illimitato, chiamate Solon, collegamento bancario, flusso di cassa e altro.",
+    "Everything is unlocked for everyone until 30 September — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "Tutto è sbloccato per tutti fino al 30 settembre — Atlas illimitato, chiamate Solon, collegamento bancario, flusso di cassa e altro.",
     "{days} days left": "Mancano {days} giorni",
     "Dismiss promo banner": "Chiudi il banner promozionale",
     // What-Stash-does deck promo intro (2026-08-11)
     "Limited time": "Per un periodo limitato",
-    "Everything is free until the end of August!": "Tutto è gratis fino a fine agosto!",
-    "Every Pro feature is unlocked for everyone until 31 August. Swipe through and tap in — each card takes you straight to trying it.": "Tutte le funzioni Pro sono sbloccate per tutti fino al 31 agosto. Scorri e tocca — ogni scheda ti porta direttamente a provarla.",
+    "Everything is free until the end of September!": "Tutto è gratis fino a fine settembre!",
+    "Every Pro feature is unlocked for everyone until 30 September. Swipe through and tap in — each card takes you straight to trying it.": "Tutte le funzioni Pro sono sbloccate per tutti fino al 30 settembre. Scorri e tocca — ogni scheda ti porta direttamente a provarla.",
     // Make-your-money-last rename + runway tour slide (2026-08-11)
     "Make your money last": "Fai durare i tuoi soldi",
     "Stretch it": "Fallo durare",
@@ -12582,13 +12582,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Live exchange rate unavailable — budget shown as you typed it.": "Live wisselkoers niet beschikbaar — budget wordt getoond zoals je het hebt ingevoerd.",
     // All-Pro promo banner (2026-07-31)
     "All Pro features are free 🎉": "Alle Pro-functies zijn gratis 🎉",
-    "Everything is unlocked for everyone until 31 August — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "Alles is voor iedereen ontgrendeld tot 31 augustus — onbeperkt Atlas, Solon-gesprekken, bankkoppeling, cashflow en meer.",
+    "Everything is unlocked for everyone until 30 September — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "Alles is voor iedereen ontgrendeld tot 30 september — onbeperkt Atlas, Solon-gesprekken, bankkoppeling, cashflow en meer.",
     "{days} days left": "Nog {days} dagen",
     "Dismiss promo banner": "Promobanner sluiten",
     // What-Stash-does deck promo intro (2026-08-11)
     "Limited time": "Tijdelijk",
-    "Everything is free until the end of August!": "Alles is gratis tot eind augustus!",
-    "Every Pro feature is unlocked for everyone until 31 August. Swipe through and tap in — each card takes you straight to trying it.": "Tot 31 augustus zijn alle Pro-functies voor iedereen ontgrendeld. Swipe door de kaarten en tik — elke kaart brengt je direct naar de functie om die te proberen.",
+    "Everything is free until the end of September!": "Alles is gratis tot eind september!",
+    "Every Pro feature is unlocked for everyone until 30 September. Swipe through and tap in — each card takes you straight to trying it.": "Tot 30 september zijn alle Pro-functies voor iedereen ontgrendeld. Swipe door de kaarten en tik — elke kaart brengt je direct naar de functie om die te proberen.",
     // Make-your-money-last rename + runway tour slide (2026-08-11)
     "Make your money last": "Laat je geld langer meegaan",
     "Stretch it": "Rek het op",
@@ -15048,13 +15048,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Live exchange rate unavailable — budget shown as you typed it.": "Canlı döviz kuru kullanılamıyor — bütçe yazdığın gibi gösteriliyor.",
     // All-Pro promo banner (2026-07-31)
     "All Pro features are free 🎉": "Tüm Pro özellikleri ücretsiz 🎉",
-    "Everything is unlocked for everyone until 31 August — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "31 Ağustos'a kadar herkes için her şeyin kilidi açık — sınırsız Atlas, Solon aramaları, banka bağlama, nakit akışı ve daha fazlası.",
+    "Everything is unlocked for everyone until 30 September — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "30 Eylül'e kadar herkes için her şeyin kilidi açık — sınırsız Atlas, Solon aramaları, banka bağlama, nakit akışı ve daha fazlası.",
     "{days} days left": "{days} gün kaldı",
     "Dismiss promo banner": "Promosyon bannerini kapat",
     // What-Stash-does deck promo intro (2026-08-11)
     "Limited time": "Sınırlı süre",
-    "Everything is free until the end of August!": "Ağustos sonuna kadar her şey ücretsiz!",
-    "Every Pro feature is unlocked for everyone until 31 August. Swipe through and tap in — each card takes you straight to trying it.": "31 Ağustos'a kadar tüm Pro özellikleri herkese açık. Kaydır ve dokun — her kart seni özelliği denemeye götürür.",
+    "Everything is free until the end of September!": "Eylül sonuna kadar her şey ücretsiz!",
+    "Every Pro feature is unlocked for everyone until 30 September. Swipe through and tap in — each card takes you straight to trying it.": "30 Eylül'e kadar tüm Pro özellikleri herkese açık. Kaydır ve dokun — her kart seni özelliği denemeye götürür.",
     // Make-your-money-last rename + runway tour slide (2026-08-11)
     "Make your money last": "Paranın yetmesini sağla",
     "Stretch it": "İdare et",

@@ -19,7 +19,7 @@ export type EmailClass = 'transactional' | 'marketing';
 
 export type TemplateVars = {
     name?: string | null;
-    /** Human-formatted date, e.g. "1 September 2026". Used by subscription_cancelled and promo_ending. */
+    /** Human-formatted date, e.g. "1 October 2026". Used by subscription_cancelled and promo_ending. */
     accessEndsOn?: string | null;
 };
 
@@ -122,10 +122,10 @@ export function renderTemplate(key: EmailTemplateKey, vars: TemplateVars): Rende
                 subject: 'Your free Stash Pro ends soon',
                 heading: 'Your free Pro is ending.',
                 paragraphs: [
-                    `${hi} you have had Stash Pro free through August.`,
+                    `${hi} you have had Stash Pro free through September.`,
                     endsOn
                         ? `That ends on ${endsOn}. After it does, unlimited scans, Solon voice, forecasting and net worth tracking go back to Pro-only.`
-                        : 'That ends on 1 September. After it does, the Pro features go back to Pro-only.',
+                        : 'That ends on 1 October. After it does, the Pro features go back to Pro-only.',
                     'If it earned its place this month, keeping it takes one tap.',
                 ],
                 cta: 'Keep Stash Pro',

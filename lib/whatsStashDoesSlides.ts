@@ -101,15 +101,15 @@ export function buildWhatsStashDoesSlides(opts?: { includeFreeCall?: boolean }):
 export function buildWhatsStashDoesDeck(opts?: { includeFreeCall?: boolean }): WhatsNewSlide[] {
     // During the all-Pro promo window (lib/promo.ts) the deck opens on the
     // giveaway instead of the generic welcome — it self-reverts the moment the
-    // window closes, so nothing needs cleaning up after 31 August.
+    // window closes, so nothing needs cleaning up after 30 September.
     const intro: WhatsNewSlide = isPromoWindowActive()
         ? {
             id: 'wsd_intro_promo',
             Icon: Sparkles,
             tint: '#10B981',
             kicker: 'Limited time',
-            title: 'Everything is free until the end of August!',
-            body: 'Every Pro feature is unlocked for everyone until 31 August. Swipe through and tap in — each card takes you straight to trying it.',
+            title: 'Everything is free until the end of September!',
+            body: 'Every Pro feature is unlocked for everyone until 30 September. Swipe through and tap in — each card takes you straight to trying it.',
         }
         : {
             id: 'wsd_intro',

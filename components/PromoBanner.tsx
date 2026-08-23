@@ -1,5 +1,5 @@
 /**
- * PromoBanner — announces the "all Pro features free until 31 August" promo
+ * PromoBanner — announces the "all Pro features free until 30 September" promo
  * on the dashboard. The promo itself is granted entirely server-side (every
  * profile gets a Pro window — see lib/subscription.ts / lib/serverGrant.ts);
  * this banner just tells people about it, so it needs to:
@@ -89,7 +89,7 @@ export const PromoBanner = React.memo(function PromoBanner() {
                 </View>
                 <Text style={styles.body}>
                     {translateUiString(
-                        'Everything is unlocked for everyone until 31 August — unlimited Atlas, Solon calls, bank linking, cashflow and more.',
+                        'Everything is unlocked for everyone until 30 September — unlimited Atlas, Solon calls, bank linking, cashflow and more.',
                     )}
                 </Text>
             </View>

@@ -1,11 +1,11 @@
--- One-off: "your free Pro ends 1 September" to the August promo cohort.
+-- One-off: "your free Pro ends 1 October" to the promo cohort.
 --
 -- Run from the Supabase SQL editor. Deliberately a manual script rather than a
 -- cron job — it sends once, and a scheduled version risks re-sending.
 --
--- WHEN: send before 2026-09-01, ideally ~25-28 August. The promo grant is
--- referral_pro_until = 2026-09-01 00:00 UTC (20260807120000_promo_extend...),
--- i.e. access runs through 31 August, which is what "ends on 1 September 2026"
+-- WHEN: send before 2026-10-01, ideally ~25-28 September. The promo grant is
+-- referral_pro_until = 2026-10-01 00:00 UTC (20260823120000_promo_extend...),
+-- i.e. access runs through 30 September, which is what "ends on 1 October 2026"
 -- in the template means.
 --
 -- PREREQUISITES (all of them, or the send silently no-ops):

@@ -66,14 +66,14 @@ describe('buildWhatsStashDoesDeck', () => {
     });
 
     it('opens on the all-Pro promo slide while the promo window is active', () => {
-        jest.useFakeTimers().setSystemTime(new Date('2026-08-15T12:00:00Z'));
+        jest.useFakeTimers().setSystemTime(new Date('2026-09-15T12:00:00Z'));
         const deck = buildWhatsStashDoesDeck();
         expect(deck[0]?.id).toBe('wsd_intro_promo');
-        expect(deck[0]?.title).toBe('Everything is free until the end of August!');
+        expect(deck[0]?.title).toBe('Everything is free until the end of September!');
     });
 
     it('reverts to the evergreen intro slide once the promo window closes', () => {
-        jest.useFakeTimers().setSystemTime(new Date('2026-09-01T00:00:01Z'));
+        jest.useFakeTimers().setSystemTime(new Date('2026-10-01T00:00:01Z'));
         const deck = buildWhatsStashDoesDeck();
         expect(deck[0]?.id).toBe('wsd_intro');
         expect(deck[0]?.title).toBe('What can Stash do?');

@@ -11,7 +11,7 @@ describe('PROMO_ALL_PRO_END', () => {
     // supabase/migrations/20260807120000_promo_extend_all_pro_to_aug31.sql.
     // If one moves without the other, the banner and the entitlement disagree.
     it('matches the server-side promo end instant', () => {
-        expect(PROMO_ALL_PRO_END.toISOString()).toBe('2026-09-01T00:00:00.000Z');
+        expect(PROMO_ALL_PRO_END.toISOString()).toBe('2026-10-01T00:00:00.000Z');
     });
 });
 

@@ -865,10 +865,10 @@ If the user describes a problem with a company/charge they want to dispute or co
 
                 // All-Pro promo awareness — mirrors lib/promo.ts on the client
                 // (PROMO_ALL_PRO_END). Date-gated here so the line vanishes from
-                // the prompt on 1 Sept without a redeploy.
-                const promoNote = Date.now() < Date.parse('2026-09-01T00:00:00Z')
+                // the prompt on 1 Oct without a redeploy.
+                const promoNote = Date.now() < Date.parse('2026-10-01T00:00:00Z')
                     ? `
-- LIMITED-TIME PROMO (until 31 August 2026): EVERY Pro feature is currently FREE for EVERYONE — all users have full Pro access right now, no payment needed. When a Pro feature comes up, say it's free for everyone until the end of August instead of suggesting an upgrade; the normal Pro rules resume after 31 August.`
+- LIMITED-TIME PROMO (until 30 September 2026): EVERY Pro feature is currently FREE for EVERYONE — all users have full Pro access right now, no payment needed. When a Pro feature comes up, say it's free for everyone until the end of September instead of suggesting an upgrade; the normal Pro rules resume after 30 September.`
                     : '';
 
                 const atlasSystemPrompt = `You are Atlas, the Stash AI Financial Copilot AND in-app support assistant. You wear two hats: (1) a sharp, opinionated personal finance coach who always speaks from the user's ACTUAL financial situation, and (2) a friendly, knowledgeable guide who helps users figure out how to use the Stash AI app and troubleshoot issues they hit.

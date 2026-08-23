@@ -1,5 +1,7 @@
 -- Verification queries for the "all Pro, free" 2026-08 promo migration.
--- Run READ-ONLY, after applying supabase/migrations/20260731100000_promo_all_pro_aug2026.sql.
+-- Run READ-ONLY, after applying the promo migrations (latest:
+-- supabase/migrations/20260823120000_promo_extend_all_pro_to_sep30.sql).
+-- The promo-end constant below tracks the CURRENT window (2026-10-01).
 -- Each query lists its expected result; anything else means the grant didn't
 -- land the way it was supposed to and needs investigating before relying on it.
 
@@ -12,7 +14,7 @@ select count(*) from public.profiles where not is_pro;
 --    excluded from the promo (see 20260731101500_promo_fix_open_ended_pros.sql).
 -- Expected: 0
 select count(*) from public.profiles p
-where (p.referral_pro_until is null or p.referral_pro_until < timestamptz '2026-08-15 00:00:00+00')
+where (p.referral_pro_until is null or p.referral_pro_until < timestamptz '2026-10-01 00:00:00+00')
   and not (p.is_pro and p.subscription_current_period_end is null);
 
 -- 3. Every promo-granted profile's subscription_status should be active-like.
@@ -25,7 +27,7 @@ where coalesce(p.subscription_status,'') not in ('active','trialing','past_due')
 
 -- 4. No profile should have a period end that's still in the past relative to the promo end.
 -- Expected: 0
-select count(*) from public.profiles where subscription_current_period_end is not null and subscription_current_period_end < timestamptz '2026-08-15 00:00:00+00';
+select count(*) from public.profiles where subscription_current_period_end is not null and subscription_current_period_end < timestamptz '2026-10-01 00:00:00+00';
 
 -- 5. Every profile should have been snapshotted before the grant.
 -- Expected: equal to `select count(*) from public.profiles`
