@@ -1210,6 +1210,11 @@ export function useDashboardData() {
                 description: t.description,
                 created_at: t.created_at,
                 category: t.category,
+                // Exact dedup key for the offline overlay: a flushed queue row
+                // carries the external_id derived from its localId, so the
+                // overlay can drop it without the fuzzy fingerprint. Already
+                // present on the row — the query above selects '*'.
+                external_id: t.external_id,
             }));
             replaceBaseSnapshot(dashboardPayload, serverTxns);
             await applyLatestBaseOverlay();

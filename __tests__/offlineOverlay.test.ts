@@ -16,6 +16,7 @@ import {
     type OfflineOverlayableDashboard,
 } from '../lib/offlineOverlay';
 import type { OfflineTransaction } from '../lib/offlineQueue';
+import { txnExternalIdForLocalId } from '../lib/txnIdempotency';
 
 const NOW = new Date('2026-07-11T15:00:00.000Z');
 
@@ -91,6 +92,41 @@ describe('isQueuedTxnOnServer / dedup', () => {
                 },
             ]),
         ).toBe(true);
+    });
+
+    it('matches on external_id even when merchant and created_at differ', () => {
+        // The exact key beats the fuzzy fingerprint: the flush sent this
+        // external_id with the insert, so the row IS this queued txn — even
+        // after the server relabelled the merchant and stamped its own
+        // created_at, which the amount/merchant/timestamp heuristic misses.
+        const q = queued({ localId: 'local-9', merchant: 'Coffee' });
+        expect(
+            isQueuedTxnOnServer(q, [
+                {
+                    id: 'srv-9',
+                    amount: -12.5,
+                    merchant: 'CRV*COFFEE HOUSE 4471',
+                    description: 'Card purchase',
+                    created_at: '2026-07-11T14:00:09.412Z',
+                    external_id: txnExternalIdForLocalId('local-9'),
+                },
+            ]),
+        ).toBe(true);
+    });
+
+    it('does not treat a different row\'s external_id as a match', () => {
+        const q = queued({ localId: 'local-9' });
+        expect(
+            isQueuedTxnOnServer(q, [
+                {
+                    id: 'srv-9',
+                    amount: -99,
+                    merchant: 'Something else',
+                    created_at: '2026-07-01T09:00:00.000Z',
+                    external_id: txnExternalIdForLocalId('local-other'),
+                },
+            ]),
+        ).toBe(false);
     });
 
     it('does not match different amount', () => {

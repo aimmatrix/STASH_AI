@@ -4,6 +4,7 @@ import { convertAmount } from '../lib/exchangeRates';
 import { enqueue as enqueueOfflineTransaction } from '../lib/offlineQueue';
 import { computeSharedRefundCredit } from '../lib/sharedGoalWithdraw';
 import { supabase } from '../lib/supabase';
+import { isDuplicateTxnInsertError, mintTxnExternalId } from '../lib/txnIdempotency';
 
 function amountBucket(amount: number): string {
     if (amount < 10) return 'under_10';
@@ -338,6 +339,10 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
             // Wallet transaction failure is non-fatal: the contribution row is
             // still the source of truth for undo, but we let the caller know
             // via the returned boolean.
+            // ONE idempotency key for this mirror row, shared by the first
+            // attempt, the retry below AND the offline-queue replay: a lost
+            // response can no longer leave two "Saved to …" rows in history.
+            const txExternalId = mintTxnExternalId();
             const txPayload = {
                 user_id: user.id,
                 amount: -Math.abs(amount),
@@ -345,13 +350,21 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
                 merchant: `Saved to ${meta.name || 'Goal'}`,
                 category: 'Goal',
                 created_at: new Date().toISOString(),
+                external_id: txExternalId,
             };
 
             let { error: txError } = await supabase.from('transactions').insert(txPayload);
 
-            if (txError) {
+            if (txError && isDuplicateTxnInsertError(txError, { sentExternalId: true })) {
+                // The first attempt actually landed and only its response was
+                // lost — the row exists. Nothing to retry, nothing to enqueue.
+                txError = null;
+            } else if (txError) {
                 console.warn('[goal-withdraw] transaction insert after save failed, retrying once', txError);
                 ({ error: txError } = await supabase.from('transactions').insert(txPayload));
+                if (txError && isDuplicateTxnInsertError(txError, { sentExternalId: true })) {
+                    txError = null;
+                }
             }
 
             if (txError) {
@@ -364,7 +377,10 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
                 console.warn('[goal-withdraw] transaction insert after save failed twice; enqueueing for offline replay', txError);
                 try {
                     await enqueueOfflineTransaction({
-                        localId: `goal-save-${goalIdArg}-${Date.now()}`,
+                        // Same key as both online attempts, so the flush's
+                        // insert is dedup'd server-side if one of them landed.
+                        // (txnExternalIdForLocalId is a no-op on a prefixed id.)
+                        localId: txExternalId,
                         user_id: user.id,
                         amount: txPayload.amount,
                         merchant: txPayload.merchant,
@@ -461,9 +477,15 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
                 merchant: `Refunded from ${meta.name || 'Goal'}`,
                 category: 'Goal',
                 created_at: new Date().toISOString(),
+                // Dedup key: this row has no retry of its own, but a
+                // transport-level retry (or a double-fired handler) can
+                // still reach the server twice — the unique index makes
+                // the second one a no-op instead of a second refund row.
+                external_id: mintTxnExternalId(),
             });
 
-            if (txError) {
+            // A 23505 here is success, not failure: the row is already there.
+            if (txError && !isDuplicateTxnInsertError(txError, { sentExternalId: true })) {
                 console.error('[goal-withdraw-failed] transaction insert after withdraw', txError);
             }
 
@@ -535,9 +557,15 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
                     merchant: `Refunded from ${meta.name || 'Goal'}`,
                     category: 'Goal',
                     created_at: new Date().toISOString(),
+                    // Dedup key: this row has no retry of its own, but a
+                    // transport-level retry (or a double-fired handler) can
+                    // still reach the server twice — the unique index makes
+                    // the second one a no-op instead of a second refund row.
+                    external_id: mintTxnExternalId(),
                 });
 
-                if (txError) {
+                // A 23505 here is success, not failure: the row is already there.
+                if (txError && !isDuplicateTxnInsertError(txError, { sentExternalId: true })) {
                     console.error('[goal-withdraw-failed] transaction insert after undo', txError);
                 }
             }
@@ -609,9 +637,15 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
                 merchant: `Refunded from ${meta.name || 'Shared goal'}`,
                 category: 'Goal',
                 created_at: new Date().toISOString(),
+                // Dedup key: this row has no retry of its own, but a
+                // transport-level retry (or a double-fired handler) can
+                // still reach the server twice — the unique index makes
+                // the second one a no-op instead of a second refund row.
+                external_id: mintTxnExternalId(),
             });
 
-            if (txError) {
+            // A 23505 here is success, not failure: the row is already there.
+            if (txError && !isDuplicateTxnInsertError(txError, { sentExternalId: true })) {
                 console.error('[goal-withdraw-failed] transaction insert after shared withdraw', txError);
             }
 
@@ -685,9 +719,15 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
                     merchant: `Refunded from ${meta.name || 'Shared goal'}`,
                     category: 'Goal',
                     created_at: new Date().toISOString(),
+                    // Dedup key: this row has no retry of its own, but a
+                    // transport-level retry (or a double-fired handler) can
+                    // still reach the server twice — the unique index makes
+                    // the second one a no-op instead of a second refund row.
+                    external_id: mintTxnExternalId(),
                 });
 
-                if (txError) {
+                // A 23505 here is success, not failure: the row is already there.
+                if (txError && !isDuplicateTxnInsertError(txError, { sentExternalId: true })) {
                     console.error('[goal-withdraw-failed] transaction insert after shared undo', txError);
                 }
             }

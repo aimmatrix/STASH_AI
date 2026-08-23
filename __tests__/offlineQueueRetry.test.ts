@@ -62,6 +62,7 @@ import {
     type OfflineTransaction,
 } from '../lib/offlineQueue';
 import { formatParkedMessage, syncStatusFromResult } from '../lib/offlineEvents';
+import { txnExternalIdForLocalId } from '../lib/txnIdempotency';
 import { deriveOfflineBannerState } from '../lib/offlineBannerState';
 
 const USER = 'user-1';
@@ -92,6 +93,40 @@ const CHECK_VIOLATION = {
     error: { code: '23514', message: 'violates check constraint "transactions_type_check"' },
 };
 const NETWORK_ERROR = { error: { message: 'Network request failed' } };
+/**
+ * 23505 on the partial unique index — what the server now returns when a retry
+ * re-sends a row whose FIRST attempt actually landed but whose response we lost.
+ */
+const DUPLICATE_EXTERNAL_ID = {
+    error: {
+        code: '23505',
+        message:
+            'duplicate key value violates unique constraint "idx_transactions_user_external_id"',
+    },
+};
+
+/**
+ * Stub that records what was inserted and which RPCs fired, so the idempotency
+ * tests can assert on the payload and on the follow-up wallet adjust.
+ */
+const capturingSupabase = (insertResult: { error: unknown }) => {
+    const inserts: Record<string, unknown>[] = [];
+    const rpc = jest.fn(() => Promise.resolve({ error: null }));
+    return {
+        inserts,
+        rpc,
+        client: {
+            auth: { getUser: () => Promise.resolve({ data: { user: { id: USER } } }) },
+            from: () => ({
+                insert: (payload: Record<string, unknown>) => {
+                    inserts.push(payload);
+                    return Promise.resolve(insertResult);
+                },
+            }),
+            rpc,
+        },
+    };
+};
 
 beforeEach(() => {
     for (const k of Object.keys(asyncStore)) delete asyncStore[k];
@@ -220,6 +255,55 @@ describe('flushQueue — transient failure', () => {
         const result = await flushQueue(supabaseStub(OK), undefined, { ignoreBackoff: true });
 
         expect(result).toEqual({ synced: 1, failed: 0, parked: 0 });
+        expect(await getQueue()).toHaveLength(0);
+        expect(await getDeadLetter()).toHaveLength(0);
+    });
+});
+
+describe('flushQueue — retry idempotency', () => {
+    it('sends the external_id derived from the localId with every insert', async () => {
+        await enqueue(txn({ localId: 'local-abc' }));
+
+        const sb = capturingSupabase(OK);
+        await flushQueue(sb.client);
+
+        expect(sb.inserts).toHaveLength(1);
+        expect(sb.inserts[0].external_id).toBe(txnExternalIdForLocalId('local-abc'));
+        expect(sb.inserts[0].external_id).toBe('local:local-abc');
+    });
+
+    it('re-sends the SAME key on a retry, so the server can recognise the row', async () => {
+        await enqueue(txn({ localId: 'local-abc' }));
+
+        const first = capturingSupabase(NETWORK_ERROR);
+        await flushQueue(first.client);
+        const second = capturingSupabase(OK);
+        await flushQueue(second.client, undefined, { ignoreBackoff: true });
+
+        expect(second.inserts[0].external_id).toBe(first.inserts[0].external_id);
+    });
+
+    it('treats a duplicate-key rejection as synced and does NOT re-run the wallet adjust', async () => {
+        // A wallet-funded row: on a genuine success the flush follows the insert
+        // with adjust_wallet_balance. Here the row is already on the server from
+        // a prior attempt, which owns that adjust — firing it again would debit
+        // the wallet twice.
+        await enqueue(txn({ skipWalletAdjust: undefined, type: 'expense' }));
+
+        const sb = capturingSupabase(DUPLICATE_EXTERNAL_ID);
+        const result = await flushQueue(sb.client);
+
+        expect(result).toEqual({ synced: 1, failed: 0, parked: 0 });
+        expect(sb.rpc).not.toHaveBeenCalled();
+    });
+
+    it('dequeues the duplicate row instead of parking it as a 23xxx rejection', async () => {
+        // Without the dedup check isPermanentFailure() sees 23505, calls it a
+        // payload rejection, and parks a row that in fact synced.
+        await enqueue(txn());
+
+        await flushQueue(capturingSupabase(DUPLICATE_EXTERNAL_ID).client);
+
         expect(await getQueue()).toHaveLength(0);
         expect(await getDeadLetter()).toHaveLength(0);
     });

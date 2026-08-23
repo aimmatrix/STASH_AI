@@ -19,6 +19,7 @@ import {
     type OfflineSyncResult,
 } from './offlineEvents';
 import { maybeSweepRoundup } from './roundupSweep';
+import { isDuplicateTxnInsertError, txnExternalIdForLocalId } from './txnIdempotency';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -361,13 +362,37 @@ export async function flushQueue(
                 category: txn.category,
                 created_at: txn.created_at,
                 type: derivedType,
+                // Idempotency key derived from the client-minted localId (which
+                // exists "so we can deduplicate" but was never sent). Every one
+                // of the up-to-MAX_FLUSH_ATTEMPTS retries below sends the SAME
+                // key, so the (user_id, external_id) unique index turns a retry
+                // after a lost response into a 23505 instead of a second row.
+                external_id: txnExternalIdForLocalId(txn.localId),
             };
             if (txn.bank_account_id) insertPayload.bank_account_id = txn.bank_account_id;
             if (txn.description) insertPayload.description = txn.description;
 
             const { error } = await supabase.from('transactions').insert(insertPayload);
 
-            if (error) {
+            if (error && isDuplicateTxnInsertError(error, { sentExternalId: true })) {
+                // The row is ALREADY on the server: a PRIOR attempt of this same
+                // queued txn inserted it and we never saw the response (timeout,
+                // app kill, dropped connection). Dequeue it exactly like a fresh
+                // success — it is synced.
+                //
+                // Deliberately NOT re-running adjust_wallet_balance or the
+                // round-up sweep: the attempt that actually inserted owns those
+                // follow-ups, and firing them here would move money a second
+                // time. Note this is strictly better than the pre-fix behaviour,
+                // which inserted a DUPLICATE transactions row *and* fired a
+                // second wallet adjust on every retry.
+                //
+                // Must be checked before handleFailure: isPermanentFailure()
+                // classifies every 23xxx as permanent, so a bare 23505 would
+                // otherwise park a row that in fact synced.
+                await dequeue(txn.localId, { silent: true });
+                synced++;
+            } else if (error) {
                 await handleFailure(txn, error.message, isPermanentFailure(error));
             } else {
                 // Wallet-funded rows (no bank account — the only kind that can be

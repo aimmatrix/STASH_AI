@@ -4,6 +4,7 @@
  */
 import { isCountableSpend } from './transactionFilters';
 import type { OfflineTransaction } from './offlineQueue';
+import { txnExternalIdForLocalId } from './txnIdempotency';
 
 /** Minimal transaction shape used for fingerprint dedup. */
 export interface OfflineOverlayServerTxn {
@@ -13,6 +14,11 @@ export interface OfflineOverlayServerTxn {
     merchant?: string | null;
     created_at: string;
     category?: string | null;
+    /**
+     * Server-side idempotency key. Present on rows flushed by the offline queue
+     * since the external_id change — an exact match beats the fuzzy fingerprint.
+     */
+    external_id?: string | null;
 }
 
 /** Dashboard fields the overlay may adjust. */
@@ -61,8 +67,9 @@ function normalizeMerchant(value: string | null | undefined): string {
 }
 
 /**
- * True when a queued row already appears on the server (same amount + created_at
- * + merchant fingerprint, or matching localId as id).
+ * True when a queued row already appears on the server — by external_id (exact,
+ * server-enforced), or failing that the legacy amount + created_at + merchant
+ * fingerprint (or matching localId as id).
  */
 export function isQueuedTxnOnServer(
     queued: OfflineTransaction,
@@ -72,8 +79,15 @@ export function isQueuedTxnOnServer(
     const qAmount = Number(queued.amount);
     const qCreated = queued.created_at;
 
+    const qExternalId = txnExternalIdForLocalId(queued.localId);
+
     return serverTxns.some((s) => {
+        // Exact: the flush sent this key with the insert, so a match is proof —
+        // no amount/merchant/timestamp guessing needed (and it still holds when
+        // the server rewrote the merchant label or normalised created_at).
+        if (s.external_id && s.external_id === qExternalId) return true;
         if (s.id && s.id === queued.localId) return true;
+        // Fallback for rows synced BEFORE external_id was sent: fuzzy match.
         if (Number(s.amount) !== qAmount) return false;
         if (s.created_at !== qCreated) return false;
         const sMerchant = normalizeMerchant(s.merchant);

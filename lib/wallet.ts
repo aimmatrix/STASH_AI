@@ -5,6 +5,7 @@ import { enqueue } from './offlineQueue';
 // existing `from './wallet'` import keeps working. (Imported, not just
 // re-exported — this module uses it below.)
 import { manualWalletFromProfile } from './walletMath';
+import { isDuplicateTxnInsertError, mintTxnExternalId } from './txnIdempotency';
 export { manualWalletFromProfile };
 
 // ---------------------------------------------------------------------------
@@ -86,19 +87,35 @@ interface AuditTransactionInsert {
  * skipWalletAdjust so the queue doesn't move the balance a second time).
  * If even the enqueue throws, fall back to a console.warn with full context
  * so the failure is at least visible in logs.
+ *
+ * All three of those writes (attempt, retry, queued replay) are the SAME
+ * logical row, so they share ONE minted external_id: if any attempt actually
+ * landed and only its response was lost, the next one hits the
+ * (user_id, external_id) unique index and is treated as already-done instead of
+ * writing a second copy of the transfer into history.
  */
 async function insertAuditTransactionWithFallback(payload: AuditTransactionInsert): Promise<void> {
-    const attempt = () => supabase.from('transactions').insert(payload);
+    const externalId = mintTxnExternalId();
+    const row = { ...payload, external_id: externalId };
+    const attempt = () => supabase.from('transactions').insert(row);
 
     let { error } = await attempt();
     if (error) {
+        // 23505 on the dedup index = attempt #1 inserted the row and we lost the
+        // response. Nothing to retry, nothing to queue.
+        if (isDuplicateTxnInsertError(error, { sentExternalId: true })) return;
         ({ error } = await attempt());
+        if (error && isDuplicateTxnInsertError(error, { sentExternalId: true })) return;
     }
     if (!error) return;
 
     try {
         await enqueue({
-            localId: `wallet-audit-${payload.user_id}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+            // Same idempotency key as both online attempts —
+            // txnExternalIdForLocalId() is a no-op on an already-prefixed id, so
+            // the flush sends exactly this external_id. A replay of a row that
+            // secretly landed is then rejected by the index, not duplicated.
+            localId: externalId,
             user_id: payload.user_id,
             amount: payload.amount,
             merchant: payload.merchant,
@@ -351,6 +368,9 @@ export async function returnPotFundsToWallet(
             user_id: userId,
             amount: potAmount,
             type: 'transfer',
+            // Dedup key so a transport-level retry of this one-shot insert can't
+            // double-log the returned funds. No retry logic here to change.
+            external_id: mintTxnExternalId(),
             merchant: label,
             category: 'Manual Stash',
             is_one_off: false,
