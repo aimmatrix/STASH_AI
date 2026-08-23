@@ -896,7 +896,12 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
   return (
     <>
       {content}
-      {modal}
+      {/* No {modal} when signed out (widget-audit B1): the Quick Expense
+          modal is not gated on auth internally — a stashai://quick-expense
+          deep link (widget tap, App Intent) while logged out rendered a full
+          expense form OVER the login screen whose Save silently no-ops and
+          loses the typed input. The pending_quick_expense_open flag survives
+          in AsyncStorage, so the modal opens after sign-in instead. */}
     </>
   );
 }

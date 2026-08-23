@@ -8,6 +8,7 @@ import { Text } from './Text';
 import { formatMoney, formatMoneyAnyCurrency, type CurrencyCode } from '../constants/Currencies';
 import { formatIsolatedAmount } from '../lib/currencyBidi';
 import { translateUiString } from '../lib/i18n/translationStore';
+import { refreshWidgetSnapshot } from '../lib/widgetSnapshot';
 import { HiddenAmount } from './HiddenAmount';
 
 const BALANCE_HIDDEN_KEY = 'balance_hidden';
@@ -239,6 +240,10 @@ const BalanceHeaderImpl = ({
         try {
             await AsyncStorage.setItem(BALANCE_HIDDEN_KEY, next ? 'true' : 'false');
         } catch { /* ignore */ }
+        // The home-screen widget must follow the eye NOW — waiting for the
+        // next dashboard derivation left real figures on the widget after the
+        // user asked the app to hide them (widget-audit B2).
+        void refreshWidgetSnapshot();
     };
 
     const prevAmount = yesterdaySafeToSpend ?? safeToSpend;

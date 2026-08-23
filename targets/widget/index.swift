@@ -80,7 +80,11 @@ struct WidgetSnapshot {
     var ringFraction: Double         // 0…1 of today's allowance left
     var scoreValue: Int              // 0…100, -1 = unknown
     var streakDays: Int
-    var nextBillLine: String         // "Netflix · £9.99" ("" = none tracked)
+    // Merchant and amount are SEPARATE fields (audit R1) — never a composed
+    // string split in Swift: a merchant containing the separator put its tail
+    // where the money goes. "" merchant = no bill tracked; "••••" = hidden.
+    var nextBillMerchant: String
+    var nextBillAmount: String
     var nextBillWhen: String         // "Tue" / "Tomorrow"
     var updatedAt: Double            // epoch seconds
 
@@ -106,7 +110,8 @@ struct WidgetSnapshot {
             ringFraction: min(1, max(0, n("ringFraction"))),
             scoreValue: dict["scoreValue"] == nil ? -1 : Int(n("scoreValue")),
             streakDays: Int(n("streakDays")),
-            nextBillLine: s("nextBillLine"),
+            nextBillMerchant: s("nextBillMerchant"),
+            nextBillAmount: s("nextBillAmount"),
             nextBillWhen: s("nextBillWhen"),
             updatedAt: n("updatedAt")
         )
@@ -161,7 +166,7 @@ struct StashProvider: AppIntentTimelineProvider {
         StashEntry(date: Date(), metric: .safeToSpend, snapshot: WidgetSnapshot(
             safeRemaining: "£26.71", safeRemainingCompact: "£26", safeSubline: "of £43.08/day",
             ringFraction: 0.62, scoreValue: 72, streakDays: 14,
-            nextBillLine: "Transfer to Savings · £150.00",
+            nextBillMerchant: "Transfer to Savings", nextBillAmount: "£150.00",
             nextBillWhen: "Tue", updatedAt: Date().timeIntervalSince1970))
     }
 
@@ -187,11 +192,17 @@ private struct Dial<Content: View>: View {
     let progress: Double
     let tone: Tone
     var lineWidthRatio: CGFloat = 12.0 / 160.0
+    /// Gap between the ring and the tile edge, as a fraction of the side —
+    /// the ring spans 89% of the tile (1 − 2×0.055). Flush-to-edge (the
+    /// first build) read as cramped against the tile's rounded corners.
+    var insetRatio: CGFloat = 0.055
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         GeometryReader { geo in
-            let side = min(geo.size.width, geo.size.height)
+            let outerSide = min(geo.size.width, geo.size.height)
+            let inset = outerSide * insetRatio
+            let side = outerSide - inset * 2
             let lw = side * lineWidthRatio
             ZStack {
                 Circle().stroke(RING_TRACK, lineWidth: lw)
@@ -211,9 +222,9 @@ private struct Dial<Content: View>: View {
                 // Keep text clear of the stroke and its round caps.
                 content().padding(lw * 1.45)
             }
-            // Half the stroke sits outside the path, so inset by it to keep
-            // the ring fully inside the tile.
-            .padding(lw / 2)
+            // Half the stroke sits outside the path, plus the deliberate gap
+            // between ring and tile edge.
+            .padding(lw / 2 + inset)
             .frame(width: geo.size.width, height: geo.size.height)
         }
     }
@@ -238,6 +249,20 @@ struct StashWidgetView: View {
     var entry: StashEntry
     @Environment(\.widgetFamily) private var family
 
+    /// Tapping the widget lands where the metric can be ACTED on — the fix
+    /// for "run an audit" being a dead end. Route groups strip from expo-router
+    /// URLs, so /(tabs)/audit is stashai://audit.
+    private var destination: URL? {
+        let path: String
+        switch entry.metric {
+        case .safeToSpend: path = ""              // dashboard hero
+        case .healthScore: path = "audit"         // run / see the audit
+        case .streak: path = "quick-expense"      // keep the chain going → log
+        case .nextBill: path = "billing"          // the bills tab
+        }
+        return URL(string: "stashai://\(path)")
+    }
+
     var body: some View {
         Group {
             if let snap = entry.snapshot, !snap.isStale {
@@ -249,7 +274,9 @@ struct StashWidgetView: View {
                 family == .accessoryCircular ? AnyView(circularEmpty) : AnyView(empty)
             }
         }
-        .widgetURL(URL(string: "stashai://"))
+        // Stale/empty still deep-links per metric — "run an audit" must go to
+        // the audit even (especially) when there is no score yet.
+        .widgetURL(destination)
         .containerBackground(for: .widget) { TILE_BG }
     }
 
@@ -319,7 +346,7 @@ struct StashWidgetView: View {
                 AccessoryWidgetBackground()
                 VStack(spacing: 1) {
                     Image(systemName: "calendar").font(.system(size: 12))
-                    Text(snap.nextBillLine.isEmpty ? "–" : snap.nextBillWhen)
+                    Text(snap.nextBillMerchant.isEmpty ? "–" : snap.nextBillWhen)
                         .font(.system(size: 13, weight: .semibold))
                         .minimumScaleFactor(0.6)
                         .lineLimit(1)
@@ -372,6 +399,8 @@ struct StashWidgetView: View {
                     Text(known ? "out of 100" : "run an audit")
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(TEXT_MUTED)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                         .padding(.top, 2)
                 }
             }
@@ -406,22 +435,18 @@ struct StashWidgetView: View {
             VStack(alignment: .leading, spacing: 0) {
                 MicroLabel(text: "Next bill")
                 Spacer(minLength: 6)
-                if snap.nextBillLine.isEmpty {
+                if snap.nextBillMerchant.isEmpty {
                     Text("None tracked")
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(TEXT_MUTED)
                 } else {
-                    // JS sends "Merchant · £9.99" as one isolated string;
-                    // split on the separator it used so the merchant can lead
-                    // and the amount can carry the weight.
-                    let parts = snap.nextBillLine.components(separatedBy: " · ")
-                    Text(parts.first ?? snap.nextBillLine)
+                    Text(snap.nextBillMerchant)
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(TEXT_BRIGHT)
                         .lineLimit(2)
                         .minimumScaleFactor(0.7)
-                    if parts.count > 1 {
-                        Text(parts[1])
+                    if !snap.nextBillAmount.isEmpty {
+                        Text(snap.nextBillAmount)
                             .font(.system(size: 24, weight: .bold))
                             .foregroundStyle(TEXT_BRIGHT)
                             .lineLimit(1)

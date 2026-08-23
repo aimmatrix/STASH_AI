@@ -15,7 +15,7 @@ import { ExtensionStorage } from '@bacons/apple-targets';
 import { formatMoney, formatMoneyWhole, type CurrencyCode } from '../constants/Currencies';
 import { formatIsolatedAmount } from './currencyBidi';
 import { getLoggingStreak } from './loggingStreak';
-import { translateUiString } from './i18n/translationStore';
+import { getActiveTranslationLanguage, translateUiString } from './i18n/translationStore';
 
 export const WIDGET_APP_GROUP = 'group.com.ammadd04.stashai';
 export const WIDGET_SNAPSHOT_KEY = 'widget_snapshot_v1';
@@ -37,6 +37,14 @@ const BALANCE_HIDDEN_KEY = 'balance_hidden';
 const STALENESS_TOUCH_MS = 6 * 3600_000;
 let lastContentKey: string | null = null;
 let lastWriteAt = 0;
+/** Last successful inputs — lets refreshWidgetSnapshot() re-derive without a
+ *  dashboard fetch (the balance-hidden toggle needs the widget to follow the
+ *  eye NOW, not on the next derivation — audit B2). */
+let lastInputs: WidgetSnapshotInputs | null = null;
+/** Bumped by clearWidgetSnapshot: an in-flight write that started before a
+ *  sign-out must not land after the wipe and resurrect the previous account's
+ *  figures (audit R6). */
+let writeGeneration = 0;
 // The reload signal must fire at least once per app launch even when content
 // is unchanged — after an app/extension update or device reboot, WidgetKit
 // may hold a timeline built by the OLD binary, and skipping the reload along
@@ -55,16 +63,22 @@ export interface WidgetSnapshotInputs {
     safeToSpend: number;
     dailyAllowance: number;
     projectedTomorrowAllowance?: number | null;
+    /** Hero parity (audit R2): stretch mode suppresses the "of X/day" subline
+     *  exactly as BalanceHeader does — stretch has no daily budget to be "of". */
+    isStretchMode?: boolean;
     currencyCode: string;
     subscriptions?: WidgetSubscription[];
 }
 
-/** Soonest upcoming tracked bill, or null. Exported for tests. */
+/** Soonest upcoming tracked bill, or null. Exported for tests. Merchant and
+ *  amount are SEPARATE fields (audit R1): the old composed "Merchant · £9.99"
+ *  string was split on " · " in Swift, and a merchant whose own name contains
+ *  " · " put its tail where the money goes and dropped the real amount. */
 export function pickNextBill(
     subs: WidgetSubscription[] | undefined,
     currencyCode: string,
     now: Date,
-): { line: string; when: string } | null {
+): { merchant: string; amount: string; when: string } | null {
     const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     let best: { date: Date; merchant: string; amount: number } | null = null;
     for (const s of subs ?? []) {
@@ -84,16 +98,18 @@ export function pickNextBill(
     }
     if (!best) return null;
     const days = Math.round((best.date.getTime() - todayStart.getTime()) / 86_400_000);
+    // Weekday in the APP-SELECTED language, not the device locale (audit R5) —
+    // every other widget string follows the in-app language picker.
     const when = days === 0
         ? translateUiString('Today')
         : days === 1
             ? translateUiString('Tomorrow')
-            : best.date.toLocaleDateString(undefined, { weekday: 'short' });
+            : best.date.toLocaleDateString(getActiveTranslationLanguage(), { weekday: 'short' });
     // Isolate the amount (and the frequently-Latin merchant) so RTL prose
     // can't reorder the digits — same idiom as BalanceHeader's note.
-    const amountStr = formatIsolatedAmount('', formatMoney(best.amount, currencyCode as CurrencyCode));
     return {
-        line: `${formatIsolatedAmount('', best.merchant)} · ${amountStr}`,
+        merchant: formatIsolatedAmount('', best.merchant),
+        amount: formatIsolatedAmount('', formatMoney(best.amount, currencyCode as CurrencyCode)),
         when,
     };
 }
@@ -105,14 +121,21 @@ export async function buildWidgetSnapshot(
 ): Promise<Record<string, string | number>> {
     const { safeToSpend, dailyAllowance, projectedTomorrowAllowance, currencyCode } = inputs;
 
+    const { isStretchMode } = inputs;
     const spentOut = safeToSpend <= 0 && dailyAllowance > 0;
     const projected = projectedTomorrowAllowance ?? null;
     // LRI/PDI isolation on every amount embedded in prose — identical idiom
     // to BalanceHeader's hero note (Arabic currency-bidi gotcha).
     const iso = (n: number) => formatIsolatedAmount('', formatMoney(n, currencyCode as CurrencyCode));
+    // Hero parity (audit R2): the "of {amount}/day" caption renders only when
+    // the hero would render it — never in stretch mode, never with no daily
+    // budget ("OF £0.00/DAY" was a line the hero never shows). The spent-out
+    // "From tomorrow" note keeps its own rule, same as the hero note.
     const safeSubline = spentOut && projected != null && projected > 0
         ? translateUiString('From tomorrow: {amount}/day').replace('{amount}', iso(projected))
-        : translateUiString('of {amount}/day').replace('{amount}', iso(dailyAllowance));
+        : !isStretchMode && dailyAllowance > 0
+            ? translateUiString('of {amount}/day').replace('{amount}', iso(dailyAllowance))
+            : '';
 
     let scoreValue = -1;
     try {
@@ -149,11 +172,20 @@ export async function buildWidgetSnapshot(
             ? '••'
             : formatMoneyWhole(Math.floor(Math.max(0, safeToSpend)), currencyCode as CurrencyCode),
         safeSubline: balanceHidden ? '' : safeSubline,
-        ringFraction: dailyAllowance > 0 ? Math.min(1, Math.max(0, safeToSpend / dailyAllowance)) : 0,
+        // No daily budget → full ring, matching the hero (audit R2), not the
+        // grey at-the-line state. The grey state stays reserved for a real
+        // spent-out day.
+        ringFraction: dailyAllowance > 0
+            ? Math.min(1, Math.max(0, safeToSpend / dailyAllowance))
+            : 1,
         scoreValue,
         streakDays,
-        nextBillLine: balanceHidden ? '' : bill?.line ?? '',
-        nextBillWhen: balanceHidden ? '' : bill?.when ?? '',
+        // Hidden masks the bill's WHAT, not its WHEN (audit R3): blanking the
+        // fields made the widget claim "None tracked" to a user who has bills
+        // — misinformation, not masking. The day is not a money figure.
+        nextBillMerchant: bill ? (balanceHidden ? '••••' : bill.merchant) : '',
+        nextBillAmount: bill ? (balanceHidden ? '••' : bill.amount) : '',
+        nextBillWhen: bill?.when ?? '',
         updatedAt: Math.round(now.getTime() / 1000),
     };
 }
@@ -161,8 +193,14 @@ export async function buildWidgetSnapshot(
 /** Write + reload, iOS only, best-effort, content-debounced. */
 export async function writeWidgetSnapshot(inputs: WidgetSnapshotInputs): Promise<void> {
     if (Platform.OS !== 'ios') return;
+    const generation = writeGeneration;
     try {
         const snapshot = await buildWidgetSnapshot(inputs);
+        // A sign-out wiped the store while we were reading — landing this
+        // write would put the previous account's money back on the home
+        // screen for up to 48h (audit R6).
+        if (generation !== writeGeneration) return;
+        lastInputs = inputs;
         // Content identity excludes updatedAt (it changes every build). Skip
         // only when nothing the widget shows has changed AND updatedAt was
         // touched recently enough to stay clear of the 48h staleness cutoff.
@@ -195,10 +233,21 @@ export async function writeWidgetSnapshot(inputs: WidgetSnapshotInputs): Promise
 export function clearWidgetSnapshot(): void {
     if (Platform.OS !== 'ios') return;
     try {
+        writeGeneration++; // invalidate any write already past its guard check
         const storage = new ExtensionStorage(WIDGET_APP_GROUP);
         storage.remove(WIDGET_SNAPSHOT_KEY);
         ExtensionStorage.reloadWidget(WIDGET_KIND);
         lastContentKey = null;
         lastWriteAt = 0;
+        lastInputs = null;
     } catch { /* best-effort */ }
+}
+
+/** Re-derive and write from the last known inputs — for state that changes
+ *  OUTSIDE a dashboard derivation (the balance-hidden eye, audit B2). The
+ *  hidden flag is read inside buildWidgetSnapshot, so the masked content
+ *  differs and the content debounce lets the write through. No-op before the
+ *  first dashboard-driven write. */
+export async function refreshWidgetSnapshot(): Promise<void> {
+    if (lastInputs) await writeWidgetSnapshot(lastInputs);
 }

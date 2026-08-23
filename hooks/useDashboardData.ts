@@ -849,6 +849,7 @@ export function useDashboardData() {
                 safeToSpend,
                 dailyAllowance,
                 projectedTomorrowAllowance: sts.projectedTomorrowAllowance,
+                isStretchMode,
                 currencyCode,
                 subscriptions: activeSubsRaw ?? [],
             });

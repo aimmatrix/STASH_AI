@@ -24,7 +24,7 @@ jest.mock('@bacons/apple-targets', () => ({
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { stripIsolates } from '../lib/currencyBidi';
-import { buildWidgetSnapshot, pickNextBill, writeWidgetSnapshot, clearWidgetSnapshot } from '../lib/widgetSnapshot';
+import { buildWidgetSnapshot, pickNextBill, writeWidgetSnapshot, clearWidgetSnapshot, refreshWidgetSnapshot } from '../lib/widgetSnapshot';
 
 // Deterministic "now": Monday 2026-06-22, noon local.
 const NOW = new Date(2026, 5, 22, 12, 0, 0);
@@ -45,8 +45,8 @@ describe('pickNextBill', () => {
             { merchant: 'Off', amount: 4, next_billing_date: '2026-06-23T00:00:00.000Z', is_active: false },
         ];
         const bill = pickNextBill(subs, 'GBP', NOW)!;
-        expect(bill.line).toContain('Spotify');
-        expect(bill.line).toContain('5.99');
+        expect(bill.merchant).toContain('Spotify');
+        expect(bill.amount).toContain('5.99');
         expect(bill.when).toBe('Tomorrow');
     });
 
@@ -158,7 +158,9 @@ describe('writeWidgetSnapshot — encoding contract + content debounce', () => {
         }, NOW);
         expect(snap.safeRemaining).toBe('••••');
         expect(snap.safeSubline).toBe('');
-        expect(snap.nextBillLine).toBe('');
+        expect(snap.nextBillMerchant).toBe('••••');
+        expect(snap.nextBillAmount).toBe('••');
+        expect(snap.nextBillWhen).toBe('Wed'); // the WHEN survives hiding — it is not a money figure, and blanking it made the widget claim "None tracked"
         expect(snap.streakDays).toBe(6);  // non-money metrics survive
     });
 
@@ -167,8 +169,53 @@ describe('writeWidgetSnapshot — encoding contract + content debounce', () => {
             ...baseInputs,
             subscriptions: [{ merchant: 'Netflix', amount: 9.99, next_billing_date: '2026-06-24' }],
         }, NOW);
-        expect(String(snap.nextBillLine)).not.toBe(stripIsolates(String(snap.nextBillLine)));
+        expect(String(snap.nextBillAmount)).not.toBe(stripIsolates(String(snap.nextBillAmount)));
         expect(String(snap.safeSubline)).not.toBe(stripIsolates(String(snap.safeSubline)));
+    });
+});
+
+describe('audit regressions', () => {
+    beforeEach(() => AsyncStorage.clear());
+
+    it('a merchant containing the old " · " separator cannot displace the amount (R1)', async () => {
+        const snap = await buildWidgetSnapshot({
+            ...baseInputs,
+            subscriptions: [{ merchant: 'Transfer to Savings · Monzo', amount: 150, next_billing_date: '2026-06-24' }],
+        }, NOW);
+        expect(stripIsolates(String(snap.nextBillMerchant))).toBe('Transfer to Savings · Monzo');
+        expect(String(snap.nextBillAmount)).toContain('150');
+    });
+
+    it('no daily budget → full ring and NO "of £0.00/day" line, matching the hero (R2)', async () => {
+        const snap = await buildWidgetSnapshot({ ...baseInputs, safeToSpend: 0, dailyAllowance: 0 }, NOW);
+        expect(snap.ringFraction).toBe(1);   // hero shows full green, not grey at-the-line
+        expect(snap.safeSubline).toBe('');
+    });
+
+    it('stretch mode suppresses the of-per-day caption, matching the hero (R2)', async () => {
+        const snap = await buildWidgetSnapshot({ ...baseInputs, isStretchMode: true }, NOW);
+        expect(snap.safeSubline).toBe('');
+        expect(snap.ringFraction).toBeCloseTo(38.2 / 45, 4); // the ring still drains
+    });
+
+    it('the spent-out From-tomorrow note survives stretch mode', async () => {
+        const snap = await buildWidgetSnapshot({
+            ...baseInputs, isStretchMode: true, safeToSpend: 0, projectedTomorrowAllowance: 20,
+        }, NOW);
+        expect(String(snap.safeSubline)).toContain('From tomorrow');
+    });
+
+    it('refreshWidgetSnapshot re-writes from the last inputs so the eye toggle lands NOW (B2)', async () => {
+        clearWidgetSnapshot();
+        setCalls.length = 0;
+        await refreshWidgetSnapshot();          // before any write: no-op
+        expect(setCalls).toHaveLength(0);
+        await writeWidgetSnapshot(baseInputs);  // dashboard-driven write
+        await AsyncStorage.setItem('balance_hidden', 'true');
+        await refreshWidgetSnapshot();          // the eye toggled
+        expect(setCalls).toHaveLength(2);
+        const parsed = JSON.parse(setCalls[1].value as string);
+        expect(parsed.safeRemaining).toBe('••••');
     });
 });
 
