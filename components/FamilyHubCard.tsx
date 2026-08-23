@@ -5,8 +5,14 @@
 // of the "Your money" grid. This is ONE card, pinned directly under the
 // "Your money" header, with a row per thing you can do:
 //
+//   Family request  — an incoming friend→family request, unanswered → /family
 //   Chores & money  — links + anything waiting on you        → /family
 //   Monitoring      — this week's spend per monitored member → /family/monitor/[id]
+//
+// The request row is why this card reads BOTH 'active' and 'pending' links: a
+// pending request usually arrives at someone with no family yet, and a card
+// that only knew about active links showed them the generic invite teaser
+// while the request sat unanswered behind two taps.
 //
 // Visibility is owned by the dashboard layout (widget id 'family', pinned — see
 // lib/dashboardWidgets.ts), NOT by a private AsyncStorage key: family is
@@ -27,7 +33,7 @@
 //     both states rather than described as pending.
 
 import { router, useFocusEffect } from 'expo-router';
-import { ChevronRight, ShieldCheck, Users, Wallet, X } from 'lucide-react-native';
+import { ChevronRight, ShieldCheck, UserPlus, Users, Wallet, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
@@ -62,6 +68,16 @@ function resolveName(p: ProfileRow | undefined): string {
     return 'Family member';
 }
 
+/** Row shape of the one family_links read this card makes. */
+interface LinkRow {
+    id: string;
+    parent_id: string;
+    member_id: string;
+    monitoring_consented_at: string | null;
+    status?: string | null;
+    requested_by?: string | null;
+}
+
 interface SpendingSummaryWindowPayload {
     start?: string;
     total?: number;
@@ -85,6 +101,12 @@ interface MonitorRow {
     statusLine: string | null;
 }
 
+/** An incoming friend→family request the viewer hasn't answered yet. */
+interface PendingRow {
+    linkId: string;
+    name: string;
+}
+
 interface HubState {
     linkCount: number;
     actionableCount: number;
@@ -98,6 +120,8 @@ interface HubState {
      * the headline limit is left. null → not monitored, or no limits.
      */
     memberRow: { linkId: string; name: string; line: string } | null;
+    /** Incoming requests waiting on the viewer — rendered above everything. */
+    pendingRows: PendingRow[];
 }
 
 /**
@@ -163,15 +187,27 @@ export const FamilyHubCard = React.memo(function FamilyHubCard({ onHide }: Famil
 
             // GET, not HEAD — see the header comment. RLS already limits
             // this to links the caller is on (either side).
-            const { data: links, error: linkError } = await supabase
+            const { data: linkRows, error: linkError } = await supabase
                 .from('family_links')
-                .select('id, parent_id, member_id, monitoring_consented_at')
-                .eq('status', 'active');
+                .select('id, parent_id, member_id, monitoring_consented_at, status, requested_by')
+                .in('status', ['active', 'pending']);
             if (cancelled()) return;
-            if (linkError || !links) {
+            if (linkError || !linkRows) {
                 setState(null);
                 return;
             }
+
+            // The query already filtered to active|pending, so "not pending"
+            // is active — read it that way rather than requiring status to be
+            // present on every row.
+            const links = (linkRows as LinkRow[]).filter((l) => l.status !== 'pending');
+            // Incoming only: an outgoing request of your own is the hub's
+            // "Waiting for X to accept" card, not a dashboard to-do. A row
+            // with no requester (impossible per the RPC) is skipped rather
+            // than guessed into an accept/decline prompt.
+            const pendingIncoming = (linkRows as LinkRow[]).filter(
+                (l) => l.status === 'pending' && !!l.requested_by && l.requested_by !== uid,
+            );
 
             // Chores waiting on THIS viewer, not everything on the link.
             // assignee_id is always the member side (chore → member does it,
@@ -206,6 +242,7 @@ export const FamilyHubCard = React.memo(function FamilyHubCard({ onHide }: Famil
             const profileIds = Array.from(new Set([
                 ...consented.map((l) => l.member_id),
                 ...(memberLink ? [memberLink.parent_id] : []),
+                ...pendingIncoming.map((l) => (l.parent_id === uid ? l.member_id : l.parent_id)),
             ]));
             const profilesById = new Map<string, ProfileRow>();
             if (profileIds.length > 0) {
@@ -299,6 +336,10 @@ export const FamilyHubCard = React.memo(function FamilyHubCard({ onHide }: Famil
                 isParent: parentLinks.length > 0,
                 monitorRows,
                 memberRow,
+                pendingRows: pendingIncoming.map((l) => ({
+                    linkId: l.id,
+                    name: resolveName(profilesById.get(l.parent_id === uid ? l.member_id : l.parent_id)),
+                })),
             });
             // Dashboard is the first thing a returning user sees — sync the
             // app-icon badge to the same count the card shows.
@@ -355,6 +396,55 @@ export const FamilyHubCard = React.memo(function FamilyHubCard({ onHide }: Famil
         </Pressable>
     ) : null;
 
+    // One row per unanswered incoming request. Tapping lands on the hub,
+    // which owns the accept/decline buttons — the dashboard's job is to say
+    // the request EXISTS, not to be a second place that answers it.
+    const pendingRows = state.pendingRows.map((p) => (
+        <Pressable
+            key={p.linkId}
+            style={styles.row}
+            onPress={() => router.push('/family')}
+            accessibilityRole="button"
+            accessibilityLabel={`${translateUiString('Family request')} — ${p.name}`}
+            testID="family-hub-card-request"
+        >
+            <View style={styles.rowIconWrap}>
+                <UserPlus size={15} color="#10B981" />
+            </View>
+            <View style={styles.textWrap}>
+                {/* Name + literal fragment as separate children: the same
+                    shape the hub uses, so the fragment translator can match
+                    " wants to add you as family" while the name passes
+                    through untouched. */}
+                <Text style={styles.rowName}>{p.name} wants to add you as family</Text>
+                <Text style={styles.body}>Tap to accept or decline</Text>
+            </View>
+            <ChevronRight size={16} color="#6B7280" />
+        </Pressable>
+    ));
+
+    // ── A request with no family yet: the request IS the card. Showing the
+    //    generic "invite a parent or a kid" teaser here buried the one thing
+    //    actually waiting on this user. ──
+    if (state.linkCount === 0 && state.pendingRows.length > 0) {
+        return (
+            <View style={styles.cardWrap}>
+                <View style={styles.card} testID="family-hub-card">
+                    <View style={styles.headerRow}>
+                        <View style={styles.iconWrap}>
+                            <Users size={18} color="#10B981" />
+                        </View>
+                        <View style={styles.textWrap}>
+                            <Text style={styles.title}>Family</Text>
+                        </View>
+                    </View>
+                    {pendingRows}
+                </View>
+                {dismissButton}
+            </View>
+        );
+    }
+
     // ── No links yet: one-row invite teaser, same shape as the old card ──
     if (state.linkCount === 0) {
         return (
@@ -392,6 +482,8 @@ export const FamilyHubCard = React.memo(function FamilyHubCard({ onHide }: Famil
                         <Text style={styles.title}>Family</Text>
                     </View>
                 </View>
+
+                {pendingRows}
 
                 {/* Chores & money — always present once linked. */}
                 <Pressable

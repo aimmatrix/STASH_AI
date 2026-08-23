@@ -139,7 +139,13 @@ type NotificationData =
   | { type: 'atlas_checkin'; checkin_id: string; target?: string }
   // Family Monitoring: consent events from notify-chore (which also carry
   // `event`) and spending-limit alerts from notify-family-limits.
-  | { type: 'family_monitor'; link_id?: string; event?: string };
+  | { type: 'family_monitor'; link_id?: string; event?: string }
+  // Family links from notify-chore: 'link_requested' (a friend asked to add
+  // you as family) and 'joined'. Both open the hub, which owns accept/decline.
+  | { type: 'family_link'; link_id?: string; event?: string }
+  // Family chores from notify-chore: assigned/submitted/approved/declined/
+  // requested/gift/cancelled, carrying the chore id.
+  | { type: 'family_chore'; chore_id?: string; event?: string };
 
 function isNotificationData(value: unknown): value is NotificationData {
   if (!value || typeof value !== 'object') return false;
@@ -322,6 +328,28 @@ function handleTypedNotificationTap(data: unknown): void {
       ? (data as { link_id: string }).link_id
       : '';
     const target = linkId ? `/family/monitor/${linkId}` : '/family';
+    try {
+      router.push(target as Href);
+    } catch {
+      try { Linking.openURL(`stashai://${target}`).catch(() => {}); } catch {}
+    }
+    return;
+  }
+  if (data.type === 'family_link') {
+    // The request itself lives on the hub (both the accept/decline card and
+    // the "waiting for X" one), so there is nothing per-link to deep-link to.
+    try {
+      router.push('/family' as Href);
+    } catch {
+      try { Linking.openURL('stashai:///family').catch(() => {}); } catch {}
+    }
+    return;
+  }
+  if (data.type === 'family_chore') {
+    const choreId = typeof (data as { chore_id?: unknown }).chore_id === 'string'
+      ? (data as { chore_id: string }).chore_id
+      : '';
+    const target = choreId ? `/family/chore/${choreId}` : '/family';
     try {
       router.push(target as Href);
     } catch {

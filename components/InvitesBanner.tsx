@@ -7,7 +7,13 @@
 //      via presentGoalInviteCard() — it never marks them seen itself (that's
 //      the card's job, once it has actually shown/responded to them; see
 //      lib/goalInviteStore.ts's header comment for why the ordering matters).
-//   2. Split bills where I'm a participant and the row is < 60 s old (taken
+//   2. Incoming friend→family requests (family_links, status=pending, someone
+//      else did the requesting): the ONLY unprompted surface for a request —
+//      the push needs notification permission and the dashboard FamilyHubCard
+//      needs the widget visible, so without this a request can sit unseen.
+//      Shown once per request (seen-tracked); the card is the standing
+//      reminder after that.
+//   3. Split bills where I'm a participant and the row is < 60 s old (taken
 //      as a proxy for "just invited"; the push notification covers the
 //      real-time case, this banner covers users who missed the push).
 //
@@ -20,10 +26,12 @@ import { Pressable } from './Pressable';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Text } from './Text';
 import { useRouter } from 'expo-router';
-import { Receipt, X } from 'lucide-react-native';
+import { Receipt, UserPlus, X } from 'lucide-react-native';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 import { resolveFirstName } from '../lib/userDisplay';
+import { fetchPendingFamilyLinks } from '../lib/family';
+import { translateUiString } from '../lib/i18n/translationStore';
 import {
     clearGoalInvitesCache,
     fetchGoalInvites,
@@ -47,29 +55,32 @@ const INITIAL_CHECK_DELAY_MS = 1500;
 // device.
 const SEEN_SPLIT_INVITES_KEY = (userId: string) => `@stashai:seen_split_invites:${userId}`;
 
-async function readSeenSplitInvites(userId: string): Promise<Set<string>> {
+// Same once-per-invite contract for family requests, keyed by link id.
+const SEEN_FAMILY_REQUESTS_KEY = (userId: string) => `@stashai:seen_family_requests:${userId}`;
+
+async function readSeenIds(key: string): Promise<Set<string>> {
     try {
-        const raw = await AsyncStorage.getItem(SEEN_SPLIT_INVITES_KEY(userId));
+        const raw = await AsyncStorage.getItem(key);
         return new Set(raw ? (JSON.parse(raw) as string[]) : []);
     } catch {
         return new Set();
     }
 }
 
-async function markSplitInvitesSeen(userId: string, billIds: string[]): Promise<void> {
+async function markIdsSeen(key: string, ids: string[]): Promise<void> {
     try {
-        const seen = await readSeenSplitInvites(userId);
-        billIds.forEach((id) => seen.add(id));
+        const seen = await readSeenIds(key);
+        ids.forEach((id) => seen.add(id));
         // Cap growth — keep the most-recent 100 ids.
-        const arr = Array.from(seen).slice(-100);
-        await AsyncStorage.setItem(SEEN_SPLIT_INVITES_KEY(userId), JSON.stringify(arr));
+        await AsyncStorage.setItem(key, JSON.stringify(Array.from(seen).slice(-100)));
     } catch {
         // best-effort; a failed write just means the banner may show again.
     }
 }
 
 type BannerContent =
-    | { kind: 'split'; count: number; firstSenderLabel: string; firstBillTitle: string; firstBillId: string };
+    | { kind: 'split'; count: number; firstSenderLabel: string; firstBillTitle: string; firstBillId: string }
+    | { kind: 'family'; count: number; firstSenderName: string };
 
 export function InvitesBanner() {
     const { user } = useAuth();
@@ -97,8 +108,12 @@ export function InvitesBanner() {
     const checkAndShow = useCallback(async () => {
         if (!user?.id) return;
         try {
-            const [goalOverview, splitPartsResult] = await Promise.all([
+            const [goalOverview, familyRequests, splitPartsResult] = await Promise.all([
                 fetchGoalInvites(),
+                // Throws on a query error (and on a pre-migration backend) —
+                // swallowed here so one dead read never costs the user the
+                // other two banners.
+                fetchPendingFamilyLinks().catch(() => []),
                 supabase
                     .from('split_bill_participants')
                     .select('split_bill_id, status, split_bills:split_bill_id(id, title, creator_id, status)')
@@ -115,6 +130,24 @@ export function InvitesBanner() {
                 const hasUnseen = goalOverview.incoming.some((inv) => !seenGoalInvites.has(inv.invite_id));
                 if (hasUnseen) {
                     presentGoalInviteCard();
+                    return;
+                }
+            }
+
+            // Incoming family requests — someone else asked to link, and the
+            // viewer hasn't answered. Shown once each; the dashboard
+            // FamilyHubCard row is the standing reminder afterwards.
+            const incomingFamily = familyRequests.filter((r) => r.direction === 'incoming');
+            if (incomingFamily.length > 0) {
+                const seenFamily = await readSeenIds(SEEN_FAMILY_REQUESTS_KEY(user.id));
+                const unseenFamily = incomingFamily.filter((r) => !seenFamily.has(r.id));
+                if (unseenFamily.length > 0) {
+                    setBanner({
+                        kind: 'family',
+                        count: unseenFamily.length,
+                        firstSenderName: unseenFamily[0].counterpart.name || 'A friend',
+                    });
+                    await markIdsSeen(SEEN_FAMILY_REQUESTS_KEY(user.id), unseenFamily.map((r) => r.id));
                     return;
                 }
             }
@@ -151,7 +184,7 @@ export function InvitesBanner() {
                     );
 
                 // Show the banner ONCE per invite — skip any already surfaced.
-                const seen = await readSeenSplitInvites(user.id);
+                const seen = await readSeenIds(SEEN_SPLIT_INVITES_KEY(user.id));
                 const unseen = normalised.filter((row) => !seen.has(row.bill_id));
 
                 if (unseen.length > 0) {
@@ -177,7 +210,7 @@ export function InvitesBanner() {
                     });
                     // Mark them surfaced so the banner won't re-pop; the dashboard
                     // SplitBillCard badge keeps reminding them to join or decline.
-                    await markSplitInvitesSeen(user.id, unseen.map((row) => row.bill_id));
+                    await markIdsSeen(SEEN_SPLIT_INVITES_KEY(user.id), unseen.map((row) => row.bill_id));
                     return;
                 }
             }
@@ -216,6 +249,52 @@ export function InvitesBanner() {
     }, [banner, dismiss]);
 
     if (!banner) return null;
+
+    // Family branch first: its copy is JSX (name + literal fragment as
+    // separate children) so the fragment translator can reach it, which a
+    // `${name} wants…` template literal could never be.
+    if (banner.kind === 'family') {
+        const familyTap = () => {
+            dismiss();
+            router.push('/family' as never);
+        };
+        return (
+            <View pointerEvents="box-none" style={styles.wrap}>
+                <Pressable
+                    onPress={familyTap}
+                    style={styles.card}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${banner.firstSenderName} wants to add you as family. Tap to accept or decline.`}
+                    testID="invites-banner-family"
+                >
+                    <View style={styles.iconBubble}>
+                        <UserPlus size={18} color="#000000" />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                        {banner.count > 1 ? (
+                            <Text style={styles.title} numberOfLines={1} translate={false}>
+                                {translateUiString('{count} family requests').replace('{count}', String(banner.count))}
+                            </Text>
+                        ) : (
+                            <Text style={styles.title} numberOfLines={1}>
+                                {banner.firstSenderName} wants to add you as family
+                            </Text>
+                        )}
+                        <Text style={styles.body} numberOfLines={2}>Tap to accept or decline</Text>
+                    </View>
+                    <Pressable
+                        onPress={dismiss}
+                        hitSlop={10}
+                        style={styles.dismissBtn}
+                        accessibilityRole="button"
+                        accessibilityLabel="Dismiss invite banner"
+                    >
+                        <X size={16} color={TEXT_MUTED} />
+                    </Pressable>
+                </Pressable>
+            </View>
+        );
+    }
 
     const handleTap = () => {
         dismiss();

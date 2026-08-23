@@ -157,3 +157,77 @@ it('is silent on the member side — no monitoring row when the viewer is not th
     expect(queryByTestId('family-hub-card-monitor')).toBeNull();
     expect(queryByTestId('family-hub-card-monitor-row')).toBeNull();
 });
+
+// ── Incoming friend→family requests ──────────────────────────────────────────
+// A request usually lands on someone with NO family yet, so the two states that
+// matter are "request instead of the generic teaser" and "an outgoing request of
+// my own is not a to-do".
+
+it('renders the incoming request instead of the invite teaser when there are no links', async () => {
+    mockSupabase({
+        family_links: {
+            data: [{
+                id: 'link-1',
+                parent_id: 'friend-1',
+                member_id: UID,
+                monitoring_consented_at: null,
+                status: 'pending',
+                requested_by: 'friend-1',
+            }],
+            error: null,
+        },
+        family_chores: { count: 0, error: null },
+        profiles: { data: [{ id: 'friend-1', nickname: 'Sam' }], error: null },
+    });
+    const { findByTestId, queryByText } = render(<FamilyHubCard />);
+    await findByTestId('family-hub-card-request');
+    expect(queryByText(/Sam/)).toBeTruthy();
+    expect(queryByText('Tap to accept or decline')).toBeTruthy();
+    expect(queryByText('Invite a parent or a kid to get started')).toBeNull();
+});
+
+it('does not turn my own outgoing request into a to-do row', async () => {
+    mockSupabase({
+        family_links: {
+            data: [{
+                id: 'link-1',
+                parent_id: UID,
+                member_id: 'friend-1',
+                monitoring_consented_at: null,
+                status: 'pending',
+                requested_by: UID,
+            }],
+            error: null,
+        },
+        family_chores: { count: 0, error: null },
+    });
+    const { findByTestId, queryByTestId, queryByText } = render(<FamilyHubCard />);
+    await findByTestId('family-hub-card');
+    expect(queryByTestId('family-hub-card-request')).toBeNull();
+    // Pending links are not family yet — the teaser, not "1 family member linked".
+    expect(queryByText('Invite a parent or a kid to get started')).toBeTruthy();
+});
+
+it('puts the request above the chores row for someone who already has family', async () => {
+    mockSupabase({
+        family_links: {
+            data: [
+                { id: 'link-1', parent_id: UID, member_id: 'kid-1', monitoring_consented_at: null },
+                {
+                    id: 'link-2',
+                    parent_id: 'friend-1',
+                    member_id: UID,
+                    monitoring_consented_at: null,
+                    status: 'pending',
+                    requested_by: 'friend-1',
+                },
+            ],
+            error: null,
+        },
+        family_chores: { count: 0, error: null },
+        profiles: { data: [{ id: 'friend-1', nickname: 'Sam' }], error: null },
+    });
+    const { findByTestId, queryByText } = render(<FamilyHubCard />);
+    await findByTestId('family-hub-card-request');
+    expect(queryByText('1 family member linked')).toBeTruthy();
+});
