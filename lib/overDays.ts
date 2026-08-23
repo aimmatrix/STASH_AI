@@ -15,7 +15,11 @@
 // Why this file exists at all: recordOverDayObservation() is called REPEATEDLY
 // during the day (every dashboard refresh) with a partial view of the day, and
 // a day can FLIP. At noon the user is under allowance; by 9pm they are over.
-// Spend only ever grows, so a day can flip under → over but never back.
+// Spend normally only grows, so a day flips under → over and stays there.
+// (It CAN drop — deleting or editing down a mis-logged transaction — and the
+// day then stays counted as over. Deliberate: un-counting would need the whole
+// day's history, and the worst case is the recalibration offer arriving a day
+// early, which is an offer, not an accusation.)
 //
 // The blob therefore tracks TWO dates:
 //   date          — the last day ANY observation was recorded (over or under)

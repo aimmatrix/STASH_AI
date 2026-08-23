@@ -1705,7 +1705,13 @@ export default function DashboardScreen() {
   useEffect(() => {
     if (!data || !user) return;
     const allowance = data.dailyAllowance ?? 0;
-    if (allowance <= 0) return; // no meaningful envelope today (broke states belong to runway)
+    if (allowance <= 0) {
+      // No meaningful envelope today (broke states belong to runway) — and a
+      // mounted card must not survive into this state, or it would read a live
+      // £0 allowance and turn back into the guilt copy this feature deleted.
+      setOverDaysState(null);
+      return;
+    }
     let cancelled = false;
     (async () => {
       const state = await recordOverDayObservation(user.id, {
@@ -2418,7 +2424,14 @@ export default function DashboardScreen() {
           <RecalibrateCard
             overDayCount={overDaysState.count}
             avgDailySpent={avgRecentOverSpend(overDaysState)}
-            dailyAllowance={d.dailyAllowance ?? 0}
+            // The allowance the chain was JUDGED against (last recorded), not
+            // the live figure — today's envelope can move after the state was
+            // set, and "plan says £0/day" is exactly the tone this card exists
+            // to avoid.
+            dailyAllowance={
+              overDaysState.recentAllowance[overDaysState.recentAllowance.length - 1]
+                ?? d.dailyAllowance ?? 0
+            }
             currencyCode={currencyCode}
             onEditBudget={handleRecalibrateEditBudget}
             onSnooze={handleRecalibrateSnooze}
@@ -3226,13 +3239,17 @@ export default function DashboardScreen() {
             onUpdateBudget={updateBudget}
             onSaved={() => {
               // A save from the RecalibrateCard flow wipes the over-day chain:
-              // the plan changed, so yesterday's misses no longer count against it.
+              // the plan changed, so yesterday's misses no longer count against
+              // it. The reset must COMPLETE before refetch — refetch retriggers
+              // the observation effect, whose read-modify-write would otherwise
+              // race the removal and resurrect the count-3 blob.
               if (recalibrateOpenedBudget.current && user) {
                 recalibrateOpenedBudget.current = false;
-                void resetOverDays(user.id);
                 setOverDaysState(null);
+                resetOverDays(user.id).finally(refetch);
+              } else {
+                refetch();
               }
-              refetch();
             }}
             proposedCategoryLimits={budgetProposal?.limits}
             proposalRationale={budgetProposal?.rationale}

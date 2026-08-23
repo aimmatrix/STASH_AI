@@ -557,10 +557,14 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
     let upcomingBillsReserve: number;
     let limitingConstraint: SafeToSpendResult['limitingConstraint'];
     // Tomorrow's base allowance (pre goal-reserve), mirroring whichever branch
-    // ran. The bill reserve is reused as-is: a bill due TODAY will have been
-    // paid by tomorrow, so reusing today's reserve is conservative (never
-    // overstates tomorrow), and recomputing the window buys nothing the
-    // morning refresh won't correct anyway.
+    // ran. The bill reserve is reused as-is. In BUDGET mode that is strictly
+    // conservative: today's window [today, payday) contains tomorrow's, so the
+    // reused reserve can only be >= tomorrow's true one (understating, never
+    // overstating). In STRETCH mode the horizon ROLLS — tomorrow's window
+    // drops today and gains day H, so a bill on that far boundary makes the
+    // reused reserve too small by amount/H (pennies/day on a 30-day horizon).
+    // Accepted drift: the morning refresh recomputes exactly, and resumming
+    // the window here would duplicate sumUpcomingBills for a boundary case.
     let projectedBase: number | null;
     if (isStretchMode) {
         const horizonEnd = new Date(todayStart);
@@ -658,10 +662,17 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
     // today's absolute figure would over- or under-reserve tomorrow.
     let projectedTomorrowAllowance = projectedBase;
     if (projectedBase != null && projectedBase > 0 && goalReserve.appliedPerDay > 0) {
+        // Derived from TOMORROW's vantage, not today's — a goal's per-day ask
+        // is remaining/daysUntilTarget, so passing today's `now` would leave
+        // one day too many and under-reserve (overstating the note's figure).
+        // A goal due tomorrow correctly drops out: tomorrow's real derivation
+        // will exclude it too, and matching that derivation is the whole point.
+        const tomorrowStart = new Date(todayStart);
+        tomorrowStart.setDate(tomorrowStart.getDate() + 1);
         const projectedReserve = deriveGoalReserve({
             goals: inputs.goals,
             viewerPrefs: inputs.goalPriorityPrefs,
-            now,
+            now: tomorrowStart,
             homeCurrency: inputs.homeCurrency,
             allowancePerDay: projectedBase,
         });

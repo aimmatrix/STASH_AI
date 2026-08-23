@@ -378,11 +378,15 @@ const BalanceHeaderImpl = ({
     // Spent-out day → quiet forward-looking note. This replaced the blocking
     // "you went over" alert: the allowance auto-rebases (deriveSafeToSpend),
     // so the honest message is the new number, stated once, with no verdict
-    // attached. Single-account (non-pager) hero only — the pager's total page
-    // mixes linked-account spreads whose "day" isn't the same envelope.
+    // attached. Shown on the single-account hero AND the pager's TOTAL page —
+    // safeToSpendDisplayTotal IS the sts envelope (useDashboardData), and the
+    // deleted alert fired for linked-account users too, so excluding the pager
+    // would silently drop the whole cohort's replacement. Account pages keep
+    // it hidden: their per-day spread is a different envelope.
+    const onEnvelopePage = !pagerActive || current?.kind === 'total';
     const showAdjustedNote =
         !isBalanceHidden &&
-        !pagerActive &&
+        onEnvelopePage &&
         safeToSpend <= 0 &&
         (dailyBudget ?? 0) > 0 &&
         projectedTomorrowAllowance != null &&

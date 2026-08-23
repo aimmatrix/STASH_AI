@@ -124,8 +124,9 @@ describe('neutral rewrites are translated', () => {
     // go through the <Text> auto-translator, so each needs an AUTO_TRANSLATIONS
     // entry in every non-English language or it silently renders in English.
     const REWRITTEN = [
-        'Spending faster than planned',
-        "You've gone over today's limit. We've adjusted the rest so your money still stretches.",
+        // The overspend-alert pair was deleted with the alert itself (the hero's
+        // "From tomorrow" note + RecalibrateCard replaced it) — their strings
+        // left supplementalStrings in the same commit.
         'Working out your weekly limit... 📊',
         'Money in',
         'Money reaches you irregularly.',
