@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CATEGORY_EMOJIS } from '../constants/Categories';
 import { currencyMinorUnitFactor } from '../constants/Currencies';
 import { useExchangeRates } from '../lib/currencyAggregation';
+import { writeWidgetSnapshot } from '../lib/widgetSnapshot';
 import { computeBankNetWorth, type BankNetWorthRow } from '../lib/bankNetWorth';
 import { hydrateRateCache, peekRates } from '../lib/exchangeRates';
 import { canonicalizeBudgetCategory, canonicalizeTransactionCategory, isSavingsCategory, splitBudgetBySpendable } from '../lib/budgetCategories';
@@ -836,6 +837,18 @@ export function useDashboardData() {
             // The full per-day allowance the ring drains against. In stretch
             // mode the stretch figure IS the day's allowance.
             const dailyAllowance = sts.dailyAllowance;
+
+            // Home/lock-screen widget mirror — display-ready strings into the
+            // App Group (debounced + best-effort inside; never blocks the
+            // dashboard). Same derivation snapshot the hero shows.
+            void writeWidgetSnapshot({
+                userId: user.id,
+                safeToSpend,
+                dailyAllowance,
+                projectedTomorrowAllowance: sts.projectedTomorrowAllowance,
+                currencyCode,
+                subscriptions: activeSubsRaw ?? [],
+            });
 
             const daysDivSts = isStretchMode ? Math.max(1, stretchHorizonDays) : Math.max(1, daysRemaining);
             // Account pages: one per credit card first, then linked cash

@@ -140,6 +140,11 @@
             ]
           }
         ]
+      },
+      "entitlements": {
+        "com.apple.security.application-groups": [
+          "group.com.ammadd04.stashai"
+        ]
       }
     },
     "android": {

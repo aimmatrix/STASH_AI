@@ -15,6 +15,7 @@ import { touchLastActive } from '../lib/lastActive';
 import { posthog } from '../lib/posthog';
 import { Analytics, trackSignUpIfNew } from '../lib/analytics';
 import { invalidate as invalidateSWRCache } from '../lib/cache/persistentCache';
+import { clearWidgetSnapshot } from '../lib/widgetSnapshot';
 
 const LAST_KNOWN_ONBOARDING_KEY = (userId: string) => `@stashai:last_known_onboarding:${userId}`;
 
@@ -378,6 +379,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                         resetProSyncState();
                     } catch {
                         // Non-critical local cache cleanup.
+                    }
+                    try {
+                        // Wipe the home/lock-screen widget so the previous
+                        // account's money never lingers on a shared device.
+                        clearWidgetSnapshot();
+                    } catch {
+                        // Widgets are a mirror, never a dependency.
                     }
                 }
 
