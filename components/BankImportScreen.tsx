@@ -1,12 +1,11 @@
 import BottomSheet, { BottomSheetModalProvider, BottomSheetScrollView } from '@gorhom/bottom-sheet';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { BlurView } from 'expo-blur';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import LottieView from 'lottie-react-native';
-import { AlertTriangle, ChevronDown, FileText, Lightbulb, Lock, Plus, Sparkles, UploadCloud } from 'lucide-react-native';
+import { AlertTriangle, Camera, ChevronDown, FileText, FolderOpen, Lightbulb, Lock, Plus, Smartphone, Sparkles, UploadCloud, X } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { ActivityIndicator, Alert, Image, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { DeleteButton } from './ui/ActionButtons';
@@ -22,6 +21,7 @@ import { scheduleAllSubscriptionReminders } from '../lib/subscriptionNotificatio
 import { shortAccountName } from '../lib/accountOptions';
 import { supabase } from '../lib/supabase';
 import { uint8ArrayToBase64 } from '../lib/base64';
+import { MAX_SCAN_SCREENSHOTS, pickTransactionScreenshots, type PickedScreenshot } from '../lib/scanTransactions';
 import { track } from '../lib/analytics';
 import { invokeAuthedFunction } from '../lib/functionAuth';
 import { resolveBillingSchedule } from '../lib/importBillingSchedule';
@@ -52,6 +52,8 @@ interface SubscriptionMatch {
     billing_day?: number | null;
     /** Server-detected count of same-merchant charges merged into this row. */
     duplicate_count?: number | null;
+    /** Server could not confirm recurrence (short window) — defaults to keep:false. */
+    provisional?: boolean;
     // ── Resolved at analysis time so the review sheet can show the real date ──
     /** Real charge day-of-month (1-31). */
     billingDay?: number;
@@ -227,11 +229,20 @@ export function uniformImportAccountId(
 
 const ANALYSIS_ERROR_MESSAGES = {
     401: 'Your session has expired. Please sign out and sign back in.',
-    402: 'Bank statement analysis requires a Pro subscription.',
+    402: 'You\'ve used your free scans. Upgrade to Stash Pro to keep analysing statements.',
     429: 'Bank statement analysis is busy right now. Please try again in a minute.',
     500: 'The AI service is not configured on the server. Please contact support.',
     502: 'Atlas couldn\'t read this statement cleanly. CSV exports work best; for PDFs, use an unlocked statement with selectable text.',
 };
+
+/**
+ * The server's "you've spent your 3 free analyses" answer. Matched on either
+ * half of the contract (402 status OR the PRO_REQUIRED code) so a gateway that
+ * rewrites one of the two still lands on the upgrade prompt, not a dead end.
+ */
+function isQuotaError(parsed: { status?: number; code?: string }): boolean {
+    return parsed.status === 402 || parsed.code === 'PRO_REQUIRED';
+}
 
 export function BankImportScreen() {
     const { user } = useAuth();
@@ -244,6 +255,11 @@ export function BankImportScreen() {
 
     // Multi-file state
     const [uploadedFiles, setUploadedFiles] = useState<{ name: string; uri: string }[]>([]);
+
+    // Screenshot-first capture. These are held in MEMORY ONLY for the length of
+    // one analysis — never uploaded to storage, never written to disk — the
+    // same privacy stance as the end-of-day scanner (app/scan-expenses.tsx).
+    const [screenshots, setScreenshots] = useState<PickedScreenshot[]>([]);
 
     // Account picker state — one account per uploaded statement. We use file
     // name as the map key (uploadedFiles dedupes on name) so we don't have to
@@ -302,6 +318,31 @@ export function BankImportScreen() {
     } | null>(null);
     /** Score from this user's first-ever scan, or null when we have no baseline. */
     const [firstStatementScore, setFirstStatementScore] = useState<number | null>(null);
+    /**
+     * Window the last analysis actually covered, plus whether that batch was
+     * built from screenshots. Screenshot batches are the only ones where "scroll
+     * back further" is actionable advice, so the chip is scoped to them.
+     */
+    const [coverage, setCoverage] = useState<{ from: string; to: string; fromScreenshots: boolean } | null>(null);
+    /**
+     * Local best-effort evidence that this user has already scanned (or already
+     * hit the quota wall). Only gates the "first scans are free" reassurance —
+     * enforcement lives entirely on the server. Multi-device users may still
+     * see the note once; the 402 alert is the truth teller.
+     */
+    const [scannedBefore, setScannedBefore] = useState(false);
+    useEffect(() => {
+        if (!user) return;
+        let mounted = true;
+        void (async () => {
+            try {
+                const raw = await AsyncStorage.getItem(`@stashai:statement_scans:${user.id}`);
+                if (mounted && Number(raw) > 0) setScannedBefore(true);
+            } catch { /* note simply stays visible */ }
+        })();
+        return () => { mounted = false; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [user?.id]);
     const reviewSheetRef = useRef<BottomSheet>(null);
 
     const animationTexts = [
@@ -351,11 +392,91 @@ export function BankImportScreen() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [isAnalyzing]);
 
-    const handleAddFile = async () => {
-        if (!isPro) {
-            Alert.alert('Upgrade Required', 'Please upgrade to Stash Pro to use Bank Statement Analysis.');
+    /**
+     * Buy Pro from this screen. Extracted from the old locked-state button so
+     * the 402 "free scans used up" alert can reuse the exact same purchase path
+     * instead of bouncing the user to another surface.
+     */
+    const handleUpgrade = async () => {
+        try {
+            const offering = await getCurrentOffering();
+            if (!offering) {
+                Alert.alert('Not available', 'Purchases are not available right now. Please try again later.');
+                return;
+            }
+            const pkg = offering.availablePackages[0];
+            if (!pkg) {
+                Alert.alert('Not available', 'No subscription packages found.');
+                return;
+            }
+            const result = await purchasePackage(pkg);
+            if (result.userCancelled) return;
+            if (result.success && result.isPro) {
+                const { isPro: refreshedIsPro } = await getSubscriptionStatus({ forceSync: true });
+                setIsPro(refreshedIsPro);
+                // Full-screen celebration replaces the old alert. This
+                // upsell is inline (no modal to dismiss), so it can fire
+                // straight away. No `arm` — this path never reads an
+                // offering variant.
+                void emitProWelcome({ trigger: 'purchase' });
+            } else if (result.error) {
+                Alert.alert('Purchase failed', result.error);
+            }
+        } catch (e: any) {
+            Alert.alert('Error', e.message || 'Something went wrong.');
+        }
+    };
+
+    /** Free-scan quota exhausted — say so once, and offer the way out inline. */
+    const promptUpgrade = (message: string) => {
+        setScannedBefore(true); // the wall itself is proof — stop promising free scans
+        Alert.alert('Free scans used', message, [
+            { text: 'Not now', style: 'cancel' },
+            { text: 'Upgrade', onPress: () => { void handleUpgrade(); } },
+        ]);
+    };
+
+    /**
+     * Screenshot picker. Appends to whatever is already staged (deduped by uri)
+     * and caps the batch at MAX_SCAN_SCREENSHOTS, mirroring how handleAddFile
+     * caps files. The picker already size-caps each image's base64.
+     */
+    const handleAddScreenshots = async () => {
+        if (screenshots.length >= MAX_SCAN_SCREENSHOTS) {
+            Alert.alert('Maximum screenshots reached', `You can add up to ${MAX_SCAN_SCREENSHOTS} screenshots at once.`);
             return;
         }
+        try {
+            const picked = await pickTransactionScreenshots();
+            if (picked.length === 0) return;
+            // Computed against the current render's state, NOT inside the
+            // setState updater — updaters run lazily at re-render, so any
+            // `added` counter mutated in there reads 0 here. Re-picking the
+            // same shot dedupes silently; only a genuine cap cut alerts.
+            const seen = new Set(screenshots.map(s => s.uri));
+            const fresh = picked.filter(s => !seen.has(s.uri));
+            const room = MAX_SCAN_SCREENSHOTS - screenshots.length;
+            const toAdd = fresh.slice(0, Math.max(0, room));
+            if (toAdd.length > 0) {
+                // Re-clamp inside the updater too: if two picker sessions ever
+                // overlap, `room` was computed from a stale snapshot and the
+                // server would silently drop extras past its own cap of 6.
+                setScreenshots(prev => [...prev, ...toAdd].slice(0, MAX_SCAN_SCREENSHOTS));
+                track('statement_screenshots_added', { count: toAdd.length });
+            }
+            if (fresh.length > toAdd.length) {
+                Alert.alert('Maximum screenshots reached', `You can add up to ${MAX_SCAN_SCREENSHOTS} screenshots at once.`);
+            }
+        } catch (e: any) {
+            Alert.alert('Error', e?.message || 'Could not read those screenshots.');
+        }
+    };
+
+    const handleRemoveScreenshot = (index: number) => {
+        setScreenshots(prev => prev.filter((_, i) => i !== index));
+    };
+
+    const handleAddFile = async () => {
         if (uploadedFiles.length >= MAX_FILES) {
             Alert.alert('Maximum files reached', `You can upload up to ${MAX_FILES} statements at once.`);
             return;
@@ -406,19 +527,20 @@ export function BankImportScreen() {
     };
 
     const handleAnalyse = async () => {
-        // Live Pro check — don't rely on stale state
+        // Live Pro check — kept for the UI's own copy, but it no longer gates:
+        // the server grants every user 3 free analyses and answers 402 after
+        // that, which is the ONE place the quota is decided.
         const { isPro: liveIsPro } = await getSubscriptionStatus({ forceSync: true });
         setIsPro(liveIsPro);
-        if (!liveIsPro) {
-            Alert.alert('Upgrade Required', 'Please upgrade to Stash Pro to use Bank Statement Analysis.');
-            return;
-        }
-        if (uploadedFiles.length === 0) {
-            Alert.alert('No files', 'Please add at least one bank statement (CSV or PDF).');
+        if (uploadedFiles.length === 0 && screenshots.length === 0) {
+            Alert.alert('Nothing to analyse', 'Add a few screenshots of your transactions, or a CSV/PDF statement.');
             return;
         }
 
+        track('statement_scan_started', { files: uploadedFiles.length, screenshots: screenshots.length });
+
         setIsAnalyzing(true);
+        setCoverage(null);
         setDuplicateGroups([]); // clear any duplicates from a previous run
         // Clear the previous run's backfill offer/result so a second statement
         // never shows the first one's numbers.
@@ -507,6 +629,9 @@ export function BankImportScreen() {
                 body: {
                     file_texts: fileTexts,
                     file_pdfs: filePdfs,
+                    // Screenshots go up inline, exactly as picked. Per-image
+                    // base64 is already size-capped by pickTransactionScreenshots.
+                    file_images: screenshots.map(s => ({ data: s.base64, mimeType: s.mimeType })),
                 },
             });
 
@@ -515,8 +640,18 @@ export function BankImportScreen() {
                 const parsedError = await parseFunctionInvokeError(error, {
                     defaultMessage: 'There was an error analyzing your statements.',
                     statusMessages: ANALYSIS_ERROR_MESSAGES,
+                    // The quota copy is ours, not the server's raw string.
+                    overrideWithStatusMessageFor: [401, 402],
                 });
                 setIsAnalyzing(false);
+                track('statement_scan_failed', { code: parsedError.code ?? String(parsedError.status ?? 'unknown') });
+                if (isQuotaError(parsedError)) {
+                    // Canonical copy, not parsedError.message — a PRO_REQUIRED
+                    // code without a 402 status carries the server's raw
+                    // untranslated string.
+                    promptUpgrade(ANALYSIS_ERROR_MESSAGES[402]);
+                    return;
+                }
                 if (parsedError.code === 'INVALID_PROVIDER_RESPONSE') {
                     Alert.alert(
                         'Analysis Failed',
@@ -548,6 +683,11 @@ export function BankImportScreen() {
                         next_due_date: s.next_due_date ?? null,
                         billing_day: typeof s.billing_day === 'number' ? s.billing_day : null,
                         duplicate_count: typeof s.duplicate_count === 'number' ? s.duplicate_count : null,
+                        // Server says it could NOT confirm recurrence (usually a
+                        // short window). Additive field — an older function build
+                        // omits it, which reads as "confirmed" and behaves exactly
+                        // as before.
+                        provisional: s.provisional === true,
                     };
                     // Resolve the real next-billing date up front so the review
                     // sheet can show it (and the already-passed prompt) instead of
@@ -560,7 +700,9 @@ export function BankImportScreen() {
                         alreadyPassedThisPeriod: schedule.alreadyPassedThisPeriod,
                         lastOccurrenceDate: schedule.lastOccurrenceDate,
                         includePassedCharge: false,
-                        keep: true,
+                        // An unconfirmed match is opt-IN: we never quietly add a
+                        // recurring payment we aren't sure recurs.
+                        keep: !base.provisional,
                         // The analysis response has no per-file attribution, so a
                         // paying account is only known when every uploaded
                         // statement maps to the same one — resolved at apply time.
@@ -645,10 +787,30 @@ export function BankImportScreen() {
                 setWarnings(data.analysis.warnings || []);
                 setMonthlyIncomeEstimate(effectiveIncome > 0 ? effectiveIncome : aiIncomeEstimate);
                 setExpandedBucket(null);
+
+                // What the batch actually covered. Additive server field — absent
+                // on an older build, which simply renders no chip.
+                const range = (data.analysis as any).date_range;
+                const hadScreenshots = screenshots.length > 0;
+                if (range && typeof range.from === 'string' && typeof range.to === 'string') {
+                    setCoverage({ from: range.from, to: range.to, fromScreenshots: hadScreenshots });
+                }
+
+                track('statement_scan_completed', {
+                    files: uploadedFiles.length,
+                    screenshots: screenshots.length,
+                    months_covered: Number(rawAnalysis.months_covered) || 0,
+                    transaction_count: Number(rawAnalysis.transaction_count) || 0,
+                });
+
+                // Screenshots are memory-only — drop them the moment the
+                // analysis they were picked for has landed.
+                setScreenshots([]);
                 reviewSheetRef.current?.expand();
 
                 // Increment the local scan counter now that analysis
                 // succeeded. Best-effort, never blocks the UI.
+                setScannedBefore(true);
                 if (scanCountKey) {
                     try {
                         const raw = await AsyncStorage.getItem(scanCountKey);
@@ -676,8 +838,12 @@ export function BankImportScreen() {
             const parsedError = await parseFunctionInvokeError(error, {
                 defaultMessage: 'Failed to analyse the statements.',
                 statusMessages: ANALYSIS_ERROR_MESSAGES,
+                overrideWithStatusMessageFor: [401, 402],
             });
-            if (parsedError.code === 'INVALID_PROVIDER_RESPONSE') {
+            track('statement_scan_failed', { code: parsedError.code ?? String(parsedError.status ?? 'unknown') });
+            if (isQuotaError(parsedError)) {
+                promptUpgrade(ANALYSIS_ERROR_MESSAGES[402]);
+            } else if (parsedError.code === 'INVALID_PROVIDER_RESPONSE') {
                 Alert.alert(
                     'Analysis Failed',
                     'Atlas couldn\'t read this statement cleanly. CSV exports work best; for PDFs, use an unlocked statement with selectable text.',
@@ -1190,6 +1356,26 @@ export function BankImportScreen() {
               )
         : null;
 
+    // Coverage chip — what window the screenshots actually spanned. Purely
+    // informational: it never blocks applying, it just tells the user how much
+    // statement the read stands on, and how to widen it.
+    const coverageLine =
+        coverage && coverage.fromScreenshots
+            ? translateUiString('Covered {from} – {to}')
+                  // FSI…PDI isolates: each date is one atomic bidi run, so the
+                  // en dash can't visually swap {from}/{to} inside RTL text
+                  // (same class of bug as the AED amount-range reversal).
+                  .replace('{from}', `\u2068${formatBillingDate(coverage.from)}\u2069`)
+                  .replace('{to}', `\u2068${formatBillingDate(coverage.to)}\u2069`)
+            : null;
+    const coverageIsThin = (() => {
+        if (!coverage) return false;
+        const from = new Date(`${coverage.from}T00:00:00`);
+        const to = new Date(`${coverage.to}T00:00:00`);
+        if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return false;
+        return (to.getTime() - from.getTime()) / 86_400_000 < 60;
+    })();
+
     // The delta chip is stated only when we genuinely hold a baseline — never
     // inferred from "this isn't the first scan". Onboarding seeds the baseline
     // from its own scan, so a user who scored there gets a chip (and the red
@@ -1319,12 +1505,18 @@ export function BankImportScreen() {
     const importAccountId = uniformImportAccountId(uploadedFiles, fileAccountMap);
     const importAccount = importAccountId ? accounts.find((a) => a.id === importAccountId) ?? null : null;
 
+    // One button, one count — screenshots and files are both just "items" to
+    // analyse, so the label never has to spell out a mixed batch.
+    const totalInputs = uploadedFiles.length + screenshots.length;
+    const analyseLabel = translateUiString(totalInputs === 1 ? 'Analyse {n} item' : 'Analyse {n} items')
+        .replace('{n}', String(totalInputs));
+
     return (
         <BottomSheetModalProvider>
             <ScrollView style={styles.container} contentContainerStyle={styles.content}>
                 <View style={styles.header}>
                     <Text style={styles.title}>Data Import</Text>
-                    <Text style={styles.subtitle}>Upload CSV or PDF statements for AI categorization</Text>
+                    <Text style={styles.subtitle}>Screenshot your bank app and Atlas does the rest</Text>
                 </View>
 
                 <View style={styles.securityCallout}>
@@ -1334,166 +1526,168 @@ export function BankImportScreen() {
                     </Text>
                 </View>
 
-                {isPro ? (
-                    /* ── Pro User: Multi-file upload UI ── */
-                    <>
-                        {/* Analysing overlay */}
-                        {isAnalyzing ? (
-                            <View style={styles.analyzingCard}>
-                                <LottieView
-                                    autoPlay
-                                    style={styles.lottieIcon}
-                                    source={require('../assets/animations/piggy-bank.json')}
-                                />
-                                <Text style={styles.analyzingText}>{analysisText}</Text>
-                                <Text style={styles.analyzingSubtext}>
-                                    This usually takes 10–20 seconds
-                                </Text>
-                            </View>
-                        ) : (
-                            <>
-                                {/* File list */}
-                                {uploadedFiles.length > 0 && (
-                                    <View style={styles.fileList}>
-                                        {uploadedFiles.map((file, idx) => (
-                                            <View key={file.name} style={styles.fileBlock}>
-                                                <View style={styles.fileRow}>
-                                                    <FileText color="#10B981" size={20} />
-                                                    <Text style={styles.fileName} numberOfLines={1}>
-                                                        {file.name}
-                                                    </Text>
-                                                    <DeleteButton
-                                                        onPress={() => handleRemoveFile(idx)}
-                                                        variant="bare"
-                                                        iconSize={18}
-                                                        style={styles.removeBtn}
-                                                        accessibilityLabel={`Remove ${file.name}`}
-                                                    />
-                                                </View>
-                                                {user ? (
-                                                    <View style={styles.filePickerRow}>
-                                                        <StatementAccountPicker
-                                                            accounts={accounts}
-                                                            selectedAccountId={fileAccountMap[file.name] ?? null}
-                                                            onSelect={(id) => handlePickAccountForFile(file.name, id)}
-                                                            onAccountCreated={(id) => { void handleAccountCreatedForFile(file.name, id); }}
-                                                            userId={user.id}
-                                                            defaultCurrency={currencyCode}
-                                                            label="Statement is from"
-                                                        />
-                                                    </View>
-                                                ) : null}
-                                            </View>
-                                        ))}
-                                        {accountsLoading ? (
-                                            <Text style={styles.accountsLoading}>Loading accounts…</Text>
-                                        ) : null}
-                                    </View>
-                                )}
-
-                                {/* Add Statement button */}
-                                <Pressable
-                                    style={[
-                                        styles.addFileBtn,
-                                        uploadedFiles.length >= MAX_FILES && styles.addFileBtnDisabled
-                                    ]}
-                                    onPress={handleAddFile}
-                                    disabled={uploadedFiles.length >= MAX_FILES}
-                                >
-                                    <Plus
-                                        color={uploadedFiles.length >= MAX_FILES ? '#555555' : '#10B981'}
-                                        size={22}
-                                    />
-                                    <Text style={[
-                                        styles.addFileBtnText,
-                                        uploadedFiles.length >= MAX_FILES && styles.addFileBtnTextDisabled
-                                    ]}>
-                                        {uploadedFiles.length === 0
-                                            ? 'Add Bank Statement (CSV or PDF)'
-                                            : uploadedFiles.length >= MAX_FILES
-                                                ? 'Maximum 3 statements reached'
-                                                : `Add Another Statement (${uploadedFiles.length}/${MAX_FILES})`}
-                                    </Text>
-                                </Pressable>
-
-                                <Text style={styles.uploadHint}>
-                                    Upload up to 3 bank statements. CSV files work best. PDF is also supported when the statement has selectable text.{'\n'}
-                                    <Text style={{ color: '#10B981' }}>💡 Tip: Scroll down to see results after analysis.</Text>
-                                </Text>
-
-                                {/* Analyse button */}
-                                {uploadedFiles.length > 0 && (
-                                    <Pressable
-                                        style={styles.analyseBtn}
-                                        onPress={handleAnalyse}
-                                    >
-                                        <UploadCloud color="#000000" size={20} />
-                                        <Text style={styles.analyseBtnText}>
-                                            Analyse {uploadedFiles.length} Statement{uploadedFiles.length > 1 ? 's' : ''}
-                                        </Text>
-                                    </Pressable>
-                                )}
-                            </>
-                        )}
-                    </>
+                {/* Analysing overlay */}
+                {isAnalyzing ? (
+                    <View style={styles.analyzingCard}>
+                        <LottieView
+                            autoPlay
+                            style={styles.lottieIcon}
+                            source={require('../assets/animations/piggy-bank.json')}
+                        />
+                        <Text style={styles.analyzingText}>{analysisText}</Text>
+                        <Text style={styles.analyzingSubtext}>
+                            This usually takes 10–20 seconds
+                        </Text>
+                    </View>
                 ) : (
-                    /* ── Free User: Locked state ── */
                     <>
-                        <View style={styles.uploadAreaWrapper}>
-                            <View style={styles.uploadArea}>
-                                <UploadCloud color="#333333" size={48} strokeWidth={1.5} />
-                                <Text style={styles.uploadTextLocked}>Upload Bank Statement</Text>
-                                <Text style={styles.uploadSubtext}>CSV/PDF supported · up to 3 files</Text>
-                            </View>
-                            <View style={StyleSheet.absoluteFill} pointerEvents="none">
-                                <BlurView intensity={80} tint="dark" style={styles.blurOverlay} />
-                                <View style={styles.lockedContent}>
-                                    <Lock color="#FBBF24" size={32} />
-                                    <View style={styles.proBadge}>
-                                        <Text style={styles.proBadgeText}>Stash Pro</Text>
-                                    </View>
-                                    <Text style={styles.lockedTitle}>Advanced Import</Text>
-                                    <Text style={styles.lockedSubtitle}>
-                                        Upgrade to import up to 3 statements, auto-detect subscriptions, and get a personalised AI budget.
-                                    </Text>
+                        {/* ── PRIMARY: screenshots straight from the banking app.
+                            No export, no download, no desktop detour — this is
+                            the path almost everyone can actually complete. ── */}
+                        <View style={styles.scanCard}>
+                            <Text style={styles.scanTitle}>Scan your banking app</Text>
+                            <Text style={styles.scanSubtitle}>
+                                Screenshot your transactions list — no exports, no downloads
+                            </Text>
+
+                            <Pressable style={styles.scanBtn} onPress={handleAddScreenshots}>
+                                <Camera color="#000000" size={20} />
+                                <Text style={styles.scanBtnText}>Add screenshots</Text>
+                            </Pressable>
+
+                            {screenshots.length > 0 ? (
+                                <View style={styles.thumbRow}>
+                                    {screenshots.map((shot, idx) => (
+                                        <View key={shot.uri} style={styles.thumbWrap}>
+                                            <Image source={{ uri: shot.uri }} style={styles.thumb} />
+                                            <Pressable
+                                                style={styles.thumbRemove}
+                                                onPress={() => handleRemoveScreenshot(idx)}
+                                                hitSlop={8}
+                                                accessibilityRole="button"
+                                                accessibilityLabel={translateUiString('Remove screenshot')}
+                                            >
+                                                <X color="#FFFFFF" size={12} />
+                                            </Pressable>
+                                        </View>
+                                    ))}
                                 </View>
-                            </View>
+                            ) : (
+                                /* Coaching only while the tray is empty — once
+                                   there are thumbnails the user has clearly got it. */
+                                <View style={styles.coachList}>
+                                    <View style={styles.coachRow}>
+                                        <Smartphone color="#10B981" size={14} />
+                                        <Text style={styles.coachText}>Open your banking app</Text>
+                                    </View>
+                                    <View style={styles.coachRow}>
+                                        <Camera color="#10B981" size={14} />
+                                        <Text style={styles.coachText}>
+                                            Screenshot your recent transactions — scroll and take a few
+                                        </Text>
+                                    </View>
+                                    <View style={styles.coachRow}>
+                                        <FolderOpen color="#10B981" size={14} />
+                                        <Text style={styles.coachText}>
+                                            They&apos;re in your Photos &apos;Screenshots&apos; album
+                                        </Text>
+                                    </View>
+                                </View>
+                            )}
                         </View>
 
-                        <Pressable
-                            style={styles.upgradeBtn}
-                            onPress={async () => {
-                                try {
-                                    const offering = await getCurrentOffering();
-                                    if (!offering) {
-                                        Alert.alert('Not available', 'Purchases are not available right now. Please try again later.');
-                                        return;
-                                    }
-                                    const pkg = offering.availablePackages[0];
-                                    if (!pkg) {
-                                        Alert.alert('Not available', 'No subscription packages found.');
-                                        return;
-                                    }
-                                    const result = await purchasePackage(pkg);
-                                    if (result.userCancelled) return;
-                                    if (result.success && result.isPro) {
-                                        const { isPro: refreshedIsPro } = await getSubscriptionStatus({ forceSync: true });
-                                        setIsPro(refreshedIsPro);
-                                        // Full-screen celebration replaces the old alert. This
-                                        // upsell is inline (no modal to dismiss), so it can fire
-                                        // straight away. No `arm` — this path never reads an
-                                        // offering variant.
-                                        void emitProWelcome({ trigger: 'purchase' });
-                                    } else if (result.error) {
-                                        Alert.alert('Purchase failed', result.error);
-                                    }
-                                } catch (e: any) {
-                                    Alert.alert('Error', e.message || 'Something went wrong.');
-                                }
-                            }}
-                        >
-                            <Text style={styles.upgradeBtnText}>Upgrade to Stash Pro</Text>
-                        </Pressable>
+                        {/* ── SECONDARY: the CSV/PDF path, intact but quieter ── */}
+                        <View style={styles.altSection}>
+                            <Text style={styles.altHeading}>Have a CSV or PDF statement?</Text>
+
+                            {/* File list */}
+                            {uploadedFiles.length > 0 && (
+                                <View style={styles.fileList}>
+                                    {uploadedFiles.map((file, idx) => (
+                                        <View key={file.name} style={styles.fileBlock}>
+                                            <View style={styles.fileRow}>
+                                                <FileText color="#10B981" size={20} />
+                                                <Text style={styles.fileName} numberOfLines={1}>
+                                                    {file.name}
+                                                </Text>
+                                                <DeleteButton
+                                                    onPress={() => handleRemoveFile(idx)}
+                                                    variant="bare"
+                                                    iconSize={18}
+                                                    style={styles.removeBtn}
+                                                    accessibilityLabel={`Remove ${file.name}`}
+                                                />
+                                            </View>
+                                            {user ? (
+                                                <View style={styles.filePickerRow}>
+                                                    <StatementAccountPicker
+                                                        accounts={accounts}
+                                                        selectedAccountId={fileAccountMap[file.name] ?? null}
+                                                        onSelect={(id) => handlePickAccountForFile(file.name, id)}
+                                                        onAccountCreated={(id) => { void handleAccountCreatedForFile(file.name, id); }}
+                                                        userId={user.id}
+                                                        defaultCurrency={currencyCode}
+                                                        label="Statement is from"
+                                                    />
+                                                </View>
+                                            ) : null}
+                                        </View>
+                                    ))}
+                                    {accountsLoading ? (
+                                        <Text style={styles.accountsLoading}>Loading accounts…</Text>
+                                    ) : null}
+                                </View>
+                            )}
+
+                            {/* Add Statement button */}
+                            <Pressable
+                                style={[
+                                    styles.addFileBtn,
+                                    uploadedFiles.length >= MAX_FILES && styles.addFileBtnDisabled
+                                ]}
+                                onPress={handleAddFile}
+                                disabled={uploadedFiles.length >= MAX_FILES}
+                            >
+                                <Plus
+                                    color={uploadedFiles.length >= MAX_FILES ? '#555555' : '#6B7280'}
+                                    size={18}
+                                />
+                                <Text style={[
+                                    styles.addFileBtnText,
+                                    uploadedFiles.length >= MAX_FILES && styles.addFileBtnTextDisabled
+                                ]}>
+                                    {uploadedFiles.length === 0
+                                        ? 'Add Bank Statement (CSV or PDF)'
+                                        : uploadedFiles.length >= MAX_FILES
+                                            ? 'Maximum 3 statements reached'
+                                            : `Add Another Statement (${uploadedFiles.length}/${MAX_FILES})`}
+                                </Text>
+                            </Pressable>
+
+                            <Text style={styles.uploadHint}>
+                                Upload up to 3 bank statements. CSV files work best. PDF is also supported when the statement has selectable text.
+                            </Text>
+                        </View>
+
+                        {/* Analyse button — counts BOTH input kinds. */}
+                        {totalInputs > 0 && (
+                            <Pressable
+                                style={styles.analyseBtn}
+                                onPress={handleAnalyse}
+                            >
+                                <UploadCloud color="#000000" size={20} />
+                                <Text style={styles.analyseBtnText}>{analyseLabel}</Text>
+                            </Pressable>
+                        )}
+
+                        {/* The quota lives on the server; all this says is that
+                            starting costs nothing. Hidden once local evidence
+                            says this user has scanned (or hit the wall) before —
+                            promising "free" to someone the server will 402 is
+                            worse than saying nothing. */}
+                        {isPro === false && !scannedBefore && (
+                            <Text style={styles.freeScanNote}>First scans are free — no card needed.</Text>
+                        )}
                     </>
                 )}
 
@@ -1510,6 +1704,20 @@ export function BankImportScreen() {
             >
                 <BottomSheetScrollView contentContainerStyle={styles.sheetContent}>
                     <Text style={styles.sheetTitle}>Review Analysis</Text>
+
+                    {/* Coverage — how wide a window this read stands on, and
+                        the one thing the user can do to widen it. Informational
+                        only: it never gates applying. */}
+                    {coverageLine && (
+                        <View style={importStyles.coverageCard}>
+                            <Text style={importStyles.coverageText}>{coverageLine}</Text>
+                            {coverageIsThin && (
+                                <Text style={importStyles.coverageHint}>
+                                    Scroll back further in your bank app and rescan to sharpen this.
+                                </Text>
+                            )}
+                        </View>
+                    )}
 
                     {/* Duplicate-subscription heads-up — the same signal as the
                         popup, kept visible so it isn't missed. */}
@@ -1600,6 +1808,11 @@ export function BankImportScreen() {
                                     <View style={styles.subInfo}>
                                         <View style={importStyles.subNameRow}>
                                             <Text style={styles.subName}>{sub.name}</Text>
+                                            {sub.provisional && (
+                                                <View style={importStyles.provisionalTag}>
+                                                    <Text style={importStyles.provisionalTagText}>Likely — confirm?</Text>
+                                                </View>
+                                            )}
                                             {(sub.duplicate_count ?? 0) >= 2 && (
                                                 <View style={importStyles.dupTag}>
                                                     <Text style={importStyles.dupTagText}>×{sub.duplicate_count} duplicate</Text>
@@ -1818,82 +2031,6 @@ const styles = StyleSheet.create({
         color: '#A7F3D0',
         fontFamily: 'Inter_400Regular',
     },
-    uploadAreaWrapper: {
-        borderRadius: 24,
-        overflow: 'hidden',
-        borderWidth: 2,
-        borderColor: '#222222',
-        borderStyle: 'dashed',
-        backgroundColor: '#1F2937',
-    },
-    uploadArea: {
-        padding: 40,
-        alignItems: 'center',
-        justifyContent: 'center',
-        minHeight: 300,
-    },
-    uploadAreaLocked: {
-        opacity: 0.3,
-    },
-    uploadText: {
-        marginTop: 16,
-        fontSize: 18,
-        fontWeight: '600',
-        color: '#FFFFFF',
-        fontFamily: 'Inter_600SemiBold',
-    },
-    uploadTextLocked: {
-        color: '#666666',
-    },
-    uploadSubtext: {
-        marginTop: 8,
-        fontSize: 14,
-        color: '#666666',
-        fontFamily: 'Inter_400Regular',
-    },
-    blurOverlay: {
-        ...StyleSheet.absoluteFillObject,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    lockedContent: {
-        position: 'absolute',
-        top: 0,
-        left: 0,
-        right: 0,
-        bottom: 0,
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: 20,
-    },
-    proBadge: {
-        backgroundColor: 'rgba(251, 191, 36, 0.2)',
-        paddingHorizontal: 12,
-        paddingVertical: 4,
-        borderRadius: 12,
-        marginVertical: 12,
-        borderWidth: 1,
-        borderColor: 'rgba(251, 191, 36, 0.5)',
-    },
-    proBadgeText: {
-        color: '#FBBF24',
-        fontSize: 12,
-        fontWeight: '700',
-        fontFamily: 'Inter_700Bold',
-    },
-    lockedTitle: {
-        fontSize: 20,
-        fontWeight: '700',
-        color: '#FFFFFF',
-        fontFamily: 'Inter_700Bold',
-        marginBottom: 8,
-    },
-    lockedSubtitle: {
-        fontSize: 14,
-        color: '#AAAAAA',
-        textAlign: 'center',
-        fontFamily: 'Inter_400Regular',
-    },
     analyzingContainer: {
         alignItems: 'center',
         justifyContent: 'center',
@@ -1908,19 +2045,6 @@ const styles = StyleSheet.create({
         color: '#10B981',
         fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
-    },
-    upgradeBtn: {
-        backgroundColor: '#FBBF24',
-        padding: 16,
-        borderRadius: 12,
-        alignItems: 'center',
-        marginTop: 20,
-    },
-    upgradeBtnText: {
-        color: '#000000',
-        fontSize: 16,
-        fontWeight: '700',
-        fontFamily: 'Inter_700Bold',
     },
     bottomSheetBackground: {
         backgroundColor: '#1F2937',
@@ -2021,6 +2145,111 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_400Regular',
         marginTop: 8,
     },
+    // ── Primary screenshot card ──
+    scanCard: {
+        backgroundColor: '#1F2937',
+        borderRadius: 20,
+        borderWidth: 1,
+        borderColor: 'rgba(16, 185, 129, 0.35)',
+        padding: 20,
+        marginBottom: 24,
+    },
+    scanTitle: {
+        fontSize: 20,
+        fontWeight: '700',
+        color: '#FFFFFF',
+        fontFamily: 'Inter_700Bold',
+        marginBottom: 6,
+    },
+    scanSubtitle: {
+        fontSize: 14,
+        lineHeight: 20,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_400Regular',
+        marginBottom: 16,
+    },
+    scanBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: '#10B981',
+        borderRadius: 14,
+        padding: 16,
+        gap: 10,
+    },
+    scanBtnText: {
+        fontSize: 16,
+        color: '#000000',
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
+    },
+    // Thumbnail tray. Wraps rather than scrolling horizontally — a nested
+    // horizontal ScrollView inside this screen's vertical one swallows drags.
+    thumbRow: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 10,
+        marginTop: 16,
+    },
+    thumbWrap: {
+        width: 56,
+        height: 72,
+    },
+    thumb: {
+        width: 56,
+        height: 72,
+        borderRadius: 8,
+        backgroundColor: '#111827',
+    },
+    thumbRemove: {
+        position: 'absolute',
+        top: -6,
+        right: -6,
+        width: 20,
+        height: 20,
+        borderRadius: 10,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: '#111827',
+        borderWidth: 1,
+        borderColor: '#374151',
+    },
+    coachList: {
+        marginTop: 16,
+        gap: 10,
+    },
+    coachRow: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        gap: 10,
+    },
+    coachText: {
+        flex: 1,
+        fontSize: 13,
+        lineHeight: 18,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_400Regular',
+    },
+    // ── Secondary CSV/PDF section, deliberately quieter than the card above ──
+    altSection: {
+        borderTopWidth: 1,
+        borderTopColor: '#2D3748',
+        paddingTop: 20,
+    },
+    altHeading: {
+        fontSize: 14,
+        color: '#9CA3AF',
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+        marginBottom: 12,
+    },
+    freeScanNote: {
+        fontSize: 13,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_400Regular',
+        textAlign: 'center',
+        marginTop: 12,
+    },
     fileList: {
         backgroundColor: '#1F2937',
         borderRadius: 16,
@@ -2060,25 +2289,26 @@ const styles = StyleSheet.create({
     removeBtn: {
         padding: 4,
     },
+    // Secondary now: no green, no dashed emphasis — the screenshot card above
+    // is the primary action and has to stay visually louder than this.
     addFileBtn: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
-        borderWidth: 2,
-        borderColor: '#10B981',
-        borderStyle: 'dashed',
-        borderRadius: 14,
-        padding: 18,
-        gap: 10,
-        backgroundColor: 'rgba(16, 185, 129, 0.05)',
+        borderWidth: 1,
+        borderColor: '#374151',
+        borderRadius: 12,
+        padding: 14,
+        gap: 8,
+        backgroundColor: 'transparent',
     },
     addFileBtnDisabled: {
         borderColor: '#333333',
         backgroundColor: 'transparent',
     },
     addFileBtnText: {
-        fontSize: 15,
-        color: '#10B981',
+        fontSize: 14,
+        color: '#9CA3AF',
         fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
     },
@@ -2232,6 +2462,45 @@ const importStyles = StyleSheet.create({
         fontSize: 11,
         fontWeight: '700',
         fontFamily: 'Inter_600SemiBold',
+    },
+    // Unconfirmed recurrence — quieter than the duplicate tag: this is a
+    // question to the user, not a warning about their money.
+    provisionalTag: {
+        backgroundColor: 'rgba(148, 163, 184, 0.15)',
+        borderWidth: 1,
+        borderColor: 'rgba(148, 163, 184, 0.4)',
+        borderRadius: 6,
+        paddingHorizontal: 7,
+        paddingVertical: 2,
+    },
+    provisionalTagText: {
+        color: '#CBD5E1',
+        fontSize: 11,
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    // Coverage chip — informational, never a blocker.
+    coverageCard: {
+        backgroundColor: 'rgba(148, 163, 184, 0.08)',
+        borderWidth: 1,
+        borderColor: 'rgba(148, 163, 184, 0.2)',
+        borderRadius: 12,
+        paddingVertical: 10,
+        paddingHorizontal: 12,
+        marginBottom: 16,
+        gap: 4,
+    },
+    coverageText: {
+        fontSize: 13,
+        color: '#E5E7EB',
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    coverageHint: {
+        fontSize: 12,
+        lineHeight: 17,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_400Regular',
     },
     // Recent Activity backfill card
     backfillCard: {
