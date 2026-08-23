@@ -30,10 +30,25 @@ function getCorsHeaders(req?: Request) {
 
 /** Maximum allowed size per file (10 MB) */
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
+/** Maximum base64 chars per screenshot (~5.25 MB binary). MUST match the
+ *  client cap (MAX_IMAGE_B64_CHARS in lib/scanTransactions.ts) — a stricter
+ *  server would reject images the picker already accepted. */
+const MAX_IMAGE_B64_CHARS = 7_000_000;
+/** Aggregate base64 chars across all screenshots in one request. Gemini's
+ *  inline-part request ceiling is ~20 MB; 24M chars ≈ 18 MB leaves headroom
+ *  for the prompt and PDFs. Without this, 6 near-cap images would produce an
+ *  opaque provider 400 instead of a clear client-facing error. */
+const MAX_IMAGES_TOTAL_B64_CHARS = 24_000_000;
+/** Screenshots accepted per request — 6 covers a full scroll of a list. */
+const MAX_IMAGES = 6;
+/** Image formats the multimodal path accepts. Anything else is a 400. */
+const ALLOWED_IMAGE_MIME = /^image\/(jpeg|jpg|png|webp|heic|heif)$/;
 const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
-// Free statement scans allowed while has_completed_onboarding is false.
-// Small (>1) to absorb honest retries on unreadable files; the counter is
-// incremented BEFORE the Gemini call so failures also consume allowance.
+// Free statement scans every user gets before the Pro gate. Decision
+// 2026-08-23: these are lifetime FIRST scans for ALL users, not an
+// onboarding-only window — the first analyses sell the feature. Small (>1) to
+// absorb honest retries on unreadable files; the counter is incremented BEFORE
+// the Gemini call so failures also consume allowance.
 const ONBOARDING_FREE_SCANS = 3;
 
 // NOTE: the 0–100 Spending Score is computed CLIENT-SIDE via
@@ -119,7 +134,18 @@ function buildGeminiError(error: unknown) {
 // ── Gemini SDK helper ──────────────────────────────────────────────────────
 // Uses the same SDK-backed model path as gemini-proxy so statement analysis
 // and chat run against the same provider surface.
-async function callGemini(prompt: string, pdfBase64List: string[] = [], maxOutputTokens = 8192): Promise<string> {
+/**
+ * One inline multimodal attachment — a statement PDF or a phone screenshot of
+ * a banking app. Both ride the same Gemini inlineData path; only the mime
+ * type differs.
+ */
+interface MediaPart {
+    /** base64 payload, no data: prefix. */
+    data: string;
+    mimeType: string;
+}
+
+async function callGemini(prompt: string, mediaParts: MediaPart[] = [], maxOutputTokens = 8192): Promise<string> {
     const apiKey = Deno.env.get('GEMINI_API_KEY');
     if (!apiKey) {
         throw new FunctionHttpError(
@@ -132,11 +158,11 @@ async function callGemini(prompt: string, pdfBase64List: string[] = [], maxOutpu
     const genAI = new GoogleGenerativeAI(apiKey);
     const model = genAI.getGenerativeModel({ model: DEFAULT_GEMINI_MODEL });
     const parts: any[] = [{ text: prompt }];
-    for (const b64 of pdfBase64List) {
+    for (const media of mediaParts) {
         parts.push({
             inlineData: {
-                mimeType: 'application/pdf',
-                data: b64,
+                mimeType: media.mimeType,
+                data: media.data,
             },
         });
     }
@@ -144,8 +170,8 @@ async function callGemini(prompt: string, pdfBase64List: string[] = [], maxOutpu
     try {
         console.log('[analyze-bank-statement] callGemini input', {
             promptChars: prompt.length,
-            pdfCount: pdfBase64List.length,
-            pdfBase64Chars: pdfBase64List.reduce((a, b) => a + b.length, 0),
+            mediaCount: mediaParts.length,
+            mediaBase64Chars: mediaParts.reduce((sum, media) => sum + media.data.length, 0),
         });
 
         const result = await model.generateContent({
@@ -549,6 +575,39 @@ function monthCountFor(transactions: ParsedTransaction[]): number {
     return Math.max(1, months.size);
 }
 
+/**
+ * Earliest / latest transaction date as YYYY-MM-DD, or null when nothing in
+ * the set carried a parseable date. Drives the client's coverage copy and the
+ * provisional flag below — a window shorter than one billing cycle cannot
+ * prove recurrence.
+ */
+function dateRangeFor(transactions: { date: Date | null }[]): { from: string; to: string } | null {
+    const times = transactions
+        .map((tx) => tx.date?.getTime())
+        .filter((time): time is number => typeof time === 'number' && Number.isFinite(time));
+    if (times.length === 0) return null;
+    return {
+        from: formatLocalDate(new Date(Math.min(...times))),
+        to: formatLocalDate(new Date(Math.max(...times))),
+    };
+}
+
+/** Days spanned by a date_range (same-day range = 0), or null if unparseable. */
+function dateRangeSpanDays(range: { from: string; to: string } | null): number | null {
+    if (!range) return null;
+    const from = new Date(`${range.from}T12:00:00`).getTime();
+    const to = new Date(`${range.to}T12:00:00`).getTime();
+    if (Number.isNaN(from) || Number.isNaN(to)) return null;
+    return Math.round((to - from) / 86_400_000);
+}
+
+// Two monthly cycles cannot fit into a shorter window, so anything narrower is
+// evidence of ONE charge repeated at most — recurrence stays unproven and the
+// subscription ships as provisional. Screenshots of a phone's transaction list
+// routinely cover only a couple of weeks, which is exactly the case this flag
+// exists for.
+const SUBSCRIPTION_CONFIRM_DAYS = 35;
+
 // detectFrequency / cadence & amount-stability checks live in
 // ../_shared/subscriptionDetection.ts (pure module, unit-tested by jest).
 
@@ -918,6 +977,9 @@ function buildDeterministicAnalysis(transactions: ParsedTransaction[], currencyS
         categoryTotals[tx.category] = (categoryTotals[tx.category] ?? 0) + Math.abs(tx.amount) / monthCount;
     }
 
+    // What the statement actually covered — feeds the client's coverage chip.
+    const dateRange = dateRangeFor(transactions);
+
     const groups = new Map<string, ParsedTransaction[]>();
     for (const tx of expenses) {
         const key = cleanMerchant(tx.merchant).toLowerCase();
@@ -955,6 +1017,13 @@ function buildDeterministicAnalysis(transactions: ParsedTransaction[], currencyS
             // CSV imports, where same-merchant charges get averaged into ONE row
             // — so without this the client could never recover the duplicate.
             const duplicateCount = (frequency === 'weekly' || frequency === 'biweekly') ? null : detectDuplicateCount(rows);
+            // This deterministic path only ever runs on pure CSV imports —
+            // screenshots always divert to the Gemini path. CSV statements
+            // keep their long-standing "detected = confirmed" behaviour, so
+            // provisional is unconditionally false here (a typical one-month
+            // export spans < 35 days and would otherwise flag every sub,
+            // regressing the import flow that already shipped).
+            const provisional = false;
             return {
                 name: cleanMerchant(name).replace(/\b\w/g, (c) => c.toUpperCase()),
                 amount: Math.round(avg * 100) / 100,
@@ -972,6 +1041,7 @@ function buildDeterministicAnalysis(transactions: ParsedTransaction[], currencyS
                 // one month (collapsed into this averaged row). The client's
                 // collectImportDuplicates folds it back into a duplicate warning.
                 duplicate_count: duplicateCount,
+                provisional,
             };
         })
         .filter((subscription): subscription is {
@@ -982,6 +1052,7 @@ function buildDeterministicAnalysis(transactions: ParsedTransaction[], currencyS
             last_transaction_date: string | null;
             billing_day: number | null;
             duplicate_count: number | null;
+            provisional: boolean;
         } => Boolean(subscription))
         .slice(0, 12);
 
@@ -1061,6 +1132,8 @@ function buildDeterministicAnalysis(transactions: ParsedTransaction[], currencyS
         // provisional presentation; never the maths.
         months_covered: monthCount,
         transaction_count: transactions.length,
+        // Earliest/latest dated transaction — null when no row carried a date.
+        date_range: dateRange,
         insights,
         warnings,
     };
@@ -1157,64 +1230,8 @@ Deno.serve(async (req: Request) => {
         }
 
         // ── 2. Parse request body ────────────────────────────────────────────
-        // Parsed BEFORE the Pro gate so the onboarding free-scan branch can see
-        // body.context. Old clients never send context and hit the Pro gate
-        // exactly as before — the reorder is behaviour-neutral for them.
         const body = await req.json();
 
-        // ── 1b. Gate: bank-statement analysis is a Pro-only feature, with ONE
-        // free-scan window during onboarding ─────────────────────────────────
-        // Client UI already gates this, but the anon key is extractable from
-        // release builds so we verify server-side too — otherwise anyone with
-        // a valid session could bypass the paywall and burn Gemini quota.
-        //
-        // Onboarding exception (feedback batch 2026-07-22): a user who has NOT
-        // completed onboarding gets up to ONBOARDING_FREE_SCANS free analyses
-        // (allowance covers honest retries on unreadable files). The counter is
-        // a service-role-only profiles column (no client grant), incremented
-        // BEFORE the Gemini call so failed parses still consume allowance —
-        // otherwise a looping client could burn quota on our key indefinitely.
-        // Once has_completed_onboarding flips true the window closes for good.
-        //
-        // reconcileProEntitlement is the shared gate: it trusts profiles.is_pro
-        // (written by revenuecat-webhook / stripe-webhook / cron) and, when that
-        // is still false, confirms directly against RevenueCat and backfills —
-        // so an entitled trial user whose INITIAL_PURCHASE webhook hasn't landed
-        // yet isn't wrongly rejected.
-        let usedFreeOnboardingScan = false;
-        if (body?.context === 'onboarding') {
-            const { data: prof } = await serviceClient
-                .from('profiles')
-                .select('has_completed_onboarding, onboarding_scan_count')
-                .eq('id', userId)
-                .single();
-            const scansUsed = Number(prof?.onboarding_scan_count ?? 0);
-            if (prof && !prof.has_completed_onboarding && scansUsed < ONBOARDING_FREE_SCANS) {
-                // Compare-and-swap increment: the .eq on the read value makes
-                // concurrent requests race for the same slot — exactly one wins,
-                // losers fall through to the Pro gate. Plain read-then-write
-                // would let parallel calls over-grant beyond the cap. (If the
-                // counter migration hasn't landed, the SELECT above errors →
-                // prof is null → fail-closed to the Pro gate, so deploy order
-                // is migration first, function second.)
-                const { data: bumped, error: countErr } = await serviceClient
-                    .from('profiles')
-                    .update({ onboarding_scan_count: scansUsed + 1 })
-                    .eq('id', userId)
-                    .eq('onboarding_scan_count', scansUsed)
-                    .select('id');
-                if (countErr) {
-                    console.warn('[analyze-bank-statement] onboarding_scan_count CAS failed:', countErr.message);
-                }
-                usedFreeOnboardingScan = !!bumped && bumped.length > 0;
-            }
-        }
-        if (!usedFreeOnboardingScan && !(await reconcileProEntitlement(serviceClient, userId))) {
-            return errorResponse(
-                req,
-                new FunctionHttpError(402, 'Pro subscription required', 'PRO_REQUIRED'),
-            );
-        }
         // Support both single file_text (legacy) and multiple file_texts array
         let fileTexts: string[] = [];
         if (body.file_texts && Array.isArray(body.file_texts)) {
@@ -1231,13 +1248,56 @@ Deno.serve(async (req: Request) => {
         // call entirely — the analysis call alone is several times faster.
         // Absent flag (old clients) keeps the field, as before.
         const wantItemized = body.include_itemized !== false;
+        // Phone screenshots of a banking app's transaction list, base64 with
+        // their own mime type. Overlapping scrolls are expected — the prompt
+        // tells the model to deduplicate rather than the client to crop.
+        const fileImages: MediaPart[] = [];
+        if (body.file_images !== undefined && body.file_images !== null) {
+            if (!Array.isArray(body.file_images)) {
+                return errorResponse(
+                    req,
+                    new FunctionHttpError(
+                        400,
+                        'file_images must be an array of { data, mimeType }.',
+                        'INVALID_REQUEST',
+                    ),
+                );
+            }
+            // Cap first, validate second — an over-long array is trimmed, not
+            // rejected, so a chatty client still gets an analysis.
+            for (const entry of body.file_images.slice(0, MAX_IMAGES)) {
+                const data = (entry as any)?.data;
+                const mimeType = (entry as any)?.mimeType;
+                if (typeof data !== 'string' || data.length === 0) {
+                    return errorResponse(
+                        req,
+                        new FunctionHttpError(
+                            400,
+                            'Each file_images entry needs a non-empty base64 data string.',
+                            'INVALID_REQUEST',
+                        ),
+                    );
+                }
+                if (typeof mimeType !== 'string' || !ALLOWED_IMAGE_MIME.test(mimeType)) {
+                    return errorResponse(
+                        req,
+                        new FunctionHttpError(
+                            400,
+                            'Unsupported screenshot format. Use JPEG, PNG, WebP or HEIC.',
+                            'INVALID_REQUEST',
+                        ),
+                    );
+                }
+                fileImages.push({ data, mimeType });
+            }
+        }
 
-        if (fileTexts.length === 0 && filePdfs.length === 0) {
+        if (fileTexts.length === 0 && filePdfs.length === 0 && fileImages.length === 0) {
             return errorResponse(
                 req,
                 new FunctionHttpError(
                     400,
-                    'Missing or invalid file_text(s) or file_pdfs in request body',
+                    'Missing or invalid file_text(s), file_pdfs or file_images in request body',
                     'INVALID_REQUEST',
                 ),
             );
@@ -1262,6 +1322,22 @@ Deno.serve(async (req: Request) => {
                 );
             }
         }
+        let imagesTotalB64 = 0;
+        for (let i = 0; i < fileImages.length; i++) {
+            if (fileImages[i].data.length > MAX_IMAGE_B64_CHARS) {
+                return errorResponse(
+                    req,
+                    new FunctionHttpError(400, `Screenshot ${i + 1} exceeds the 5 MB size limit.`, 'FILE_TOO_LARGE'),
+                );
+            }
+            imagesTotalB64 += fileImages[i].data.length;
+        }
+        if (imagesTotalB64 > MAX_IMAGES_TOTAL_B64_CHARS) {
+            return errorResponse(
+                req,
+                new FunctionHttpError(400, 'Screenshots are too large in total. Remove one or two and try again.', 'FILE_TOO_LARGE'),
+            );
+        }
 
         // ── 3. Check text files for binary/PDF content ───────────────────────
         for (let i = 0; i < fileTexts.length; i++) {
@@ -1277,7 +1353,7 @@ Deno.serve(async (req: Request) => {
             }
         }
 
-        // ── 4. Fetch user currency (skip Pro gate — client already checks) ──
+        // ── 4. Fetch user currency ──────────────────────────────────────────
         const { data: profile } = await serviceClient
             .from('profiles')
             .select('currency_symbol')
@@ -1302,8 +1378,8 @@ Deno.serve(async (req: Request) => {
             }
         }
 
-        // If no text content AND no PDFs, bail
-        if (allReadableTexts.length === 0 && filePdfs.length === 0) {
+        // If no text content AND no PDFs AND no screenshots, bail
+        if (allReadableTexts.length === 0 && filePdfs.length === 0 && fileImages.length === 0) {
             return errorResponse(
                 req,
                 new FunctionHttpError(
@@ -1315,10 +1391,73 @@ Deno.serve(async (req: Request) => {
         }
         const readableText = allReadableTexts.length > 0 ? allReadableTexts.join('\n\n') : '';
 
+        // ── 1b. Gate: bank-statement analysis is a Pro-only feature, after a
+        // lifetime allowance of free scans ───────────────────────────────────
+        // Client UI already gates this, but the anon key is extractable from
+        // release builds so we verify server-side too — otherwise anyone with
+        // a valid session could bypass the paywall and burn Gemini quota.
+        //
+        // Free scans (decision 2026-08-23: free first scans, then Pro gate):
+        // EVERY user gets up to ONBOARDING_FREE_SCANS analyses, lifetime, at
+        // any point — not only while onboarding is incomplete. The allowance
+        // also covers honest retries on unreadable files. The counter is a
+        // service-role-only profiles column (no client grant), incremented
+        // AFTER request validation (malformed/oversized uploads never spend a
+        // slot) but BEFORE the Gemini call, so failed parses still consume
+        // allowance — otherwise a looping client could burn quota on our key
+        // indefinitely.
+        // Once the counter reaches the cap the Pro gate applies for good.
+        //
+        // ORDER MATTERS: the Pro check runs FIRST. Pro scans must never touch
+        // the free counter — otherwise a Pro user's first three scans would
+        // silently spend the lifetime allowance, and if they later churn they'd
+        // arrive at the paywall with the free tier already consumed. The
+        // counter is reserved for scans that only the free allowance permits.
+        //
+        // reconcileProEntitlement is the shared gate: it trusts profiles.is_pro
+        // (written by revenuecat-webhook / stripe-webhook / cron) and, when that
+        // is still false, confirms directly against RevenueCat and backfills —
+        // so an entitled trial user whose INITIAL_PURCHASE webhook hasn't landed
+        // yet isn't wrongly rejected.
+        let usedFreeOnboardingScan = false;
+        if (!(await reconcileProEntitlement(serviceClient, userId))) {
+            const { data: prof } = await serviceClient
+                .from('profiles')
+                .select('onboarding_scan_count')
+                .eq('id', userId)
+                .single();
+            const scansUsed = Number(prof?.onboarding_scan_count ?? 0);
+            if (prof && scansUsed < ONBOARDING_FREE_SCANS) {
+                // Compare-and-swap increment: the .eq on the read value makes
+                // concurrent requests race for the same slot — exactly one wins,
+                // losers fall through to the Pro gate. Plain read-then-write
+                // would let parallel calls over-grant beyond the cap. (If the
+                // counter migration hasn't landed, the SELECT above errors →
+                // prof is null → fail-closed to the Pro gate, so deploy order
+                // is migration first, function second.)
+                const { data: bumped, error: countErr } = await serviceClient
+                    .from('profiles')
+                    .update({ onboarding_scan_count: scansUsed + 1 })
+                    .eq('id', userId)
+                    .eq('onboarding_scan_count', scansUsed)
+                    .select('id');
+                if (countErr) {
+                    console.warn('[analyze-bank-statement] onboarding_scan_count CAS failed:', countErr.message);
+                }
+                usedFreeOnboardingScan = !!bumped && bumped.length > 0;
+            }
+            if (!usedFreeOnboardingScan) {
+                return errorResponse(
+                    req,
+                    new FunctionHttpError(402, 'Pro subscription required', 'PRO_REQUIRED'),
+                );
+            }
+        }
+
         // CSV exports should not depend on an AI provider response at all. If
         // we can parse transaction rows locally, return a deterministic
         // analysis immediately and reserve Gemini for PDFs / unreadable text.
-        if (filePdfs.length === 0 && parsedTransactions.length > 0) {
+        if (filePdfs.length === 0 && fileImages.length === 0 && parsedTransactions.length > 0) {
             console.log('[analyze-bank-statement] using deterministic CSV analysis', {
                 fileCount: fileTexts.length,
                 transactionCount: parsedTransactions.length,
@@ -1332,7 +1471,22 @@ Deno.serve(async (req: Request) => {
         }
 
         // ── 6. GEMINI AI ANALYSIS ────────────────────────────────────────────
-        const fileCount = fileTexts.length + filePdfs.length;
+        const fileCount = fileTexts.length + filePdfs.length + fileImages.length;
+        // Everything that rides Gemini's inline multimodal path, in a stable
+        // order: statement PDFs first, then screenshots.
+        const geminiMedia: MediaPart[] = [
+            ...filePdfs.map((data) => ({ data, mimeType: 'application/pdf' })),
+            ...fileImages,
+        ];
+        // Screenshot-specific reading rules. Only appended when images are
+        // present — every extra line costs output-budget headroom.
+        const screenshotGuidance = fileImages.length > 0
+            ? `\nThe attached image(s) are PHONE SCREENSHOTS of a banking app's transaction list. Read them by these rules:
+- Screenshots may OVERLAP (the same scroll captured twice). DEDUPLICATE: the same date + merchant + amount appearing in more than one screenshot is ONE transaction, count it once.
+- Ignore running-balance columns, "Pending" section headers, account balance headers and UI chrome (tabs, search bars, buttons).
+- Extract settled transaction rows only — unless a row is clearly a real pending card transaction, in which case include it with the date shown.
+- A date shown without a year is the MOST RECENT occurrence of that date.`
+            : '';
         const prompt = `You are an expert financial analyst. Analyze ${fileCount > 1 ? `these ${fileCount} bank statements` : 'this bank statement'} and provide a deeply personalised financial analysis.
 
 TASKS:
@@ -1384,7 +1538,7 @@ IMPORTANT BUDGET RULE: The total suggested_budget (needs + wants + savings) must
 CRITICAL DATE RULE: For every subscription you MUST set last_transaction_date and next_due_date based on the REAL transaction dates you read in the statement. Never set them all to the same value. Never default to the 1st of the month. If a subscription's most recent transaction is dated 2026-03-15, its next_due_date for a monthly cycle is 2026-04-15 — not 2026-04-01.
 
 Use ${currencySymbol} as the currency symbol. Average figures across all statements if multiple provided.
-${filePdfs.length > 0 ? `\nThe bank statement PDF(s) are attached as inline data — read the transaction rows directly from them.` : ''}
+${filePdfs.length > 0 ? `\nThe bank statement PDF(s) are attached as inline data — read the transaction rows directly from them.` : ''}${screenshotGuidance}
 ${readableText ? `\nTRANSACTION DATA (text/CSV):\n${readableText}` : ''}
 
 Use ONLY these category names: Food, Transport, Housing, Bills, Shopping, Entertainment, Health, Subscriptions, Savings, Other. Do not invent other category names.
@@ -1437,29 +1591,30 @@ RULES:
 
 RESPOND IN VALID JSON ONLY, exactly this shape — an array per row, no objects, no other keys:
 {"rows":[["2026-03-15","Tesco",42.10,"e","Food"],["2026-03-14","Acme Ltd Salary",2100.00,"i","Income"]]}
-${filePdfs.length > 0 ? '\nThe bank statement PDF(s) are attached as inline data — read the transaction rows directly from them.' : ''}
+${filePdfs.length > 0 ? '\nThe bank statement PDF(s) are attached as inline data — read the transaction rows directly from them.' : ''}${screenshotGuidance}
 ${readableText ? `\nTRANSACTION DATA (text/CSV):\n${readableText}` : ''}`;
 
-        // Pass PDFs as multimodal inline data; text content is embedded in the prompt
+        // Pass PDFs/screenshots as multimodal inline data; text content is embedded in the prompt
         console.log('[analyze-bank-statement] pre-call sizes', {
             fileCount,
             promptChars: prompt.length,
             readableTextChars: readableText.length,
             pdfCount: filePdfs.length,
-            pdfByteCount: filePdfs.reduce((a, b) => a + Math.floor(b.length * 0.75), 0),
+            imageCount: fileImages.length,
+            mediaByteCount: geminiMedia.reduce((a, m) => a + Math.floor(m.data.length * 0.75), 0),
             needItemizedCall,
         });
         let rawResponse: string;
         // Resolves to null on skip OR on failure — the backfill offer is a
         // nice-to-have, never worth failing (or slowing) the analysis for.
         const itemizedPromise: Promise<string | null> = needItemizedCall
-            ? callGemini(itemizedPrompt, filePdfs, 8192).catch((err) => {
+            ? callGemini(itemizedPrompt, geminiMedia, 8192).catch((err) => {
                 console.warn('[analyze-bank-statement] itemized extraction failed (non-fatal):', err instanceof Error ? err.message : String(err));
                 return null;
             })
             : Promise.resolve(null);
         try {
-            rawResponse = await callGemini(prompt, filePdfs, 8192);
+            rawResponse = await callGemini(prompt, geminiMedia, 8192);
         } catch (providerErr) {
             if (parsedTransactions.length > 0 && !(providerErr instanceof FunctionHttpError && providerErr.code === 'RATE_LIMIT')) {
                 console.warn('[analyze-bank-statement] Gemini failed; using deterministic CSV fallback:', providerErr instanceof Error ? providerErr.message : String(providerErr));
@@ -1524,10 +1679,10 @@ months_covered is the real span of the transaction dates (decimal for partial mo
 
 Use ONLY these category names: Food, Transport, Housing, Bills, Shopping, Entertainment, Health, Subscriptions, Savings, Other.
 Use ${currencySymbol} as currency.
-${filePdfs.length > 0 ? 'Bank statement PDFs are attached — read them directly.' : ''}
+${filePdfs.length > 0 ? 'Bank statement PDFs are attached — read them directly.' : ''}${screenshotGuidance}
 ${readableText ? `\nTRANSACTION DATA:\n${readableText.slice(0, 4000)}` : ''}`;
 
-                    const retryRaw = await callGemini(fallbackPrompt, filePdfs);
+                    const retryRaw = await callGemini(fallbackPrompt, geminiMedia);
                     let retryJson = retryRaw.replace(/```json?\s*/g, '').replace(/```/g, '').trim();
                     const rfb = retryJson.indexOf('{');
                     const rlb = retryJson.lastIndexOf('}');
@@ -1761,8 +1916,55 @@ ${readableText ? `\nTRANSACTION DATA:\n${readableText.slice(0, 4000)}` : ''}`;
             }
             analysis.suggested_budget = rebuilt;
         }
+        // Evidence window for the response's date_range and the provisional
+        // flag. Real parsed rows when we have them (mixed CSV+screenshot runs);
+        // otherwise the itemized-extraction rows carry the statement's own
+        // dates — which is what makes the coverage chip work on screenshot
+        // runs at all. The model's months_covered is NEVER used here: it is
+        // the model's own guess, and this flag exists to avoid trusting one.
+        const itemizedDated: { date: Date | null }[] = Array.isArray(analysis.itemized_transactions)
+            ? (analysis.itemized_transactions as { date?: unknown }[]).map((row) => ({
+                date: typeof row?.date === 'string' ? new Date(`${row.date}T12:00:00`) : null,
+            }))
+            : [];
+        const analysisRange = parsedTransactions.length > 0
+            ? dateRangeFor(parsedTransactions)
+            : dateRangeFor(itemizedDated);
+        analysis.date_range = analysisRange;
+        const analysisSpanDays = dateRangeSpanDays(analysisRange);
+        // provisional is a SCREENSHOT-run concept: a phone capture spans days,
+        // not months, so recurrence needs the user's explicit confirmation.
+        // CSV and PDF statements keep their long-standing behaviour (detected
+        // = confirmed) — flagging them would regress every existing import to
+        // keep:false rows the user has to re-tick one by one.
+        const screenshotRun = fileImages.length > 0;
+        // Per-merchant charge counts over whichever dated rows we actually
+        // hold. Fuzzy containment both ways, same spirit as findMerchantRows.
+        const chargeCountFor = (name: string): number => {
+            const needle = cleanMerchant(String(name || '')).toLowerCase().trim();
+            if (!needle) return 0;
+            if (parsedTransactions.length > 0) {
+                return (findMerchantRows(name) ?? []).length;
+            }
+            let count = 0;
+            for (const row of (analysis.itemized_transactions as { merchant?: unknown }[] ?? [])) {
+                const key = cleanMerchant(String(row?.merchant ?? '')).toLowerCase().trim();
+                if (key && (key.includes(needle) || needle.includes(key))) count++;
+            }
+            return count;
+        };
         for (const sub of analysis.subscriptions) {
             (sub as Record<string, unknown>).monthly_amount = monthlyEquivalent(sub.amount, sub.frequency);
+            if (!screenshotRun) {
+                (sub as Record<string, unknown>).provisional = false;
+                continue;
+            }
+            // Recurrence is CONFIRMED only by two observed charges inside a
+            // window long enough to hold two monthly cycles. No measurable
+            // window (itemized skipped or dateless) → conservative true.
+            const tooFewCharges = chargeCountFor(String(sub?.name ?? '')) < 2;
+            const tooShortWindow = analysisSpanDays === null || analysisSpanDays < SUBSCRIPTION_CONFIRM_DAYS;
+            (sub as Record<string, unknown>).provisional = tooFewCharges || tooShortWindow;
         }
 
         // ── 7. RETURN ANALYSIS TO FRONTEND ───────────────────────────────────
