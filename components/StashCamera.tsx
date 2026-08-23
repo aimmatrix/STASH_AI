@@ -37,7 +37,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { accent, border, surface, text } from '../constants/designTokens';
-import { translateUiString } from '../lib/i18n/translationStore';
+import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 
 const t = translateUiString;
 
@@ -323,7 +323,14 @@ function LiveCamera({ module: cam, ...props }: StashCameraProps & { module: Came
     }
 
     // ── Framing ──────────────────────────────────────────────────────────────
-    const chipLabel = singleShot ? subject : `${subject} · ${t('page')} ${shots.length + 1}`;
+    // One template, not a translated fragment glued between two values — "page"
+    // does not sit in the same place in every language.
+    const chipLabel = singleShot
+        ? subject
+        : fillTokens(t('{subject} · page {n}'), {
+            '{subject}': subject,
+            '{n}': String(shots.length + 1),
+        });
 
     return (
         <View style={styles.screen} testID="stash-camera">
