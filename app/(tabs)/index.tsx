@@ -2847,13 +2847,13 @@ export default function DashboardScreen() {
                   <Timer size={13} color="#10B981" />
                   <Text style={[styles.importBtnText, { color: '#10B981' }]}>{t('runway_widget_title')}</Text>
                 </Pressable>
-                <Pressable style={styles.importPillBtn} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/scan-expenses' as Href); }} accessible={true} accessibilityRole="button" accessibilityLabel="Scan transaction screenshots">
+                <Pressable style={styles.importPillBtn} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/scan-expenses' as Href); }} accessible={true} accessibilityRole="button" accessibilityLabel="Scan today's transaction screenshots">
                   <ScanLine size={13} color="#10B981" />
-                  <Text style={[styles.importBtnText, { color: '#10B981' }]}>Scan</Text>
+                  <Text style={[styles.importBtnText, { color: '#10B981' }]}>Daily Scan</Text>
                 </Pressable>
-                <Pressable style={styles.importPillBtn} onPress={handleOpenImportSheet} accessible={true} accessibilityRole="button" accessibilityLabel="Import transaction history">
+                <Pressable style={styles.importPillBtn} onPress={handleOpenImportSheet} accessible={true} accessibilityRole="button" accessibilityLabel="Scan bank statement screenshots for a budget and subscriptions">
                   <Upload size={13} color="#9CA3AF" />
-                  <Text style={styles.importBtnText}>Import History</Text>
+                  <Text style={styles.importBtnText}>Scan Statement</Text>
                 </Pressable>
               </ScrollView>
             </View>

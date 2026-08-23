@@ -367,6 +367,22 @@ export default function ScanExpensesScreen() {
                         {!isOnline && (
                             <Text style={styles.offlineHint}>You’re offline — scanning needs a connection.</Text>
                         )}
+
+                        {/* This screen LOGS transactions. Building a budget and
+                            detecting subscriptions is the statement flow's job —
+                            cross-link so nobody scans here expecting that. */}
+                        <Pressable
+                            style={styles.statementLink}
+                            onPress={() => router.push('/import' as never)}
+                            accessibilityRole="button"
+                            accessibilityLabel="Scan a bank statement for a budget and subscription detection instead"
+                        >
+                            <Sparkles size={15} color={COLORS.emerald} />
+                            <View style={styles.statementLinkTextWrap}>
+                                <Text style={styles.statementLinkTitle}>After a budget or your subscriptions?</Text>
+                                <Text style={styles.statementLinkBody}>Scan statement screenshots instead — Atlas builds a budget and finds recurring payments.</Text>
+                            </View>
+                        </Pressable>
                     </ScrollView>
                 )}
 
@@ -757,6 +773,34 @@ const styles = StyleSheet.create({
         padding: 16,
         gap: 12,
         marginTop: 8,
+    },
+    statementLink: {
+        alignSelf: 'stretch',
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        gap: 10,
+        backgroundColor: COLORS.surface,
+        borderRadius: 16,
+        borderWidth: 1,
+        borderColor: COLORS.border,
+        padding: 14,
+        marginTop: 12,
+    },
+    statementLinkTextWrap: {
+        flex: 1,
+        gap: 2,
+    },
+    statementLinkTitle: {
+        color: COLORS.text,
+        fontSize: 13,
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    statementLinkBody: {
+        color: COLORS.textMuted,
+        fontSize: 12,
+        lineHeight: 17,
+        fontFamily: 'Inter_400Regular',
     },
     tipRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
     tipText: { flex: 1, fontSize: 13, color: COLORS.textMuted, fontFamily: 'Inter_400Regular', lineHeight: 19 },
