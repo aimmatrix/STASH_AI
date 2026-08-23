@@ -115,6 +115,16 @@ jest.mock('../lib/bankNetWorth', () => ({
     })),
 }));
 
+// The widget snapshot is a fire-and-forget side effect of a completed pass and
+// has no bearing on refetch scheduling, but its import chain
+// (lib/widgetSnapshot -> lib/loggingStreak -> lib/analytics -> lib/posthog ->
+// expo-constants) reaches expo-modules-core, which explodes at load under jest.
+// Stub the nearest lib; lib/widgetSnapshot's own behaviour is covered by
+// __tests__/widgetSnapshot.test.ts.
+jest.mock('../lib/widgetSnapshot', () => ({
+    writeWidgetSnapshot: jest.fn().mockResolvedValue(undefined),
+}));
+
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { DeviceEventEmitter } from 'react-native';
 import { DASHBOARD_INVALIDATE_EVENT } from '../lib/offlineEvents';
