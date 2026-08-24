@@ -141,19 +141,19 @@ describe('evaluateRules — velocity-only context', () => {
     });
 });
 
-describe('evaluateRules — over-budget amount rule ("digs the hole deeper")', () => {
+describe('evaluateRules — over-budget amount rule (past today\'s safe number)', () => {
     it('safeToSpendToday <= 0 with amount > 0 trips the amount rule with the over-budget reason', () => {
         const r = evaluateRules(baseCtx({ amount: 10, safeToSpendToday: 0 }));
         expect(r).not.toBeNull();
         expect(r!.tripped).toContain('amount');
-        expect(r!.summaryReason.toLowerCase()).toContain('digs the hole deeper');
+        expect(r!.summaryReason.toLowerCase()).toContain("past today's safe number");
     });
 
     it('negative safeToSpendToday also trips the amount rule', () => {
         const r = evaluateRules(baseCtx({ amount: 10, safeToSpendToday: -20 }));
         expect(r).not.toBeNull();
         expect(r!.tripped).toContain('amount');
-        expect(r!.summaryReason.toLowerCase()).toContain('digs the hole deeper');
+        expect(r!.summaryReason.toLowerCase()).toContain("past today's safe number");
     });
 });
 

@@ -198,6 +198,18 @@ export default function GetMoneyScreen() {
                         </Text>
                     </View>
                 ) : null}
+
+                {/* Visa caveat — compliance, not tone: see the visaNote docblock
+                    in constants/getMoney.ts. Same visual weight as ageNote. */}
+                {idea.visaNote ? (
+                    <View style={styles.ageNoteRow}>
+                        <AlertTriangle size={13} color={COLORS.amber} />
+                        <Text style={styles.ageNoteText}>
+                            <Text style={styles.ageNoteLabel}>{translateUiString('Visa check')}: </Text>
+                            {translateUiString(idea.visaNote)}
+                        </Text>
+                    </View>
+                ) : null}
             </Pressable>
         );
     };

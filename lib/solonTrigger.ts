@@ -100,7 +100,7 @@ export function evaluateRules(ctx: SolonEvalContext): SolonRuleResult | null {
         reasons.push(
             Number.isFinite(ratio)
                 ? `That's ${Math.round(ratio * 100)}% of what you can spend today.`
-                : `You're already past what you can safely spend today — this digs the hole deeper.`,
+                : `You're already past today's safe number — tomorrow's number drops if this goes through.`,
         );
     }
 

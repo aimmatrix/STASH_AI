@@ -74,12 +74,31 @@ export interface GetMoneyIdea {
     /** Legal/age caveat. Rendered as a distinct warning row when present. */
     ageNote?: string;
     /**
+     * UK student-visa caveat. Rendered as a distinct warning row when present.
+     * COMPLIANCE, not tone (docs/STUDENT_RESEARCH_AND_STRATEGY_2026-08-24.md
+     * §10): student visas carry "no recourse to public funds" and a term-time
+     * work cap, and self-employment is not permitted at all — advice that is
+     * helpful for a domestic student can be a visa breach for an international
+     * one. The copy self-selects ("On a UK student visa? …") because the app
+     * cannot tell the two apart. The AI renders OUR copy for these cards
+     * (lib/findMoney), so the caveat travels wherever the idea surfaces.
+     */
+    visaNote?: string;
+    /**
      * Reserved. V1 ships ZERO affiliate links — this field exists so the content
      * shape does not have to change when/if that compliance decision is revisited.
      * Nothing reads it. Do not populate it without a positioning sign-off.
      */
     affiliateUrl?: string;
 }
+
+/* Shared visa caveats — one string each so translations stay single-sourced. */
+const VISA_NOTE_SELF_EMPLOYMENT =
+    'On a UK student visa? This usually counts as self-employment, which a student visa does not allow — stick to employed roles inside your visa\'s weekly hours cap.';
+const VISA_NOTE_HOURS_CAP =
+    'On a UK student visa? Employed work is allowed, but term-time hours are capped (usually 20 a week) — check your visa before adding shifts.';
+const VISA_NOTE_PUBLIC_FUNDS =
+    'On a UK student visa? Skip this one — council and benefit schemes usually count as "public funds", and claiming them can breach a no-recourse-to-public-funds visa condition. Your university\'s own hardship fund is safe to ask about instead.';
 
 /* ------------------------------------------------------------------ *
  * Section 1 — Sell what you've got
@@ -230,6 +249,7 @@ const STUDENT_IDEAS: GetMoneyIdea[] = [
         firstStep: 'Search your council name plus "household support fund", and try a free grant checker like Turn2us.',
         effort: 'medium',
         tags: ['student'],
+        visaNote: VISA_NOTE_PUBLIC_FUNDS,
     },
     {
         id: 'bursaries_scholarships_uk',
@@ -303,6 +323,7 @@ const HUSTLE_IDEAS: GetMoneyIdea[] = [
         effort: 'medium',
         band: { min: 15, max: 60, currency: 'GBP', cadence: 'week' },
         tags: ['student'],
+        visaNote: VISA_NOTE_SELF_EMPLOYMENT,
     },
     {
         id: 'hustle_dog_walking',
@@ -314,6 +335,7 @@ const HUSTLE_IDEAS: GetMoneyIdea[] = [
         effort: 'medium',
         band: { min: 20, max: 80, currency: 'GBP', cadence: 'week' },
         tags: ['pets'],
+        visaNote: VISA_NOTE_SELF_EMPLOYMENT,
     },
     {
         id: 'hustle_babysitting',
@@ -325,6 +347,7 @@ const HUSTLE_IDEAS: GetMoneyIdea[] = [
         effort: 'medium',
         band: { min: 20, max: 90, currency: 'GBP', cadence: 'week' },
         ageNote: 'There is no legal minimum age to babysit in the UK, but the parents stay legally responsible, so most only hire 16+.',
+        visaNote: VISA_NOTE_SELF_EMPLOYMENT,
     },
     {
         id: 'hustle_reselling',
@@ -336,6 +359,7 @@ const HUSTLE_IDEAS: GetMoneyIdea[] = [
         effort: 'high',
         band: { min: 0, max: 70, currency: 'GBP', cadence: 'week' },
         tags: ['fashion', 'home'],
+        visaNote: VISA_NOTE_SELF_EMPLOYMENT,
     },
     {
         id: 'hustle_delivery',
@@ -348,6 +372,7 @@ const HUSTLE_IDEAS: GetMoneyIdea[] = [
         band: { min: 30, max: 150, currency: 'GBP', cadence: 'week' },
         tags: ['transport', 'food'],
         ageNote: 'Most delivery platforms require you to be 18 or over, and you are usually self-employed — which means you handle your own tax.',
+        visaNote: VISA_NOTE_SELF_EMPLOYMENT,
     },
     {
         id: 'hustle_local_jobs',
@@ -359,6 +384,7 @@ const HUSTLE_IDEAS: GetMoneyIdea[] = [
         effort: 'medium',
         band: { min: 15, max: 70, currency: 'GBP', cadence: 'week' },
         tags: ['home'],
+        visaNote: VISA_NOTE_SELF_EMPLOYMENT,
     },
     {
         id: 'hustle_shifts',
@@ -370,6 +396,7 @@ const HUSTLE_IDEAS: GetMoneyIdea[] = [
         effort: 'high',
         band: { min: 40, max: 200, currency: 'GBP', cadence: 'week' },
         ageNote: 'Under-18s can work, but there are legal limits on hours and on late or overnight shifts.',
+        visaNote: VISA_NOTE_HOURS_CAP,
     },
 ];
 

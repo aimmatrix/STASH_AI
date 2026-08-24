@@ -16,10 +16,15 @@ interface CategoryBudgetProgressProps {
     onEditPress?: () => void;
 }
 
+// No alarm red: a blown weekly budget is a plan problem, not a character
+// problem, and red "over budget" states are the documented top trigger of the
+// ostrich effect → 30-day churn (docs/STUDENT_RESEARCH_AND_STRATEGY_2026-08-24
+// .md §4.2, §9.2.4). Orange keeps the signal without the verdict — same scale
+// app/net-worth.tsx uses for utilization.
 const COLORS = {
     under: '#10B981',
     on: '#F59E0B',
-    over: '#EF4444',
+    over: '#F97316',
 };
 
 function paceColor(spent: number, limit: number, dayFraction: number): string {
@@ -112,7 +117,7 @@ export const CategoryBudgetProgress = React.memo(function CategoryBudgetProgress
                             <Text style={styles.summaryCaption}>
                                 {remaining >= 0
                                     ? `${formatMoney(remaining, currencyCode as CurrencyCode)} left this week`
-                                    : `${formatMoney(Math.abs(remaining), currencyCode as CurrencyCode)} over budget`}
+                                    : `${formatMoney(Math.abs(remaining), currencyCode as CurrencyCode)} past the plan`}
                             </Text>
                         </View>
                         {typeof daysLeft === 'number' && (
@@ -132,7 +137,7 @@ export const CategoryBudgetProgress = React.memo(function CategoryBudgetProgress
                     </View>
                     <Text style={styles.paceHint}>
                         {budgetPace(totalSpent, totalLimit, dayFraction) === 'over'
-                            ? 'Over your weekly budget'
+                            ? 'Past the plan — tweak it or ease off'
                             : budgetPace(totalSpent, totalLimit, dayFraction) === 'on'
                                 ? 'Ahead of pace — ease off to stay on track'
                                 : 'On track for the week'}
