@@ -30,6 +30,13 @@ type TransferAwareTransaction = {
     bank_account_id?: string | null;
     merchant?: string | null;
     description?: string | null;
+    /**
+     * User chose "keep visible, but out of my budgets". Undefined (row fetched
+     * without the column, or pre-migration DB) means counted — exactly today's
+     * behaviour. Callers that narrow rows into object literals must pass this
+     * through or the flag is silently dropped.
+     */
+    exclude_from_budget?: boolean | null;
 };
 
 /**
@@ -55,6 +62,7 @@ export function isCountableSpend(
 ): boolean {
     const amt = Number(tx.amount);
     if (!Number.isFinite(amt) || amt >= 0) return false;
+    if (tx.exclude_from_budget === true) return false;
     if (tx.category === 'Adjustment') return false;
     return !isInternalTransfer(tx.category ?? null) && !isLinkedCreditCardRepayment(tx);
 }
@@ -70,6 +78,7 @@ export function isCountableIncome(
 ): boolean {
     const amt = Number(tx.amount);
     if (!Number.isFinite(amt) || amt <= 0) return false;
+    if (tx.exclude_from_budget === true) return false;
     if (isInternalTransfer(tx.category ?? null)) return false;
     if (isLinkedCreditCardRepayment(tx)) return false;
     if (tx.category === 'Adjustment') return false;

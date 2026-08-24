@@ -15,6 +15,8 @@ export interface ActivityItem {
     created_at: string;
     /** Server-recorded insertion time used only for stable feed ordering. */
     recorded_at?: string | null;
+    /** Visible but out of budgets. Absent pre-migration (20260824210000). */
+    exclude_from_budget?: boolean | null;
 }
 
 export interface CategorySpending {
@@ -142,6 +144,8 @@ export function useActivityFeed() {
                         category: resolvedCategory,
                         created_at: item.created_at,
                         recorded_at: item.recorded_at ?? item.created_at,
+                        // select('*') → present once the view exposes it, undefined before.
+                        exclude_from_budget: item.exclude_from_budget ?? null,
                     };
                 });
             }

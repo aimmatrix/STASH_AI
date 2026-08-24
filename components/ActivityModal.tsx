@@ -37,10 +37,11 @@ const formatActivityDate = (dateString: string) => {
 
 const formatMetadataLine = (item: ActivityItem) => {
     const date = formatActivityDate(item.created_at);
+    const excluded = item.exclude_from_budget === true ? ` · ${translateUiString('Not in budgets')}` : '';
     if (item.category) {
-        return `${translateUiString(item.category)} · ${date}`;
+        return `${translateUiString(item.category)} · ${date}${excluded}`;
     }
-    return date;
+    return `${date}${excluded}`;
 };
 
 function ActivitySkeleton() {
@@ -148,7 +149,7 @@ export function ActivityModal({
     const [tidyOpen, setTidyOpen] = useState(false);
     const [editTarget, setEditTarget] = useState<EditableTransaction | null>(null);
     const handleEdit = useCallback((item: ActivityItem) => {
-        setEditTarget({ id: item.id, amount: item.amount, description: item.description, category: item.category, created_at: item.created_at });
+        setEditTarget({ id: item.id, amount: item.amount, description: item.description, category: item.category, created_at: item.created_at, exclude_from_budget: item.exclude_from_budget });
     }, []);
     const [tidyCount, setTidyCount] = useState<number | null>(null);
     const [selectedCategory, setSelectedCategory] = useState<string | null>(null);

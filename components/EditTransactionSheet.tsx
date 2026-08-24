@@ -11,7 +11,7 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import * as Haptics from 'expo-haptics';
 import { X } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, StyleSheet, Switch, View } from 'react-native';
 import { Text } from './Text';
 import { DeleteButton } from './ui/ActionButtons';
 import { Pressable } from './Pressable';
@@ -28,6 +28,8 @@ export interface EditableTransaction {
     category: string | null;
     /** ISO timestamp of the financial event â€” optional so legacy callers keep compiling. */
     created_at?: string | null;
+    /** Keep visible but out of budgets. Optional â€” absent on pre-migration rows. */
+    exclude_from_budget?: boolean | null;
 }
 
 function isSameLocalDay(a: Date, b: Date): boolean {
@@ -50,6 +52,7 @@ export function EditTransactionSheet({ visible, transaction, currencySymbol = 'Â
     const [category, setCategory] = useState('Other');
     const [txnDate, setTxnDate] = useState<Date | null>(null);
     const [showDatePicker, setShowDatePicker] = useState(false);
+    const [excluded, setExcluded] = useState(false);
     const [busy, setBusy] = useState(false);
 
     useEffect(() => {
@@ -60,6 +63,7 @@ export function EditTransactionSheet({ visible, transaction, currencySymbol = 'Â
             const parsed = transaction.created_at ? new Date(transaction.created_at) : null;
             setTxnDate(parsed && !Number.isNaN(parsed.getTime()) ? parsed : null);
             setShowDatePicker(false);
+            setExcluded(transaction.exclude_from_budget === true);
         }
     }, [transaction]);
 
@@ -88,6 +92,8 @@ export function EditTransactionSheet({ visible, transaction, currencySymbol = 'Â
             merchant: merchant.trim() || undefined,
             category,
             createdAt: dateChanged && txnDate ? mergeEditedDate(transaction.created_at, txnDate) : undefined,
+            excludeFromBudget:
+                excluded !== (transaction.exclude_from_budget === true) ? excluded : undefined,
         });
         setBusy(false);
         if (error) {
@@ -217,6 +223,22 @@ export function EditTransactionSheet({ visible, transaction, currencySymbol = 'Â
                             })}
                         </View>
 
+                        <View style={styles.excludeRow}>
+                            <View style={styles.excludeTextWrap}>
+                                <Text style={styles.excludeTitle}>Keep out of budgets</Text>
+                                <Text style={styles.excludeHint}>
+                                    Stays visible in your activity â€” just not counted.
+                                </Text>
+                            </View>
+                            <Switch
+                                value={excluded}
+                                onValueChange={setExcluded}
+                                trackColor={{ false: '#1F2937', true: '#10B981' }}
+                                thumbColor="#F9FAFB"
+                                accessibilityLabel="Keep out of budgets"
+                            />
+                        </View>
+
                         <Pressable
                             style={[styles.saveBtn, busy && styles.btnDisabled]}
                             onPress={handleSave}
@@ -339,6 +361,26 @@ const styles = StyleSheet.create({
         color: '#F9FAFB',
         fontSize: 13,
         fontFamily: 'Inter_600SemiBold',
+    },
+    excludeRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        marginTop: 18,
+    },
+    excludeTextWrap: {
+        flex: 1,
+    },
+    excludeTitle: {
+        color: '#F9FAFB',
+        fontSize: 14,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    excludeHint: {
+        color: '#6B7280',
+        fontSize: 12,
+        fontFamily: 'Inter_400Regular',
+        marginTop: 2,
     },
     saveBtn: {
         marginTop: 24,

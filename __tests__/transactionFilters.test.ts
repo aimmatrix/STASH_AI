@@ -105,3 +105,21 @@ describe('isForeignLinkedTxn', () => {
         expect(isForeignLinkedTxn({ currency_code: null, bank_account_id: 'acc-1' }, 'GBP')).toBe(false);
     });
 });
+
+describe('exclude_from_budget (visible but not counted — 20260824210000)', () => {
+    test('an excluded expense stops counting as spend', () => {
+        expect(isCountableSpend({ amount: -20, category: 'Food', exclude_from_budget: true })).toBe(false);
+        expect(isCountableSpend({ amount: -20, category: 'Food', exclude_from_budget: false })).toBe(true);
+    });
+
+    test('an excluded credit stops counting as income', () => {
+        expect(isCountableIncome({ amount: 50, category: 'Other', exclude_from_budget: true })).toBe(false);
+        expect(isCountableIncome({ amount: 50, category: 'Other', exclude_from_budget: false })).toBe(true);
+    });
+
+    test('a missing or null flag keeps today\'s behaviour (counted)', () => {
+        expect(isCountableSpend({ amount: -20, category: 'Food' })).toBe(true);
+        expect(isCountableSpend({ amount: -20, category: 'Food', exclude_from_budget: null })).toBe(true);
+        expect(isCountableIncome({ amount: 50, category: 'Other', exclude_from_budget: null })).toBe(true);
+    });
+});

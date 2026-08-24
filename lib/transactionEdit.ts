@@ -172,6 +172,15 @@ export function mergeEditedDate(originalIso: string | null | undefined, newLocal
  * `recorded_at`, which orders the activity feed, and never the balance, which
  * is date-independent.
  */
+const MISSING_COLUMN_CODES = new Set(['42703', 'PGRST204']);
+
+/** True when the DB predates the exclude_from_budget migration (20260824210000). */
+function isMissingExcludeColumn(error: { code?: string; message?: string } | null | undefined): boolean {
+    if (!error) return false;
+    return MISSING_COLUMN_CODES.has(error.code ?? '')
+        && /exclude_from_budget/i.test(error.message ?? '');
+}
+
 export async function editTransactionAmount(opts: {
     userId: string;
     id: string;
@@ -180,6 +189,8 @@ export async function editTransactionAmount(opts: {
     category?: string;
     /** Full ISO timestamp for the corrected event date (see mergeEditedDate). */
     createdAt?: string;
+    /** Keep the row visible but out of budgets (lib/transactionFilters). */
+    excludeFromBudget?: boolean;
 }): Promise<{ error?: unknown }> {
     const { data: row, error: fetchErr } = await supabase
         .from('transactions')
@@ -193,6 +204,7 @@ export async function editTransactionAmount(opts: {
     if (opts.merchant !== undefined) patch.merchant = opts.merchant;
     if (opts.category !== undefined) patch.category = opts.category;
     if (opts.createdAt !== undefined) patch.created_at = opts.createdAt;
+    if (opts.excludeFromBudget !== undefined) patch.exclude_from_budget = opts.excludeFromBudget;
 
     // Keep `type` consistent with the amount's sign. Consumers (spend analytics,
     // budgets, safe-to-spend) categorise off `type`, so editing an expense to a
@@ -205,11 +217,21 @@ export async function editTransactionAmount(opts: {
         if (signedType !== existingType) patch.type = signedType;
     }
 
-    const { error: updateErr } = await supabase
+    let { error: updateErr } = await supabase
         .from('transactions')
         .update(patch)
         .eq('id', opts.id)
         .eq('user_id', opts.userId);
+    // Pre-migration DB: retry without the flag so the rest of the edit still
+    // lands (same degrade pattern as goals.kind — lib/goalEvents).
+    if (updateErr && patch.exclude_from_budget !== undefined && isMissingExcludeColumn(updateErr)) {
+        delete patch.exclude_from_budget;
+        ({ error: updateErr } = await supabase
+            .from('transactions')
+            .update(patch)
+            .eq('id', opts.id)
+            .eq('user_id', opts.userId));
+    }
     if (updateErr) return { error: updateErr };
 
     const bankAccountId = (row as { bank_account_id?: string | null }).bank_account_id;

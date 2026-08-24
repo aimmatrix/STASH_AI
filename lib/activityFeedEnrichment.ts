@@ -23,9 +23,14 @@ const CHART_COLORS = [
 export function computeCategoryPie(items: ActivityItem[]): CategorySpending[] {
     const categoryTotals: Record<string, number> = {};
     items
-        // Spending pie — exclude internal transfers and manual balance
-        // Adjustment rows so a reconciliation doesn't show up as a category.
-        .filter(item => isCountableSpend({ amount: item.amount, category: item.category }))
+        // Spending pie — exclude internal transfers, manual balance Adjustment
+        // rows, and user-excluded rows. Pass the flag through explicitly: a
+        // narrowed literal that drops it silently re-counts excluded rows.
+        .filter(item => isCountableSpend({
+            amount: item.amount,
+            category: item.category,
+            exclude_from_budget: item.exclude_from_budget,
+        }))
         .forEach(item => {
             const category = item.category || 'Other';
             categoryTotals[category] = (categoryTotals[category] || 0) + Math.abs(item.amount);
