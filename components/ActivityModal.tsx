@@ -148,7 +148,7 @@ export function ActivityModal({
     const [tidyOpen, setTidyOpen] = useState(false);
     const [editTarget, setEditTarget] = useState<EditableTransaction | null>(null);
     const handleEdit = useCallback((item: ActivityItem) => {
-        setEditTarget({ id: item.id, amount: item.amount, description: item.description, category: item.category });
+        setEditTarget({ id: item.id, amount: item.amount, description: item.description, category: item.category, created_at: item.created_at });
     }, []);
     const [tidyCount, setTidyCount] = useState<number | null>(null);
     const [selectedCategory, setSelectedCategory] = useState<string | null>(null);

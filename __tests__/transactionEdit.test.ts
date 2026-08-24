@@ -3,6 +3,7 @@
 
 import {
     accountDeltaRpcForSignedDelta,
+    mergeEditedDate,
     signedAmountForMagnitudeEdit,
     walletDeltaForAmountEdit,
     walletDeltaForDelete,
@@ -161,5 +162,38 @@ describe('signedAmountForMagnitudeEdit (review-queue magnitude-only edits)', () 
         expect(signedAmountForMagnitudeEdit({ parsedMagnitude: 0, currentSignedAmount: 2000, type: 'income' })).toBe(2000);
         expect(signedAmountForMagnitudeEdit({ parsedMagnitude: -5, currentSignedAmount: -10, type: 'expense' })).toBe(-10);
         expect(signedAmountForMagnitudeEdit({ parsedMagnitude: Infinity, currentSignedAmount: -10 })).toBe(-10);
+    });
+});
+
+describe('mergeEditedDate (date edits keep time-of-day, never touch recorded_at)', () => {
+    test('moves the day while preserving the original time-of-day', () => {
+        const original = new Date(2026, 7, 24, 18, 45, 30).toISOString();
+        const merged = new Date(mergeEditedDate(original, new Date(2026, 7, 22)));
+        expect(merged.getFullYear()).toBe(2026);
+        expect(merged.getMonth()).toBe(7);
+        expect(merged.getDate()).toBe(22);
+        expect(merged.getHours()).toBe(18);
+        expect(merged.getMinutes()).toBe(45);
+        expect(merged.getSeconds()).toBe(30);
+    });
+
+    test('falls back to local noon when the original timestamp is junk', () => {
+        const merged = new Date(mergeEditedDate('garbage', new Date(2026, 0, 15)));
+        expect(merged.getFullYear()).toBe(2026);
+        expect(merged.getMonth()).toBe(0);
+        expect(merged.getDate()).toBe(15);
+        expect(merged.getHours()).toBe(12);
+    });
+
+    test('falls back to local noon when the original is missing', () => {
+        const merged = new Date(mergeEditedDate(null, new Date(2026, 5, 1)));
+        expect(merged.getDate()).toBe(1);
+        expect(merged.getHours()).toBe(12);
+    });
+
+    test('returns a valid ISO string', () => {
+        const iso = mergeEditedDate(new Date(2026, 7, 24, 9, 0).toISOString(), new Date(2026, 7, 20));
+        expect(Number.isNaN(new Date(iso).getTime())).toBe(false);
+        expect(iso).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     });
 });

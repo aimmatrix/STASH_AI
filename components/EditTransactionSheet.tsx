@@ -7,6 +7,7 @@
 // lib/transactionEdit). Wallet rows only; account-linked balances stay on the
 // bank account.
 
+import DateTimePicker from '@react-native-community/datetimepicker';
 import * as Haptics from 'expo-haptics';
 import { X } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
@@ -18,13 +19,19 @@ import { TextInput } from './TextInput';
 import { CATEGORIES } from '../constants/Categories';
 import { useAuth } from '../context/AuthContext';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
-import { deleteTransaction, editTransactionAmount } from '../lib/transactionEdit';
+import { deleteTransaction, editTransactionAmount, mergeEditedDate } from '../lib/transactionEdit';
 
 export interface EditableTransaction {
     id: string;
     amount: number; // signed (expense negative, income positive)
     description: string;
     category: string | null;
+    /** ISO timestamp of the financial event â€” optional so legacy callers keep compiling. */
+    created_at?: string | null;
+}
+
+function isSameLocalDay(a: Date, b: Date): boolean {
+    return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 }
 
 interface Props {
@@ -41,6 +48,8 @@ export function EditTransactionSheet({ visible, transaction, currencySymbol = 'Â
     const [amount, setAmount] = useState('');
     const [merchant, setMerchant] = useState('');
     const [category, setCategory] = useState('Other');
+    const [txnDate, setTxnDate] = useState<Date | null>(null);
+    const [showDatePicker, setShowDatePicker] = useState(false);
     const [busy, setBusy] = useState(false);
 
     useEffect(() => {
@@ -48,6 +57,9 @@ export function EditTransactionSheet({ visible, transaction, currencySymbol = 'Â
             setAmount(String(Math.abs(transaction.amount)));
             setMerchant(transaction.description ?? '');
             setCategory(transaction.category ?? 'Other');
+            const parsed = transaction.created_at ? new Date(transaction.created_at) : null;
+            setTxnDate(parsed && !Number.isNaN(parsed.getTime()) ? parsed : null);
+            setShowDatePicker(false);
         }
     }, [transaction]);
 
@@ -62,6 +74,12 @@ export function EditTransactionSheet({ visible, transaction, currencySymbol = 'Â
         }
         // Preserve the original direction â€” an expense stays an outflow.
         const newSigned = isIncome ? Math.abs(parsed) : -Math.abs(parsed);
+        // Only send a date when the user actually moved it to another day.
+        const originalDate = transaction.created_at ? new Date(transaction.created_at) : null;
+        const dateChanged =
+            txnDate && originalDate && !Number.isNaN(originalDate.getTime())
+                ? !isSameLocalDay(txnDate, originalDate)
+                : false;
         setBusy(true);
         const { error } = await editTransactionAmount({
             userId: user.id,
@@ -69,6 +87,7 @@ export function EditTransactionSheet({ visible, transaction, currencySymbol = 'Â
             newSignedAmount: newSigned,
             merchant: merchant.trim() || undefined,
             category,
+            createdAt: dateChanged && txnDate ? mergeEditedDate(transaction.created_at, txnDate) : undefined,
         });
         setBusy(false);
         if (error) {
@@ -143,6 +162,41 @@ export function EditTransactionSheet({ visible, transaction, currencySymbol = 'Â
                             placeholderTextColor="#4B5563"
                             accessibilityLabel="Merchant name"
                         />
+
+                        {txnDate && (
+                            <>
+                                <Text style={styles.label}>Date</Text>
+                                <Pressable
+                                    style={styles.input}
+                                    onPress={() => setShowDatePicker((v) => !v)}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Transaction date"
+                                >
+                                    <Text style={styles.dateText}>
+                                        {txnDate.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}
+                                    </Text>
+                                </Pressable>
+                                {showDatePicker && (
+                                    <View>
+                                        <DateTimePicker
+                                            value={txnDate}
+                                            mode="date"
+                                            display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                                            // Card payments clear late â€” dates only move backwards.
+                                            maximumDate={new Date()}
+                                            themeVariant="dark"
+                                            onChange={(_e: unknown, date?: Date) => {
+                                                if (Platform.OS === 'android') setShowDatePicker(false);
+                                                if (date) setTxnDate(date);
+                                            }}
+                                        />
+                                        <Text style={styles.dateHint}>
+                                            Card payments often clear a day or two after you tap â€” set this to the day you actually paid.
+                                        </Text>
+                                    </View>
+                                )}
+                            </>
+                        )}
 
                         <Text style={styles.label}>Category</Text>
                         <View style={styles.chips}>
@@ -255,6 +309,18 @@ const styles = StyleSheet.create({
         color: '#F9FAFB',
         fontSize: 16,
         fontFamily: 'Inter_400Regular',
+    },
+    dateText: {
+        color: '#F9FAFB',
+        fontSize: 16,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    dateHint: {
+        color: '#6B7280',
+        fontSize: 12,
+        fontFamily: 'Inter_400Regular',
+        marginTop: 6,
+        lineHeight: 17,
     },
     chips: {
         flexDirection: 'row',

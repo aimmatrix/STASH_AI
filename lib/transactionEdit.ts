@@ -144,10 +144,33 @@ export function walletDeltaForDelete(signedAmount: number): number {
 }
 
 /**
- * Edit a transaction's amount (and optionally merchant/category) from ANY
+ * Re-date a transaction to a new local day while keeping its original
+ * time-of-day, so intra-day feed ordering survives the edit. Card payments
+ * often clear a day or two after the tap — the user is correcting the row to
+ * the day they actually paid. Falls back to local noon when the original
+ * timestamp is unparseable (noon can't shift a day when serialized to UTC).
+ */
+export function mergeEditedDate(originalIso: string | null | undefined, newLocalDay: Date): string {
+    const original = originalIso ? new Date(originalIso) : null;
+    if (original && !Number.isNaN(original.getTime())) {
+        const merged = new Date(original);
+        merged.setFullYear(newLocalDay.getFullYear(), newLocalDay.getMonth(), newLocalDay.getDate());
+        return merged.toISOString();
+    }
+    return new Date(
+        newLocalDay.getFullYear(), newLocalDay.getMonth(), newLocalDay.getDate(), 12,
+    ).toISOString();
+}
+
+/**
+ * Edit a transaction's amount (and optionally merchant/category/date) from ANY
  * surface (verified or not). Fetches the row for the authoritative old amount +
  * account, updates it, then adjusts the wallet by the DELTA for wallet rows or
  * the bank-account balance by the same signed delta for manual-card rows.
+ *
+ * A date edit touches only `created_at` (the financial event date) — never
+ * `recorded_at`, which orders the activity feed, and never the balance, which
+ * is date-independent.
  */
 export async function editTransactionAmount(opts: {
     userId: string;
@@ -155,10 +178,12 @@ export async function editTransactionAmount(opts: {
     newSignedAmount: number;
     merchant?: string;
     category?: string;
+    /** Full ISO timestamp for the corrected event date (see mergeEditedDate). */
+    createdAt?: string;
 }): Promise<{ error?: unknown }> {
     const { data: row, error: fetchErr } = await supabase
         .from('transactions')
-        .select('amount, bank_account_id, type, source')
+        .select('amount, bank_account_id, type, source, created_at')
         .eq('id', opts.id)
         .eq('user_id', opts.userId)
         .single();
@@ -167,6 +192,7 @@ export async function editTransactionAmount(opts: {
     const patch: Record<string, unknown> = { amount: opts.newSignedAmount };
     if (opts.merchant !== undefined) patch.merchant = opts.merchant;
     if (opts.category !== undefined) patch.category = opts.category;
+    if (opts.createdAt !== undefined) patch.created_at = opts.createdAt;
 
     // Keep `type` consistent with the amount's sign. Consumers (spend analytics,
     // budgets, safe-to-spend) categorise off `type`, so editing an expense to a
@@ -196,6 +222,7 @@ export async function editTransactionAmount(opts: {
     const rollbackRow = async () => {
         const undo: Record<string, unknown> = { amount: oldSignedAmount };
         if (patch.type !== undefined) undo.type = existingType;
+        if (patch.created_at !== undefined) undo.created_at = (row as { created_at?: string | null }).created_at;
         await supabase
             .from('transactions')
             .update(undo)
