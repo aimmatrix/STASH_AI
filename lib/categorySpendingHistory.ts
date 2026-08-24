@@ -74,6 +74,7 @@ interface TxRow {
     amount: number | string | null | undefined;
     category?: string | null;
     created_at: string;
+    exclude_from_budget?: boolean | null;
 }
 
 /** How many top categories to keep inside each month bucket (payload guard). */
@@ -117,7 +118,9 @@ export function buildCategorySpendingHistory(
     let total = 0;
 
     for (const t of transactions ?? []) {
-        if (!isCountableSpend({ amount: t.amount, category: t.category })) continue;
+        // Pass the exclude flag through — a narrowed literal that drops it
+        // silently re-counts user-excluded rows (lib/transactionFilters).
+        if (!isCountableSpend({ amount: t.amount, category: t.category, exclude_from_budget: t.exclude_from_budget })) continue;
         const when = new Date(t.created_at);
         const ts = when.getTime();
         if (!Number.isFinite(ts) || ts < startMs || ts > nowMs) continue;

@@ -18,6 +18,7 @@ import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { CATEGORIES } from '../constants/Categories';
 import { useAuth } from '../context/AuthContext';
+import { translateUiString } from '../lib/i18n/translationStore';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { deleteTransaction, editTransactionAmount, mergeEditedDate } from '../lib/transactionEdit';
 
@@ -235,7 +236,9 @@ export function EditTransactionSheet({ visible, transaction, currencySymbol = '�
                                 onValueChange={setExcluded}
                                 trackColor={{ false: '#1F2937', true: '#10B981' }}
                                 thumbColor="#F9FAFB"
-                                accessibilityLabel="Keep out of budgets"
+                                // RN Switch is a raw native prop — not the auto-
+                                // translating Pressable — so wrap explicitly.
+                                accessibilityLabel={translateUiString('Keep out of budgets')}
                             />
                         </View>
 
