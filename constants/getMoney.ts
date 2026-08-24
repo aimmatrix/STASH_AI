@@ -240,6 +240,40 @@ const STUDENT_IDEAS: GetMoneyIdea[] = [
         effort: 'medium',
         tags: ['student'],
     },
+    // Peer-taught tactics from the 2026-08-24 student research (§9.2, optional
+    // list): the dense, practised knowledge students teach each other in
+    // threads and nobody official surfaces. Framed as normal practice, not
+    // last resorts — the shame framing is what stops people using them.
+    {
+        id: 'olio_surplus_food_uk',
+        section: 'student',
+        regions: ['GB'],
+        title: 'Free surplus supermarket food',
+        blurb: 'Supermarkets hand unsold food to sharing apps like Olio and Too Good To Go instead of binning it. Students on tight weeks use them routinely — it is normal, not a last resort.',
+        firstStep: 'Download Olio and check what is listed within a mile of you tonight.',
+        effort: 'low',
+        tags: ['food', 'student'],
+    },
+    {
+        id: 'gp_food_bank_referral_uk',
+        section: 'student',
+        regions: ['GB'],
+        title: 'Food-bank referral through your GP',
+        blurb: 'A GP practice\'s social prescriber can refer you to a food bank — it is not means-tested, and most students have never heard that. If food money is the thing that keeps failing, this route exists for exactly that.',
+        firstStep: 'Ring your GP practice and ask to speak to the social prescriber — say money for food keeps running out.',
+        effort: 'medium',
+        tags: ['food', 'student'],
+    },
+    {
+        id: 'laptop_loan_scheme_uk',
+        section: 'student',
+        regions: ['GB'],
+        title: 'Laptop and tech loan schemes',
+        blurb: 'Most universities lend laptops free from the library, for the day or the whole term — worth exhausting long before a laptop ever goes on credit or BNPL.',
+        firstStep: 'Search your university name plus "laptop loan", or just ask at the library desk.',
+        effort: 'low',
+        tags: ['tech', 'student'],
+    },
     {
         id: 'council_support_uk',
         section: 'student',
