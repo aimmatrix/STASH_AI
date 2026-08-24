@@ -71,6 +71,16 @@ export const NUDGE_KEYS = {
     // never reordered behind the user's back, so the mode-aware default is
     // offered here instead. Retires on apply or dismiss.
     modeLayoutSuggestV1: 'modeLayoutSuggestV1',
+    // Calendar "loan landed → try Runway" strip for loan-funded students.
+    // Runway's lump-sum countdown IS the maintenance-loan cadence tool
+    // (docs/STUDENT_RESEARCH_AND_STRATEGY_2026-08-24.md §9.2.1) — this is
+    // discovery, not a feature. One-shot: Runway stays reachable from the
+    // dashboard widget and /runway.
+    studentLoanRunwayV1: 'studentLoanRunwayV1',
+    // Calendar "rent lands before your loan — ask accommodation to re-time"
+    // strip. The highest-leverage advice in the student research; the point is
+    // learning it exists, so one-shot is correct.
+    rentRetimeV1: 'rentRetimeV1',
 } as const;
 
 export type NudgeKey = typeof NUDGE_KEYS[keyof typeof NUDGE_KEYS];

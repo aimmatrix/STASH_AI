@@ -85,11 +85,34 @@ jest.mock('react-native-safe-area-context', () => {
 
 jest.mock('lucide-react-native', () => ({
     Calendar: () => null,
+    CalendarPlus: () => null,
     ChevronLeft: () => null,
     ChevronRight: () => null,
     Clock: () => null,
     CreditCard: () => null,
     TrendingUp: () => null,
+    X: () => null,
+}));
+
+// The forecast card chain (chart-kit → svg) and the nudge/runway chains pull
+// native modules this suite doesn't stub — mock at the leaves the screen
+// imports (same pattern as the mocks above).
+jest.mock('../components/calendar/BalanceForecastCard', () => ({
+    BalanceForecastCard: () => null,
+}));
+jest.mock('../lib/forecastCard', () => ({
+    buildForecastCardModel: () => null,
+}));
+jest.mock('../hooks/useFeatureNudge', () => ({
+    useFeatureNudge: () => ({
+        shouldShow: false,
+        visible: false,
+        dismiss: jest.fn(),
+        markActed: jest.fn(),
+    }),
+}));
+jest.mock('../lib/runwayStore', () => ({
+    fetchActiveRunway: jest.fn(async () => null),
 }));
 
 import PaydayCalendar from '../app/(tabs)/calendar';
