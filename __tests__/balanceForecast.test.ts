@@ -317,9 +317,9 @@ describe('deriveBalanceForecast — income and the honest zone', () => {
 });
 
 describe('deriveBalanceForecast — guard rails', () => {
-    it('clamps the horizon into [7, 120]', () => {
+    it('clamps the horizon into [7, 180]', () => {
         expect(forecast({ horizonDays: 1 }).points).toHaveLength(8);
-        expect(forecast({ horizonDays: 500 }).points).toHaveLength(121);
+        expect(forecast({ horizonDays: 500 }).points).toHaveLength(181);
         expect(forecast({}).points).toHaveLength(61);
     });
 

@@ -23,6 +23,7 @@ import {
     text as textToken,
 } from '../../constants/designTokens';
 import { coerceGoalKind, isMissingEventColumn, type GoalKind } from '../../lib/goalEvents';
+import { formatIsolatedAmount } from '../../lib/currencyBidi';
 import { useFeatureNudge } from '../../hooks/useFeatureNudge';
 import { useIncomeMode } from '../../hooks/useIncomeMode';
 import { useCurrency } from '../../context/CurrencyContext';
@@ -141,8 +142,36 @@ export default function PaydayCalendar() {
 
             // Forecast inputs: obligations (largest lumpy outflows — previously
             // invisible on this screen) and cash accounts for the liquid-cash
-            // starting balance. Both degrade to empty on error.
-            const [obligationsRes, accountsRes] = await Promise.all([
+            // starting balance; student-only extras (a recent loan-shaped
+            // deposit driving the Runway strip, and whether a runway already
+            // runs) join the same round-trip so the skeleton doesn't gate on a
+            // waterfall. Everything degrades to empty on error.
+            const student = isStudentLoanFunded({
+                incomeMode: (profile as any)?.income_mode,
+                incomeSources: (profile as any)?.income_sources,
+            });
+            const fourteenDaysAgo = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString();
+
+            // Goals drive both the deadline dots on the grid and the Goal
+            // Deadlines list below it. `kind` arrives with the events
+            // migration, which the user applies — so a client build can reach
+            // a database without it. Retry without the column rather than
+            // losing every deadline dot on this screen.
+            const BASE_GOAL_COLUMNS = 'id, name, emoji, target_date, target_amount, current_amount, currency_code';
+            const fetchDatedGoals = (columns: string) => supabase
+                .from('goals')
+                .select(columns)
+                .not('target_date', 'is', null)
+                .order('target_date', { ascending: true });
+            const loadGoals = async () => {
+                let { data: goalsData, error: goalsError } = await fetchDatedGoals(`${BASE_GOAL_COLUMNS}, kind`);
+                if (isMissingEventColumn(goalsError)) {
+                    ({ data: goalsData } = await fetchDatedGoals(BASE_GOAL_COLUMNS));
+                }
+                return goalsData;
+            };
+
+            const [obligationsRes, accountsRes, incomeRes, activeRunway, goalsData, subsRes] = await Promise.all([
                 supabase
                     .from('obligations')
                     .select('name, total_amount, currency_code, frequency, next_due_date, is_active')
@@ -152,6 +181,24 @@ export default function PaydayCalendar() {
                     .from('bank_accounts')
                     .select('account_type, balance_minor, currency, is_manual, is_hidden')
                     .eq('user_id', user.id),
+                student
+                    ? supabase
+                          .from('transactions')
+                          .select('amount, created_at, merchant, description')
+                          .eq('user_id', user.id)
+                          .gt('amount', 0)
+                          .gte('created_at', fourteenDaysAgo)
+                          .order('created_at', { ascending: false })
+                          .limit(50)
+                    : Promise.resolve({ data: null }),
+                student ? fetchActiveRunway(user.id).catch(() => null) : Promise.resolve(null),
+                loadGoals(),
+                supabase
+                    .from('subscriptions')
+                    .select(SUBSCRIPTION_WITH_SOURCE_SELECT)
+                    .eq('user_id', user.id)
+                    .eq('is_active', true)
+                    .order('next_billing_date', { ascending: true, nullsFirst: false }),
             ]);
             setObligations((obligationsRes.data as ForecastObligation[] | null) ?? []);
             const accounts = (accountsRes.data as {
@@ -163,48 +210,8 @@ export default function PaydayCalendar() {
             }[] | null) ?? [];
             setCashAccounts(accounts.filter((a) => !a.is_hidden));
             setHasLinkedAccounts(accounts.some((a) => !a.is_manual));
-
-            // Student-only extras: a recent loan-shaped deposit (drives the
-            // Runway discovery strip) and whether a runway already runs.
-            const student = isStudentLoanFunded({
-                incomeMode: (profile as any)?.income_mode,
-                incomeSources: (profile as any)?.income_sources,
-            });
-            if (student) {
-                const fourteenDaysAgo = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString();
-                const [incomeRes, activeRunway] = await Promise.all([
-                    supabase
-                        .from('transactions')
-                        .select('amount, created_at, merchant, description')
-                        .eq('user_id', user.id)
-                        .gt('amount', 0)
-                        .gte('created_at', fourteenDaysAgo)
-                        .limit(50),
-                    fetchActiveRunway(user.id).catch(() => null),
-                ]);
-                setLoanDeposit(findRecentLoanStyleDeposit(incomeRes.data ?? []));
-                setHasActiveRunway(Boolean(activeRunway));
-            } else {
-                setLoanDeposit(null);
-                setHasActiveRunway(false);
-            }
-
-            // Goals drive both the deadline dots on the grid and the Goal
-            // Deadlines list below it.
-            const BASE_GOAL_COLUMNS = 'id, name, emoji, target_date, target_amount, current_amount, currency_code';
-            const fetchDatedGoals = (columns: string) => supabase
-                .from('goals')
-                .select(columns)
-                .not('target_date', 'is', null)
-                .order('target_date', { ascending: true });
-
-            // `kind` arrives with the events migration, which the user applies —
-            // so a client build can reach a database without it. Retry without
-            // the column rather than losing every deadline dot on this screen.
-            let { data: goalsData, error: goalsError } = await fetchDatedGoals(`${BASE_GOAL_COLUMNS}, kind`);
-            if (isMissingEventColumn(goalsError)) {
-                ({ data: goalsData } = await fetchDatedGoals(BASE_GOAL_COLUMNS));
-            }
+            setLoanDeposit(student ? findRecentLoanStyleDeposit(incomeRes.data ?? []) : null);
+            setHasActiveRunway(Boolean(activeRunway));
 
             if (goalsData) {
                 setGoals((goalsData as any[]).map(g => ({
@@ -221,15 +228,8 @@ export default function PaydayCalendar() {
             }
 
             // Likewise subscriptions — billing dots plus the list below.
-            const { data: subsData } = await supabase
-                .from('subscriptions')
-                .select(SUBSCRIPTION_WITH_SOURCE_SELECT)
-                .eq('user_id', user.id)
-                .eq('is_active', true)
-                .order('next_billing_date', { ascending: true, nullsFirst: false });
-
-            if (subsData) {
-                setSubscriptions((subsData as Record<string, unknown>[]).map(hydrateSubscriptionSource));
+            if (subsRes.data) {
+                setSubscriptions((subsRes.data as Record<string, unknown>[]).map(hydrateSubscriptionSource));
             }
         } finally {
             setProfileLoading(false);
@@ -472,7 +472,7 @@ export default function PaydayCalendar() {
                                 variant="inline-strip"
                                 emoji="🎓"
                                 body={translateUiString('Loan landed? Make {amount} last until your next instalment — try Runway.')
-                                    .replace('{amount}', formatMoneyWhole(loanDeposit.amount, currencyCode as CurrencyCode))}
+                                    .replace('{amount}', formatIsolatedAmount('', formatMoneyWhole(loanDeposit.amount, currencyCode as CurrencyCode)))}
                                 ctaLabel="Try Runway"
                                 onPressCta={() => {
                                     runwayNudge.markActed();

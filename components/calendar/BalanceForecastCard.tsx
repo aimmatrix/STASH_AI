@@ -14,6 +14,7 @@ import { Dimensions, StyleSheet, View } from 'react-native';
 import { LineChart } from 'react-native-chart-kit';
 import { formatMoneyWhole, type CurrencyCode } from '../../constants/Currencies';
 import { accent, border, moneyFont, surface, text as textToken } from '../../constants/designTokens';
+import { formatIsolatedAmount } from '../../lib/currencyBidi';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import type { ForecastCardModel } from '../../lib/forecastCard';
 import { Text } from '../Text';
@@ -31,18 +32,23 @@ function shortDate(date: Date): string {
     return date.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 }
 
+/** Bidi-safe money for text that can sit inside an RTL sentence (lib/currencyBidi). */
+function iso(amount: string): string {
+    return formatIsolatedAmount('', amount);
+}
+
 /**
- * Pixel offset of the £0 line inside chart-kit's LineChart — same trick as
- * app/net-worth.tsx zeroBaselineOverlayTop (padTop/padBot are chart-kit's
- * internal paddings).
+ * Pixel offset of the £0 line inside chart-kit's LineChart. Derived from
+ * chart-kit's real geometry (LineChart paddingTop defaults to 16 and the
+ * drawable band is height * 3/4) — NOT the empirically tuned constants in
+ * app/net-worth.tsx, which only hold at its 180px height.
  */
 function zeroLineTop(values: readonly number[], outerHeight: number): number | null {
     if (!values.some((v) => v < 0)) return null;
     const min = Math.min(...values);
     const max = Math.max(...values);
-    const padTop = 22;
-    const padBot = 38;
-    const inner = Math.max(1, outerHeight - padTop - padBot);
+    const padTop = 16;
+    const inner = outerHeight * 0.75;
     const span = max - min || 1;
     if (max > 0 && min < 0) return padTop + (max / span) * inner;
     if (max <= 0) return padTop + 6;
@@ -53,7 +59,7 @@ function statusLine(model: ForecastCardModel, currencyCode: CurrencyCode): strin
     switch (model.status) {
         case 'ok':
             return translateUiString('Still {amount} left on {date} at this pace.')
-                .replace('{amount}', formatMoneyWhole(Math.max(0, model.endExpected), currencyCode))
+                .replace('{amount}', iso(formatMoneyWhole(Math.max(0, model.endExpected), currencyCode)))
                 .replace('{date}', shortDate(model.endDate));
         case 'runs_out':
             return translateUiString('At this pace you hit zero around {date}. Small tweaks now beat big ones later.')
@@ -80,7 +86,8 @@ export function BalanceForecastCard({ model, currencyCode }: Props) {
     const calm = model.status === 'ok';
     const lineColor = calm ? accent.base : AMBER;
 
-    const chartWidth = Dimensions.get('window').width - 40 - 32; // screen padding + card padding
+    // Screen padding (20×2) + card padding (16×2) − chartWrap's −8 margins.
+    const chartWidth = Dimensions.get('window').width - 40 - 32 + 16;
     const datasets = [
         {
             data: model.expectedSeries,
@@ -127,8 +134,8 @@ export function BalanceForecastCard({ model, currencyCode }: Props) {
 
             {model.student && (
                 <View style={styles.studentBlock}>
-                    <Text style={styles.studentAmount}>
-                        {formatMoneyWhole(model.student.perWeek, code)}
+                    <Text style={styles.studentAmount} translate={false}>
+                        {iso(formatMoneyWhole(model.student.perWeek, code))}
                         <Text style={styles.studentPerWeek}>{'/week'}</Text>
                     </Text>
                     <Text style={styles.studentCaption}>
@@ -176,15 +183,16 @@ export function BalanceForecastCard({ model, currencyCode }: Props) {
                             <Text style={styles.upcomingDate} translate={false}>
                                 {shortDate(hit.date)}
                             </Text>
+                            {/* App-generated labels ('Payday', 'Income') translate;
+                                user merchant names pass through unmatched. */}
                             <Text style={styles.upcomingLabel} numberOfLines={1} translate={false}>
-                                {hit.label}
+                                {translateUiString(hit.label)}
                             </Text>
                             <Text
                                 style={[styles.upcomingAmount, hit.amount > 0 && styles.upcomingIncome]}
                                 translate={false}
                             >
-                                {hit.amount > 0 ? '+' : '−'}
-                                {formatMoneyWhole(Math.abs(hit.amount), code)}
+                                {iso(`${hit.amount > 0 ? '+' : '−'}${formatMoneyWhole(Math.abs(hit.amount), code)}`)}
                             </Text>
                         </View>
                     ))}

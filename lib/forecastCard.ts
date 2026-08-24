@@ -20,7 +20,7 @@ import {
     type InstalmentTerm,
 } from './loanCadence';
 import { amountPerPeriod } from './incomeCadence';
-import { getPayCycle, type PaydayProfile } from '../utils/payCycle';
+import { cycleBudgetFromMonthly, getPayCycle, type PayCadence, type PaydayProfile } from '../utils/payCycle';
 
 export interface ForecastCardProfile extends PaydayProfile {
     monthly_budget?: number | string | null;
@@ -102,32 +102,96 @@ function startOfLocalDay(date: Date): Date {
     return new Date(date.getFullYear(), date.getMonth(), date.getDate());
 }
 
+const CADENCE_DAYS: Record<PayCadence, number> = { weekly: 7, biweekly: 14, monthly: 28 };
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+/**
+ * Monthly-ized total of active home-currency subscriptions. The user's
+ * monthly_budget already contains bill money (lib/safeToSpend reserves bills
+ * off the budget before spreading it) — so the forecast's steady spend rate
+ * must be budget MINUS this, or every subscription would be counted twice:
+ * once inside the daily rate and again as a dated charge.
+ */
+function monthlySubscriptionTotal(
+    subs: ForecastSubscription[] | null | undefined,
+    homeCurrency: string | null | undefined,
+): number {
+    let total = 0;
+    for (const sub of subs ?? []) {
+        if (sub.is_active === false || sub.is_sample === true) continue;
+        if (sub.currency_code && (!homeCurrency || sub.currency_code.toUpperCase() !== homeCurrency.toUpperCase())) continue;
+        const amount = toNumber(sub.amount);
+        if (amount <= 0) continue;
+        if (sub.is_bnpl && typeof sub.bnpl_installment_count === 'number' && sub.bnpl_installment_count > 0) {
+            const paid = typeof sub.bnpl_installments_paid === 'number' ? sub.bnpl_installments_paid : 0;
+            if (sub.bnpl_installment_count - paid <= 0) continue;
+        }
+        switch (sub.cycle) {
+            case 'weekly':
+                total += amount * (52 / 12);
+                break;
+            case 'biweekly':
+                total += amount * (26 / 12);
+                break;
+            case 'yearly':
+                total += amount / 12;
+                break;
+            default:
+                total += amount;
+        }
+    }
+    return total;
+}
+
 /** Paydays inside the horizon, built from the profile's declared schedule. */
 function paydayIncomeEvents(opts: {
     profile: ForecastCardProfile;
     horizonEnd: Date;
+    horizonDays: number;
     hasLinkedAccounts: boolean;
     now: Date;
 }): ForecastIncomeEvent[] {
-    const perPeriod = amountPerPeriod({
-        incomeAmount: toNumber(opts.profile.income_amount) || null,
-        monthlyIncome: toNumber(opts.profile.monthly_income) || null,
-        payFrequency: opts.profile.pay_frequency,
-    });
-    if (perPeriod <= 0) return [];
-
     // Manual-wallet paydays are auto-credited by lib/paydayTrigger on schedule,
     // so they're deterministic in-app; linked-account income actually has to
     // arrive at a bank, which is exactly the uncertainty the zone exists for.
     const confidence: ForecastIncomeEvent['confidence'] = opts.hasLinkedAccounts ? 'expected' : 'confirmed';
 
+    const monthlyNormalized = toNumber(opts.profile.monthly_income);
+    const declaredPerPeriod = amountPerPeriod({
+        incomeAmount: toNumber(opts.profile.income_amount) || null,
+        monthlyIncome: monthlyNormalized || null,
+        payFrequency: opts.profile.pay_frequency,
+    });
+
     const events: ForecastIncomeEvent[] = [];
     let cursor = opts.now;
-    for (let i = 0; i < 5; i += 1) {
+    let lastPaydayMs: number | null = null;
+    // Enough iterations for weekly paydays across the whole horizon.
+    const maxEvents = Math.ceil(opts.horizonDays / 7) + 2;
+    for (let i = 0; i < maxEvents; i += 1) {
         const cycle = getPayCycle(opts.profile, cursor);
         const payday = cycle.nextPayday;
         if (payday.getTime() > opts.horizonEnd.getTime()) break;
-        events.push({ date: payday, amount: perPeriod, label: 'Payday', confidence });
+
+        // Amount follows the cadence the DATES actually use — a weekly-declared
+        // earner with no next_payday anchor falls back to a monthly schedule in
+        // getPayCycle, and injecting the per-week figure once a month would
+        // understate income ~4.3x. Prefer the normalized monthly figure
+        // converted to the real cadence; fall back to the declared per-period
+        // amount when no monthly estimate exists.
+        const amount = monthlyNormalized > 0
+            ? cycleBudgetFromMonthly(monthlyNormalized, cycle.cadence)
+            : declaredPerPeriod;
+        if (amount <= 0) break;
+
+        // A configured next_payday can sit on a weekend while the roll-forward
+        // path shifts to the next working day — without a gap guard that emits
+        // the same salary twice a few days apart.
+        const minGapMs = (CADENCE_DAYS[cycle.cadence] / 2) * MS_PER_DAY;
+        if (lastPaydayMs === null || payday.getTime() - lastPaydayMs >= minGapMs) {
+            events.push({ date: payday, amount, label: 'Payday', confidence });
+            lastPaydayMs = payday.getTime();
+        }
         cursor = addDays(payday, 1);
     }
     return events;
@@ -147,8 +211,12 @@ export function buildForecastCardModel(inputs: ForecastCardInputs): ForecastCard
         ? Math.round((instalment.date.getTime() - today.getTime()) / msPerDay) + STUDENT_HORIZON_PAD_DAYS
         : DEFAULT_HORIZON_DAYS;
 
+    // The budget includes bill money (safeToSpend reserves bills off it before
+    // spreading), and the forecast lands each bill on its own date — so the
+    // steady daily rate is the DISCRETIONARY remainder, never the full budget.
     const monthlyBudget = toNumber(profile.monthly_budget);
-    const dailySpendRate = monthlyBudget > 0 ? monthlyBudget / DAYS_PER_MONTH : 0;
+    const discretionaryBudget = Math.max(0, monthlyBudget - monthlySubscriptionTotal(inputs.subscriptions, inputs.homeCurrency));
+    const dailySpendRate = discretionaryBudget > 0 ? discretionaryBudget / DAYS_PER_MONTH : 0;
 
     const horizonEnd = addDays(today, horizonDays);
     const incomeEvents =
@@ -156,6 +224,7 @@ export function buildForecastCardModel(inputs: ForecastCardInputs): ForecastCard
             ? paydayIncomeEvents({
                   profile,
                   horizonEnd,
+                  horizonDays,
                   hasLinkedAccounts: inputs.hasLinkedAccounts,
                   now,
               })

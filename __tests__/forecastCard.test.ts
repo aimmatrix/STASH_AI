@@ -74,6 +74,33 @@ describe('buildForecastCardModel — spend rate and status', () => {
     });
 });
 
+describe('buildForecastCardModel — bills come out of the budget, not on top of it', () => {
+    it('subtracts the monthly-ized subscription total from the daily rate (no double count)', () => {
+        const model = build({
+            profile: { monthly_budget: 300 },
+            liquidCash: 500,
+            subscriptions: [
+                { merchant: 'Phone', amount: 65, cycle: 'monthly', billing_day: 1, next_billing_date: '2026-09-01' },
+            ],
+        });
+        // Daily rate uses the discretionary £235, while the £65 still lands on 1 Sep.
+        expect(model?.expectedSeries[1]).toBeCloseTo(500 - 235 / 30.437, 5);
+        const billingDay = model?.upcoming.find((u) => u.label === 'Phone');
+        expect(billingDay?.amount).toBe(-65);
+    });
+
+    it('never goes below a zero daily rate when subscriptions exceed the budget', () => {
+        const model = build({
+            profile: { monthly_budget: 50 },
+            liquidCash: 500,
+            subscriptions: [
+                { merchant: 'Rent-ish', amount: 400, cycle: 'monthly', billing_day: 1, next_billing_date: '2026-09-01' },
+            ],
+        });
+        expect(model?.expectedSeries[1]).toBe(500);
+    });
+});
+
 describe('buildForecastCardModel — payday income', () => {
     const salariedProfile = {
         monthly_budget: 600,
@@ -104,6 +131,60 @@ describe('buildForecastCardModel — payday income', () => {
         expect(model?.guaranteedSeries).not.toBeNull();
         expect(model?.status).toBe('zone');
         expect(model?.zeroStart).not.toBeNull();
+    });
+
+    // With no budget the daily rate is 0, so payday jumps are the ONLY movement
+    // in expectedSeries — day indices where the series rises are paydays.
+    const paydayJumps = (series: number[]) => {
+        const jumps: { day: number; amount: number }[] = [];
+        for (let i = 1; i < series.length; i += 1) {
+            if (series[i] > series[i - 1]) jumps.push({ day: i, amount: series[i] - series[i - 1] });
+        }
+        return jumps;
+    };
+
+    it('weekly earners with an anchor get every weekly payday across the horizon', () => {
+        const model = build({
+            profile: { pay_frequency: 'weekly', next_payday: '2026-08-25', monthly_income: 1040 },
+            liquidCash: 100,
+            includePaydayIncome: true,
+        });
+        const jumps = paydayJumps(model!.expectedSeries);
+        // 25 Aug then every 7 days through the 56-day horizon (ends 19 Oct).
+        expect(jumps).toHaveLength(8);
+        expect(jumps[0].amount).toBeCloseTo(1040 / 4.333, 2);
+    });
+
+    it('never emits the same salary twice when a configured payday and its working-day shift collide', () => {
+        const model = build({
+            profile: {
+                pay_day: 29,
+                next_payday: '2026-08-29', // a Saturday
+                working_days_only: true,
+                pay_frequency: 'monthly',
+                monthly_income: 1000,
+            },
+            liquidCash: 100,
+            includePaydayIncome: true,
+        });
+        const jumps = paydayJumps(model!.expectedSeries);
+        expect(jumps.length).toBe(2); // Aug + Sep inside 56 days — never 3
+        for (let i = 1; i < jumps.length; i += 1) {
+            expect(jumps[i].day - jumps[i - 1].day).toBeGreaterThanOrEqual(14);
+        }
+    });
+
+    it('uses the monthly-normalized amount when a weekly earner has no anchor (monthly fallback cadence)', () => {
+        const model = build({
+            profile: { pay_frequency: 'weekly', monthly_income: 1300 },
+            liquidCash: 100,
+            includePaydayIncome: true,
+        });
+        const jumps = paydayJumps(model!.expectedSeries);
+        expect(jumps.length).toBeGreaterThan(0);
+        // Dates fall back to a monthly schedule, so the amount must be the
+        // monthly figure — not the per-week £300 injected once a month.
+        expect(jumps[0].amount).toBeCloseTo(1300, 5);
     });
 
     it('includePaydayIncome false leaves income out entirely', () => {
@@ -152,6 +233,27 @@ describe('buildForecastCardModel — student framing', () => {
 
     it('non-students get no student framing', () => {
         expect(build({ profile: { income_mode: 'salary' } })?.student).toBeNull();
+    });
+
+    it('covers the full span to a far instalment — committed bills beyond 120 days still count', () => {
+        // 1 May → autumn instalment 25 Sep = 147 days; horizon 161.
+        const model = buildForecastCardModel({
+            profile: { income_mode: 'student' },
+            liquidCash: 3640,
+            subscriptions: null,
+            obligations: [
+                { name: 'Rent', total_amount: 600, frequency: 'monthly', next_due_date: '2026-05-10' },
+            ],
+            hasLinkedAccounts: false,
+            includePaydayIncome: false,
+            homeCurrency: 'GBP',
+            now: new Date(2026, 4, 1, 9, 0),
+        });
+        expect(model?.horizonDays).toBe(161);
+        expect(model?.expectedSeries).toHaveLength(162);
+        // Five rents (May..Sep 10) land before 25 Sep — all must be committed.
+        expect(model?.student?.spendable).toBe(3640 - 5 * 600);
+        expect(model?.student?.days).toBe(147);
     });
 });
 

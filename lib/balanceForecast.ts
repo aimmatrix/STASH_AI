@@ -121,7 +121,10 @@ export interface BalanceForecast {
 
 const DEFAULT_HORIZON_DAYS = 60;
 const MIN_HORIZON_DAYS = 7;
-const MAX_HORIZON_DAYS = 120;
+// Must fit the longest student span (late-Apr instalment → late-Sep instalment
+// ≈ 154 days + padding) or the card's committed-bills math would silently stop
+// short of "until your loan lands".
+const MAX_HORIZON_DAYS = 180;
 // Same guard rationale as calendar.tsx MAX_BILLING_PROJECTIONS.
 const MAX_PROJECTIONS_PER_ITEM = 400;
 

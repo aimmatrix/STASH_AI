@@ -36,7 +36,9 @@ export function FeatureNudgeCard({
                     hitSlop={6}
                 >
                     <Text style={styles.stripEmoji}>{emoji}</Text>
-                    <Text style={styles.stripBody} numberOfLines={2}>
+                    {/* 3 lines: advice-length bodies (rent re-timing) truncate at 2,
+                        and the strip variant never renders its ctaLabel visibly. */}
+                    <Text style={styles.stripBody} numberOfLines={3}>
                         {body}
                     </Text>
                 </Pressable>

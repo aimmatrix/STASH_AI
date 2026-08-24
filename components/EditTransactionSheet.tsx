@@ -173,35 +173,52 @@ export function EditTransactionSheet({ visible, transaction, currencySymbol = '�
                         {txnDate && (
                             <>
                                 <Text style={styles.label}>Date</Text>
-                                <Pressable
-                                    style={styles.input}
-                                    onPress={() => setShowDatePicker((v) => !v)}
-                                    accessibilityRole="button"
-                                    accessibilityLabel="Transaction date"
-                                >
-                                    <Text style={styles.dateText}>
-                                        {txnDate.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}
-                                    </Text>
-                                </Pressable>
-                                {showDatePicker && (
-                                    <View>
+                                {Platform.OS === 'ios' ? (
+                                    // Compact = a small pill opening a popover calendar,
+                                    // so the sheet never outgrows small screens the way
+                                    // an inline 216pt spinner does.
+                                    <View style={styles.datePickerRow}>
                                         <DateTimePicker
                                             value={txnDate}
                                             mode="date"
-                                            display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                                            display="compact"
                                             // Card payments clear late — dates only move backwards.
                                             maximumDate={new Date()}
                                             themeVariant="dark"
                                             onChange={(_e: unknown, date?: Date) => {
-                                                if (Platform.OS === 'android') setShowDatePicker(false);
                                                 if (date) setTxnDate(date);
                                             }}
                                         />
-                                        <Text style={styles.dateHint}>
-                                            Card payments often clear a day or two after you tap — set this to the day you actually paid.
-                                        </Text>
                                     </View>
+                                ) : (
+                                    <>
+                                        <Pressable
+                                            style={styles.input}
+                                            onPress={() => setShowDatePicker(true)}
+                                            accessibilityRole="button"
+                                            accessibilityLabel="Transaction date"
+                                        >
+                                            <Text style={styles.dateText}>
+                                                {txnDate.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}
+                                            </Text>
+                                        </Pressable>
+                                        {showDatePicker && (
+                                            <DateTimePicker
+                                                value={txnDate}
+                                                mode="date"
+                                                display="default"
+                                                maximumDate={new Date()}
+                                                onChange={(_e: unknown, date?: Date) => {
+                                                    setShowDatePicker(false);
+                                                    if (date) setTxnDate(date);
+                                                }}
+                                            />
+                                        )}
+                                    </>
                                 )}
+                                <Text style={styles.dateHint}>
+                                    Card payments often clear a day or two after you tap — set this to the day you actually paid.
+                                </Text>
                             </>
                         )}
 
@@ -339,6 +356,9 @@ const styles = StyleSheet.create({
         color: '#F9FAFB',
         fontSize: 16,
         fontFamily: 'Inter_600SemiBold',
+    },
+    datePickerRow: {
+        alignItems: 'flex-start',
     },
     dateHint: {
         color: '#6B7280',
