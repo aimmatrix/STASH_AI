@@ -11,6 +11,7 @@ import {
 } from '../lib/languageService';
 import { supabase } from '../lib/supabase';
 import { setActiveTranslationLanguage } from '../lib/i18n/translationStore';
+import { refreshWidgetSnapshot } from '../lib/widgetSnapshot';
 
 // Mirrors context/CurrencyContext.tsx. Holds the active UI language, persists the
 // user's choice to profiles.language + AsyncStorage, and exposes a bound translate
@@ -101,6 +102,10 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         // already paints in the new language.
         setActiveTranslationLanguage(code);
         setLanguageState(code);
+        // The home-screen widget's labels/values are pre-translated at write
+        // time — re-write NOW so the widget switches language with the app
+        // instead of on the next dashboard derivation.
+        void refreshWidgetSnapshot();
         try {
             await setUserLanguageOverride(code);
 

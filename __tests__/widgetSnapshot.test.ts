@@ -219,6 +219,52 @@ describe('audit regressions', () => {
     });
 });
 
+describe('widget chrome localization (audit R4)', () => {
+    beforeEach(() => AsyncStorage.clear());
+
+    it('every chrome label rides the snapshot as a non-empty string', async () => {
+        const snap = await buildWidgetSnapshot(baseInputs, NOW);
+        for (const key of ['labelLeftToday', 'labelMoneyHealth', 'labelOutOf100', 'labelRunAudit',
+            'labelDayLogged', 'labelDaysLogged', 'labelNextBill', 'labelNoneTracked',
+            'labelOpenStash', 'labelOpenStashSub'] as const) {
+            expect(typeof snap[key]).toBe('string');
+            expect(String(snap[key]).length).toBeGreaterThan(0);
+        }
+    });
+
+    it('labels follow the app-selected language', async () => {
+        const { setActiveTranslationLanguage } = require('../lib/i18n/translationStore');
+        try {
+            setActiveTranslationLanguage('fr');
+            const snap = await buildWidgetSnapshot(baseInputs, NOW);
+            // Whatever the French copy is, it must differ from the English key.
+            expect(snap.labelLeftToday).not.toBe('Left today');
+        } finally {
+            setActiveTranslationLanguage('en');
+        }
+    });
+
+    it('the Swift views draw snapshot labels, never hardcoded chrome', () => {
+        const swift = fs.readFileSync(path.join(__dirname, '..', 'targets', 'widget', 'index.swift'), 'utf8');
+        // Views must reference the label fields; the string literals may
+        // remain only as load()/struct fallbacks.
+        for (const field of ['labelLeftToday', 'labelMoneyHealth', 'labelNextBill', 'labelNoneTracked']) {
+            expect(swift).toContain(`snap.${field}`);
+        }
+        expect(swift).toContain('MicroLabel(text: snap.labelLeftToday)');
+    });
+
+    it('the extension ships a String Catalog for the system-facing strings', () => {
+        const catalog = JSON.parse(fs.readFileSync(
+            path.join(__dirname, '..', 'targets', 'widget', 'assets', 'Localizable.xcstrings'), 'utf8'));
+        // The Edit Widget picker labels must be present for all 7 locales.
+        for (const key of ['Safe to spend today', 'Money health score', 'Logging streak', 'Next bill']) {
+            const locs = catalog.strings[key]?.localizations ?? {};
+            expect(Object.keys(locs).sort()).toEqual(['ar', 'de', 'es', 'fr', 'it', 'nl', 'tr']);
+        }
+    });
+});
+
 describe('key sync with notificationService', () => {
     it('widgetSnapshot mirrors LAST_HEALTH_SCORE_KEY exactly', () => {
         // The literal is redeclared to avoid dragging the notification stack

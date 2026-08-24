@@ -86,6 +86,18 @@ struct WidgetSnapshot {
     var nextBillMerchant: String
     var nextBillAmount: String
     var nextBillWhen: String         // "Tue" / "Tomorrow"
+    // Chrome labels, pre-translated by JS in the app-selected language
+    // (audit R4). English defaults cover a pre-upgrade snapshot.
+    var labelLeftToday = "Left today"
+    var labelMoneyHealth = "Money health"
+    var labelOutOf100 = "out of 100"
+    var labelRunAudit = "run an audit"
+    var labelDayLogged = "day logged"
+    var labelDaysLogged = "days logged"
+    var labelNextBill = "Next bill"
+    var labelNoneTracked = "None tracked"
+    var labelOpenStash = "Open Stash"
+    var labelOpenStashSub = "to refresh today's number"
     var updatedAt: Double            // epoch seconds
 
     static func load() -> WidgetSnapshot? {
@@ -101,6 +113,11 @@ struct WidgetSnapshot {
         else { return nil }
         func s(_ key: String) -> String { dict[key] as? String ?? "" }
         func n(_ key: String) -> Double { (dict[key] as? NSNumber)?.doubleValue ?? 0 }
+        // Labels: empty/absent → English default (pre-upgrade snapshot).
+        func t(_ key: String, _ fallback: String) -> String {
+            let v = dict[key] as? String ?? ""
+            return v.isEmpty ? fallback : v
+        }
         // JS writes scoreValue: -1 when no score exists yet, so a plain read
         // is unambiguous (0 is a real, terrible score — not "missing").
         return WidgetSnapshot(
@@ -113,6 +130,16 @@ struct WidgetSnapshot {
             nextBillMerchant: s("nextBillMerchant"),
             nextBillAmount: s("nextBillAmount"),
             nextBillWhen: s("nextBillWhen"),
+            labelLeftToday: t("labelLeftToday", "Left today"),
+            labelMoneyHealth: t("labelMoneyHealth", "Money health"),
+            labelOutOf100: t("labelOutOf100", "out of 100"),
+            labelRunAudit: t("labelRunAudit", "run an audit"),
+            labelDayLogged: t("labelDayLogged", "day logged"),
+            labelDaysLogged: t("labelDaysLogged", "days logged"),
+            labelNextBill: t("labelNextBill", "Next bill"),
+            labelNoneTracked: t("labelNoneTracked", "None tracked"),
+            labelOpenStash: t("labelOpenStash", "Open Stash"),
+            labelOpenStashSub: t("labelOpenStashSub", "to refresh today's number"),
             updatedAt: n("updatedAt")
         )
     }
@@ -239,7 +266,10 @@ private struct MicroLabel: View {
             .kerning(0.8)
             .foregroundStyle(color)
             .lineLimit(1)
-            .minimumScaleFactor(0.8)
+            // 0.6 floor: the 0.8 tuned for English truncated longer locales
+            // ("RESTE AUJOURD'HUI" ellipsized on the sim) — scaling to ~6pt
+            // caps beats cutting the word.
+            .minimumScaleFactor(0.6)
     }
 }
 
@@ -271,7 +301,11 @@ struct StashWidgetView: View {
                 default: small(snap)
                 }
             } else {
-                family == .accessoryCircular ? AnyView(circularEmpty) : AnyView(empty)
+                // A STALE snapshot still carries usable labels in the user's
+                // language; only a missing one falls back to English.
+                family == .accessoryCircular
+                    ? AnyView(circularEmpty)
+                    : AnyView(empty(entry.snapshot))
             }
         }
         // Stale/empty still deep-links per metric — "run an audit" must go to
@@ -282,19 +316,23 @@ struct StashWidgetView: View {
 
     // MARK: Empty / stale
 
-    private var empty: some View {
+    private func empty(_ snap: WidgetSnapshot?) -> some View {
         VStack(spacing: 12) {
             Image(systemName: "sparkles")
                 .font(.system(size: 26, weight: .light))
                 .foregroundStyle(Color(rgb: 0x374151))
             VStack(spacing: 4) {
-                Text("Open Stash")
+                Text(snap?.labelOpenStash ?? "Open Stash")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(TEXT_MUTED)
-                Text("to refresh today's number")
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                Text(snap?.labelOpenStashSub ?? "to refresh today's number")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(TEXT_DIM)
                     .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.7)
             }
         }
     }
@@ -364,7 +402,7 @@ struct StashWidgetView: View {
             let tone = snap.isHidden ? Tone.hidden : Tone.forProgress(snap.ringFraction)
             Dial(progress: snap.isHidden ? 1 : snap.ringFraction, tone: tone) {
                 VStack(spacing: 1) {
-                    MicroLabel(text: "Left today")
+                    MicroLabel(text: snap.labelLeftToday)
                     Text(snap.safeRemaining)
                         .font(.system(size: 28, weight: .bold))
                         .foregroundStyle(tone.text)
@@ -390,13 +428,13 @@ struct StashWidgetView: View {
             let known = snap.scoreValue >= 0
             Dial(progress: known ? Double(snap.scoreValue) / 100 : 0, tone: .score) {
                 VStack(spacing: 1) {
-                    MicroLabel(text: "Money health")
+                    MicroLabel(text: snap.labelMoneyHealth)
                     Text(known ? "\(snap.scoreValue)" : "–")
                         .font(.system(size: 36, weight: .bold))
                         .foregroundStyle(known ? Tone.score.text : TEXT_MUTED)
                         .minimumScaleFactor(0.5)
                         .lineLimit(1)
-                    Text(known ? "out of 100" : "run an audit")
+                    Text(known ? snap.labelOutOf100 : snap.labelRunAudit)
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(TEXT_MUTED)
                         .lineLimit(1)
@@ -419,7 +457,7 @@ struct StashWidgetView: View {
                         .foregroundStyle(TEXT_BRIGHT)
                         .minimumScaleFactor(0.5)
                         .lineLimit(1)
-                    MicroLabel(text: snap.streakDays == 1 ? "day logged" : "days logged", color: Color(rgb: 0x9CA3AF))
+                    MicroLabel(text: snap.streakDays == 1 ? snap.labelDayLogged : snap.labelDaysLogged, color: Color(rgb: 0x9CA3AF))
                 }
                 HStack(spacing: 5) {
                     ForEach(0..<7, id: \.self) { i in
@@ -433,10 +471,10 @@ struct StashWidgetView: View {
 
         case .nextBill:
             VStack(alignment: .leading, spacing: 0) {
-                MicroLabel(text: "Next bill")
+                MicroLabel(text: snap.labelNextBill)
                 Spacer(minLength: 6)
                 if snap.nextBillMerchant.isEmpty {
-                    Text("None tracked")
+                    Text(snap.labelNoneTracked)
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(TEXT_MUTED)
                 } else {

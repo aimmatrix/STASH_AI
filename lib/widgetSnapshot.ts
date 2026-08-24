@@ -186,6 +186,22 @@ export async function buildWidgetSnapshot(
         nextBillMerchant: bill ? (balanceHidden ? '••••' : bill.merchant) : '',
         nextBillAmount: bill ? (balanceHidden ? '••' : bill.amount) : '',
         nextBillWhen: bill?.when ?? '',
+        // Widget chrome in the APP-SELECTED language (audit R4): every label
+        // the Swift views draw ships pre-translated in the snapshot, exactly
+        // like the values — Swift falls back to English only when a field is
+        // absent (a pre-upgrade snapshot). System UI (the gallery card and the
+        // Edit Widget picker) localizes separately via the extension's String
+        // Catalog, following the DEVICE language as system surfaces should.
+        labelLeftToday: translateUiString('Left today'),
+        labelMoneyHealth: translateUiString('Money health'),
+        labelOutOf100: translateUiString('out of 100'),
+        labelRunAudit: translateUiString('run an audit'),
+        labelDayLogged: translateUiString('day logged'),
+        labelDaysLogged: translateUiString('days logged'),
+        labelNextBill: translateUiString('Next bill'),
+        labelNoneTracked: translateUiString('None tracked'),
+        labelOpenStash: translateUiString('Open Stash'),
+        labelOpenStashSub: translateUiString("to refresh today's number"),
         updatedAt: Math.round(now.getTime() / 1000),
     };
 }
