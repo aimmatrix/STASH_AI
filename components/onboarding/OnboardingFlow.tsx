@@ -1893,8 +1893,10 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             case 'language_select':
                 return (
                     <View style={styles.listContainer}>
-                        {/* RTL languages hidden until the dedicated RTL layout pass ships. */}
-                        {LANGUAGES.filter((l) => !l.rtl).map((item) => (
+                        {/* Arabic included (2026-08-24): translations are complete and
+                            device-resolved ar users already get them. Layout stays LTR
+                            until the full I18nManager.forceRTL mirroring project. */}
+                        {LANGUAGES.map((item) => (
                             <Pressable
                                 key={item.code}
                                 style={({ pressed }) => [

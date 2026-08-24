@@ -2722,9 +2722,12 @@ export default function Profile() {
                     >
                         <View style={styles.modalContent}>
                             <Text style={styles.modalTitle}>{t('select_language')}</Text>
-                            {/* RTL languages hidden until the dedicated RTL layout pass ships. */}
+                            {/* Arabic included (2026-08-24): translations are complete and
+                                device-resolved ar users already get them — hiding it from
+                                the manual picker only punished explicit choice. Layout stays
+                                LTR until the full I18nManager.forceRTL mirroring project. */}
                             <FlatList
-                                data={LANGUAGES.filter((l) => !l.rtl)}
+                                data={LANGUAGES}
                                 keyExtractor={(item) => item.code}
                                 renderItem={({ item }) => (
                                     <Pressable
