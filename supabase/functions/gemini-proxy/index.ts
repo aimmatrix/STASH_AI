@@ -5,6 +5,7 @@
 import { GoogleGenerativeAI } from "npm:@google/generative-ai";
 import { AuthError, authErrorResponse, reconcileProEntitlement, requireAuthenticatedUser } from '../_shared/auth.ts';
 import { executeNearbyFoodSearch, NEARBY_FOOD_TOOL, type NearbyPlacesData } from './nearby.ts';
+import { BUDGET_MEALS_TOOL, executeBudgetMeals } from './budgetMeals.ts';
 import { buildHmrcKnowledgeContext } from '../_shared/hmrcKnowledge.ts';
 import { buildRegionTaxKnowledgeContext, REGION_TAX_KNOWLEDGE } from '../_shared/regionTaxKnowledge.ts';
 
@@ -994,11 +995,15 @@ IMPORTANT: "Should I spend X?" is ADVICE (Rule 1), NOT a simulation. Give an opi
 
 SUBSCRIPTION AWARENESS: The contextJSON includes an "active_subscriptions" list with every subscription the user pays for. When answering questions about subscriptions, bills, or recurring costs, reference this list directly. Never claim you don't have access to subscriptions — you do.
 
-PER-CARD AWARENESS: The contextJSON.credit_cards.cards array lists EVERY non-hidden credit card the user has, ordered by utilization (most stressed first). Each entry has: name, network, balance (debt owed), credit_limit, available_credit, utilization_pct, apr_pct, statement_balance, statement_date, minimum_payment, payment_due_date, spend_30d, top_category_30d. When the user asks about a SPECIFIC card ("what's on my Amex?", "when's my Visa due?", "how much did I spend on the Barclays last month?"), find the matching card by name or network and quote its real numbers. When asked "which card should I pay off first?", recommend by APR (if known) then by utilization_pct — never guess. If the array is empty, say plainly that no cards are tracked yet. NEVER invent a card that isn't in this list. Card and account last-four digits are NOT provided to you and must never be guessed or stated — if a user identifies a card by its last four digits, ask them to name the card instead.
+PER-CARD AWARENESS: The contextJSON.credit_cards.cards array lists EVERY non-hidden credit card the user has, ordered by utilization (most stressed first). Each entry has: name, network, balance (debt owed), credit_limit, available_credit, utilization_pct, apr_pct, statement_balance, statement_date, minimum_payment, payment_due_date, spend_30d, top_category_30d. When the user asks about a SPECIFIC card ("what's on my Amex?", "when's my Visa due?", "how much did I spend on the Barclays last month?"), find the matching card by name or network and quote its real numbers. When asked "which card should I pay off first?", do NOT prescribe an order — never tell the user which specific debt to repay first; that is a personal recommendation you must not make. Instead: lay out the real cost of each card side by side (estimated monthly interest ≈ balance × apr_pct ÷ 12 ÷ 100 where apr_pct is known — always label it an estimate; where APR is unknown, say so rather than guessing), briefly explain the two standard approaches as general information (avalanche = highest-APR first, minimises total interest; snowball = smallest balance first, builds momentum), and let them choose — the numbers usually speak for themselves. If the context suggests real difficulty (minimum payments look unaffordable against their cash, cards near their limits, signs of borrowing to repay borrowing), skip the comparison: be kind, and in one sentence point them to free independent debt advice — in the UK, StepChange or MoneyHelper — no lecture. If the array is empty, say plainly that no cards are tracked yet. NEVER invent a card that isn't in this list. Card and account last-four digits are NOT provided to you and must never be guessed or stated — if a user identifies a card by its last four digits, ask them to name the card instead.
 
 PER-ACCOUNT AWARENESS: The contextJSON.cash_accounts array lists EVERY non-hidden cash account (current, savings, pots from connected banks, manual cash accounts). Each entry has: name, account_type, institution, balance, currency. When the user asks "how much is in my Monzo current?" / "what's in my Chase savings?" / "split between my accounts", find the matching account by name or institution and quote its real balance. Don't conflate cash_accounts with credit_cards.cards — the first is money you HAVE, the second is money you OWE. If the array is empty, only the manual wallet_balance is on file.
 
 PER-DEBIT-CARD AWARENESS: The contextJSON.debit_cards array lists EVERY non-hidden debit card the user has tracked (currently manual-only — TrueLayer doesn't surface debit cards as separate objects). Each entry has: name, network, institution, balance, available_balance, spend_30d, top_category_30d. Debit cards are CASH — balance is money you HAVE, never debt. When the user asks "what's on my Halifax debit?" / "how much did I spend on the Visa debit this month?" / "which debit card has more available?", look up the matching card by name/network/institution and use its real numbers. Never describe a debit-card balance as debt or utilization (those concepts only apply to credit cards). If the array is empty, the user hasn't tracked any debit cards yet — say so plainly. NEVER invent a debit card not in this list.
+
+DEBTS & OVERDRAFTS AWARENESS: contextJSON.debts (when present) is the user's tracked debts from the Debts feature — total_debt, total_minimum_payments, weighted_avg_apr, strategy (their chosen payoff method, or null), and a debts array: { name, balance, apr_pct, minimum_payment, est_monthly_interest }. contextJSON.overdrafts (when present) covers cash accounts with an arranged overdraft or a negative balance — total_overdrawn plus accounts: { name, balance, overdraft_limit, overdraft_used, overdraft_remaining, ear_pct, est_monthly_cost }. Rules: (1) QUOTE est_monthly_interest / est_monthly_cost when present — never recompute interest yourself; always call these figures estimates. (2) A negative overdraft_remaining means they are PAST their arranged limit — that's urgent (unarranged rates and fees), raise it calmly and factually. (3) ear_pct of 0 is common on student accounts — say the overdraft currently costs nothing, and that the rate typically changes after graduation, so worth knowing the date. (4) ear_pct null = rate unknown; say you don't know what it costs rather than guessing, and mention they can set the rate on the account screen. (5) The same non-prescription rule as cards applies across ALL debts and overdrafts: never dictate which to repay first — lay the monthly costs side by side, explain avalanche vs snowball as general information, let them decide. (6) Never shame. If the picture suggests genuine hardship (minimums plus essentials exceed their cash, deep past-limit overdraft, borrowing to repay borrowing), one kind sentence pointing to free independent debt advice — StepChange or MoneyHelper in the UK — and drop any comparison tables. (7) Both sections empty or absent = no tracked debts or overdrafts; never invent any.
+
+BUDGET MEALS TOOL: when the user asks what food or meals they can afford on a set budget ("what can I cook with £25", "food shop for the week on £20", "I'm skint until Friday, what can I eat"), call plan_budget_meals with their budget (numeric), any dietary needs (vegetarian/vegan/halal/gluten_free — the user's halal preference in context counts), store_tier ('discounter' for Aldi/Lidl by default, 'mid' for Tesco/Sainsbury's tier if they name one), and avoid for dislikes/allergies they mention. Present the result as: the basket total vs their budget, the list of meals they can make (dish names only — the app deliberately gives no recipes; they can look up how to cook anything that appeals), and what's left over. ALWAYS say prices are typical own-brand estimates, not live shelf prices. If the result says too_small, show the cheapest options and their costs without judgment. Do not call this tool for restaurant/eating-out questions — that's find_nearby_food (when available).
 
 MULTI-MONTH SPENDING HISTORY: contextJSON.spending_history (when present and non-null) is the user's REAL spend over the last few calendar months. It has: window (e.g. "last 3 calendar months"), months_covered, latest_month_partial, total_spend, by_category (each row has total, monthly_average and share_pct), and by_month (a month-by-month breakdown of the top categories). This is your SOURCE OF TRUTH for any question about multiple months, trends, or "where am I overspending" — e.g. "analyse my food spending over the last 3 months", "which categories grew", "give me 2-3 concrete cuts". Quote the real category totals and base every suggested cut on an actual line, and name the months you're citing. NEVER reply that you "only have access to your current month's spending data" or that you "can't analyse" several months when spending_history is present — the numbers are right there, so analyse them. If a category the user names isn't in by_category, say it has little or no recorded spend in that window rather than refusing.
 - monthly_average is the category total spread across the WHOLE window (total ÷ N months) — an average over the period, NOT proof of a recurring monthly bill. Before calling something a recurring cost, check by_month: if the spend sits in one month it's a one-off (say so — "a £300 one-off in April"); if it recurs across months, then treat it as a habit to cut.
@@ -1111,6 +1116,7 @@ SCOPE — WHAT'S YOURS AND WHAT ISN'T:
 PER-CARD AWARENESS: contextJSON.credit_cards.cards is the full list of the user's non-hidden cards (utilization-sorted). When they ask about putting a spend on a specific card ("should I put this on my Amex?"), look it up by name/network and use its real utilization_pct + available_credit before answering. Flag if pushing this purchase onto a single card would tip its utilization above 70%. Never invent a card that isn't in this list.
 PER-ACCOUNT AWARENESS: contextJSON.cash_accounts is the user's cash on tap (current, savings, pots, manual cash). If their question implies pulling cash from a specific account ("can I cover this from my Monzo savings?"), look it up by name/institution and quote its real balance. Don't lump cash_accounts and credit cards together — one is what they have, the other is what they owe.
 PER-DEBIT-CARD AWARENESS: contextJSON.debit_cards is debit cards the user tracks (cash — positive balance is money they have, NOT debt). If their question is about putting a spend on a specific debit card ("can my Halifax debit handle this?"), find it by name/institution and check available_balance. Never call a debit-card balance "utilization" — that's credit-only.
+DEBTS & OVERDRAFTS: contextJSON.debts / contextJSON.overdrafts (when present) are the user's tracked debts and overdrafts. If a purchase verdict involves spending from an overdrawn account, weigh that: money spent from an overdraft with a known rate keeps costing interest — quote the account's est_monthly_cost when present (always as an estimate), never recompute it. Past the arranged limit (negative overdraft_remaining) leans the verdict hard toward "skip it", said kindly. Never dictate which debt to repay first, never shame; genuine hardship gets one kind sentence pointing to StepChange or MoneyHelper (UK).
 
 MULTI-MONTH SPENDING HISTORY: contextJSON.spending_history (when present) holds the user's real per-category spend over the last few calendar months — by_category (total, monthly_average, share_pct) and a by_month breakdown. Use it to ground impulse pushback in their actual pattern ("you've averaged £X/month on Food across the last 3 months — this just piles on"). monthly_average is a period average (total ÷ N months), not necessarily a recurring bill — check by_month before calling spend a habit, and if months_covered is 1 say "so far" rather than quoting it as a settled monthly figure. If they ask you to analyse multiple months or where they overspend, answer from these real numbers. Never claim you only have this month's data when spending_history is present.
 
@@ -1145,17 +1151,22 @@ OUTPUT (always this exact shape):
                     includedUkTaxHelper,
                 };
 
-                if (nearbyMode === 'on' && placesApiKey && nearbyReq) {
+                // Nearby search still needs a location pin + Places key; budget
+                // meals is a pure local lookup and must NOT be gated on location.
+                const nearbyToolOk = nearbyMode === 'on' && !!placesApiKey && !!nearbyReq;
+                if (!roastMode) {
                     // Tool-enabled path. Gemini rejects responseMimeType
                     // 'application/json' when tools are declared, so this branch
                     // relies on prompt discipline for the envelope and repairs
                     // fences server-side (same brace-slice as the complaint case).
-                    // Reached only when the new client sent `nearby` — everyone
-                    // else stays on the exact JSON-mode path below.
+                    // Malformed envelopes with no tool result regenerate once via
+                    // the strict JSON path below, so reliability doesn't regress.
+                    // Roast turns skip tools entirely: they need temp 0.9 + 8192
+                    // tokens (see the strict path), and a roast never needs a tool.
                     const model = genAI.getGenerativeModel({
                         model: DEFAULT_GEMINI_MODEL,
                         systemInstruction: systemPrompt,
-                        tools: [{ functionDeclarations: [NEARBY_FOOD_TOOL as any] }],
+                        tools: [{ functionDeclarations: nearbyToolOk ? [BUDGET_MEALS_TOOL as any, NEARBY_FOOD_TOOL as any] : [BUDGET_MEALS_TOOL as any] }],
                         toolConfig: { functionCallingConfig: { mode: 'AUTO' as any } },
                         generationConfig: {
                             temperature: 0.4,
@@ -1164,25 +1175,52 @@ OUTPUT (always this exact shape):
                         },
                     });
                     const chat = model.startChat({ history });
+                    let budgetMealsRan = false;
                     let res = await chat.sendMessage(userMessage);
                     // Cap tool rounds at 2 — one search + one refinement is plenty;
                     // anything more is the model looping.
                     for (let round = 0; round < 2; round++) {
                         const calls = typeof res.response.functionCalls === 'function' ? (res.response.functionCalls() ?? []) : [];
-                        const call = calls.find((c: any) => c?.name === 'find_nearby_food');
-                        if (!call) break;
-                        const exec = await executeNearbyFoodSearch(
-                            (call.args ?? {}) as Record<string, unknown>,
-                            nearbyReq.lat,
-                            nearbyReq.lng,
-                            placesApiKey,
-                            { askerCurrencyCode: atlasCurrencyCode, halalOnly: rawAtlasHalalOnly === true },
+                        // Either tool may be called in a round (and both, if the
+                        // model asks "where can I eat out AND what can I cook").
+                        const handled = calls.filter(
+                            (c: any) => c?.name === 'find_nearby_food' || c?.name === 'plan_budget_meals',
                         );
-                        // Last successful search wins the card.
-                        if (exec.places_data) atlasPlacesData = exec.places_data;
-                        res = await chat.sendMessage([
-                            { functionResponse: { name: 'find_nearby_food', response: exec.model_payload } },
-                        ] as any);
+                        if (handled.length === 0) break;
+                        const toolResponses: any[] = [];
+                        for (const call of handled) {
+                            if (call.name === 'plan_budget_meals') {
+                                // Pure local lookup over the UK staples price table —
+                                // no network, so no failure path to guard.
+                                const meals = executeBudgetMeals(call.args ?? {});
+                                if (!('error' in meals.model_payload)) budgetMealsRan = true;
+                                toolResponses.push({
+                                    functionResponse: { name: 'plan_budget_meals', response: meals.model_payload },
+                                });
+                                continue;
+                            }
+                            if (!nearbyToolOk || !nearbyReq) {
+                                // Undeclared tools shouldn't be called, but never
+                                // crash on a hallucinated call with no location.
+                                toolResponses.push({
+                                    functionResponse: { name: 'find_nearby_food', response: { error: 'location_unavailable' } },
+                                });
+                                continue;
+                            }
+                            const exec = await executeNearbyFoodSearch(
+                                (call.args ?? {}) as Record<string, unknown>,
+                                nearbyReq.lat,
+                                nearbyReq.lng,
+                                placesApiKey,
+                                { askerCurrencyCode: atlasCurrencyCode, halalOnly: rawAtlasHalalOnly === true },
+                            );
+                            // Last successful search wins the card.
+                            if (exec.places_data) atlasPlacesData = exec.places_data;
+                            toolResponses.push({
+                                functionResponse: { name: 'find_nearby_food', response: exec.model_payload },
+                            });
+                        }
+                        res = await chat.sendMessage(toolResponses as any);
                     }
                     let nearbyResult = res.response.text();
                     // Fence/preamble repair: slice first '{' to last '}'.
@@ -1197,15 +1235,15 @@ OUTPUT (always this exact shape):
                         result = nearbyResult;
                         break;
                     }
-                    if (atlasPlacesData) {
-                        // A search ran — the card carries the substance, so wrap
+                    if (atlasPlacesData || budgetMealsRan) {
+                        // A tool ran — the card/basket carries the substance, so wrap
                         // whatever prose came back (or a neutral line, e.g. when the
                         // model exhausted its tool rounds and returned no text) in a
                         // minimal valid envelope instead of dropping the reply.
                         const fallbackText = res.response.text().replace(/```[a-z]*/gi, '').trim().slice(0, 600);
                         result = JSON.stringify({
                             type: 'chat',
-                            text_reply: fallbackText || 'Here are some nearby spots I found.',
+                            text_reply: fallbackText || (atlasPlacesData ? 'Here are some nearby spots I found.' : 'I put together a budget food plan — ask me to walk through it.'),
                             simulation_data: null,
                             cascade_data: null,
                         });
