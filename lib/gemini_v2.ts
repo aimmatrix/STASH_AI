@@ -795,6 +795,12 @@ export interface AtlasFinancialContext {
         last4: string | null;
         balance_minor: number | null;
         currency: string;
+        // Agreed overdraft limit in MINOR units (null = no overdraft facility)
+        // and the account's overdraft EAR as a percentage. Optional so callers
+        // built before overdraft awareness still satisfy the type; they simply
+        // produce an empty `overdrafts` section.
+        overdraft_minor?: number | null;
+        apr?: number | null;
     }[];
     // Per-debit-card breakdown. Sourced from bank_accounts where
     // account_type='DEBIT_CARD'. Debit cards are cash (positive balance =
@@ -815,6 +821,20 @@ export interface AtlasFinancialContext {
         currency: string;
         spend_30d_minor: number;
         top_category_30d: string | null;
+    }[];
+    // Debt pots — `pots` rows with goal_type='debt_payoff'. Kept out of `pots`
+    // (savings) on purpose: amount_locked on a debt row is remaining principal
+    // the user OWES, not money set aside. MAJOR units, in the user's display
+    // currency — the same scale as `pots[].amount_locked` and NOT the minor
+    // units used by every bank_accounts-sourced field above.
+    // `interest_rate` is the annual rate as a percentage (23.49 = 23.49%);
+    // `strategy` is the user's chosen payoff order for that debt.
+    debts?: {
+        name: string;
+        amount_locked: number;
+        interest_rate: number | null;
+        minimum_payment: number | null;
+        strategy: 'avalanche' | 'snowball' | null;
     }[];
     // Smart card alerts (proactive) — populated from the `card_alerts` table
     // by `useChatContext` / `chat.tsx::fetchContext`. Only undismissed rows
@@ -1187,6 +1207,98 @@ export const getAtlasResponse = async (
                 top_category_30d: d.top_category_30d,
             };
         }),
+        // Debts the user is paying off (`pots` rows with
+        // goal_type='debt_payoff'). These amounts are MAJOR units in the user's
+        // display currency — formatted with `cs` exactly like savings_pots, and
+        // deliberately NOT through formatBalance (which expects minor units).
+        // Rules Atlas should follow:
+        //   - A debt balance is money OWED; never add it to savings or wallet.
+        //   - The list is sorted highest APR first (unknown APRs last), so
+        //     debts[0] is the avalanche target.
+        //   - Empty array / count 0 means the user tracks no debts — never
+        //     invent one.
+        debts: (() => {
+            const rows = context.debts ?? [];
+            const totalDebt = rows.reduce((sum, d) => sum + (Number(d.amount_locked) || 0), 0);
+            const totalMinimums = rows.reduce((sum, d) => sum + (Number(d.minimum_payment) || 0), 0);
+            // Balance-weighted average APR. Debts with no rate are excluded
+            // from BOTH sides of the ratio so they can't drag it toward zero;
+            // null when nothing carries a rate (there is no honest number).
+            const rated = rows.filter(d => d.interest_rate != null && (Number(d.amount_locked) || 0) > 0);
+            const ratedBalance = rated.reduce((sum, d) => sum + Number(d.amount_locked), 0);
+            const weightedAvgApr = ratedBalance > 0
+                ? Math.round(
+                    (rated.reduce((sum, d) => sum + Number(d.amount_locked) * Number(d.interest_rate), 0) / ratedBalance) * 100,
+                ) / 100
+                : null;
+            // Only claim a strategy when every debt that has one agrees.
+            const strategies = Array.from(
+                new Set(rows.map(d => d.strategy).filter((v): v is 'avalanche' | 'snowball' => v != null)),
+            );
+            return {
+                total_debt: `${cs}${totalDebt.toFixed(2)}`,
+                total_minimum_payments: `${cs}${totalMinimums.toFixed(2)}`,
+                weighted_avg_apr: weightedAvgApr,
+                strategy: strategies.length === 1 ? strategies[0] : null,
+                count: rows.length,
+                debts: [...rows]
+                    .sort((a, b) => {
+                        // Highest APR first, unknown APRs last.
+                        if (a.interest_rate == null && b.interest_rate == null) return 0;
+                        if (a.interest_rate == null) return 1;
+                        if (b.interest_rate == null) return -1;
+                        return b.interest_rate - a.interest_rate;
+                    })
+                    .map(d => ({
+                        name: d.name,
+                        balance: `${cs}${(Number(d.amount_locked) || 0).toFixed(2)}`,
+                        apr_pct: d.interest_rate ?? null,
+                        minimum_payment: d.minimum_payment != null
+                            ? `${cs}${Number(d.minimum_payment).toFixed(2)}`
+                            : null,
+                    })),
+            };
+        })(),
+        // Overdrafts on the user's cash accounts. Sourced from the SAME
+        // bank_accounts rows as cash_accounts above, so every amount here is
+        // MINOR units and is formatted in the account's own currency via
+        // formatBalance — never the major-unit `cs` path used by debts.
+        // Only accounts with an arranged overdraft OR a negative balance are
+        // listed; an empty array means neither applies (the common case).
+        // Rules Atlas should follow:
+        //   - A negative balance is borrowed money, not spending power.
+        //   - overdraft_remaining is headroom left on the ARRANGED limit; a
+        //     negative value means the user is past it (unarranged, expensive).
+        //   - overdraft_used is null when the account is in credit.
+        overdrafts: (() => {
+            const rows = (context.cash_accounts ?? []).filter(
+                a => a.overdraft_minor != null || (a.balance_minor != null && a.balance_minor < 0),
+            );
+            const overdrawnMinor = (balanceMinor: number | null | undefined) =>
+                balanceMinor != null && balanceMinor < 0 ? Math.abs(balanceMinor) : 0;
+            // Aggregated in the user's display currency, mirroring the
+            // credit_cards totals above (which sum per-card minor units the
+            // same way); per-account figures below stay in their own currency.
+            const totalOverdrawnMinor = rows.reduce((sum, a) => sum + overdrawnMinor(a.balance_minor), 0);
+            return {
+                total_overdrawn: `${cs}${(totalOverdrawnMinor / currencyMinorUnitFactor(context.currency_code)).toFixed(currencyFractionDigits(context.currency_code))}`,
+                accounts: rows.map(a => {
+                    const accCs = a.currency || context.currency_code;
+                    const usedMinor = overdrawnMinor(a.balance_minor);
+                    return {
+                        name: a.name,
+                        // last4 intentionally omitted — see the credit-card map above.
+                        balance: a.balance_minor != null ? formatBalance(a.balance_minor, accCs) : null,
+                        overdraft_limit: a.overdraft_minor != null ? formatBalance(a.overdraft_minor, accCs) : null,
+                        overdraft_used: usedMinor > 0 ? formatBalance(usedMinor, accCs) : null,
+                        overdraft_remaining: a.overdraft_minor != null
+                            ? formatBalance(a.overdraft_minor - usedMinor, accCs)
+                            : null,
+                        ear_pct: a.apr ?? null,
+                    };
+                }),
+            };
+        })(),
         // Smart card alerts (proactive) — written by the `notify-card-alerts`
         // edge function. Atlas must lead with the most-critical one and must
         // NEVER invent an alert that is not present in this array.

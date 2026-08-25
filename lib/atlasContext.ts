@@ -144,6 +144,7 @@ function minimalContext(
         cards: [],
         cash_accounts: [],
         debit_cards: [],
+        debts: [],
         category_spending_history: null,
     };
 }
@@ -181,7 +182,7 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
         // Fetch all data in parallel
         const fourteenDaysAgo = new Date();
         fourteenDaysAgo.setDate(fourteenDaysAgo.getDate() - 14);
-        const [profileRes, potsRes, goalsRes, obligationsRes, subsRes, cardsRes, alertsRes, cashAccountsRes, debitCardsRes] = await Promise.all([
+        const [profileRes, potsRes, goalsRes, obligationsRes, subsRes, cardsRes, alertsRes, cashAccountsRes, debitCardsRes, debtPotsRes] = await Promise.all([
             supabase
                 .from('profiles')
                 .select('monthly_income, monthly_budget, manual_wallet_balance, wallet_balance, currency_symbol, currency_code, region, full_name, pay_day, next_payday, working_days_only, pay_frequency, stretch_horizon_days, income_mode')
@@ -248,7 +249,7 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
             // account", "Chase savings", etc.
             supabase
                 .from('bank_accounts')
-                .select('id, account_name, account_type, account_number_last4, is_manual, currency, balance_minor, bank_connections(institution_name)')
+                .select('id, account_name, account_type, account_number_last4, is_manual, currency, balance_minor, overdraft_minor, apr, bank_connections(institution_name)')
                 .eq('user_id', userId)
                 .neq('account_type', 'CREDIT_CARD')
                 .neq('account_type', 'DEBIT_CARD')
@@ -265,6 +266,16 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
                 .eq('user_id', userId)
                 .eq('account_type', 'DEBIT_CARD')
                 .eq('is_hidden', false),
+            // Debt pots — `pots` rows with goal_type='debt_payoff'. The savings
+            // query above deliberately EXCLUDES these (a debt is not money
+            // saved), so they need their own read. amount_locked here is the
+            // remaining principal in MAJOR units, exactly like a savings pot;
+            // interest_rate is the annual rate as a percentage.
+            supabase
+                .from('pots')
+                .select('id, name, amount_locked, interest_rate, minimum_payment, strategy')
+                .eq('user_id', userId)
+                .eq('goal_type', 'debt_payoff'),
         ]);
 
         const profile = profileRes.data;
@@ -312,6 +323,10 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
             is_manual: boolean | null;
             currency: string;
             balance_minor: number | null;
+            // Agreed overdraft limit (MINOR units, nullable) and the account's
+            // overdraft EAR. Both feed Atlas's `overdrafts` section only.
+            overdraft_minor: number | null;
+            apr: number | null;
             bank_connections:
                 | { institution_name: string | null }
                 | { institution_name: string | null }[]
@@ -595,6 +610,11 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
                 last4: a.account_number_last4,
                 balance_minor: a.balance_minor,
                 currency: a.currency,
+                // Arranged overdraft limit + EAR. Null for accounts with no
+                // overdraft facility; Atlas's `overdrafts` section skips those
+                // unless the balance is actually negative.
+                overdraft_minor: a.overdraft_minor,
+                apr: a.apr,
             };
         });
 
@@ -621,6 +641,25 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
                 top_category_30d: topCategoryByCardId.get(d.id) ?? null,
             };
         });
+
+        // Debt pots. MAJOR units throughout (`amount_locked` /
+        // `minimum_payment` are the same scale as a savings pot's
+        // amount_locked, NOT minor units like the bank_accounts rows above).
+        // `interest_rate` is the annual rate as a percentage (23.49 = 23.49%).
+        const debtsForAtlas = ((debtPotsRes.data ?? []) as {
+            id: string;
+            name: string | null;
+            amount_locked: number | null;
+            interest_rate: number | null;
+            minimum_payment: number | null;
+            strategy: string | null;
+        }[]).map(d => ({
+            name: (d.name ?? 'Debt').toString().trim() || 'Debt',
+            amount_locked: Number(d.amount_locked) || 0,
+            interest_rate: d.interest_rate != null ? Number(d.interest_rate) : null,
+            minimum_payment: d.minimum_payment != null ? Number(d.minimum_payment) : null,
+            strategy: (d.strategy === 'snowball' || d.strategy === 'avalanche' ? d.strategy : null) as 'avalanche' | 'snowball' | null,
+        }));
 
         // Cashflow Hub rollup — 60s cache. Atlas grounds
         // "where is my money going" / "save more" answers here.
@@ -713,6 +752,7 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
             cards: cardsForAtlas,
             cash_accounts: cashAccountsForAtlas,
             debit_cards: debitCardsForAtlas,
+            debts: debtsForAtlas,
             category_spending_history: categorySpendingHistory,
         };
     } catch (error) {
