@@ -27,7 +27,7 @@ import { StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import type { DebtSummary } from '../hooks/useDashboardData';
-import { formatMoney, type CurrencyCode } from '../constants/Currencies';
+import { formatMoney, currencyMinorUnitFactor, type CurrencyCode } from '../constants/Currencies';
 import { formatIsolatedAmount } from '../lib/currencyBidi';
 import { DebtsAllModal } from './DebtsAllModal';
 import { defaultStrategyFor } from './DebtPayoffPlan';
@@ -75,6 +75,20 @@ export const DebtSummaryCard = React.memo(function DebtSummaryCard({
 }: DebtSummaryCardProps) {
     const { totalDebt, totalMinimums, debts, weightedAvgApr, totalPaidOff, paidThisMonth } =
         debtSummary;
+    // Cached dashboard snapshots written before this field existed have no
+    // `overdraftCost` at all, so read it defensively rather than destructuring.
+    const overdraftCost = debtSummary.overdraftCost ?? null;
+    // Minor units come off `bank_accounts` (the rest of DebtSummary is major),
+    // so convert with the currency's own factor — OMR is 3-decimal, not 2.
+    const overdraftMonthlyMajor =
+        overdraftCost && overdraftCost.totalMonthlyCostMinor > 0
+            ? overdraftCost.totalMonthlyCostMinor /
+              currencyMinorUnitFactor(overdraftCost.currency)
+            : null;
+    // Overdrawn, but we can't say what it costs: no rate on file. Informational
+    // only — the entry point for setting a rate lives on the account itself.
+    const showOverdraftRateMissing =
+        overdraftMonthlyMajor == null && !!overdraftCost && overdraftCost.hasUnknownRate;
     const [modalOpen, setModalOpen] = useState(false);
 
     // The starting total is what's still owed plus everything already paid —
@@ -117,6 +131,11 @@ export const DebtSummaryCard = React.memo(function DebtSummaryCard({
             ? `${formatMoney(totalPaidOff, currencyCode as CurrencyCode)} paid off so far.`
             : '',
         debtFreeLabel ? `Debt-free by ${debtFreeLabel}.` : '',
+        overdraftMonthlyMajor != null
+            ? `Overdraft cost about ${formatMoney(overdraftMonthlyMajor, currencyCode as CurrencyCode)} a month.`
+            : showOverdraftRateMissing
+                ? 'Overdraft rate not set.'
+                : '',
         'Tap to view your payoff plan.',
     ].filter(Boolean);
 
@@ -242,6 +261,31 @@ export const DebtSummaryCard = React.memo(function DebtSummaryCard({
                         </>
                     )}
                 </View>
+
+                {/* ── Overdraft cost ──
+                    An overdraft is money owed too, and its monthly price is
+                    invisible on a statement. One quiet factual row: what it
+                    costs, or that we don't know the rate. No CTA, no colour,
+                    no judgement — the number is the message. */}
+                {overdraftMonthlyMajor != null ? (
+                    <View style={styles.overdraftRow}>
+                        <Text style={styles.eyebrow}>Overdraft cost</Text>
+                        <View style={styles.overdraftValue}>
+                            <Text
+                                style={[styles.statValue, styles.statValueMuted]}
+                                translate={false}
+                            >
+                                {`≈ ${money(overdraftMonthlyMajor, currencyCode)}`}
+                            </Text>
+                            <Text style={styles.overdraftPerMonth}>/mo</Text>
+                        </View>
+                    </View>
+                ) : showOverdraftRateMissing ? (
+                    <View style={styles.overdraftRow}>
+                        <Text style={styles.eyebrow}>Overdraft cost</Text>
+                        <Text style={styles.overdraftUnknown}>Overdraft rate not set</Text>
+                    </View>
+                ) : null}
 
                 {/* ── Debt name chips ── */}
                 <View style={styles.chipRow}>
@@ -452,6 +496,31 @@ const styles = StyleSheet.create({
         fontFamily: 'JetBrainsMono_700Bold',
     },
     statValueMuted: { color: '#9CA3AF' },
+
+    // Overdraft cost — a quiet baseline row, deliberately lower-contrast than
+    // the stats above it. This is context, not an alarm.
+    overdraftRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 12,
+    },
+    overdraftValue: {
+        flexDirection: 'row',
+        alignItems: 'baseline',
+        gap: 3,
+    },
+    overdraftPerMonth: {
+        color: '#666666',
+        fontSize: 11,
+        fontFamily: 'Inter_700Bold',
+        letterSpacing: 0.4,
+    },
+    overdraftUnknown: {
+        color: '#6B7280',
+        fontSize: 12,
+        fontFamily: 'Inter_500Medium',
+    },
 
     chipRow: {
         flexDirection: 'row',

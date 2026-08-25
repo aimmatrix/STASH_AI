@@ -14,6 +14,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Dismiss suggestion": "تجاهل الاقتراح",
     "Locked away, and hidden from safe-to-spend.": "محجوز بعيدًا، ومخفي عن المبلغ الآمن للإنفاق.",
     "Tracked on your goals screen, with a monthly pace.": "يُتابَع في شاشة أهدافك، مع وتيرة شهرية.",
+    // Overdraft monthly cost row on the debt tile (2026-08-25)
+    "Overdraft cost": "تكلفة السحب على المكشوف",
+    "Overdraft rate not set": "لم يتم تحديد معدل السحب على المكشوف",
     // Manual bank account overdraft limit + EAR (2026-08-25)
     "Overdraft": "السحب على المكشوف",
     "Overdraft limit": "حد السحب على المكشوف",
@@ -2536,6 +2539,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Dismiss suggestion": "Vorschlag ausblenden",
     "Locked away, and hidden from safe-to-spend.": "Weggesperrt und aus „Sicher auszugeben“ ausgeblendet.",
     "Tracked on your goals screen, with a monthly pace.": "Wird auf deinem Ziele-Bildschirm verfolgt, mit monatlichem Tempo.",
+    // Overdraft monthly cost row on the debt tile (2026-08-25)
+    "Overdraft cost": "Dispo-Kosten",
+    "Overdraft rate not set": "Dispozins nicht festgelegt",
     // Manual bank account overdraft limit + EAR (2026-08-25)
     "Overdraft": "Dispokredit",
     "Overdraft limit": "Dispolimit",
@@ -5063,6 +5069,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Dismiss suggestion": "Ignorer la suggestion",
     "Locked away, and hidden from safe-to-spend.": "Mis de côté et masqué du montant sûr à dépenser.",
     "Tracked on your goals screen, with a monthly pace.": "Suivi sur votre écran d’objectifs, avec un rythme mensuel.",
+    // Overdraft monthly cost row on the debt tile (2026-08-25)
+    "Overdraft cost": "Coût du découvert",
+    "Overdraft rate not set": "Taux du découvert non renseigné",
     // Manual bank account overdraft limit + EAR (2026-08-25)
     "Overdraft": "Découvert",
     "Overdraft limit": "Limite de découvert",
@@ -7591,6 +7600,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Dismiss suggestion": "Descartar la sugerencia",
     "Locked away, and hidden from safe-to-spend.": "Guardado y oculto del importe seguro para gastar.",
     "Tracked on your goals screen, with a monthly pace.": "Se sigue en tu pantalla de objetivos, con un ritmo mensual.",
+    // Overdraft monthly cost row on the debt tile (2026-08-25)
+    "Overdraft cost": "Coste del descubierto",
+    "Overdraft rate not set": "Tipo del descubierto sin definir",
     // Manual bank account overdraft limit + EAR (2026-08-25)
     "Overdraft": "Descubierto",
     "Overdraft limit": "Límite de descubierto",
@@ -10119,6 +10131,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Dismiss suggestion": "Ignora il suggerimento",
     "Locked away, and hidden from safe-to-spend.": "Messo da parte e nascosto dall’importo sicuro da spendere.",
     "Tracked on your goals screen, with a monthly pace.": "Monitorato nella schermata degli obiettivi, con un ritmo mensile.",
+    // Overdraft monthly cost row on the debt tile (2026-08-25)
+    "Overdraft cost": "Costo dello scoperto",
+    "Overdraft rate not set": "Tasso dello scoperto non impostato",
     // Manual bank account overdraft limit + EAR (2026-08-25)
     "Overdraft": "Scoperto di conto",
     "Overdraft limit": "Limite di scoperto",
@@ -12646,6 +12661,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Dismiss suggestion": "Suggestie negeren",
     "Locked away, and hidden from safe-to-spend.": "Apart gezet en verborgen voor het veilig te besteden bedrag.",
     "Tracked on your goals screen, with a monthly pace.": "Gevolgd op je doelenscherm, met een maandelijks tempo.",
+    // Overdraft monthly cost row on the debt tile (2026-08-25)
+    "Overdraft cost": "Kosten rood staan",
+    "Overdraft rate not set": "Rentetarief rood staan niet ingesteld",
     // Manual bank account overdraft limit + EAR (2026-08-25)
     "Overdraft": "Roodstand",
     "Overdraft limit": "Roodstandlimiet",
@@ -15174,6 +15192,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Dismiss suggestion": "Öneriyi yoksay",
     "Locked away, and hidden from safe-to-spend.": "Kilitlenir ve harcamak için güvenli tutardan gizlenir.",
     "Tracked on your goals screen, with a monthly pace.": "Hedefler ekranında, aylık bir tempoyla takip edilir.",
+    // Overdraft monthly cost row on the debt tile (2026-08-25)
+    "Overdraft cost": "Kredili mevduat maliyeti",
+    "Overdraft rate not set": "Kredili mevduat faiz oranı ayarlanmadı",
     // Manual bank account overdraft limit + EAR (2026-08-25)
     "Overdraft": "Kredili mevduat",
     "Overdraft limit": "Kredili mevduat limiti",

@@ -28,6 +28,7 @@ import { isCountableIncome, isCountableSpend, isForeignLinkedTxn } from '../lib/
 import { calculateDailySafeToSpend, daysUntilPayday, getPayCycle } from '../utils/payCycle';
 import { deriveLiquidCash, deriveSafeToSpend } from '../lib/safeToSpend';
 import { loadGoalReserveInputs } from '../lib/goalReserveLoader';
+import { summarizeOverdrafts, type OverdraftCostSummary } from '../lib/overdraftCost';
 import { manualWalletFromProfile } from '../lib/wallet';
 
 export interface DashboardData {
@@ -152,6 +153,17 @@ export interface DebtSummary {
     totalPaidOff: number;
     /** Slice of totalPaidOff falling in the current calendar month, major units. */
     paidThisMonth: number;
+    /**
+     * What being overdrawn costs per month, derived from `bank_accounts`
+     * (balance_minor < 0 + the account's `apr`, an EAR). Null when no visible
+     * account is overdrawn.
+     *
+     * NOT part of totalDebt/totalMinimums: an overdraft is not a debt pot, and
+     * folding it into those figures would double-count against a user who also
+     * tracks the overdraft as a pot. It is surfaced as its own quiet row.
+     * Minor units — see lib/overdraftCost.ts (the rest of DebtSummary is major).
+     */
+    overdraftCost: OverdraftCostSummary | null;
 }
 
 export interface CreditSummary {
@@ -466,7 +478,7 @@ export function useDashboardData() {
                 supabase
                     .from('bank_accounts')
                     .select(
-                        'id, account_type, balance_minor, currency, available_credit_minor, credit_limit_minor, payment_due_date, minimum_payment_minor, account_name, card_name, is_manual, is_hidden',
+                        'id, account_type, balance_minor, currency, available_credit_minor, credit_limit_minor, payment_due_date, minimum_payment_minor, account_name, card_name, is_manual, is_hidden, overdraft_minor, apr',
                     )
                     .eq('user_id', user.id)
                     .eq('is_hidden', false),
@@ -639,6 +651,10 @@ export function useDashboardData() {
                 card_name: string | null;
                 is_manual: boolean | null;
                 is_hidden: boolean | null;
+                /** Agreed overdraft limit, minor units (TRANSACTION accounts). */
+                overdraft_minor: number | null;
+                /** Overdraft EAR %, e.g. 39.9. Null until the user sets one. */
+                apr: number | null;
             };
 
             const bankRows = (bankAccountsRaw ?? []) as BankRowLite[];
@@ -708,6 +724,25 @@ export function useDashboardData() {
                 }
             }
 
+            // What an overdraft is COSTING, from the same visible bank rows the
+            // credit summary below uses. Current accounts only: a negative
+            // balance on a CREDIT_CARD row means something else entirely (a
+            // credit balance / overpayment), and SAVINGS accounts have no
+            // overdraft facility. Foreign-currency rows are skipped rather than
+            // summed at 1:1 — there is no synchronous FX path here (the same
+            // limitation creditSummary carries).
+            const overdraftCost: OverdraftCostSummary | null = summarizeOverdrafts(
+                bankRows
+                    .filter(a => a.account_type === 'TRANSACTION')
+                    .map(a => ({
+                        balance_minor: Number(a.balance_minor) || 0,
+                        overdraft_minor: a.overdraft_minor == null ? null : Number(a.overdraft_minor),
+                        apr: a.apr == null ? null : Number(a.apr),
+                        currency: a.currency || homeCurrency || 'GBP',
+                    })),
+                homeCurrency || 'GBP',
+            );
+
             const debtSummary: DebtSummary = {
                 totalDebt,
                 totalMinimums,
@@ -715,6 +750,7 @@ export function useDashboardData() {
                 weightedAvgApr,
                 totalPaidOff,
                 paidThisMonth,
+                overdraftCost,
             };
 
             // Goals store current_amount - we need to track contributions this month
