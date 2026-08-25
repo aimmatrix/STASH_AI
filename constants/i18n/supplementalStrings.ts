@@ -9,6 +9,11 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    // Atlas suggestion card (2026-08-25)
+    "ATLAS SUGGESTS": "أطلس يقترح",
+    "Dismiss suggestion": "تجاهل الاقتراح",
+    "Locked away, and hidden from safe-to-spend.": "محجوز بعيدًا، ومخفي عن المبلغ الآمن للإنفاق.",
+    "Tracked on your goals screen, with a monthly pace.": "يُتابَع في شاشة أهدافك، مع وتيرة شهرية.",
     // Manual bank account overdraft limit + EAR (2026-08-25)
     "Overdraft": "السحب على المكشوف",
     "Overdraft limit": "حد السحب على المكشوف",
@@ -2526,6 +2531,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "With their agreement, see a linked family member’s weekly and monthly spending summary — totals and categories only, never individual transactions — and set spending limits with alerts. With Stash Pro.": "بموافقته، اطّلع على ملخص الإنفاق الأسبوعي والشهري لأحد أفراد عائلتك المرتبطين — الإجماليات والفئات فقط، أبدًا المعاملات الفردية — وحدّد حدود إنفاق مع تنبيهات. مع Stash Pro.",
   },
   "de": {
+    // Atlas suggestion card (2026-08-25)
+    "ATLAS SUGGESTS": "ATLAS SCHLÄGT VOR",
+    "Dismiss suggestion": "Vorschlag ausblenden",
+    "Locked away, and hidden from safe-to-spend.": "Weggesperrt und aus „Sicher auszugeben“ ausgeblendet.",
+    "Tracked on your goals screen, with a monthly pace.": "Wird auf deinem Ziele-Bildschirm verfolgt, mit monatlichem Tempo.",
     // Manual bank account overdraft limit + EAR (2026-08-25)
     "Overdraft": "Dispokredit",
     "Overdraft limit": "Dispolimit",
@@ -5048,6 +5058,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "With their agreement, see a linked family member’s weekly and monthly spending summary — totals and categories only, never individual transactions — and set spending limits with alerts. With Stash Pro.": "Sieh mit Stash Pro und der Zustimmung eines verknüpften Familienmitglieds dessen wöchentliche und monatliche Ausgabenübersicht — nur Summen und Kategorien, nie einzelne Transaktionen — und lege Ausgabenlimits mit Benachrichtigungen fest.",
   },
   "fr": {
+    // Atlas suggestion card (2026-08-25)
+    "ATLAS SUGGESTS": "ATLAS SUGGÈRE",
+    "Dismiss suggestion": "Ignorer la suggestion",
+    "Locked away, and hidden from safe-to-spend.": "Mis de côté et masqué du montant sûr à dépenser.",
+    "Tracked on your goals screen, with a monthly pace.": "Suivi sur votre écran d’objectifs, avec un rythme mensuel.",
     // Manual bank account overdraft limit + EAR (2026-08-25)
     "Overdraft": "Découvert",
     "Overdraft limit": "Limite de découvert",
@@ -7571,6 +7586,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "With their agreement, see a linked family member’s weekly and monthly spending summary — totals and categories only, never individual transactions — and set spending limits with alerts. With Stash Pro.": "Avec Stash Pro et l'accord d'un membre de la famille lié, consulte son résumé de dépenses hebdomadaire et mensuel — totaux et catégories uniquement, jamais les transactions individuelles — et définis des limites de dépenses avec alertes.",
   },
   "es": {
+    // Atlas suggestion card (2026-08-25)
+    "ATLAS SUGGESTS": "ATLAS SUGIERE",
+    "Dismiss suggestion": "Descartar la sugerencia",
+    "Locked away, and hidden from safe-to-spend.": "Guardado y oculto del importe seguro para gastar.",
+    "Tracked on your goals screen, with a monthly pace.": "Se sigue en tu pantalla de objetivos, con un ritmo mensual.",
     // Manual bank account overdraft limit + EAR (2026-08-25)
     "Overdraft": "Descubierto",
     "Overdraft limit": "Límite de descubierto",
@@ -10094,6 +10114,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "With their agreement, see a linked family member’s weekly and monthly spending summary — totals and categories only, never individual transactions — and set spending limits with alerts. With Stash Pro.": "Con su acuerdo, consulta el resumen de gastos semanal y mensual de un familiar vinculado — solo totales y categorías, nunca transacciones individuales — y establece límites de gasto con alertas. Con Stash Pro.",
   },
   "it": {
+    // Atlas suggestion card (2026-08-25)
+    "ATLAS SUGGESTS": "ATLAS SUGGERISCE",
+    "Dismiss suggestion": "Ignora il suggerimento",
+    "Locked away, and hidden from safe-to-spend.": "Messo da parte e nascosto dall’importo sicuro da spendere.",
+    "Tracked on your goals screen, with a monthly pace.": "Monitorato nella schermata degli obiettivi, con un ritmo mensile.",
     // Manual bank account overdraft limit + EAR (2026-08-25)
     "Overdraft": "Scoperto di conto",
     "Overdraft limit": "Limite di scoperto",
@@ -12616,6 +12641,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "With their agreement, see a linked family member’s weekly and monthly spending summary — totals and categories only, never individual transactions — and set spending limits with alerts. With Stash Pro.": "Con il suo consenso, consulta il riepilogo di spesa settimanale e mensile di un familiare collegato — solo totali e categorie, mai le transazioni singole — e imposta limiti di spesa con avvisi. Con Stash Pro.",
   },
   "nl": {
+    // Atlas suggestion card (2026-08-25)
+    "ATLAS SUGGESTS": "ATLAS STELT VOOR",
+    "Dismiss suggestion": "Suggestie negeren",
+    "Locked away, and hidden from safe-to-spend.": "Apart gezet en verborgen voor het veilig te besteden bedrag.",
+    "Tracked on your goals screen, with a monthly pace.": "Gevolgd op je doelenscherm, met een maandelijks tempo.",
     // Manual bank account overdraft limit + EAR (2026-08-25)
     "Overdraft": "Roodstand",
     "Overdraft limit": "Roodstandlimiet",
@@ -15139,6 +15169,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "With their agreement, see a linked family member’s weekly and monthly spending summary — totals and categories only, never individual transactions — and set spending limits with alerts. With Stash Pro.": "Bekijk met toestemming en met Stash Pro het wekelijkse en maandelijkse uitgavenoverzicht van een gekoppeld familielid — alleen totalen en categorieën, nooit losse transacties — en stel uitgavenlimieten met meldingen in.",
   },
   "tr": {
+    // Atlas suggestion card (2026-08-25)
+    "ATLAS SUGGESTS": "ATLAS ÖNERİYOR",
+    "Dismiss suggestion": "Öneriyi yoksay",
+    "Locked away, and hidden from safe-to-spend.": "Kilitlenir ve harcamak için güvenli tutardan gizlenir.",
+    "Tracked on your goals screen, with a monthly pace.": "Hedefler ekranında, aylık bir tempoyla takip edilir.",
     // Manual bank account overdraft limit + EAR (2026-08-25)
     "Overdraft": "Kredili mevduat",
     "Overdraft limit": "Kredili mevduat limiti",

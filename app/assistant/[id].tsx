@@ -15,7 +15,7 @@ import { fillTokens, translateUiString } from '../../lib/i18n/translationStore';
 import { useNetwork } from '../../context/NetworkContext';
 import { AffordabilityCard } from '../../components/AffordabilityCard';
 import { RevealText } from '../../components/chat/RevealText';
-import { C, RADIUS, GROUP_WINDOW_MS } from '../../components/chat/chatTokens';
+import { C, RADIUS, MONO, GROUP_WINDOW_MS } from '../../components/chat/chatTokens';
 import { CascadeCard } from '../../components/CascadeCard';
 import { ComplaintCard } from '../../components/ComplaintCard';
 import ConversationDrawer, { Conversation } from '../../components/ConversationDrawer';
@@ -3634,6 +3634,20 @@ export default function Chat() {
             if (__DEV__) console.warn("Failed to parse atlas response:", e);
         }
 
+        // What Atlas is proposing, when it can be recovered.
+        //
+        // Nothing structured carries a pot/goal suggestion today: plannerIntent
+        // is keyword-sniffed out of the prose, and the amount is re-parsed from
+        // that same prose on tap. That is why the card could only ever say
+        // "Create a Pot" — the figure existed, but only inside a sentence.
+        // Running the existing extractor eagerly lets the card state the number
+        // now; it falls back to the generic label when nothing is found, which
+        // is exactly what it showed before. Replace this with the payload when
+        // the proxy carries the suggestion as data.
+        const plannerAmount = item.plannerIntent
+            ? extractGoalDataFromText(scrubAtlasReply(parsed?.text_reply || item.content)).targetAmount
+            : '';
+
         // ── Affordability card ────────────────────────────────────────
         const affEntry = affordabilityById[item.id];
         if (parsed?.type === 'affordability' && !affEntry && affSearchingIds.has(item.id)) {
@@ -3854,27 +3868,49 @@ export default function Chat() {
                 {/* Inline planner action card */}
                 {item.plannerIntent && !item.plannerDismissed && (
                     <View style={styles.plannerCard}>
-                        <Pressable
-                            style={styles.plannerDismiss}
-                            onPress={() => setMessages(prev =>
-                                prev.map(m => m.id === item.id ? { ...m, plannerDismissed: true } : m)
-                            )}
-                            hitSlop={8}
-                        >
-                            <X size={14} color="#6B7280" />
-                        </Pressable>
+                        <View style={styles.plannerHeader}>
+                            <Sparkles size={13} color={C.mintDim} />
+                            <Text style={styles.plannerEyebrow}>{translateUiString('ATLAS SUGGESTS')}</Text>
+                            <Pressable
+                                style={styles.plannerDismiss}
+                                onPress={() => setMessages(prev =>
+                                    prev.map(m => m.id === item.id ? { ...m, plannerDismissed: true } : m)
+                                )}
+                                hitSlop={8}
+                                accessibilityRole="button"
+                                accessibilityLabel={translateUiString('Dismiss suggestion')}
+                            >
+                                <X size={15} color={C.mutedDim} />
+                            </Pressable>
+                        </View>
                         <View style={styles.plannerCardInner}>
-                            {item.plannerIntent === 'pot'
-                                ? <Text style={{ fontSize: 22 }}>🏦</Text>
-                                : <Target size={22} color="#3B82F6" />
-                            }
-                            <View style={{ flex: 1, marginLeft: 10 }}>
+                            {/* One drawn icon language. This card used to show a
+                                🏦 emoji for a pot and a lucide glyph for a goal —
+                                two different visual vocabularies inside one
+                                component, and the emoji renders differently on
+                                every OS version. */}
+                            <View style={styles.plannerTile}>
+                                {item.plannerIntent === 'pot'
+                                    ? <Lock size={18} color={C.mintDim} />
+                                    : <Target size={18} color={C.mintDim} />
+                                }
+                            </View>
+                            <View style={{ flex: 1, marginLeft: 11 }}>
                                 <Text style={styles.plannerCardTitle}>
                                     {item.plannerIntent === 'pot' ? translateUiString('Create a Pot') : translateUiString('Set a Goal')}
                                 </Text>
-                                <Text style={styles.plannerCardSub}>{translateUiString('Tap to set it up in seconds')}</Text>
+                                {plannerAmount ? (
+                                    <Text style={styles.plannerTerms}>
+                                        {`${context?.currencySymbol ?? '£'}${plannerAmount}`}
+                                    </Text>
+                                ) : null}
                             </View>
                         </View>
+                        <Text style={styles.plannerCardSub}>
+                            {item.plannerIntent === 'pot'
+                                ? translateUiString('Locked away, and hidden from safe-to-spend.')
+                                : translateUiString('Tracked on your goals screen, with a monthly pace.')}
+                        </Text>
                         <Pressable
                             style={styles.plannerCardBtn}
                             onPress={async () => {
@@ -5131,51 +5167,88 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_600SemiBold',
     },
     plannerCard: {
-        backgroundColor: '#222222',
-        borderRadius: 16,
-        padding: 16,
-        marginTop: 8,
+        // Was #222222 at a fixed 280pt — its own surface, and the same width on
+        // every device regardless of what it had to say.
+        backgroundColor: C.aiBubble,
+        borderRadius: RADIUS.bubble,
+        padding: 14,
+        marginTop: 10,
         borderWidth: 1,
-        borderColor: 'rgba(16, 185, 129, 0.2)',
-        width: 280,
+        borderColor: 'rgba(16,185,129,0.20)',
+        maxWidth: '86%',
+        alignSelf: 'flex-start',
+    },
+    plannerHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 7,
+        marginBottom: 12,
+    },
+    plannerEyebrow: {
+        flex: 1,
+        fontSize: 10.5,
+        letterSpacing: 1.1,
+        color: C.mintDim,
+        fontFamily: 'Inter_700Bold',
     },
     plannerDismiss: {
-        position: 'absolute',
-        top: 10,
-        right: 10,
-        padding: 6,
-        zIndex: 1,
+        // 30pt glyph well, and hitSlop takes the real target past 44. The old
+        // card gave a 14pt icon 6pt of padding — about 26pt to aim at.
+        width: 30,
+        height: 30,
+        borderRadius: 15,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: 'rgba(148,163,184,0.07)',
+        marginVertical: -7,
+        marginRight: -4,
     },
     plannerCardInner: {
         flexDirection: 'row',
         alignItems: 'center',
-        marginBottom: 12,
-        paddingRight: 28,
+    },
+    plannerTile: {
+        width: 42,
+        height: 42,
+        borderRadius: 14,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: 'rgba(16,185,129,0.11)',
+        borderWidth: 1,
+        borderColor: 'rgba(16,185,129,0.24)',
     },
     plannerCardTitle: {
-        fontSize: 15,
-        fontWeight: '600',
-        color: '#FFFFFF',
-        fontFamily: 'Inter_600SemiBold',
+        fontSize: 16,
+        color: C.onOther,
+        fontFamily: 'Inter_700Bold',
+    },
+    /** The figure Atlas actually proposed — mono, like money everywhere else. */
+    plannerTerms: {
+        fontSize: 14,
+        color: C.mintDim,
+        fontFamily: MONO,
+        marginTop: 3,
     },
     plannerCardSub: {
         fontSize: 13,
-        color: '#9CA3AF',
+        lineHeight: 19,
+        color: C.muted,
         fontFamily: 'Inter_400Regular',
-        marginTop: 3,
+        marginTop: 11,
     },
     plannerCardBtn: {
         backgroundColor: 'rgba(16,185,129,0.15)',
-        borderRadius: 10,
-        paddingVertical: 10,
+        borderRadius: 14,
+        height: 44,
         alignItems: 'center',
+        justifyContent: 'center',
         borderWidth: 1,
         borderColor: 'rgba(16,185,129,0.3)',
+        marginTop: 14,
     },
     plannerCardBtnText: {
-        color: '#10B981',
-        fontSize: 14,
-        fontWeight: '600',
+        color: C.mint,
+        fontSize: 15,
         fontFamily: 'Inter_600SemiBold',
     },
 
