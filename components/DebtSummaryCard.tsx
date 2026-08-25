@@ -112,6 +112,55 @@ export const DebtSummaryCard = React.memo(function DebtSummaryCard({
     );
 
     if (debts.length === 0) {
+        // No tracked debt pots — but an overdraft is money owed too. A user
+        // who lives in their overdraft without ever adding a "debt" still
+        // deserves to see what it costs, so render a compact overdraft-only
+        // tile instead of nothing. (The dashboard's render gate mirrors this
+        // condition.)
+        const overdrawnMajor =
+            overdraftCost && overdraftCost.totalOverdrawnMinor > 0
+                ? overdraftCost.totalOverdrawnMinor /
+                  currencyMinorUnitFactor(overdraftCost.currency)
+                : null;
+        if (overdrawnMajor != null) {
+            return (
+                <View
+                    style={styles.card}
+                    accessible
+                    accessibilityRole="summary"
+                    accessibilityLabel={[
+                        `Overdraft. ${formatMoney(overdrawnMajor, currencyCode as CurrencyCode)} overdrawn.`,
+                        overdraftMonthlyMajor != null
+                            ? `Costing about ${formatMoney(overdraftMonthlyMajor, currencyCode as CurrencyCode)} a month.`
+                            : '',
+                    ].filter(Boolean).join(' ')}
+                >
+                    <Text style={styles.headerTitle}>Overdraft</Text>
+                    <View style={styles.overdraftRow}>
+                        <Text style={styles.eyebrow}>Overdrawn</Text>
+                        <Text style={[styles.statValue, styles.statValueMuted]} translate={false}>
+                            {money(overdrawnMajor, currencyCode)}
+                        </Text>
+                    </View>
+                    {overdraftMonthlyMajor != null ? (
+                        <View style={styles.overdraftRow}>
+                            <Text style={styles.eyebrow}>Overdraft cost</Text>
+                            <View style={styles.overdraftValue}>
+                                <Text style={[styles.statValue, styles.statValueMuted]} translate={false}>
+                                    {`≈ ${money(overdraftMonthlyMajor, currencyCode)}`}
+                                </Text>
+                                <Text style={styles.overdraftPerMonth}>/mo</Text>
+                            </View>
+                        </View>
+                    ) : showOverdraftRateMissing ? (
+                        <View style={styles.overdraftRow}>
+                            <Text style={styles.eyebrow}>Overdraft cost</Text>
+                            <Text style={styles.overdraftUnknown}>Overdraft rate not set</Text>
+                        </View>
+                    ) : null}
+                </View>
+            );
+        }
         // Tile is rendered conditionally on the dashboard — but if it ever
         // renders with no debts, fall back to a quiet empty state.
         return (

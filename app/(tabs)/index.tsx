@@ -2918,10 +2918,12 @@ export default function DashboardScreen() {
               )
             )}
 
-            {/* Debt summary — auto-updates from useDashboardData. Only renders
-                when the user is tracking at least one debt. Lets the user
-                flip avalanche/snowball per debt inline. */}
-            {data.debtSummary && data.debtSummary.debts.length > 0 && (
+            {/* Debt summary — auto-updates from useDashboardData. Renders
+                when the user tracks at least one debt OR is overdrawn (an
+                overdraft is money owed too — the card shows its compact
+                overdraft-only variant then). Lets the user flip
+                avalanche/snowball per debt inline. */}
+            {data.debtSummary && (data.debtSummary.debts.length > 0 || (data.debtSummary.overdraftCost?.totalOverdrawnMinor ?? 0) > 0) && (
               <DebtSummaryCard
                 debtSummary={data.debtSummary}
                 currencyCode={currencyCode}

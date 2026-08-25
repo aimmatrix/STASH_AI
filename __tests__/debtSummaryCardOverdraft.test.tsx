@@ -86,6 +86,30 @@ const renderCard = (debtSummary: DebtSummary, currencyCode = 'GBP') =>
     );
 
 describe('DebtSummaryCard overdraft cost row', () => {
+    it('renders the compact overdraft-only tile when there are no debt pots', () => {
+        const { getByText, queryByText } = renderCard({
+            ...summary(overdraft({})),
+            totalDebt: 0,
+            debts: [],
+        });
+        // Header flips from "Debts" to "Overdraft"; both money rows render.
+        getByText('Overdraft');
+        getByText('Overdrawn');
+        getByText(/£250\.00/); // 25_000 minor
+        getByText('Overdraft cost');
+        expect(getByText(/£3\.81/).props.children).toContain('≈');
+        expect(queryByText('No debts tracked yet.')).toBeNull();
+    });
+
+    it('keeps the quiet empty state when no debts AND nothing overdrawn', () => {
+        const { getByText } = renderCard({
+            ...summary(null),
+            totalDebt: 0,
+            debts: [],
+        });
+        getByText('No debts tracked yet.');
+    });
+
     it('shows the monthly cost when a rate is known', () => {
         const { getByText, queryByText } = renderCard(summary(overdraft({})));
         getByText('Overdraft cost');
