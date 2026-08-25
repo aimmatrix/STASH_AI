@@ -109,7 +109,9 @@ export const BUDGET_MEALS_TOOL = {
         items: { type: 'STRING' },
         description:
           'Ingredient words the user dislikes or cannot eat, e.g. ["mushrooms", "fish"]. Matched against ' +
-          'ingredient names, so use plain single words.',
+          'both ingredient names AND food-type keywords, so a broad word works: "meat", "pork", "fish", ' +
+          '"seafood", "dairy", "milk", "cheese", "nuts", "gluten", "wheat", "soy", "egg" all catch the ' +
+          'right items even when the word is nowhere in the product name. Use plain single words.',
       },
     },
     required: ['budget'],
@@ -147,6 +149,67 @@ function requiredItems(combo: MealCombo): StapleItem[] | null {
   return out;
 }
 
+/**
+ * The dietary tags a combo actually EARNS, computed from its required items:
+ * a combo is vegan only if every required staple is vegan, and so on.
+ *
+ * Hand-declared `MealCombo.tags` are kept in the data for reference but are NOT
+ * trusted for filtering — a review found ~26 plant staples missing the `halal`
+ * tag, which quietly shrank a halal request to a handful of combos, and a
+ * hand-maintained list of four tags across 65 combos is a standing correctness
+ * risk. Deriving is the fix at the root: the combo's promise can never drift
+ * from what is actually in it.
+ */
+function deriveTags(combo: MealCombo): DietaryTag[] {
+  const items = requiredItems(combo);
+  if (!items) return [];
+  return DIETARY_TAGS.filter((t) => items.every((it) => (it.tags ?? []).includes(t)));
+}
+
+/** comboId -> derived dietary tags. Built once at module init. */
+export const COMBO_DERIVED_TAGS: ReadonlyMap<string, readonly DietaryTag[]> = new Map(
+  MEAL_COMBOS.map((c) => [c.id, Object.freeze(deriveTags(c))] as [string, readonly DietaryTag[]]),
+);
+
+/**
+ * Does one avoid word block one staple?
+ *
+ * Name substrings alone are not a safe filter — "pork" is nowhere in "Streaky
+ * bacon", "fish" is nowhere in "Tinned tuna", "nuts" is nowhere in "Peanut
+ * butter", and "dairy" is nowhere in ANY product name. So the word is matched
+ * against the shopper-facing name OR any of the item's food-type
+ * `avoid_keywords`. Over-blocking is the safe direction for an allergy or a
+ * dietary restriction; under-blocking is not.
+ */
+export function avoidWordBlocksItem(item: StapleItem, word: string): boolean {
+  const w = word.toLowerCase();
+  if (w.length === 0) return false;
+  if (item.name.toLowerCase().includes(w)) return true;
+  return (item.avoid_keywords ?? []).some((k) => k.toLowerCase().includes(w));
+}
+
+/**
+ * Every combo that survives the dietary + avoid filters, ignoring price.
+ * Exported so tests can assert on the eligible POOL, not just on whichever
+ * combos a particular budget happened to reach.
+ */
+export function eligibleCombos(params: { dietary?: DietaryTag[]; avoid?: string[] } = {}): MealCombo[] {
+  const dietary = params.dietary ?? [];
+  const avoid = (params.avoid ?? []).map((w) => w.toLowerCase()).filter((w) => w.length > 0);
+  const out: MealCombo[] = [];
+  for (const combo of MEAL_COMBOS) {
+    const items = requiredItems(combo);
+    if (!items) continue; // data bug — drop the combo rather than mis-price it
+    if (dietary.length > 0) {
+      const derived = COMBO_DERIVED_TAGS.get(combo.id) ?? [];
+      if (!dietary.every((t) => derived.includes(t))) continue;
+    }
+    if (avoid.length > 0 && items.some((it) => avoid.some((w) => avoidWordBlocksItem(it, w)))) continue;
+    out.push(combo);
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // planner
 // ---------------------------------------------------------------------------
@@ -177,26 +240,13 @@ interface Candidate {
  */
 export function planBudgetMeals(params: BudgetMealsParams): BudgetMealsResult {
   const tier: StoreTier = params.store_tier === 'mid' ? 'mid' : 'discounter';
-  const dietary = params.dietary ?? [];
-  const avoid = (params.avoid ?? []).map((w) => w.toLowerCase()).filter((w) => w.length > 0);
   const budgetPence = Math.round(params.budget * 100);
 
   // a. eligible combos ------------------------------------------------------
   const candidates: Candidate[] = [];
-  for (const combo of MEAL_COMBOS) {
-    if (dietary.length > 0) {
-      const tags = combo.tags ?? [];
-      if (!dietary.every((t) => tags.includes(t))) continue;
-    }
+  for (const combo of eligibleCombos({ dietary: params.dietary, avoid: params.avoid })) {
     const items = requiredItems(combo);
     if (!items) continue;
-    if (avoid.length > 0) {
-      const blocked = items.some((it) => {
-        const name = it.name.toLowerCase();
-        return avoid.some((w) => name.includes(w));
-      });
-      if (blocked) continue;
-    }
     let fullPence = 0;
     for (const it of items) fullPence += pence(it, tier);
     candidates.push({ combo, items, fullPence });
