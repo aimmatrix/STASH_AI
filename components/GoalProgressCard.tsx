@@ -19,6 +19,8 @@ import { StyleSheet, View, ActivityIndicator } from 'react-native';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { Calendar, CalendarClock, Check, Star, Users } from 'lucide-react-native';
 import { Pressable } from './Pressable';
+// Shared dark-surface palette — see the note in PotBottomSheet.
+import { C } from './chat/chatTokens';
 import { Text } from './Text';
 import { GoalPriorityChip } from './GoalPriorityChip';
 import { formatMoney, SUPPORTED_CURRENCIES, type CurrencyCode } from '../constants/Currencies';
@@ -391,8 +393,8 @@ export function GoalProgressCard({
 
 /** Shared by the card and its loading skeleton so both stay the same shape. */
 export const GOAL_CARD_TOKENS = {
-    surface: '#131E28',
-    border: 'rgba(255,255,255,0.06)',
+    surface: C.surfaceLow,
+    border: C.hairline,
     radius: 20,
     padding: 16,
 } as const;
@@ -453,7 +455,7 @@ const styles = StyleSheet.create({
     },
     name: {
         fontSize: 16.5,
-        color: '#EDF3F7',
+        color: C.onSurface,
         fontFamily: 'Inter_700Bold',
     },
     badgeRow: {
@@ -485,12 +487,12 @@ const styles = StyleSheet.create({
     },
     badgeTextAccent: {
         fontSize: 11,
-        color: '#34D399',
+        color: C.mintDim,
         fontFamily: 'Inter_600SemiBold',
     },
     badgeTextNeutral: {
         fontSize: 11,
-        color: '#AEBCC7',
+        color: C.muted,
         fontFamily: 'Inter_600SemiBold',
     },
     // Events read in violet rather than the emerald used for money state, so a
@@ -529,7 +531,7 @@ const styles = StyleSheet.create({
     },
     pct: {
         fontSize: 20,
-        color: '#34D399',
+        color: C.mintDim,
         fontFamily: 'Inter_800ExtraBold',
         fontVariant: ['tabular-nums'],
         lineHeight: 22,
@@ -538,14 +540,14 @@ const styles = StyleSheet.create({
     barTrack: {
         height: 8,
         borderRadius: 999,
-        backgroundColor: '#1B2833',
+        backgroundColor: 'rgba(148,163,184,0.12)',
         overflow: 'hidden',
         marginTop: 14,
         marginBottom: 10,
     },
     barFill: {
         height: '100%',
-        backgroundColor: '#10B981',
+        backgroundColor: C.userBubble,
         borderRadius: 999,
     },
     barFillCompleted: {
@@ -566,21 +568,21 @@ const styles = StyleSheet.create({
     },
     amountSaved: {
         fontSize: 15,
-        color: '#EAF1F5',
+        color: C.onSurface,
         fontFamily: 'JetBrainsMono_700Bold',
     },
     amountTarget: {
         fontSize: 13,
-        color: '#637583',
+        color: C.mutedDim,
         fontFamily: 'JetBrainsMono_500Medium',
     },
     remaining: {
         fontSize: 12.5,
-        color: '#6C7E8C',
+        color: C.muted,
         fontFamily: 'Inter_600SemiBold',
     },
     remainingDone: {
-        color: '#34D399',
+        color: C.mintDim,
     },
 
     metaRow: {
@@ -591,12 +593,12 @@ const styles = StyleSheet.create({
     },
     metaText: {
         fontSize: 12,
-        color: '#6C7E8C',
+        color: C.muted,
         fontFamily: 'Inter_400Regular',
     },
     metaTextDim: {
         fontSize: 12,
-        color: '#4E5F6C',
+        color: C.mutedDim,
         fontFamily: 'Inter_400Regular',
     },
 
@@ -609,7 +611,7 @@ const styles = StyleSheet.create({
         flex: 1,
         height: 44,
         borderRadius: 12,
-        backgroundColor: '#10B981',
+        backgroundColor: C.userBubble,
         alignItems: 'center',
         justifyContent: 'center',
     },
@@ -617,7 +619,7 @@ const styles = StyleSheet.create({
         flex: 1,
         height: 44,
         borderRadius: 12,
-        backgroundColor: '#10B981',
+        backgroundColor: C.userBubble,
         alignItems: 'center',
         justifyContent: 'center',
     },
@@ -650,7 +652,7 @@ const styles = StyleSheet.create({
     },
     ghostBtnText: {
         fontSize: 14,
-        color: '#C6D2DC',
+        color: C.muted,
         fontFamily: 'Inter_600SemiBold',
     },
 
@@ -692,12 +694,12 @@ const styles = StyleSheet.create({
     },
     secondaryText: {
         fontSize: 13,
-        color: '#8DA0AE',
+        color: C.muted,
         fontFamily: 'Inter_600SemiBold',
     },
     secondaryTextActive: {
         fontSize: 13,
-        color: '#34D399',
+        color: C.mintDim,
         fontFamily: 'Inter_600SemiBold',
     },
 });

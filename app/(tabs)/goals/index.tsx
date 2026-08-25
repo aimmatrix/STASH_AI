@@ -13,6 +13,7 @@ import { Text } from '../../../components/Text';
 // NOTE (bug-244): no nested GestureHandlerRootView — see app/(tabs)/index.tsx.
 import { AddSavingsBottomSheet, AddSavingsBottomSheetRef } from '../../../components/AddSavingsBottomSheet';
 import { GoalReachedCelebration } from '../../../components/animations/GoalReachedCelebration';
+import { C } from '../../../components/chat/chatTokens';
 import { GoalProgressCard } from '../../../components/GoalProgressCard';
 import { JoinGoalSheet, JoinGoalSheetRef } from '../../../components/JoinGoalSheet';
 import { ProPaywallModal } from '../../../components/ProPaywallModal';
@@ -551,7 +552,7 @@ export default function GoalsScreen() {
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#0B1219',
+        backgroundColor: C.bg,
     },
     scrollView: {
         flex: 1,
@@ -577,12 +578,12 @@ const styles = StyleSheet.create({
     title: {
         fontSize: 27,
         letterSpacing: -0.4,
-        color: '#F3F8FB',
+        color: C.onSurface,
         fontFamily: 'Inter_800ExtraBold',
     },
     subtitle: {
         fontSize: 13.5,
-        color: '#7C8D9A',
+        color: C.muted,
         marginTop: 5,
         fontFamily: 'Inter_400Regular',
     },
@@ -607,7 +608,7 @@ const styles = StyleSheet.create({
     },
     joinLinkText: {
         fontSize: 13,
-        color: '#34D399',
+        color: C.mintDim,
         fontFamily: 'Inter_600SemiBold',
     },
 
@@ -630,7 +631,7 @@ const styles = StyleSheet.create({
     fundedText: {
         flex: 1,
         fontSize: 13.5,
-        color: '#6EE7B7',
+        color: C.mintDim,
         fontFamily: 'Inter_700Bold',
     },
 
@@ -656,14 +657,14 @@ const styles = StyleSheet.create({
     },
     emptyTitle: {
         fontSize: 21,
-        color: '#F3F8FB',
+        color: C.onSurface,
         marginTop: 22,
         fontFamily: 'Inter_800ExtraBold',
     },
     emptySubtitle: {
         fontSize: 14,
         lineHeight: 21,
-        color: '#7C8D9A',
+        color: C.muted,
         textAlign: 'center',
         maxWidth: 250,
         marginTop: 8,
@@ -678,7 +679,7 @@ const styles = StyleSheet.create({
         maxWidth: 240,
         height: 50,
         borderRadius: 14,
-        backgroundColor: '#10B981',
+        backgroundColor: C.userBubble,
         marginTop: 24,
     },
     createButtonPressed: {
@@ -705,7 +706,7 @@ const styles = StyleSheet.create({
         backgroundColor: 'rgba(255,255,255,0.06)',
     },
     emptyJoinButtonText: {
-        color: '#C6D2DC',
+        color: C.muted,
         fontSize: 14,
         fontFamily: 'Inter_600SemiBold',
     },
@@ -717,7 +718,7 @@ const styles = StyleSheet.create({
         width: 56,
         height: 56,
         borderRadius: 28,
-        backgroundColor: '#10B981',
+        backgroundColor: C.userBubble,
         alignItems: 'center',
         justifyContent: 'center',
         elevation: 8,
