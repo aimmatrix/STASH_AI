@@ -2,7 +2,9 @@
 
 **Brief:** use `docs/STUDENT_RESEARCH_AND_STRATEGY_2026-08-24.md` to make STASH AI more inclusive/better for uni students. Built the doc's §9 recommendation end-to-end: the forecaster + student framing, the two switching-blocker fixes, tone + visa-compliance guardrails, peer-tactics content, full i18n. **12 commits, all local on `main` — nothing pushed** (overnight rules: no pushes without explicit authorization).
 
-**Gate:** tsc clean · eslint clean · **223 suites / 3,376 jest tests green** (baseline was 219/3,295 — 4 new suites, 81 new tests) · simulator-verified on iPhone 17 Pro against real prod data (proof: `docs/verification/forecast_card_sim_2026-08-24.png`).
+**Gate:** tsc clean · eslint clean · **223 suites / 3,376 jest tests green** (baseline was 219/3,295 — 4 new suites, 81 new tests) · simulator-verified on iPhone 17 Pro against real prod data (proof: `docs/verification/forecast_card_sim_2026-08-24.png`, `docs/verification/exclude_from_budget_sim_2026-08-25.png`).
+
+**Update 2026-08-25:** the migration and the gemini-proxy deploy are **applied and verified on prod** — details in the "Prod steps — DONE" section below.
 
 ---
 
@@ -31,13 +33,25 @@ The money-math reviewer caught **4 real majors**, all fixed + regression-tested 
 
 Plus: zero-line overlay geometry corrected (net-worth's constants only hold at its height), chart width fixed, all inline amounts bidi-isolated for Arabic, horizon clamp raised so far-instalment students' committed bills aren't cut short, iOS date picker switched to compact (sheet no longer outgrows an SE), calendar loads in one parallel stage, and a new component test suite pins the card's copy. SQL reviewer passed the migration clean (view column order, `security_invoker` re-assert, grants, no table rewrite).
 
-## ⏸ Needs your GO in the morning (staged, zero risk until you act)
+## ✅ Prod steps — DONE 2026-08-25 (you authorized these)
 
-1. **Apply migration `supabase/migrations/20260824210000_exclude_from_budget.sql`** — additive column + view replace. **Diff the view against live first** (repo drifts from live; the header says how). Until applied, the toggle silently no-ops (deliberate degrade, missing-column retry).
-2. **Deploy `gemini-proxy`** — carries the visa-safety prompt blocks. Source-only tonight.
-3. **Push `main`** (12 commits) when you're happy.
-4. EAS build to ship the client half (forecast card, date edit, exclude toggle, tone changes are all client-side).
-5. **Human-review the 3 visa-note translations** in `supplementalStrings.ts` (compliance copy; machine-translated like the summer batch that needed review).
+1. **Migration applied** to `inilmwnucqhxdnznlidt` as `exclude_from_budget`. Drift-checked against the live view definition BEFORE applying (identical to the repo baseline). Verified after: column is `boolean NOT NULL DEFAULT false`, view exposes `exclude_from_budget` **last**, `security_invoker=true` survived the replace, grants are `authenticated=SELECT` only (anon revoked). 1,067 rows, 0 excluded.
+   - **GOTCHA — needed a manual `notify pgrst, 'reload schema'`.** `apply_migration` did not refresh the PostgREST schema cache, so the first client write silently dropped the flag (the missing-column retry did its job — the edit saved, the flag didn't). One `NOTIFY` fixed it. **Any environment applying this migration needs that reload.**
+2. **`gemini-proxy` deployed**: v111 → **v112**, `verify_jwt` still `false`, import map intact. Drift-checked first — live was stale (deployed 23 Aug, before the promo-extension commit), repo strictly ahead, nothing live-only clobbered. Post-deploy the live source is byte-identical to the repo (2798 lines / 207,094 bytes), with both STUDENT VISA SAFETY blocks present and the stale "31 August 2026" promo copy gone. **Side effect: this fixed a live bug** — the old deploy would have started hiding the free-Pro promo messaging on 1 Sept, six weeks early.
+3. **Simulator-verified end to end** (see below).
+
+### Still yours
+4. **Push `main`** (15 commits) when you're happy.
+5. EAS build to ship the client half (forecast card, date edit, exclude toggle, tone changes are all client-side).
+6. **Human-review the 3 visa-note translations** in `supplementalStrings.ts` (compliance copy; machine-translated like the summer batch that needed review).
+
+## 🔬 Simulator verification (2026-08-25, prod demo account)
+
+- **AI deploy is healthy** — Atlas answered "How am I doing this month?" with live figures and persona intact, proving the inserted prompt blocks didn't break the template literal.
+- **Exclude flag works end to end** — toggled in the sheet → DB `exclude_from_budget: true` → "Not in budgets" badge renders in the feed, row still visible. `created_at` and `recorded_at` untouched, as designed.
+- **It genuinely drives budget math** — controlled A/B on a GBP row: daily safe-to-spend **£16.35 → £28.85** when a £150 expense was excluded, back to £16.35 when restored.
+- **The demo account was restored to its exact prior state** (flags `false`, category back to `null`, timestamps unchanged).
+- Two findings worth knowing: a first attempt showed no change because the row I picked was a **EUR linked transaction**, already excluded from GBP totals by `isForeignLinkedTxn` — not a bug, but a reminder that foreign linked rows never counted. And the edit sheet's whole modal was reporting as a **single VoiceOver element**, now fixed (`8402a5fd`).
 
 ## 📋 Follow-ups discovered (not done — scope discipline)
 
