@@ -7,6 +7,8 @@
 import { ArrowDown, AlertTriangle, CheckCircle2 } from 'lucide-react-native';
 import { StyleSheet, View } from 'react-native';
 import { Text } from './Text';
+// Shared dark-surface palette — see the note in PotBottomSheet.
+import { C } from './chat/chatTokens';
 import {
     CascadeData,
     envelopeColor,
@@ -94,15 +96,15 @@ export function CascadeCard({ data, currencySymbol = '£' }: Props) {
 
 const styles = StyleSheet.create({
     card: {
-        backgroundColor: '#1F2937',
+        backgroundColor: C.aiBubble,
         borderRadius: 14,
         padding: 14,
         marginVertical: 4,
         borderWidth: StyleSheet.hairlineWidth,
-        borderColor: '#374151',
+        borderColor: C.hairline,
     },
     scenarioLabel: {
-        color: '#9CA3AF',
+        color: C.muted,
         fontSize: 12,
         fontFamily: 'Inter_600SemiBold',
         marginBottom: 10,
@@ -113,7 +115,7 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
-        backgroundColor: '#111827',
+        backgroundColor: C.bg,
         borderRadius: 10,
         paddingVertical: 12,
         paddingHorizontal: 14,
@@ -129,17 +131,17 @@ const styles = StyleSheet.create({
         flex: 1,
     },
     blockLabel: {
-        color: '#F9FAFB',
+        color: C.onSurface,
         fontSize: 14,
         fontFamily: 'Inter_500Medium',
     },
     blockAmount: {
-        color: '#F9FAFB',
+        color: C.onSurface,
         fontSize: 16,
         fontFamily: 'Inter_700Bold',
     },
     blockAmountSpend: {
-        color: '#9CA3AF',
+        color: C.muted,
         fontSize: 15,
     },
     blockDelta: {
@@ -147,7 +149,7 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_600SemiBold',
     },
     remainingAmount: {
-        color: '#10B981',
+        color: C.mint,
     },
     arrow: {
         alignSelf: 'center',
@@ -163,7 +165,7 @@ const styles = StyleSheet.create({
         borderRadius: 4,
     },
     badgeOkText: {
-        color: '#10B981',
+        color: C.mint,
         fontSize: 10,
         fontFamily: 'Inter_600SemiBold',
     },

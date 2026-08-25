@@ -2,6 +2,8 @@ import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
+// Shared dark-surface palette — see the note in PotBottomSheet.
+import { C } from './chat/chatTokens';
 
 // These props match the JSON structure Atlas will return
 interface SimulationProps {
@@ -40,7 +42,7 @@ export const SimulationCard = ({ is_affordable, impact_summary, suggested_action
 
 const styles = StyleSheet.create({
     cardContainer: {
-        backgroundColor: '#1A1A1A', // Slightly elevated dark background
+        backgroundColor: C.aiBubble,
         borderRadius: 12,
         borderWidth: 1,
         padding: 16,
@@ -60,19 +62,19 @@ const styles = StyleSheet.create({
         letterSpacing: 0.5,
     },
     impactText: {
-        color: '#E5E7EB',
+        color: C.onOther,
         fontSize: 14,
         lineHeight: 22,
         marginBottom: 16,
     },
     actionButton: {
-        backgroundColor: '#2D2D2D',
+        backgroundColor: 'rgba(148,163,184,0.08)',
         paddingVertical: 12,
         borderRadius: 8,
         alignItems: 'center',
     },
     actionText: {
-        color: '#FFF',
+        color: C.onSurface,
         fontWeight: '600',
         fontSize: 14,
     },
