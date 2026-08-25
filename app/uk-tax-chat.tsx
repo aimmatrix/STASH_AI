@@ -3,6 +3,8 @@ import { ArrowLeft, ExternalLink, MessageCircle, Send } from 'lucide-react-nativ
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, KeyboardAvoidingView, Linking, Platform, StyleSheet, View } from 'react-native';
 import { Pressable } from '../components/Pressable';
+import { RevealText } from '../components/chat/RevealText';
+import { C, RADIUS } from '../components/chat/chatTokens';
 import { TextInput } from '../components/TextInput';
 import { Text } from '../components/Text';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -82,6 +84,8 @@ function UkTaxChat() {
 
     const [input, setInput] = useState('');
     const [sending, setSending] = useState(false);
+    /** Assistant turns that arrived this session — see RevealText. */
+    const revealIdsRef = useRef<Set<string>>(new Set());
     const [messages, setMessages] = useState<ChatMessage[]>(() => [
         {
             id: 'intro',
@@ -120,10 +124,14 @@ function UkTaxChat() {
 
         const result = await getUkTaxChatResponse(history, trimmed, calculatorContext);
 
+        // Only a reply that just landed reveals word by word; the intro and
+        // anything already on screen render instantly.
+        const assistantId = `assistant-${Date.now()}`;
+        revealIdsRef.current.add(assistantId);
         setMessages((prev) => [
             ...prev,
             {
-                id: `assistant-${Date.now()}`,
+                id: assistantId,
                 role: 'assistant',
                 text: result.reply,
                 citations: result.citations,
@@ -144,7 +152,16 @@ function UkTaxChat() {
                     </View>
                 ) : null}
                 <View style={[styles.bubble, isUser ? styles.userBubble : styles.assistantBubble]}>
-                    <Text style={[styles.messageText, isUser && styles.userMessageText]}>{item.text}</Text>
+                    {isUser ? (
+                        <Text style={[styles.messageText, styles.userMessageText]}>{item.text}</Text>
+                    ) : (
+                        <RevealText
+                            text={item.text}
+                            style={styles.messageText}
+                            lineHeight={TAX_LINE_HEIGHT}
+                            animate={revealIdsRef.current.has(item.id)}
+                        />
+                    )}
                     {!isUser && item.citations && item.citations.length > 0 ? (
                         <View style={styles.citationBlock}>
                             <Text style={styles.citationHeading}>HMRC references</Text>
@@ -249,10 +266,13 @@ function UkTaxChat() {
     );
 }
 
+/** Shared with RevealText — see the note in the Atlas screen. */
+const TAX_LINE_HEIGHT = 22;
+
 const styles = StyleSheet.create({
     safeArea: {
         flex: 1,
-        backgroundColor: '#111827',
+        backgroundColor: C.bg,
     },
     flex: {
         flex: 1,
@@ -333,24 +353,25 @@ const styles = StyleSheet.create({
     },
     bubble: {
         maxWidth: '82%',
-        borderRadius: 16,
+        borderRadius: RADIUS.bubble,
         paddingHorizontal: 14,
         paddingVertical: 10,
     },
     userBubble: {
         backgroundColor: '#10B981',
-        borderBottomRightRadius: 4,
+        borderBottomRightRadius: RADIUS.tail,
     },
     assistantBubble: {
-        backgroundColor: '#1F2937',
+        // Was #1F2937 — a third chat palette. Now the same surface as Atlas.
+        backgroundColor: C.aiBubble,
         borderWidth: 1,
-        borderColor: '#263445',
-        borderBottomLeftRadius: 4,
+        borderColor: C.hairline,
+        borderBottomLeftRadius: RADIUS.tail,
     },
     messageText: {
-        color: '#E5E7EB',
+        color: C.onOther,
         fontSize: 15,
-        lineHeight: 22,
+        lineHeight: TAX_LINE_HEIGHT,
         fontFamily: 'Inter_400Regular',
     },
     userMessageText: {
@@ -377,7 +398,7 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         gap: 8,
-        backgroundColor: '#111827',
+        backgroundColor: C.bg,
         borderRadius: 10,
         borderWidth: 1,
         borderColor: '#334155',
@@ -415,7 +436,7 @@ const styles = StyleSheet.create({
         paddingTop: 10,
         borderTopWidth: 1,
         borderTopColor: '#1F2937',
-        backgroundColor: '#111827',
+        backgroundColor: C.bg,
     },
     input: {
         flex: 1,

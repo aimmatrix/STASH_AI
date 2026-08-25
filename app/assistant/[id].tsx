@@ -14,6 +14,8 @@ import { Text } from '../../components/Text';
 import { fillTokens, translateUiString } from '../../lib/i18n/translationStore';
 import { useNetwork } from '../../context/NetworkContext';
 import { AffordabilityCard } from '../../components/AffordabilityCard';
+import { RevealText } from '../../components/chat/RevealText';
+import { C, RADIUS, GROUP_WINDOW_MS } from '../../components/chat/chatTokens';
 import { CascadeCard } from '../../components/CascadeCard';
 import { ComplaintCard } from '../../components/ComplaintCard';
 import ConversationDrawer, { Conversation } from '../../components/ConversationDrawer';
@@ -860,6 +862,17 @@ export default function Chat() {
     // created conversation id — would silently strip them from the on-screen
     // objects. Every path that sets messages from DB rows re-applies this map.
     const clientMetaRef = useRef<Map<string, { roast?: boolean; plannerIntent?: 'pot' | 'goal' }>>(new Map());
+    /**
+     * Assistant messages that should render through RevealText's word-by-word
+     * path. Only replies that landed during THIS screen session are added, so
+     * scrolling back through history never re-cascades an old message.
+     *
+     * Ids are never removed: membership decides which renderer a row uses, not
+     * whether it is mid-animation. Dropping an id after the animation finished
+     * would swap a settled row from the word-split tree back to a single Text
+     * and reflow it for no reason.
+     */
+    const revealIdsRef = useRef<Set<string>>(new Set());
     const applyClientMeta = useCallback((m: Message): Message => {
         const meta = clientMetaRef.current.get(m.id);
         return meta ? { ...m, ...meta } : m;
@@ -2244,6 +2257,11 @@ export default function Chat() {
                         ...(intent ? { plannerIntent: intent } : null),
                     });
                 }
+                // This reply just arrived, so it gets the word-by-word reveal.
+                // Marked here rather than in render: renderMessage must stay a
+                // pure read, or a re-render mid-animation could flip the row
+                // onto the static renderer and snap the words into place.
+                revealIdsRef.current.add(savedAssistantMsg.id);
                 if (stillCurrent()) {
                     setMessages(prev => {
                         if (prev.some(m => m.id === savedAssistantMsg.id)) {
@@ -3541,8 +3559,29 @@ export default function Chat() {
         );
     };
 
-    const renderMessage = ({ item }: { item: Message }) => {
+    const renderMessage = ({ item, index }: { item: Message; index: number }) => {
         const isUser = item.role === 'user';
+
+        // Run grouping. Consecutive messages from one side, close in time, are
+        // one utterance: they close up to `run` spacing and only the last of
+        // the run grows a tail. Before this every bubble sat 8pt from the next
+        // whether or not the speaker changed, so nothing grouped and a reply
+        // split over two bubbles read as two separate answers.
+        //
+        // The list is inverted, so "older" is index+1 and the run ENDS at the
+        // newer end — same convention as the group chat.
+        const olderMsg = messages[index + 1];
+        const newerMsg = messages[index - 1];
+        const near = (other?: Message) =>
+            !!other &&
+            other.role === item.role &&
+            Math.abs(
+                new Date(item.created_at).getTime() - new Date(other.created_at).getTime(),
+            ) <= GROUP_WINDOW_MS;
+        const startsRun = !near(olderMsg);
+        const endsRun = !near(newerMsg);
+        const wrapSpacing = startsRun ? styles.turnWrapper : styles.runWrapper;
+        const tail = endsRun ? (isUser ? styles.tailUser : styles.tailAtlas) : null;
 
         if (isUser) {
             if (item.sendFailed) {
@@ -3564,8 +3603,8 @@ export default function Chat() {
                 );
             }
             return (
-                <View style={[styles.bubbleWrapper, styles.userWrapper]}>
-                    <View style={[styles.bubble, styles.userBubble]}>
+                <View style={[styles.bubbleWrapper, wrapSpacing, styles.userWrapper]}>
+                    <View style={[styles.bubble, styles.userBubble, tail]}>
                         <Text style={styles.userText}>{item.content}</Text>
                     </View>
                 </View>
@@ -3701,7 +3740,7 @@ export default function Chat() {
         }
 
         return (
-            <View style={[styles.bubbleWrapper, styles.atlasWrapper]}>
+            <View style={[styles.bubbleWrapper, wrapSpacing, styles.atlasWrapper]}>
                 {parsed?.type === 'cascade' && parsed.cascade_data ? (
                     <View style={{ width: '100%' }}>
                         {parsed.text_reply ? (
@@ -3732,10 +3771,13 @@ export default function Chat() {
                         }}
                     />
                 ) : (
-                    <View style={[styles.bubble, styles.atlasBubble]}>
-                        <Text style={styles.atlasText}>
-                            {scrubAtlasReply(parsed?.text_reply || item.content)}
-                        </Text>
+                    <View style={[styles.bubble, styles.atlasBubble, tail]}>
+                        <RevealText
+                            text={scrubAtlasReply(parsed?.text_reply || item.content)}
+                            style={styles.atlasText}
+                            lineHeight={ATLAS_LINE_HEIGHT}
+                            animate={revealIdsRef.current.has(item.id)}
+                        />
                         <View style={styles.atlasBubbleFooter}>
                             <VoicePlaybackButton
                                 messageText={scrubAtlasReply(parsed?.text_reply || item.content)}
@@ -4546,10 +4588,17 @@ export default function Chat() {
 
 
 
+/**
+ * The bubble's line height. Shared with RevealText, which uses it for both the
+ * clip height and how far a word travels — they must not drift apart or words
+ * peek over the top of their box before they move.
+ */
+const ATLAS_LINE_HEIGHT = 23;
+
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#111827',
+        backgroundColor: C.bg,
     },
     usageWarningBanner: {
         backgroundColor: 'rgba(251, 191, 36, 0.12)',
@@ -4730,7 +4779,14 @@ const styles = StyleSheet.create({
     },
     bubbleWrapper: {
         width: '100%',
-        marginVertical: 4
+    },
+    /** Speaker changed — the conversation breathes. */
+    turnWrapper: {
+        marginTop: 14,
+    },
+    /** Same speaker continuing — the bubbles close up into one utterance. */
+    runWrapper: {
+        marginTop: 3,
     },
     userWrapper: {
         alignItems: 'flex-end'
@@ -4739,17 +4795,29 @@ const styles = StyleSheet.create({
         alignItems: 'flex-start'
     },
     bubble: {
-        padding: 12,
-        borderRadius: 16,
-        maxWidth: '80%'
+        // Asymmetric: 12 all round made the text sit in a tight square box.
+        paddingVertical: 10,
+        paddingHorizontal: 14,
+        borderRadius: RADIUS.bubble,
+        maxWidth: '86%'
     },
     userBubble: {
-        backgroundColor: '#10B981',
-        borderBottomRightRadius: 4
+        backgroundColor: C.userBubble,
+        maxWidth: '82%',
     },
     atlasBubble: {
-        backgroundColor: '#222222',
-        borderBottomLeftRadius: 4
+        // Was #222222 — a pure neutral grey sitting on a blue-tinted screen, so
+        // it read as a block stuck on top rather than part of the surface.
+        backgroundColor: C.aiBubble,
+        borderWidth: 1,
+        borderColor: C.hairline,
+    },
+    /** Only the last bubble of a run grows a tail. */
+    tailUser: {
+        borderBottomRightRadius: RADIUS.tail,
+    },
+    tailAtlas: {
+        borderBottomLeftRadius: RADIUS.tail,
     },
     userText: {
         color: '#000000',
@@ -4758,9 +4826,9 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_400Regular',
     },
     atlasText: {
-        color: '#FFFFFF',
+        color: C.onOther,
         fontSize: 16,
-        lineHeight: 24,
+        lineHeight: ATLAS_LINE_HEIGHT,
         fontFamily: 'Inter_400Regular',
     },
     atlasBubbleFooter: {
