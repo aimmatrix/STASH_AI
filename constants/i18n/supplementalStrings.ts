@@ -9,6 +9,19 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    // Manual bank account overdraft limit + EAR (2026-08-25)
+    "Overdraft": "السحب على المكشوف",
+    "Overdraft limit": "حد السحب على المكشوف",
+    "Overdraft limit (optional)": "حد السحب على المكشوف (اختياري)",
+    "Overdraft interest rate % EAR": "معدل فائدة السحب على المكشوف (EAR %)",
+    "Overdraft interest rate % EAR (optional)": "معدل فائدة السحب على المكشوف (EAR %) (اختياري)",
+    "Interest rate": "معدل الفائدة",
+    "Clear": "مسح",
+    "Edit overdraft": "تعديل السحب على المكشوف",
+    "Could not save overdraft": "تعذّر حفظ السحب على المكشوف",
+    "Enter an overdraft limit of 0 or more.": "أدخل حد سحب على المكشوف يساوي 0 أو أكثر.",
+    "Enter a rate between 0 and 100.": "أدخل معدلاً بين 0 و100.",
+    "e.g. 39.9": "مثال: 39.9",
     // Balance forecast + student cadence + exclude flag (2026-08-24)
     "Date": "التاريخ",
     "Card payments often clear a day or two after you tap — set this to the day you actually paid.": "غالبًا ما تُسوَّى مدفوعات البطاقة بعد يوم أو يومين من الدفع — اضبطه على اليوم الذي دفعت فيه فعليًا.",
@@ -2513,6 +2526,19 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "With their agreement, see a linked family member’s weekly and monthly spending summary — totals and categories only, never individual transactions — and set spending limits with alerts. With Stash Pro.": "بموافقته، اطّلع على ملخص الإنفاق الأسبوعي والشهري لأحد أفراد عائلتك المرتبطين — الإجماليات والفئات فقط، أبدًا المعاملات الفردية — وحدّد حدود إنفاق مع تنبيهات. مع Stash Pro.",
   },
   "de": {
+    // Manual bank account overdraft limit + EAR (2026-08-25)
+    "Overdraft": "Dispokredit",
+    "Overdraft limit": "Dispolimit",
+    "Overdraft limit (optional)": "Dispolimit (optional)",
+    "Overdraft interest rate % EAR": "Dispozinssatz % EAR",
+    "Overdraft interest rate % EAR (optional)": "Dispozinssatz % EAR (optional)",
+    "Interest rate": "Zinssatz",
+    "Clear": "Löschen",
+    "Edit overdraft": "Dispokredit bearbeiten",
+    "Could not save overdraft": "Dispokredit konnte nicht gespeichert werden",
+    "Enter an overdraft limit of 0 or more.": "Gib ein Dispolimit von 0 oder mehr ein.",
+    "Enter a rate between 0 and 100.": "Gib einen Satz zwischen 0 und 100 ein.",
+    "e.g. 39.9": "z. B. 39,9",
     // Balance forecast + student cadence + exclude flag (2026-08-24)
     "Date": "Datum",
     "Card payments often clear a day or two after you tap — set this to the day you actually paid.": "Kartenzahlungen buchen sich oft erst ein bis zwei Tage nach dem Bezahlen — stell das auf den Tag ein, an dem du wirklich gezahlt hast.",
@@ -5022,6 +5048,19 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "With their agreement, see a linked family member’s weekly and monthly spending summary — totals and categories only, never individual transactions — and set spending limits with alerts. With Stash Pro.": "Sieh mit Stash Pro und der Zustimmung eines verknüpften Familienmitglieds dessen wöchentliche und monatliche Ausgabenübersicht — nur Summen und Kategorien, nie einzelne Transaktionen — und lege Ausgabenlimits mit Benachrichtigungen fest.",
   },
   "fr": {
+    // Manual bank account overdraft limit + EAR (2026-08-25)
+    "Overdraft": "Découvert",
+    "Overdraft limit": "Limite de découvert",
+    "Overdraft limit (optional)": "Limite de découvert (facultatif)",
+    "Overdraft interest rate % EAR": "Taux d'intérêt du découvert % EAR",
+    "Overdraft interest rate % EAR (optional)": "Taux d'intérêt du découvert % EAR (facultatif)",
+    "Interest rate": "Taux d'intérêt",
+    "Clear": "Effacer",
+    "Edit overdraft": "Modifier le découvert",
+    "Could not save overdraft": "Impossible d'enregistrer le découvert",
+    "Enter an overdraft limit of 0 or more.": "Saisis une limite de découvert de 0 ou plus.",
+    "Enter a rate between 0 and 100.": "Saisis un taux compris entre 0 et 100.",
+    "e.g. 39.9": "p. ex. 39,9",
     // Balance forecast + student cadence + exclude flag (2026-08-24)
     "Date": "Date",
     "Card payments often clear a day or two after you tap — set this to the day you actually paid.": "Les paiements par carte apparaissent souvent un jour ou deux après le paiement — réglez ceci sur le jour où vous avez vraiment payé.",
@@ -7532,6 +7571,19 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "With their agreement, see a linked family member’s weekly and monthly spending summary — totals and categories only, never individual transactions — and set spending limits with alerts. With Stash Pro.": "Avec Stash Pro et l'accord d'un membre de la famille lié, consulte son résumé de dépenses hebdomadaire et mensuel — totaux et catégories uniquement, jamais les transactions individuelles — et définis des limites de dépenses avec alertes.",
   },
   "es": {
+    // Manual bank account overdraft limit + EAR (2026-08-25)
+    "Overdraft": "Descubierto",
+    "Overdraft limit": "Límite de descubierto",
+    "Overdraft limit (optional)": "Límite de descubierto (opcional)",
+    "Overdraft interest rate % EAR": "Tipo de interés del descubierto % EAR",
+    "Overdraft interest rate % EAR (optional)": "Tipo de interés del descubierto % EAR (opcional)",
+    "Interest rate": "Tipo de interés",
+    "Clear": "Borrar",
+    "Edit overdraft": "Editar descubierto",
+    "Could not save overdraft": "No se pudo guardar el descubierto",
+    "Enter an overdraft limit of 0 or more.": "Introduce un límite de descubierto de 0 o más.",
+    "Enter a rate between 0 and 100.": "Introduce un tipo entre 0 y 100.",
+    "e.g. 39.9": "p. ej. 39,9",
     // Balance forecast + student cadence + exclude flag (2026-08-24)
     "Date": "Fecha",
     "Card payments often clear a day or two after you tap — set this to the day you actually paid.": "Los pagos con tarjeta suelen aparecer uno o dos días después de pagar — pon esta fecha en el día en que realmente pagaste.",
@@ -10042,6 +10094,19 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "With their agreement, see a linked family member’s weekly and monthly spending summary — totals and categories only, never individual transactions — and set spending limits with alerts. With Stash Pro.": "Con su acuerdo, consulta el resumen de gastos semanal y mensual de un familiar vinculado — solo totales y categorías, nunca transacciones individuales — y establece límites de gasto con alertas. Con Stash Pro.",
   },
   "it": {
+    // Manual bank account overdraft limit + EAR (2026-08-25)
+    "Overdraft": "Scoperto di conto",
+    "Overdraft limit": "Limite di scoperto",
+    "Overdraft limit (optional)": "Limite di scoperto (facoltativo)",
+    "Overdraft interest rate % EAR": "Tasso di interesse dello scoperto % EAR",
+    "Overdraft interest rate % EAR (optional)": "Tasso di interesse dello scoperto % EAR (facoltativo)",
+    "Interest rate": "Tasso di interesse",
+    "Clear": "Cancella",
+    "Edit overdraft": "Modifica scoperto",
+    "Could not save overdraft": "Impossibile salvare lo scoperto",
+    "Enter an overdraft limit of 0 or more.": "Inserisci un limite di scoperto pari a 0 o superiore.",
+    "Enter a rate between 0 and 100.": "Inserisci un tasso compreso tra 0 e 100.",
+    "e.g. 39.9": "es. 39,9",
     // Balance forecast + student cadence + exclude flag (2026-08-24)
     "Date": "Data",
     "Card payments often clear a day or two after you tap — set this to the day you actually paid.": "I pagamenti con carta spesso vengono registrati uno o due giorni dopo che paghi — imposta questa data al giorno in cui hai pagato davvero.",
@@ -12551,6 +12616,19 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "With their agreement, see a linked family member’s weekly and monthly spending summary — totals and categories only, never individual transactions — and set spending limits with alerts. With Stash Pro.": "Con il suo consenso, consulta il riepilogo di spesa settimanale e mensile di un familiare collegato — solo totali e categorie, mai le transazioni singole — e imposta limiti di spesa con avvisi. Con Stash Pro.",
   },
   "nl": {
+    // Manual bank account overdraft limit + EAR (2026-08-25)
+    "Overdraft": "Roodstand",
+    "Overdraft limit": "Roodstandlimiet",
+    "Overdraft limit (optional)": "Roodstandlimiet (optioneel)",
+    "Overdraft interest rate % EAR": "Rente op roodstand % EAR",
+    "Overdraft interest rate % EAR (optional)": "Rente op roodstand % EAR (optioneel)",
+    "Interest rate": "Rentepercentage",
+    "Clear": "Wissen",
+    "Edit overdraft": "Roodstand bewerken",
+    "Could not save overdraft": "Kan roodstand niet opslaan",
+    "Enter an overdraft limit of 0 or more.": "Voer een roodstandlimiet van 0 of hoger in.",
+    "Enter a rate between 0 and 100.": "Voer een percentage tussen 0 en 100 in.",
+    "e.g. 39.9": "bijv. 39,9",
     // Balance forecast + student cadence + exclude flag (2026-08-24)
     "Date": "Datum",
     "Card payments often clear a day or two after you tap — set this to the day you actually paid.": "Kaartbetalingen worden vaak pas een dag of twee na het tikken verwerkt — zet dit op de dag waarop je echt hebt betaald.",
@@ -15061,6 +15139,19 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "With their agreement, see a linked family member’s weekly and monthly spending summary — totals and categories only, never individual transactions — and set spending limits with alerts. With Stash Pro.": "Bekijk met toestemming en met Stash Pro het wekelijkse en maandelijkse uitgavenoverzicht van een gekoppeld familielid — alleen totalen en categorieën, nooit losse transacties — en stel uitgavenlimieten met meldingen in.",
   },
   "tr": {
+    // Manual bank account overdraft limit + EAR (2026-08-25)
+    "Overdraft": "Kredili mevduat",
+    "Overdraft limit": "Kredili mevduat limiti",
+    "Overdraft limit (optional)": "Kredili mevduat limiti (isteğe bağlı)",
+    "Overdraft interest rate % EAR": "Kredili mevduat faiz oranı % EAR",
+    "Overdraft interest rate % EAR (optional)": "Kredili mevduat faiz oranı % EAR (isteğe bağlı)",
+    "Interest rate": "Faiz oranı",
+    "Clear": "Temizle",
+    "Edit overdraft": "Kredili mevduatı düzenle",
+    "Could not save overdraft": "Kredili mevduat kaydedilemedi",
+    "Enter an overdraft limit of 0 or more.": "0 veya daha yüksek bir kredili mevduat limiti gir.",
+    "Enter a rate between 0 and 100.": "0 ile 100 arasında bir oran gir.",
+    "e.g. 39.9": "örn. 39,9",
     // Balance forecast + student cadence + exclude flag (2026-08-24)
     "Date": "Tarih",
     "Card payments often clear a day or two after you tap — set this to the day you actually paid.": "Kart ödemeleri genellikle dokunduktan bir iki gün sonra geçer — bunu gerçekten ödediğin güne ayarla.",

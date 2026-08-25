@@ -14,6 +14,13 @@ export interface ManualBankAccountInput {
     balance: string;
     currency: CurrencyCode;
     cardColor?: string | null;
+    /**
+     * Agreed overdraft on a current account, entered in MAJOR units ("250").
+     * Ignored for SAVINGS (a savings account never has an overdraft).
+     */
+    overdraftLimit?: string;
+    /** Overdraft interest rate as an EAR percentage ("39.9"). Stored in `apr`. */
+    overdraftEar?: string;
 }
 
 export interface ManualBankAccountPayload {
@@ -25,14 +32,14 @@ export interface ManualBankAccountPayload {
     currency: CurrencyCode;
     balance_minor: number;
     available_balance_minor: null;
-    overdraft_minor: null;
+    overdraft_minor: number | null;
     credit_limit_minor: null;
     available_credit_minor: null;
     last_statement_balance_minor: null;
     last_statement_date: null;
     minimum_payment_minor: null;
     payment_due_date: null;
-    apr: null;
+    apr: number | null;
     card_network: null;
     card_name: null;
     account_number_last4: null;
@@ -53,6 +60,21 @@ export function parseMajorToMinor(value: string, currency: CurrencyCode = 'GBP')
     return Math.round(parsed * currencyMinorUnitFactor(currency));
 }
 
+/**
+ * Overdraft interest as an EAR percentage. Mirrors parseOptionalApr in
+ * manualCreditCards.ts (2dp rounding) but goes through parseMoneyInput so a
+ * comma-decimal keyboard ("39,9") parses, and rejects anything outside 0–100 —
+ * an out-of-range rate is user error, not something to persist.
+ */
+export function parseOverdraftEar(value: string): number | null {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    const parsed = parseMoneyInput(trimmed);
+    if (!Number.isFinite(parsed)) return null;
+    if (parsed < 0 || parsed > 100) return null;
+    return Math.round(parsed * 100) / 100;
+}
+
 export function manualBankExternalId(userId: string): string {
     return `manual-bank-${userId}-${Date.now()}`;
 }
@@ -69,6 +91,17 @@ export function buildManualBankAccountPayload(input: ManualBankAccountInput): Ma
         throw new Error('Account name is required.');
     }
 
+    // A SAVINGS account never carries an overdraft — force both fields null
+    // rather than trusting whatever the form last held in state.
+    const isTransaction = input.accountType === 'TRANSACTION';
+    const overdraftMinorRaw = isTransaction
+        ? parseMajorToMinor(input.overdraftLimit ?? '', input.currency)
+        : null;
+    // 0 (and anything unparseable/negative) means "no overdraft", stored as NULL.
+    const overdraftMinor =
+        overdraftMinorRaw != null && overdraftMinorRaw > 0 ? overdraftMinorRaw : null;
+    const overdraftEar = isTransaction ? parseOverdraftEar(input.overdraftEar ?? '') : null;
+
     const institution = input.institutionDisplayName.trim();
     const composedName = institution ? `${institution} · ${label}` : label;
 
@@ -81,14 +114,14 @@ export function buildManualBankAccountPayload(input: ManualBankAccountInput): Ma
         currency: input.currency,
         balance_minor: balanceMinor,
         available_balance_minor: null,
-        overdraft_minor: null,
+        overdraft_minor: overdraftMinor,
         credit_limit_minor: null,
         available_credit_minor: null,
         last_statement_balance_minor: null,
         last_statement_date: null,
         minimum_payment_minor: null,
         payment_due_date: null,
-        apr: null,
+        apr: overdraftEar,
         card_network: null,
         card_name: null,
         account_number_last4: null,

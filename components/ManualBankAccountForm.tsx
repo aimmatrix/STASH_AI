@@ -14,6 +14,7 @@ import {
 import {
     buildManualBankAccountPayload,
     parseMajorToMinor,
+    parseOverdraftEar,
     type ManualBankAccountType,
 } from '../lib/manualBankAccounts';
 import { supabase } from '../lib/supabase';
@@ -70,6 +71,8 @@ export function ManualBankAccountForm({ mode }: ManualBankAccountFormProps) {
     const [accountType, setAccountType] = useState<ManualBankAccountType>('TRANSACTION');
     const [balance, setBalance] = useState('');
     const [currency, setCurrency] = useState<CurrencyCode>('GBP');
+    const [overdraftLimit, setOverdraftLimit] = useState('');
+    const [overdraftEar, setOverdraftEar] = useState('');
     const [cardColor, setCardColor] = useState<string | null>(null);
 
     const institutionDisplayName = bankName.trim();
@@ -132,6 +135,8 @@ export function ManualBankAccountForm({ mode }: ManualBankAccountFormProps) {
                 balance,
                 currency,
                 cardColor,
+                overdraftLimit,
+                overdraftEar,
             });
 
             const { data: inserted, error } = await supabase
@@ -153,12 +158,29 @@ export function ManualBankAccountForm({ mode }: ManualBankAccountFormProps) {
         }
     };
 
+    // Both overdraft fields are optional: blank is always fine. Non-blank but
+    // unparseable/out-of-range blocks submit (with the hint below the field)
+    // rather than silently saving NULL over what the user typed.
+    const overdraftLimitOk = useMemo(() => {
+        if (accountType !== 'TRANSACTION' || !overdraftLimit.trim()) return true;
+        const minor = parseMajorToMinor(overdraftLimit, currency);
+        return minor != null && minor >= 0;
+    }, [accountType, overdraftLimit, currency]);
+
+    const overdraftEarOk = useMemo(() => {
+        if (accountType !== 'TRANSACTION' || !overdraftEar.trim()) return true;
+        return parseOverdraftEar(overdraftEar) != null;
+    }, [accountType, overdraftEar]);
+
     const canSubmit = useMemo(() => {
         const balMinor = parseMajorToMinor(balance, currency);
         const nameOk = accountName.trim().length > 0;
         const bankOk = bankName.trim().length > 0;
-        return nameOk && bankOk && balMinor != null && balMinor >= 0 && !saving;
-    }, [accountName, balance, bankName, currency, saving]);
+        return (
+            nameOk && bankOk && balMinor != null && balMinor >= 0
+            && overdraftLimitOk && overdraftEarOk && !saving
+        );
+    }, [accountName, balance, bankName, currency, overdraftEarOk, overdraftLimitOk, saving]);
 
     const currencyMeta = SUPPORTED_CURRENCIES[currency];
 
@@ -232,6 +254,27 @@ export function ManualBankAccountForm({ mode }: ManualBankAccountFormProps) {
 
                     <Field label="Starting balance" value={balance} onChangeText={setBalance} placeholder="0.00" keyboard="decimal-pad" />
 
+                    {accountType === 'TRANSACTION' ? (
+                        <>
+                            <Field
+                                label="Overdraft limit (optional)"
+                                value={overdraftLimit}
+                                onChangeText={setOverdraftLimit}
+                                placeholder="0.00"
+                                keyboard="decimal-pad"
+                                hint={overdraftLimitOk ? null : 'Enter an overdraft limit of 0 or more.'}
+                            />
+                            <Field
+                                label="Overdraft interest rate % EAR (optional)"
+                                value={overdraftEar}
+                                onChangeText={setOverdraftEar}
+                                placeholder="e.g. 39.9"
+                                keyboard="decimal-pad"
+                                hint={overdraftEarOk ? null : 'Enter a rate between 0 and 100.'}
+                            />
+                        </>
+                    ) : null}
+
                     <Text style={styles.label}>Currency</Text>
                     <View style={styles.chipRow}>
                         {CURRENCY_LIST.map(item => (
@@ -275,8 +318,9 @@ function Field(props: {
     onChangeText: (t: string) => void;
     placeholder: string;
     keyboard?: 'default' | 'decimal-pad';
+    hint?: string | null;
 }) {
-    const { label, value, onChangeText, placeholder, keyboard = 'default' } = props;
+    const { label, value, onChangeText, placeholder, keyboard = 'default', hint = null } = props;
     return (
         <View style={{ gap: 8 }}>
             <Text style={styles.label}>{label}</Text>
@@ -288,6 +332,7 @@ function Field(props: {
                 placeholderTextColor="#6B7280"
                 keyboardType={keyboard}
             />
+            {hint ? <Text style={styles.fieldHint}>{hint}</Text> : null}
         </View>
     );
 }
@@ -385,6 +430,7 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_400Regular',
     },
     saveError: { color: COLORS.rose, fontSize: 13 },
+    fieldHint: { color: COLORS.rose, fontSize: 12, fontFamily: 'Inter_500Medium' },
     submitBtn: {
         backgroundColor: COLORS.emerald,
         borderRadius: 12,

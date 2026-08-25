@@ -4,12 +4,15 @@ import { useCallback, useEffect, useState } from 'react';
 import { Alert, ActivityIndicator, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
+import { TextInput } from '../../components/TextInput';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { BankCardArt } from '../../components/BankCardArt';
 import { CardColorPicker } from '../../components/CardColorPicker';
-import { currencyMinorUnitFactor } from '../../constants/Currencies';
+import { currencyMinorUnitFactor, type CurrencyCode } from '../../constants/Currencies';
 import { formatBalance, humanizeAccountType } from '../../lib/banking/trueLayer';
+import { parseMajorToMinor, parseOverdraftEar } from '../../lib/manualBankAccounts';
 import { sanitizeCardColor } from '../../lib/manualCreditCards';
+import { translateUiString } from '../../lib/i18n/translationStore';
 import { safeGoBack } from '../../lib/navigation';
 import { supabase } from '../../lib/supabase';
 import { confirmAction } from '../../lib/webConfirm';
@@ -31,6 +34,8 @@ interface BankAccountRow {
     account_type: string | null;
     currency: string;
     balance_minor: number | null;
+    overdraft_minor: number | null;
+    apr: number | null;
     card_color: string | null;
     is_manual: boolean | null;
     bank_connections?: { institution_name: string | null } | null;
@@ -53,13 +58,17 @@ export default function BankAccountDetailScreen() {
     const [account, setAccount] = useState<BankAccountRow | null>(null);
     const [transactions, setTransactions] = useState<RecentTransaction[]>([]);
     const [spend30dMajor, setSpend30dMajor] = useState(0);
+    const [editingOverdraft, setEditingOverdraft] = useState(false);
+    const [overdraftLimitDraft, setOverdraftLimitDraft] = useState('');
+    const [overdraftEarDraft, setOverdraftEarDraft] = useState('');
+    const [overdraftError, setOverdraftError] = useState<string | null>(null);
 
     const load = useCallback(async () => {
         if (!id) return;
         const { data, error } = await supabase
             .from('bank_accounts')
             .select(
-                'id, user_id, account_name, account_type, currency, balance_minor, card_color, is_manual, bank_connections ( institution_name )',
+                'id, user_id, account_name, account_type, currency, balance_minor, overdraft_minor, apr, card_color, is_manual, bank_connections ( institution_name )',
             )
             .eq('id', id)
             .maybeSingle();
@@ -125,6 +134,74 @@ export default function BankAccountDetailScreen() {
         setSaving(false);
     };
 
+    // Writes overdraft_minor + apr on the manual row — same shape as the
+    // card_color update above (optimistic set, revert on error).
+    const writeOverdraft = useCallback(
+        async (nextMinor: number | null, nextApr: number | null) => {
+            if (!account) return false;
+            const previous = account;
+            setSaving(true);
+            setAccount({ ...account, overdraft_minor: nextMinor, apr: nextApr });
+            try {
+                const { error } = await supabase
+                    .from('bank_accounts')
+                    .update({ overdraft_minor: nextMinor, apr: nextApr })
+                    .eq('id', previous.id);
+                if (error) {
+                    setAccount(previous);
+                    Alert.alert('Could not save overdraft', error.message);
+                    return false;
+                }
+                return true;
+            } finally {
+                setSaving(false);
+            }
+        },
+        [account],
+    );
+
+    const openOverdraftEditor = useCallback(() => {
+        if (!account) return;
+        const factor = currencyMinorUnitFactor(account.currency);
+        setOverdraftLimitDraft(
+            account.overdraft_minor != null && account.overdraft_minor > 0
+                ? String(account.overdraft_minor / factor)
+                : '',
+        );
+        setOverdraftEarDraft(account.apr != null ? String(account.apr) : '');
+        setOverdraftError(null);
+        setEditingOverdraft(true);
+    }, [account]);
+
+    const saveOverdraft = useCallback(async () => {
+        if (!account || saving) return;
+        const limitRaw = overdraftLimitDraft.trim();
+        const earRaw = overdraftEarDraft.trim();
+
+        const limitMinor = limitRaw ? parseMajorToMinor(limitRaw, account.currency as CurrencyCode) : null;
+        if (limitRaw && (limitMinor == null || limitMinor < 0)) {
+            setOverdraftError('Enter an overdraft limit of 0 or more.');
+            return;
+        }
+        const ear = earRaw ? parseOverdraftEar(earRaw) : null;
+        if (earRaw && ear == null) {
+            setOverdraftError('Enter a rate between 0 and 100.');
+            return;
+        }
+
+        setOverdraftError(null);
+        const ok = await writeOverdraft(limitMinor != null && limitMinor > 0 ? limitMinor : null, ear);
+        if (ok) setEditingOverdraft(false);
+    }, [account, overdraftEarDraft, overdraftLimitDraft, saving, writeOverdraft]);
+
+    const clearOverdraft = useCallback(async () => {
+        setOverdraftError(null);
+        setOverdraftLimitDraft('');
+        setOverdraftEarDraft('');
+        const ok = await writeOverdraft(null, null);
+        if (ok) setEditingOverdraft(false);
+    }, [writeOverdraft]);
+
     const deleteAccount = useCallback(() => {
         if (!account) return;
         const acct = account;
@@ -184,6 +261,13 @@ export default function BankAccountDetailScreen() {
         return amountMajor >= 0 ? `+${formatted}` : formatted;
     };
 
+    const showOverdraft = Boolean(account.is_manual) && account.account_type === 'TRANSACTION';
+    const overdraftLimitLabel =
+        account.overdraft_minor != null && account.overdraft_minor > 0
+            ? formatBalance(account.overdraft_minor, account.currency)
+            : null;
+    const overdraftRateLabel = account.apr != null ? `${account.apr}% EAR` : null;
+
     const last30DaysSpendLabel = `−${formatBalance(
         Math.round(spend30dMajor * currencyMinorUnitFactor(account.currency)),
         account.currency,
@@ -229,6 +313,88 @@ export default function BankAccountDetailScreen() {
                     <Text style={styles.rowLabel}>Type</Text>
                     <Text style={styles.rowValue}>{accountTypeLabel}</Text>
                 </View>
+
+                {showOverdraft ? (
+                    <View style={styles.sectionCard}>
+                        <View style={styles.sectionHeaderRow}>
+                            <Text style={styles.sectionTitle}>Overdraft</Text>
+                            {!editingOverdraft ? (
+                                <Pressable
+                                    onPress={openOverdraftEditor}
+                                    hitSlop={10}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={translateUiString('Edit overdraft')}
+                                >
+                                    <Text style={styles.sectionAction}>Edit</Text>
+                                </Pressable>
+                            ) : null}
+                        </View>
+
+                        {editingOverdraft ? (
+                            <View style={styles.overdraftForm}>
+                                <Text style={styles.fieldLabel}>Overdraft limit</Text>
+                                <TextInput
+                                    style={styles.input}
+                                    value={overdraftLimitDraft}
+                                    onChangeText={setOverdraftLimitDraft}
+                                    placeholder="0.00"
+                                    placeholderTextColor="#6B7280"
+                                    keyboardType="decimal-pad"
+                                />
+                                <Text style={styles.fieldLabel}>Overdraft interest rate % EAR</Text>
+                                <TextInput
+                                    style={styles.input}
+                                    value={overdraftEarDraft}
+                                    onChangeText={setOverdraftEarDraft}
+                                    placeholder="e.g. 39.9"
+                                    placeholderTextColor="#6B7280"
+                                    keyboardType="decimal-pad"
+                                />
+                                {overdraftError ? <Text style={styles.fieldHint}>{overdraftError}</Text> : null}
+                                <View style={styles.overdraftButtons}>
+                                    <Pressable
+                                        style={[styles.overdraftBtn, styles.overdraftBtnPrimary, saving && styles.overdraftBtnDisabled]}
+                                        onPress={() => void saveOverdraft()}
+                                        disabled={saving}
+                                    >
+                                        <Text style={styles.overdraftBtnPrimaryText}>Save</Text>
+                                    </Pressable>
+                                    <Pressable
+                                        style={[styles.overdraftBtn, saving && styles.overdraftBtnDisabled]}
+                                        onPress={() => void clearOverdraft()}
+                                        disabled={saving}
+                                    >
+                                        <Text style={styles.overdraftBtnText}>Clear</Text>
+                                    </Pressable>
+                                    <Pressable
+                                        style={styles.overdraftBtn}
+                                        onPress={() => {
+                                            setEditingOverdraft(false);
+                                            setOverdraftError(null);
+                                        }}
+                                    >
+                                        <Text style={styles.overdraftBtnText}>Cancel</Text>
+                                    </Pressable>
+                                </View>
+                            </View>
+                        ) : (
+                            <View style={styles.overdraftForm}>
+                                <View style={styles.overdraftRow}>
+                                    <Text style={styles.rowLabel}>Overdraft limit</Text>
+                                    <Text style={overdraftLimitLabel ? styles.rowValue : styles.rowValueMuted}>
+                                        {overdraftLimitLabel ?? 'Not set'}
+                                    </Text>
+                                </View>
+                                <View style={styles.overdraftRow}>
+                                    <Text style={styles.rowLabel}>Interest rate</Text>
+                                    <Text style={overdraftRateLabel ? styles.rowValue : styles.rowValueMuted}>
+                                        {overdraftRateLabel ?? 'Not set'}
+                                    </Text>
+                                </View>
+                            </View>
+                        )}
+                    </View>
+                ) : null}
 
                 <CardColorPicker value={account.card_color} onChange={updateColor} />
 
@@ -329,6 +495,7 @@ const styles = StyleSheet.create({
     },
     rowLabel: { color: COLORS.textMuted, fontSize: 13, fontFamily: 'Inter_500Medium' },
     rowValue: { color: COLORS.text, fontSize: 15, fontWeight: '700', fontFamily: 'Inter_600SemiBold' },
+    rowValueMuted: { color: COLORS.textMuted, fontSize: 15, fontWeight: '600', fontFamily: 'Inter_600SemiBold' },
     sectionCard: {
         backgroundColor: COLORS.surface,
         borderRadius: 12,
@@ -345,6 +512,35 @@ const styles = StyleSheet.create({
     },
     sectionTitle: { color: COLORS.text, fontSize: 15, fontWeight: '700', fontFamily: 'Inter_600SemiBold' },
     sectionSubtotal: { color: COLORS.textMuted, fontSize: 12, fontFamily: 'Inter_500Medium' },
+    sectionAction: { color: COLORS.emerald, fontSize: 13, fontWeight: '600', fontFamily: 'Inter_600SemiBold' },
+    overdraftForm: { gap: 10, paddingTop: 8 },
+    overdraftRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    fieldLabel: { color: COLORS.textMuted, fontSize: 13, fontFamily: 'Inter_500Medium' },
+    fieldHint: { color: COLORS.rose, fontSize: 12, fontFamily: 'Inter_500Medium' },
+    input: {
+        backgroundColor: COLORS.bg,
+        borderWidth: 1,
+        borderColor: COLORS.border,
+        borderRadius: 10,
+        paddingHorizontal: 12,
+        paddingVertical: 10,
+        color: COLORS.text,
+        fontSize: 15,
+        fontFamily: 'Inter_500Medium',
+    },
+    overdraftButtons: { flexDirection: 'row', gap: 8, marginTop: 2 },
+    overdraftBtn: {
+        paddingVertical: 10,
+        paddingHorizontal: 14,
+        borderRadius: 10,
+        borderWidth: 1,
+        borderColor: COLORS.border,
+        alignItems: 'center',
+    },
+    overdraftBtnPrimary: { backgroundColor: COLORS.emerald, borderColor: COLORS.emerald },
+    overdraftBtnPrimaryText: { color: '#00130C', fontSize: 14, fontWeight: '700', fontFamily: 'Inter_600SemiBold' },
+    overdraftBtnText: { color: COLORS.text, fontSize: 14, fontWeight: '600', fontFamily: 'Inter_600SemiBold' },
+    overdraftBtnDisabled: { opacity: 0.5 },
     emptyState: { alignItems: 'center', paddingVertical: 28, gap: 10, paddingHorizontal: 16 },
     emptyTitle: { color: COLORS.text, fontSize: 15, fontWeight: '600', fontFamily: 'Inter_600SemiBold' },
     emptyBody: { color: COLORS.textMuted, fontSize: 13, textAlign: 'center', lineHeight: 18, fontFamily: 'Inter_500Medium' },
