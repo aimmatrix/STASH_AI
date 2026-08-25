@@ -21,7 +21,7 @@ export interface StapleItem {
   name: string; // shopper-facing, e.g. "Penne pasta (500g)"
   category: 'carb' | 'protein' | 'veg' | 'fruit' | 'dairy' | 'tinned' | 'frozen' | 'condiment' | 'bakery';
   price: { discounter: number; mid: number }; // GBP, own-brand typical, 2 dp
-  tags?: Array<'vegetarian' | 'vegan' | 'halal' | 'gluten_free'>;
+  tags?: ('vegetarian' | 'vegan' | 'halal' | 'gluten_free')[];
 }
 
 export interface MealCombo {
@@ -29,7 +29,7 @@ export interface MealCombo {
   name: string; // e.g. "Egg fried rice", plain dish names — NO recipe steps
   item_ids: string[]; // required staples, every id MUST exist in STAPLES
   optional_item_ids?: string[]; // nice-to-have additions, ids MUST exist in STAPLES
-  tags?: Array<'vegetarian' | 'vegan' | 'halal' | 'gluten_free'>; // of the REQUIRED items only
+  tags?: ('vegetarian' | 'vegan' | 'halal' | 'gluten_free')[]; // of the REQUIRED items only
 }
 
 export const STAPLES: StapleItem[] = [
