@@ -1279,17 +1279,34 @@ export const getAtlasResponse = async (
         //     negative value means the user is past it (unarranged, expensive).
         //   - overdraft_used is null when the account is in credit.
         overdrafts: (() => {
+            // Current accounts only — a negative SAVINGS balance is a data
+            // quirk, not an overdraft facility (mirrors useDashboardData's
+            // TRANSACTION filter so tile and Atlas agree on scope).
             const rows = (context.cash_accounts ?? []).filter(
-                a => a.overdraft_minor != null || (a.balance_minor != null && a.balance_minor < 0),
+                a => a.account_type === 'TRANSACTION' &&
+                    (a.overdraft_minor != null || (a.balance_minor != null && a.balance_minor < 0)),
             );
             const overdrawnMinor = (balanceMinor: number | null | undefined) =>
                 balanceMinor != null && balanceMinor < 0 ? Math.abs(balanceMinor) : 0;
             // Aggregated in the user's display currency, mirroring the
             // credit_cards totals above (which sum per-card minor units the
             // same way); per-account figures below stay in their own currency.
-            const totalOverdrawnMinor = rows.reduce((sum, a) => sum + overdrawnMinor(a.balance_minor), 0);
+            // Only display-currency rows can be summed honestly — minor units
+            // across currencies don't share a scale (10000 GBP-minor + 5000
+            // JPY-minor is not a number). Foreign rows still appear per-account
+            // below in their own currency; the flag tells Atlas the total is
+            // partial (mirrors lib/overdraftCost.ts::summarizeOverdrafts).
+            const displayCode = (context.currency_code || 'GBP').toUpperCase();
+            const displayRows = rows.filter(a => (a.currency || displayCode).toUpperCase() === displayCode);
+            const totalOverdrawnMinor = displayRows.reduce((sum, a) => sum + overdrawnMinor(a.balance_minor), 0);
+            const skippedForeign = rows.some(
+                a => (a.currency || displayCode).toUpperCase() !== displayCode && overdrawnMinor(a.balance_minor) > 0,
+            );
             return {
                 total_overdrawn: `${cs}${(totalOverdrawnMinor / currencyMinorUnitFactor(context.currency_code)).toFixed(currencyFractionDigits(context.currency_code))}`,
+                // True when a foreign-currency overdrawn account exists that the
+                // total above could not include.
+                total_excludes_foreign_currency_accounts: skippedForeign,
                 accounts: rows.map(a => {
                     const accCs = a.currency || context.currency_code;
                     const usedMinor = overdrawnMinor(a.balance_minor);

@@ -143,6 +143,7 @@ describe('Atlas debts + overdrafts context', () => {
         });
         expect(parsed.overdrafts).toEqual({
             total_overdrawn: '£0.00',
+            total_excludes_foreign_currency_accounts: false,
             accounts: [],
         });
     });
@@ -221,5 +222,23 @@ describe('Atlas debts + overdrafts context', () => {
 
         expect(parsed.overdrafts.accounts[0].balance).toBe(formatBalance(-15000, 'USD'));
         expect(parsed.overdrafts.accounts[0].overdraft_used).toBe(formatBalance(15000, 'USD'));
+        // Review fix: the display-currency total must EXCLUDE the USD row (minor
+        // units across currencies don't share a scale) and say so via the flag —
+        // never silently print the 1:1 sum ("£150.00" here would be the bug).
+        expect(parsed.overdrafts.total_overdrawn).toBe('£0.00');
+        expect(parsed.overdrafts.total_excludes_foreign_currency_accounts).toBe(true);
+    });
+
+    it('excludes a negative SAVINGS balance — a data quirk is not an overdraft', async () => {
+        const { parsed } = await contextSentToModel({
+            ...baseContext(),
+            cash_accounts: [{
+                id: 'acct-sav', name: 'Rainy Day', account_type: 'SAVINGS',
+                institution: null, is_manual: true, last4: null,
+                balance_minor: -5000, currency: 'GBP', overdraft_minor: null, apr: null,
+            }],
+        });
+        expect(parsed.overdrafts.accounts).toEqual([]);
+        expect(parsed.overdrafts.total_overdrawn).toBe('£0.00');
     });
 });

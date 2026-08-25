@@ -127,10 +127,22 @@ describe('summarizeOverdrafts', () => {
         expect(summary!.hasUnknownRate).toBe(true);
     });
 
-    it('treats a 0% overdraft as an unknown-cost row, not a £0 cost', () => {
+    it('treats a 0% overdraft as a KNOWN free rate — never "rate not set" (review fix)', () => {
+        // 0% arranged overdrafts are the norm on UK student accounts. The rate
+        // IS set; it just costs nothing. hasUnknownRate is reserved for apr null.
         const summary = summarizeOverdrafts([account(-10_000, 0)], 'GBP');
         expect(summary!.totalMonthlyCostMinor).toBe(0);
+        expect(summary!.hasUnknownRate).toBe(false);
+    });
+
+    it('flags hasUnknownRate only for an ABSENT rate', () => {
+        const summary = summarizeOverdrafts(
+            [account(-10_000, 0), account(-5_000, null)],
+            'GBP',
+        );
         expect(summary!.hasUnknownRate).toBe(true);
+        expect(summary!.totalMonthlyCostMinor).toBe(0);
+        expect(summary!.overdrawnCount).toBe(2);
     });
 
     it('skips foreign-currency accounts when no converter is supplied', () => {

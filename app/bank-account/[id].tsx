@@ -149,7 +149,7 @@ export default function BankAccountDetailScreen() {
                     .eq('id', previous.id);
                 if (error) {
                     setAccount(previous);
-                    Alert.alert('Could not save overdraft', error.message);
+                    Alert.alert(translateUiString('Could not save overdraft'), error.message);
                     return false;
                 }
                 return true;
@@ -190,7 +190,11 @@ export default function BankAccountDetailScreen() {
         }
 
         setOverdraftError(null);
-        const ok = await writeOverdraft(limitMinor != null && limitMinor > 0 ? limitMinor : null, ear);
+        // Linked accounts: the limit belongs to the bank sync — write only the rate.
+        const nextLimit = account.is_manual
+            ? (limitMinor != null && limitMinor > 0 ? limitMinor : null)
+            : (account.overdraft_minor ?? null);
+        const ok = await writeOverdraft(nextLimit, ear);
         if (ok) setEditingOverdraft(false);
     }, [account, overdraftEarDraft, overdraftLimitDraft, saving, writeOverdraft]);
 
@@ -198,9 +202,9 @@ export default function BankAccountDetailScreen() {
         setOverdraftError(null);
         setOverdraftLimitDraft('');
         setOverdraftEarDraft('');
-        const ok = await writeOverdraft(null, null);
+        const ok = await writeOverdraft(account?.is_manual ? null : (account?.overdraft_minor ?? null), null);
         if (ok) setEditingOverdraft(false);
-    }, [writeOverdraft]);
+    }, [account, writeOverdraft]);
 
     const deleteAccount = useCallback(() => {
         if (!account) return;
@@ -261,7 +265,12 @@ export default function BankAccountDetailScreen() {
         return amountMajor >= 0 ? `+${formatted}` : formatted;
     };
 
-    const showOverdraft = Boolean(account.is_manual) && account.account_type === 'TRANSACTION';
+    // Any current account can have an overdraft. The LIMIT is editable only on
+    // manual accounts (TrueLayer sync overwrites overdraft_minor every run, so a
+    // hand-set limit on a linked account would silently vanish); the RATE (apr)
+    // is user-owned on both — no sync path ever writes apr for current accounts.
+    const showOverdraft = account.account_type === 'TRANSACTION';
+    const canEditOverdraftLimit = Boolean(account.is_manual);
     const overdraftLimitLabel =
         account.overdraft_minor != null && account.overdraft_minor > 0
             ? formatBalance(account.overdraft_minor, account.currency)
@@ -332,15 +341,19 @@ export default function BankAccountDetailScreen() {
 
                         {editingOverdraft ? (
                             <View style={styles.overdraftForm}>
-                                <Text style={styles.fieldLabel}>Overdraft limit</Text>
-                                <TextInput
-                                    style={styles.input}
-                                    value={overdraftLimitDraft}
-                                    onChangeText={setOverdraftLimitDraft}
-                                    placeholder="0.00"
-                                    placeholderTextColor="#6B7280"
-                                    keyboardType="decimal-pad"
-                                />
+                                {canEditOverdraftLimit ? (
+                                    <>
+                                        <Text style={styles.fieldLabel}>Overdraft limit</Text>
+                                        <TextInput
+                                            style={styles.input}
+                                            value={overdraftLimitDraft}
+                                            onChangeText={setOverdraftLimitDraft}
+                                            placeholder="0.00"
+                                            placeholderTextColor="#6B7280"
+                                            keyboardType="decimal-pad"
+                                        />
+                                    </>
+                                ) : null}
                                 <Text style={styles.fieldLabel}>Overdraft interest rate % EAR</Text>
                                 <TextInput
                                     style={styles.input}

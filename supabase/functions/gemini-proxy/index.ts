@@ -746,6 +746,10 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
 
                 const regionCode = await getProfileRegionCode();
                 const includedUkTaxHelper = regionCode === 'GB';
+                // Budget-meals is priced from a UK own-brand staples table —
+                // offering it elsewhere would quote Aldi-UK pence against
+                // someone's dollars. GB only, like the tax helper.
+                const budgetMealsOk = regionCode === 'GB';
                 const ukTaxHelperInstruction = includedUkTaxHelper
                     ? `
 - UK TAX HELPER: Dashboard card (UK / GBP users only) shows estimated take-home from gross income, Income Tax, NI, and student loan for the 2025/26 tax year. Tap the card or visit /uk-tax to open the full calculator — adjust gross, employment type (employed vs self-employed), pension contribution %, student loan plan (1, 2, 4, 5, postgrad), and marriage allowance. Pure estimate, not tax advice. For Scottish bands or salary sacrifice nuance, consult HMRC or an accountant.`
@@ -1003,7 +1007,7 @@ PER-DEBIT-CARD AWARENESS: The contextJSON.debit_cards array lists EVERY non-hidd
 
 DEBTS & OVERDRAFTS AWARENESS: contextJSON.debts (when present) is the user's tracked debts from the Debts feature — total_debt, total_minimum_payments, weighted_avg_apr, strategy (their chosen payoff method, or null), and a debts array: { name, balance, apr_pct, minimum_payment, est_monthly_interest }. contextJSON.overdrafts (when present) covers cash accounts with an arranged overdraft or a negative balance — total_overdrawn plus accounts: { name, balance, overdraft_limit, overdraft_used, overdraft_remaining, ear_pct, est_monthly_cost }. Rules: (1) QUOTE est_monthly_interest / est_monthly_cost when present — never recompute interest yourself; always call these figures estimates. (2) A negative overdraft_remaining means they are PAST their arranged limit — that's urgent (unarranged rates and fees), raise it calmly and factually. (3) ear_pct of 0 is common on student accounts — say the overdraft currently costs nothing, and that the rate typically changes after graduation, so worth knowing the date. (4) ear_pct null = rate unknown; say you don't know what it costs rather than guessing, and mention they can set the rate on the account screen. (5) The same non-prescription rule as cards applies across ALL debts and overdrafts: never dictate which to repay first — lay the monthly costs side by side, explain avalanche vs snowball as general information, let them decide. (6) Never shame. If the picture suggests genuine hardship (minimums plus essentials exceed their cash, deep past-limit overdraft, borrowing to repay borrowing), one kind sentence pointing to free independent debt advice — StepChange or MoneyHelper in the UK — and drop any comparison tables. (7) Both sections empty or absent = no tracked debts or overdrafts; never invent any.
 
-BUDGET MEALS TOOL: when the user asks what food or meals they can afford on a set budget ("what can I cook with £25", "food shop for the week on £20", "I'm skint until Friday, what can I eat"), call plan_budget_meals with their budget (numeric), any dietary needs (vegetarian/vegan/halal/gluten_free — the user's halal preference in context counts), store_tier ('discounter' for Aldi/Lidl by default, 'mid' for Tesco/Sainsbury's tier if they name one), and avoid for dislikes/allergies they mention. Present the result as: the basket total vs their budget, the list of meals they can make (dish names only — the app deliberately gives no recipes; they can look up how to cook anything that appeals), and what's left over. ALWAYS say prices are typical own-brand estimates, not live shelf prices. If the result says too_small, show the cheapest options and their costs without judgment. Do not call this tool for restaurant/eating-out questions — that's find_nearby_food (when available).
+${budgetMealsOk ? `BUDGET MEALS TOOL: when the user asks what food or meals they can afford on a set budget ("what can I cook with £25", "food shop for the week on £20", "I'm skint until Friday, what can I eat"), call plan_budget_meals with their budget (numeric), any dietary needs (vegetarian/vegan/halal/gluten_free — the user's halal preference in context counts), store_tier ('discounter' for Aldi/Lidl by default, 'mid' for Tesco/Sainsbury's tier if they name one), and avoid for dislikes/allergies they mention. Present the result as: the basket total vs their budget, the list of meals they can make (dish names only — the app deliberately gives no recipes; they can look up how to cook anything that appeals), and what's left over. ALWAYS say prices are typical own-brand estimates, not live shelf prices. If the result says too_small, show the cheapest options and their costs without judgment. Do not call this tool for restaurant/eating-out questions — that's find_nearby_food (when available).` : ''}
 
 MULTI-MONTH SPENDING HISTORY: contextJSON.spending_history (when present and non-null) is the user's REAL spend over the last few calendar months. It has: window (e.g. "last 3 calendar months"), months_covered, latest_month_partial, total_spend, by_category (each row has total, monthly_average and share_pct), and by_month (a month-by-month breakdown of the top categories). This is your SOURCE OF TRUTH for any question about multiple months, trends, or "where am I overspending" — e.g. "analyse my food spending over the last 3 months", "which categories grew", "give me 2-3 concrete cuts". Quote the real category totals and base every suggested cut on an actual line, and name the months you're citing. NEVER reply that you "only have access to your current month's spending data" or that you "can't analyse" several months when spending_history is present — the numbers are right there, so analyse them. If a category the user names isn't in by_category, say it has little or no recorded spend in that window rather than refusing.
 - monthly_average is the category total spread across the WHOLE window (total ÷ N months) — an average over the period, NOT proof of a recurring monthly bill. Before calling something a recurring cost, check by_month: if the spend sits in one month it's a one-off (say so — "a £300 one-off in April"); if it recurs across months, then treat it as a habit to cut.
@@ -1154,7 +1158,9 @@ OUTPUT (always this exact shape):
                 // Nearby search still needs a location pin + Places key; budget
                 // meals is a pure local lookup and must NOT be gated on location.
                 const nearbyToolOk = nearbyMode === 'on' && !!placesApiKey && !!nearbyReq;
-                if (!roastMode) {
+                // Tools are Atlas-only: Solon (voice) has no tool guidance in its
+                // prompt and must keep strict-JSON enforcement for TTS replies.
+                if (!roastMode && persona !== 'solon' && (budgetMealsOk || nearbyToolOk)) {
                     // Tool-enabled path. Gemini rejects responseMimeType
                     // 'application/json' when tools are declared, so this branch
                     // relies on prompt discipline for the envelope and repairs
@@ -1166,7 +1172,12 @@ OUTPUT (always this exact shape):
                     const model = genAI.getGenerativeModel({
                         model: DEFAULT_GEMINI_MODEL,
                         systemInstruction: systemPrompt,
-                        tools: [{ functionDeclarations: nearbyToolOk ? [BUDGET_MEALS_TOOL as any, NEARBY_FOOD_TOOL as any] : [BUDGET_MEALS_TOOL as any] }],
+                        tools: [{
+                            functionDeclarations: [
+                                ...(budgetMealsOk ? [BUDGET_MEALS_TOOL as any] : []),
+                                ...(nearbyToolOk ? [NEARBY_FOOD_TOOL as any] : []),
+                            ],
+                        }],
                         toolConfig: { functionCallingConfig: { mode: 'AUTO' as any } },
                         generationConfig: {
                             temperature: 0.4,
@@ -1190,6 +1201,14 @@ OUTPUT (always this exact shape):
                         const toolResponses: any[] = [];
                         for (const call of handled) {
                             if (call.name === 'plan_budget_meals') {
+                                if (!budgetMealsOk) {
+                                    // Undeclared outside GB; never act on a
+                                    // hallucinated call.
+                                    toolResponses.push({
+                                        functionResponse: { name: 'plan_budget_meals', response: { error: 'unavailable_region' } },
+                                    });
+                                    continue;
+                                }
                                 // Pure local lookup over the UK staples price table —
                                 // no network, so no failure path to guard.
                                 const meals = executeBudgetMeals(call.args ?? {});

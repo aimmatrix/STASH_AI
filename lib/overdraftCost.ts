@@ -112,7 +112,9 @@ export type MinorConverter = (
  *
  * Returns null when nothing is overdrawn — the caller then has no row to draw.
  * A summary with `totalMonthlyCostMinor === 0` and `hasUnknownRate === true` is
- * the "overdrawn, but we don't know what it costs you" case.
+ * the "overdrawn, but we don't know what it costs you" case — the rate is
+ * ABSENT. A 0% EAR is a known rate: it yields cost 0 with hasUnknownRate
+ * false, and the tile stays quiet rather than claiming the rate isn't set.
  */
 export function summarizeOverdrafts(
     accounts: OverdraftAccountLike[],
@@ -159,9 +161,13 @@ export function summarizeOverdrafts(
 
         overdrawnCount += 1;
         totalOverdrawnMinor += overdrawnInDisplay;
-        if (costInDisplay == null) {
+        // "Unknown rate" means the rate is genuinely ABSENT (apr null/NaN) —
+        // a 0% EAR is a KNOWN rate that costs nothing (the common UK student
+        // account) and must never render as "rate not set" (review finding).
+        const rateIsAbsent = account.apr == null || !Number.isFinite(Number(account.apr));
+        if (rateIsAbsent) {
             hasUnknownRate = true;
-        } else {
+        } else if (costInDisplay != null) {
             totalMonthlyCostMinor += costInDisplay;
         }
     }
