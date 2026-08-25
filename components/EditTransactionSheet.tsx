@@ -11,7 +11,7 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import * as Haptics from 'expo-haptics';
 import { X } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, StyleSheet, Switch, View } from 'react-native';
+import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { Text } from './Text';
 import { DeleteButton } from './ui/ActionButtons';
 import { Pressable } from './Pressable';
@@ -135,10 +135,21 @@ export function EditTransactionSheet({ visible, transaction, currencySymbol = 'Â
 
     return (
         <Modal visible={visible && !!transaction} transparent animationType="slide" onRequestClose={onClose}>
-            <Pressable style={() => styles.backdrop} /* no press-dim: this is a modal backdrop/scrim, dimming it on tap looks wrong */ onPress={onClose} accessibilityLabel="Close edit transaction">
+            {/* The backdrop is a SELF-CLOSING sibling, never a wrapper around the
+                content (the idiom in QuickSubscriptionModal). Wrapping the form in
+                Pressables made the whole sheet one accessibility element â€” VoiceOver
+                could not reach any field â€” and the app's Pressable carries
+                unstable_pressDelay, which swallowed taps aimed at the bare RN
+                Switch below. */}
+            <View style={styles.root}>
+                <Pressable style={() => styles.backdrop} /* no press-dim: this is a modal backdrop/scrim, dimming it on tap looks wrong */ onPress={onClose} accessibilityLabel="Close edit transaction" />
                 <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.kav}>
-                    {/* Inner Pressable swallows taps so they don't close via the backdrop. */}
-                    <Pressable style={styles.sheet} onPress={() => {}}>
+                    <View style={styles.sheet}>
+                        <ScrollView
+                            contentContainerStyle={styles.sheetContent}
+                            keyboardShouldPersistTaps="handled"
+                            showsVerticalScrollIndicator={false}
+                        >
                         <View style={styles.header}>
                             <Text style={styles.title}>Edit transaction</Text>
                             <Pressable onPress={onClose} hitSlop={8} accessibilityRole="button" accessibilityLabel="Close">
@@ -275,18 +286,22 @@ export function EditTransactionSheet({ visible, transaction, currencySymbol = 'Â
                             disabled={busy}
                             label="Delete transaction"
                         />
-                    </Pressable>
+                        </ScrollView>
+                    </View>
                 </KeyboardAvoidingView>
-            </Pressable>
+            </View>
         </Modal>
     );
 }
 
 const styles = StyleSheet.create({
-    backdrop: {
+    root: {
         flex: 1,
-        backgroundColor: 'rgba(0,0,0,0.55)',
         justifyContent: 'flex-end',
+    },
+    backdrop: {
+        ...StyleSheet.absoluteFillObject,
+        backgroundColor: 'rgba(0,0,0,0.55)',
     },
     kav: {
         width: '100%',
@@ -297,6 +312,10 @@ const styles = StyleSheet.create({
         borderTopRightRadius: 24,
         borderWidth: 1,
         borderColor: '#1F2937',
+        // Scrolls instead of growing past the top on small screens.
+        maxHeight: '90%',
+    },
+    sheetContent: {
         paddingHorizontal: 20,
         paddingTop: 16,
         paddingBottom: 36,
