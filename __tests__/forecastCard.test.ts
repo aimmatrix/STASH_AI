@@ -235,6 +235,36 @@ describe('buildForecastCardModel — student framing', () => {
         expect(build({ profile: { income_mode: 'salary' } })?.student).toBeNull();
     });
 
+    // deriveIncomeMode gives `job` precedence over `student_loan`, so a student
+    // with a part-time job is stored as mode 'salary'. Most students work, so
+    // the framing must key off the raw tag too — the calendar's Runway and
+    // rent-retiming strips already do, and this keeps the card consistent.
+    it('frames a working student (mode salary + student_loan tag)', () => {
+        const model = build({
+            profile: { income_mode: 'salary', income_sources: ['job', 'student_loan'] },
+            liquidCash: 640,
+        });
+        expect(model?.student).not.toBeNull();
+        expect(model?.student?.instalmentDate).toEqual(new Date(2026, 8, 25));
+    });
+
+    it('still frames a student whose tag is present but mode is unset', () => {
+        expect(
+            build({ profile: { income_mode: 'unset', income_sources: ['student_loan'] } })?.student,
+        ).not.toBeNull();
+    });
+
+    it('a salaried user with no loan tag is untouched', () => {
+        expect(
+            build({ profile: { income_mode: 'salary', income_sources: ['job', 'side_hustle'] } })?.student,
+        ).toBeNull();
+    });
+
+    it('ignores junk income_sources shapes', () => {
+        expect(build({ profile: { income_mode: 'salary', income_sources: 'student_loan' } })?.student).toBeNull();
+        expect(build({ profile: { income_mode: 'salary', income_sources: null } })?.student).toBeNull();
+    });
+
     it('covers the full span to a far instalment — committed bills beyond 120 days still count', () => {
         // 1 May → autumn instalment 25 Sep = 147 days; horizon 161.
         const model = buildForecastCardModel({

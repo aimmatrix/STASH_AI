@@ -27,6 +27,14 @@ export interface ForecastCardProfile extends PaydayProfile {
     monthly_income?: number | string | null;
     income_amount?: number | string | null;
     income_mode?: string | null;
+    /**
+     * Raw source tags, needed alongside income_mode because deriveIncomeMode
+     * gives `job` precedence over `student_loan` — so a student with a
+     * part-time job is stored as mode 'salary'. Most students work (38% do
+     * 10+ hrs/week), so keying the student framing on the mode alone would
+     * miss the majority of them.
+     */
+    income_sources?: unknown;
 }
 
 export interface ForecastCardInputs {
@@ -203,7 +211,12 @@ export function buildForecastCardModel(inputs: ForecastCardInputs): ForecastCard
     const today = startOfLocalDay(now);
     const profile = inputs.profile ?? {};
 
-    const isStudent = isStudentLoanFunded({ incomeMode: profile.income_mode });
+    // Mode OR the raw tag — matches how app/(tabs)/calendar.tsx gates the
+    // Runway and rent-retiming strips, so all three student surfaces agree.
+    const isStudent = isStudentLoanFunded({
+        incomeMode: profile.income_mode,
+        incomeSources: profile.income_sources,
+    });
     const instalment = isStudent ? nextInstalmentEstimate(now) : null;
 
     const msPerDay = 24 * 60 * 60 * 1000;

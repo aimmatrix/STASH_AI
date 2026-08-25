@@ -106,7 +106,6 @@ export default function PaydayCalendar() {
         (ForecastCardProfile & {
             manual_wallet_balance?: number | string | null;
             wallet_balance?: number | string | null;
-            income_sources?: unknown;
         }) | null
     >(null);
     const [obligations, setObligations] = useState<ForecastObligation[]>([]);
