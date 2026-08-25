@@ -532,7 +532,18 @@ interface FinancialContext {
         is_manual: boolean;
         last4: string | null;
         balance_minor: number | null;
+        overdraft_minor: number | null;
+        apr: number | null;
         currency: string;
+    }>;
+    // Tracked debts (pots with goal_type='debt_payoff'). MAJOR units — see
+    // lib/gemini_v2.ts::AtlasFinancialContext['debts'].
+    debts: Array<{
+        name: string;
+        amount_locked: number;
+        interest_rate: number | null;
+        minimum_payment: number | null;
+        strategy: 'avalanche' | 'snowball' | null;
     }>;
     // Per-debit-card breakdown for questions like "how much is on my
     // Halifax debit card?" / "what did I spend on the Visa debit this month?".
@@ -977,7 +988,7 @@ export default function Chat() {
                     // Fetch all data in parallel
                     const fourteenDaysAgo = new Date();
                     fourteenDaysAgo.setDate(fourteenDaysAgo.getDate() - 14);
-                    const [profileRes, potsRes, goalsRes, obligationsRes, subsRes, cardsRes, alertsRes, cashAccountsRes, debitCardsRes] = await Promise.all([
+                    const [profileRes, potsRes, goalsRes, obligationsRes, subsRes, cardsRes, alertsRes, cashAccountsRes, debitCardsRes, debtPotsRes] = await Promise.all([
                         supabase
                             .from('profiles')
                             .select('monthly_income, monthly_budget, manual_wallet_balance, wallet_balance, currency_symbol, currency_code, region, full_name, pay_day, next_payday, working_days_only, pay_frequency, stretch_horizon_days, income_mode')
@@ -1037,7 +1048,7 @@ export default function Chat() {
                         // account", "Chase savings", etc.
                         supabase
                             .from('bank_accounts')
-                            .select('id, account_name, account_type, account_number_last4, is_manual, currency, balance_minor, bank_connections(institution_name)')
+                            .select('id, account_name, account_type, account_number_last4, is_manual, currency, balance_minor, overdraft_minor, apr, bank_connections(institution_name)')
                             .eq('user_id', user.id)
                             .neq('account_type', 'CREDIT_CARD')
                             .neq('account_type', 'DEBIT_CARD')
@@ -1054,6 +1065,16 @@ export default function Chat() {
                             .eq('user_id', user.id)
                             .eq('account_type', 'DEBIT_CARD')
                             .eq('is_hidden', false),
+                        // Debt pots — the pots query above deliberately EXCLUDES
+                        // goal_type='debt_payoff' (a debt is not money saved), so
+                        // they need their own read. Same query as the voice-call
+                        // context (lib/atlasContext.ts) so text-Atlas and
+                        // voice-Solon never disagree on the debt list.
+                        supabase
+                            .from('pots')
+                            .select('id, name, amount_locked, interest_rate, minimum_payment, strategy')
+                            .eq('user_id', user.id)
+                            .eq('goal_type', 'debt_payoff'),
                     ]);
 
                     const profile = profileRes.data;
@@ -1088,6 +1109,8 @@ export default function Chat() {
                         is_manual: boolean | null;
                         currency: string;
                         balance_minor: number | null;
+                        overdraft_minor: number | null;
+                        apr: number | null;
                         bank_connections:
                             | { institution_name: string | null }
                             | { institution_name: string | null }[]
@@ -1385,9 +1408,32 @@ export default function Chat() {
                             is_manual: a.is_manual === true,
                             last4: a.account_number_last4,
                             balance_minor: a.balance_minor,
+                            // Arranged overdraft limit + EAR — feeds the
+                            // contextJSON.overdrafts section in lib/gemini_v2.ts.
+                            overdraft_minor: a.overdraft_minor,
+                            apr: a.apr,
                             currency: a.currency,
                         };
                     });
+
+                    // Debt pots. MAJOR units throughout (amount_locked /
+                    // minimum_payment are the same scale as a savings pot,
+                    // NOT minor units like bank_accounts). Mirrors
+                    // lib/atlasContext.ts::debtsForAtlas line for line.
+                    const debtsForAtlas = ((debtPotsRes.data ?? []) as {
+                        id: string;
+                        name: string | null;
+                        amount_locked: number | null;
+                        interest_rate: number | null;
+                        minimum_payment: number | null;
+                        strategy: string | null;
+                    }[]).map(d => ({
+                        name: (d.name ?? 'Debt').toString().trim() || 'Debt',
+                        amount_locked: Number(d.amount_locked) || 0,
+                        interest_rate: d.interest_rate != null ? Number(d.interest_rate) : null,
+                        minimum_payment: d.minimum_payment != null ? Number(d.minimum_payment) : null,
+                        strategy: (d.strategy === 'snowball' || d.strategy === 'avalanche' ? d.strategy : null) as 'avalanche' | 'snowball' | null,
+                    }));
 
                     // Build the per-debit-card list. Debit cards are cash you
                     // can spend (positive balance) so they DON'T have a
@@ -1511,6 +1557,7 @@ export default function Chat() {
                         netWorthChange30dPct,
                         cards: cardsForAtlas,
                         cashAccounts: cashAccountsForAtlas,
+                        debts: debtsForAtlas,
                         debitCards: debitCardsForAtlas,
                         categorySpendingHistory,
                         merchantAverages,
@@ -2190,6 +2237,7 @@ export default function Chat() {
                         net_worth_change_30d_pct: context!.netWorthChange30dPct,
                         cards: context!.cards,
                         cash_accounts: context!.cashAccounts,
+                        debts: context!.debts,
                         debit_cards: context!.debitCards,
                         category_spending_history: context!.categorySpendingHistory,
                         merchant_averages: context!.merchantAverages,

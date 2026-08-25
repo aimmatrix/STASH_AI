@@ -107,8 +107,12 @@ describe('Atlas debts + overdrafts context', () => {
             balance: '£2000.00',
             apr_pct: 24,
             minimum_payment: '£50.00',
+            // Simple APR/12, matching debtProjection: 2000 × 24% ÷ 12 = £40.
+            est_monthly_interest: '£40.00',
         });
         expect(parsed.debts.debts[2].apr_pct).toBeNull();
+        // No rate → no invented interest figure.
+        expect(parsed.debts.debts[2].est_monthly_interest).toBeNull();
     });
 
     it('reports no APR and no strategy when the debts do not agree on one', async () => {
@@ -184,11 +188,17 @@ describe('Atlas debts + overdrafts context', () => {
             overdraft_used: formatBalance(25000, 'GBP'),
             overdraft_remaining: formatBalance(25000, 'GBP'),
             ear_pct: 39.9,
+            // Compound EAR via lib/overdraftCost — the SAME number the debt
+            // tile shows: 25000 × ((1.399)^(1/12) − 1) = 709 minor = £7.09.
+            // An APR/12 regression here would print £8.31.
+            est_monthly_cost: formatBalance(709, 'GBP'),
         });
         // Past the arranged limit — headroom stays negative rather than being
         // clamped, so Atlas can see the unarranged portion.
         expect(parsed.overdrafts.accounts[1].overdraft_remaining).toBe(formatBalance(-10000, 'GBP'));
         expect(parsed.overdrafts.accounts[1].ear_pct).toBeNull();
+        // Unknown rate → no invented cost.
+        expect(parsed.overdrafts.accounts[1].est_monthly_cost).toBeNull();
         // In credit: nothing used, full facility available.
         expect(parsed.overdrafts.accounts[2].overdraft_used).toBeNull();
         expect(parsed.overdrafts.accounts[2].overdraft_remaining).toBe(formatBalance(20000, 'GBP'));

@@ -8,6 +8,7 @@ import { SUPPORTED_CURRENCIES, currencyFractionDigits, currencyMinorUnitFactor }
 import { formatBalance } from './banking/trueLayer';
 import { invokeAuthedFunction } from './functionAuth';
 import { monthlyAmountOf } from './subscriptionMath';
+import { overdraftMonthlyCostMinor } from './overdraftCost';
 import { coerceGoalPriority, compareGoalsByPriority } from './goalPriority';
 import { computeEventPace } from './goalDeadlines';
 import { isDatedGoal } from './goalEvents';
@@ -1256,6 +1257,13 @@ export const getAtlasResponse = async (
                         minimum_payment: d.minimum_payment != null
                             ? `${cs}${Number(d.minimum_payment).toFixed(2)}`
                             : null,
+                        // Precomputed so Atlas QUOTES interest instead of doing
+                        // arithmetic. Simple APR/12 on purpose — it must match
+                        // the number DebtPayoffPlan/debtProjection show in-app,
+                        // even though overdrafts below use compound EAR.
+                        est_monthly_interest: d.interest_rate != null && (Number(d.amount_locked) || 0) > 0
+                            ? `${cs}${((Number(d.amount_locked) * Number(d.interest_rate)) / 100 / 12).toFixed(2)}`
+                            : null,
                     })),
             };
         })(),
@@ -1295,6 +1303,14 @@ export const getAtlasResponse = async (
                             ? formatBalance(a.overdraft_minor - usedMinor, accCs)
                             : null,
                         ear_pct: a.apr ?? null,
+                        // Compound EAR → monthly, precomputed with the SAME lib as
+                        // the debt tile's "Overdraft cost" row so Atlas and the UI
+                        // can never quote two different numbers. Null when in
+                        // credit or the rate is unknown/zero.
+                        est_monthly_cost: (() => {
+                            const costMinor = overdraftMonthlyCostMinor(a.balance_minor ?? 0, a.apr ?? null);
+                            return costMinor != null && costMinor > 0 ? formatBalance(costMinor, accCs) : null;
+                        })(),
                     };
                 }),
             };
