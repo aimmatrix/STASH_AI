@@ -1,7 +1,13 @@
 import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
 import * as Haptics from 'expo-haptics';
-import { forwardRef, useEffect, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, StyleSheet, View } from 'react-native';
+import Animated, { FadeInDown } from 'react-native-reanimated';
+// Shared dark-surface palette. It lives under components/chat because that is
+// where it was first needed; a sheet that opens over BOTH the goals screen and
+// the Atlas thread has to match them, which is the whole point of using it here.
+// Worth promoting out of components/chat when something else adopts it.
+import { C, RADIUS } from './chat/chatTokens';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { useAuth } from '../context/AuthContext';
@@ -35,6 +41,16 @@ export const PotBottomSheet = forwardRef<BottomSheet, PotBottomSheetProps>(
             if (initialName) setName(initialName);
             if (initialAmount) setAmount(initialAmount);
         }, [initialName, initialAmount]);
+
+        /**
+         * Bumped every time the sheet opens. Used as a key on the form so the
+         * rows remount and re-run their entering animation — gorhom mounts the
+         * children once, so `entering` alone would fire at screen mount.
+         */
+        const [openCount, setOpenCount] = useState(0);
+        const handleSheetChange = useCallback((index: number) => {
+            if (index >= 0) setOpenCount((n) => n + 1);
+        }, []);
 
         const handleSubmit = async () => {
             const amountValue = parseMoneyInput(amount);
@@ -132,6 +148,7 @@ export const PotBottomSheet = forwardRef<BottomSheet, PotBottomSheetProps>(
                 index={-1}
                 snapPoints={['80%']}
                 enablePanDownToClose
+                onChange={handleSheetChange}
                 backgroundStyle={styles.bottomSheetBackground}
                 handleIndicatorStyle={styles.handleIndicator}
                 keyboardBehavior="interactive"
@@ -148,29 +165,37 @@ export const PotBottomSheet = forwardRef<BottomSheet, PotBottomSheetProps>(
                     </View>
 
                     {/* Name Input */}
-                    <View style={styles.inputGroup}>
+                    <Animated.View
+                        key={`name-${openCount}`}
+                        entering={FadeInDown.duration(240)}
+                        style={styles.inputGroup}
+                    >
                         <Text style={styles.label}>Pot Name</Text>
                         <BottomSheetTextInput
                             style={styles.input}
                             placeholder={translateUiString("e.g., Rent, Emergency Fund")}
-                            placeholderTextColor="#666666"
+                            placeholderTextColor={C.mutedDim}
                             value={name}
                             onChangeText={setName}
                             returnKeyType="done"
                             onSubmitEditing={() => Keyboard.dismiss()}
                             inputAccessoryViewID={POT_INPUT_ACCESSORY_ID}
                         />
-                    </View>
+                    </Animated.View>
 
                     {/* Amount Input */}
-                    <View style={styles.inputGroup}>
+                    <Animated.View
+                        key={`amount-${openCount}`}
+                        entering={FadeInDown.delay(68).duration(240)}
+                        style={styles.inputGroup}
+                    >
                         <Text style={styles.label}>Amount to Lock</Text>
                         <View style={styles.inputWithPrefix}>
                             <Text style={styles.prefix}>{currencySymbol}</Text>
                             <BottomSheetTextInput
                                 style={[styles.input, styles.inputWithPrefixField]}
                                 placeholder={translateUiString("0.00")}
-                                placeholderTextColor="#666666"
+                                placeholderTextColor={C.mutedDim}
                                 value={amount}
                                 onChangeText={setAmount}
                                 keyboardType="decimal-pad"
@@ -179,9 +204,10 @@ export const PotBottomSheet = forwardRef<BottomSheet, PotBottomSheetProps>(
                                 inputAccessoryViewID={POT_INPUT_ACCESSORY_ID}
                             />
                         </View>
-                    </View>
+                    </Animated.View>
 
                     {/* Submit Button */}
+                    <Animated.View key={`cta-${openCount}`} entering={FadeInDown.delay(136).duration(240)}>
                     <Pressable
                         style={[styles.button, loading && styles.buttonDisabled]}
                         onPress={handleSubmit}
@@ -193,6 +219,7 @@ export const PotBottomSheet = forwardRef<BottomSheet, PotBottomSheetProps>(
                             <Text style={styles.buttonText}>Create Pot</Text>
                         )}
                     </Pressable>
+                    </Animated.View>
 
                 </BottomSheetScrollView>
                 <KeyboardDoneBar nativeID={POT_INPUT_ACCESSORY_ID} />
@@ -211,10 +238,13 @@ PotBottomSheet.displayName = 'PotBottomSheet';
 
 const styles = StyleSheet.create({
     bottomSheetBackground: {
-        backgroundColor: '#1F2937',
+        // Was #1F2937 — the legacy chat grey. The sheet now matches the
+        // surfaces it opens over, so the app no longer changes colour
+        // mid-gesture when you reach for a pot.
+        backgroundColor: C.surface1,
     },
     handleIndicator: {
-        backgroundColor: '#666666',
+        backgroundColor: 'rgba(148,163,184,0.25)',
     },
     scrollContent: {
         flex: 1,
@@ -230,9 +260,10 @@ const styles = StyleSheet.create({
         alignItems: 'center',
     },
     title: {
-        fontSize: 24,
+        fontSize: 22,
         fontWeight: '700',
-        color: '#FFFFFF',
+        color: C.onSurface,
+        letterSpacing: -0.2,
         fontFamily: 'Inter_700Bold',
     },
     doneButton: {
@@ -241,7 +272,7 @@ const styles = StyleSheet.create({
     },
     doneButtonText: {
         fontSize: 16,
-        color: '#10B981',
+        color: C.mint,
         fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
     },
@@ -250,32 +281,32 @@ const styles = StyleSheet.create({
     },
     label: {
         fontSize: 14,
-        color: '#FFFFFF',
+        color: C.muted,
         fontWeight: '600',
         marginLeft: 4,
         fontFamily: 'Inter_600SemiBold',
     },
     input: {
-        backgroundColor: '#111827',
-        borderRadius: 12,
+        backgroundColor: C.bg,
+        borderRadius: RADIUS.card,
         paddingHorizontal: 16,
         paddingVertical: 16,
         fontSize: 16,
-        color: '#FFFFFF',
+        color: C.onSurface,
         borderWidth: 1,
-        borderColor: '#222222',
+        borderColor: C.hairline,
     },
     inputWithPrefix: {
         flexDirection: 'row',
         alignItems: 'center',
-        backgroundColor: '#111827',
-        borderRadius: 12,
+        backgroundColor: C.bg,
+        borderRadius: RADIUS.card,
         borderWidth: 1,
-        borderColor: '#222222',
+        borderColor: C.hairline,
     },
     prefix: {
         fontSize: 16,
-        color: '#10B981',
+        color: C.mint,
         fontWeight: '600',
         paddingLeft: 16,
         fontFamily: 'Inter_600SemiBold',
@@ -286,8 +317,8 @@ const styles = StyleSheet.create({
         backgroundColor: 'transparent',
     },
     button: {
-        backgroundColor: '#10B981',
-        borderRadius: 12,
+        backgroundColor: C.userBubble,
+        borderRadius: RADIUS.card,
         paddingVertical: 16,
         alignItems: 'center',
         marginTop: 8,

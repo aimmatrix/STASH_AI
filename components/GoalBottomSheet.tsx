@@ -5,6 +5,8 @@ import { Users, Share2 } from 'lucide-react-native';
 import { forwardRef, useEffect, useState } from 'react';
 import { Alert, ActivityIndicator, Keyboard, Platform, ScrollView, Share, StyleSheet, Switch, View } from 'react-native';
 import { Pressable } from './Pressable';
+// Shared dark-surface palette — see the note in PotBottomSheet.
+import { C, RADIUS } from './chat/chatTokens';
 import { Text } from './Text';
 import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
@@ -245,7 +247,7 @@ export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
                         <BottomSheetTextInput
                             style={styles.input}
                             placeholder={translateUiString("e.g., Holiday Fund, New Laptop")}
-                            placeholderTextColor="#666666"
+                            placeholderTextColor={C.mutedDim}
                             value={name}
                             onChangeText={setName}
                             returnKeyType="next"
@@ -261,7 +263,7 @@ export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
                             <BottomSheetTextInput
                                 style={[styles.input, styles.inputWithPrefixField]}
                                 placeholder={translateUiString("0.00")}
-                                placeholderTextColor="#666666"
+                                placeholderTextColor={C.mutedDim}
                                 value={targetAmount}
                                 onChangeText={setTargetAmount}
                                 keyboardType="decimal-pad"
@@ -381,10 +383,12 @@ GoalBottomSheet.displayName = 'GoalBottomSheet';
 
 const styles = StyleSheet.create({
     bottomSheetBackground: {
-        backgroundColor: '#1F2937',
+        // Was #1F2937 — the legacy chat grey, unrelated to the goals screen
+        // this opens over. Now the same family as every other surface.
+        backgroundColor: C.surface1,
     },
     handleIndicator: {
-        backgroundColor: '#666666',
+        backgroundColor: 'rgba(148,163,184,0.25)',
     },
     scrollContent: {
         flex: 1,
@@ -402,7 +406,7 @@ const styles = StyleSheet.create({
     title: {
         fontSize: 22,
         fontWeight: '700',
-        color: '#FFFFFF',
+        color: C.onSurface,
         fontFamily: 'Inter_700Bold',
     },
     doneButton: {
@@ -411,7 +415,7 @@ const styles = StyleSheet.create({
     },
     doneButtonText: {
         fontSize: 16,
-        color: '#9CA3AF',
+        color: C.muted,
         fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
     },
@@ -420,7 +424,7 @@ const styles = StyleSheet.create({
     },
     label: {
         fontSize: 14,
-        color: '#FFFFFF',
+        color: C.onSurface,
         fontWeight: '600',
         marginLeft: 4,
         fontFamily: 'Inter_600SemiBold',
@@ -432,41 +436,41 @@ const styles = StyleSheet.create({
     emojiChip: {
         width: 48,
         height: 48,
-        borderRadius: 12,
-        backgroundColor: '#111827',
+        borderRadius: RADIUS.card,
+        backgroundColor: C.bg,
         alignItems: 'center',
         justifyContent: 'center',
         borderWidth: 2,
         borderColor: 'transparent',
     },
     emojiChipSelected: {
-        borderColor: '#10B981',
+        borderColor: C.mint,
         backgroundColor: 'rgba(16, 185, 129, 0.1)',
     },
     emojiText: {
         fontSize: 22,
     },
     input: {
-        backgroundColor: '#111827',
-        borderRadius: 12,
+        backgroundColor: C.bg,
+        borderRadius: RADIUS.card,
         paddingHorizontal: 16,
         paddingVertical: 16,
         fontSize: 16,
-        color: '#FFFFFF',
+        color: C.onSurface,
         borderWidth: 1,
-        borderColor: '#222222',
+        borderColor: C.hairline,
     },
     inputWithPrefix: {
         flexDirection: 'row',
         alignItems: 'center',
-        backgroundColor: '#111827',
-        borderRadius: 12,
+        backgroundColor: C.bg,
+        borderRadius: RADIUS.card,
         borderWidth: 1,
-        borderColor: '#222222',
+        borderColor: C.hairline,
     },
     prefix: {
         fontSize: 16,
-        color: '#10B981',
+        color: C.mint,
         fontWeight: '600',
         paddingLeft: 16,
         fontFamily: 'Inter_600SemiBold',
@@ -477,8 +481,8 @@ const styles = StyleSheet.create({
         backgroundColor: 'transparent',
     },
     button: {
-        backgroundColor: '#10B981',
-        borderRadius: 12,
+        backgroundColor: C.userBubble,
+        borderRadius: RADIUS.card,
         paddingVertical: 16,
         alignItems: 'center',
         marginTop: 8,
@@ -496,26 +500,26 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        backgroundColor: '#111827',
-        borderRadius: 12,
+        backgroundColor: C.bg,
+        borderRadius: RADIUS.card,
         paddingHorizontal: 16,
         paddingVertical: 14,
         borderWidth: 1,
-        borderColor: '#222222',
+        borderColor: C.hairline,
     },
     dateButtonText: {
         fontSize: 16,
-        color: '#FFFFFF',
+        color: C.onSurface,
         fontFamily: 'Inter_400Regular',
     },
     dateClear: {
         fontSize: 14,
-        color: '#9CA3AF',
+        color: C.muted,
         paddingLeft: 8,
     },
     datePickerContainer: {
-        backgroundColor: '#111827',
-        borderRadius: 12,
+        backgroundColor: C.bg,
+        borderRadius: RADIUS.card,
         marginTop: 8,
         overflow: 'hidden',
     },
@@ -523,10 +527,10 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         paddingVertical: 12,
         borderTopWidth: 1,
-        borderTopColor: '#222222',
+        borderTopColor: C.hairline,
     },
     dateConfirmText: {
-        color: '#10B981',
+        color: C.mint,
         fontSize: 16,
         fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
@@ -536,12 +540,12 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        backgroundColor: '#111827',
-        borderRadius: 12,
+        backgroundColor: C.bg,
+        borderRadius: RADIUS.card,
         paddingHorizontal: 16,
         paddingVertical: 14,
         borderWidth: 1,
-        borderColor: '#222222',
+        borderColor: C.hairline,
     },
     toggleLabelGroup: {
         flex: 1,
@@ -555,7 +559,7 @@ const styles = StyleSheet.create({
     },
     toggleHint: {
         fontSize: 12,
-        color: '#666666',
+        color: C.mutedDim,
         fontFamily: 'Inter_400Regular',
     },
     proBadge: {
@@ -564,11 +568,11 @@ const styles = StyleSheet.create({
         paddingHorizontal: 6,
         paddingVertical: 2,
         borderWidth: 1,
-        borderColor: '#10B981',
+        borderColor: C.mint,
     },
     proBadgeText: {
         fontSize: 10,
-        color: '#10B981',
+        color: C.mint,
         fontWeight: '600',
         letterSpacing: 0.5,
     },
@@ -580,7 +584,7 @@ const styles = StyleSheet.create({
     },
     successSubtitle: {
         fontSize: 14,
-        color: '#9CA3AF',
+        color: C.muted,
         textAlign: 'center',
         fontFamily: 'Inter_400Regular',
         marginBottom: 16,
@@ -594,23 +598,23 @@ const styles = StyleSheet.create({
         width: 44,
         height: 52,
         borderRadius: 10,
-        backgroundColor: '#111827',
+        backgroundColor: C.bg,
         borderWidth: 1.5,
-        borderColor: '#10B981',
+        borderColor: C.mint,
         alignItems: 'center',
         justifyContent: 'center',
     },
     codeCharText: {
         fontSize: 22,
         fontWeight: '700',
-        color: '#10B981',
+        color: C.mint,
     },
     shareButton: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 8,
-        backgroundColor: '#10B981',
-        borderRadius: 12,
+        backgroundColor: C.userBubble,
+        borderRadius: RADIUS.card,
         paddingVertical: 14,
         paddingHorizontal: 32,
         width: '100%',
@@ -626,13 +630,13 @@ const styles = StyleSheet.create({
         paddingHorizontal: 32,
         width: '100%',
         alignItems: 'center',
-        borderRadius: 12,
+        borderRadius: RADIUS.card,
         borderWidth: 1,
         borderColor: '#374151',
     },
     doneCloseButtonText: {
         fontSize: 16,
-        color: '#9CA3AF',
+        color: C.muted,
         fontFamily: 'Inter_400Regular',
     },
 });
