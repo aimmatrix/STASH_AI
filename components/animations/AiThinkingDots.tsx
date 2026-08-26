@@ -60,9 +60,27 @@ function Dot({ t, i, accent, glow }: { t: SharedValue<number>; i: number; accent
     );
 }
 
-export function AiThinkingDots({ persona = 'atlas' }: { persona?: ThinkingPersona }) {
+export function AiThinkingDots({
+    persona = 'atlas',
+    tint,
+    bare = false,
+}: {
+    persona?: ThinkingPersona;
+    /**
+     * Overrides the persona tint. The persona colours exist so a GROUP thread
+     * can tell Atlas from Solon from Simulator at a glance — on a screen with
+     * only one persona they carry no information, and violet dots under an
+     * emerald header just look like a mistake.
+     */
+    tint?: { accent: string; glow: string };
+    /**
+     * Render the dots alone, with no pill around them. For callers that already
+     * put the indicator inside a bubble of their own.
+     */
+    bare?: boolean;
+}) {
     const t = useSharedValue(0);
-    const { accent, glow } = ACCENTS[persona];
+    const { accent, glow } = tint ?? ACCENTS[persona];
 
     React.useEffect(() => {
         t.value = withRepeat(withTiming(LOOP, { duration: LOOP, easing: Easing.linear }), -1, false);
@@ -70,7 +88,7 @@ export function AiThinkingDots({ persona = 'atlas' }: { persona?: ThinkingPerson
     }, []);
 
     return (
-        <View style={styles.pill}>
+        <View style={bare ? styles.bare : styles.pill}>
             {[0, 1, 2].map((i) => <Dot key={i} t={t} i={i} accent={accent} glow={glow} />)}
         </View>
     );
@@ -90,6 +108,7 @@ const styles = StyleSheet.create({
         borderColor: '#374151',
         alignSelf: 'flex-start',
     },
+    bare: { flexDirection: 'row', alignItems: 'center', gap: 7 },
     dotSlot: { width: 7, height: 7, alignItems: 'center', justifyContent: 'center' },
     glow: { position: 'absolute', width: 20, height: 20, borderRadius: 10 },
     dot: { width: 7, height: 7, borderRadius: 3.5 },

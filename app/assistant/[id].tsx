@@ -15,6 +15,7 @@ import { fillTokens, translateUiString } from '../../lib/i18n/translationStore';
 import { useNetwork } from '../../context/NetworkContext';
 import { AffordabilityCard } from '../../components/AffordabilityCard';
 import { RevealText } from '../../components/chat/RevealText';
+import { BubbleEnter } from '../../components/chat/BubbleEnter';
 import { C, RADIUS, MONO, GROUP_WINDOW_MS } from '../../components/chat/chatTokens';
 import { CascadeCard } from '../../components/CascadeCard';
 import { ComplaintCard } from '../../components/ComplaintCard';
@@ -577,14 +578,26 @@ interface FinancialContext {
  * not the ~2000-line Chat tree. Mounted only while a reply is in flight.
  */
 const ThinkingLabel = memo(function ThinkingLabel({ labels }: { labels: readonly string[] }) {
-    const [phrase, setPhrase] = useState(() => labels[0]);
+    // Picked ONCE per reply and held for the whole wait. This used to reshuffle
+    // at random every 2.5s, which could show the same phrase twice running and
+    // jumped between unrelated jokes — three gags in a six-second wait reads as
+    // a screensaver rather than as work happening. One phrase actually gets read.
+    const [phrase] = useState(() => labels[Math.floor(Math.random() * labels.length)]);
+
+    // The proxy sends no progress signal, so a staged "reading… checking…
+    // finishing…" progression would be a lie. Elapsed time is real, though, and
+    // once a wait gets long it is the only thing the user actually wants to know.
+    const [stalled, setStalled] = useState(false);
     useEffect(() => {
-        const pick = () => labels[Math.floor(Math.random() * labels.length)];
-        setPhrase(pick());
-        const interval = setInterval(() => setPhrase(pick()), 2500);
-        return () => clearInterval(interval);
-    }, [labels]);
-    return <Text style={styles.typingText}>{phrase}</Text>;
+        const id = setTimeout(() => setStalled(true), 6000);
+        return () => clearTimeout(id);
+    }, []);
+
+    return (
+        <Text style={styles.typingText}>
+            {stalled ? translateUiString('Still working…') : phrase}
+        </Text>
+    );
 });
 
 export default function Chat() {
@@ -3833,7 +3846,10 @@ export default function Chat() {
                         }}
                     />
                 ) : (
-                    <View style={[styles.bubble, styles.atlasBubble, tail]}>
+                    <BubbleEnter
+                        style={[styles.bubble, styles.atlasBubble, tail]}
+                        animate={revealIdsRef.current.has(item.id)}
+                    >
                         <RevealText
                             text={scrubAtlasReply(parsed?.text_reply || item.content)}
                             style={styles.atlasText}
@@ -3847,7 +3863,7 @@ export default function Chat() {
                                 onError={(msg) => Alert.alert('Voice Playback Failed', msg)}
                             />
                         </View>
-                    </View>
+                    </BubbleEnter>
                 )}
 
                 {/* Atlas Nearby — renders EXCLUSIVELY from places_data, never
@@ -4211,9 +4227,14 @@ export default function Chat() {
                 ListHeaderComponent={
                     sending ? (
                         <View style={styles.typingIndicator} testID="assistant-typing-indicator">
-                            {/* B9 — branded three-coin thinking wave (persona accent) */}
-                            <AiThinkingDots persona={persona} />
-                            <ThinkingLabel labels={personaMeta.thinkingLabels} />
+                            {/* The waiting state is the reply bubble at its smallest: same
+                                surface, same hairline, same bottom-left tail. It used to be a
+                                pill with a top-left tail sitting beside loose text — two
+                                objects, pointing the wrong way, where the answer will be one. */}
+                            <View style={styles.thinkingBubble}>
+                                <AiThinkingDots persona={persona} tint={SOLO_THINKING_TINT} bare />
+                                <ThinkingLabel labels={personaMeta.thinkingLabels} />
+                            </View>
                         </View>
                     ) : null
                 }
@@ -4679,6 +4700,13 @@ export default function Chat() {
  */
 const ATLAS_LINE_HEIGHT = 23;
 
+/**
+ * The thinking dots on THIS screen. Group chat keeps the per-persona colours,
+ * where they do real work telling Atlas, Solon and Simulator apart; here there
+ * is only ever one persona on screen, so the tint follows the app instead.
+ */
+const SOLO_THINKING_TINT = { accent: C.mintDim, glow: 'rgba(52,211,153,0.55)' };
+
 const styles = StyleSheet.create({
     container: {
         flex: 1,
@@ -5071,16 +5099,28 @@ const styles = StyleSheet.create({
         lineHeight: 15,
     },
     typingIndicator: {
-        flexDirection: 'row',
-        alignItems: 'center',
         paddingHorizontal: 16,
         paddingVertical: 12,
-        gap: 10,
+        alignItems: 'flex-start',
+    },
+    thinkingBubble: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 9,
+        paddingVertical: 10,
+        paddingHorizontal: 14,
+        maxWidth: '86%',
+        backgroundColor: C.aiBubble,
+        borderWidth: 1,
+        borderColor: C.hairline,
+        borderRadius: RADIUS.bubble,
+        borderBottomLeftRadius: RADIUS.tail,
     },
     typingText: {
         fontSize: 13,
-        color: '#9CA3AF',
+        color: C.muted,
         fontFamily: 'Inter_400Regular',
+        flexShrink: 1,
     },
     inputContainer: {
         flexDirection: 'row',

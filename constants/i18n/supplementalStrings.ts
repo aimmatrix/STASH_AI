@@ -9,6 +9,8 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    // Atlas thinking state (2026-08-26)
+    "Still working…": "لا يزال العمل جاريًا…",
     // Atlas suggestion card (2026-08-25)
     "ATLAS SUGGESTS": "أطلس يقترح",
     "Dismiss suggestion": "تجاهل الاقتراح",
@@ -2534,6 +2536,8 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "With their agreement, see a linked family member’s weekly and monthly spending summary — totals and categories only, never individual transactions — and set spending limits with alerts. With Stash Pro.": "بموافقته، اطّلع على ملخص الإنفاق الأسبوعي والشهري لأحد أفراد عائلتك المرتبطين — الإجماليات والفئات فقط، أبدًا المعاملات الفردية — وحدّد حدود إنفاق مع تنبيهات. مع Stash Pro.",
   },
   "de": {
+    // Atlas thinking state (2026-08-26)
+    "Still working…": "Arbeite noch…",
     // Atlas suggestion card (2026-08-25)
     "ATLAS SUGGESTS": "ATLAS SCHLÄGT VOR",
     "Dismiss suggestion": "Vorschlag ausblenden",
@@ -5064,6 +5068,8 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "With their agreement, see a linked family member’s weekly and monthly spending summary — totals and categories only, never individual transactions — and set spending limits with alerts. With Stash Pro.": "Sieh mit Stash Pro und der Zustimmung eines verknüpften Familienmitglieds dessen wöchentliche und monatliche Ausgabenübersicht — nur Summen und Kategorien, nie einzelne Transaktionen — und lege Ausgabenlimits mit Benachrichtigungen fest.",
   },
   "fr": {
+    // Atlas thinking state (2026-08-26)
+    "Still working…": "Toujours en cours…",
     // Atlas suggestion card (2026-08-25)
     "ATLAS SUGGESTS": "ATLAS SUGGÈRE",
     "Dismiss suggestion": "Ignorer la suggestion",
@@ -7595,6 +7601,8 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "With their agreement, see a linked family member’s weekly and monthly spending summary — totals and categories only, never individual transactions — and set spending limits with alerts. With Stash Pro.": "Avec Stash Pro et l'accord d'un membre de la famille lié, consulte son résumé de dépenses hebdomadaire et mensuel — totaux et catégories uniquement, jamais les transactions individuelles — et définis des limites de dépenses avec alertes.",
   },
   "es": {
+    // Atlas thinking state (2026-08-26)
+    "Still working…": "Sigo trabajando…",
     // Atlas suggestion card (2026-08-25)
     "ATLAS SUGGESTS": "ATLAS SUGIERE",
     "Dismiss suggestion": "Descartar la sugerencia",
@@ -10126,6 +10134,8 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "With their agreement, see a linked family member’s weekly and monthly spending summary — totals and categories only, never individual transactions — and set spending limits with alerts. With Stash Pro.": "Con su acuerdo, consulta el resumen de gastos semanal y mensual de un familiar vinculado — solo totales y categorías, nunca transacciones individuales — y establece límites de gasto con alertas. Con Stash Pro.",
   },
   "it": {
+    // Atlas thinking state (2026-08-26)
+    "Still working…": "Ci sto ancora lavorando…",
     // Atlas suggestion card (2026-08-25)
     "ATLAS SUGGESTS": "ATLAS SUGGERISCE",
     "Dismiss suggestion": "Ignora il suggerimento",
@@ -12656,6 +12666,8 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "With their agreement, see a linked family member’s weekly and monthly spending summary — totals and categories only, never individual transactions — and set spending limits with alerts. With Stash Pro.": "Con il suo consenso, consulta il riepilogo di spesa settimanale e mensile di un familiare collegato — solo totali e categorie, mai le transazioni singole — e imposta limiti di spesa con avvisi. Con Stash Pro.",
   },
   "nl": {
+    // Atlas thinking state (2026-08-26)
+    "Still working…": "Nog bezig…",
     // Atlas suggestion card (2026-08-25)
     "ATLAS SUGGESTS": "ATLAS STELT VOOR",
     "Dismiss suggestion": "Suggestie negeren",
@@ -15187,6 +15199,8 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "With their agreement, see a linked family member’s weekly and monthly spending summary — totals and categories only, never individual transactions — and set spending limits with alerts. With Stash Pro.": "Bekijk met toestemming en met Stash Pro het wekelijkse en maandelijkse uitgavenoverzicht van een gekoppeld familielid — alleen totalen en categorieën, nooit losse transacties — en stel uitgavenlimieten met meldingen in.",
   },
   "tr": {
+    // Atlas thinking state (2026-08-26)
+    "Still working…": "Hâlâ çalışıyorum…",
     // Atlas suggestion card (2026-08-25)
     "ATLAS SUGGESTS": "ATLAS ÖNERİYOR",
     "Dismiss suggestion": "Öneriyi yoksay",
