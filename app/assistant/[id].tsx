@@ -1924,7 +1924,6 @@ export default function Chat() {
         hasFetchedOpener.current = true;
 
         const sym = context.currencySymbol;
-        const income = context.monthlyIncome;
         const safe = context.safeToSpend;
         const name = context.firstName;
         // Build a plain-text opener from context — no AI call to avoid simulation
@@ -1933,22 +1932,15 @@ export default function Chat() {
         // opener renders in the user's language while the injected values stay live.
         const fill = (key: string, vars: Record<string, string>) =>
             Object.entries(vars).reduce((acc, [k, v]) => acc.split(k).join(v), translateUiString(key));
-        let opener = persona === 'solon'
-            ? (name
-                ? fill("🦉 Hey {name} — Solon here, your no-nonsense spending coach. Run anything past me before you tap that card.", { '{name}': name })
-                : translateUiString("🦉 Hey — Solon here. I'm the stern older sibling for your wallet. Run any big spend past me first."))
-            : (name
-                ? fill("👋 Hey {name}! I'm Atlas, your AI financial coach.", { '{name}': name })
-                : translateUiString("👋 Hi! I'm Atlas, your AI financial coach."));
-        if (income > 0) {
-            opener += ' ' + fill("You're working with {amount}/month.", { '{amount}': `${sym}${income.toFixed(0)}` });
-        }
-        if (safe > 0) {
-            opener += ' ' + fill("Your safe-to-spend today is {amount}.", { '{amount}': `${sym}${safe.toFixed(2)}` });
-        }
-        opener += ' ' + (persona === 'solon'
-            ? translateUiString("Tell me what you're eyeing and I'll tell you straight.")
-            : translateUiString('Ask me anything — budgeting, saving goals, subscriptions, or just "how am I doing?"'));
+        const personalPrefix = name ? `${name} — ` : '';
+        // One useful line is enough. The old opener introduced the persona,
+        // repeated income + safe-to-spend, then added another invitation before
+        // the user had said anything; it made every fresh chat feel like a report.
+        const opener = persona === 'solon'
+            ? `🦉 ${personalPrefix}${translateUiString("Tell me what you're eyeing and I'll tell you straight.")}`
+            : safe > 0
+                ? `👋 ${personalPrefix}${fill("Your safe-to-spend today is {amount}.", { '{amount}': `${sym}${safe.toFixed(2)}` })}`
+                : `👋 ${personalPrefix}${translateUiString('Ask me anything — budgeting, saving goals, subscriptions, or just "how am I doing?"')}`;
 
         const openerMsg: Message = {
             id: `opener-${currentConversationId}`,
