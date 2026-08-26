@@ -28,6 +28,7 @@ import { isCountableIncome, isCountableSpend, isForeignLinkedTxn } from '../lib/
 import { calculateDailySafeToSpend, daysUntilPayday, getPayCycle } from '../utils/payCycle';
 import { deriveLiquidCash, deriveSafeToSpend } from '../lib/safeToSpend';
 import { loadGoalReserveInputs } from '../lib/goalReserveLoader';
+import type { GoalReserveResult } from '../lib/goalReserve';
 import { summarizeOverdrafts, type OverdraftCostSummary } from '../lib/overdraftCost';
 import { manualWalletFromProfile } from '../lib/wallet';
 
@@ -105,6 +106,9 @@ export interface DashboardData {
      *  the horizon) already reserved out of safeToSpend/dailyAllowance.
      *  Optional: absent on pre-existing cached snapshots and demo data. */
     upcomingBillsReserve?: number;
+    /** Per-goal daily reservation detail from deriveSafeToSpend. Optional:
+     *  absent on cached snapshots predating this field. */
+    goalReserve?: GoalReserveResult;
 }
 
 export interface SafeToSpendPagerPage {
@@ -1249,6 +1253,7 @@ export function useDashboardData() {
                 safeToSpendPages,
                 safeToSpendDisplayTotal,
                 upcomingBillsReserve: sts.upcomingBillsReserve,
+                goalReserve: sts.goalReserve,
             };
 
             // Cache the server snapshot WITHOUT offline overlay so a later

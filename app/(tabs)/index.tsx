@@ -2642,6 +2642,7 @@ export default function DashboardScreen() {
                 loggingStreak={loggingStreak}
                 projectedTomorrowAllowance={data.projectedTomorrowAllowance ?? null}
                 payCycleDaysRemaining={data.payCycleDaysRemaining}
+                goalReserveLines={data.goalReserve?.lines}
                 leftAction={
                   !editMode ? (
                     <StashPressable

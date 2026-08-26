@@ -14,7 +14,7 @@
  */
 import DateTimePicker from '@react-native-community/datetimepicker';
 import * as Haptics from 'expo-haptics';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { CalendarDays, ChevronLeft, Share2, Users } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Platform, ScrollView, Share, StyleSheet, Switch, View } from 'react-native';
@@ -52,6 +52,13 @@ import { loadDayPulseInputs } from '../../../lib/moneyFormPulseLoader';
 import { buildTargetReserveNotice, type TargetReserveNotice } from '../../../lib/targetReserveNotice';
 import { TargetReserveNoticeModal } from '../../../components/TargetReserveNoticeModal';
 import { fillTemplate } from '../../../lib/runway';
+import {
+    GOAL_TEMPLATE_CATEGORIES,
+    GOAL_TEMPLATES,
+    applyTemplate,
+    templatesForCategory,
+    type GoalTemplateCategory,
+} from '../../../lib/goalTemplates';
 
 const INPUT_ACCESSORY_ID = 'newGoalInputs';
 
@@ -75,6 +82,10 @@ function getMinDate(): Date {
 
 export default function NewGoalScreen() {
     const router = useRouter();
+    const params = useLocalSearchParams<{ prefill?: string }>();
+    // When the route is opened with ?prefill=1 (or any truthy param added by
+    // callers that already know what they want), skip straight to the form.
+    const hasPrefill = !!params.prefill;
     const { user } = useAuth();
     const { currencySymbol, currencyCode } = useCurrency();
     const { t } = useTranslation();
@@ -95,6 +106,40 @@ export default function NewGoalScreen() {
     const [priorityTouched, setPriorityTouched] = useState(false);
     const [createdInviteCode, setCreatedInviteCode] = useState<string | null>(null);
     const [createdGoalId, setCreatedGoalId] = useState<string | null>(null);
+
+    // ── Template picker step ─────────────────────────────────────────────────
+    /** Whether we are still on the picker step (vs the create form). Skipped
+     *  when the caller passes ?prefill so power users don't see the extra step. */
+    const [showPicker, setShowPicker] = useState(!hasPrefill);
+    const [pickerCategory, setPickerCategory] = useState<GoalTemplateCategory>(
+        GOAL_TEMPLATE_CATEGORIES[0].key,
+    );
+    /** True when the user arrived at the form via a template tap (shows ← Templates). */
+    const [cameFromPicker, setCameFromPicker] = useState(false);
+
+    const handlePickGoalTemplate = (template: typeof GOAL_TEMPLATES[0]) => {
+        const applied = applyTemplate(template, currencyCode);
+        setSelectedEmoji(applied.emoji);
+        setGoalName(applied.name);
+        setTargetAmount(String(applied.targetAmount));
+        // Templates always have a target date — enable the date toggle and set it.
+        setHasDate(true);
+        // applyTemplate returns 'YYYY-MM-DD'; the form stores ISO or YYYY-MM-DD
+        // strings interchangeably (new Date(targetDate) handles both).
+        setTargetDate(applied.targetDate);
+        void Haptics.selectionAsync().catch(() => {});
+        setCameFromPicker(true);
+        setShowPicker(false);
+    };
+
+    const handleStartFromScratch = () => {
+        setCameFromPicker(false);
+        setShowPicker(false);
+    };
+
+    const handleBackToPicker = () => {
+        setShowPicker(true);
+    };
     // Creating a dated target silently moves the biggest number on the
     // dashboard (lib/goalReserve.ts reserves a slice of every day for it), so
     // we say so before leaving the screen. Null = nothing to announce.
@@ -507,6 +552,91 @@ export default function NewGoalScreen() {
         );
     }
 
+    // ── Template picker step ────────────────────────────────────────────────
+    if (showPicker) {
+        const visibleTemplates = templatesForCategory(pickerCategory);
+        return (
+            <SafeAreaView style={styles.container} edges={['top']}>
+                <View style={styles.header}>
+                    <Pressable
+                        style={styles.backButton}
+                        onPress={() => router.back()}
+                        accessibilityRole="button"
+                        accessibilityLabel="Go back"
+                    >
+                        <ChevronLeft color="#FFFFFF" size={28} />
+                    </Pressable>
+                    <Text style={styles.headerTitle}>New Goal</Text>
+                    <View style={styles.headerSpacer} />
+                </View>
+
+                <ScrollView
+                    contentContainerStyle={styles.scrollContent}
+                    keyboardShouldPersistTaps="handled"
+                    showsVerticalScrollIndicator={false}
+                >
+                    <Text style={styles.pickerHeading}>
+                        {translateUiString('What are you saving for?')}
+                    </Text>
+
+                    {/* Category chips — horizontal scroll */}
+                    <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        contentContainerStyle={styles.categoryRow}
+                        style={styles.categoryScroll}
+                    >
+                        {GOAL_TEMPLATE_CATEGORIES.map((cat) => {
+                            const active = cat.key === pickerCategory;
+                            return (
+                                <Pressable
+                                    key={cat.key}
+                                    style={[styles.categoryChip, active && styles.categoryChipActive]}
+                                    onPress={() => setPickerCategory(cat.key)}
+                                    accessibilityRole="tab"
+                                    accessibilityState={{ selected: active }}
+                                >
+                                    <Text style={[styles.categoryChipLabel, active && styles.categoryChipLabelActive]}>
+                                        {translateUiString(cat.label)}
+                                    </Text>
+                                </Pressable>
+                            );
+                        })}
+                    </ScrollView>
+
+                    {/* 3-per-row template grid */}
+                    <View style={styles.templatePickerGrid}>
+                        {visibleTemplates.map((tpl) => (
+                            <Pressable
+                                key={tpl.id}
+                                style={styles.templatePickerChip}
+                                onPress={() => handlePickGoalTemplate(tpl)}
+                                accessibilityRole="button"
+                                accessibilityLabel={translateUiString(tpl.name)}
+                            >
+                                <Text style={styles.templatePickerEmoji} translate={false}>{tpl.emoji}</Text>
+                                <Text style={styles.templatePickerName}>
+                                    {translateUiString(tpl.name)}
+                                </Text>
+                            </Pressable>
+                        ))}
+                    </View>
+
+                    {/* Escape hatch */}
+                    <Pressable
+                        style={styles.scratchLink}
+                        onPress={handleStartFromScratch}
+                        accessibilityRole="button"
+                    >
+                        <Text style={styles.scratchLinkText}>
+                            {translateUiString('Start from scratch')}
+                        </Text>
+                    </Pressable>
+                </ScrollView>
+            </SafeAreaView>
+        );
+    }
+
     return (
         <SafeAreaView style={styles.container} edges={['top']}>
             <KeyboardAvoidingView
@@ -528,6 +658,19 @@ export default function NewGoalScreen() {
                     contentContainerStyle={styles.scrollContent}
                     keyboardShouldPersistTaps="handled"
                 >
+                    {/* Back-to-picker affordance — only when user arrived via a template */}
+                    {cameFromPicker && (
+                        <Pressable
+                            style={styles.backToPickerRow}
+                            onPress={handleBackToPicker}
+                            accessibilityRole="button"
+                        >
+                            <Text style={styles.backToPickerText}>
+                                {translateUiString('← Templates')}
+                            </Text>
+                        </Pressable>
+                    )}
+
                     {/* Emoji Picker */}
                     <View style={styles.section}>
                         <Text style={styles.label}>Choose an Emoji</Text>
@@ -1210,5 +1353,88 @@ const styles = StyleSheet.create({
         fontSize: 16,
         fontFamily: 'Inter_400Regular',
         color: '#9CA3AF',
+    },
+    // ── Template picker step ─────────────────────────────────────────────────
+    pickerHeading: {
+        fontSize: 22,
+        fontFamily: 'Inter-SemiBold',
+        color: '#FFFFFF',
+        marginBottom: 20,
+    },
+    categoryScroll: {
+        marginBottom: 20,
+        marginHorizontal: -20, // bleed to screen edge so first chip starts flush
+    },
+    categoryRow: {
+        paddingHorizontal: 20,
+        gap: 8,
+        flexDirection: 'row',
+    },
+    categoryChip: {
+        paddingVertical: 8,
+        paddingHorizontal: 16,
+        borderRadius: 20,
+        backgroundColor: '#1F2937',
+        borderWidth: 1,
+        borderColor: '#243244',
+    },
+    categoryChipActive: {
+        backgroundColor: 'rgba(139,92,246,0.18)',
+        borderColor: 'rgba(139,92,246,0.6)',
+    },
+    categoryChipLabel: {
+        fontSize: 14,
+        fontFamily: 'Inter-Medium',
+        color: '#9CA3AF',
+    },
+    categoryChipLabelActive: {
+        color: '#DDD3FE',
+    },
+    templatePickerGrid: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 12,
+    },
+    templatePickerChip: {
+        width: '30%',
+        flexGrow: 1,
+        alignItems: 'center',
+        paddingVertical: 16,
+        paddingHorizontal: 8,
+        borderRadius: 14,
+        backgroundColor: '#1F2937',
+        borderWidth: 1,
+        borderColor: '#243244',
+        gap: 6,
+    },
+    templatePickerEmoji: {
+        fontSize: 28,
+        lineHeight: 34,
+    },
+    templatePickerName: {
+        fontSize: 13,
+        fontFamily: 'Inter-Medium',
+        color: '#C6D2DC',
+        textAlign: 'center',
+    },
+    scratchLink: {
+        marginTop: 28,
+        alignItems: 'center',
+        paddingVertical: 12,
+    },
+    scratchLinkText: {
+        fontSize: 15,
+        fontFamily: 'Inter-Medium',
+        color: '#6B7280',
+        textDecorationLine: 'underline',
+    },
+    // ── Back-to-picker affordance ────────────────────────────────────────────
+    backToPickerRow: {
+        marginBottom: 16,
+    },
+    backToPickerText: {
+        fontSize: 14,
+        fontFamily: 'Inter-Medium',
+        color: '#8B5CF6',
     },
 });

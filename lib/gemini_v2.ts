@@ -12,6 +12,7 @@ import { overdraftMonthlyCostMinor } from './overdraftCost';
 import { coerceGoalPriority, compareGoalsByPriority } from './goalPriority';
 import { computeEventPace } from './goalDeadlines';
 import { isDatedGoal } from './goalEvents';
+import { reserveLineForGoal } from './goalReserve';
 import { getAtlasPersonalityContext, type AtlasPersonality } from './financialPersonality';
 import type { CategorySpendingHistory } from './categorySpendingHistory';
 import { normalizeNearbyPlacesData, type NearbyPlacesData } from './nearbyTypes';
@@ -1098,11 +1099,35 @@ export const getAtlasResponse = async (
                         target_date: g.target_date,
                         currency_code: context.currency_code,
                     });
+                    // weekly_save_needed: exact remaining ÷ (daysLeft / 7), always
+                    // present for dated goals with daysLeft > 0 (unlike needs_per_week
+                    // which is null when daysLeft < 7). Uses the raw daysLeft, not
+                    // Math.ceil(weeks), so it reflects the true requirement.
+                    const weeklySaveNeeded = pace.daysLeft > 0
+                        ? `${cs}${(Math.max(0, g.target_amount - g.current_amount) / (pace.daysLeft / 7)).toFixed(2)}`
+                        : null;
+                    // days_to_goal_at_current_pace: how many days until the goal is
+                    // fully funded at the priority-weighted daily reservation pace.
+                    // Uses reserveLineForGoal (same math the dashboard applies) so
+                    // the number Atlas quotes matches what safe-to-spend actually holds.
+                    const reservedPerDay = (() => {
+                        const line = reserveLineForGoal(g as Parameters<typeof reserveLineForGoal>[0], {
+                            priority: coerceGoalPriority(g.priority),
+                            homeCurrency: context.currency_code,
+                        });
+                        return line?.reservedPerDay ?? 0;
+                    })();
+                    const remaining = Math.max(0, g.target_amount - g.current_amount);
+                    const daysToGoalAtCurrentPace = (reservedPerDay > 0 && remaining > 0)
+                        ? Math.min(365, Math.ceil(remaining / reservedPerDay))
+                        : null;
                     return {
                         type: 'event',
                         days_away: pace.daysLeft,
                         needs_per_week: pace.showWeekly ? `${cs}${pace.perWeek.toFixed(2)}` : null,
                         behind_pace: pace.behind,
+                        weekly_save_needed: weeklySaveNeeded,
+                        days_to_goal_at_current_pace: daysToGoalAtCurrentPace,
                     };
                 })() : {}),
             })),

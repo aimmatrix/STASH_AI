@@ -19,6 +19,12 @@ import { supabase } from '../lib/supabase';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
 import { FriendPicker } from './FriendPicker';
 import { sendGoalInvite } from '../hooks/useGoalInvites';
+import {
+    GOAL_TEMPLATE_CATEGORIES,
+    GoalTemplateCategory,
+    applyTemplate,
+    templatesForCategory,
+} from '../lib/goalTemplates';
 
 interface GoalBottomSheetProps {
     onGoalAdded: () => void;
@@ -31,6 +37,19 @@ interface GoalBottomSheetProps {
 const GOAL_INPUT_ACCESSORY_ID = 'goalBottomSheetInputs';
 
 const GOAL_EMOJIS = ['🎯', '🏠', '🚗', '✈️', '💍', '📱', '🎓', '💪', '🌴', '💰', '🛡️', '🎁'];
+
+/** Which step the sheet is currently showing. */
+type SheetStep = 'picker' | 'form';
+
+/**
+ * Derive the initial step: show the picker only when this is a blank create
+ * (no props pre-fill name). When a caller passes initialName the sheet is
+ * being used to pre-fill a goal (e.g., from a suggestion), so we skip to
+ * the form straight away — matching the "edit / pre-filled" path in the spec.
+ */
+function initialStep(initialName?: string): SheetStep {
+    return initialName ? 'form' : 'picker';
+}
 
 export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
     function GoalBottomSheet({ onGoalAdded, currencySymbol = '£', initialName, initialTargetAmount, initialTargetDate }, ref) {
@@ -47,11 +66,44 @@ export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
         const [createdGoalId, setCreatedGoalId] = useState<string | null>(null);
         const [invitedFriendIds, setInvitedFriendIds] = useState<string[]>([]);
 
+        // Template picker state
+        const [step, setStep] = useState<SheetStep>(() => initialStep(initialName));
+        const [selectedCategory, setSelectedCategory] = useState<GoalTemplateCategory>(GOAL_TEMPLATE_CATEGORIES[0].key);
+        // Whether the form was reached from the picker (controls showing ← Templates back link)
+        const [cameFromPicker, setCameFromPicker] = useState(false);
+
         useEffect(() => {
             if (initialName) setName(initialName);
             if (initialTargetAmount) setTargetAmount(initialTargetAmount);
             if (initialTargetDate) setTargetDate(initialTargetDate);
         }, [initialName, initialTargetAmount, initialTargetDate]);
+
+        /** Advance to the form after a template was chosen or "Start from scratch" tapped. */
+        const advanceToForm = () => {
+            setCameFromPicker(true);
+            setStep('form');
+        };
+
+        /** Go back to the template picker from the form (create mode only). */
+        const goBackToPicker = () => {
+            setStep('picker');
+            setCameFromPicker(false);
+        };
+
+        /** Full reset called after close / submit. */
+        const resetAll = () => {
+            setName('');
+            setTargetAmount('');
+            setSelectedEmoji('🎯');
+            setIsShared(false);
+            setInvitedFriendIds([]);
+            setTargetDate(null);
+            setShowDatePicker(false);
+            setSelectedCategory(GOAL_TEMPLATE_CATEGORIES[0].key);
+            setCameFromPicker(false);
+            // Only reset step to picker if this was a blank-create session
+            setStep(initialStep(initialName));
+        };
 
         const handleSharedToggle = async (value: boolean) => {
             if (value) {
@@ -130,11 +182,7 @@ export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
                     return;
                 }
 
-                setName('');
-                setTargetAmount('');
-                setSelectedEmoji('🎯');
-                setIsShared(false);
-                setInvitedFriendIds([]);
+                resetAll();
                 onGoalAdded();
 
                 if (ref && typeof ref !== 'function' && ref.current) {
@@ -146,6 +194,275 @@ export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
                 setLoading(false);
             }
         };
+
+        // ── Template picker view ───────────────────────────────────────────────
+        const renderPicker = () => (
+            <>
+                {/* Header */}
+                <View style={styles.header}>
+                    <Text style={styles.title}>{translateUiString('What are you saving for?')}</Text>
+                    <Pressable
+                        onPress={() => {
+                            Keyboard.dismiss();
+                            resetAll();
+                            if (ref && typeof ref !== 'function' && ref.current) ref.current.close();
+                        }}
+                        style={styles.doneButton}
+                    >
+                        <Text style={styles.doneButtonText}>{translateUiString('Cancel')}</Text>
+                    </Pressable>
+                </View>
+
+                {/* Category chips */}
+                <ScrollView
+                    horizontal
+                    directionalLockEnabled
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.categoryRow}
+                >
+                    {GOAL_TEMPLATE_CATEGORIES.map((cat) => (
+                        <Pressable
+                            key={cat.key}
+                            style={[
+                                styles.categoryChip,
+                                selectedCategory === cat.key && styles.categoryChipSelected,
+                            ]}
+                            onPress={() => setSelectedCategory(cat.key)}
+                        >
+                            <Text
+                                style={[
+                                    styles.categoryChipText,
+                                    selectedCategory === cat.key && styles.categoryChipTextSelected,
+                                ]}
+                            >
+                                {translateUiString(cat.label)}
+                            </Text>
+                        </Pressable>
+                    ))}
+                </ScrollView>
+
+                {/* Template grid — 3 per row */}
+                <View style={styles.templateGrid}>
+                    {templatesForCategory(selectedCategory).map((template) => (
+                        <Pressable
+                            key={template.id}
+                            style={styles.templateChip}
+                            onPress={() => {
+                                const applied = applyTemplate(template, currencyCode);
+                                setSelectedEmoji(applied.emoji);
+                                setName(applied.name);
+                                setTargetAmount(String(applied.targetAmount));
+                                // applyTemplate returns 'YYYY-MM-DD'; the form holds a Date object
+                                const [y, m, d] = applied.targetDate.split('-').map(Number);
+                                setTargetDate(new Date(y, m - 1, d));
+                                advanceToForm();
+                            }}
+                        >
+                            <Text style={styles.templateEmoji}>{template.emoji}</Text>
+                            <Text style={styles.templateName}>{translateUiString(template.name)}</Text>
+                        </Pressable>
+                    ))}
+                </View>
+
+                {/* Start from scratch */}
+                <Pressable
+                    style={styles.scratchLink}
+                    onPress={() => {
+                        // Keep state blank, just advance to form
+                        advanceToForm();
+                    }}
+                >
+                    <Text style={styles.scratchLinkText}>{translateUiString('Start from scratch')}</Text>
+                </Pressable>
+            </>
+        );
+
+        // ── Form view ─────────────────────────────────────────────────────────
+        const renderForm = () => (
+            <>
+                {/* Header */}
+                <View style={styles.header}>
+                    <View style={styles.formTitleGroup}>
+                        {/* ← Templates back link — only shown when reached from picker */}
+                        {cameFromPicker && (
+                            <Pressable
+                                onPress={goBackToPicker}
+                                style={styles.backLink}
+                                hitSlop={8}
+                            >
+                                <Text style={styles.backLinkText}>{translateUiString('← Templates')}</Text>
+                            </Pressable>
+                        )}
+                        <Text style={styles.title}>{translateUiString('Create Savings Goal')}</Text>
+                    </View>
+                    <Pressable
+                        onPress={() => {
+                            Keyboard.dismiss();
+                            resetAll();
+                            if (ref && typeof ref !== 'function' && ref.current) ref.current.close();
+                        }}
+                        style={styles.doneButton}
+                    >
+                        <Text style={styles.doneButtonText}>{translateUiString('Cancel')}</Text>
+                    </Pressable>
+                </View>
+
+                {/* Emoji Picker */}
+                <View style={styles.inputGroup}>
+                    <Text style={styles.label}>{translateUiString('Pick an Icon')}</Text>
+                    <ScrollView
+                        horizontal
+                        directionalLockEnabled
+                        showsHorizontalScrollIndicator={false}
+                        contentContainerStyle={styles.emojiRow}
+                    >
+                        {GOAL_EMOJIS.map((emoji) => (
+                            <Pressable
+                                key={emoji}
+                                style={[
+                                    styles.emojiChip,
+                                    selectedEmoji === emoji && styles.emojiChipSelected,
+                                ]}
+                                onPress={() => setSelectedEmoji(emoji)}
+                            >
+                                <Text style={styles.emojiText}>{emoji}</Text>
+                            </Pressable>
+                        ))}
+                    </ScrollView>
+                </View>
+
+                {/* Goal Name */}
+                <View style={styles.inputGroup}>
+                    <Text style={styles.label}>{translateUiString('Goal Name')}</Text>
+                    <BottomSheetTextInput
+                        style={styles.input}
+                        placeholder={translateUiString("e.g., Holiday Fund, New Laptop")}
+                        placeholderTextColor={C.mutedDim}
+                        value={name}
+                        onChangeText={setName}
+                        returnKeyType="next"
+                        inputAccessoryViewID={GOAL_INPUT_ACCESSORY_ID}
+                    />
+                </View>
+
+                {/* Target Amount */}
+                <View style={styles.inputGroup}>
+                    <Text style={styles.label}>{translateUiString('Target Amount')}</Text>
+                    <View style={styles.inputWithPrefix}>
+                        <Text style={styles.prefix}>{currencySymbol}</Text>
+                        <BottomSheetTextInput
+                            style={[styles.input, styles.inputWithPrefixField]}
+                            placeholder={translateUiString("0.00")}
+                            placeholderTextColor={C.mutedDim}
+                            value={targetAmount}
+                            onChangeText={setTargetAmount}
+                            keyboardType="decimal-pad"
+                            returnKeyType="done"
+                            onSubmitEditing={() => Keyboard.dismiss()}
+                            inputAccessoryViewID={GOAL_INPUT_ACCESSORY_ID}
+                        />
+                    </View>
+                </View>
+
+                {/* Target Date (optional) */}
+                <View style={styles.inputGroup}>
+                    <Text style={styles.label}>{translateUiString('Target Date (optional)')}</Text>
+                    <Pressable
+                        style={styles.dateButton}
+                        onPress={() => setShowDatePicker(v => !v)}
+                    >
+                        <Text style={styles.dateButtonText}>
+                            {targetDate
+                                ? targetDate.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+                                : translateUiString('Select a date')}
+                        </Text>
+                        {targetDate && (
+                            <Pressable
+                                onPress={() => { setTargetDate(null); setShowDatePicker(false); }}
+                                hitSlop={8}
+                                accessibilityRole="button"
+                                accessibilityLabel={translateUiString('Clear date')}
+                            >
+                                <Text style={styles.dateClear}>✕</Text>
+                            </Pressable>
+                        )}
+                    </Pressable>
+                    {showDatePicker && (
+                        <View style={styles.datePickerContainer}>
+                            <DateTimePicker
+                                value={targetDate ?? new Date()}
+                                mode="date"
+                                display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                                minimumDate={new Date()}
+                                themeVariant="dark"
+                                onChange={(_event: any, date?: Date) => {
+                                    if (Platform.OS === 'android') setShowDatePicker(false);
+                                    if (date) setTargetDate(date);
+                                }}
+                            />
+                            {Platform.OS === 'ios' && (
+                                <Pressable style={styles.dateConfirm} onPress={() => setShowDatePicker(false)}>
+                                    <Text style={styles.dateConfirmText}>{translateUiString('Confirm Date')}</Text>
+                                </Pressable>
+                            )}
+                        </View>
+                    )}
+                </View>
+
+                {/* Shared Goal Toggle */}
+                <View style={styles.inputGroup}>
+                    <View style={styles.toggleRow}>
+                        <View style={styles.toggleLabelGroup}>
+                            <View style={styles.toggleTitleRow}>
+                                <Users color="#10B981" size={16} />
+                                <Text style={styles.label}>{translateUiString('Shared Goal')}</Text>
+                                <View style={styles.proBadge}>
+                                    <Text style={styles.proBadgeText}>PRO</Text>
+                                </View>
+                            </View>
+                            <Text style={styles.toggleHint}>{translateUiString('Invite friends to save together')}</Text>
+                        </View>
+                        <Switch
+                            value={isShared}
+                            onValueChange={handleSharedToggle}
+                            trackColor={{ false: '#374151', true: '#10B981' }}
+                            thumbColor={isShared ? '#FFFFFF' : '#9CA3AF'}
+                            ios_backgroundColor="#374151"
+                        />
+                    </View>
+                </View>
+
+                {/* Friend picker — only relevant once Shared Goal is on. The host
+                    owns the selected ids; on submit we send goal_invites + push. */}
+                {isShared ? (
+                    <View style={styles.inputGroup}>
+                        <FriendPicker
+                            label={translateUiString('Invite friends to this goal')}
+                            selectedUserIds={invitedFriendIds}
+                            onToggle={(uid) => setInvitedFriendIds((curr) =>
+                                curr.includes(uid) ? curr.filter((x) => x !== uid) : [...curr, uid],
+                            )}
+                            emptyHint={translateUiString('No friends yet. You can still create the goal and share the invite code, or add friends from the Friends tab first.')}
+                        />
+                    </View>
+                ) : null}
+
+                {/* Create Button */}
+                <Pressable
+                    style={[styles.button, loading && styles.buttonDisabled]}
+                    onPress={handleSubmit}
+                    disabled={loading}
+                >
+                    {loading ? (
+                        <ActivityIndicator color="#000000" />
+                    ) : (
+                        <Text style={styles.buttonText}>
+                            {selectedEmoji} {translateUiString('Create Goal')}
+                        </Text>
+                    )}
+                </Pressable>
+            </>
+        );
 
         return (
             <BottomSheet
@@ -165,7 +482,7 @@ export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
                         <View style={styles.successContainer}>
                             <Text style={{ fontSize: 64, marginBottom: 12 }}>{selectedEmoji}</Text>
                             <Text style={styles.title}>{name}</Text>
-                            <Text style={styles.successSubtitle}>Share this code with friends so they can join</Text>
+                            <Text style={styles.successSubtitle}>{translateUiString('Share this code with friends so they can join')}</Text>
                             <View style={styles.codeBox}>
                                 {createdInviteCode.split('').map((char, i) => (
                                     <View key={i} style={styles.codeCharBox}>
@@ -184,7 +501,7 @@ export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
                                 }}
                             >
                                 <Share2 color="#000000" size={18} />
-                                <Text style={styles.shareButtonText}>Share Invite</Text>
+                                <Text style={styles.shareButtonText}>{translateUiString('Share Invite')}</Text>
                             </Pressable>
                             <Pressable
                                 style={styles.doneCloseButton}
@@ -192,186 +509,14 @@ export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
                                     emitGoalsChanged({ reason: 'created', goalId: createdGoalId ?? undefined });
                                     setCreatedInviteCode(null);
                                     setCreatedGoalId(null);
-                                    setName('');
-                                    setTargetAmount('');
-                                    setSelectedEmoji('🎯');
-                                    setIsShared(false);
+                                    resetAll();
                                     if (ref && typeof ref !== 'function' && ref.current) ref.current.close();
                                 }}
                             >
-                                <Text style={styles.doneCloseButtonText}>Done</Text>
+                                <Text style={styles.doneCloseButtonText}>{translateUiString('Done')}</Text>
                             </Pressable>
                         </View>
-                    ) : (<>
-                    {/* Header */}
-                    <View style={styles.header}>
-                        <Text style={styles.title}>Create Savings Goal</Text>
-                        <Pressable
-                            onPress={() => {
-                                Keyboard.dismiss();
-                                if (ref && typeof ref !== 'function' && ref.current) ref.current.close();
-                            }}
-                            style={styles.doneButton}
-                        >
-                            <Text style={styles.doneButtonText}>Cancel</Text>
-                        </Pressable>
-                    </View>
-
-                    {/* Emoji Picker */}
-                    <View style={styles.inputGroup}>
-                        <Text style={styles.label}>Pick an Icon</Text>
-                        <ScrollView
-                            horizontal
-                            directionalLockEnabled
-                            showsHorizontalScrollIndicator={false}
-                            contentContainerStyle={styles.emojiRow}
-                        >
-                            {GOAL_EMOJIS.map((emoji) => (
-                                <Pressable
-                                    key={emoji}
-                                    style={[
-                                        styles.emojiChip,
-                                        selectedEmoji === emoji && styles.emojiChipSelected,
-                                    ]}
-                                    onPress={() => setSelectedEmoji(emoji)}
-                                >
-                                    <Text style={styles.emojiText}>{emoji}</Text>
-                                </Pressable>
-                            ))}
-                        </ScrollView>
-                    </View>
-
-                    {/* Goal Name */}
-                    <View style={styles.inputGroup}>
-                        <Text style={styles.label}>Goal Name</Text>
-                        <BottomSheetTextInput
-                            style={styles.input}
-                            placeholder={translateUiString("e.g., Holiday Fund, New Laptop")}
-                            placeholderTextColor={C.mutedDim}
-                            value={name}
-                            onChangeText={setName}
-                            returnKeyType="next"
-                            inputAccessoryViewID={GOAL_INPUT_ACCESSORY_ID}
-                        />
-                    </View>
-
-                    {/* Target Amount */}
-                    <View style={styles.inputGroup}>
-                        <Text style={styles.label}>Target Amount</Text>
-                        <View style={styles.inputWithPrefix}>
-                            <Text style={styles.prefix}>{currencySymbol}</Text>
-                            <BottomSheetTextInput
-                                style={[styles.input, styles.inputWithPrefixField]}
-                                placeholder={translateUiString("0.00")}
-                                placeholderTextColor={C.mutedDim}
-                                value={targetAmount}
-                                onChangeText={setTargetAmount}
-                                keyboardType="decimal-pad"
-                                returnKeyType="done"
-                                onSubmitEditing={() => Keyboard.dismiss()}
-                                inputAccessoryViewID={GOAL_INPUT_ACCESSORY_ID}
-                            />
-                        </View>
-                    </View>
-
-                    {/* Target Date (optional) */}
-                    <View style={styles.inputGroup}>
-                        <Text style={styles.label}>Target Date (optional)</Text>
-                        <Pressable
-                            style={styles.dateButton}
-                            onPress={() => setShowDatePicker(v => !v)}
-                        >
-                            <Text style={styles.dateButtonText}>
-                                {targetDate
-                                    ? targetDate.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
-                                    : 'Select a date'}
-                            </Text>
-                            {targetDate && (
-                                <Pressable
-                                    onPress={() => { setTargetDate(null); setShowDatePicker(false); }}
-                                    hitSlop={8}
-                                    accessibilityRole="button"
-                                    accessibilityLabel="Clear date"
-                                >
-                                    <Text style={styles.dateClear}>✕</Text>
-                                </Pressable>
-                            )}
-                        </Pressable>
-                        {showDatePicker && (
-                            <View style={styles.datePickerContainer}>
-                                <DateTimePicker
-                                    value={targetDate ?? new Date()}
-                                    mode="date"
-                                    display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-                                    minimumDate={new Date()}
-                                    themeVariant="dark"
-                                    onChange={(_event: any, date?: Date) => {
-                                        if (Platform.OS === 'android') setShowDatePicker(false);
-                                        if (date) setTargetDate(date);
-                                    }}
-                                />
-                                {Platform.OS === 'ios' && (
-                                    <Pressable style={styles.dateConfirm} onPress={() => setShowDatePicker(false)}>
-                                        <Text style={styles.dateConfirmText}>Confirm Date</Text>
-                                    </Pressable>
-                                )}
-                            </View>
-                        )}
-                    </View>
-
-                    {/* Shared Goal Toggle */}
-                    <View style={styles.inputGroup}>
-                        <View style={styles.toggleRow}>
-                            <View style={styles.toggleLabelGroup}>
-                                <View style={styles.toggleTitleRow}>
-                                    <Users color="#10B981" size={16} />
-                                    <Text style={styles.label}>Shared Goal</Text>
-                                    <View style={styles.proBadge}>
-                                        <Text style={styles.proBadgeText}>PRO</Text>
-                                    </View>
-                                </View>
-                                <Text style={styles.toggleHint}>Invite friends to save together</Text>
-                            </View>
-                            <Switch
-                                value={isShared}
-                                onValueChange={handleSharedToggle}
-                                trackColor={{ false: '#374151', true: '#10B981' }}
-                                thumbColor={isShared ? '#FFFFFF' : '#9CA3AF'}
-                                ios_backgroundColor="#374151"
-                            />
-                        </View>
-                    </View>
-
-                    {/* Friend picker — only relevant once Shared Goal is on. The host
-                        owns the selected ids; on submit we send goal_invites + push. */}
-                    {isShared ? (
-                        <View style={styles.inputGroup}>
-                            <FriendPicker
-                                label="Invite friends to this goal"
-                                selectedUserIds={invitedFriendIds}
-                                onToggle={(uid) => setInvitedFriendIds((curr) =>
-                                    curr.includes(uid) ? curr.filter((x) => x !== uid) : [...curr, uid],
-                                )}
-                                emptyHint="No friends yet. You can still create the goal and share the invite code, or add friends from the Friends tab first."
-                            />
-                        </View>
-                    ) : null}
-
-                    {/* Create Button */}
-                    <Pressable
-                        style={[styles.button, loading && styles.buttonDisabled]}
-                        onPress={handleSubmit}
-                        disabled={loading}
-                    >
-                        {loading ? (
-                            <ActivityIndicator color="#000000" />
-                        ) : (
-                            <Text style={styles.buttonText}>
-                                {selectedEmoji} Create Goal
-                            </Text>
-                        )}
-                    </Pressable>
-                    </>)}
+                    ) : step === 'picker' ? renderPicker() : renderForm()}
                 </BottomSheetScrollView>
                 <KeyboardDoneBar nativeID={GOAL_INPUT_ACCESSORY_ID} />
             </BottomSheet>
@@ -401,7 +546,20 @@ const styles = StyleSheet.create({
     header: {
         flexDirection: 'row',
         justifyContent: 'space-between',
-        alignItems: 'center',
+        alignItems: 'flex-start',
+    },
+    formTitleGroup: {
+        flex: 1,
+        gap: 4,
+    },
+    backLink: {
+        marginBottom: 2,
+    },
+    backLinkText: {
+        fontSize: 13,
+        color: C.mint,
+        fontWeight: '500',
+        fontFamily: 'Inter_600SemiBold',
     },
     title: {
         fontSize: 22,
@@ -419,6 +577,73 @@ const styles = StyleSheet.create({
         fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
     },
+    // ── Template picker ────────────────────────────────────────────────────
+    categoryRow: {
+        gap: 8,
+        paddingVertical: 4,
+    },
+    categoryChip: {
+        paddingHorizontal: 16,
+        paddingVertical: 8,
+        borderRadius: 20,
+        backgroundColor: C.bg,
+        borderWidth: 1.5,
+        borderColor: C.hairline,
+    },
+    categoryChipSelected: {
+        borderColor: C.mint,
+        backgroundColor: 'rgba(16, 185, 129, 0.1)',
+    },
+    categoryChipText: {
+        fontSize: 14,
+        color: C.muted,
+        fontWeight: '500',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    categoryChipTextSelected: {
+        color: C.mint,
+    },
+    templateGrid: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 10,
+    },
+    templateChip: {
+        // 3 per row: (containerWidth - padding*2 - gap*2) / 3
+        // We use a flex-basis percentage approach; flexWrap handles the rest.
+        width: '30.5%',
+        aspectRatio: 1,
+        backgroundColor: C.bg,
+        borderRadius: RADIUS.card,
+        borderWidth: 1.5,
+        borderColor: C.hairline,
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 6,
+        paddingVertical: 12,
+        paddingHorizontal: 4,
+    },
+    templateEmoji: {
+        fontSize: 28,
+    },
+    templateName: {
+        fontSize: 12,
+        color: C.onSurface,
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+        textAlign: 'center',
+    },
+    scratchLink: {
+        alignItems: 'center',
+        paddingVertical: 8,
+    },
+    scratchLinkText: {
+        fontSize: 14,
+        color: C.muted,
+        fontFamily: 'Inter_400Regular',
+        textDecorationLine: 'underline',
+    },
+    // ── Goal form ──────────────────────────────────────────────────────────
     inputGroup: {
         gap: 8,
     },

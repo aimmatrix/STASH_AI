@@ -222,7 +222,17 @@ export function GoalProgressCard({
                     <Text style={[styles.remaining, styles.remainingDone]}>Fully funded</Text>
                 ) : (
                     <Text style={styles.remaining} translate={false}>
-                        {formatMoney(remaining, goalCurrency)} {translateUiString('to go')}
+                        {pct === 0
+                            ? `${formatMoney(remaining, goalCurrency)} ${translateUiString('to go')}`
+                            : pct < 10
+                                ? translateUiString("You've started — that's the hardest part 💪")
+                                : pct < 25
+                                    ? `${formatMoney(remaining, goalCurrency)} ${translateUiString('to go — building momentum')}`
+                                    : pct < 50
+                                        ? `${translateUiString('Quarter there already 🔥')} · ${formatMoney(remaining, goalCurrency)} ${translateUiString('to go')}`
+                                        : pct < 75
+                                            ? `${translateUiString('Over halfway!')} ${formatMoney(remaining, goalCurrency)} ${translateUiString('left')}`
+                                            : `${translateUiString('Nearly there — just')} ${formatMoney(remaining, goalCurrency)} ${translateUiString('to go 🎯')}`}
                     </Text>
                 )}
             </View>
@@ -239,8 +249,8 @@ export function GoalProgressCard({
                                 // Behind the line it was created on: name the new
                                 // number AND offer the other lever, so the card
                                 // isn't just telling them off.
-                                ? `${formatMoney(eventPace.perWeek, goalCurrency)}/${translateUiString('week now')} — ${translateUiString('or trim the target?')}`
-                                : `${formatMoney(eventPace.perWeek, goalCurrency)}/${translateUiString('week to make it')}`)
+                                ? `${formatMoney(eventPace.perWeek, goalCurrency)}/${translateUiString('week now')} — ${translateUiString('bump it up or push the date')}`
+                                : `${formatMoney(eventPace.perWeek, goalCurrency)}/${translateUiString("week — you're on it 🔥")}`)
                             // Inside the last week a per-week figure is theatre —
                             // it's just the remaining amount with extra steps.
                             : `${formatMoney(eventPace.remaining, goalCurrency)} ${translateUiString('to go before the day')}`}
