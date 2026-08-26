@@ -65,10 +65,16 @@ export function OnboardingSignupStep({
     cleanIntegerInput,
 }: Props) {
     const router = useRouter();
-    const { signUp, signInWithApple, signInWithGoogle } = useAuth();
+    const { signUp, signIn, signInWithApple, signInWithGoogle } = useAuth();
     const [busy, setBusy] = useState<null | 'email' | 'apple' | 'google'>(null);
     const [error, setError] = useState<string | null>(null);
     const [emailCorrection, setEmailCorrection] = useState<string | null>(null);
+    // Supabase "Confirm email" is ON in production (checked 2026-08-26): an
+    // email signUp creates the user but returns NO session until the link in
+    // the mail is clicked. The wall only opens on a session, so this state
+    // renders the "confirm your email" card; the button signs in with the
+    // password the user just typed once they've confirmed.
+    const [awaitingConfirm, setAwaitingConfirm] = useState(false);
 
     const parsedAge = parseInt(age, 10);
     const ageOk = !isNaN(parsedAge) && parsedAge >= 13 && parsedAge <= 120;
@@ -95,9 +101,11 @@ export function OnboardingSignupStep({
                 return;
             }
             void markSignUpOnce('email');
-            // Autoconfirm is on in production: the session lands via
-            // onAuthStateChange and the flow's advance effect moves past the
-            // wall. Nothing to navigate here.
+            // With autoconfirm the session lands via onAuthStateChange and the
+            // flow's advance effect opens the wall. With confirm-email ON there
+            // is no session yet — show the confirm card; the draft keeps every
+            // answer safe across an app switch to the mail client.
+            setAwaitingConfirm(true);
         } finally {
             setBusy(null);
         }
@@ -123,6 +131,55 @@ export function OnboardingSignupStep({
             setBusy(null);
         }
     };
+
+    const handleConfirmedLogin = async () => {
+        if (busy) return;
+        setError(null);
+        setBusy('email');
+        try {
+            const { error: signInError } = await signIn(email.trim(), password);
+            if (signInError) {
+                const msg = /confirm/i.test(signInError.message || '')
+                    ? 'Not confirmed yet — tap the link in the email first, then try again.'
+                    : signInError.message || 'Could not sign you in. Please try again.';
+                setError(msg);
+            }
+            // Success: the session lands via onAuthStateChange and the flow's
+            // advance effect opens the wall.
+        } finally {
+            setBusy(null);
+        }
+    };
+
+    if (awaitingConfirm) {
+        return (
+            <View style={{ gap: 16 }}>
+                <View style={styles.keepCard}>
+                    <ShieldCheck size={18} color={accent.light} />
+                    <View style={{ flex: 1 }}>
+                        <Text style={styles.keepTitle}>Check your email</Text>
+                        <Text style={styles.keepSub}>
+                            We sent a confirmation link to {email.trim()}. Your answers are saved on this
+                            device — nothing is lost while you go and tap it.
+                        </Text>
+                    </View>
+                </View>
+                {error ? <AuthError message={error} /> : null}
+                <AuthButton
+                    title={busy === 'email' ? 'Checking…' : 'I’ve confirmed it — continue'}
+                    onPress={() => void handleConfirmedLogin()}
+                    loading={busy === 'email'}
+                />
+                <Text
+                    style={styles.loginLink}
+                    onPress={() => { setAwaitingConfirm(false); setError(null); }}
+                    accessibilityRole="link"
+                >
+                    Wrong address? <Text style={styles.loginLinkAccent}>Go back</Text>
+                </Text>
+            </View>
+        );
+    }
 
     return (
         <View style={{ gap: 16 }}>

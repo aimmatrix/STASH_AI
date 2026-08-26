@@ -1312,8 +1312,18 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 ? (formData.other_primary_goal || 'Other')
                 : formData.primary_goal;
 
-            const pay_frequency = toDbPayFrequency(formData.pay_frequency);
-            const isIrregular = isIrregularFrequency(formData.pay_frequency);
+            // Lump-funded without a job: a termly/yearly/varies instalment must
+            // NEVER persist as a monthly pay_frequency — the income processor
+            // would re-add the whole instalment every month. Store it as
+            // irregular (no scheduled payday) and let stretch_horizon_days
+            // carry "make it last until the next lump".
+            const lumpOnly = incomeSources.includes('student_loan')
+                && !incomeSources.includes('job')
+                && formData.lump_cadence !== null
+                && formData.lump_cadence !== 'monthly';
+            const effectivePayFrequency = lumpOnly ? 'Irregular' : formData.pay_frequency;
+            const pay_frequency = toDbPayFrequency(effectivePayFrequency);
+            const isIrregular = isIrregularFrequency(effectivePayFrequency);
 
             // Format next_payday Date → 'YYYY-MM-DD' for Postgres DATE column,
             // from the LOCAL calendar parts — toISOString() shifts a local-
@@ -1326,6 +1336,18 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 : (formData.next_payday instanceof Date
                     ? toDateString(formData.next_payday)
                     : formData.next_payday);
+
+            // Lump-funded with a known future date: the stretch horizon spans
+            // to that date, so safe-to-spend divides by the real runway.
+            let effectiveStretchDays = formData.stretch_horizon_days;
+            if (lumpOnly && formData.lump_cadence !== 'varies' && formData.next_payday instanceof Date) {
+                const todayLocal = new Date();
+                todayLocal.setHours(0, 0, 0, 0);
+                const lumpDay = new Date(formData.next_payday);
+                lumpDay.setHours(0, 0, 0, 0);
+                const daysToLump = Math.round((lumpDay.getTime() - todayLocal.getTime()) / 86400000);
+                if (daysToLump >= 7 && daysToLump <= 200) effectiveStretchDays = daysToLump;
+            }
 
             // ── Step 0: Ensure profile row exists ────────────────────────────
             // transactions.user_id references profiles(id) ON DELETE CASCADE.
@@ -1434,7 +1456,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     working_days_only: isIrregular || isNonSalarySetup || isHourlySetup || appPayFrequency !== 'monthly'
                         ? false
                         : (regionCode === 'GB' || regionCode === 'EU'),
-                    stretch_horizon_days: formData.stretch_horizon_days ?? 30,
+                    stretch_horizon_days: effectiveStretchDays ?? 30,
                     // How money actually reaches this user. Drives payday-feature
                     // suppression and the AI's framing app-wide.
                     income_sources: incomeSources,

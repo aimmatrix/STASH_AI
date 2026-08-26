@@ -154,9 +154,12 @@ export function buildOnboardingPreview(input: OnboardingPreviewInput): Onboardin
     // monthly lump behaves like a payday.
     let framing: PreviewFraming;
     let targetDate: Date | null;
-    if (isLumpFunded && input.lumpCadence !== 'varies' && input.nextLumpDate instanceof Date) {
+    const lumpDateUsable =
+        input.nextLumpDate instanceof Date &&
+        startOfLocalDay(input.nextLumpDate).getTime() > today.getTime();
+    if (isLumpFunded && input.lumpCadence !== 'varies' && lumpDateUsable) {
         framing = input.lumpCadence === 'monthly' ? 'per_day_until_payday' : 'per_week_until_instalment';
-        targetDate = startOfLocalDay(input.nextLumpDate);
+        targetDate = startOfLocalDay(input.nextLumpDate as Date);
     } else if (hasPayday) {
         framing = 'per_day_until_payday';
         targetDate = startOfLocalDay(input.nextPayday as Date);
