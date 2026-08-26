@@ -14,13 +14,14 @@ import {
     Sparkles,
     Users,
 } from 'lucide-react-native';
-import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { FlatList, Modal, StyleSheet, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { useIsFocused } from '@react-navigation/native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { BackHandler, FlatList, StyleSheet, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { Pressable } from './Pressable';
 import type { FeatureTourMode } from '../lib/featureTour';
 import { Text } from './Text';
 
-export type FeatureTourCloseReason = 'completed' | 'skipped' | 'cta';
+export type FeatureTourCloseReason = 'completed' | 'skipped' | 'cta' | 'interrupted';
 
 export interface TourSlide {
     id: string;
@@ -159,6 +160,7 @@ export function buildTourSlides(mode: FeatureTourMode, taxRoute: string): TourSl
 
 export function FeatureTourModal({ visible, mode = 'whatsnew', taxRoute = '/region-tax', slides: slidesProp, onClose }: Props) {
     const router = useRouter();
+    const isFocused = useIsFocused();
     const { width } = useWindowDimensions();
     const [index, setIndex] = useState(0);
     const listRef = useRef<FlatList<TourSlide>>(null);
@@ -176,6 +178,29 @@ export function FeatureTourModal({ visible, mode = 'whatsnew', taxRoute = '/regi
         closedRef.current = true;
         onClose(reason, meta);
     }, [onClose]);
+
+    // This component used to be a native RN Modal. On iOS, presenting that
+    // modal while the launch splash / Face ID sheet was active could orphan a
+    // transparent modal window: its children disappeared but its window kept
+    // swallowing every dashboard tap. Keep the tour in the screen's React tree.
+    // Do NOT dismiss on AppState "inactive": Face ID causes that transition
+    // while the launch overlay still covers this screen, which would burn the
+    // one-time tour before the user saw it.
+    useEffect(() => {
+        if (!visible || isFocused) return;
+        closeOnce('interrupted');
+    }, [visible, isFocused, closeOnce]);
+
+    // RN Modal handled Android's hardware Back button for us. Preserve that
+    // user-driven dismissal now that the tour is an in-tree overlay.
+    useEffect(() => {
+        if (!visible || !isFocused) return;
+        const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+            closeOnce('skipped');
+            return true;
+        });
+        return () => sub.remove();
+    }, [visible, isFocused, closeOnce]);
 
     const handleMomentumEnd = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
         const page = Math.round(e.nativeEvent.contentOffset.x / Math.max(1, width));
@@ -200,8 +225,9 @@ export function FeatureTourModal({ visible, mode = 'whatsnew', taxRoute = '/regi
     const handleCta = useCallback((slide: TourSlide) => {
         if (!slide.route) return;
         closeOnce('cta', { slideId: slide.id, route: slide.route });
-        // Push after closing so the modal isn't left open under the new screen.
-        router.push(slide.route as never);
+        // Let the parent commit the overlay removal before navigation. A
+        // synchronous push here was the other route to an orphaned iOS modal.
+        setTimeout(() => router.push(slide.route as never), 0);
     }, [closeOnce, router]);
 
     const renderSlide = useCallback(({ item }: { item: TourSlide }) => (
@@ -233,14 +259,15 @@ export function FeatureTourModal({ visible, mode = 'whatsnew', taxRoute = '/regi
         </View>
     ), [width, handleCta]);
 
+    if (!visible) return null;
+
     return (
-        <Modal
-            visible={visible}
-            animationType="fade"
-            transparent={false}
-            onRequestClose={() => closeOnce('skipped')}
+        <View
+            style={styles.container}
+            accessibilityViewIsModal
+            onAccessibilityEscape={() => closeOnce('skipped')}
+            testID="feature-tour-overlay"
         >
-            <View style={styles.container}>
                 <View style={styles.topBar}>
                     <View style={styles.dots}>
                         {slides.map((s, i) => (
@@ -279,14 +306,15 @@ export function FeatureTourModal({ visible, mode = 'whatsnew', taxRoute = '/regi
                         )}
                     </Pressable>
                 </View>
-            </View>
-        </Modal>
+        </View>
     );
 }
 
 const styles = StyleSheet.create({
     container: {
-        flex: 1,
+        ...StyleSheet.absoluteFillObject,
+        zIndex: 10_000,
+        elevation: 10_000,
         backgroundColor: '#111827',
     },
     topBar: {

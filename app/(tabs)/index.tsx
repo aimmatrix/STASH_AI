@@ -5,7 +5,7 @@ import * as Haptics from 'expo-haptics';
 import { useRouter, type Href } from 'expo-router';
 import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Minus, Pencil, Plus, ScanLine, SlidersHorizontal, Target, Timer, TrendingUp, Upload, Wallet, WifiOff, X, Zap } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Animated, Dimensions, InteractionManager, Modal, RefreshControl, ScrollView, StyleSheet, View, type GestureResponderEvent } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Animated, AppState, Dimensions, InteractionManager, Modal, RefreshControl, ScrollView, StyleSheet, View, type GestureResponderEvent } from 'react-native';
 // Aliased to avoid colliding with RN's own `Animated` (already imported above,
 // used for pulseAnim) — reanimated drives the edit-mode widget layout/exit
 // transitions per the idiom already used in app/solon-call.tsx.
@@ -1082,8 +1082,9 @@ export default function DashboardScreen() {
   // shortly after the dashboard settles. Seen-state is DB-backed; see
   // lib/featureTour.ts.
   useEffect(() => {
-    if (!user) return;
+    if (!user || !isFocused) return;
     let cancelled = false;
+    let openTimer: ReturnType<typeof setTimeout> | null = null;
     (async () => {
       try {
         const mode = await resolvePendingTour(user.id);
@@ -1098,8 +1099,8 @@ export default function DashboardScreen() {
           const slides = mode === 'whatsnew'
             ? buildWhatsStashDoesSlides({ includeFreeCall })
             : null;
-          setTimeout(() => {
-            if (cancelled) return;
+          openTimer = setTimeout(() => {
+            if (cancelled || !isFocusedRef.current || AppState.currentState !== 'active') return;
             if (deferSecondaryPrompts()) return;
             tourVisibleRef.current = true;
             setTourSlides(slides);
@@ -1121,8 +1122,8 @@ export default function DashboardScreen() {
           void markWhatsNewSeen();
           return;
         }
-        setTimeout(() => {
-          if (cancelled) return;
+        openTimer = setTimeout(() => {
+          if (cancelled || !isFocusedRef.current || AppState.currentState !== 'active') return;
           if (deferSecondaryPrompts()) return;
           whatsNewVisibleRef.current = true;
           setWhatsNewSlides(slides);
@@ -1134,8 +1135,9 @@ export default function DashboardScreen() {
     })();
     return () => {
       cancelled = true;
+      if (openTimer) clearTimeout(openTimer);
     };
-  }, [user, deferSecondaryPrompts]);
+  }, [user, deferSecondaryPrompts, isFocused]);
 
   // One-shot read for the Solon dashboard card's "1 free call" badge. The card
   // itself is presentational; this drives only the badge. The authoritative gate
@@ -1242,7 +1244,12 @@ export default function DashboardScreen() {
     tourVisibleRef.current = false;
     setTourMode(null);
     setTourSlides(null);
-    void markTourSeen(user?.id, reason === 'skipped' ? 'dismissed' : 'acted');
+    // Focus can move while the splash / Face ID overlay still covers this
+    // screen (cold-start deep links are one example). Clear the overlay but do
+    // not consume a one-time tour the user never had a chance to see.
+    if (reason !== 'interrupted') {
+      void markTourSeen(user?.id, reason === 'skipped' ? 'dismissed' : 'acted');
+    }
     Analytics.featureTourClosed({
       reason,
       slide_id: meta?.slideId ?? null,
@@ -1256,7 +1263,9 @@ export default function DashboardScreen() {
     setWhatsNewSlides(null);
     // Always stamp the current version seen — this deck shouldn't reappear
     // until the next update, whether they finished it, skipped, or tapped in.
-    void markWhatsNewSeen();
+    // A focus interruption is different: the deck may still be underneath the
+    // launch/vault overlay, so preserve it for the next dashboard focus.
+    if (reason !== 'interrupted') void markWhatsNewSeen();
     Analytics.whatsNewClosed({
       reason,
       version: currentAppVersion(),
