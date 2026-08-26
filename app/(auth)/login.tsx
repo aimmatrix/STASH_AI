@@ -153,7 +153,10 @@ export default function LoginScreen() {
             <AuthFooter
                 prompt="New to Stash?"
                 action="Create an account"
-                onPress={() => router.replace('/(auth)/signup')}
+                // v5 deferred-auth: account creation lives at the END of the
+                // question flow, so "create an account" starts the questions.
+                // The standalone /signup screen stays for deep links only.
+                onPress={() => router.replace('/(auth)/onboarding')}
             />
         </AuthScreen>
     );

@@ -102,6 +102,19 @@ export const Analytics = {
       sources: props.sources,
       derived_mode: props.derived_mode,
     }),
+  // ── v5 deferred-auth funnel (2026-08-26) ──────────────────────────────────
+  // Signup moved to the END of onboarding; these fill in the pre-wall funnel.
+  // flow_version distinguishes the cohorts in PostHog — read install→sign_up
+  // as the primary metric and sign_up→activated as the quality guard-rail.
+  onboardingStepViewed: (props: { step: string; index: number; pre_auth: boolean }) =>
+    track('onboarding_step_viewed', { ...props, flow_version: 'v5_deferred_auth' }),
+  // The payoff screen: their number, computed on-device before any account.
+  onboardingRevealViewed: (props: { framing: string; has_rent: boolean; has_overdraft: boolean }) =>
+    track('onboarding_reveal_viewed', { ...props, flow_version: 'v5_deferred_auth' }),
+  // The wall itself.
+  signupPromptViewed: () => track('signup_prompt_viewed', { flow_version: 'v5_deferred_auth' }),
+  signupMethodSelected: (props: { method: 'email' | 'apple' | 'google' }) =>
+    track('signup_method_selected', { ...props, flow_version: 'v5_deferred_auth' }),
 
   // Income mode — `surface` is where the change was made ('onboarding' | 'profile' | 'catch_up_card').
   incomeModeChanged: (props: { from: string; to: string; surface: string }) =>

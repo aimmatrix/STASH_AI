@@ -1,0 +1,148 @@
+// lib/onboardingSteps.ts
+//
+// The onboarding step list, extracted from OnboardingFlow so the order and
+// the auth boundary are pure data that jest can assert on. v5 ("deferred
+// auth", 2026-08-26) moves the sign-up wall from before the questions to
+// after the reveal: everything in phase 'pre_auth' must run with NO session
+// and NO network — answers live only in the local draft until the user
+// chooses to keep them.
+//
+// Steps carry `field` when the formData key differs from the step id (the
+// Continue-button validation reads formData[field ?? id]; renaming an id
+// without this silently disables the button forever).
+
+import type { IncomeSource } from './incomeMode';
+
+export type StepPhase = 'pre_auth' | 'post_auth';
+
+export type OnboardingStep = {
+    id: string;
+    /** formData key validated/read for this step when it differs from `id`. */
+    field?: string;
+    phase: StepPhase;
+    title: string;
+    subtitle: string;
+    type: string;
+    options?: string[];
+    placeholder?: string;
+};
+
+/**
+ * Analytics tag carried on every onboarding event so the pre/post funnel
+ * comparison is unambiguous in PostHog.
+ */
+export const ONBOARDING_FLOW_VERSION = 'v5_deferred_auth';
+
+/**
+ * How lump-sum money arrives. Deliberately region-neutral: "monthly" covers
+ * SAAS and BAföG, "termly" covers SLC and US semester disbursements,
+ * "varies" covers family transfers — no country's funding body is ever
+ * named (39% of users are outside the UK).
+ */
+export type LumpCadence = 'monthly' | 'termly' | 'yearly' | 'varies';
+
+export function buildOnboardingSteps(ctx: {
+    incomeSources: IncomeSource[];
+    hasSession: boolean;
+}): OnboardingStep[] {
+    const steps: OnboardingStep[] = [
+        {
+            id: 'language',
+            phase: 'pre_auth',
+            title: 'Choose your language',
+            subtitle: 'Seven quick questions — no account needed yet. We’ll show you your number first.',
+            type: 'language_select',
+        },
+        {
+            id: 'focus',
+            field: 'primary_goal',
+            phase: 'pre_auth',
+            title: 'What are you trying to sort?',
+            subtitle: 'Pick the one that stings most. You can change it later.',
+            type: 'card_selection',
+            options: [
+                'Make it last until payday',
+                'Stop being surprised by bills',
+                'Save for something',
+                'Clear debt or an overdraft',
+                'Just see where it goes',
+            ],
+        },
+        {
+            id: 'money_sources',
+            phase: 'pre_auth',
+            title: 'How does money reach you?',
+            subtitle: 'No wrong answers — pick everything that applies.',
+            type: 'money_sources',
+        },
+        {
+            id: 'income_details',
+            phase: 'pre_auth',
+            title: 'When does it land, and how much?',
+            subtitle: 'This helps us predict your cash flow.',
+            type: 'custom_income',
+        },
+        {
+            id: 'standing',
+            phase: 'pre_auth',
+            title: 'What’s already spoken for?',
+            subtitle: 'Rent is the one that decides everything. The rest you can add later.',
+            type: 'standing',
+        },
+        {
+            id: 'reveal',
+            phase: 'pre_auth',
+            title: 'Here’s your number',
+            subtitle: '',
+            type: 'reveal',
+        },
+        {
+            id: 'signup',
+            phase: 'pre_auth',
+            title: 'Save it before you lose it',
+            subtitle: 'It’s been on this device only. An account keeps it, and lets Stash update it as things change.',
+            type: 'signup',
+        },
+        {
+            id: 'identity',
+            phase: 'post_auth',
+            title: 'How should we know you?',
+            subtitle: 'Pick a display name we can greet you with, and a username so friends can find you on Stash.',
+            type: 'identity',
+        },
+        {
+            id: 'smart_import',
+            phase: 'post_auth',
+            title: 'Want the real numbers?',
+            subtitle: 'Your plan is built from what you typed. Upload up to 3 months of bank statements (PDF or CSV) and Stash AI replaces the estimates with what actually happened.',
+            type: 'smart_import_upsell',
+        },
+    ];
+    return steps;
+}
+
+/** Index of the first post-auth step (the step after the signup wall). */
+export function firstPostAuthIndex(steps: OnboardingStep[]): number {
+    const i = steps.findIndex((s) => s.phase === 'post_auth');
+    return i === -1 ? steps.length : i;
+}
+
+/** -1 when the id is unknown — callers fall back to step 0. */
+export function indexOfStepId(steps: OnboardingStep[], id: string): number {
+    return steps.findIndex((s) => s.id === id);
+}
+
+/**
+ * Back-navigation guard: once a session exists, back must never walk from a
+ * post-auth step across the wall into pre-auth territory (the answers there
+ * are already persisted, and the signup step would render for a signed-in
+ * user).
+ */
+export function canGoBack(steps: OnboardingStep[], index: number, hasSession: boolean): boolean {
+    if (index <= 0) return false;
+    if (!hasSession) return true;
+    const prev = steps[index - 1];
+    const cur = steps[index];
+    if (cur?.phase === 'post_auth' && prev?.phase === 'pre_auth') return false;
+    return true;
+}

@@ -16,6 +16,8 @@ import { posthog } from '../lib/posthog';
 import { Analytics, trackSignUpIfNew } from '../lib/analytics';
 import { invalidate as invalidateSWRCache } from '../lib/cache/persistentCache';
 import { clearWidgetSnapshot } from '../lib/widgetSnapshot';
+import { hasSignedInBefore, markSignedIn } from '../lib/deviceHistory';
+import { clearDraft, claimDraft } from '../lib/onboardingDraft';
 
 const LAST_KNOWN_ONBOARDING_KEY = (userId: string) => `@stashai:last_known_onboarding:${userId}`;
 
@@ -90,8 +92,17 @@ function withTimeout<T>(promise: PromiseLike<T>, timeoutMs: number): Promise<T |
     });
 }
 
-// Hook to protect routes
-function useProtectedRoute(user: User | null, isLoading: boolean, hasCompletedOnboarding: boolean | null) {
+// Hook to protect routes.
+// `anonLanding` (deferred-auth onboarding, 2026-08-26): where a session-less
+// launch goes. A device that has NEVER signed in opens into the question flow;
+// one that has goes to login — so sign-out and session-restore timeouts never
+// dump a real user back into the questionnaire. null = still resolving.
+function useProtectedRoute(
+    user: User | null,
+    isLoading: boolean,
+    hasCompletedOnboarding: boolean | null,
+    anonLanding: '/(auth)/login' | '/(auth)/onboarding' | null,
+) {
     const segments = useSegments();
     const router = useRouter();
     const navigationState = useRootNavigationState();
@@ -119,8 +130,11 @@ function useProtectedRoute(user: User | null, isLoading: boolean, hasCompletedOn
         const inOnboarding = (segments as string[])[1] === 'onboarding';
 
         if (!user && !inAuthGroup) {
-            // Redirect to login if not authenticated
-            router.replace('/(auth)/login');
+            // Not authenticated: fresh devices land on the question flow
+            // (signup now sits at the END of onboarding), known devices on
+            // login. Wait for the flag rather than guessing.
+            if (anonLanding === null) return;
+            router.replace(anonLanding);
         } else if (user) {
             if (hasCompletedOnboarding === false) {
                 // Not completed, force them to onboarding page
@@ -128,13 +142,18 @@ function useProtectedRoute(user: User | null, isLoading: boolean, hasCompletedOn
                     router.replace('/(auth)/onboarding');
                 }
             } else if (hasCompletedOnboarding === true) {
-                // Completed, push them to dashboard if they are lost in the auth group
-                if (inAuthGroup) {
+                // Completed, push them to dashboard if they are lost in the
+                // auth group. NEVER while they are standing on the onboarding
+                // screen itself: the flow's own handleFinalSave flips the flag
+                // with two steps still to run (identity, smart_import), and
+                // this redirect used to race the celebration. Exit from
+                // onboarding is owned by onComplete.
+                if (inAuthGroup && !inOnboarding) {
                     router.replace('/(tabs)');
                 }
             }
         }
-    }, [user, segments, isLoading, hasCompletedOnboarding, navigationState?.key, router]);
+    }, [user, segments, isLoading, hasCompletedOnboarding, anonLanding, navigationState?.key, router]);
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -301,6 +320,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             // the user back through onboarding on a flaky network.
             if (completed !== null) {
                 setHasCompletedOnboarding(completed);
+                // Onboarding draft handoff — the ONLY place that knows
+                // (userId, completed) atomically. A returning user's device
+                // may hold someone's anonymous pre-signup answers; those must
+                // never be flushed onto an existing profile (and set_username
+                // has a 7-day cooldown a stray call would burn). completed
+                // unknown (timeout) → touch nothing; never destroy data on a
+                // flaky network.
+                if (completed === true) {
+                    void clearDraft();
+                } else {
+                    void claimDraft(nextUser.id);
+                }
             }
             if (options.waitForProfile) {
                 setIsLoading(false);
@@ -396,6 +427,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 // the install guard, so it can't double-count the email path.
                 if (_event === 'SIGNED_IN' && session?.user) {
                     void trackSignUpIfNew(session.user);
+                    // Durable device flag: future session-less launches go to
+                    // login, not back into the onboarding questionnaire.
+                    void markSignedIn();
                 }
 
                 applySession(session).catch((err) => {
@@ -415,7 +449,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         };
     }, [fetchProfileStatus, retryTick]);
 
-    useProtectedRoute(user, isLoading, hasCompletedOnboarding);
+    // Where a session-less launch lands — resolved once from durable device
+    // history. Defaults to login on storage failure (the safe wrong answer).
+    const [anonLanding, setAnonLanding] = useState<'/(auth)/login' | '/(auth)/onboarding' | null>(null);
+    useEffect(() => {
+        let mounted = true;
+        hasSignedInBefore()
+            .then((seen) => { if (mounted) setAnonLanding(seen ? '/(auth)/login' : '/(auth)/onboarding'); })
+            .catch(() => { if (mounted) setAnonLanding('/(auth)/login'); });
+        return () => { mounted = false; };
+    }, []);
+
+    useProtectedRoute(user, isLoading, hasCompletedOnboarding, anonLanding);
 
     // Mark the user "active" on every foreground (debounced in lib/lastActive),
     // so the server win-back ladder re-arms and dormancy is measured from the
@@ -568,6 +613,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // card-insights. Sweeps the whole `swr:v1:` namespace to also drop
         // any 'shared' (bankAccountId-keyed) entries.
         invalidateSWRCache('swr:v1:').catch(() => {});
+        // Drop any onboarding draft so the next person on this device never
+        // inherits this account's half-typed answers.
+        clearDraft().catch(() => {});
         await logOutRevenueCat();
         await supabase.auth.signOut();
     }, []);

@@ -5,6 +5,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, FileText, Lightbulb, Pencil, Sparkles } from 'lucide-react-native';
+import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, LayoutAnimation, Platform, ScrollView, StyleSheet, Switch, UIManager, View, findNodeHandle } from 'react-native';
 import { Pressable } from '../Pressable';
@@ -106,6 +107,18 @@ import { buildScoreBreakdown, confidenceLine, isProvisionalScan } from '../../li
 import { statementScoreFromAnalysis, type StatementAnalysisLike } from '../../lib/statementAnalysis';
 import { formatIsolatedAmount } from '../../lib/currencyBidi';
 import type { StatementScore } from '../../lib/statementScore';
+import {
+    buildOnboardingSteps,
+    canGoBack as canGoBackAcrossWall,
+    firstPostAuthIndex,
+    indexOfStepId,
+    type LumpCadence,
+} from '../../lib/onboardingSteps';
+import { clearDraft, migrateV2Draft, readDraft, writeDraft } from '../../lib/onboardingDraft';
+import { buildOnboardingPreview } from '../../lib/onboardingPreview';
+import { OnboardingSignupStep } from './steps/OnboardingSignupStep';
+import { OnboardingStandingStep } from './steps/OnboardingStandingStep';
+import { OnboardingRevealStep } from './steps/OnboardingRevealStep';
 
 
 // Enable LayoutAnimation on Android
@@ -114,87 +127,10 @@ if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental
 }
 
 // ─── Step Configuration ──────────────────────────────────────
-// ─── 5-step onboarding (down from 8) ─────────────────────────────────────────
-// Removed: gender, occupation, dependents — not needed to get started and
-// each extra step costs ~10 % of signups. Users can add details in Profile later.
-// Age is kept as it tailors budgeting advice to the user's life stage.
-type Step = {
-    id: string;
-    title: string;
-    subtitle: string;
-    type: string;
-    options?: string[];
-    placeholder?: string;
-};
-
-const STEPS: Step[] = [
-    {
-        id: 'language',
-        title: 'Choose your language',
-        subtitle: 'Stash and your AI assistant will use this language. You can change it later in Profile.',
-        type: 'language_select',
-    },
-    {
-        id: 'identity',
-        title: 'How should we know you?',
-        subtitle: 'Pick a display name we can greet you with, and a username so friends can find you on Stash.',
-        type: 'identity',
-    },
-    {
-        id: 'age',
-        title: 'How old are you?',
-        subtitle: 'This helps us tailor budgeting advice to your life stage.',
-        type: 'age_input',
-    },
-    {
-        id: 'money_sources',
-        title: 'How does money reach you?',
-        subtitle: 'No wrong answers — pick everything that applies.',
-        type: 'money_sources',
-    },
-    {
-        id: 'income_details',
-        title: 'Let\'s set up your money',
-        subtitle: 'This helps us predict your cash flow.',
-        type: 'custom_income',
-    },
-    {
-        id: 'living_situation',
-        title: 'What is your living situation?',
-        subtitle: 'Helps us estimate your essential costs.',
-        type: 'list_selection',
-        options: [
-            'Renting (Private)',
-            'Renting (Social)',
-            'Homeowner (Mortgage)',
-            'Homeowner (Outright)',
-            'Living with Family',
-            'Flatshare',
-            'Student Housing',
-            'Other',
-        ],
-    },
-    {
-        id: 'primary_goal',
-        title: 'What is your #1 financial goal?',
-        subtitle: 'We will prioritize this in your dashboard.',
-        type: 'card_selection',
-        options: [
-            'Saving Money',
-            'Build Emergency Fund',
-            'Save for a House',
-            'Clear Debt',
-            'Travel',
-            'Other',
-        ],
-    },
-    {
-        id: 'smart_import',
-        title: 'Smart Budget Generation',
-        subtitle: 'Skip the manual math. Upload your last 3 months of bank statements (PDF or CSV) and Stash AI will build your perfect budget and detect all subscriptions.',
-        type: 'smart_import_upsell',
-    },
-];
+// The step list lives in lib/onboardingSteps.ts (v5 deferred-auth order:
+// questions → reveal → SIGNUP → identity → statement) so the order and the
+// auth boundary are pure data jest can assert on. `field` maps a renamed
+// step id onto the formData key it validates/writes.
 
 // ─── SmartImportStep ────────────────────────────────────────────────────────
 interface SmartImportStepProps {
@@ -334,12 +270,6 @@ interface OnboardingFlowProps {
     initialData?: any;
 }
 
-// v2 bumped 2026-05-18: the step order changed when we folded
-// username/nickname collection into onboarding as the new step 0. Old saved
-// state would restore users on the wrong step, so we invalidate by changing
-// the key. Anything saved under the old key is forgotten — no migration.
-const ONBOARDING_STATE_KEY = 'onboarding_saved_state_v2';
-
 const ANALYSIS_ERROR_MESSAGES = {
     401: 'Your session has expired. Please sign out and sign back in.',
     402: 'Bank statement analysis requires a Pro subscription.',
@@ -385,7 +315,8 @@ function BudgetGeneratingLoader() {
 }
 
 export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps) {
-    const { user, refreshProfile } = useAuth();
+    const { user, refreshProfile, hasCompletedOnboarding } = useAuth();
+    const router = useRouter();
     const { refreshCurrency } = useCurrency();
     const { refresh: refreshIncomeMode } = useIncomeMode();
     const { language, setLanguage } = useLanguage();
@@ -423,6 +354,23 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         stretch_horizon_days: 30,
         stretch_horizon_unit: 'days' as StretchHorizonUnit,
         income_sources: [] as IncomeSource[],
+        // ── v5 deferred-auth fields ──────────────────────────────────────
+        // How lump-sum money arrives (student_loan chip). Region-neutral:
+        // monthly covers SAAS/BAföG, termly covers SLC/semester systems,
+        // varies covers family transfers. Never a funding body.
+        lump_cadence: null as LumpCadence | null,
+        // Arranged overdraft — a cushion, NEVER added to the balance.
+        has_overdraft: false,
+        overdraft_limit: '',
+        // Rent + up to 2 committed bills: the forecaster's fuel.
+        rent_amount: '',
+        rent_due_day: '',
+        rent_frequency: 'monthly' as 'weekly' | 'monthly' | 'termly' | 'yearly',
+        bills: [] as { name: string; amount: string; due_day: string }[],
+        // Signup-step fields (age moved here from its own screen).
+        signup_email: '',
+        signup_password: '',
+        terms_accepted: false,
         ...initialData,
     });
 
@@ -439,6 +387,13 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         }
         return t(key);
     };
+    // Step list — pure data from lib/onboardingSteps; keeping the STEPS name
+    // leaves the whole machinery below (progress, analytics, bounds) untouched.
+    const STEPS = React.useMemo(
+        () => buildOnboardingSteps({ incomeSources, hasSession: !!user }),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [incomeSources.join(','), user?.id]
+    );
     const rawIncomeAmount = parseFloat(formData.monthly_income) || 0;
     const setupAverageWeeklyHours = parseFloat(formData.average_weekly_hours) || 0;
     const isHourlySetup = !isNonSalarySetup && formData.income_pay_type === 'hourly';
@@ -588,38 +543,50 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         setClipboardOffer(null);
     }, [clipboardOffer]);
 
-    // Restore saved onboarding progress on mount (so phone timeout doesn't reset progress)
+    // Restore saved onboarding progress on mount (so phone timeout doesn't
+    // reset progress). v3 draft: owner-checked (a different signed-in user's
+    // draft is never restored) and keyed by step ID, so a reorder can never
+    // strand someone on a post-auth step without a session. Old v2 blobs are
+    // deleted, not translated — their raw stepIndex is meaningless here.
     useEffect(() => {
-        AsyncStorage.getItem(ONBOARDING_STATE_KEY).then(saved => {
-            if (!saved) return;
-            try {
-                const { stepIndex, savedFormData } = JSON.parse(saved);
-                if (typeof stepIndex === 'number' && stepIndex > 0) {
-                    setCurrentStepIndex(stepIndex);
-                }
-                if (savedFormData) {
-                    setFormData((prev: typeof formData) => ({
-                        ...prev,
-                        ...savedFormData,
-                        next_payday: savedFormData.next_payday ? new Date(savedFormData.next_payday) : prev.next_payday,
-                    }));
-                }
-            } catch { /* ignore corrupt state */ }
-        });
+        void (async () => {
+            await migrateV2Draft();
+            const draft = await readDraft(user?.id ?? null);
+            if (!draft) return;
+            const idx = indexOfStepId(STEPS, draft.stepId);
+            if (idx > 0) {
+                // Never restore INTO the post-auth phase without a session.
+                const boundary = firstPostAuthIndex(STEPS);
+                setCurrentStepIndex(user ? idx : Math.min(idx, boundary - 1));
+            }
+            const savedFormData = draft.data as Record<string, unknown>;
+            setFormData((prev: typeof formData) => ({
+                ...prev,
+                ...savedFormData,
+                next_payday: savedFormData.next_payday ? new Date(savedFormData.next_payday as string) : prev.next_payday,
+            }));
+        })();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
     // Persist onboarding progress whenever step changes. Debounced 400ms so a
     // synchronous JSON.stringify + AsyncStorage write doesn't fire on every
     // keystroke (formData churns per character) — the first-impression screen.
+    // Passwords never touch the draft: it outlives the process.
     useEffect(() => {
         const t = setTimeout(() => {
-            AsyncStorage.setItem(ONBOARDING_STATE_KEY, JSON.stringify({
-                stepIndex: currentStepIndex,
-                savedFormData: { ...formData, next_payday: formData.next_payday.toISOString() },
-            })).catch(() => {});
+            const { signup_password: _omit, ...safeData } = formData;
+            void writeDraft({
+                version: 3,
+                ownerUserId: user?.id ?? null,
+                stepId: STEPS[currentStepIndex]?.id ?? STEPS[0].id,
+                updatedAt: new Date().toISOString(),
+                data: { ...safeData, next_payday: formData.next_payday.toISOString() },
+            });
         }, 400);
         return () => clearTimeout(t);
-    }, [currentStepIndex, formData]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [currentStepIndex, formData, user?.id]);
 
     const [showPaywall, setShowPaywall] = useState(false);
     const [showEndPaywall, setShowEndPaywall] = useState(false);
@@ -770,6 +737,17 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [currentStepIndex, step]);
+
+    // Funnel: the VIEWED half of each step (completed fires in handleNext) —
+    // pre-wall drop-off is unreadable without it.
+    React.useEffect(() => {
+        const s = STEPS[currentStepIndex];
+        if (!s) return;
+        try {
+            Analytics.onboardingStepViewed({ step: s.id, index: currentStepIndex, pre_auth: s.phase === 'pre_auth' });
+        } catch { /* best-effort */ }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [currentStepIndex]);
 
     // Live username availability check (180ms debounce, cache hit short-
     // circuits). Mirrors the rules in components/UsernameGate.tsx so users
@@ -1152,11 +1130,57 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             setExpandedCard(null);
             return;
         }
+        // Once a session exists, back must never walk from a post-auth step
+        // across the wall into pre-auth territory (those answers are already
+        // persisted, and the signup step would render for a signed-in user).
+        if (!canGoBackAcrossWall(STEPS, currentStepIndex, !!user)) return;
         if (currentStepIndex > 0) {
             navDirection.current = 'back';
             setCurrentStepIndex(prev => prev - 1);
         }
     };
+
+    // ── The wall opens ────────────────────────────────────────────────────
+    // The instant a session lands while the user stands on the signup step,
+    // move them across the wall. The signup step renders IN PLACE (pushing a
+    // route would remount the flow and lose formData); this effect is the
+    // only forward path past it. Also fires a tiny idempotent core persist —
+    // id + language + currency only. The FULL save (handleFinalSave) stays at
+    // the very end: it flips has_completed_onboarding, which must not happen
+    // with identity + smart_import still to run.
+    useEffect(() => {
+        if (!user) return;
+        if (STEPS[currentStepIndex]?.type !== 'signup') return;
+        // Wait for the profile fetch: null = unknown. A RETURNING user who
+        // tapped "Continue with Apple" here (thinking it's signup) must go
+        // home with their existing profile untouched — never across the wall
+        // into identity/smart_import, and their anonymous draft is discarded
+        // by AuthContext's applySession.
+        if (hasCompletedOnboarding === null) return;
+        if (hasCompletedOnboarding === true) {
+            clearDraft().catch(() => {});
+            router.replace('/(tabs)');
+            return;
+        }
+        void (async () => {
+            try {
+                await supabase.from('profiles').upsert({ id: user.id }, { onConflict: 'id', ignoreDuplicates: true });
+                await supabase
+                    .from('profiles')
+                    .update({
+                        language: language ?? null,
+                        currency_code: formData.currency_code,
+                        currency_symbol: formData.currency_symbol,
+                        region_code: regionCodeForCurrency(formData.currency_code) ?? null,
+                    })
+                    .eq('id', user.id);
+            } catch { /* best-effort — handleFinalSave writes everything again */ }
+        })();
+        navDirection.current = 'forward';
+        scrollOnboardingToTop(true);
+        setCurrentStepIndex(firstPostAuthIndex(STEPS));
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [user?.id, hasCompletedOnboarding, currentStepIndex, STEPS]);
 
     const handleGeneratePlan = async () => {
         Keyboard.dismiss(); // Dismiss keyboard before showing loading/plan
@@ -1210,6 +1234,25 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             Alert.alert('Error', 'No user found. Please sign in again.');
             return;
         }
+
+        // ── Returning-user guard ──────────────────────────────────────────
+        // Anonymous pre-signup answers must NEVER be flushed onto a profile
+        // that already completed onboarding: set_username has a 7-day
+        // cooldown a stray call would burn, and the Starting Balance insert
+        // would corrupt a live wallet. Re-read the flag server-side rather
+        // than trusting local state; on any doubt, do nothing destructive.
+        try {
+            const { data: existing } = await supabase
+                .from('profiles')
+                .select('has_completed_onboarding')
+                .eq('id', activeUser.id)
+                .single();
+            if (existing?.has_completed_onboarding === true) {
+                await clearDraft();
+                router.replace('/(tabs)');
+                return;
+            }
+        } catch { /* profile row may not exist yet — that IS the new-user path */ }
 
         // ── Payday same-day check ─────────────────────────────────────────
         // If next_payday is today, ask whether pay has already landed so we
@@ -1485,6 +1528,62 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 }
             }
 
+            // ── Step 3b: rent + committed bills from the standing step ─────────
+            // Same recurring_payments shape as the AI-detected subs below, so
+            // the calendar's obligations feed and the balance forecaster see
+            // them on day one — this is the fuel the reveal ran on. Termly and
+            // yearly rent map to 'yearly' (nothing monthly-cycles a termly
+            // lump); the due day rolls to the next occurrence.
+            {
+                const standingRows: { user_id: string; name: string; amount: number; frequency: string; next_due_date: string; source: string; currency_code: string }[] = [];
+                const nextDueIso = (dueDay: number | null): string => {
+                    const base = new Date();
+                    base.setHours(0, 0, 0, 0);
+                    if (!dueDay || dueDay < 1 || dueDay > 31) {
+                        const d = new Date(base); d.setDate(d.getDate() + 14);
+                        return toDateString(d);
+                    }
+                    const clampDay = (y: number, m: number, day: number) =>
+                        new Date(y, m, Math.min(day, new Date(y, m + 1, 0).getDate()));
+                    let cand = clampDay(base.getFullYear(), base.getMonth(), dueDay);
+                    if (cand.getTime() <= base.getTime()) cand = clampDay(base.getFullYear(), base.getMonth() + 1, dueDay);
+                    return toDateString(cand);
+                };
+                const rentAmountNum = parseFloat(formData.rent_amount) || 0;
+                if (rentAmountNum > 0) {
+                    standingRows.push({
+                        user_id: activeUser!.id,
+                        name: 'Rent',
+                        amount: rentAmountNum,
+                        frequency: formData.rent_frequency === 'weekly' ? 'weekly'
+                            : formData.rent_frequency === 'monthly' ? 'monthly'
+                            : 'yearly',
+                        next_due_date: nextDueIso(parseInt(formData.rent_due_day, 10) || null),
+                        source: 'onboarding',
+                        currency_code: formData.currency_code,
+                    });
+                }
+                for (const bill of (formData.bills as { name: string; amount: string; due_day: string }[])) {
+                    const amountNum = parseFloat(bill.amount) || 0;
+                    if (amountNum > 0 && bill.name.trim()) {
+                        standingRows.push({
+                            user_id: activeUser!.id,
+                            name: bill.name.trim(),
+                            amount: amountNum,
+                            frequency: 'monthly',
+                            next_due_date: nextDueIso(parseInt(bill.due_day, 10) || null),
+                            source: 'onboarding',
+                            currency_code: formData.currency_code,
+                        });
+                    }
+                }
+                if (standingRows.length > 0) {
+                    await supabase
+                        .from('recurring_payments')
+                        .upsert(standingRows, { onConflict: 'user_id,name', ignoreDuplicates: true });
+                }
+            }
+
             // ── Step 4: Save AI-detected subscriptions from smart import ────────
             const selectedImportedSubscriptions = importedSubscriptions.filter(sub => sub.keep !== false);
             if (selectedImportedSubscriptions.length > 0) {
@@ -1537,7 +1636,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             }
 
             // Clear saved onboarding progress on completion
-            AsyncStorage.removeItem(ONBOARDING_STATE_KEY).catch(() => {});
+            clearDraft().catch(() => {});
 
             // Pull the new username/nickname into AuthContext so screens that
             // read useAuth().username (chat header, friend search) see the
@@ -1621,9 +1720,23 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
 
     const currentStep = STEPS[currentStepIndex];
     const isStepValid = () => {
-        const val = formData[currentStep.id];
+        // `field` maps a renamed step id (focus) onto the formData key it
+        // validates (primary_goal) — without it the Continue button silently
+        // disables forever.
+        const stepField = currentStep.field ?? currentStep.id;
+        const val = formData[stepField];
         if (currentStep.type === 'smart_import_upsell') return true;
         if (currentStep.type === 'language_select') return true;
+        if (currentStep.type === 'reveal') return true;
+        // The signup step owns its CTAs; the generic footer Next is hidden.
+        if (currentStep.type === 'signup') return !!user;
+
+        if (currentStep.type === 'standing') {
+            if (!formData.living_situation) return false;
+            // Overdraft amount only required once the toggle is on.
+            if (formData.has_overdraft && !(parseFloat(formData.overdraft_limit) > 0)) return false;
+            return true;
+        }
 
         if (currentStep.type === 'identity') {
             const nickname = (formData.nickname ?? '').trim();
@@ -1655,12 +1768,16 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             );
             const incomeOK = (isNonSalarySetup || isIrregular || rawIncomeAmount > 0) && hourlyOK;
             const paydayOK = isIrregular || formData.next_payday instanceof Date;
-            return incomeOK && parseFloat(formData.current_balance) >= 0 && paydayOK;
+            // Lump-funded (student_loan chip): the cadence chips replace any
+            // funding-body question — an answer is required so the reveal
+            // knows whether a countdown is honest.
+            const cadenceOK = !incomeSources.includes('student_loan') || formData.lump_cadence !== null;
+            return incomeOK && parseFloat(formData.current_balance) >= 0 && paydayOK && cadenceOK;
         }
 
         if (currentStep.type === 'card_selection' || currentStep.type === 'list_selection') {
             if (!val) return false;
-            if (val === 'Other' && !formData[`other_${currentStep.id}`]) return false;
+            if (val === 'Other' && !formData[`other_${stepField}`]) return false;
             return true;
         }
 
@@ -1722,8 +1839,70 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         }
     };
 
+    // The reveal's view model — pure, on-device, recomputed as answers change.
+    // Only built once the user is standing on (or past) the reveal so earlier
+    // steps never pay for it.
+    const revealPreview = React.useMemo(() => {
+        if (currentStep.type !== 'reveal' && currentStep.type !== 'signup') return null;
+        try {
+            return buildOnboardingPreview({
+                currencyCode: formData.currency_code,
+                currencySymbol: formData.currency_symbol,
+                currentBalance: parseFloat(formData.current_balance) || 0,
+                overdraftLimit: formData.has_overdraft ? (parseFloat(formData.overdraft_limit) || 0) : 0,
+                incomeSources,
+                payFrequency: formData.pay_frequency,
+                nextPayday: formData.next_payday instanceof Date ? formData.next_payday : null,
+                monthlyIncome: setupMonthlyIncome,
+                perPeriodIncome: setupPaycheckAmount,
+                lumpCadence: incomeSources.includes('student_loan') ? formData.lump_cadence : null,
+                nextLumpDate: formData.next_payday instanceof Date ? formData.next_payday : null,
+                stretchHorizonDays: formData.stretch_horizon_days || 30,
+                livingSituation: formData.living_situation || '',
+                rent: parseFloat(formData.rent_amount) > 0
+                    ? {
+                        amount: parseFloat(formData.rent_amount),
+                        dueDay: parseInt(formData.rent_due_day, 10) || null,
+                        frequency: formData.rent_frequency,
+                    }
+                    : null,
+                bills: (formData.bills as { name: string; amount: string; due_day: string }[])
+                    .filter((b) => parseFloat(b.amount) > 0)
+                    .map((b) => ({
+                        name: b.name,
+                        amount: parseFloat(b.amount),
+                        dueDay: parseInt(b.due_day, 10) || null,
+                        frequency: 'monthly' as const,
+                    })),
+                primaryGoal: formData.primary_goal || '',
+            });
+        } catch {
+            return null; // the reveal degrades to a plain continue, never a crash
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [currentStep.type, formData, incomeSources.join(','), setupMonthlyIncome, setupPaycheckAmount]);
+
+    // Reveal funnel: fire once per arrival on the payoff screen.
+    const revealTracked = useRef(false);
+    useEffect(() => {
+        if (currentStep.type === 'reveal' && revealPreview && !revealTracked.current) {
+            revealTracked.current = true;
+            try {
+                Analytics.onboardingRevealViewed({
+                    framing: revealPreview.framing,
+                    has_rent: revealPreview.committedBeforeTarget > 0,
+                    has_overdraft: revealPreview.overdraftNote !== null,
+                });
+            } catch { /* best-effort */ }
+        }
+        if (currentStep.type === 'signup' && !user) {
+            try { Analytics.signupPromptViewed(); } catch { /* best-effort */ }
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [currentStep.type]);
+
     const renderInput = () => {
-        const val = formData[currentStep.id];
+        const val = formData[currentStep.field ?? currentStep.id];
 
         switch (currentStep.type) {
             case 'identity':
@@ -1857,7 +2036,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                     val === option && styles.cardButtonSelected,
                                     pressed && styles.pressed,
                                 ]}
-                                onPress={() => selectAndAdvance(currentStep.id, option)}
+                                onPress={() => selectAndAdvance(currentStep.field ?? currentStep.id, option)}
                             >
                                 <Text
                                     style={[
@@ -1876,8 +2055,8 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                     style={styles.underlinedInput}
                                     placeholder="Tell us more..."
                                     placeholderTextColor="#666"
-                                    value={formData[`other_${currentStep.id}`]}
-                                    onChangeText={(text) => updateField(`other_${currentStep.id}`, text)}
+                                    value={formData[`other_${currentStep.field ?? currentStep.id}`]}
+                                    onChangeText={(text) => updateField(`other_${currentStep.field ?? currentStep.id}`, text)}
                                     autoFocus
                                     returnKeyType="done"
                                     inputAccessoryViewID="onboardingInput"
@@ -1937,7 +2116,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                     val === option && styles.listItemSelected,
                                     pressed && styles.pressedRow,
                                 ]}
-                                onPress={() => selectAndAdvance(currentStep.id, option)}
+                                onPress={() => selectAndAdvance(currentStep.field ?? currentStep.id, option)}
                             >
                                 <Text
                                     style={[
@@ -1956,8 +2135,8 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                     style={[styles.underlinedInput, { fontSize: 18 }]}
                                     placeholder="Tell us more..."
                                     placeholderTextColor="#666"
-                                    value={formData[`other_${currentStep.id}`]}
-                                    onChangeText={(text) => updateField(`other_${currentStep.id}`, text)}
+                                    value={formData[`other_${currentStep.field ?? currentStep.id}`]}
+                                    onChangeText={(text) => updateField(`other_${currentStep.field ?? currentStep.id}`, text)}
                                     autoFocus
                                     returnKeyType="done"
                                     inputAccessoryViewID="onboardingInput"
@@ -2043,6 +2222,49 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     </View>
                 );
 
+            case 'standing':
+                return (
+                    <OnboardingStandingStep
+                        currencySymbol={formData.currency_symbol}
+                        hasOverdraft={formData.has_overdraft}
+                        overdraftLimit={formData.overdraft_limit}
+                        livingSituation={formData.living_situation}
+                        rentAmount={formData.rent_amount}
+                        rentDueDay={formData.rent_due_day}
+                        rentFrequency={formData.rent_frequency}
+                        bills={formData.bills}
+                        onChange={updateField}
+                        cleanDecimalInput={cleanDecimalInput}
+                        cleanIntegerInput={cleanIntegerInput}
+                    />
+                );
+
+            case 'reveal':
+                return revealPreview ? (
+                    <OnboardingRevealStep
+                        preview={revealPreview}
+                        currencySymbol={formData.currency_symbol}
+                    />
+                ) : (
+                    <Text style={styles.subtitle}>
+                        Add a balance or some income on the earlier steps and your number appears here.
+                    </Text>
+                );
+
+            case 'signup':
+                return (
+                    <OnboardingSignupStep
+                        age={formData.age}
+                        email={formData.signup_email}
+                        password={formData.signup_password}
+                        termsAccepted={formData.terms_accepted}
+                        preview={revealPreview}
+                        currencySymbol={formData.currency_symbol}
+                        onChange={updateField}
+                        cleanIntegerInput={cleanIntegerInput}
+                    />
+                );
+
             case 'custom_income':
                 return (
                     <View style={{ gap: 32 }}>
@@ -2081,6 +2303,41 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 ))}
                             </ScrollView>
                         </View>
+
+                        {/* Lump-sum cadence — replaces any funding-body question.
+                            Region-neutral by design (39% of users are outside the
+                            UK): monthly covers SAAS/BAföG, termly covers SLC and
+                            semester systems, "it varies" covers family transfers.
+                            The answer decides whether the reveal shows an honest
+                            countdown or the Runway horizon. */}
+                        {incomeSources.includes('student_loan') && (
+                            <View>
+                                <Text style={styles.fieldLabel}>How often does it land?</Text>
+                                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+                                    {([
+                                        { key: 'monthly', label: 'Every month' },
+                                        { key: 'termly', label: 'Each term or semester' },
+                                        { key: 'yearly', label: 'Once a year' },
+                                        { key: 'varies', label: 'It varies' },
+                                    ] as { key: LumpCadence; label: string }[]).map((option) => {
+                                        const selected = formData.lump_cadence === option.key;
+                                        return (
+                                            <Pressable
+                                                key={option.key}
+                                                style={[styles.cadenceChip, selected && styles.cadenceChipSelected]}
+                                                onPress={() => updateField('lump_cadence', option.key)}
+                                                accessibilityRole="button"
+                                                accessibilityState={{ selected }}
+                                            >
+                                                <Text style={[styles.cadenceChipText, selected && styles.cadenceChipTextSelected]}>
+                                                    {option.label}
+                                                </Text>
+                                            </Pressable>
+                                        );
+                                    })}
+                                </View>
+                            </View>
+                        )}
 
                         {!isNonSalarySetup && (
                             <View>
@@ -2732,7 +2989,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     return (
         <View style={styles.container}>
             <LinearGradient
-                colors={['#111827', '#111827']}
+                colors={['#0b1220', '#0b1220']}
                 style={styles.container}
             >
                 {/* Header / Progress */}
@@ -2785,7 +3042,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             {/* Greet by name right after the identity step — the
                                 fragments keep the static copy translatable while
                                 the name passes through untouched. */}
-                            {currentStep.id === 'age' && (formData.nickname ?? '').trim() !== '' && (
+                            {currentStep.id === 'smart_import' && (formData.nickname ?? '').trim() !== '' && (
                                 <Text style={styles.greeting}>
                                     {'Nice to meet you, '}{(formData.nickname as string).trim()}{' 👋'}
                                 </Text>
@@ -2826,17 +3083,17 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 styles.navButton,
                                 styles.backButton,
                                 pressed && styles.pressed,
-                                (currentStepIndex === 0 && step === 'form') && styles.hidden,
+                                ((currentStepIndex === 0 || !canGoBackAcrossWall(STEPS, currentStepIndex, !!user)) && step === 'form') && styles.hidden,
                             ]}
                             onPress={handleBack}
-                            disabled={currentStepIndex === 0 && step === 'form'}
+                            disabled={(currentStepIndex === 0 || !canGoBackAcrossWall(STEPS, currentStepIndex, !!user)) && step === 'form'}
                             hitSlop={12}
                          accessibilityRole="button" accessibilityLabel="Go back to previous step">
                             <ChevronLeft size={24} color="#10B981" />
                         </Pressable>
                     )}
 
-                    {!analyzing && (step === 'form' || aiBudget) && (
+                    {!analyzing && (step === 'form' || aiBudget) && currentStep.type !== 'signup' && (
                         <Pressable
                             style={({ pressed }) => [
                                 styles.navButton,
@@ -2941,7 +3198,9 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#111827', // Pure Black
+        // Navy screen surface from constants/designTokens — the auth screens
+        // already use it, and the signup step now renders inside this flow.
+        backgroundColor: '#0b1220',
     },
     header: {
         paddingHorizontal: 24,
@@ -3738,6 +3997,22 @@ const styles = StyleSheet.create({
     paywallDismissButton: {
         paddingVertical: 12,
     },
+    cadenceChip: {
+        height: 42,
+        paddingHorizontal: 15,
+        borderRadius: 21,
+        backgroundColor: '#1F2937',
+        borderWidth: 1,
+        borderColor: 'rgba(148,163,184,0.10)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    cadenceChipSelected: {
+        backgroundColor: 'rgba(16,185,129,0.12)',
+        borderColor: 'rgba(16,185,129,0.20)',
+    },
+    cadenceChipText: { fontSize: 13, fontWeight: '500', color: '#8493a8' },
+    cadenceChipTextSelected: { color: '#34d399', fontWeight: '600' },
     paywallDismissText: {
         color: '#666',
         fontSize: 14,
