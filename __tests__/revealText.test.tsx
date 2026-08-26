@@ -63,6 +63,32 @@ describe('RevealText', () => {
         expect(queryByLabelText(SENTENCE)).toBeNull();
     });
 
+    it('keeps line breaks — a bulleted reply must not collapse into one row', () => {
+        const listy = 'Three things:\n- Rent is due\n- Netflix renewed\n- You are £40 up';
+        const { UNSAFE_root, getByLabelText } = render(
+            <RevealText text={listy} lineHeight={23} animate />,
+        );
+        // One row per line, so the list still reads as a list.
+        const { View } = require('react-native');
+        const rows = UNSAFE_root.findAllByType(View).filter(
+            (n: { props: { style?: { flexWrap?: string } } }) => n.props.style?.flexWrap === 'wrap',
+        );
+        expect(rows.length).toBe(4);
+        // And the label a screen reader gets is still the untouched original.
+        expect(getByLabelText(listy)).toBeTruthy();
+    });
+
+    it('gives a blank line its own height instead of swallowing it', () => {
+        const { UNSAFE_root } = render(
+            <RevealText text={'First para.\n\nSecond para.'} lineHeight={23} animate />,
+        );
+        const { View } = require('react-native');
+        const gaps = UNSAFE_root.findAllByType(View).filter(
+            (n: { props: { style?: { height?: number } } }) => n.props.style?.height === 23,
+        );
+        expect(gaps.length).toBe(1);
+    });
+
     it('does not strand a trailing space on a one-word reply', () => {
         const { UNSAFE_root } = render(
             <RevealText text="Done." lineHeight={23} animate />,

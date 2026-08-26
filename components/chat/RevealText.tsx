@@ -81,7 +81,13 @@ export function RevealText({
     const reduceMotion = useReducedMotion();
 
     // Split once per text change, not per render: a long chat re-renders often.
-    const words = useMemo(() => text.split(' '), [text]);
+    //
+    // Lines first, THEN words. The first version split on spaces alone, which
+    // silently ate every line break: a bulleted or multi-paragraph reply became
+    // one run-on wrapped row. That was real enough that the proxy was told to
+    // stop emitting lists (ded5cb1a) — a prompt working around a renderer bug.
+    // Handling it here is what lets that constraint be relaxed again.
+    const lines = useMemo(() => text.split('\n'), [text]);
 
     // Static path. Also the honest answer for "Reduce Motion" — the setting
     // means no motion, not less of it — and it keeps a single Text node, so
@@ -90,29 +96,48 @@ export function RevealText({
         return <Text style={style}>{text}</Text>;
     }
 
+    // Runs across the whole reply, not per line, so the cascade keeps one
+    // rhythm over a line break instead of restarting on each row.
+    let wordIndex = 0;
+
     return (
         // The word boxes are a layout detail, not something a screen reader
         // should ever walk through one fragment at a time.
-        <View
-            style={{ flexDirection: 'row', flexWrap: 'wrap' }}
-            accessible
-            accessibilityLabel={text}
-        >
-            {words.map((word, i) => (
-                <View key={`${i}-${word}`} style={{ overflow: 'hidden' }}>
-                    <Animated.Text
-                        entering={makeEnter(
-                            Math.min(i * STEP_MS, CAP_MS),
-                            // 1.4x clears the box with room to spare, so a
-                            // descender never shows before the word travels.
-                            lineHeight * 1.4,
-                        )}
-                        style={style}
+        <View accessible accessibilityLabel={text}>
+            {lines.map((line, li) => {
+                // A blank line is a paragraph gap and has to keep its height.
+                if (line === '') {
+                    return <View key={`gap-${li}`} style={{ height: lineHeight }} />;
+                }
+                const words = line.split(' ');
+                return (
+                    <View
+                        key={`line-${li}`}
+                        style={{ flexDirection: 'row', flexWrap: 'wrap' }}
                     >
-                        {i < words.length - 1 ? `${word} ` : word}
-                    </Animated.Text>
-                </View>
-            ))}
+                        {words.map((word, wi) => {
+                            const delay = Math.min(wordIndex * STEP_MS, CAP_MS);
+                            wordIndex += 1;
+                            return (
+                                <View key={`${wi}-${word}`} style={{ overflow: 'hidden' }}>
+                                    <Animated.Text
+                                        entering={makeEnter(
+                                            delay,
+                                            // 1.4x clears the box with room to
+                                            // spare, so a descender never shows
+                                            // before the word travels.
+                                            lineHeight * 1.4,
+                                        )}
+                                        style={style}
+                                    >
+                                        {wi < words.length - 1 ? `${word} ` : word}
+                                    </Animated.Text>
+                                </View>
+                            );
+                        })}
+                    </View>
+                );
+            })}
         </View>
     );
 }
