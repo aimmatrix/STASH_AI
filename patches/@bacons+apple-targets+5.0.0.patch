@@ -1,0 +1,22 @@
+diff --git a/node_modules/@bacons/apple-targets/ios/ExtensionStorageModule.swift b/node_modules/@bacons/apple-targets/ios/ExtensionStorageModule.swift
+index 56a949b..7f34724 100644
+--- a/node_modules/@bacons/apple-targets/ios/ExtensionStorageModule.swift
++++ b/node_modules/@bacons/apple-targets/ios/ExtensionStorageModule.swift
+@@ -9,7 +9,7 @@ public class ExtensionStorageModule: Module {
+             UserDefaults(suiteName: suiteName)?.removeObject(forKey: forKey)
+         }
+         
+-        Function("reloadWidget") { (timeline: String?) in
++        AsyncFunction("reloadWidget") { (timeline: String?) in
+             if let timeline = timeline {
+                 WidgetCenter.shared.reloadTimelines(ofKind: timeline)
+             } else {
+@@ -17,7 +17,7 @@ public class ExtensionStorageModule: Module {
+             }
+         }
+         
+-        Function("reloadControls") { (kind: String?) in
++        AsyncFunction("reloadControls") { (kind: String?) in
+             if #available(iOS 18.0, *) {
+                 if let kind = kind {
+                     ControlCenter.shared.reloadControls(ofKind: kind)

@@ -302,4 +302,20 @@ describe('key sync with notificationService', () => {
         expect(m).not.toBeNull();
         expect(widget).toContain(`'${m![1]}'`);
     });
+
+    it('keeps WidgetKit reloads off the JS thread without weakening sign-out deletion', () => {
+        const nativeModule = fs.readFileSync(path.join(
+            __dirname, '..', 'node_modules', '@bacons', 'apple-targets', 'ios', 'ExtensionStorageModule.swift',
+        ), 'utf8');
+
+        // Storage mutations complete first, then the expensive WidgetKit work
+        // moves onto Expo's background queue. In particular, remove must stay
+        // synchronous so sign-out cannot return while old account data remains.
+        expect(nativeModule).toMatch(/^\s*Function\("setString"\)/m);
+        expect(nativeModule).toMatch(/^\s*Function\("remove"\)/m);
+        expect(nativeModule).toMatch(/^\s*AsyncFunction\("reloadWidget"\)/m);
+        expect(nativeModule).not.toMatch(/^\s*Function\("reloadWidget"\)/m);
+        // Reads stay synchronous because callers need the returned value.
+        expect(nativeModule).toMatch(/^\s*Function\("get"\)/m);
+    });
 });
