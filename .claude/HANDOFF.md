@@ -33,9 +33,11 @@ tsc 0 · lint 0 errors · jest 241 suites / 3614 tests.
    "Stretch / day" translations (they read "stretch goal"; stretch mode = make money last).
    Human-review flagged: age/Terms consent copy, Pro-subscription error, overdraft +
    accommodation + line-down reveal copy (money guidance), all 7 langs.
-3. **USER: Supabase Auth → URL Configuration → Redirect URLs: add `stashai://confirm-email`**
-   (classifier blocks Claude reading the access token). Until then the email link falls back
-   to the site URL; the persisted confirm card still prevents the back-to-signup dead end.
+3. ~~stashai://confirm-email redirect URL~~ **DONE** (via Chrome + dashboard, verified in the
+   allow-list). DISCOVERY: `stashai://reset-password` was NEVER on the list (only
+   auth-callback was) — yet forgot-password.tsx sends `redirectTo: 'stashai://reset-password'`,
+   so the magic-link reset path falls back to the Site URL today. **USER: add
+   `stashai://reset-password` on the same page** (classifier blocked Claude typing it).
 4. **EAS build — BLOCKED on the voice/chat session landing**: EAS uploads the working tree
    INCLUDING uncommitted changes, and this tree holds that session's half-done client files.
    Do NOT build until their batch is committed/reverted. (check:env production is now GREEN —
