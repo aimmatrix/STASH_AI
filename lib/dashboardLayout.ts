@@ -292,23 +292,211 @@ export async function fetchRemoteLayout(userId: string | null): Promise<RemoteLa
   }
 }
 
+// ── Reliable remote sync: retry + "dirty" fallback ──────────────────────────
+// A bare fire-and-forget write (the old behaviour) silently drops a failed
+// sync: the layout looks saved on THIS device but never reaches the profile
+// row, so another device/reinstall never sees it. saveRemoteLayout now:
+//   1. Retries a failed write up to 2 more times with backoff (1s, 5s).
+//   2. Collapses concurrent calls to the LATEST layout only — a user who
+//      toggles three widgets in a row while offline should end up with one
+//      write of the final state, not a replay of three stale intermediates.
+//   3. If every retry fails, persists the layout to AsyncStorage as "dirty"
+//      so it gets re-attempted on the next app start (see
+//      flushDirtyRemoteLayout, called from useDashboardLayout's load()) or
+//      the next persist() call, instead of being lost.
+
+const DASHBOARD_LAYOUT_DIRTY_VERSION = 1;
+
+function dirtyStorageKey(userId: string | null): string {
+  return `dashboard_layout_dirty_v${DASHBOARD_LAYOUT_DIRTY_VERSION}:${userId ?? 'anon'}`;
+}
+
+interface DirtyRemoteLayout {
+  layout: DashboardLayout;
+  /** epoch ms — informational only; presence of the record is itself the guard. */
+  updatedAt: number;
+}
+
+function isDirtyRemoteLayoutShape(v: unknown): v is { layout: unknown; updatedAt: unknown } {
+  return typeof v === 'object' && v !== null && 'layout' in v && 'updatedAt' in v;
+}
+
+async function readDirtyRemoteLayout(userId: string | null): Promise<DirtyRemoteLayout | null> {
+  try {
+    const raw = await AsyncStorage.getItem(dirtyStorageKey(userId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    if (
+      !isDirtyRemoteLayoutShape(parsed) ||
+      !isLayoutShape(parsed.layout) ||
+      typeof parsed.updatedAt !== 'number'
+    ) {
+      return null;
+    }
+    return {
+      layout: {
+        order: resolveOrder(parsed.layout.order as DashboardWidgetId[]),
+        hidden: sanitizeHidden(parsed.layout.hidden as DashboardWidgetId[]),
+      },
+      updatedAt: parsed.updatedAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function writeDirtyRemoteLayout(
+  userId: string | null,
+  dirty: DirtyRemoteLayout,
+): Promise<void> {
+  try {
+    await AsyncStorage.setItem(dirtyStorageKey(userId), JSON.stringify(dirty));
+  } catch {
+    // best-effort; worst case we just retry from scratch next persist() call
+  }
+}
+
+async function clearDirtyRemoteLayout(userId: string | null): Promise<void> {
+  try {
+    await AsyncStorage.removeItem(dirtyStorageKey(userId));
+  } catch {
+    // best-effort
+  }
+}
+
 /**
- * saveRemoteLayout — best-effort persist to profiles.dashboard_layout (cross-device).
+ * getDirtyRemoteLayout — true when a previous remote write for this user
+ * failed after all retries and hasn't been confirmed synced since.
  *
- * No-op without a signed-in user. Never throws — a failed sync just means the layout
- * stays on this device until the next successful save.
+ * Exported so the cross-device reconcile in useDashboardLayout's load() can
+ * refuse to let a stale server copy clobber a local layout that is known to
+ * be NEWER than the server (that's exactly what a dirty record means).
+ */
+export async function getDirtyRemoteLayout(userId: string | null): Promise<DashboardLayout | null> {
+  const dirty = await readDirtyRemoteLayout(userId);
+  return dirty ? dirty.layout : null;
+}
+
+/**
+ * flushDirtyRemoteLayout — re-queues a previously-failed write.
+ *
+ * Call on app start (load()). If the process was killed before a retry could
+ * run, the failure would otherwise sit in AsyncStorage forever. Fire-and-forget:
+ * saveRemoteLayout does its own retry/backoff and re-marks dirty on failure.
+ * Returns the dirty layout (or null) so the caller can also use its presence
+ * as the "local is newer than remote" guard.
+ */
+export async function flushDirtyRemoteLayout(userId: string | null): Promise<DashboardLayout | null> {
+  const dirty = await getDirtyRemoteLayout(userId);
+  if (dirty) {
+    saveRemoteLayout(userId, dirty).catch(() => {});
+  }
+  return dirty;
+}
+
+const REMOTE_WRITE_RETRY_DELAYS_MS = [1000, 5000];
+
+// Latest requested layout per user, while a write (+ its retries) is in
+// flight. A newer saveRemoteLayout call for the same user replaces the
+// `layout` on the existing entry instead of starting a second loop — the
+// in-flight loop re-reads this on every attempt, so it only ever ends up
+// writing the LATEST layout, never a stale intermediate one.
+const pendingRemoteWrites = new Map<string, { layout: DashboardLayout }>();
+
+// console.warn fires at most once per process — this is background sync, not
+// something to spam the console for every retry cycle.
+let hasWarnedRemoteWriteFailure = false;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+async function writeRemoteLayoutOnce(userId: string, layout: DashboardLayout): Promise<boolean> {
+  try {
+    const { error } = await supabase
+      .from('profiles')
+      .update({ dashboard_layout: { order: layout.order, hidden: layout.hidden } })
+      .eq('id', userId);
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+async function runRemoteWriteLoop(userId: string): Promise<void> {
+  let attempt = 0;
+  for (;;) {
+    const pending = pendingRemoteWrites.get(userId);
+    if (!pending) return; // superseded to completion by another iteration
+    const targetLayout = pending.layout;
+    const ok = await writeRemoteLayoutOnce(userId, targetLayout);
+
+    if (ok) {
+      clearDirtyRemoteLayout(userId).catch(() => {});
+      const current = pendingRemoteWrites.get(userId);
+      if (current && current.layout === targetLayout) {
+        // Nothing newer queued while this write was in flight — done.
+        pendingRemoteWrites.delete(userId);
+        return;
+      }
+      // A newer layout was queued mid-write (collapsed onto this same entry).
+      // Loop again immediately for it, as a fresh write, not a retry.
+      attempt = 0;
+      continue;
+    }
+
+    if (attempt >= REMOTE_WRITE_RETRY_DELAYS_MS.length) {
+      // Retries exhausted. Persist as dirty so this layout is re-attempted on
+      // the next app start or the next persist() call, then stop — we never
+      // want an unbounded background retry loop.
+      await writeDirtyRemoteLayout(userId, { layout: targetLayout, updatedAt: Date.now() });
+      pendingRemoteWrites.delete(userId);
+      if (!hasWarnedRemoteWriteFailure) {
+        hasWarnedRemoteWriteFailure = true;
+        console.warn(
+          '[dashboardLayout] remote layout sync failed after retries; will retry on next app start or edit',
+        );
+      }
+      try {
+        // Lazy require, not a static import: lib/analytics.ts pulls in
+        // posthog-react-native (a native module) at module-load time, which
+        // this file's pure-function tests deliberately avoid mocking. Only
+        // touch it on the (rare) persistent-failure path.
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const { Analytics } = require('./analytics') as typeof import('./analytics');
+        Analytics.dashboardLayoutChanged({ action: 'remote_sync_failed' });
+      } catch {
+        // best-effort; analytics must never break layout persistence
+      }
+      return;
+    }
+
+    await sleep(REMOTE_WRITE_RETRY_DELAYS_MS[attempt]);
+    attempt += 1;
+  }
+}
+
+/**
+ * saveRemoteLayout — persist to profiles.dashboard_layout (cross-device),
+ * with bounded retry and a "dirty" fallback (see block comment above).
+ *
+ * No-op without a signed-in user. Never throws — a failure just means the
+ * layout is queued as dirty until the next successful save.
  */
 export async function saveRemoteLayout(
   userId: string | null,
   layout: DashboardLayout,
 ): Promise<void> {
   if (!userId) return;
-  try {
-    await supabase
-      .from('profiles')
-      .update({ dashboard_layout: { order: layout.order, hidden: layout.hidden } })
-      .eq('id', userId);
-  } catch {
-    // best-effort; AsyncStorage remains the offline source of truth
+  const existing = pendingRemoteWrites.get(userId);
+  if (existing) {
+    // A write (or its retries) is already in flight for this user — collapse
+    // onto it. The running loop re-reads `layout` on every attempt.
+    existing.layout = layout;
+    return;
   }
+  pendingRemoteWrites.set(userId, { layout });
+  await runRemoteWriteLoop(userId);
 }

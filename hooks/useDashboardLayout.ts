@@ -7,6 +7,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   defaultLayout,
   fetchRemoteLayout,
+  flushDirtyRemoteLayout,
   loadDashboardLayout,
   resolveOrder,
   sanitizeHidden,
@@ -149,6 +150,13 @@ export function useDashboardLayout(
       reportModeApplied(gen, !local.customized);
       return;
     }
+    // A dirty record means an earlier remote write failed after all its
+    // retries and never landed — local is NEWER than whatever the server
+    // has. Re-queue that write now (this is the "next app start" flush a
+    // killed process would otherwise never retry), and remember its
+    // presence so the reconcile below can't clobber local with a stale
+    // remote copy.
+    const dirtyLayout = await flushDirtyRemoteLayout(uid);
     try {
       const remote = await fetchRemoteLayout(uid);
       // Drop the result if this load was superseded or the user edited meanwhile.
@@ -161,6 +169,13 @@ export function useDashboardLayout(
         return;
       }
       if (remote.layout) {
+        if (dirtyLayout) {
+          // Local has an unsynced edit newer than this remote copy. Keep
+          // local — the flush kicked off above (or the next persist() call)
+          // will overwrite the server once it succeeds.
+          reportModeApplied(gen, !local.customized);
+          return;
+        }
         setOrder(remote.layout.order);
         setHiddenArr(remote.layout.hidden);
         setCustomized(true);
