@@ -46,13 +46,19 @@ AFTER it finishes: `autoIncrement` writes buildNumber 112 into the WORKTREE's ap
 which is detached and disposable — copy that bump into main's app.json and commit, or the
 next build reuses 111. Then `git worktree remove ../STASH_AI-easbuild`.
 
-**FINDING — undeployed edge-fn drift (other batches, NOT this one, so left alone):**
-7 functions (summer-day/leaderboard/review/squad/submit, notify-friend-request/accepted)
-had the legacy CORS origin `https://stash.astraai.co.uk` REMOVED in @1248c9a4 (8/21) but
-were never redeployed — live still accepts that origin. Also stale: invite-preview,
-promo-announce, whisper-stt, tts-stream, notify-family-limits, resend-webhook. Do NOT
-blind-deploy resend-webhook — the email batch requires its migrations FIRST and
-RESEND_API_KEY is unset.
+**Edge-fn drift found + partly fixed** (audit: `functions list` deploy date vs
+`git log -1` per fn dir — details in auto-memory `env_edge_fn_deploy_drift_audit`):
+- **FIXED**: the 7 CORS-tightened fns (summer-day/leaderboard/review/squad/submit,
+  notify-friend-request/accepted) had the legacy origin `https://stash.astraai.co.uk`
+  removed in @1248c9a4 (8/21) but were never redeployed. **Deployed 8/27 from the clean
+  worktree** (so no uncommitted `_shared` could ride along) and verified behaviourally:
+  legacy origin REJECTED on all 7, `stashai.co.uk` + `www.` still allowed, unauth POST
+  still 401. All 7 are `verify_jwt = true` in config.toml, so the declaration gotcha
+  didn't apply. `44d3f7dd` (the domain cutover) was already live — it predates the deploy
+  by 12 min, which is why only the 8/21 commit was outstanding.
+- **STILL STALE, left alone**: invite-preview, promo-announce, whisper-stt, tts-stream,
+  notify-family-limits, resend-webhook. Do NOT blind-deploy resend-webhook — the email
+  batch requires its migrations FIRST and RESEND_API_KEY is unset.
 
 ## Next step (updated 2026-08-27 afternoon — follow-up session)
 
