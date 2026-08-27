@@ -47,7 +47,7 @@ const ALLOWED_ORIGINS = [
 const RESEND_API_URL = 'https://api.resend.com/emails';
 // Sender + reply identity for the email arm. Overridable via env so the human
 // can point it at whatever sending domain they verify in Resend.
-const DEFAULT_EMAIL_FROM = 'Stash <hello@stashai.co.uk>';
+const DEFAULT_EMAIL_FROM = 'Stash AI <hello@stashai.co.uk>';
 const APP_OPEN_URL = 'https://stashai.co.uk';
 
 function buildEmailCtaUrl(touchKey: string): string {

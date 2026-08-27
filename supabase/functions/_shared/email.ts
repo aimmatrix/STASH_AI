@@ -16,7 +16,7 @@ import {
 import { isSendableAddress } from './emailValidation.ts';
 
 const RESEND_API_URL = 'https://api.resend.com/emails';
-const DEFAULT_EMAIL_FROM = 'Stash <hello@stashai.co.uk>';
+const DEFAULT_EMAIL_FROM = 'Stash AI <hello@stashai.co.uk>';
 const APP_BASE_URL = 'https://stashai.co.uk';
 
 // 'unsendable' means the ADDRESS is the problem and retrying it is pointless.
