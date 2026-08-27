@@ -63,12 +63,20 @@ next build reuses 111. Then `git worktree remove ../STASH_AI-easbuild`.
   firing that hour, and **`promo-announce` is now ARMED** — it has no cron so nothing fired,
   but its fresh `ANNOUNCE_ID` (`all_pro_extended_sep2026`) means the next manual invoke
   broadcasts "unlocked until 30 September" to all users. Live copy had been stale (31 Aug).
-- **STILL STALE, deliberately**: `resend-webhook` only. Do NOT blind-deploy it — the email
-  batch requires its migrations FIRST and RESEND_API_KEY is unset.
-- **Audit caveat**: comparing deploy date to commit date gives false positives 3 ways —
-  `functions list` is UTC vs `%cI` is +01:00; the normal flow is deploy-then-commit; and
-  some commits *port live sources back into the repo* (`d683add2`, `fe7536aa`). Verify with
-  a behavioural probe (CORS preflight / unauth POST expecting 401), never timestamps alone.
+- **`resend-webhook` was a FALSE POSITIVE — nothing to deploy.** Its Svix `decodeSecret`
+  fix (@4c11de8f) is byte-identical live; the v7 deploy landed 81s BEFORE the commit. Its
+  `email_suppressions` table is live with a PK and real suppression rows, so the
+  migrations-first worry was already satisfied. Do not "fix" it.
+- **NOTHING IS STALE NOW.** Every repo-backed function was confirmed in sync by
+  download+diff; all 12 deployed today verified byte-identical afterwards. The only file
+  that legitimately differs from live is `gemini-proxy` (the other session's uncommitted
+  work) — must NOT be deployed.
+- **Audit method**: timestamps give false positives 3 ways — `functions list` is UTC vs
+  `%cI` is +01:00; the normal flow is deploy-then-commit; and some commits *port live
+  sources back into the repo* (`d683add2`, `fe7536aa`). The definitive check is
+  `supabase functions download <slug>` into a scratch dir, then `diff`. That also guards
+  the real hazard of a blind redeploy: if the repo copy were BEHIND live, deploying would
+  silently wipe a production hotfix.
 
 ## Next step (updated 2026-08-27 afternoon — follow-up session)
 
