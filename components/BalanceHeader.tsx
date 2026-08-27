@@ -9,20 +9,34 @@ import { formatIsolatedAmount } from '../lib/currencyBidi';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { refreshWidgetSnapshot } from '../lib/widgetSnapshot';
 import { HiddenAmount } from './HiddenAmount';
+import { STSRing } from './STSRing';
 import type { GoalReserveLine } from '../lib/goalReserve';
 
 const BALANCE_HIDDEN_KEY = 'balance_hidden';
 
-// ── "One number" hero (redesign 2026-08-27, user-approved lead direction) ────
-// The draining ring is gone. The hero is the number itself, oversized in the
-// money font; color appears ONLY when something needs attention — a calm day
-// reads in the neutral off-white, amber as the allowance runs low, red when
-// it's gone or negative. Everything else (goal reserve, balance) whispers.
+// ── Hero: the draining ring, restored 2026-08-27 ─────────────────────────────
+// Budget/Total pages wrap the number in a ring that depletes as the daily
+// allowance is spent; linked-account pages keep the number-only layout (their
+// per-day spread is a different envelope, not an allowance to drain). Color
+// appears when something needs attention — green on a calm day, amber as the
+// allowance runs low, red when it's gone or negative.
 //
-// Tier thresholds are unchanged from the ring era — fractions of the FULL
-// daily allowance remaining.
+// Tier thresholds — fractions of the FULL daily allowance remaining.
 const WARN_BELOW = 0.4;
 const LOW_BELOW = 0.15;
+
+// Ring diameters: the standalone hero vs the (shorter) pager pages.
+const RING_SIZE = 210;
+const PAGER_RING_SIZE = 168;
+
+// Fixed ring-center font — adjustsFontSizeToFit collapses to a speck inside
+// the paged ScrollView (Fabric over-shrink survives even the fixed-wrapper
+// workaround there), so the size is picked in plain JS from the string length
+// against the ring's inner chord. JetBrains Mono is ~0.62em per glyph.
+function ringFontSize(formatted: string, ringSize: number): number {
+    const inner = ringSize * 0.7;
+    return Math.max(15, Math.min(36, Math.floor(inner / (0.62 * Math.max(formatted.length, 1)))));
+}
 
 // Neutral hero number — deliberately NOT green: color is reserved for states
 // that need attention, so a calm day is calm.
@@ -108,7 +122,7 @@ interface BalanceHeaderProps {
     /** Flanking hero actions (customize / reports) — same row as the label. */
     leftAction?: React.ReactNode;
     rightAction?: React.ReactNode;
-    /** Spotlight target for the first-run tour — the hero number block. */
+    /** Spotlight target for the first-run tour — the safe-to-spend ring. */
     ringRef?: React.Ref<View>;
     /** Per-goal daily savings reservations from deriveSafeToSpend.
      *  Rendered as a quiet collapsible line below the hero when the total
@@ -320,29 +334,39 @@ const BalanceHeaderImpl = ({
     // (the adjusted note IS the message).
     const showDailyCaption = !isStretchMode && (dailyBudget ?? 0) > 0 && !isBalanceHidden;
 
-    // Fixed-height wrapper + `key`ed Text: the Fabric adjustsFontSizeToFit
-    // over-shrink gotcha — the wrapper holds layout while the keyed Text
-    // remeasures from full size on every value change.
-    // The compact (account-page) variant deliberately does NOT use
-    // adjustsFontSizeToFit: on Fabric the auto-fit collapsed the figure to a
-    // speck inside the paged ScrollView (the over-shrink gotcha survives even
-    // the fixed-height-wrapper + keyed-Text workaround there). 34px mono fits
-    // every realistic account figure at full page width; anything longer
-    // ellipsizes rather than vanishing.
-    const heroNumber = (formatted: string, color: string, a11y?: string, compact?: boolean) => (
-        <View style={compact ? styles.amountWrapCompact : styles.amountWrap}>
+    // Account-page number. Deliberately does NOT use adjustsFontSizeToFit: on
+    // Fabric the auto-fit collapsed the figure to a speck inside the paged
+    // ScrollView (the over-shrink gotcha survives even the fixed-height-wrapper
+    // + keyed-Text workaround there). 34px mono fits every realistic account
+    // figure at full page width; anything longer ellipsizes rather than
+    // vanishing.
+    const heroNumber = (formatted: string, color: string, a11y?: string) => (
+        <View style={styles.amountWrapCompact}>
             <Text
                 key={formatted}
-                style={[compact ? styles.heroAmountCompact : styles.heroAmount, { color }]}
+                style={[styles.heroAmountCompact, { color }]}
                 numberOfLines={1}
-                adjustsFontSizeToFit={!compact}
-                minimumFontScale={compact ? undefined : 0.4}
                 accessibilityLabel={a11y}
             >
                 {formatted}
             </Text>
         </View>
     );
+
+    // Ring-center number — fixed font size chosen in JS (see ringFontSize).
+    const ringHero = (formatted: string, color: string, ringSize: number, a11y?: string) => {
+        const fs = ringFontSize(formatted, ringSize);
+        return (
+            <Text
+                key={formatted}
+                style={[styles.ringAmount, { color, fontSize: fs, lineHeight: Math.round(fs * 1.2) }]}
+                numberOfLines={1}
+                accessibilityLabel={a11y}
+            >
+                {formatted}
+            </Text>
+        );
+    };
 
     const heroTitle = current?.kind === 'account' && current.accountType === 'CREDIT_CARD'
         ? 'Available Credit'
@@ -433,21 +457,38 @@ const BalanceHeaderImpl = ({
                                         accessibilityLabel={pageA11yLabel(p, pageIndex)}
                                     >
                                         <Text style={styles.pageCaption} numberOfLines={1}>{p.label}</Text>
-                                        {isBalanceHidden ? (
-                                            <View style={styles.hiddenHero}>
-                                                <HiddenAmount currencyCode={currencyCode} variant="hero" />
-                                            </View>
-                                        ) : (
-                                            heroNumber(formatted, pageAmountColor(p), undefined, !isTot)
-                                        )}
                                         {isTot ? (
-                                            showDailyCaption ? (
-                                                <Text style={styles.heroCaption} numberOfLines={1}>
-                                                    left today · resets at midnight
-                                                </Text>
-                                            ) : null
+                                            <>
+                                                <STSRing
+                                                    remaining={p.amount}
+                                                    dailyAllowance={dailyBudget ?? 0}
+                                                    neutral={!!isStretchMode || isBalanceHidden}
+                                                    size={PAGER_RING_SIZE}
+                                                    strokeWidth={10}
+                                                >
+                                                    {isBalanceHidden ? (
+                                                        <View style={styles.hiddenHero}>
+                                                            <HiddenAmount currencyCode={currencyCode} variant="hero" />
+                                                        </View>
+                                                    ) : (
+                                                        ringHero(formatted, pageAmountColor(p), PAGER_RING_SIZE)
+                                                    )}
+                                                </STSRing>
+                                                {showDailyCaption ? (
+                                                    <Text style={styles.heroCaption} numberOfLines={1}>
+                                                        left today · resets at midnight
+                                                    </Text>
+                                                ) : null}
+                                            </>
                                         ) : (
                                             <>
+                                                {isBalanceHidden ? (
+                                                    <View style={styles.hiddenHero}>
+                                                        <HiddenAmount currencyCode={currencyCode} variant="hero" />
+                                                    </View>
+                                                ) : (
+                                                    heroNumber(formatted, pageAmountColor(p))
+                                                )}
                                                 <View style={styles.pageChipRow}>
                                                     <View style={[styles.chipDot, { backgroundColor: chipColor }]} />
                                                     <Text style={styles.pageMeta} numberOfLines={1}>
@@ -493,21 +534,31 @@ const BalanceHeaderImpl = ({
                     ) : null}
                 </>
             ) : (
-                <View ref={ringRef} collapsable={false} style={styles.heroBlock}>
-                    {isBalanceHidden ? (
-                        <View style={styles.hiddenHero}>
-                            <HiddenAmount currencyCode={currencyCode} variant="hero" />
-                        </View>
-                    ) : (
-                        heroNumber(
-                            formatMoney(displayedAmount, currencyCode as CurrencyCode),
-                            totalTextColor(displayedAmount, dailyBudget ?? 0, !!isStretchMode),
-                            pageA11yLabel(
-                                { id: 'total', kind: 'total', label: 'Total', amount: displayedAmount, currency: currencyCode },
-                                0,
-                            ),
-                        )
-                    )}
+                <View style={styles.heroBlock}>
+                    <View ref={ringRef} collapsable={false}>
+                        <STSRing
+                            remaining={displayedAmount}
+                            dailyAllowance={dailyBudget ?? 0}
+                            neutral={!!isStretchMode || isBalanceHidden}
+                            size={RING_SIZE}
+                        >
+                            {isBalanceHidden ? (
+                                <View style={styles.hiddenHero}>
+                                    <HiddenAmount currencyCode={currencyCode} variant="hero" />
+                                </View>
+                            ) : (
+                                ringHero(
+                                    formatMoney(displayedAmount, currencyCode as CurrencyCode),
+                                    totalTextColor(displayedAmount, dailyBudget ?? 0, !!isStretchMode),
+                                    RING_SIZE,
+                                    pageA11yLabel(
+                                        { id: 'total', kind: 'total', label: 'Total', amount: displayedAmount, currency: currencyCode },
+                                        0,
+                                    ),
+                                )
+                            )}
+                        </STSRing>
+                    </View>
                     {showDailyCaption ? (
                         <Text style={styles.heroCaption} numberOfLines={1}>
                             left today · resets at midnight
@@ -711,10 +762,9 @@ const styles = StyleSheet.create({
         // use flexGrow/flexShrink: 0 + height to actually constrain it.
         flexGrow: 0,
         flexShrink: 0,
-        // Tall enough for caption + the fixed-height number wrap + meta row —
-        // if the stack outgrows this, the auto-fit number silently collapses
-        // to a speck (Fabric over-shrink), so keep the sum comfortably under.
-        height: 112,
+        // Tall enough for caption + the pager ring + the "left today" caption;
+        // account pages center their shorter stack in the same height.
+        height: 212,
     },
     pageScrollInner: {
         alignItems: 'center',
@@ -723,7 +773,7 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
         paddingHorizontal: 12,
-        height: 112,
+        height: 212,
     },
     pageCaption: {
         fontSize: 11.5,
@@ -732,21 +782,13 @@ const styles = StyleSheet.create({
         marginBottom: 2,
         maxWidth: 300,
     },
-    // Fixed-height wrapper for the auto-fit number (Fabric over-shrink gotcha:
-    // hold the height here, key the Text by content).
-    amountWrap: {
-        height: 62,
-        alignSelf: 'stretch',
-        alignItems: 'center',
-        justifyContent: 'center',
-        paddingHorizontal: 12,
-    },
-    heroAmount: {
-        fontSize: 54,
+    // Ring-center number — fontSize/lineHeight are set inline per value
+    // (fixed, JS-computed; never adjustsFontSizeToFit inside the pager).
+    ringAmount: {
         fontFamily: 'JetBrainsMono_700Bold',
-        lineHeight: 60,
-        letterSpacing: -1,
+        letterSpacing: -0.5,
         textAlign: 'center',
+        maxWidth: '100%',
     },
     // Account pages: smaller figure so caption + number + identity meta stack
     // comfortably inside the fixed page height.

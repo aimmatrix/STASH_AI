@@ -137,6 +137,7 @@ describe('phase A stays offline', () => {
     it.each([
         ['lib/onboardingPreview.ts', ['lib/supabase', 'functionAuth', 'generateStashBudget']],
         ['components/onboarding/steps/OnboardingStandingStep.tsx', NETWORK_MARKERS],
+        ['components/onboarding/steps/OnboardingScoreIntroStep.tsx', NETWORK_MARKERS],
         ['components/onboarding/steps/OnboardingRevealStep.tsx', NETWORK_MARKERS],
     ])('%s imports no network module', (file, markers) => {
         const src = read(...file.split('/'));

@@ -54,6 +54,17 @@ export function buildOnboardingSteps(ctx: {
             type: 'language_select',
         },
         {
+            // The hook that carries users through the questions (item 7,
+            // 2026-08-27): promise the Money Score up front so the wall at
+            // the end pays off something already wanted. Pure display — the
+            // real score still only lands with the post-auth statement scan.
+            id: 'score_intro',
+            phase: 'pre_auth',
+            title: 'Discover your Money Score',
+            subtitle: 'Answer a few quick questions and Stash scores how you handle money — with a plan to push it higher.',
+            type: 'score_intro',
+        },
+        {
             id: 'focus',
             field: 'primary_goal',
             phase: 'pre_auth',
@@ -72,11 +83,13 @@ export function buildOnboardingSteps(ctx: {
             // Name moved BEFORE the wall (user feedback 2026-08-27, item 5):
             // asking after signup felt backwards. Display name only — username
             // stays post-auth (set_username has a 7-day cooldown an abandoned
-            // anonymous flow must never burn).
+            // anonymous flow must never burn). Age lives here too (item 4,
+            // 2026-08-27) — same 13+ rule the signup step used to enforce,
+            // asked earlier so the wall stays a single decision.
             id: 'nickname',
             phase: 'pre_auth',
             title: 'What should we call you?',
-            subtitle: 'First name or nickname — skip it if you like.',
+            subtitle: 'First name or nickname — skip it if you like. Your age tailors the advice to your life stage.',
             type: 'nickname',
         },
         {
@@ -125,18 +138,22 @@ export function buildOnboardingSteps(ctx: {
             type: 'signup',
         },
         {
-            id: 'identity',
-            phase: 'post_auth',
-            title: 'How should we know you?',
-            subtitle: 'Pick a display name we can greet you with, and a username so friends can find you on Stash.',
-            type: 'identity',
-        },
-        {
+            // First thing past the wall (item 7, 2026-08-27): the statement
+            // scan is what unlocks the promised score, so it runs while the
+            // signup momentum is still warm. Completing OR skipping it lands
+            // on identity — the full save stays after identity.
             id: 'smart_import',
             phase: 'post_auth',
             title: 'Want the real numbers?',
             subtitle: 'Your plan is built from what you typed. Upload up to 3 months of bank statements (PDF or CSV) and Stash AI replaces the estimates with what actually happened.',
             type: 'smart_import_upsell',
+        },
+        {
+            id: 'identity',
+            phase: 'post_auth',
+            title: 'How should we know you?',
+            subtitle: 'Pick a display name we can greet you with, and a username so friends can find you on Stash.',
+            type: 'identity',
         },
     ];
     return steps;

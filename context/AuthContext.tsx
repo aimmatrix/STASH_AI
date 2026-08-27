@@ -450,13 +450,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }, [fetchProfileStatus, retryTick]);
 
     // Where a session-less launch lands — resolved once from durable device
-    // history. Defaults to login on storage failure (the safe wrong answer).
+    // history. Unknown devices default to onboarding (the questionnaire is
+    // skippable; the login screen is a wall).
     const [anonLanding, setAnonLanding] = useState<'/(auth)/login' | '/(auth)/onboarding' | null>(null);
     useEffect(() => {
         let mounted = true;
         hasSignedInBefore()
             .then((seen) => { if (mounted) setAnonLanding(seen ? '/(auth)/login' : '/(auth)/onboarding'); })
-            .catch(() => { if (mounted) setAnonLanding('/(auth)/login'); });
+            .catch(() => { if (mounted) setAnonLanding('/(auth)/onboarding'); });
         return () => { mounted = false; };
     }, []);
 

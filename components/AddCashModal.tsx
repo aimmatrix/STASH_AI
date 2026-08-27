@@ -1,7 +1,7 @@
 import * as Haptics from 'expo-haptics';
 import { Check, ChevronDown, X } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, FlatList, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, FlatList, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
@@ -16,12 +16,17 @@ import { getManualWalletBalance } from '../lib/wallet';
 import { getWalletDisplayName, useWalletDisplayName } from '../lib/walletName';
 import { AddCashReveal } from './animations/AddCashReveal';
 import { PotLockedReveal } from './animations/PotLockedReveal';
+import { ConfettiOverlay } from './ConfettiOverlay';
 
 interface AddCashModalProps {
     visible: boolean;
     onClose: () => void;
     currencySymbol: string;
     onSuccess: () => void;
+    /** Caller-known wallet balance — when finite it seeds the success
+        odometer roll directly, so the roll never depends on the modal's own
+        async balance fetch resolving before the user hits save. */
+    walletBalance?: number | null;
 }
 
 interface Pot {
@@ -32,7 +37,7 @@ interface Pot {
     icon: string;
 }
 
-export function AddCashModal({ visible, onClose, currencySymbol, onSuccess }: AddCashModalProps) {
+export function AddCashModal({ visible, onClose, currencySymbol, onSuccess, walletBalance: walletBalanceProp }: AddCashModalProps) {
     const { user } = useAuth();
     // Custom name for the manual balance ("Wallet" until the user names it).
     const walletLabel = getWalletDisplayName(useWalletDisplayName(user?.id));
@@ -52,10 +57,19 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess }: Ad
     // Brief success animation (B10 balance roll / B11 pot lock) before close.
     const [success, setSuccess] = useState<{ kind: 'cash' | 'pot'; amountLabel: string; destinationLabel: string; potEmoji: string; balanceBefore?: string; balanceAfter?: string } | null>(null);
     // Wallet balance snapshot from when the modal opened — feeds the success
-    // odometer roll (old → new). null until fetched; the reveal falls back to
-    // its label-only mode when it never arrives (or for bank destinations,
-    // whose balances aren't loaded here).
+    // odometer roll (old → new). Seeded synchronously from the caller's prop
+    // when it knows the balance; the async fetch is only the fallback. The
+    // reveal falls back to its label-only mode when neither arrives (or for
+    // bank destinations, whose balances aren't loaded here).
     const [walletBalance, setWalletBalance] = useState<number | null>(null);
+    // Reduce-motion gate for the confetti burst (ConfettiOverlay has no
+    // built-in check; AddCashReveal queries the same setting internally).
+    const [reduceMotion, setReduceMotion] = useState(false);
+    useEffect(() => {
+        AccessibilityInfo.isReduceMotionEnabled()
+            .then(setReduceMotion)
+            .catch(() => {});
+    }, []);
     // Recent income amounts → one-tap chips for irregular earners who get
     // the same gigs repeatedly (£20 this week, £30 the next).
     const [recentAmounts, setRecentAmounts] = useState<number[]>([]);
@@ -71,7 +85,16 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess }: Ad
             setSelectedPot(null);
             setSelectedAccountId(null);
             setSuccess(null);
-            setWalletBalance(null);
+            // Seed synchronously from the prop so the success roll never races
+            // the fetch — but always fetch too: the prop is the dashboard's
+            // cached figure and can lag a just-saved add if the modal reopens
+            // before the refetch lands. The fetched value is strictly fresher
+            // and overwrites the seed.
+            if (typeof walletBalanceProp === 'number' && Number.isFinite(walletBalanceProp)) {
+                setWalletBalance(walletBalanceProp);
+            } else {
+                setWalletBalance(null);
+            }
             if (user) getManualWalletBalance(user.id).then(setWalletBalance).catch(() => {});
         }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -471,6 +494,7 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess }: Ad
                 {/* B10 / B11 — success beat, then refresh + close */}
                 {success && (
                     <View style={styles.successOverlay}>
+                        {success.kind === 'cash' && !reduceMotion ? <ConfettiOverlay active /> : null}
                         {success.kind === 'pot' ? (
                             <PotLockedReveal emoji={success.potEmoji} onDone={finishSuccess} />
                         ) : (

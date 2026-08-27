@@ -175,11 +175,21 @@ describe('onboardingSteps', () => {
     });
 
     it('back never crosses the wall once a session exists', () => {
-        const identityIdx = indexOfStepId(steps, 'identity');
-        expect(canGoBack(steps, identityIdx, true)).toBe(false);
-        expect(canGoBack(steps, identityIdx + 1, true)).toBe(true); // identity → smart_import is fine
+        const smartImportIdx = indexOfStepId(steps, 'smart_import');
+        expect(smartImportIdx).toBe(firstPostAuthIndex(steps)); // first step past the wall
+        expect(canGoBack(steps, smartImportIdx, true)).toBe(false);
+        expect(canGoBack(steps, indexOfStepId(steps, 'identity'), true)).toBe(true); // identity → smart_import is fine
         expect(canGoBack(steps, 2, false)).toBe(true);
         expect(canGoBack(steps, 0, false)).toBe(false);
+    });
+
+    it('smart_import runs before identity so the scan lands while signup momentum is warm', () => {
+        expect(indexOfStepId(steps, 'smart_import')).toBeLessThan(indexOfStepId(steps, 'identity'));
+    });
+
+    it('score_intro hooks right after language, before the first question', () => {
+        expect(indexOfStepId(steps, 'score_intro')).toBe(indexOfStepId(steps, 'language') + 1);
+        expect(indexOfStepId(steps, 'score_intro')).toBeLessThan(indexOfStepId(steps, 'focus'));
     });
 
     it('no step names a UK funding body (region-neutral contract)', () => {

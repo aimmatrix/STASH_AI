@@ -118,6 +118,7 @@ import {
 import { clearDraft, migrateV2Draft, readDraft, writeDraft } from '../../lib/onboardingDraft';
 import { buildOnboardingPreview } from '../../lib/onboardingPreview';
 import { OnboardingSignupStep } from './steps/OnboardingSignupStep';
+import { OnboardingScoreIntroStep } from './steps/OnboardingScoreIntroStep';
 import { OnboardingScoreTeaseStep } from './steps/OnboardingScoreTeaseStep';
 import { OnboardingStandingStep } from './steps/OnboardingStandingStep';
 import { OnboardingRevealStep } from './steps/OnboardingRevealStep';
@@ -130,9 +131,9 @@ if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental
 
 // ─── Step Configuration ──────────────────────────────────────
 // The step list lives in lib/onboardingSteps.ts (v5 deferred-auth order:
-// questions → reveal → SIGNUP → identity → statement) so the order and the
-// auth boundary are pure data jest can assert on. `field` maps a renamed
-// step id onto the formData key it validates/writes.
+// score hook → questions → reveal → SIGNUP → statement → identity) so the
+// order and the auth boundary are pure data jest can assert on. `field` maps
+// a renamed step id onto the formData key it validates/writes.
 
 // ─── SmartImportStep ────────────────────────────────────────────────────────
 interface SmartImportStepProps {
@@ -369,7 +370,11 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         rent_due_day: '',
         rent_frequency: 'monthly' as 'weekly' | 'monthly' | 'termly' | 'yearly',
         bills: [] as { name: string; amount: string; due_day: string }[],
-        // Signup-step fields (age moved here from its own screen).
+        // Statements picked on the pre-auth standing step ("pick now, analyse
+        // after signup") — URIs die across restarts, so the draft restore
+        // silently drops entries whose file no longer exists.
+        pending_statement_files: [] as { name: string; uri: string }[],
+        // Signup-step fields.
         signup_email: '',
         signup_password: '',
         signup_awaiting_confirm: false,
@@ -560,12 +565,41 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             if (idx > 0) {
                 // Never restore INTO the post-auth phase without a session.
                 const boundary = firstPostAuthIndex(STEPS);
-                setCurrentStepIndex(user ? idx : Math.min(idx, boundary - 1));
+                // Age moved to the nickname step (2026-08-27); the signup step
+                // no longer checks it. A draft written before the move can sit
+                // past nickname with no age, bypassing the 13+ gate — clamp
+                // the restore back to nickname so the relocated validation
+                // still runs. formData is preserved, so later steps stay
+                // pre-filled and the walk forward is quick.
+                const savedAge = parseInt(String((draft.data as Record<string, unknown>)?.age ?? ''), 10);
+                const ageOk = Number.isFinite(savedAge) && savedAge >= 13 && savedAge <= 120;
+                const target = ageOk ? idx : Math.min(idx, indexOfStepId(STEPS, 'nickname'));
+                setCurrentStepIndex(user ? target : Math.min(target, boundary - 1));
             }
             const savedFormData = draft.data as Record<string, unknown>;
+            // Picked-statement URIs point into the cache dir and rarely
+            // survive a reinstall or cache eviction — drop dead entries
+            // silently so the post-auth preload never offers a file the
+            // analysis step can't read.
+            let restoredFiles: { name: string; uri: string }[] = [];
+            if (Array.isArray(savedFormData.pending_statement_files)) {
+                const candidates = (savedFormData.pending_statement_files as unknown[])
+                    .filter((f): f is { name: string; uri: string } =>
+                        !!f && typeof (f as any).name === 'string' && typeof (f as any).uri === 'string');
+                const checked = await Promise.all(candidates.map(async (f) => {
+                    try {
+                        const info = await FileSystem.getInfoAsync(f.uri);
+                        return info.exists ? f : null;
+                    } catch {
+                        return null;
+                    }
+                }));
+                restoredFiles = checked.filter((f): f is { name: string; uri: string } => f !== null);
+            }
             setFormData((prev: typeof formData) => ({
                 ...prev,
                 ...savedFormData,
+                pending_statement_files: restoredFiles,
                 next_payday: savedFormData.next_payday ? new Date(savedFormData.next_payday as string) : prev.next_payday,
             }));
         })();
@@ -846,25 +880,63 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         )));
     };
 
-    const handleSmartImportAddFile = async () => {
-        if (smartImportFiles.length >= SMART_IMPORT_MAX_FILES) return;
+    // One picker for BOTH surfaces — the post-auth smart_import step and the
+    // pre-auth standing shortcut — so the accepted types and the duplicate
+    // rule can never drift apart.
+    const pickStatementFile = async (existing: { name: string; uri: string }[]) => {
+        if (existing.length >= SMART_IMPORT_MAX_FILES) return null;
         try {
             const result = await DocumentPicker.getDocumentAsync({
                 type: ['text/csv', 'text/plain', 'application/pdf', 'public.comma-separated-values-text', 'public.plain-text'],
                 copyToCacheDirectory: true,
                 multiple: false,
             });
-            if (result.canceled) return;
+            if (result.canceled) return null;
             const file = result.assets[0];
-            if (smartImportFiles.some(f => f.name === file.name)) {
+            if (existing.some(f => f.name === file.name)) {
                 Alert.alert('Already added', 'This file is already in your list.');
-                return;
+                return null;
             }
-            setSmartImportFiles(prev => [...prev, { name: file.name, uri: file.uri }]);
+            return { name: file.name, uri: file.uri };
         } catch {
             Alert.alert('Error', 'Failed to pick the file.');
+            return null;
         }
     };
+
+    const handleSmartImportAddFile = async () => {
+        const picked = await pickStatementFile(smartImportFiles);
+        if (picked) setSmartImportFiles(prev => [...prev, picked]);
+    };
+
+    // Standing-step shortcut: pick now, analyse after signup. Files park in
+    // formData (and the draft) — the analysis edge function needs a session,
+    // so nothing is read or uploaded until the post-auth smart_import step.
+    const handleStandingAddStatement = async () => {
+        const picked = await pickStatementFile(formData.pending_statement_files);
+        if (picked) {
+            updateField('pending_statement_files', [...formData.pending_statement_files, picked]);
+        }
+    };
+
+    // Post-auth pickup: files chosen on the standing step pre-load the
+    // smart_import picker so the user only confirms Analyse. One-shot and
+    // only into an empty picker, so removing a pre-loaded file can never
+    // resurrect it on a later identity → smart_import back-navigation.
+    const pendingFilesSeeded = useRef(false);
+    useEffect(() => {
+        if (pendingFilesSeeded.current) return;
+        if (STEPS[currentStepIndex]?.type !== 'smart_import_upsell') return;
+        const pending = formData.pending_statement_files as { name: string; uri: string }[];
+        if (pending.length === 0 || smartImportFiles.length > 0) return;
+        pendingFilesSeeded.current = true;
+        setSmartImportFiles(pending.slice(0, SMART_IMPORT_MAX_FILES));
+        // pending length is a dep: a draft can restore DIRECTLY onto
+        // smart_import with the files landing a beat after the step index
+        // (two separate state commits) — without it the seed fires early
+        // into an empty list and never again.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [currentStepIndex, formData.pending_statement_files.length]);
 
     const handleSmartImportAnalyse = async () => {
         if (smartImportFiles.length === 0) return;
@@ -1079,11 +1151,18 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             Analytics.smartImportCompleted({ source: 'onboarding', subscriptions_detected: detectedSubscriptions.length });
             markActivatedOnce('smart_import').catch(() => {});
             // Smart import is an activation value-moment — redeem any invite code
-            // entered on the identity step so the referral reward lands now.
+            // so the referral reward lands now (typed on identity, or captured
+            // from the deep link / clipboard before the wall).
             void redeemPendingReferral({ force: true });
 
-            // Jump straight to the budget review plan view
-            setStep('plan');
+            // smart_import now runs BEFORE identity: completing analysis
+            // advances to identity like a skip would, holding the statement
+            // budget in state. The plan review (and the full save) only comes
+            // after identity — saving earlier flips has_completed_onboarding
+            // and the route guard evicts the user mid-flow.
+            navDirection.current = 'forward';
+            scrollOnboardingToTop(true);
+            setCurrentStepIndex(indexOfStepId(STEPS, 'identity'));
         } catch (e: any) {
             const parsedError = await parseFunctionInvokeError(e, {
                 defaultMessage: 'Something went wrong while analysing your statements.',
@@ -1130,6 +1209,12 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         scrollOnboardingToTop(true);
         if (currentStepIndex < STEPS.length - 1) {
             setCurrentStepIndex(prev => prev + 1);
+        } else if (aiBudget) {
+            // A statement analysis on the smart_import step already built the
+            // budget — regenerating from the typed answers would clobber the
+            // real numbers. Straight to the review.
+            Keyboard.dismiss();
+            setStep('plan');
         } else {
             // Form complete, trigger AI
             await handleGeneratePlan();
@@ -1765,10 +1850,15 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         if (currentStep.type === 'smart_import_upsell') return true;
         if (currentStep.type === 'language_select') return true;
         if (currentStep.type === 'reveal') return true;
-        // Display-only tease — nothing to validate.
+        // Display-only hook/tease — nothing to validate.
+        if (currentStep.type === 'score_intro') return true;
         if (currentStep.type === 'score_tease') return true;
-        // Name is optional (skippable) — never blocks Continue.
-        if (currentStep.type === 'nickname') return true;
+        // Name is optional (skippable); age carries the 13+ gate the signup
+        // step used to enforce — same rule, asked earlier.
+        if (currentStep.type === 'nickname') {
+            const age = parseInt(formData.age);
+            return !isNaN(age) && age >= 13 && age <= 120;
+        }
         // The signup step owns its CTAs; the generic footer Next is hidden.
         if (currentStep.type === 'signup') return !!user;
 
@@ -1786,11 +1876,6 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 usernameStatus.kind === 'available'
                 || usernameStatus.kind === 'network_error';
             return nickOk && usernameOk;
-        }
-
-        if (currentStep.type === 'age_input') {
-            const age = parseInt(formData.age);
-            return !isNaN(age) && age >= 13 && age <= 120;
         }
 
         if (currentStep.type === 'money_sources') {
@@ -2190,30 +2275,6 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     </View>
                 );
 
-            case 'age_input':
-                return (
-                    <View style={styles.inputWrapper}>
-                        <TextInput
-                            style={styles.largeInput}
-                            value={formData.age}
-                            onChangeText={(text) => {
-                                const cleaned = cleanIntegerInput(text, 3);
-                                updateField('age', cleaned);
-                            }}
-                            placeholder="e.g. 25"
-                            placeholderTextColor="#666"
-                            inputMode="numeric"
-                            keyboardType="number-pad"
-                            autoFocus
-                            returnKeyType="done"
-                            inputAccessoryViewID="onboardingInput"
-                            blurOnSubmit
-                            onSubmitEditing={dismissKeyboard}
-                            onFocus={scrollFocusedInputIntoView}
-                        />
-                    </View>
-                );
-
             case 'currency':
                 return (
                     <View style={styles.inputWrapper}>
@@ -2274,6 +2335,13 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         rentDueDay={formData.rent_due_day}
                         rentFrequency={formData.rent_frequency}
                         bills={formData.bills}
+                        pendingStatementFiles={formData.pending_statement_files}
+                        maxStatementFiles={SMART_IMPORT_MAX_FILES}
+                        onAddStatementFile={() => { void handleStandingAddStatement(); }}
+                        onRemoveStatementFile={(i) => updateField(
+                            'pending_statement_files',
+                            formData.pending_statement_files.filter((_: unknown, idx: number) => idx !== i),
+                        )}
                         onChange={updateField}
                         cleanDecimalInput={cleanDecimalInput}
                         cleanIntegerInput={cleanIntegerInput}
@@ -2282,7 +2350,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
 
             case 'nickname':
                 return (
-                    <View style={{ gap: 12 }}>
+                    <View style={{ gap: 28 }}>
                         <TextInput
                             style={styles.underlinedInput}
                             value={formData.nickname}
@@ -2294,8 +2362,42 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             maxLength={30}
                             accessibilityLabel="Your first name or nickname"
                         />
+                        {/* Age — moved here from the signup step (item 4): the
+                            13+ rule gates Continue, exactly as it used to gate
+                            account creation. */}
+                        <View>
+                            <Text style={styles.fieldLabel}>Your age</Text>
+                            <TextInput
+                                style={styles.underlinedInput}
+                                value={formData.age}
+                                onChangeText={(text) => updateField('age', cleanIntegerInput(text, 3))}
+                                placeholder="e.g. 25"
+                                placeholderTextColor="#66748c"
+                                inputMode="numeric"
+                                keyboardType="number-pad"
+                                returnKeyType="done"
+                                maxLength={3}
+                                inputAccessoryViewID="onboardingInput"
+                                blurOnSubmit
+                                onSubmitEditing={dismissKeyboard}
+                                onFocus={scrollFocusedInputIntoView}
+                                accessibilityLabel="Your age"
+                            />
+                            <Text style={styles.fieldSubLabel}>
+                                {(() => {
+                                    const parsedAge = parseInt(formData.age);
+                                    const ageOk = !isNaN(parsedAge) && parsedAge >= 13 && parsedAge <= 120;
+                                    return ageOk || formData.age === ''
+                                        ? 'Used to tailor advice to your life stage.'
+                                        : 'You need to be 13 or over to use Stash.';
+                                })()}
+                            </Text>
+                        </View>
                     </View>
                 );
+
+            case 'score_intro':
+                return <OnboardingScoreIntroStep />;
 
             case 'score_tease':
                 return <OnboardingScoreTeaseStep />;
@@ -2315,7 +2417,6 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             case 'signup':
                 return (
                     <OnboardingSignupStep
-                        age={formData.age}
                         email={formData.signup_email}
                         password={formData.signup_password}
                         termsAccepted={formData.terms_accepted}
@@ -2323,7 +2424,6 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         preview={revealPreview}
                         currencySymbol={formData.currency_symbol}
                         onChange={updateField}
-                        cleanIntegerInput={cleanIntegerInput}
                     />
                 );
 
@@ -3124,7 +3224,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                     <FirstHello />
                                 </View>
                             )}
-                            {/* Greet by name right after the identity step — the
+                            {/* Greet by name on the first step past the wall — the
                                 fragments keep the static copy translatable while
                                 the name passes through untouched. */}
                             {currentStep.id === 'smart_import' && (formData.nickname ?? '').trim() !== '' && (
@@ -3320,7 +3420,7 @@ const styles = StyleSheet.create({
     },
     subtitle: {
         fontSize: 16,
-        color: '#888',
+        color: '#9CA3AF',
         fontFamily: 'Inter_400Regular',
         marginBottom: 40,
         lineHeight: 24,
@@ -3335,7 +3435,7 @@ const styles = StyleSheet.create({
     currencyPrefix: {
         fontSize: 48,
         color: '#10B981',
-        fontFamily: 'Inter_700Bold',
+        fontFamily: 'JetBrainsMono_700Bold',
         marginRight: 8,
     },
     currencyChip: {
@@ -3362,13 +3462,13 @@ const styles = StyleSheet.create({
     largeInput: {
         fontSize: 48,
         color: '#10B981',
-        fontFamily: 'Inter_700Bold',
+        fontFamily: 'JetBrainsMono_700Bold',
         width: '100%',
     },
     stretchInput: {
         fontSize: 48,
         color: '#10B981',
-        fontFamily: 'Inter_700Bold',
+        fontFamily: 'JetBrainsMono_700Bold',
         flexShrink: 1,
         minWidth: 80,
         paddingRight: 8,

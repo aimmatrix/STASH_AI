@@ -2414,7 +2414,7 @@ const styles = StyleSheet.create({
     },
     headerTitle: {
         fontSize: 18,
-        fontFamily: 'Inter-SemiBold',
+        fontFamily: 'Inter_600SemiBold',
         color: '#FFFFFF',
         flexShrink: 1,
     },
@@ -2445,12 +2445,12 @@ const styles = StyleSheet.create({
     },
     currentAmount: {
         fontSize: 28,
-        fontFamily: 'Inter_700Bold',
+        fontFamily: 'JetBrainsMono_700Bold',
         color: '#FFFFFF',
     },
     targetAmount: {
         fontSize: 16,
-        fontFamily: 'Inter_400Regular',
+        fontFamily: 'JetBrainsMono_500Medium',
         color: '#666666',
     },
     progressBarBg: {
@@ -2671,7 +2671,7 @@ const styles = StyleSheet.create({
     },
     emptyHistoryText: {
         fontSize: 14,
-        color: '#555555',
+        color: '#9CA3AF',
         textAlign: 'center',
         fontFamily: 'Inter_400Regular',
         lineHeight: 22,
@@ -2729,7 +2729,7 @@ const styles = StyleSheet.create({
     },
     historyAmount: {
         fontSize: 15,
-        fontFamily: 'Inter_700Bold',
+        fontFamily: 'JetBrainsMono_700Bold',
         color: '#10B981',
     },
     historyAmountNegative: {
@@ -2743,7 +2743,7 @@ const styles = StyleSheet.create({
     },
     historyTime: {
         fontSize: 12,
-        color: '#555555',
+        color: '#9CA3AF',
         fontFamily: 'Inter_400Regular',
         marginTop: 2,
     },

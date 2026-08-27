@@ -2895,17 +2895,18 @@ export default function Profile() {
             <Modal
                 visible={payDayModalVisible}
                 transparent
-                animationType="fade"
+                animationType="slide"
                 onRequestClose={() => setPayDayModalVisible(false)}
             >
                 <Pressable
-                    style={styles.modalOverlay}
+                    style={styles.payDaySheetOverlay}
                     onPress={() => setPayDayModalVisible(false)}
                     accessible={true}
                     accessibilityRole="button"
                     accessibilityLabel="Close modal"
                 >
-                    <View style={styles.modalContent}>
+                    <View style={styles.payDaySheet}>
+                        <View style={styles.payDaySheetHandle} />
                         <Text style={styles.modalTitle}>Select Pay Day</Text>
                         <FlatList
                             data={Array.from({ length: 31 }, (_, i) => i + 1)}
@@ -3127,7 +3128,7 @@ const profileStyles = StyleSheet.create({
         fontSize: 16,
         fontWeight: '700',
         color: '#FFFFFF',
-        fontFamily: 'Inter_700Bold',
+        fontFamily: 'JetBrainsMono_700Bold',
         marginTop: 2,
     },
     anchorPickerDone: {
@@ -3342,6 +3343,27 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         padding: 20,
     },
+    payDaySheetOverlay: {
+        flex: 1,
+        backgroundColor: 'rgba(0, 0, 0, 0.6)',
+        justifyContent: 'flex-end',
+    },
+    payDaySheet: {
+        backgroundColor: '#1F2937',
+        borderTopLeftRadius: 20,
+        borderTopRightRadius: 20,
+        padding: 20,
+        paddingTop: 12,
+        maxHeight: '60%',
+    },
+    payDaySheetHandle: {
+        width: 40,
+        height: 4,
+        borderRadius: 2,
+        backgroundColor: '#374151',
+        alignSelf: 'center',
+        marginBottom: 16,
+    },
     modalContent: {
         backgroundColor: '#1F2937',
         borderRadius: 16,
@@ -3443,7 +3465,7 @@ const styles = StyleSheet.create({
         fontSize: 16,
         color: '#10B981',
         fontWeight: '700',
-        fontFamily: 'Inter_700Bold',
+        fontFamily: 'JetBrainsMono_700Bold',
     },
     toggleRow: {
         flexDirection: 'row',

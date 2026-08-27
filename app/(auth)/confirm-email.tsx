@@ -86,12 +86,21 @@ export default function ConfirmEmailScreen() {
                 return;
             }
             // No token (link expired / already consumed / opened directly).
-            // If a session already exists the link was simply already used —
-            // let the route guard take them onward instead of showing an error.
-            try {
-                const { data: { session } } = await supabase.auth.getSession();
-                if (session) return;
-            } catch { /* fall through */ }
+            // Email clients and browsers often pre-fetch confirmation URLs,
+            // consuming the single-use token before the deep link fires.
+            // Poll briefly: the account is usually already confirmed and a
+            // session may appear shortly via onAuthStateChange.
+            for (let attempt = 0; attempt < 3; attempt++) {
+                try {
+                    const { data: { session } } = await supabase.auth.getSession();
+                    if (session) return;
+                } catch { /* fall through */ }
+                if (attempt < 2) {
+                    await new Promise(resolve => setTimeout(resolve, 750));
+                    if (!active) return;
+                }
+            }
+            if (!active) return;
             setPhase('invalid');
         })();
 
@@ -112,20 +121,23 @@ export default function ConfirmEmailScreen() {
             <View style={styles.logoContainer}>
                 <Image source={require('../../assets/images/logo-mark.png')} style={styles.logo} />
             </View>
-            <Text style={styles.title}>That link has expired</Text>
+            <Text style={styles.title}>That link has already been used</Text>
             <Text style={styles.subtitle}>
-                Head back into the app — your answers are still saved — and resend the
-                confirmation email from there.
+                Your email is likely already confirmed — just sign in to continue.
             </Text>
             <Pressable
                 style={styles.button}
-                onPress={() => router.replace('/(auth)/onboarding')}
+                onPress={() => router.replace('/(auth)/login')}
                 accessible={true}
                 accessibilityRole="button"
-                accessibilityLabel="Back to setup"
+                accessibilityLabel="Sign in"
             >
-                <Text style={styles.buttonText}>Back to setup</Text>
+                <Text style={styles.buttonText}>Sign in</Text>
             </Pressable>
+            <Text style={styles.secondaryHint}>
+                If you haven't confirmed yet, your answers are still saved — open the app and resend
+                the confirmation email from there.
+            </Text>
         </View>
     );
 }
@@ -168,5 +180,14 @@ const styles = StyleSheet.create({
         fontSize: 16,
         fontFamily: 'Inter_600SemiBold',
         color: '#04140e',
+    },
+    secondaryHint: {
+        fontSize: 13,
+        lineHeight: 19,
+        fontFamily: 'Inter_400Regular',
+        color: '#8493a8',
+        textAlign: 'center',
+        maxWidth: 300,
+        marginTop: 4,
     },
 });

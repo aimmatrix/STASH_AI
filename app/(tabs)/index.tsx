@@ -3291,6 +3291,7 @@ export default function DashboardScreen() {
             onClose={() => setAddCashVisible(false)}
             currencySymbol={currencySymbol}
             onSuccess={handleTransactionAdded}
+            walletBalance={data.walletBalance ?? null}
           />
 
           {/* Dashboard Customise Modal — shares the screen's single layout instance

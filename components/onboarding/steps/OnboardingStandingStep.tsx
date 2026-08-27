@@ -6,11 +6,13 @@
 // two committed bills. Everything except living situation is skippable.
 //
 // Presentational + local-state-free: the parent owns formData. No network,
-// no auth — this must work in airplane mode.
+// no auth — this must work in airplane mode. The statement shortcut only
+// PICKS files here (parent owns the DocumentPicker); analysis needs a
+// session, so it runs on the post-auth smart_import step.
 
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
-import { Plus, X } from 'lucide-react-native';
+import { FileText, Plus, X } from 'lucide-react-native';
 import { Pressable } from '../../Pressable';
 import { Text } from '../../Text';
 import { TextInput } from '../../TextInput';
@@ -41,6 +43,11 @@ interface Props {
     rentDueDay: string;
     rentFrequency: 'weekly' | 'monthly' | 'termly' | 'yearly';
     bills: StandingBill[];
+    /** Statements picked NOW, analysed post-auth on the smart_import step. */
+    pendingStatementFiles: { name: string; uri: string }[];
+    maxStatementFiles: number;
+    onAddStatementFile: () => void;
+    onRemoveStatementFile: (index: number) => void;
     onChange: (field: string, value: unknown) => void;
     cleanDecimalInput: (text: string) => string;
     cleanIntegerInput: (text: string, maxLen: number) => string;
@@ -55,6 +62,10 @@ export function OnboardingStandingStep({
     rentDueDay,
     rentFrequency,
     bills,
+    pendingStatementFiles,
+    maxStatementFiles,
+    onAddStatementFile,
+    onRemoveStatementFile,
     onChange,
     cleanDecimalInput,
     cleanIntegerInput,
@@ -63,6 +74,48 @@ export function OnboardingStandingStep({
 
     return (
         <View style={{ gap: 18 }}>
+            {/* Statement shortcut — pick now, analyse after signup. A statement
+                trivially fills bills/subscriptions, but the analysis edge
+                function needs a session, so picked files park in the draft
+                until the post-auth smart_import step. Manual fields below stay
+                the primary path. */}
+            <View style={{ gap: 8 }}>
+                <Pressable
+                    style={styles.statementCard}
+                    onPress={onAddStatementFile}
+                    disabled={pendingStatementFiles.length >= maxStatementFiles}
+                    accessibilityRole="button"
+                    accessibilityLabel="Add a bank statement"
+                >
+                    <FileText size={18} color={accent.light} />
+                    <View style={{ flex: 1 }}>
+                        <Text style={styles.statementTitle}>Have a bank statement?</Text>
+                        <Text style={styles.statementSub}>
+                            {pendingStatementFiles.length >= maxStatementFiles
+                                ? 'Maximum 3 statements added — we’ll crunch them right after you save your plan.'
+                                : 'Add it and Stash fills your bills for you — we’ll crunch it right after you save your plan.'}
+                        </Text>
+                    </View>
+                    {pendingStatementFiles.length < maxStatementFiles ? (
+                        <Plus size={16} color={accent.light} />
+                    ) : null}
+                </Pressable>
+                {pendingStatementFiles.map((f, i) => (
+                    <View key={`${f.name}-${i}`} style={styles.statementFileRow}>
+                        <FileText size={14} color={textToken.secondary} />
+                        <Text style={styles.statementFileName} numberOfLines={1}>{f.name}</Text>
+                        <Pressable
+                            onPress={() => onRemoveStatementFile(i)}
+                            hitSlop={10}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Remove statement ${f.name}`}
+                        >
+                            <X size={16} color={textToken.secondary} />
+                        </Pressable>
+                    </View>
+                ))}
+            </View>
+
             {/* Overdraft — cushion framing, never a warning, never balance */}
             <View style={{ gap: 8 }}>
                 <Pressable
@@ -230,6 +283,31 @@ export function OnboardingStandingStep({
 }
 
 const styles = StyleSheet.create({
+    statementCard: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        paddingHorizontal: 14,
+        paddingVertical: 12,
+        borderRadius: radius.control,
+        backgroundColor: accent.wash,
+        borderWidth: 1,
+        borderColor: border.accentStrong,
+    },
+    statementTitle: { fontSize: 14, lineHeight: 19, fontWeight: '600', color: textToken.primary },
+    statementSub: { fontSize: 12, lineHeight: 16, color: textToken.secondary, marginTop: 2 },
+    statementFileRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        paddingHorizontal: 14,
+        paddingVertical: 10,
+        borderRadius: radius.control,
+        backgroundColor: surface.card,
+        borderWidth: 1,
+        borderColor: border.hairline,
+    },
+    statementFileName: { flex: 1, fontSize: 13, fontWeight: '500', color: textToken.primary },
     fieldLabel: { fontSize: 13, lineHeight: 18, fontWeight: '500', color: textToken.muted },
     helper: { fontSize: 11, lineHeight: 16, color: textToken.weekday },
     overdraftRow: {

@@ -967,7 +967,7 @@ const styles = StyleSheet.create({
     headerTitle: {
         flex: 1,
         fontSize: 18,
-        fontFamily: 'Inter-SemiBold',
+        fontFamily: 'Inter_600SemiBold',
         color: '#FFFFFF',
         textAlign: 'center',
     },
@@ -982,7 +982,7 @@ const styles = StyleSheet.create({
     },
     label: {
         fontSize: 14,
-        fontFamily: 'Inter-Medium',
+        fontFamily: 'Inter_500Medium',
         color: '#888888',
         marginBottom: 8,
     },
@@ -992,7 +992,7 @@ const styles = StyleSheet.create({
         paddingHorizontal: 16,
         paddingVertical: 14,
         fontSize: 16,
-        fontFamily: 'Inter-Regular',
+        fontFamily: 'Inter_400Regular',
         color: '#FFFFFF',
         borderWidth: 1,
         borderColor: '#1A1A1A',
@@ -1007,7 +1007,7 @@ const styles = StyleSheet.create({
     },
     prefix: {
         fontSize: 16,
-        fontFamily: 'Inter-Medium',
+        fontFamily: 'Inter_500Medium',
         color: '#10B981',
         paddingLeft: 16,
     },
@@ -1046,7 +1046,7 @@ const styles = StyleSheet.create({
     },
     previewLabel: {
         fontSize: 14,
-        fontFamily: 'Inter-Medium',
+        fontFamily: 'Inter_500Medium',
         color: '#888888',
         marginBottom: 12,
     },
@@ -1064,13 +1064,13 @@ const styles = StyleSheet.create({
     },
     previewName: {
         fontSize: 18,
-        fontFamily: 'Inter-SemiBold',
+        fontFamily: 'Inter_600SemiBold',
         color: '#FFFFFF',
         marginBottom: 8,
     },
     previewAmount: {
         fontSize: 14,
-        fontFamily: 'Inter-Regular',
+        fontFamily: 'JetBrainsMono_700Bold',
         color: '#888888',
     },
     footer: {
@@ -1090,7 +1090,7 @@ const styles = StyleSheet.create({
     },
     createButtonText: {
         fontSize: 16,
-        fontFamily: 'Inter-SemiBold',
+        fontFamily: 'Inter_600SemiBold',
         color: '#000000',
     },
     labelHint: {
@@ -1250,7 +1250,7 @@ const styles = StyleSheet.create({
     proBadgeText: {
         fontSize: 10,
         color: '#10B981',
-        fontFamily: 'Inter-SemiBold',
+        fontFamily: 'Inter_600SemiBold',
         letterSpacing: 0.5,
     },
     trackingBanner: {
@@ -1282,7 +1282,7 @@ const styles = StyleSheet.create({
     },
     successTitle: {
         fontSize: 22,
-        fontFamily: 'Inter-SemiBold',
+        fontFamily: 'Inter_600SemiBold',
         color: '#FFFFFF',
         textAlign: 'center',
         marginBottom: 8,
@@ -1312,7 +1312,7 @@ const styles = StyleSheet.create({
     },
     codeChar: {
         fontSize: 22,
-        fontFamily: 'Inter-SemiBold',
+        fontFamily: 'Inter_600SemiBold',
         color: '#10B981',
         letterSpacing: 0,
     },
@@ -1337,7 +1337,7 @@ const styles = StyleSheet.create({
     },
     shareCodeButtonText: {
         fontSize: 16,
-        fontFamily: 'Inter-SemiBold',
+        fontFamily: 'Inter_600SemiBold',
         color: '#000000',
     },
     doneButton: {
@@ -1357,7 +1357,7 @@ const styles = StyleSheet.create({
     // ── Template picker step ─────────────────────────────────────────────────
     pickerHeading: {
         fontSize: 22,
-        fontFamily: 'Inter-SemiBold',
+        fontFamily: 'Inter_600SemiBold',
         color: '#FFFFFF',
         marginBottom: 20,
     },
@@ -1384,7 +1384,7 @@ const styles = StyleSheet.create({
     },
     categoryChipLabel: {
         fontSize: 14,
-        fontFamily: 'Inter-Medium',
+        fontFamily: 'Inter_500Medium',
         color: '#9CA3AF',
     },
     categoryChipLabelActive: {
@@ -1413,7 +1413,7 @@ const styles = StyleSheet.create({
     },
     templatePickerName: {
         fontSize: 13,
-        fontFamily: 'Inter-Medium',
+        fontFamily: 'Inter_500Medium',
         color: '#C6D2DC',
         textAlign: 'center',
     },
@@ -1424,7 +1424,7 @@ const styles = StyleSheet.create({
     },
     scratchLinkText: {
         fontSize: 15,
-        fontFamily: 'Inter-Medium',
+        fontFamily: 'Inter_500Medium',
         color: '#6B7280',
         textDecorationLine: 'underline',
     },
@@ -1434,7 +1434,7 @@ const styles = StyleSheet.create({
     },
     backToPickerText: {
         fontSize: 14,
-        fontFamily: 'Inter-Medium',
+        fontFamily: 'Inter_500Medium',
         color: '#8B5CF6',
     },
 });

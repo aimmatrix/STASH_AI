@@ -18,9 +18,9 @@ export async function hasSignedInBefore(): Promise<boolean> {
     try {
         return (await AsyncStorage.getItem(KEY)) === '1';
     } catch {
-        // Unknown → treat as "has signed in": the safe wrong answer is the
-        // login screen, not the questionnaire.
-        return true;
+        // Unknown → treat as "has NOT signed in": the safe wrong answer is
+        // the questionnaire (skippable), not the login screen.
+        return false;
     }
 }
 

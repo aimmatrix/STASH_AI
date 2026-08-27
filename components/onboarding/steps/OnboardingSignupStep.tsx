@@ -8,10 +8,10 @@
 // user's anonymous draft is discarded by AuthContext, never flushed onto
 // their existing profile.
 //
-// Age moves here from its own screen: account creation is the first
-// processing event, so the legal gate (13+) belongs at the account, and
-// nothing is transmitted before this step. Age + terms gate ALL three
-// methods, social included.
+// Age is asked on the pre-auth nickname step (item 4, 2026-08-27) and the
+// flow's step validation enforces 13+ before anyone reaches this wall, so
+// the gate here is the terms checkbox (which carries the 13+ attestation).
+// Terms gate ALL three methods, social included.
 //
 // Keyboard contract (authScreensKeyboard.test.tsx): AuthField never attaches
 // an inputAccessoryViewID — reuse it, don't rebuild fields. AuthScreen is
@@ -33,8 +33,7 @@ import {
     AuthSocialButtons,
 } from '../../auth/AuthUI';
 import { Text } from '../../Text';
-import { TextInput } from '../../TextInput';
-import { accent, border, moneyFont, surface, text as textToken, radius } from '../../../constants/designTokens';
+import { accent, border, moneyFont, text as textToken, radius } from '../../../constants/designTokens';
 import { LEGAL_URLS } from '../../../constants/Legal';
 import { useAuth } from '../../../context/AuthContext';
 import { Analytics, markSignUpOnce } from '../../../lib/analytics';
@@ -44,7 +43,6 @@ import { formatIsolatedAmount } from '../../../lib/currencyBidi';
 import type { OnboardingPreview } from '../../../lib/onboardingPreview';
 
 interface Props {
-    age: string;
     email: string;
     password: string;
     termsAccepted: boolean;
@@ -57,11 +55,9 @@ interface Props {
     preview: OnboardingPreview | null;
     currencySymbol: string;
     onChange: (field: string, value: unknown) => void;
-    cleanIntegerInput: (text: string, maxLen: number) => string;
 }
 
 export function OnboardingSignupStep({
-    age,
     email,
     password,
     termsAccepted,
@@ -69,7 +65,6 @@ export function OnboardingSignupStep({
     preview,
     currencySymbol,
     onChange,
-    cleanIntegerInput,
 }: Props) {
     const router = useRouter();
     const { signUp, signIn, signInWithApple, signInWithGoogle } = useAuth();
@@ -87,9 +82,7 @@ export function OnboardingSignupStep({
     const [awaitingConfirm, setAwaitingConfirm] = useState(awaitingConfirmInitial);
     const [resent, setResent] = useState(false);
 
-    const parsedAge = parseInt(age, 10);
-    const ageOk = !isNaN(parsedAge) && parsedAge >= 13 && parsedAge <= 120;
-    const gateOk = ageOk && termsAccepted;
+    const gateOk = termsAccepted;
     const emailOk = isValidEmail(email);
     const passwordHint = describePassword(password);
     const canSubmitEmail = gateOk && emailOk && isValidPassword(password);
@@ -127,7 +120,7 @@ export function OnboardingSignupStep({
     const handleSocial = async (provider: 'apple' | 'google') => {
         if (busy) return;
         if (!gateOk) {
-            setError(!ageOk ? 'Enter your age first — you need to be 13 or over.' : 'Please accept the Terms and Privacy Policy first.');
+            setError('Please accept the Terms and Privacy Policy first.');
             return;
         }
         setError(null);
@@ -253,26 +246,8 @@ export function OnboardingSignupStep({
                 </View>
             ) : null}
 
-            {/* Age + consent — gate ALL sign-up methods */}
-            <View style={{ flexDirection: 'row', gap: 12 }}>
-                <View style={[styles.ageBox, ageOk && styles.ageBoxOk]}>
-                    <TextInput
-                        style={styles.ageInput}
-                        value={age}
-                        onChangeText={(t) => onChange('age', cleanIntegerInput(t, 3))}
-                        keyboardType="number-pad"
-                        placeholder="Age"
-                        placeholderTextColor={textToken.muted}
-                        accessibilityLabel="Your age"
-                    />
-                </View>
-                <View style={{ flex: 1, justifyContent: 'center' }}>
-                    <Text style={styles.ageHelper}>
-                        {ageOk || age === '' ? 'Used to tailor advice to your life stage.' : 'You need to be 13 or over to use Stash.'}
-                    </Text>
-                </View>
-            </View>
-
+            {/* Consent — gates ALL sign-up methods (age already validated on
+                the pre-auth nickname step) */}
             <AuthCheckbox
                 checked={termsAccepted}
                 onToggle={() => onChange('terms_accepted', !termsAccepted)}
@@ -374,19 +349,6 @@ const styles = StyleSheet.create({
     keepTitle: { fontSize: 14, lineHeight: 20, fontWeight: '600', color: textToken.primary },
     keepAmount: { fontFamily: moneyFont, fontSize: 14, color: textToken.primary },
     keepSub: { fontSize: 12, lineHeight: 17, color: textToken.secondary },
-    ageBox: {
-        width: 104,
-        height: 52,
-        paddingHorizontal: 14,
-        borderRadius: radius.control,
-        backgroundColor: surface.card,
-        borderWidth: 1,
-        borderColor: border.hairline,
-        justifyContent: 'center',
-    },
-    ageBoxOk: { borderColor: border.accentStrong },
-    ageInput: { fontSize: 16, fontWeight: '600', color: textToken.primary, padding: 0 },
-    ageHelper: { fontSize: 12, lineHeight: 17, color: textToken.muted },
     loginLink: { textAlign: 'center', fontSize: 13, lineHeight: 18, color: textToken.muted, paddingVertical: 4 },
     loginLinkAccent: { color: accent.light, fontWeight: '600' },
 });
