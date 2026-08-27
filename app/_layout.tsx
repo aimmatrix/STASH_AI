@@ -75,6 +75,10 @@ export const PENDING_SPLIT_INVITE_KEY = 'pending_split_invite_code';
 // flow. Stashed here because the `url` event can fire before the reset-password
 // screen mounts; the screen reads + clears this key. See (auth)/reset-password.
 export const PENDING_RECOVERY_KEY = 'pending_recovery_url';
+// Same contract for the signup-confirmation link ((auth)/confirm-email): the
+// `url` event can fire before that screen mounts, so the raw URL (tokens in
+// its hash/query) is stashed here and read + cleared by the screen.
+export const PENDING_CONFIRM_KEY = 'pending_confirm_email_url';
 
 // Show incoming push notifications as foreground banners (in-app toast)
 // so users see goal-chat messages, card alerts, etc. without having to
@@ -950,6 +954,13 @@ export default function RootLayout() {
       // Router navigates to the route on its own via its Linking listener.
       if (/reset-password(?:[#?/]|$)/i.test(url)) {
         AsyncStorage.setItem(PENDING_RECOVERY_KEY, url).catch(() => {});
+        return;
+      }
+
+      // Signup confirmation: same stash-the-raw-URL contract so
+      // (auth)/confirm-email can establish the session from the link token.
+      if (/confirm-email(?:[#?/]|$)/i.test(url)) {
+        AsyncStorage.setItem(PENDING_CONFIRM_KEY, url).catch(() => {});
         return;
       }
 

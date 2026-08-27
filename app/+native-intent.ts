@@ -33,7 +33,9 @@
 // when a fragment is present. Every other deep link is passed through untouched
 // so this file can't regress /join, /add-friend, or the stashai:// scheme.
 
-const RESET_PASSWORD_PATH = /^\/reset-password(?:\/.*)?$/i;
+// confirm-email (signup confirmation) carries its token the same way and needs
+// the identical fragment-strip so the https link shape matches its route.
+const RESET_PASSWORD_PATH = /^\/(?:reset-password|confirm-email)(?:\/.*)?$/i;
 
 export function redirectSystemPath({ path }: { path: string; initial: boolean }): string {
     try {

@@ -24,39 +24,12 @@ import { supabase } from '../../lib/supabase';
 import { notifyPasswordChanged } from '../../lib/accountEmails';
 import { isRecoverySessionGone } from '../../lib/recoverySessionError';
 import { beginPasswordRecovery, endPasswordRecovery, isPasswordRecoveryInProgress } from '../../lib/recoveryFlow';
+import { extractAuthParams } from '../../lib/authLinkParams';
 import { PENDING_RECOVERY_KEY } from '../_layout';
 
 const MIN_PASSWORD_LENGTH = 6;
 
 type Phase = 'verifying' | 'ready' | 'invalid' | 'done';
-
-/** Pull auth params from either the URL hash (implicit flow) or query (PKCE). */
-function extractAuthParams(url: string): Record<string, string> {
-    const out: Record<string, string> = {};
-    const hashIndex = url.indexOf('#');
-    const queryIndex = url.indexOf('?');
-    const segments: string[] = [];
-    if (queryIndex >= 0) {
-        segments.push(url.slice(queryIndex + 1, hashIndex >= 0 ? hashIndex : undefined));
-    }
-    if (hashIndex >= 0) {
-        segments.push(url.slice(hashIndex + 1));
-    }
-    for (const segment of segments) {
-        for (const pair of segment.split('&')) {
-            if (!pair) continue;
-            const eq = pair.indexOf('=');
-            const key = eq >= 0 ? pair.slice(0, eq) : pair;
-            const value = eq >= 0 ? pair.slice(eq + 1) : '';
-            try {
-                out[decodeURIComponent(key)] = decodeURIComponent(value);
-            } catch {
-                out[key] = value;
-            }
-        }
-    }
-    return out;
-}
 
 export default function ResetPasswordScreen() {
     const router = useRouter();

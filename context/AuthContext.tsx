@@ -509,7 +509,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const signUp = useCallback(async (email: string, password: string) => {
         if (__DEV__) console.log('Attempting verify signUp for:', email);
         try {
-            const { data, error } = await supabase.auth.signUp({ email, password });
+            // emailRedirectTo makes the confirmation link deep-link back into
+            // the app ((auth)/confirm-email establishes the session from it) —
+            // without it the link falls back to the Site URL and the user has
+            // to come back and sign in by hand. Requires stashai://confirm-email
+            // in Supabase Auth → Redirect URLs (alongside stashai://reset-password).
+            const { data, error } = await supabase.auth.signUp({
+                email,
+                password,
+                options: { emailRedirectTo: 'stashai://confirm-email' },
+            });
             if (error) {
                 console.error('SignUp Error:', error);
                 console.error('SignUp Error Message:', error.message);

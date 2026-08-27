@@ -39,6 +39,7 @@ import { LEGAL_URLS } from '../../../constants/Legal';
 import { useAuth } from '../../../context/AuthContext';
 import { Analytics, markSignUpOnce } from '../../../lib/analytics';
 import { classifyEmailAddress, describePassword, isValidEmail, isValidPassword } from '../../../lib/authValidation';
+import { supabase } from '../../../lib/supabase';
 import { formatIsolatedAmount } from '../../../lib/currencyBidi';
 import type { OnboardingPreview } from '../../../lib/onboardingPreview';
 
@@ -47,6 +48,11 @@ interface Props {
     email: string;
     password: string;
     termsAccepted: boolean;
+    /** Restored from the draft: true when a confirmation email is already out.
+     *  Keeps the "check your email" card up across an app relaunch (tapping
+     *  the mail link often cold-starts the app) instead of dumping the user
+     *  back onto the blank signup form. */
+    awaitingConfirmInitial: boolean;
     /** Their number — anchors what signing up preserves. Null when skipped. */
     preview: OnboardingPreview | null;
     currencySymbol: string;
@@ -59,6 +65,7 @@ export function OnboardingSignupStep({
     email,
     password,
     termsAccepted,
+    awaitingConfirmInitial,
     preview,
     currencySymbol,
     onChange,
@@ -72,9 +79,13 @@ export function OnboardingSignupStep({
     // Supabase "Confirm email" is ON in production (checked 2026-08-26): an
     // email signUp creates the user but returns NO session until the link in
     // the mail is clicked. The wall only opens on a session, so this state
-    // renders the "confirm your email" card; the button signs in with the
-    // password the user just typed once they've confirmed.
-    const [awaitingConfirm, setAwaitingConfirm] = useState(false);
+    // renders the "confirm your email" card. Seeded from the draft
+    // (awaitingConfirmInitial) so a relaunch mid-confirmation resumes here;
+    // the link itself now deep-links into (auth)/confirm-email and signs the
+    // user in directly, so the button below is the fallback path (link tapped
+    // on another device, or the redirect not allowlisted yet).
+    const [awaitingConfirm, setAwaitingConfirm] = useState(awaitingConfirmInitial);
+    const [resent, setResent] = useState(false);
 
     const parsedAge = parseInt(age, 10);
     const ageOk = !isNaN(parsedAge) && parsedAge >= 13 && parsedAge <= 120;
@@ -104,8 +115,10 @@ export function OnboardingSignupStep({
             // With autoconfirm the session lands via onAuthStateChange and the
             // flow's advance effect opens the wall. With confirm-email ON there
             // is no session yet — show the confirm card; the draft keeps every
-            // answer safe across an app switch to the mail client.
+            // answer safe across an app switch to the mail client, and the
+            // persisted flag keeps THIS card up if the link relaunches the app.
             setAwaitingConfirm(true);
+            onChange('signup_awaiting_confirm', true);
         } finally {
             setBusy(null);
         }
@@ -151,6 +164,19 @@ export function OnboardingSignupStep({
         }
     };
 
+    const handleResend = async () => {
+        if (busy || resent) return;
+        try {
+            await supabase.auth.resend({
+                type: 'signup',
+                email: email.trim(),
+                options: { emailRedirectTo: 'stashai://confirm-email' },
+            });
+            setResent(true);
+            setTimeout(() => setResent(false), 8000);
+        } catch { /* best-effort */ }
+    };
+
     if (awaitingConfirm) {
         return (
             <View style={{ gap: 16 }}>
@@ -159,11 +185,25 @@ export function OnboardingSignupStep({
                     <View style={{ flex: 1 }}>
                         <Text style={styles.keepTitle}>Check your email</Text>
                         <Text style={styles.keepSub}>
-                            We sent a confirmation link to {email.trim()}. Your answers are saved on this
-                            device — nothing is lost while you go and tap it.
+                            We sent a confirmation link to {email.trim()}. Tapping it brings you straight
+                            back here, signed in — your answers are saved either way.
                         </Text>
                     </View>
                 </View>
+                {/* Fallback for a link tapped on another device (no deep link
+                    reaches this install): re-sign-in with the password. After a
+                    relaunch the password never survives (drafts exclude it), so
+                    ask for it again inline. */}
+                {!password ? (
+                    <AuthField
+                        label="Password"
+                        icon={Lock}
+                        secure
+                        placeholder="The password you chose"
+                        value={password}
+                        onChangeText={(v: string) => onChange('signup_password', v)}
+                    />
+                ) : null}
                 {error ? <AuthError message={error} /> : null}
                 <AuthButton
                     title={busy === 'email' ? 'Checking…' : 'I’ve confirmed it — continue'}
@@ -172,7 +212,19 @@ export function OnboardingSignupStep({
                 />
                 <Text
                     style={styles.loginLink}
-                    onPress={() => { setAwaitingConfirm(false); setError(null); }}
+                    onPress={() => void handleResend()}
+                    accessibilityRole="link"
+                >
+                    {resent ? 'Sent — check your inbox' : 'No email? '}
+                    {resent ? '' : <Text style={styles.loginLinkAccent}>Resend it</Text>}
+                </Text>
+                <Text
+                    style={styles.loginLink}
+                    onPress={() => {
+                        setAwaitingConfirm(false);
+                        setError(null);
+                        onChange('signup_awaiting_confirm', false);
+                    }}
                     accessibilityRole="link"
                 >
                     Wrong address? <Text style={styles.loginLinkAccent}>Go back</Text>

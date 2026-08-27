@@ -15,7 +15,11 @@ export default function VerifyEmailScreen() {
     const handleResend = async () => {
         if (!email) return;
         setResending(true);
-        await supabase.auth.resend({ type: 'signup', email });
+        await supabase.auth.resend({
+            type: 'signup',
+            email,
+            options: { emailRedirectTo: 'stashai://confirm-email' },
+        });
         setResending(false);
         setResent(true);
         setTimeout(() => setResent(false), 5000);
