@@ -47,6 +47,12 @@ import { BudgetRebalanceCard } from '../../components/BudgetRebalanceCard';
 import ReviewTransactionsBtn from '../../components/ReviewTransactionsBtn';
 import { SolonFlagsCard } from '../../components/SolonFlagsCard';
 import type { SolonTapPayload } from '../../components/SolonFlagsCard';
+import { SolonMethodSheet } from '../../components/SolonMethodSheet';
+import {
+  getSolonContactPreference,
+  setSolonContactPreference,
+  type SolonContactMethod,
+} from '../../lib/solonContactPreference';
 import { AtlasCheckinCard } from '../../components/AtlasCheckinCard';
 import { SubscriptionCarousel } from '../../components/SubscriptionCarousel';
 import { UkTaxCard } from '../../components/UkTaxCard';
@@ -72,6 +78,7 @@ import { useTranslation } from '../../context/LanguageContext';
 import { useIncomeMode } from '../../hooks/useIncomeMode';
 import { effectiveIncomeMode, hasPaydayFraming } from '../../lib/incomeMode';
 import { FeatureTourModal, type FeatureTourCloseReason, type TourSlide } from '../../components/FeatureTourModal';
+import { BankNameSheet } from '../../components/BankNameSheet';
 import { buildWhatsStashDoesDeck, buildWhatsStashDoesSlides } from '../../lib/whatsStashDoesSlides';
 import { CreditCardDashboardCard } from '../../components/CreditCardDashboardCard';
 import HomeSkeleton from '../../components/skeletons/HomeSkeleton';
@@ -138,6 +145,7 @@ import {
   type OverDaysState,
 } from '../../lib/overDays';
 import { markTourSeen, resolvePendingTour, type FeatureTourMode } from '../../lib/featureTour';
+import { markWalletNamePromptSeen, shouldPromptForWalletName } from '../../lib/walletName';
 import { isSolonFreeCallEligible } from '../../lib/solonFreeCall';
 import { currentAppVersion, isWhatsNewDue, markWhatsNewSeen } from '../../lib/whatsNew';
 import { formatBalance } from '../../lib/banking/trueLayer';
@@ -577,6 +585,11 @@ export default function DashboardScreen() {
   // inside setTimeout callbacks, same as the recap/tour flags above.
   const [roastPromptVisible, setRoastPromptVisible] = useState(false);
   const roastPromptVisibleRef = useRef(false);
+  // One-time "name your bank" sheet (components/BankNameSheet.tsx). The ref
+  // mirrors the state so getCurrentDashboardModalState() reads the live value
+  // inside setTimeout callbacks, same as the recap/tour/roast flags.
+  const [bankNameSheetVisible, setBankNameSheetVisible] = useState(false);
+  const bankNamePromptVisibleRef = useRef(false);
   const [notifPromptVisible, setNotifPromptVisible] = useState(false);
   // Feature tour (welcome / what's-new) — once per tour version (lib/featureTour.ts).
   const [tourMode, setTourMode] = useState<FeatureTourMode | null>(null);
@@ -590,6 +603,11 @@ export default function DashboardScreen() {
   const [paywallVisible, setPaywallVisible] = useState(false);
   // Solon dashboard card — precomputed "1 free call" badge state (one-shot read).
   const [solonFreeAvailable, setSolonFreeAvailable] = useState(false);
+  // Solon flag tap → "Call or text?" chooser. Non-null = sheet open for that
+  // flagged item; only set when no contact preference is stored
+  // (lib/solonContactPreference.ts). Mounted conditionally so each open gets a
+  // fresh "Always use my choice" toggle.
+  const [solonMethodPayload, setSolonMethodPayload] = useState<SolonTapPayload | null>(null);
   // Sean-Ellis PMF survey — shown once to the activated cohort. The ref mirrors
   // tourVisibleRef/whatsNewVisibleRef so the survey never stacks on another modal.
   const [pmfVisible, setPmfVisible] = useState(false);
@@ -967,6 +985,7 @@ export default function DashboardScreen() {
       pmfVisible: pmfVisibleRef.current,
       walkthroughActive: walkthroughActiveRef.current,
       roastPromptVisible: roastPromptVisibleRef.current,
+      bankNamePromptVisible: bankNamePromptVisibleRef.current,
     }),
     [dashboardModalState],
   );
@@ -1138,6 +1157,37 @@ export default function DashboardScreen() {
       if (openTimer) clearTimeout(openTimer);
     };
   }, [user, deferSecondaryPrompts, isFocused]);
+
+  // One-time "name your bank" sheet — existing users with a nonzero manual
+  // wallet who never named it (lib/walletName.ts). Fires AFTER the tour's
+  // 900ms slot and re-checks deferSecondaryPrompts() at open time, so it can
+  // never stack over the feature tour / what's-new / first-run chain — if
+  // anything else is up it simply skips and retries on the next mount (the
+  // seen-flag is only stamped once the sheet actually shows).
+  useEffect(() => {
+    if (!user?.id || !isFocused) return;
+    if (loading || !data) return;
+    if (!data.walletBalance || data.walletBalance === 0) return;
+    let cancelled = false;
+    let openTimer: ReturnType<typeof setTimeout> | null = null;
+    const userId = user.id;
+    (async () => {
+      const due = await shouldPromptForWalletName(userId).catch(() => false);
+      if (cancelled || !due) return;
+      openTimer = setTimeout(() => {
+        if (cancelled || !isFocusedRef.current || AppState.currentState !== 'active') return;
+        if (deferSecondaryPrompts()) return;
+        bankNamePromptVisibleRef.current = true;
+        setBankNameSheetVisible(true);
+        // Stamp on show — one-time and dismissible, never a nag.
+        void markWalletNamePromptSeen(userId);
+      }, 1600);
+    })();
+    return () => {
+      cancelled = true;
+      if (openTimer) clearTimeout(openTimer);
+    };
+  }, [user?.id, isFocused, loading, data, deferSecondaryPrompts]);
 
   // One-shot read for the Solon dashboard card's "1 free call" badge. The card
   // itself is presentational; this drives only the badge. The authoritative gate
@@ -1918,8 +1968,8 @@ export default function DashboardScreen() {
     setBudgetProposal({ limits, rationale });
     setBudgetModalVisible(true);
   }, []);
-  const handleSolonFlagPress = useCallback((payload: SolonTapPayload) => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+  // Text half of a Solon-flag tap — the pre-existing Atlas route, unchanged.
+  const routeSolonFlagToAtlas = useCallback((payload: SolonTapPayload) => {
     router.push(`/assistant/atlas?solonFlag=${encodeURIComponent(JSON.stringify(payload))}` as Href);
   }, [router]);
 
@@ -1956,6 +2006,36 @@ export default function DashboardScreen() {
     router.push(access.isFreeCall ? '/solon-call?freeCall=1' : '/solon-call');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Tap on a Solon-flagged spending item. Checks the remembered contact
+  // preference first (lib/solonContactPreference.ts): 'text' routes straight
+  // to Atlas as before; 'call' reuses startSolonCall, which re-runs
+  // canUseSolonCall() on every tap — so a stale stored 'call' preference can
+  // never skip the gate (a blocked free user still gets the paywall, exactly
+  // the existing gate behaviour); no stored preference opens SolonMethodSheet.
+  // Declared AFTER startSolonCall — a const referenced from a useCallback deps
+  // array before its declaration is a render-time TDZ crash.
+  const handleSolonFlagPress = useCallback((payload: SolonTapPayload) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    void (async () => {
+      const pref = await getSolonContactPreference();
+      if (pref === 'text') routeSolonFlagToAtlas(payload);
+      else if (pref === 'call') void startSolonCall();
+      else setSolonMethodPayload(payload);
+    })();
+  }, [routeSolonFlagToAtlas, startSolonCall]);
+
+  const handleSolonMethodChoose = useCallback((method: SolonContactMethod, remember: boolean) => {
+    const payload = solonMethodPayload;
+    setSolonMethodPayload(null);
+    // Persist BEFORE branching so "Always use my choice" sticks even if the
+    // call path bounces off the paywall.
+    if (remember) void setSolonContactPreference(method);
+    if (method === 'call') void startSolonCall();
+    else if (payload) routeSolonFlagToAtlas(payload);
+  }, [solonMethodPayload, startSolonCall, routeSolonFlagToAtlas]);
+
+  const handleSolonMethodDismiss = useCallback(() => setSolonMethodPayload(null), []);
 
   const handleOpenImportSheet = () => {
     setImportModalVisible(true);
@@ -3382,6 +3462,27 @@ export default function DashboardScreen() {
             onRoast={handleRoastAccept}
             onDismiss={handleRoastDismiss}
           />
+
+          {/* One-time "name your bank" sheet — the chosen name replaces "Wallet" */}
+          <BankNameSheet
+            visible={bankNameSheetVisible}
+            onClose={() => {
+              bankNamePromptVisibleRef.current = false;
+              setBankNameSheetVisible(false);
+            }}
+          />
+
+          {/* Solon flag tap — "Call or text?" chooser (no stored preference) */}
+          {solonMethodPayload && (
+            <SolonMethodSheet
+              visible
+              amount={solonMethodPayload.amount}
+              merchant={solonMethodPayload.merchant || solonMethodPayload.category || ''}
+              currencySymbol={currencySymbol}
+              onChoose={handleSolonMethodChoose}
+              onDismiss={handleSolonMethodDismiss}
+            />
+          )}
 
           {/* Pro Paywall */}
           <ProPaywallModal

@@ -32,6 +32,8 @@ import { CHECKIN_TRANSLATIONS } from './checkinStrings';
 import { FAMILY_TRANSLATIONS } from './familyStrings';
 import { STATEMENT_TRANSLATIONS } from './statementStrings';
 import { SPLIT_BILL_TRANSLATIONS } from './splitBillStrings';
+import { WALLET_NAME_TRANSLATIONS } from './walletNameStrings';
+import { SOLON_METHOD_TRANSLATIONS } from './solonMethodStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -91,6 +93,16 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // SplitBillCard.tsx) — own module, same reason as the four above.
     const splitBill = SPLIT_BILL_TRANSLATIONS[code];
     if (splitBill) Object.assign(table, splitBill);
+
+    // 10. Solon contact-method sheet + Profile row copy (components/
+    // SolonMethodSheet.tsx) — own module, same reason as the five above.
+    const solonMethod = SOLON_METHOD_TRANSLATIONS[code];
+    if (solonMethod) Object.assign(table, solonMethod);
+
+    // 11. "Name your bank" sheet copy (components/BankNameSheet.tsx) — own
+    // module, same reason as the modules above.
+    const walletName = WALLET_NAME_TRANSLATIONS[code];
+    if (walletName) Object.assign(table, walletName);
 
     return table;
 }

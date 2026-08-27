@@ -1,4 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+    getSolonContactPreference,
+    setSolonContactPreference,
+    type SolonContactMethod,
+} from '../../lib/solonContactPreference';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -382,10 +387,24 @@ export default function Profile() {
     const [osNotifStatus, setOsNotifStatus] = useState<'granted' | 'denied' | 'undetermined' | null>(null);
     const lastTokenRegisterAtRef = useRef(0);
 
+    // Solon flagged-spending contact method — 'ask' = no stored preference
+    // (the dashboard shows the call-or-text sheet each time).
+    const [solonMethod, setSolonMethod] = useState<'ask' | SolonContactMethod>('ask');
+
     useEffect(() => {
         getShakeEnabled().then(setShakeToLogEnabled);
         getBiometricLockEnabled().then(setBiometricLockEnabledState);
+        getSolonContactPreference().then((v) => setSolonMethod(v ?? 'ask'));
     }, []);
+
+    // Cycles ask → call → text → ask. 'ask' clears the stored value so the
+    // dashboard sheet (and its "Always use my choice" toggle) comes back.
+    const handleCycleSolonMethod = () => {
+        const next = solonMethod === 'ask' ? 'call' : solonMethod === 'call' ? 'text' : 'ask';
+        setSolonMethod(next);
+        void setSolonContactPreference(next === 'ask' ? null : next);
+        Haptics.selectionAsync().catch(() => {});
+    };
 
     const handleToggleShake = async (value: boolean) => {
         setShakeToLogEnabled(value);
@@ -2460,6 +2479,24 @@ export default function Profile() {
                     </View>
 
                     <Pressable
+                        style={styles.toggleRow}
+                        onPress={handleCycleSolonMethod}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel={translateUiString('Solon flagged spending')}
+                    >
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.toggleLabel}>Solon flagged spending</Text>
+                            <Text style={styles.toggleHint}>
+                                How a flagged purchase opens — ask each time, call Solon, or text Atlas.
+                            </Text>
+                        </View>
+                        <Text style={styles.solonMethodValue}>
+                            {solonMethod === 'ask' ? 'Ask each time' : solonMethod === 'call' ? 'Call Solon' : 'Text Atlas'}
+                        </Text>
+                    </Pressable>
+
+                    <Pressable
                         style={styles.siriShortcutCard}
                         onPress={() => setSiriSheetOpen(true)}
                         accessible={true}
@@ -3434,6 +3471,14 @@ const styles = StyleSheet.create({
         fontSize: 11,
         color: '#9CA3AF',
         fontFamily: 'Inter_400Regular',
+    },
+    // Cycling value on the Solon contact-method row (Ask each time / Call
+    // Solon / Text Atlas) — sits where the row's Switch would be.
+    solonMethodValue: {
+        fontSize: 13,
+        color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
+        marginLeft: 12,
     },
     // ── OS notification-permission banner (push-notif-batch U3b) ──────────
     // One compact row — only rendered when permission isn't granted, so it
