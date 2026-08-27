@@ -11,6 +11,7 @@ import { buildAuthUrl, TL_ENV } from '../_shared/trueLayerClient.ts';
 import {
     AuthError,
     authErrorResponse,
+    requireBenchAdmin,
     requireProUser,
 } from '../_shared/auth.ts';
 
@@ -76,8 +77,13 @@ Deno.serve(async (req: Request) => {
         // Probe path — `POST { probe: true }` returns just the resolved env and
         // which required vars are missing, without burning a state token. Used
         // by the dev/admin to sanity-check that `TRUELAYER_ENV=live` is set
-        // before turning on bank linking for real users. Still Pro-gated so it
-        // can't be enumerated by anonymous traffic.
+        // before turning on bank linking for real users. Admin-gated below
+        // (requireBenchAdmin): the payload is ops posture (env name, which
+        // secrets are unset, client_id), which anonymous traffic has no
+        // business enumerating — this function deploys with verify_jwt=false,
+        // so the gate here is the only gate. (Security audit 2026-08-27: this
+        // branch previously returned before ANY auth check despite the old
+        // comment claiming it was Pro-gated.)
         let probe = false;
         let providerFilter: string | undefined;
         let country: string | undefined;
@@ -101,12 +107,10 @@ Deno.serve(async (req: Request) => {
         }
 
         if (probe) {
-            // No auth gate on probe — it returns env NAME ('live'|'sandbox'),
-            // which required-var KEYS are unset, and the public client_id (NOT
-            // the client_secret — that stays server-side). client_id appears
-            // in every OAuth URL TrueLayer's hosted picker uses, so it's not
-            // a secret. Surfacing it lets the dev confirm which TL app the
-            // server is pointing at.
+            // Fail-closed admin allowlist (ADMIN_USER_IDS) — the probe's whole
+            // audience. Returns env NAME ('live'|'sandbox'), which required-var
+            // KEYS are unset, and the public client_id (never the secret).
+            await requireBenchAdmin(req);
             return new Response(
                 JSON.stringify({
                     env: TL_ENV,
