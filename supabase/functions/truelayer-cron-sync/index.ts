@@ -17,6 +17,7 @@ import {
 } from '../_shared/trueLayerClient.ts';
 import { decryptToken, encryptToken } from '../_shared/cryptoTokens.ts';
 import { assertCronAuth } from '../_shared/cronAuth.ts';
+import { minorUnitFactor } from '../_shared/minorUnits.ts';
 
 const ALLOWED_ORIGINS = [
     'https://stashai.co.uk',
@@ -301,10 +302,14 @@ async function syncOne(
                     const { error: balanceErr } = await serviceClient
                         .from('bank_accounts')
                         .update({
-                            balance_minor: Math.round(balance.current * 100),
-                            available_balance_minor: Math.round(balance.available * 100),
+                            // Per-currency minor-unit factor (audit 2026-08-27):
+                            // this path had drifted from truelayer-sync's and
+                            // hardcoded ×100, mis-scaling 3-decimal (OMR) and
+                            // 0-decimal (JPY) currency accounts on every cron run.
+                            balance_minor: Math.round(balance.current * minorUnitFactor(account.currency)),
+                            available_balance_minor: Math.round(balance.available * minorUnitFactor(account.currency)),
                             overdraft_minor: balance.overdraft != null
-                                ? Math.round(balance.overdraft * 100)
+                                ? Math.round(balance.overdraft * minorUnitFactor(account.currency))
                                 : null,
                             last_balance_at: balance.update_timestamp ?? new Date().toISOString(),
                         })

@@ -75,6 +75,9 @@ export interface SafeToSpendPage {
     isNegativeBalance?: boolean;
     /** Days the balance is spread over for the per-day figure. */
     spreadDays?: number;
+    /** Bank-native pots folded under this current account (same-connection
+     *  SAVINGS sub-accounts, e.g. Monzo pots). */
+    potsNote?: { amount: number; count: number; currency: string };
     /** @deprecated no longer rendered — kept for back-compat. */
     sublabel?: string;
 }
@@ -444,16 +447,23 @@ const BalanceHeaderImpl = ({
                                                 </Text>
                                             ) : null
                                         ) : (
-                                            <View style={styles.pageChipRow}>
-                                                <View style={[styles.chipDot, { backgroundColor: chipColor }]} />
-                                                <Text style={styles.pageMeta} numberOfLines={1}>
-                                                    {p.isNegativeBalance
-                                                        ? (p.accountType === 'CREDIT_CARD' ? 'Over limit' : 'Overdrawn')
-                                                        : p.accountType === 'CREDIT_CARD'
-                                                            ? `Credit you can borrow · ${p.currency}`
-                                                            : `${TYPE_WORD[p.accountType ?? ''] ?? 'Account'} · ${p.currency}`}
-                                                </Text>
-                                            </View>
+                                            <>
+                                                <View style={styles.pageChipRow}>
+                                                    <View style={[styles.chipDot, { backgroundColor: chipColor }]} />
+                                                    <Text style={styles.pageMeta} numberOfLines={1}>
+                                                        {p.isNegativeBalance
+                                                            ? (p.accountType === 'CREDIT_CARD' ? 'Over limit' : 'Overdrawn')
+                                                            : p.accountType === 'CREDIT_CARD'
+                                                                ? `Credit you can borrow · ${p.currency}`
+                                                                : `${TYPE_WORD[p.accountType ?? ''] ?? 'Account'} · ${p.currency}`}
+                                                    </Text>
+                                                </View>
+                                                {p.potsNote ? (
+                                                    <Text style={styles.potsNote} numberOfLines={1}>
+                                                        {`+${formatMoneyAnyCurrency(p.potsNote.amount, p.potsNote.currency)} set aside in ${p.potsNote.count} pot${p.potsNote.count === 1 ? '' : 's'}`}
+                                                    </Text>
+                                                ) : null}
+                                            </>
                                         )}
                                     </View>
                                 );
@@ -778,6 +788,12 @@ const styles = StyleSheet.create({
         fontSize: 11,
         color: '#9CA3AF',
         fontFamily: 'Inter_500Medium',
+    },
+    potsNote: {
+        fontSize: 11,
+        color: '#6B9E85',
+        fontFamily: 'Inter_500Medium',
+        marginTop: 3,
     },
     dotsRow: {
         flexDirection: 'row',

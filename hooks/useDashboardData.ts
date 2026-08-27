@@ -126,6 +126,10 @@ export interface SafeToSpendPagerPage {
     isNegativeBalance?: boolean;
     /** Days the balance is spread over for the per-day figure. */
     spreadDays?: number;
+    /** Bank-native pots folded under this current account (same-connection
+     *  SAVINGS sub-accounts, e.g. Monzo pots) — rendered as a quiet
+     *  "+£X set aside in N pots" line, never as their own pages. */
+    potsNote?: { amount: number; count: number; currency: string };
     /** @deprecated no longer populated — kept for back-compat. */
     sublabel?: string;
 }
@@ -482,7 +486,7 @@ export function useDashboardData() {
                 supabase
                     .from('bank_accounts')
                     .select(
-                        'id, account_type, balance_minor, currency, available_credit_minor, credit_limit_minor, payment_due_date, minimum_payment_minor, account_name, card_name, is_manual, is_hidden, overdraft_minor, apr',
+                        'id, account_type, balance_minor, currency, available_credit_minor, credit_limit_minor, payment_due_date, minimum_payment_minor, account_name, card_name, is_manual, is_hidden, overdraft_minor, apr, connection_id, last_balance_at',
                     )
                     .eq('user_id', user.id)
                     .eq('is_hidden', false),
@@ -659,6 +663,12 @@ export function useDashboardData() {
                 overdraft_minor: number | null;
                 /** Overdraft EAR %, e.g. 39.9. Null until the user sets one. */
                 apr: number | null;
+                /** Provider connection — groups pot-like SAVINGS sub-accounts
+                 *  under their current-account sibling. Null for manual rows. */
+                connection_id: string | null;
+                /** When the provider last confirmed balance_minor (staleness
+                 *  signal — fetched now, policy TBD). */
+                last_balance_at: string | null;
             };
 
             const bankRows = (bankAccountsRaw ?? []) as BankRowLite[];
@@ -916,7 +926,35 @@ export function useDashboardData() {
                     if (ma !== mb) return ma - mb;
                     return (a.account_name || '').localeCompare(b.account_name || '');
                 });
-            const pagerAccountsSorted = [...cardsFirst, ...cashAccounts];
+            // Bank-native pots (user report #10): TrueLayer returns e.g. Monzo
+            // pots as separate SAVINGS accounts on the SAME connection as the
+            // current account. They are set-aside money, not a spending
+            // surface — folding them into a quiet line on the parent page
+            // stops a locked pot presenting itself as an account with its own
+            // "£X/day". A SAVINGS account with NO current-account sibling on
+            // its connection (standalone savings, manual accounts) keeps its
+            // own page.
+            const txnConnections = new Set(
+                cashAccounts
+                    .filter(a => a.account_type === 'TRANSACTION' && a.connection_id)
+                    .map(a => a.connection_id as string),
+            );
+            const foldedPots = new Map<string, { totalMinor: number; count: number; currency: string }>();
+            const unfoldedCash = cashAccounts.filter(a => {
+                const isPotLike = a.account_type === 'SAVINGS'
+                    && !a.is_manual
+                    && !!a.connection_id
+                    && txnConnections.has(a.connection_id as string);
+                if (!isPotLike) return true;
+                const key = a.connection_id as string;
+                const cur = (a.currency || currencyCode).toUpperCase();
+                const bucket = foldedPots.get(key) ?? { totalMinor: 0, count: 0, currency: cur };
+                bucket.totalMinor += Number(a.balance_minor ?? 0);
+                bucket.count += 1;
+                foldedPots.set(key, bucket);
+                return false;
+            });
+            const pagerAccountsSorted = [...cardsFirst, ...unfoldedCash];
             const accountPages: SafeToSpendPagerPage[] = [];
             for (const acc of pagerAccountsSorted) {
                 const accType = (acc.account_type as 'CREDIT_CARD' | 'TRANSACTION' | 'SAVINGS');
@@ -949,6 +987,13 @@ export function useDashboardData() {
                     balanceMajor,
                     isNegativeBalance: balanceMajor < 0,
                     spreadDays: isCard ? undefined : daysDivSts,
+                    potsNote: (() => {
+                        if (accType !== 'TRANSACTION' || !acc.connection_id) return undefined;
+                        const bucket = foldedPots.get(acc.connection_id as string);
+                        if (!bucket || bucket.count === 0) return undefined;
+                        const potsMajor = bucket.totalMinor / currencyMinorUnitFactor(bucket.currency);
+                        return { amount: potsMajor, count: bucket.count, currency: bucket.currency };
+                    })(),
                 });
             }
             // Disambiguate identical account pages (same name + type + currency) —
