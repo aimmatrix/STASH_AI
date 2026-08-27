@@ -1,104 +1,194 @@
 // components/animations/AddCashReveal.tsx
 //
-// B10 — "I just got paid" / add-cash success. FAST one-shot (~1.2s): an emerald
-// coin pops in and arcs into the destination tile (which recoils + flashes), a
-// "+amount" floats up, single small ring. Routine weekly action — snappy, not
-// ceremonial, no particles. Ported 1:1 from the Claude Design export
-// (all-2/Add Cash.dc.html). Transform + opacity only, one clamped clock.
+// B10 — "I just got paid" / add-cash success. Calm one-shot (~1.25s), one
+// event = one motion:
+//   1. a small "+amount" chip rises ~18px and fades (in fast, out gentle),
+//   2. the balance odometer-rolls from old to new (one masked vertical
+//      translate, SPRING.stiff — the money-figures spring),
+//   3. exactly one soft green glow pulse around the balance.
+// No coins, no wallet tile, no arcs, no confetti. When the caller can't
+// supply before/after balance labels it falls back to the chip + pulse only.
 
 import React from 'react';
-import { StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, StyleSheet, View } from 'react-native';
 import Animated, {
     Easing,
     runOnJS,
     useAnimatedStyle,
     useSharedValue,
+    withDelay,
+    withSequence,
+    withSpring,
     withTiming,
-    type SharedValue,
 } from 'react-native-reanimated';
+import { SPRING } from '../../lib/motion';
 import { Text } from '../Text';
 
-const END = 1250;
-const TX = 160, TY = 168;
-const EM = '#10B981';
-const EM_L = '#34D8A4';
+// Timeline (ms). Chip rise settles ~500ms, fade-out ends 760ms, roll settles
+// ~650ms, pulse ends 900ms, onDone fires at 1250ms.
+const TOTAL = 1250;
+const CHIP_IN = 120;
+const CHIP_HOLD = 200;
+const CHIP_OUT = 440;
+const ROLL_DELAY = 150;
+const PULSE_DELAY = 200;
+const PULSE_MS = 700;
+const CHIP_RISE = 18;
+const ROW_H = 44;
 
-function clamp(x: number, a: number, b: number) { 'worklet'; return Math.max(a, Math.min(b, x)); }
-function seg(t: number, s: number, d: number) { 'worklet'; return clamp((t - s) / d, 0, 1); }
-function lerp(a: number, b: number, p: number) { 'worklet'; return a + (b - a) * p; }
-function eOut(p: number) { 'worklet'; return 1 - Math.pow(1 - p, 3); }
-function eIn(p: number) { 'worklet'; return p * p * p; }
-function backOut(p: number) { 'worklet'; const s = 1.6, q = p - 1; return 1 + (s + 1) * q * q * q + s * q * q; }
+const NUMBER = '#f5f3ee';
+const CHIP = '#34d399';
+const MUTED = '#9CA3AF';
 
-export function AddCashReveal({ amountLabel, destinationLabel = 'Wallet', onDone }: { amountLabel: string; destinationLabel?: string; onDone?: () => void }) {
-    const t = useSharedValue(0);
+export function AddCashReveal({
+    amountLabel,
+    destinationLabel = 'Wallet',
+    balanceBefore,
+    balanceAfter,
+    onDone,
+}: {
+    amountLabel: string;
+    destinationLabel?: string;
+    /** Formatted balance before the add (e.g. "£120.50"). Optional — when both
+        before AND after are provided the balance odometer-rolls between them;
+        otherwise the reveal falls back to the chip + glow pulse only. */
+    balanceBefore?: string;
+    balanceAfter?: string;
+    onDone?: () => void;
+}) {
+    const hasRoll = balanceBefore != null && balanceAfter != null;
+
+    // Respect the OS reduce-motion setting: skip the motion entirely and just
+    // show the settled state briefly. The query is async, so animations wait
+    // for it (resolves in ~1 frame) rather than racing it.
+    const [reduceMotion, setReduceMotion] = React.useState<boolean | null>(null);
     React.useEffect(() => {
-        t.value = withTiming(END, { duration: END, easing: Easing.linear }, (finished) => {
+        let mounted = true;
+        AccessibilityInfo.isReduceMotionEnabled()
+            .then((v) => { if (mounted) setReduceMotion(v); })
+            .catch(() => { if (mounted) setReduceMotion(false); });
+        return () => { mounted = false; };
+    }, []);
+
+    const rise = useSharedValue(0);        // 0→1, chip translateY 0→-18
+    const chipOpacity = useSharedValue(0); // in fast, out gentle
+    const roll = useSharedValue(0);        // 0→1, odometer old→new
+    const pulse = useSharedValue(0);       // 0→1, single glow pulse
+    const done = useSharedValue(0);        // linear clock for onDone only
+
+    const started = React.useRef(false);
+    React.useEffect(() => {
+        if (reduceMotion === null || started.current) return;
+        started.current = true;
+
+        if (reduceMotion) {
+            chipOpacity.value = 1;
+            roll.value = 1;
+            pulse.value = 1; // pulse finished = glow invisible
+            const id = setTimeout(() => onDone?.(), 600);
+            return () => clearTimeout(id);
+        }
+
+        chipOpacity.value = withSequence(
+            withTiming(1, { duration: CHIP_IN, easing: Easing.out(Easing.quad) }),
+            withDelay(CHIP_HOLD, withTiming(0, { duration: CHIP_OUT, easing: Easing.inOut(Easing.sin) })),
+        );
+        rise.value = withSpring(1, SPRING.smooth);
+        roll.value = withDelay(ROLL_DELAY, withSpring(1, SPRING.stiff));
+        pulse.value = withDelay(
+            PULSE_DELAY,
+            withTiming(1, { duration: PULSE_MS, easing: Easing.out(Easing.cubic) }),
+        );
+        done.value = withTiming(TOTAL, { duration: TOTAL, easing: Easing.linear }, (finished) => {
             if (finished && onDone) runOnJS(onDone)();
         });
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    }, [reduceMotion]);
 
-    const tileStyle = useAnimatedStyle(() => {
-        const recoil = 2 * Math.max(0, 1 - Math.abs(t.value - 760) / 80);
-        return { transform: [{ translateY: recoil }] };
-    });
-    const tileBorderStyle = useAnimatedStyle(() => {
-        const flashing = clamp(seg(t.value, 720, 90), 0, 1) * (1 - clamp(seg(t.value, 900, 260), 0, 1));
-        return { borderColor: flashing > 0.02 ? EM_L : '#374151' };
-    });
-    const ringStyle = useAnimatedStyle(() => {
-        const r = seg(t.value, 740, 380);
-        return { opacity: clamp(r * 6, 0, 1) * (1 - r) * 0.8, transform: [{ scale: lerp(0.5, 1.9, eOut(r)) }] };
-    });
-    const coinStyle = useAnimatedStyle(() => {
-        let x = TX, y = 96, op = 1, sc = 1;
-        if (t.value < 300) {
-            sc = lerp(0.4, 1, backOut(seg(t.value, 0, 300)));
-            op = clamp(seg(t.value, 0, 90), 0, 1);
-        } else {
-            const drop = seg(t.value, 300, 460);
-            x = TX;
-            y = lerp(96, TY, eIn(drop));
-            sc = 1;
-            if (drop > 0.82) { const q = Math.sin(Math.PI * ((drop - 0.82) / 0.18)); sc = 1 + 0.06 * q; }
-            if (t.value >= 760) { const sink = seg(t.value, 760, 130); op = 1 - sink; sc = lerp(1, 0.5, sink); y = TY; }
-        }
-        return { opacity: Math.max(0, op), transform: [{ translateX: x - TX }, { translateY: y - TY }, { scale: sc }] };
-    });
-    const plusStyle = useAnimatedStyle(() => {
-        const fp = seg(t.value, 760, 480);
-        const op = clamp(seg(t.value, 760, 100), 0, 1) * (1 - clamp((fp - 0.5) / 0.5, 0, 1));
-        return { opacity: Math.max(0, op), transform: [{ translateY: lerp(0, -12, eOut(fp)) }] };
+    const chipStyle = useAnimatedStyle(() => ({
+        opacity: chipOpacity.value,
+        transform: [{ translateY: -CHIP_RISE * rise.value }],
+    }));
+    const rollStyle = useAnimatedStyle(() => ({
+        transform: [{ translateY: -ROW_H * roll.value }],
+    }));
+    const glowStyle = useAnimatedStyle(() => {
+        // Quick fade-in, long fade-out, one pulse: peak opacity ~0.55 early on.
+        const p = pulse.value;
+        return {
+            opacity: Math.min(p * 4, 1) * (1 - p) * 0.55,
+            transform: [{ scale: 1 + 0.3 * p }],
+        };
     });
 
     return (
         <View style={styles.stage} pointerEvents="none">
-            <Animated.View style={[styles.ring, ringStyle]} />
-            <Animated.View style={[styles.tile, tileStyle, tileBorderStyle]}>
-                <View style={styles.wallet}>
-                    <View style={styles.walletFlap} />
-                    <View style={styles.walletStud} />
-                </View>
+            {/* 1 — the "+amount" chip, rising and fading */}
+            <Animated.View style={chipStyle}>
+                <Text style={styles.chip} translate={false}>+{amountLabel}</Text>
             </Animated.View>
-            <Text style={styles.tileLabel}>{destinationLabel}</Text>
-            <Animated.View style={[styles.coin, coinStyle]}>
-                <Text style={styles.coinDollar} translate={false}>$</Text>
-            </Animated.View>
-            <Animated.Text style={[styles.plus, plusStyle]}>+{amountLabel}</Animated.Text>
+
+            {/* 2 + 3 — the balance (odometer roll) with one glow pulse around it */}
+            <View style={styles.balanceBlock}>
+                <Animated.View style={[styles.glow, glowStyle]} />
+                {hasRoll ? (
+                    <View style={styles.odometerMask}>
+                        <Animated.View style={rollStyle}>
+                            <Text style={styles.balance} translate={false}>{balanceBefore}</Text>
+                            <Text style={styles.balance} translate={false}>{balanceAfter}</Text>
+                        </Animated.View>
+                    </View>
+                ) : (
+                    // Label-only fallback: the amount itself is the figure.
+                    <Text style={styles.balance} translate={false}>{amountLabel}</Text>
+                )}
+            </View>
+
+            <Text style={styles.destination}>{destinationLabel}</Text>
         </View>
     );
 }
 
 const styles = StyleSheet.create({
-    stage: { position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 },
-    tile: { position: 'absolute', left: TX - 46, top: TY - 46, width: 92, height: 92, borderRadius: 20, backgroundColor: '#16202E', borderWidth: 1.5, borderColor: '#374151', alignItems: 'center', justifyContent: 'center' },
-    wallet: { width: 40, height: 30, borderRadius: 7, borderWidth: 2, borderColor: '#9CA3AF' },
-    walletFlap: { position: 'absolute', right: -2, top: 7, width: 13, height: 14, borderRadius: 4, backgroundColor: '#9CA3AF' },
-    walletStud: { position: 'absolute', right: 2, top: 12, width: 4, height: 4, borderRadius: 2, backgroundColor: '#16202E' },
-    tileLabel: { position: 'absolute', left: TX - 50, top: TY + 54, width: 100, textAlign: 'center', color: '#9CA3AF', fontFamily: 'Inter_500Medium', fontWeight: '500', fontSize: 12 },
-    ring: { position: 'absolute', left: TX - 30, top: TY - 30, width: 60, height: 60, borderRadius: 30, borderWidth: 2, borderColor: EM_L },
-    coin: { position: 'absolute', left: TX - 19, top: TY - 19, width: 38, height: 38, borderRadius: 19, backgroundColor: EM, alignItems: 'center', justifyContent: 'center' },
-    coinDollar: { fontFamily: 'Inter_700Bold', fontWeight: '700', fontSize: 17, color: 'rgba(6,40,28,0.6)' },
-    plus: { position: 'absolute', left: TX - 80, top: TY - 70, width: 160, textAlign: 'center', color: EM, fontFamily: 'Inter_700Bold', fontWeight: '700', fontSize: 26, letterSpacing: -0.5 },
+    stage: { alignItems: 'center', justifyContent: 'center' },
+    chip: {
+        fontFamily: 'JetBrainsMono_700Bold',
+        fontSize: 18,
+        lineHeight: 24,
+        color: CHIP,
+        textAlign: 'center',
+        marginBottom: 10,
+    },
+    balanceBlock: { alignItems: 'center', justifyContent: 'center' },
+    glow: {
+        position: 'absolute',
+        left: -24,
+        right: -24,
+        top: -12,
+        bottom: -12,
+        borderRadius: 28,
+        backgroundColor: 'rgba(16,185,129,0.16)',
+        shadowColor: 'rgba(16,185,129,1)',
+        shadowOpacity: 1,
+        shadowRadius: 22,
+        shadowOffset: { width: 0, height: 0 },
+    },
+    odometerMask: { height: ROW_H, overflow: 'hidden' },
+    balance: {
+        fontFamily: 'JetBrainsMono_700Bold',
+        fontSize: 32,
+        lineHeight: ROW_H,
+        height: ROW_H,
+        color: NUMBER,
+        textAlign: 'center',
+        letterSpacing: -0.5,
+    },
+    destination: {
+        marginTop: 14,
+        color: MUTED,
+        fontFamily: 'Inter_500Medium',
+        fontWeight: '500',
+        fontSize: 12,
+        textAlign: 'center',
+    },
 });

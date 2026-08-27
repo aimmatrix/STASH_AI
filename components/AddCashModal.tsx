@@ -12,6 +12,7 @@ import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { supabase } from '../lib/supabase';
 import { useSingleFlight } from '../lib/singleFlight';
 import { isDuplicateTxnInsertError, mintTxnExternalId } from '../lib/txnIdempotency';
+import { getManualWalletBalance } from '../lib/wallet';
 import { getWalletDisplayName, useWalletDisplayName } from '../lib/walletName';
 import { AddCashReveal } from './animations/AddCashReveal';
 import { PotLockedReveal } from './animations/PotLockedReveal';
@@ -48,8 +49,13 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess }: Ad
     // deposit means a payment, which is the debt flow's job.
     const [bankAccounts, setBankAccounts] = useState<BankAccountOption[]>([]);
     const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
-    // Brief success animation (B10 coin-into-pocket / B11 pot lock) before close.
-    const [success, setSuccess] = useState<{ kind: 'cash' | 'pot'; amountLabel: string; destinationLabel: string; potEmoji: string } | null>(null);
+    // Brief success animation (B10 balance roll / B11 pot lock) before close.
+    const [success, setSuccess] = useState<{ kind: 'cash' | 'pot'; amountLabel: string; destinationLabel: string; potEmoji: string; balanceBefore?: string; balanceAfter?: string } | null>(null);
+    // Wallet balance snapshot from when the modal opened — feeds the success
+    // odometer roll (old → new). null until fetched; the reveal falls back to
+    // its label-only mode when it never arrives (or for bank destinations,
+    // whose balances aren't loaded here).
+    const [walletBalance, setWalletBalance] = useState<number | null>(null);
     // Recent income amounts → one-tap chips for irregular earners who get
     // the same gigs repeatedly (£20 this week, £30 the next).
     const [recentAmounts, setRecentAmounts] = useState<number[]>([]);
@@ -65,6 +71,8 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess }: Ad
             setSelectedPot(null);
             setSelectedAccountId(null);
             setSuccess(null);
+            setWalletBalance(null);
+            if (user) getManualWalletBalance(user.id).then(setWalletBalance).catch(() => {});
         }
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [visible]);
@@ -147,11 +155,20 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess }: Ad
         const showSuccess = async () => {
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
             setLoading(false);
+            // Odometer roll (wallet destination only — bank balances aren't
+            // loaded here): old balance from the open-time snapshot, new = old
+            // + amount. Fixed 2dp so both rows of the roll line up.
+            const isWalletCash = !toAccount && !moveToPot;
+            const fmtBalance = (n: number) =>
+                `${currencySymbol}${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
             setSuccess({
                 kind: (moveToPot && !toAccount) ? 'pot' : 'cash',
                 amountLabel: `${currencySymbol}${value.toLocaleString(undefined, { maximumFractionDigits: 2 })}`,
                 destinationLabel: toAccount ? 'Bank' : moveToPot ? (selectedPot?.name ?? 'Pot') : walletLabel,
                 potEmoji: selectedPot?.icon || '🏖️',
+                ...(isWalletCash && walletBalance !== null
+                    ? { balanceBefore: fmtBalance(walletBalance), balanceAfter: fmtBalance(walletBalance + value) }
+                    : {}),
             });
         };
 
@@ -231,7 +248,7 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess }: Ad
 
             // B10/B11 — play a brief success beat, THEN refresh + close. Moving
             // to a pot shows the "vault clicks shut" (B11); cash to wallet/bank
-            // shows the snappy coin-into-pocket (B10).
+            // shows the calm balance-roll reveal (B10).
             await showSuccess();
             return;
 
@@ -457,7 +474,13 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess }: Ad
                         {success.kind === 'pot' ? (
                             <PotLockedReveal emoji={success.potEmoji} onDone={finishSuccess} />
                         ) : (
-                            <AddCashReveal amountLabel={success.amountLabel} destinationLabel={success.destinationLabel} onDone={finishSuccess} />
+                            <AddCashReveal
+                                amountLabel={success.amountLabel}
+                                destinationLabel={success.destinationLabel}
+                                balanceBefore={success.balanceBefore}
+                                balanceAfter={success.balanceAfter}
+                                onDone={finishSuccess}
+                            />
                         )}
                     </View>
                 )}
