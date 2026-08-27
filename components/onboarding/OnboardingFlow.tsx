@@ -118,6 +118,7 @@ import {
 import { clearDraft, migrateV2Draft, readDraft, writeDraft } from '../../lib/onboardingDraft';
 import { buildOnboardingPreview } from '../../lib/onboardingPreview';
 import { OnboardingSignupStep } from './steps/OnboardingSignupStep';
+import { OnboardingScoreTeaseStep } from './steps/OnboardingScoreTeaseStep';
 import { OnboardingStandingStep } from './steps/OnboardingStandingStep';
 import { OnboardingRevealStep } from './steps/OnboardingRevealStep';
 
@@ -647,6 +648,19 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         const scrollView = scrollViewRef.current;
         if (!scrollView) return;
 
+        // Capture the node SYNCHRONOUSLY: React pools/nullifies the synthetic
+        // event, so reading event.target inside the deferred `run` below threw
+        // the "released/nullified synthetic event" console error on every
+        // field focus (reported live 2026-08-27, OnboardingFlow:658).
+        const target = event.target as unknown as {
+            measureLayout?: (
+                relativeTo: View | number,
+                onSuccess: (x: number, y: number, width: number, height: number) => void,
+                onFail: () => void,
+            ) => void;
+        } | null;
+        if (!target) return;
+
         const run = () => {
             if (skipFocusScrollRef.current) return;
             const onSuccess = (_x: number, y: number) => {
@@ -654,20 +668,13 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 scrollView.scrollTo({ y: Math.max(0, y - 80), animated: true });
             };
             const onFail = () => {};
-            const target = event.target as unknown as {
-                measureLayout?: (
-                    relativeTo: View | number,
-                    onSuccess: (x: number, y: number, width: number, height: number) => void,
-                    onFail: () => void,
-                ) => void;
-            };
 
-            if (typeof target?.measureLayout === 'function') {
+            if (typeof target.measureLayout === 'function') {
                 target.measureLayout(scrollView as unknown as View, onSuccess, onFail);
                 return;
             }
 
-            const inputHandle = findNodeHandle(event.target as unknown as number);
+            const inputHandle = findNodeHandle(target as unknown as number);
             const scrollHandle = findNodeHandle(scrollView);
             if (inputHandle == null || scrollHandle == null) return;
             UIManager.measureLayout(inputHandle, scrollHandle, onFail, onSuccess);
@@ -733,7 +740,10 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     // Update progress bar
     React.useEffect(() => {
         if (step === 'form') {
-            progress.value = withSpring((currentStepIndex + 1) / STEPS.length, { damping: 18, stiffness: 120, mass: 0.7 });
+            // Floored at 20%: a bar that opens near-empty reads as "you've
+            // done nothing", which measurably discourages starts (user call
+            // 2026-08-27) — the remaining 80% maps the real step fraction.
+            progress.value = withSpring(0.2 + 0.8 * ((currentStepIndex + 1) / STEPS.length), { damping: 18, stiffness: 120, mass: 0.7 });
         } else {
             progress.value = withTiming(1, { duration: 500 });
         }
@@ -1755,6 +1765,10 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         if (currentStep.type === 'smart_import_upsell') return true;
         if (currentStep.type === 'language_select') return true;
         if (currentStep.type === 'reveal') return true;
+        // Display-only tease — nothing to validate.
+        if (currentStep.type === 'score_tease') return true;
+        // Name is optional (skippable) — never blocks Continue.
+        if (currentStep.type === 'nickname') return true;
         // The signup step owns its CTAs; the generic footer Next is hidden.
         if (currentStep.type === 'signup') return !!user;
 
@@ -2265,6 +2279,26 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         cleanIntegerInput={cleanIntegerInput}
                     />
                 );
+
+            case 'nickname':
+                return (
+                    <View style={{ gap: 12 }}>
+                        <TextInput
+                            style={styles.underlinedInput}
+                            value={formData.nickname}
+                            onChangeText={(t: string) => updateField('nickname', t)}
+                            placeholder="e.g. Sam"
+                            placeholderTextColor="#66748c"
+                            autoCapitalize="words"
+                            autoCorrect={false}
+                            maxLength={30}
+                            accessibilityLabel="Your first name or nickname"
+                        />
+                    </View>
+                );
+
+            case 'score_tease':
+                return <OnboardingScoreTeaseStep />;
 
             case 'reveal':
                 return revealPreview ? (
@@ -3058,13 +3092,8 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 <Animated.View style={[styles.progressBarFill, progressStyle]} />
                             </View>
                         )}
-                        {step === 'form' && (
-                            <View style={styles.stepCounter}>
-                                <Text style={styles.stepText}>
-                                    Step {currentStepIndex + 1} of {STEPS.length}
-                                </Text>
-                            </View>
-                        )}
+                        {/* "Step X of N" removed (2026-08-27): the bar carries
+                            progress; a counter reads as homework. */}
                     </View>
                 </View>
 

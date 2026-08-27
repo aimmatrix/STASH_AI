@@ -69,6 +69,17 @@ export function buildOnboardingSteps(ctx: {
             ],
         },
         {
+            // Name moved BEFORE the wall (user feedback 2026-08-27, item 5):
+            // asking after signup felt backwards. Display name only — username
+            // stays post-auth (set_username has a 7-day cooldown an abandoned
+            // anonymous flow must never burn).
+            id: 'nickname',
+            phase: 'pre_auth',
+            title: 'What should we call you?',
+            subtitle: 'First name or nickname — skip it if you like.',
+            type: 'nickname',
+        },
+        {
             id: 'money_sources',
             phase: 'pre_auth',
             title: 'How does money reach you?',
@@ -97,10 +108,20 @@ export function buildOnboardingSteps(ctx: {
             type: 'reveal',
         },
         {
+            // The activation hook (canvas 2026-08-27): the score exists, the
+            // wall unlocks it. Pure display step — no network, no claims of a
+            // computed number (the real score lands with the statement scan).
+            id: 'score_tease',
+            phase: 'pre_auth',
+            title: 'Your Money Score is ready',
+            subtitle: 'Scored from how you handle money — with a plan to push it higher.',
+            type: 'score_tease',
+        },
+        {
             id: 'signup',
             phase: 'pre_auth',
-            title: 'Save it before you lose it',
-            subtitle: 'It’s been on this device only. An account keeps it, and lets Stash update it as things change.',
+            title: 'Keep your plan',
+            subtitle: 'It lives on your account, not just this phone.',
             type: 'signup',
         },
         {

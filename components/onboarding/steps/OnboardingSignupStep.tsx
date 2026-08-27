@@ -235,22 +235,21 @@ export function OnboardingSignupStep({
 
     return (
         <View style={{ gap: 16 }}>
-            {/* What signing up preserves — loss anchor */}
+            {/* What signing up preserves — loss anchor, compressed to one
+                centered pill (canvas 2026-08-27): the full card stacked with
+                age + terms + three sign-in methods read as overwhelming. */}
             {preview ? (
-                <View style={styles.keepCard}>
-                    <ShieldCheck size={18} color={accent.light} />
-                    <View style={{ flex: 1 }}>
-                        <Text style={styles.keepTitle}>
-                            <Text style={styles.keepAmount}>
-                                {formatIsolatedAmount(currencySymbol, Math.round(preview.amount).toLocaleString())}
-                            </Text>
-                            {preview.unit === 'per_week' ? ' a week' : ' a day'}
-                            {preview.targetDate
-                                ? ` until ${preview.targetDate.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`
-                                : ` for ${preview.days} days`}
+                <View style={styles.keepPill}>
+                    <ShieldCheck size={15} color={accent.light} />
+                    <Text style={styles.keepTitle} numberOfLines={1}>
+                        <Text style={styles.keepAmount}>
+                            {formatIsolatedAmount(currencySymbol, Math.round(preview.amount).toLocaleString())}
                         </Text>
-                        <Text style={styles.keepSub}>plus your plan and everything you just told us</Text>
-                    </View>
+                        {preview.unit === 'per_week' ? ' a week' : ' a day'}
+                        {preview.targetDate
+                            ? ` until ${preview.targetDate.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`
+                            : ` for ${preview.days} days`}
+                    </Text>
                 </View>
             ) : null}
 
@@ -325,7 +324,7 @@ export function OnboardingSignupStep({
             {error ? <AuthError message={error} /> : null}
 
             <AuthButton
-                title={busy === 'email' ? 'Creating your account…' : 'Create account'}
+                title={busy === 'email' ? 'Saving your plan…' : 'Save my plan'}
                 onPress={() => void handleEmail()}
                 disabled={!canSubmitEmail}
                 loading={busy === 'email'}
@@ -357,6 +356,20 @@ const styles = StyleSheet.create({
         backgroundColor: accent.wash,
         borderWidth: 1,
         borderColor: border.accentStrong,
+    },
+    keepPill: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        alignSelf: 'center',
+        paddingHorizontal: 16,
+        paddingVertical: 9,
+        borderRadius: 999,
+        backgroundColor: accent.wash,
+        borderWidth: 1,
+        borderColor: border.accentStrong,
+        maxWidth: '100%',
     },
     keepTitle: { fontSize: 14, lineHeight: 20, fontWeight: '600', color: textToken.primary },
     keepAmount: { fontFamily: moneyFont, fontSize: 14, color: textToken.primary },

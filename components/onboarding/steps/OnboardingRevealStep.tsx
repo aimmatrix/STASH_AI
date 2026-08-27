@@ -70,9 +70,10 @@ export function OnboardingRevealStep({ preview, currencySymbol }: Props) {
                     .replace('{days}', String(preview.days));
 
     return (
-        <View style={{ gap: 14 }}>
-            {/* The number */}
-            <View style={styles.heroCard}>
+        <View style={{ gap: 18 }}>
+            {/* The number — card-less and centered (canvas 2026-08-27): the
+                figure IS the screen; chrome around it just competed with it. */}
+            <View style={styles.hero}>
                 <Text style={styles.eyebrow}>IF YOU SPEND</Text>
                 <View style={styles.heroRow}>
                     <Text style={styles.heroAmount}>{formatAmount(currencySymbol, preview.amount)}</Text>
@@ -161,36 +162,41 @@ export function OnboardingRevealStep({ preview, currencySymbol }: Props) {
 }
 
 const styles = StyleSheet.create({
-    heroCard: {
-        padding: 20,
-        borderRadius: radius.panel,
-        backgroundColor: surface.panel,
-        borderWidth: 1,
-        borderColor: border.accent,
+    hero: {
+        alignItems: 'center',
+        paddingTop: 24,
+        paddingBottom: 6,
     },
     eyebrow: {
         fontSize: 11,
         lineHeight: 16,
         fontWeight: '600',
-        letterSpacing: 0.6,
+        letterSpacing: 2.2,
         color: accent.light,
+        textTransform: 'uppercase',
     },
-    heroRow: { flexDirection: 'row', alignItems: 'baseline', gap: 8, marginTop: 8 },
+    heroRow: { flexDirection: 'row', alignItems: 'baseline', gap: 10, marginTop: 12, justifyContent: 'center' },
     heroAmount: {
         fontFamily: moneyFont,
-        fontSize: 46,
-        lineHeight: 50,
+        fontSize: 58,
+        lineHeight: 64,
+        letterSpacing: -1,
         color: textToken.bright,
     },
-    heroUnit: { fontSize: 17, fontWeight: '600', color: textToken.secondary },
-    heroTail: { fontSize: 15, lineHeight: 22, color: textToken.secondary, marginTop: 8 },
+    heroUnit: { fontSize: 18, fontWeight: '600', color: textToken.secondary },
+    heroTail: {
+        fontSize: 15,
+        lineHeight: 23,
+        color: textToken.secondary,
+        marginTop: 12,
+        textAlign: 'center',
+        maxWidth: 300,
+    },
+    // Borderless — the line floats on the screen background.
     chartCard: {
-        padding: 14,
-        paddingBottom: 10,
-        borderRadius: radius.panel,
-        backgroundColor: surface.card,
-        borderWidth: 1,
-        borderColor: border.hairline,
+        paddingHorizontal: 2,
+        paddingTop: 6,
+        paddingBottom: 2,
     },
     chartLabels: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 4 },
     chartLabel: { fontSize: 11, fontWeight: '500', color: textToken.weekday },
