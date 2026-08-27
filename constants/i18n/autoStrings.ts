@@ -35,6 +35,7 @@ import { SPLIT_BILL_TRANSLATIONS } from './splitBillStrings';
 import { WALLET_NAME_TRANSLATIONS } from './walletNameStrings';
 import { HERO_TRANSLATIONS } from './heroStrings';
 import { SOLON_METHOD_TRANSLATIONS } from './solonMethodStrings';
+import { FEEDBACK_TRANSLATIONS } from './feedbackStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -109,6 +110,10 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // same reason as the modules above.
     const hero = HERO_TRANSLATIONS[code];
     if (hero) Object.assign(table, hero);
+
+    // 13. 16-item feedback-batch copy sweep (onboarding, signup, import, reveal) — own module, same reason as the modules above.
+    const feedback = FEEDBACK_TRANSLATIONS[code];
+    if (feedback) Object.assign(table, feedback);
 
     return table;
 }

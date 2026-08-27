@@ -1,77 +1,86 @@
-# HANDOFF — Summer Challenge (written 2026-08-15, session: M6+M7 shipped — ALL 7 PHASES DONE)
+# HANDOFF — 16-item feedback program (written 2026-08-27)
 
-Build contract: `docs/SUMMER_CHALLENGE_SPEC.md`.
-Design v1.1 (approved): https://claude.ai/code/artifact/10bc1360-580a-4b97-901b-d7191ce7221a
+Full detail: auto-memory `project_feedback16_redesigns_2026-08-27.md`.
+Design canvas (approved, lead STS direction chosen): https://claude.ai/code/artifact/6ee7ec3e-c6d7-496e-86f5-79d93ab6a19d
 
-## Task state — M1–M7 COMPLETE, deployed, live-verified
+## Task state — ALL 5 BATCHES BUILT + PUSHED. Nothing in progress.
 
-Main is 29+ ahead, UNPUSHED (email batch hold). Feature fully built and invisible:
-kill switch `active=false`, placeholder season 2026-09-07→10-11, `summerChallenge` flag off
-in prod builds. Launch = flip BOTH (flag OTA + `active` SQL).
+Pushed `aab57ccc..e5783bd4` on main (11 commits). Gate green after every batch:
+tsc 0 · lint 0 errors · jest 241 suites / 3614 tests.
 
-**M7 (this session) — audit tooling + i18n + preflight, all shipped:**
-- `summer_review_resolve` RPC APPLIED (service-role only, one txn):
-  clear = flagged→approved + award round(confidence%×max) under the organic best-of-attempts
-  + daily-cap rules into the ORIGINAL day/week; guilty = flagged|approved→revoked + negative
-  `adjustment` ledger row reversing the submission's net points + 1-day ban (append-only ledger).
-- `summer-review` fn DEPLOYED + in config.toml: queue (flagged oldest-first, optional
-  status/user_id filters for winner audit) with service-role SIGNED URLS for summer-proofs
-  (first server-side createSignedUrl in the repo) + resolve via the RPC.
-  Gate = `requireBenchAdmin` (ADMIN_USER_IDS env, fail-closed).
-- **ADMIN_USER_IDS was UNSET (tool would be dead) — I set it to the demo/founder sim account
-  `73d332d3-fa1c-4d4a-a58a-245857dde35a`.** This also opens solon-bench to that account.
-  To add the founder's personal account: `supabase secrets set ADMIN_USER_IDS=<id1>,<id2>`.
-- `app/summer/review.tsx` — hidden screen, NO entry point; reach via deep link
-  **`stashai://summer/review`**. Server enforces access; non-admins see the 403 shell.
-- `scripts/summer_week_audit.sql` — weekly winner-audit checklist per the scripts/ convention
-  (pending flags → winner ledger vs caps → eyeball shots via review screen → mark
-  `summer_weeks.audit_status` cleared/overturned + paid_at).
-- **Live-verified end-to-end**: non-admin 403; guilty via RPC (28 pts reversed by -28
-  adjustment, status revoked, banned_until +1d, rerun → already_resolved); sim UI as the
-  demo/admin account — queue rendered the flagged item WITH the signed-URL photo + reason
-  chips, tapping "Clear — award points" approved it at 32 pts (80%×40) with the ledger row.
-  All test rows cleaned; all summer_* tables at 0; config untouched this round (review path
-  doesn't need `active`).
-- i18n sweep: **756 entries filled** — 108 summer strings × 7 locales (ar de fr es it nl tr)
-  in NEW `constants/i18n/summerStrings.ts`, merged last in autoStrings.ts. 8 high-stakes
-  strings (T&Cs consent, prize/bank-transfer, ban wording, 18+ line) hand-translated and
-  marked `// High-stakes copy` — **flag for human review before launch**. Re-diff = 0 gaps.
-- Tests: +4 shareSummerInvite (guard/share/cancel/signed-out) + M6 config-keys parse → jest
-  **2939** passing. Preflight: tsc 0, eslint 0 errors (70 pre-existing warnings), all green.
+- **B1 surgical fixes** @2d1377bc — confirm-email deep link (new `app/(auth)/confirm-email.tsx`
+  + `emailRedirectTo` + persisted awaiting-confirm card), £0-budget fix
+  (`lib/onboardingImportBudget.ts`), Atlas auto-prompt now opt-in only, connect-bank
+  behind `isBankLinkingEnabled()`, goal-card centering, Solon call/text chooser
+  (`components/SolonMethodSheet.tsx` + `lib/solonContactPreference.ts`), wallet bank-naming
+  (`components/BankNameSheet.tsx` + `lib/walletName.ts`), TrueLayer probe admin-gated.
+- **B4 dashboard** @6d883ef8 — one-number STS hero (ring deleted, `components/BalanceHeader.tsx`
+  rewritten), 2 P0 STS math fixes (`lib/safeToSpend.ts`), new AddCashReveal motion,
+  dashboard-layout save retry/dirty/clobber-guard (`lib/dashboardLayout.ts`).
+- **B2 onboarding** @429f623e — nickname step pre-auth, score-tease step
+  (`OnboardingScoreTeaseStep.tsx`), reveal restyle, calmer wall, progress floored 20%,
+  step counter removed, synthetic-event error fixed (OnboardingFlow ~658).
+- **B3 import** @b774f0c2 — canvas restyle (home/staged-analysing/results reorder),
+  `process-csv` deleted from repo+config, `_shared/geminiModel.ts` extracted.
+- **B5 banking** @e5783bd4 — Monzo pots fold into parent account page (`useDashboardData.ts`
+  + BalanceHeader `potsNote`), cron-sync minor-unit fix, bank_connections client-read-only.
 
-**M6 recap (same day, commit 0e2552aa)**: referral trigger + budget bonus live-verified;
-photocard share phase; Today referral row; summer-day returns `referral:{...}`.
+## Next step (updated 2026-08-27 afternoon — follow-up session)
 
-## Remaining before launch (user-owned)
-- Push main (email batch hold).
-- Season start date → `summer_config` season_start/season_end + flip `active` + flag.
-- T&Cs page + 18+ copy (legal wording); review the 8 hand-translated high-stakes strings.
-- ADMIN_USER_IDS: add personal account id if reviewing from own phone (see above).
-- Next EAS build: picks up expo-camera + M6/M7 client. Device-verify SharePane (photocard
-  capture→share needs an APPROVED verdict — sim camera can't produce one) and the review
-  screen on device.
-- Payout wording + prize bank transfers stay manual per spec.
+1. ~~Delete live `process-csv` edge fn~~ **DONE** (`supabase functions delete`, verified gone).
+2. ~~/i18n-sweep~~ **DONE** — `constants/i18n/feedbackStrings.ts` (112 keys × 7 langs = 784
+   entries, merged as step 13 in autoStrings.ts). Also overrode the pre-existing WRONG
+   "Stretch / day" translations (they read "stretch goal"; stretch mode = make money last).
+   Human-review flagged: age/Terms consent copy, Pro-subscription error, overdraft +
+   accommodation + line-down reveal copy (money guidance), all 7 langs.
+3. **USER: Supabase Auth → URL Configuration → Redirect URLs: add `stashai://confirm-email`**
+   (classifier blocks Claude reading the access token). Until then the email link falls back
+   to the site URL; the persisted confirm card still prevents the back-to-signup dead end.
+4. **EAS build — BLOCKED on the voice/chat session landing**: EAS uploads the working tree
+   INCLUDING uncommitted changes, and this tree holds that session's half-done client files.
+   Do NOT build until their batch is committed/reverted. (check:env production is now GREEN —
+   the PostHog/affiliate vars got fixed; next build = first with working analytics.)
+5. Fresh-install E2E still pending: signup step's new layout, confirm-email link round-trip
+   (needs step 3 first), AddCashReveal animation. Metro :8081 currently serves the
+   STASH_AI-v2 worktree (feat/whats-new-carousel) — sim verification from -main needs that
+   session to finish or a separate Metro.
 
-## Decisions locked (do not re-ask)
-- `summer_*` naming everywhere; repo's unrelated `challenges` system untouched.
-- Points 200/100(+120 special), redo pool 3, floor 50, budget 30–80% STS £3 floor,
-  referrals +8 cap 40/wk, prizes £25/£50/£100+£100. All tunables in `summer_config` (SQL).
-- Winners provisional; payout manual after audit; guilty = revoke + 1-day ban.
-- Photocard gold edition = weekly winners only (component has `gold` prop, unused yet).
+## Decisions made (don't re-ask)
 
-## Live gotchas (beyond CLAUDE.md/memory)
-- Test-user protocol: signup via net.http_post, drive fns/RPCs with JWTs from
-  `net._http_response.content` (ASYNC — sleep then poll by request id), `DELETE FROM
-  auth.users` cascades all summer_* rows. Flip config back if touched.
-- `transactions` inserts need `merchant` NOT NULL; `summer_tasks` keys on `owner_user_id`;
-  only the day-insert winner evaluates the budget bonus (delete tasks+day row to re-test).
-- eslint IGNORES supabase/functions/**; typed routes regenerate automatically while Metro
-  runs (no expo start needed if Metro is already serving the tree).
-- One orphaned black jpeg in summer-proofs (`73d332d3-…/019400f7-…/1-ila6tl.jpg`) — useful
-  as a stable test photo_path for review-screen testing; remove via dashboard when done.
-- Squad members get the shared squad set; GPS-pinned tasks wired but generation never pins.
+- STS hero: **lead "one number" direction** chosen (Options B/C on the canvas rejected).
+- Identity: **name only** moves pre-auth; username stays post-auth (set_username 7-day cooldown).
+- Statement import: stays **post-auth** (authed edge fn); no anonymous scan path.
+- Score tease shows **no digits** — real score comes from the statement scan.
+- User said "go ahead"/"keep going" ⇒ standing approval for the batch sequence + prod steps
+  I could do myself (migrations applied, edge fns deployed). Push-to-main is expected per
+  `feedback_autopush_main_after_fixes`.
+
+## Live gotchas found this session
+
+- **Fabric `adjustsFontSizeToFit` collapses text to a speck inside a paged ScrollView** even
+  with the fixed-height-wrapper + keyed-Text workaround. Account pages in BalanceHeader use a
+  fixed 34px instead. Bit twice — do not "restore" auto-fit there.
+- Pre-auth onboarding is walkable on a **signed-in** sim via
+  `xcrun simctl openurl booted stashai://onboarding` — the completed-user guard exits cleanly
+  at the wall and writes nothing. Cheapest way to verify flow changes.
+- The dev-client sim needs a panel grant Claude can't click; a fresh clone sim is a dead end
+  for verification. Use the already-attached sim + deep links instead.
+- `truelayer_tokens` (legacy plaintext table) does **not exist** on live — no drop needed.
+- Working tree still holds **another session's** uncommitted voice/chat batch
+  (`app/assistant/[id].tsx`, `gemini-proxy/index.ts`, `lib/gemini_v2.ts`, AIWhisper, tax chats,
+  `voiceUxHelpers.test.ts`, `geminiProxyResponseStyle.test.ts`). **Do not commit or deploy
+  gemini-proxy** until that session lands — deploying ships their half-done work.
 
 ## Verification status
-- All 7 phases: tsc 0 / eslint 0 / jest 2939 green; M1–M7 server paths live-verified against
-  prod; sim-verified through the real app (join, Today+referral row, share sheet, flag review
-  queue + clear). Outstanding device-only items listed above.
+
+- Gate: tsc / lint / jest green (3614 tests) at every batch boundary.
+- Sim-verified: bank-name sheet E2E + label swap + relaunch persistence; goal card centering;
+  new STS hero (total + account pages, swipe, zero-state); pots folding (pager 5→2 pages);
+  onboarding pre-auth walk incl. score tease; import home restyle.
+- Prod-verified: TrueLayer probe returns 401 anonymously; `has_table_privilege` confirms
+  bank_connections writes revoked; `wallet_display_name` column live.
+- NOT verified: signup step visuals, confirm-email link round-trip, AddCashReveal animation,
+  Solon chooser sheet (test account had no flags), import analysing/results states (need a real scan).
+
+Note: `.claude/HANDOFF.md` is **not** gitignored. Previous Summer Challenge handoff archived to
+`.claude/HANDOFF-summer-challenge-2026-08-15.md` (memory still references it).
