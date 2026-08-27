@@ -574,17 +574,33 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
         // The wallet is already NET of pot/goal money (transfer_to_pot removes
         // it at transfer time), so nothing else is subtracted here — deducting
         // totalLocked again double-counted every stash (audit F4).
-        const startOfDayWallet = walletBalance + todayManualSpending;
+        //
+        // Cash basis (audit 2026-08-27): prefer the FULL liquid position —
+        // manual wallet + home-currency linked current accounts, the same
+        // deriveLiquidCash figure the budget branch caps against. Stretch-mode
+        // users are exactly the cohort most likely to live off a linked
+        // account, and reading only the manual wallet made their headline
+        // blind to it (a £50 wallet beside a £1,200 linked account showed
+        // £1.67/day). Unknown liquid (null) keeps the manual wallet, as before.
+        // Only the MANUAL portion of today's spend is added back to
+        // reconstruct start-of-day, mirroring the budget branch: linked
+        // balances refresh on sync, not per transaction, so a linked add-back
+        // would double-count whenever the balance hasn't synced today yet.
+        const stretchCashBasis =
+            inputs.liquidCash != null && Number.isFinite(Number(inputs.liquidCash))
+                ? Number(inputs.liquidCash)
+                : walletBalance;
+        const startOfDayWallet = stretchCashBasis + todayManualSpending;
 
         dailyAllowance = Math.max(0,
             (startOfDayWallet - upcomingBillsReserve) / Math.max(1, stretchHorizonDays));
         safeToSpend = Math.max(0, dailyAllowance - todaySpending);
         limitingConstraint = 'cash';
 
-        // Tomorrow: the wallet (already net of today's manual spend — no
+        // Tomorrow: the cash basis (already net of today's manual spend — no
         // add-back) spread over the SAME rolling horizon.
         projectedBase = Math.max(0,
-            (walletBalance - upcomingBillsReserve) / Math.max(1, stretchHorizonDays));
+            (stretchCashBasis - upcomingBillsReserve) / Math.max(1, stretchHorizonDays));
     } else {
         upcomingBillsReserve = sumUpcomingBills(inputs.subscriptions, todayStart, payCycle.nextPayday, inputs.homeCurrency);
         const budgetAllowance = calculateDailyAllowance(cycleBudget, cycleSpent, todaySpending, payCycle.daysRemaining, upcomingBillsReserve);
@@ -705,9 +721,19 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
  * never disagree on what "cash" means.
  *
  * liquid = manual wallet (spendable, already net of pots/goals)
- *        + home-currency LINKED cash accounts (TRANSACTION/SAVINGS,
+ *        + home-currency LINKED current accounts (TRANSACTION only,
  *          balance_minor at each currency's own minor-unit factor —
  *          negative/overdrawn balances included at their real value).
+ *
+ * SAVINGS-type linked accounts are deliberately EXCLUDED from spendable cash
+ * (audit 2026-08-27): TrueLayer surfaces bank-native pots (e.g. a locked Monzo
+ * "Holiday" pot) as separate SAVINGS accounts, and counting them inflated the
+ * headline with money the user has explicitly set aside — the same class of
+ * double-count the "wallet = net-of-pots" rule (audit F4) exists to prevent.
+ * A genuine savings account is also not day-to-day spendable money; it still
+ * shows as its own pager page, it just doesn't raise today's allowance. A
+ * SAVINGS account still counts as a cash SIGNAL (hasHomeCashAccount) so a
+ * savings-only user reads "known: wallet only", not "unknown — uncapped".
  *
  * Returns null ("unknown — don't cap") when there is no POSITIVE cash signal:
  * the wallet is 0 AND no home-currency cash account exists. A zero wallet
@@ -746,7 +772,10 @@ export function deriveLiquidCash(opts: {
             const accCur = (acc.currency ?? home).toUpperCase();
             if (accCur !== home) continue;
             hasHomeCashAccount = true;
-            linkedCash += Number(acc.balance_minor ?? 0) / currencyMinorUnitFactor(accCur);
+            // SAVINGS = signal only, never spendable (pots gotcha — see doc).
+            if (type === 'TRANSACTION') {
+                linkedCash += Number(acc.balance_minor ?? 0) / currencyMinorUnitFactor(accCur);
+            }
         }
     }
 

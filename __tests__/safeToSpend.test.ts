@@ -174,6 +174,35 @@ describe('deriveSafeToSpend — stretch mode', () => {
         expect(r.safeToSpend).toBeCloseTo(r.dailyAllowance - 10, 4);
     });
 
+    it('uses the FULL liquid position when provided — linked cash counts in stretch mode (audit 2026-08-27)', () => {
+        // £50 manual wallet beside a £1,200 linked current account used to
+        // show £50/30 ≈ £1.67/day: the stretch branch read the manual wallet
+        // only. With liquidCash provided (wallet + linked, via
+        // deriveLiquidCash) the envelope must spread the whole position.
+        const r = deriveSafeToSpend({
+            profile: stretchProfile,
+            transactions: [],
+            totalLocked: 0,
+            walletBalance: 50,
+            liquidCash: 1250,
+            now: NOW,
+        });
+        expect(r.dailyAllowance).toBeCloseTo(1250 / 30, 4);
+        expect(r.projectedTomorrowAllowance).toBeCloseTo(1250 / 30, 4);
+    });
+
+    it('falls back to the manual wallet when the liquid position is unknown', () => {
+        const r = deriveSafeToSpend({
+            profile: stretchProfile,
+            transactions: [],
+            totalLocked: 0,
+            walletBalance: 300,
+            liquidCash: null,
+            now: NOW,
+        });
+        expect(r.dailyAllowance).toBeCloseTo(300 / 30, 4);
+    });
+
     it('keeps the allowance stable through the day as manual spend lands', () => {
         // Same user before vs after a £10 manual purchase today: the wallet
         // dropped by 10 and the txn appeared. The envelope must not move; only
@@ -494,17 +523,33 @@ describe('deriveLiquidCash', () => {
         })).toBeNull();
     });
 
-    it('sums wallet + home-currency cash accounts at each currency\'s minor-unit factor', () => {
+    it('sums wallet + home-currency CURRENT accounts; SAVINGS is a signal, never spendable (audit 2026-08-27)', () => {
+        // TrueLayer surfaces bank-native pots (e.g. a locked Monzo pot) as
+        // separate SAVINGS accounts. Counting them as spendable inflated the
+        // headline with money the user deliberately set aside — the wallet =
+        // net-of-pots rule (F4) applied to linked accounts. £250 wallet +
+        // £100 current; the £50 SAVINGS pot no longer raises the figure.
         const liquid = deriveLiquidCash({
             profile: { manual_wallet_balance: 250 },
             cashAccounts: [
                 { account_type: 'TRANSACTION', balance_minor: 10000, currency: 'GBP' }, // £100
-                { account_type: 'SAVINGS', balance_minor: 5000, currency: 'GBP' },      // £50
+                { account_type: 'SAVINGS', balance_minor: 5000, currency: 'GBP' },      // excluded
                 { account_type: 'CREDIT_CARD', balance_minor: 99999, currency: 'GBP' }, // ignored
             ],
             homeCurrency: 'GBP',
         });
-        expect(liquid).toBeCloseTo(400, 2);
+        expect(liquid).toBeCloseTo(350, 2);
+    });
+
+    it('a savings-only user still reads as a KNOWN cash position (wallet only), not uncapped', () => {
+        // hasHomeCashAccount must still count SAVINGS — returning null here
+        // would lift the cash cap entirely for a user whose only linked
+        // account is a savings pot.
+        expect(deriveLiquidCash({
+            profile: { manual_wallet_balance: 0 },
+            cashAccounts: [{ account_type: 'SAVINGS', balance_minor: 300000, currency: 'GBP' }],
+            homeCurrency: 'GBP',
+        })).toBe(0);
     });
 
     it('uses 1000-minor-unit factors for OMR accounts (audit F9)', () => {
