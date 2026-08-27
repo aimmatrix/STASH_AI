@@ -5,10 +5,10 @@ import * as Haptics from 'expo-haptics';
 import { useRouter, type Href } from 'expo-router';
 import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Minus, Pencil, Plus, ScanLine, SlidersHorizontal, Target, Timer, TrendingUp, Upload, Wallet, WifiOff, X, Zap } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Animated, AppState, Dimensions, InteractionManager, Modal, RefreshControl, ScrollView, StyleSheet, View, type GestureResponderEvent } from 'react-native';
-// Aliased to avoid colliding with RN's own `Animated` (already imported above,
-// used for pulseAnim) — reanimated drives the edit-mode widget layout/exit
-// transitions per the idiom already used in app/solon-call.tsx.
+import { AccessibilityInfo, ActivityIndicator, AppState, Dimensions, InteractionManager, Modal, RefreshControl, ScrollView, StyleSheet, View, type GestureResponderEvent } from 'react-native';
+// Reanimated drives the edit-mode widget layout/exit transitions per the idiom
+// already used in app/solon-call.tsx. (The alias predates the removal of the
+// RN Animated windfall pulse, kept for diff hygiene.)
 import ReanimatedAnimated, { useSharedValue } from 'react-native-reanimated';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Text } from '../../components/Text';
@@ -827,9 +827,6 @@ export default function DashboardScreen() {
   // on focus AND whenever the activity feed updates (post-log refetch).
   const [loggingStreak, setLoggingStreak] = useState<number | undefined>(undefined);
 
-  // Pulse animation for windfall
-  const pulseAnim = useRef(new Animated.Value(1)).current;
-  const prevWindfall = useRef(0);
 
   useEffect(() => {
     setCashflowFetchResolved(false);
@@ -1483,18 +1480,6 @@ export default function DashboardScreen() {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     router.push('/assistant/atlas?roast=1' as Href);
   }, [closeRoastPrompt, router]);
-
-  useEffect(() => {
-    if (data && data.todayWindfall > 0 && data.todayWindfall !== prevWindfall.current) {
-      prevWindfall.current = data.todayWindfall;
-      Animated.sequence([
-        Animated.timing(pulseAnim, { toValue: 1.15, duration: 200, useNativeDriver: true }),
-        Animated.timing(pulseAnim, { toValue: 0.95, duration: 150, useNativeDriver: true }),
-        Animated.timing(pulseAnim, { toValue: 1.08, duration: 150, useNativeDriver: true }),
-        Animated.timing(pulseAnim, { toValue: 1, duration: 150, useNativeDriver: true }),
-      ]).start();
-    }
-  }, [data?.todayWindfall, data, pulseAnim]);
 
   const isDashboardStale = useCallback(() => {
     const ts = lastFetchedAtRef.current;
@@ -2713,7 +2698,6 @@ export default function DashboardScreen() {
                 heroBalanceAmount={data.totalBalance}
                 dailyBudget={dailyBudget}
                 currencyCode={currencyCode}
-                pulseAnim={pulseAnim}
                 onEditWallet={handleEditWallet}
                 yesterdaySafeToSpend={data.yesterdaySafeToSpend}
                 isStretchMode={data.isStretchMode}

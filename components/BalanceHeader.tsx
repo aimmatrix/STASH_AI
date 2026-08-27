@@ -1,9 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Eye, EyeOff, Minus, Pencil, TrendingDown, TrendingUp } from 'lucide-react-native';
 import React, { memo, useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, Easing, LayoutAnimation, NativeScrollEvent, NativeSyntheticEvent, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, Animated, Dimensions, Easing, LayoutAnimation, NativeScrollEvent, NativeSyntheticEvent, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
-import Svg, { Circle, Defs, LinearGradient as SvgLinearGradient, Stop } from 'react-native-svg';
 import { Text } from './Text';
 import { formatMoney, formatMoneyAnyCurrency, type CurrencyCode } from '../constants/Currencies';
 import { formatIsolatedAmount } from '../lib/currencyBidi';
@@ -14,45 +13,34 @@ import type { GoalReserveLine } from '../lib/goalReserve';
 
 const BALANCE_HIDDEN_KEY = 'balance_hidden';
 
-// ── Safe-to-spend ring geometry ──────────────────────────────────────────────
-// The ring renders in a 160-unit viewBox scaled up to RING_SIZE. It starts the
-// day full and visibly drains as the user spends (progress = remaining ÷ daily
-// budget), animating each change like a countdown dial.
-const RING_SIZE = 210;
-const RING_RADIUS = 68;
-const RING_STROKE = 12;
-const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
-// Usable width inside the stroke for centred content (pager pages, amount).
-const RING_INNER_WIDTH = 150;
+// ── "One number" hero (redesign 2026-08-27, user-approved lead direction) ────
+// The draining ring is gone. The hero is the number itself, oversized in the
+// money font; color appears ONLY when something needs attention — a calm day
+// reads in the neutral off-white, amber as the allowance runs low, red when
+// it's gone or negative. Everything else (goal reserve, balance) whispers.
+//
+// Tier thresholds are unchanged from the ring era — fractions of the FULL
+// daily allowance remaining.
+const WARN_BELOW = 0.4;
+const LOW_BELOW = 0.15;
 
-// Colour tiers as the day's allowance drains — same ramp as the credit
-// utilisation bar: calm emerald, amber warning, red when nearly (or fully)
-// spent. Thresholds are fractions of the FULL daily allowance remaining.
-const RING_WARN_BELOW = 0.4;
-const RING_LOW_BELOW = 0.15;
+// Neutral hero number — deliberately NOT green: color is reserved for states
+// that need attention, so a calm day is calm.
+const AMOUNT_NEUTRAL = '#F5F3EE';
+const AMOUNT_WARN = '#FBBF24';
+const AMOUNT_LOW = '#EF4444';
+const AMOUNT_ZERO = '#9CA3AF';
 
-type RingTone = 'ok' | 'warn' | 'low' | 'zero';
-
-const RING_TONE_COLORS: Record<RingTone, { from: string; to: string; text: string }> = {
-    ok: { from: '#0B8C63', to: '#34D8A4', text: '#10B981' },
-    warn: { from: '#B45309', to: '#FBBF24', text: '#FBBF24' },
-    low: { from: '#7F1D1D', to: '#EF4444', text: '#EF4444' },
-    // Exactly "at today's limit" (safe-to-spend === 0): grey empty ring + amber
-    // text. Communicates "you're at the line" without the emerald-on-empty lie.
-    zero: { from: '#4B5563', to: '#6B7280', text: '#9CA3AF' },
-};
-
-// Per-account "identity" ring: a full, non-draining ring whose SOLID colour
-// encodes the account kind. Deliberately outside the emerald/amber/red gauge
-// family so a full account ring never reads as "100% good" or as an alarm.
-const ACCOUNT_RING_COLORS: Record<string, string> = {
+// Per-account identity colours (dot next to the account meta line). Deliberately
+// outside the amber/red attention family so an account page never reads as an
+// alarm just for being a card.
+const ACCOUNT_COLORS: Record<string, string> = {
     CREDIT_CARD: '#A78BFA', // violet
     TRANSACTION: '#38BDF8', // sky
     SAVINGS: '#2DD4BF', // teal
 };
-const ACCOUNT_RING_FALLBACK = '#38BDF8';
-const RING_OVERDRAWN = '#F87171';
-const RING_HIDDEN = '#4B5563';
+const ACCOUNT_FALLBACK = '#38BDF8';
+const OVERDRAWN = '#F87171';
 
 const TYPE_WORD: Record<string, string> = {
     CREDIT_CARD: 'Card',
@@ -60,97 +48,16 @@ const TYPE_WORD: Record<string, string> = {
     SAVINGS: 'Savings',
 };
 
-function ringToneFor(progress: number, negative: boolean): RingTone {
-    if (negative || progress < RING_LOW_BELOW) return 'low';
-    if (progress < RING_WARN_BELOW) return 'warn';
-    return 'ok';
-}
-
 // Text colour for a Total (budget) figure, computed PER PAGE — never from the
-// live ring tone, so an off-screen Total page keeps its correct colour while an
-// account page is the active one (all pager pages render simultaneously).
+// live page state, so an off-screen Total page keeps its correct colour while
+// an account page is the active one (all pager pages render simultaneously).
 function totalTextColor(amount: number, dailyBudget: number, isStretch: boolean): string {
-    if (amount < 0) return '#EF4444';
-    if (amount === 0) return '#FBBF24';
+    if (amount < 0) return AMOUNT_LOW;
+    if (amount === 0) return AMOUNT_ZERO;
     const p = isStretch ? 1 : (dailyBudget > 0 ? amount / dailyBudget : 1);
-    if (p < RING_LOW_BELOW) return '#EF4444';
-    if (p < RING_WARN_BELOW) return '#FBBF24';
-    return '#10B981';
-}
-
-const AnimatedCircle = Animated.createAnimatedComponent(Circle);
-
-function SafeToSpendRing({
-    progress,
-    tone,
-    solidColor,
-    ringRef,
-    children,
-}: {
-    /** 0..1 — fraction of the daily budget still left. */
-    progress: number;
-    tone: RingTone;
-    /** When set, the ring is a flat solid colour (account identity / hidden)
-     *  instead of the draining tone gradient. */
-    solidColor?: string;
-    /**
-     * Measured by the first-run coach-mark tour. It spotlights the RING, not
-     * the whole hero block — a hole around the hero would swallow the balance
-     * pill, the side buttons and the pots line, and the "one hero moment" rule
-     * says exactly one thing may be lit. RING_SIZE is square, so the padded
-     * cutout lands perfectly concentric with the circle.
-     */
-    ringRef?: React.Ref<View>;
-    children: React.ReactNode;
-}) {
-    const animated = useRef(new Animated.Value(progress)).current;
-
-    useEffect(() => {
-        Animated.timing(animated, {
-            toValue: progress,
-            duration: 650,
-            easing: Easing.out(Easing.cubic),
-            // strokeDashoffset is an SVG prop — JS driver only.
-            useNativeDriver: false,
-        }).start();
-    }, [progress, animated]);
-
-    const dashOffset = animated.interpolate({
-        inputRange: [0, 1],
-        outputRange: [RING_CIRCUMFERENCE, 0],
-    });
-
-    const stroke = solidColor ?? `url(#stsRingGrad-${tone})`;
-
-    return (
-        <View ref={ringRef} collapsable={false} style={styles.ringWrap}>
-            <Svg width={RING_SIZE} height={RING_SIZE} viewBox="0 0 160 160" style={styles.ringSvg}>
-                {solidColor ? null : (
-                    <Defs>
-                        {/* Keyed by tone so the gradient defs re-register when the
-                            tier changes — react-native-svg caches by id. */}
-                        <SvgLinearGradient id={`stsRingGrad-${tone}`} x1="0" y1="0" x2="1" y2="1">
-                            <Stop offset="0" stopColor={RING_TONE_COLORS[tone].from} />
-                            <Stop offset="1" stopColor={RING_TONE_COLORS[tone].to} />
-                        </SvgLinearGradient>
-                    </Defs>
-                )}
-                <Circle cx="80" cy="80" r={RING_RADIUS} fill="none" stroke="#1F2937" strokeWidth={RING_STROKE} />
-                <AnimatedCircle
-                    cx="80"
-                    cy="80"
-                    r={RING_RADIUS}
-                    fill="none"
-                    stroke={stroke}
-                    strokeWidth={RING_STROKE}
-                    strokeLinecap="round"
-                    strokeDasharray={`${RING_CIRCUMFERENCE}`}
-                    strokeDashoffset={dashOffset}
-                />
-            </Svg>
-            <View style={styles.ringCenter}>{children}</View>
-        </View>
-    );
+    if (p < LOW_BELOW) return AMOUNT_LOW;
+    if (p < WARN_BELOW) return AMOUNT_WARN;
+    return AMOUNT_NEUTRAL;
 }
 
 export interface SafeToSpendPage {
@@ -177,10 +84,9 @@ interface BalanceHeaderProps {
     walletBalance: number;
     /** Shown in the muted "Total Balance" row — defaults to walletBalance */
     heroBalanceAmount?: number;
-    /** Full daily allowance the ring drains against (major units / day). */
+    /** Full daily allowance (major units / day) — drives the attention tiers. */
     dailyBudget?: number;
     currencyCode: string;
-    pulseAnim: Animated.Value;
     onEditWallet: () => void;
     yesterdaySafeToSpend?: number;
     isStretchMode?: boolean;
@@ -199,10 +105,10 @@ interface BalanceHeaderProps {
     /** Flanking hero actions (customize / reports) — same row as the label. */
     leftAction?: React.ReactNode;
     rightAction?: React.ReactNode;
-    /** Spotlight target for the first-run tour — the ring itself, not the hero. */
+    /** Spotlight target for the first-run tour — the hero number block. */
     ringRef?: React.Ref<View>;
     /** Per-goal daily savings reservations from deriveSafeToSpend.
-     *  Rendered as a compact collapsible pill below the ring when the total
+     *  Rendered as a quiet collapsible line below the hero when the total
      *  reservedPerDay > 0 and we are on the normal safe-to-spend view (not
      *  credit-card or stretch modes). */
     goalReserveLines?: GoalReserveLine[];
@@ -214,7 +120,6 @@ const BalanceHeaderImpl = ({
     heroBalanceAmount,
     dailyBudget,
     currencyCode,
-    pulseAnim,
     onEditWallet,
     yesterdaySafeToSpend,
     isStretchMode,
@@ -232,6 +137,10 @@ const BalanceHeaderImpl = ({
     const [pageIdx, setPageIdx] = useState(0);
     const scrollRef = useRef<ScrollView | null>(null);
     const [goalReserveExpanded, setGoalReserveExpanded] = useState(false);
+    // Full-width pager pages (the ring's 150px inner width is gone). Seeded
+    // from the window and corrected by onLayout so orientation/tablet widths
+    // stay honest.
+    const [pageWidth, setPageWidth] = useState(() => Dimensions.get('window').width - 48);
 
     const pagerActive = safeToSpendPages != null && safeToSpendPages.length > 1;
     const pages = pagerActive ? safeToSpendPages : null;
@@ -270,54 +179,16 @@ const BalanceHeaderImpl = ({
     const showTrend = !pagerActive && !isStretchMode && yesterdaySafeToSpend !== undefined;
 
     const heroDisplayed = heroBalanceAmount ?? walletBalance;
-    // Pager pages live INSIDE the ring now, so the page width is the ring's
-    // usable inner width rather than the container width.
-    const pageWidth = RING_INNER_WIDTH;
 
-    // The ring's meaning is chosen by the CURRENT page's KIND — never by
-    // dividing one page's metric by another's denominator:
-    //   • Total page  → draining budget gauge (gradient, emerald→amber→red).
-    //   • Account page → full, non-draining SOLID identity ring (type colour /
-    //     red when overdrawn) — it makes no progress claim.
-    //   • Balance hidden → flat grey ring so colour can't leak state.
     const current = pagerActive && pages ? pages[pageIdx] : null;
     const currentKind: 'total' | 'account' = current?.kind ?? 'total';
-
-    let ringProgress: number;
-    let ringTone: RingTone = 'ok';
-    let ringSolid: string | undefined;
-    if (isBalanceHidden) {
-        ringProgress = 1;
-        ringSolid = RING_HIDDEN;
-    } else if (currentKind === 'account' && current) {
-        ringProgress = 1;
-        ringSolid = current.isNegativeBalance
-            ? RING_OVERDRAWN
-            : (ACCOUNT_RING_COLORS[current.accountType ?? ''] ?? ACCOUNT_RING_FALLBACK);
-    } else {
-        // Total budget gauge (also the no-linked-accounts single view).
-        const amt = current?.amount ?? safeToSpend;
-        if (isStretchMode) {
-            ringProgress = 1;
-            ringTone = 'ok';
-        } else if (amt < 0) {
-            ringProgress = 0;
-            ringTone = 'low';
-        } else if (amt === 0) {
-            ringProgress = 0;
-            ringTone = 'zero';
-        } else {
-            ringProgress = Math.min(1, Math.max(0, (dailyBudget ?? 0) > 0 ? amt / (dailyBudget as number) : 1));
-            ringTone = ringToneFor(ringProgress, false);
-        }
-    }
 
     // Per-page text colour — resolved independently for every page so an
     // off-screen page keeps the right colour during a swipe.
     const pageAmountColor = (p: SafeToSpendPage): string => {
         if (p.kind === 'account') {
-            if (p.isNegativeBalance) return RING_OVERDRAWN;
-            return p.amount === 0 ? '#9CA3AF' : '#E8EDF4';
+            if (p.isNegativeBalance) return OVERDRAWN;
+            return p.amount === 0 ? AMOUNT_ZERO : '#E8EDF4';
         }
         return totalTextColor(p.amount, dailyBudget ?? 0, !!isStretchMode);
     };
@@ -386,6 +257,18 @@ const BalanceHeaderImpl = ({
         scrollRef.current?.scrollTo({ x: clamped * pageWidth, animated: true });
     };
 
+    const onHeroLayout = (e: { nativeEvent: { layout: { width: number } } }) => {
+        const w = Math.round(e.nativeEvent.layout.width);
+        if (w > 0 && w !== pageWidth) {
+            setPageWidth(w);
+            // Keep the current page aligned under the new page width — a paged
+            // ScrollView doesn't re-snap on its own when page size changes.
+            requestAnimationFrame(() => {
+                scrollRef.current?.scrollTo({ x: pageIdx * w, animated: false });
+            });
+        }
+    };
+
     const displayedAmount = pagerActive && pages ? pages[pageIdx]?.amount ?? safeToSpend : safeToSpend;
 
     // Spent-out day → quiet forward-looking note. This replaced the blocking
@@ -429,6 +312,39 @@ const BalanceHeaderImpl = ({
             : translateUiString('From tomorrow: {amount}/day').replace('{amount}', amount);
     }
 
+    // Shown under the number on the daily-envelope view. Skipped in stretch
+    // mode (the "Available ÷ N days" subtitle carries that) and when spent out
+    // (the adjusted note IS the message).
+    const showDailyCaption = !isStretchMode && (dailyBudget ?? 0) > 0 && !isBalanceHidden;
+
+    // Fixed-height wrapper + `key`ed Text: the Fabric adjustsFontSizeToFit
+    // over-shrink gotcha — the wrapper holds layout while the keyed Text
+    // remeasures from full size on every value change.
+    // The compact (account-page) variant deliberately does NOT use
+    // adjustsFontSizeToFit: on Fabric the auto-fit collapsed the figure to a
+    // speck inside the paged ScrollView (the over-shrink gotcha survives even
+    // the fixed-height-wrapper + keyed-Text workaround there). 34px mono fits
+    // every realistic account figure at full page width; anything longer
+    // ellipsizes rather than vanishing.
+    const heroNumber = (formatted: string, color: string, a11y?: string, compact?: boolean) => (
+        <View style={compact ? styles.amountWrapCompact : styles.amountWrap}>
+            <Text
+                key={formatted}
+                style={[compact ? styles.heroAmountCompact : styles.heroAmount, { color }]}
+                numberOfLines={1}
+                adjustsFontSizeToFit={!compact}
+                minimumFontScale={compact ? undefined : 0.4}
+                accessibilityLabel={a11y}
+            >
+                {formatted}
+            </Text>
+        </View>
+    );
+
+    const heroTitle = current?.kind === 'account' && current.accountType === 'CREDIT_CARD'
+        ? 'Available Credit'
+        : isStretchMode ? 'Stretch / day' : 'Daily Safe to Spend';
+
     return (
         <View style={styles.container}>
             <View style={styles.safeToSpendRow}>
@@ -436,15 +352,12 @@ const BalanceHeaderImpl = ({
                     {leftAction ?? <View style={styles.sideSlotPlaceholder} />}
                 </View>
                 <View style={styles.labelGroup}>
-                    <Text style={styles.safeToSpendLabel}>
-                        {/* A credit-card page is NOT safe-to-spend: available
-                            credit is borrowing headroom, and titling it "Daily
-                            Safe to Spend" framed debt capacity as an allowance
-                            (audit F2). The header follows the active page. */}
-                        {current?.kind === 'account' && current.accountType === 'CREDIT_CARD'
-                            ? 'Available Credit'
-                            : isStretchMode ? 'Stretch / day' : 'Daily Safe to Spend'}
-                    </Text>
+                    {/* A credit-card page is NOT safe-to-spend: available credit
+                        is borrowing headroom, and titling it "Daily Safe to
+                        Spend" framed debt capacity as an allowance (audit F2).
+                        The header follows the active page. Rendered as a small
+                        eyebrow — the number is the headline now. */}
+                    <Text style={styles.safeToSpendLabel}>{heroTitle}</Text>
                     {loggingStreak != null && loggingStreak >= 2 ? (
                         <Text
                             style={styles.loggingStreakChip}
@@ -455,7 +368,7 @@ const BalanceHeaderImpl = ({
                     ) : null}
                     {showTrend && (
                         <View style={[styles.trendBadge, { backgroundColor: trendColor + '20' }]}>
-                            <TrendIcon size={14} color={trendColor} strokeWidth={3} />
+                            <TrendIcon size={12} color={trendColor} strokeWidth={3} />
                         </View>
                     )}
                     <Pressable
@@ -479,7 +392,7 @@ const BalanceHeaderImpl = ({
 
             {pagerActive && pages ? (
                 <>
-                    <SafeToSpendRing progress={ringProgress} tone={ringTone} solidColor={ringSolid} ringRef={ringRef}>
+                    <View ref={ringRef} collapsable={false} style={styles.heroBlock} onLayout={onHeroLayout}>
                         <ScrollView
                             ref={scrollRef}
                             horizontal
@@ -507,8 +420,8 @@ const BalanceHeaderImpl = ({
                                     ? formatMoney(displayValue, currencyCode as CurrencyCode)
                                     : formatMoneyAnyCurrency(displayValue, p.currency);
                                 const chipColor = p.isNegativeBalance
-                                    ? RING_OVERDRAWN
-                                    : (ACCOUNT_RING_COLORS[p.accountType ?? ''] ?? ACCOUNT_RING_FALLBACK);
+                                    ? OVERDRAWN
+                                    : (ACCOUNT_COLORS[p.accountType ?? ''] ?? ACCOUNT_FALLBACK);
                                 return (
                                     <View
                                         key={p.id}
@@ -518,26 +431,16 @@ const BalanceHeaderImpl = ({
                                     >
                                         <Text style={styles.pageCaption} numberOfLines={1}>{p.label}</Text>
                                         {isBalanceHidden ? (
-                                            <View style={styles.hiddenInRing}>
+                                            <View style={styles.hiddenHero}>
                                                 <HiddenAmount currencyCode={currencyCode} variant="hero" />
                                             </View>
                                         ) : (
-                                            <Animated.Text
-                                                style={[
-                                                    isTot ? styles.safeToSpendAmount : styles.pageAmountAccount,
-                                                    { color: pageAmountColor(p) },
-                                                ]}
-                                                numberOfLines={1}
-                                                adjustsFontSizeToFit
-                                                minimumFontScale={0.35}
-                                            >
-                                                {formatted}
-                                            </Animated.Text>
+                                            heroNumber(formatted, pageAmountColor(p), undefined, !isTot)
                                         )}
                                         {isTot ? (
-                                            (!isStretchMode && (dailyBudget ?? 0) > 0 && !isBalanceHidden) ? (
-                                                <Text style={styles.ringCaption} numberOfLines={1}>
-                                                    {'of '}{formatMoney(dailyBudget as number, currencyCode as CurrencyCode)}{'/day'}
+                                            showDailyCaption ? (
+                                                <Text style={styles.heroCaption} numberOfLines={1}>
+                                                    left today · resets at midnight
                                                 </Text>
                                             ) : null
                                         ) : (
@@ -556,7 +459,7 @@ const BalanceHeaderImpl = ({
                                 );
                             })}
                         </ScrollView>
-                    </SafeToSpendRing>
+                    </View>
                     {pages.length > 1 ? (
                         <View style={styles.dotsRow}>
                             {pages.map((p, idx) => (
@@ -580,34 +483,27 @@ const BalanceHeaderImpl = ({
                     ) : null}
                 </>
             ) : (
-                <SafeToSpendRing progress={ringProgress} tone={ringTone} solidColor={ringSolid} ringRef={ringRef}>
+                <View ref={ringRef} collapsable={false} style={styles.heroBlock}>
                     {isBalanceHidden ? (
-                        <View style={styles.hiddenInRing}>
+                        <View style={styles.hiddenHero}>
                             <HiddenAmount currencyCode={currencyCode} variant="hero" />
                         </View>
                     ) : (
-                        <Animated.Text
-                            style={[
-                                styles.safeToSpendAmount,
-                                { color: totalTextColor(displayedAmount, dailyBudget ?? 0, !!isStretchMode) },
-                            ]}
-                            numberOfLines={1}
-                            adjustsFontSizeToFit
-                            minimumFontScale={0.4}
-                            accessibilityLabel={pageA11yLabel(
+                        heroNumber(
+                            formatMoney(displayedAmount, currencyCode as CurrencyCode),
+                            totalTextColor(displayedAmount, dailyBudget ?? 0, !!isStretchMode),
+                            pageA11yLabel(
                                 { id: 'total', kind: 'total', label: 'Total', amount: displayedAmount, currency: currencyCode },
                                 0,
-                            )}
-                        >
-                            {formatMoney(displayedAmount, currencyCode as CurrencyCode)}
-                        </Animated.Text>
+                            ),
+                        )
                     )}
-                    {!isStretchMode && (dailyBudget ?? 0) > 0 && !isBalanceHidden ? (
-                        <Text style={styles.ringCaption} numberOfLines={1}>
-                            {'of '}{formatMoney(dailyBudget as number, currencyCode as CurrencyCode)}{'/day'}
+                    {showDailyCaption ? (
+                        <Text style={styles.heroCaption} numberOfLines={1}>
+                            left today · resets at midnight
                         </Text>
                     ) : null}
-                </SafeToSpendRing>
+                </View>
             )}
 
             {adjustedNoteText ? (
@@ -625,15 +521,15 @@ const BalanceHeaderImpl = ({
                 </Text>
             )}
 
-            {/* Goal reserve pill — only on the normal safe-to-spend view:
-                hidden in balance-hidden mode, credit-card page, stretch mode,
-                and when there is nothing reserved. */}
+            {/* Goal reserve — a quiet reassurance line, only on the normal
+                safe-to-spend view: hidden in balance-hidden mode, credit-card
+                page, stretch mode, and when there is nothing reserved. */}
             {(() => {
                 if (isBalanceHidden) return null;
                 if (isStretchMode) return null;
-                // Credit-card active page: the ring subtitle already changed;
-                // the goal-reserve concept belongs to the budget envelope, not
-                // to available credit.
+                // Credit-card active page: the hero title already changed; the
+                // goal-reserve concept belongs to the budget envelope, not to
+                // available credit.
                 if (currentKind === 'account' && current?.accountType === 'CREDIT_CARD') return null;
                 const lines = goalReserveLines ?? [];
                 const totalReserved = lines.reduce((s, l) => s + l.reservedPerDay, 0);
@@ -649,7 +545,7 @@ const BalanceHeaderImpl = ({
                 };
 
                 // Show at most 3 lines, sorted by reservedPerDay desc (already
-                // sorted from lib/goalReserve.ts — verify: lines.sort desc).
+                // sorted from lib/goalReserve.ts).
                 const visibleLines = lines.slice(0, 3);
                 const extraCount = lines.length - visibleLines.length;
 
@@ -658,7 +554,7 @@ const BalanceHeaderImpl = ({
                         <Pressable
                             onPress={toggleExpanded}
                             hitSlop={8}
-                            style={styles.goalReservePill}
+                            style={styles.goalReserveRow}
                             accessible={true}
                             accessibilityRole="button"
                             accessibilityLabel={
@@ -667,7 +563,7 @@ const BalanceHeaderImpl = ({
                                     : translateUiString('Show goal savings breakdown')
                             }
                         >
-                            <Text style={styles.goalReservePillText}>
+                            <Text style={styles.goalReserveText}>
                                 {translateUiString('Saving')}{' '}{formattedTotal}/{translateUiString('day for your goals')}
                             </Text>
                             <Text style={styles.goalReserveChevron}>
@@ -697,6 +593,8 @@ const BalanceHeaderImpl = ({
                 );
             })()}
 
+            {/* Balance — a quiet text row, not a pill. It answers a question;
+                it shouldn't compete with the number that answers THE question. */}
             <View style={styles.rawBalanceRow}>
                 {isBalanceHidden ? (
                     <View style={styles.rawBalanceHiddenRow}>
@@ -716,7 +614,7 @@ const BalanceHeaderImpl = ({
                     accessibilityRole="button"
                     accessibilityLabel="Edit wallet balance"
                 >
-                    <Pencil size={16} color="#9CA3AF" />
+                    <Pencil size={14} color="#6B7280" />
                 </Pressable>
             </View>
         </View>
@@ -739,7 +637,7 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         alignSelf: 'stretch',
-        marginBottom: 8,
+        marginBottom: 2,
         minHeight: 40,
     },
     sideSlot: {
@@ -762,11 +660,14 @@ const styles = StyleSheet.create({
         paddingHorizontal: 8,
         minHeight: 40,
     },
+    // Eyebrow, not headline — the number below is the headline.
     safeToSpendLabel: {
-        color: '#CCCCCC',
-        fontSize: 16,
-        lineHeight: 20,
-        fontFamily: 'Inter_500Medium',
+        color: '#7C8AA0',
+        fontSize: 11,
+        lineHeight: 16,
+        fontFamily: 'Inter_600SemiBold',
+        letterSpacing: 2,
+        textTransform: 'uppercase',
         textAlign: 'center',
     },
     trendBadge: {
@@ -789,12 +690,21 @@ const styles = StyleSheet.create({
         textTransform: 'none',
         letterSpacing: 0,
     },
+    heroBlock: {
+        alignSelf: 'stretch',
+        alignItems: 'center',
+        paddingTop: 14,
+        paddingBottom: 4,
+    },
     pageScroll: {
         // ScrollView is greedy in RN new arch and ignores `height` style —
         // use flexGrow/flexShrink: 0 + height to actually constrain it.
         flexGrow: 0,
         flexShrink: 0,
-        height: 72,
+        // Tall enough for caption + the fixed-height number wrap + meta row —
+        // if the stack outgrows this, the auto-fit number silently collapses
+        // to a speck (Fabric over-shrink), so keep the sum comfortably under.
+        height: 112,
     },
     pageScrollInner: {
         alignItems: 'center',
@@ -802,53 +712,77 @@ const styles = StyleSheet.create({
     pageItem: {
         alignItems: 'center',
         justifyContent: 'center',
-        paddingHorizontal: 4,
-        height: 72,
+        paddingHorizontal: 12,
+        height: 112,
     },
     pageCaption: {
-        fontSize: 11,
-        // Brighter than the muted grey — the account name / anchor label is the
-        // identity focal point of the page.
+        fontSize: 11.5,
         color: '#E5E7EB',
         fontFamily: 'Inter_500Medium',
         marginBottom: 2,
-        maxWidth: RING_INNER_WIDTH - 16,
+        maxWidth: 300,
     },
-    // Slightly smaller than the 34px Total amount so wide multi-currency values
-    // ("€2,069.78", "−€15.29") fit inside the ring alongside the identity chip.
-    pageAmountAccount: {
-        fontSize: 30,
-        fontWeight: '800',
-        fontFamily: 'Inter_700Bold',
-        lineHeight: 36,
-        letterSpacing: -0.5,
-        maxWidth: RING_INNER_WIDTH - 8,
+    // Fixed-height wrapper for the auto-fit number (Fabric over-shrink gotcha:
+    // hold the height here, key the Text by content).
+    amountWrap: {
+        height: 62,
+        alignSelf: 'stretch',
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingHorizontal: 12,
+    },
+    heroAmount: {
+        fontSize: 54,
+        fontFamily: 'JetBrainsMono_700Bold',
+        lineHeight: 60,
+        letterSpacing: -1,
         textAlign: 'center',
+    },
+    // Account pages: smaller figure so caption + number + identity meta stack
+    // comfortably inside the fixed page height.
+    amountWrapCompact: {
+        height: 46,
+        alignSelf: 'stretch',
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingHorizontal: 12,
+    },
+    heroAmountCompact: {
+        fontSize: 34,
+        fontFamily: 'JetBrainsMono_700Bold',
+        lineHeight: 42,
+        letterSpacing: -0.5,
+        textAlign: 'center',
+        maxWidth: '100%',
+    },
+    heroCaption: {
+        fontSize: 13.5,
+        color: '#8493A8',
+        fontFamily: 'Inter_500Medium',
+        marginTop: 4,
     },
     pageChipRow: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
         gap: 5,
-        marginTop: 3,
-        maxWidth: RING_INNER_WIDTH - 12,
+        marginTop: 4,
+        maxWidth: 320,
     },
-    // All-radius view (Fabric-safe) — tied to the ring colour so a swipe is
-    // colour-coded top (ring) and bottom (dot).
     chipDot: {
-        width: 5,
-        height: 5,
-        borderRadius: 2.5,
+        width: 6,
+        height: 6,
+        borderRadius: 3,
     },
     pageMeta: {
-        fontSize: 9.5,
+        fontSize: 11,
         color: '#9CA3AF',
         fontFamily: 'Inter_500Medium',
     },
     dotsRow: {
         flexDirection: 'row',
         gap: 6,
-        marginTop: 2,
+        marginTop: 6,
         marginBottom: 8,
         justifyContent: 'center',
     },
@@ -862,8 +796,6 @@ const styles = StyleSheet.create({
         backgroundColor: '#10B981',
         width: 14,
     },
-    // Sits below the dots, OUTSIDE the ring, so it never crowds the 3 rows
-    // inside the medallion.
     pagerFootnote: {
         fontSize: 10.5,
         color: '#64748B',
@@ -872,48 +804,20 @@ const styles = StyleSheet.create({
         marginBottom: 8,
         textAlign: 'center',
     },
-    safeToSpendAmount: {
-        fontSize: 34,
-        fontWeight: '800',
-        fontFamily: 'Inter_700Bold',
-        // Explicit lineHeight prevents adjustsFontSizeToFit from reserving
-        // outsized vertical space during the layout pass on iOS.
-        lineHeight: 40,
-        letterSpacing: -0.5,
-        maxWidth: RING_INNER_WIDTH - 8,
-        textAlign: 'center',
-    },
-    ringWrap: {
-        width: RING_SIZE,
-        height: RING_SIZE,
-        marginBottom: 6,
-    },
-    ringSvg: {
-        transform: [{ rotate: '-90deg' }],
-    },
-    ringCenter: {
-        ...StyleSheet.absoluteFillObject,
+    // HiddenAmount's hero bar was sized for the ring-era layout — scale to sit
+    // in the new hero block instead of restyling the shared component.
+    hiddenHero: {
+        height: 62,
         alignItems: 'center',
         justifyContent: 'center',
-    },
-    ringCaption: {
-        fontSize: 11.5,
-        color: '#6B7280',
-        fontFamily: 'Inter_500Medium',
-        marginTop: 3,
-        maxWidth: RING_INNER_WIDTH - 12,
-    },
-    // The hero HiddenAmount bar is sized for the old 64px layout — scale it
-    // down to sit inside the ring instead of restyling the shared component.
-    hiddenInRing: {
-        transform: [{ scale: 0.55 }],
+        transform: [{ scale: 0.8 }],
     },
     stretchSubtitle: {
-        color: '#888888',
-        fontSize: 12,
+        color: '#8493A8',
+        fontSize: 12.5,
         fontFamily: 'Inter_400Regular',
-        marginTop: -8,
-        marginBottom: 12,
+        marginTop: 2,
+        marginBottom: 10,
     },
     // Constructive sky tone (operant-conditioning "negative" accent) — never
     // red/amber: the note is information about tomorrow, not a verdict on today.
@@ -928,17 +832,12 @@ const styles = StyleSheet.create({
     rawBalanceRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 8,
-        backgroundColor: '#1A1A1A',
-        paddingHorizontal: 16,
-        paddingVertical: 8,
-        borderRadius: 20,
-        borderWidth: 1,
-        borderColor: '#333333',
+        gap: 6,
+        marginTop: 8,
     },
     rawBalanceText: {
-        color: '#888888',
-        fontSize: 14,
+        color: '#66748C',
+        fontSize: 12.5,
         fontFamily: 'Inter_400Regular',
     },
     rawBalanceHiddenRow: {
@@ -949,38 +848,33 @@ const styles = StyleSheet.create({
     editBtn: {
         padding: 4,
     },
-    // Goal reserve pill — compact, muted, non-alarming. Sits between the ring
-    // area and the Total Balance row so it is clearly secondary information.
+    // Goal reserve — borderless, quiet, collapsible.
     goalReserveWrap: {
         alignSelf: 'stretch',
         alignItems: 'center',
-        marginBottom: 10,
-        marginTop: 2,
+        marginBottom: 2,
+        marginTop: 6,
     },
-    goalReservePill: {
+    goalReserveRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 5,
-        backgroundColor: '#1A2A24',
-        borderRadius: 20,
-        borderWidth: 1,
-        borderColor: '#1F3D30',
-        paddingHorizontal: 12,
-        paddingVertical: 5,
+        gap: 6,
+        paddingHorizontal: 10,
+        paddingVertical: 4,
     },
-    goalReservePillText: {
+    goalReserveText: {
         color: '#6B9E85',
-        fontSize: 11.5,
+        fontSize: 12.5,
         fontFamily: 'Inter_500Medium',
     },
     goalReserveChevron: {
-        color: '#6B9E85',
+        color: '#4B5563',
         fontSize: 8,
         lineHeight: 12,
     },
     goalReserveLines: {
         alignSelf: 'stretch',
-        paddingHorizontal: 4,
+        paddingHorizontal: 24,
         paddingTop: 6,
         gap: 3,
     },
@@ -992,14 +886,14 @@ const styles = StyleSheet.create({
     },
     goalReserveLineName: {
         color: '#6B7280',
-        fontSize: 11,
+        fontSize: 11.5,
         fontFamily: 'Inter_400Regular',
         flex: 1,
         marginRight: 8,
     },
     goalReserveLineAmount: {
         color: '#6B7280',
-        fontSize: 11,
+        fontSize: 11.5,
         fontFamily: 'Inter_500Medium',
     },
     goalReserveMore: {

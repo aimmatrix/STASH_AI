@@ -33,6 +33,7 @@ import { FAMILY_TRANSLATIONS } from './familyStrings';
 import { STATEMENT_TRANSLATIONS } from './statementStrings';
 import { SPLIT_BILL_TRANSLATIONS } from './splitBillStrings';
 import { WALLET_NAME_TRANSLATIONS } from './walletNameStrings';
+import { HERO_TRANSLATIONS } from './heroStrings';
 import { SOLON_METHOD_TRANSLATIONS } from './solonMethodStrings';
 
 /**
@@ -103,6 +104,11 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // module, same reason as the modules above.
     const walletName = WALLET_NAME_TRANSLATIONS[code];
     if (walletName) Object.assign(table, walletName);
+
+    // 12. Safe-to-spend hero copy (components/BalanceHeader.tsx) — own module,
+    // same reason as the modules above.
+    const hero = HERO_TRANSLATIONS[code];
+    if (hero) Object.assign(table, hero);
 
     return table;
 }
