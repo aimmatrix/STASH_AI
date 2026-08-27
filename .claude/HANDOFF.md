@@ -32,7 +32,7 @@ grants verified · `analyze-bank-statement` redeployed (v47) · edge-fn drift au
 
 **THE ONE THING LEFT — run the iOS build (Claude's classifier blocks `eas build`):**
 A clean, verified build source is already prepared at
-`/Users/ammad/Downloads/Projects/STASH_AI-easbuild` — a detached worktree at 0b06b390
+`/Users/ammad/Downloads/Projects/STASH_AI-easbuild` — a detached worktree at 1851296d
 with `.env` copied and `node_modules` symlinked, so it contains ALL the batch work and
 NONE of the voice/chat session's uncommitted files. `npm run check:env production`
 passes there. Run:
