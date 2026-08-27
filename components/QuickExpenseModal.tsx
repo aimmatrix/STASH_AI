@@ -26,6 +26,7 @@ import { redeemPendingReferral } from '../lib/referral';
 import { maybeSweepRoundup } from '../lib/roundupSweep';
 import { useSingleFlight } from '../lib/singleFlight';
 import { isDuplicateTxnInsertError, txnExternalIdForLocalId } from '../lib/txnIdempotency';
+import { getWalletDisplayName, useWalletDisplayName } from '../lib/walletName';
 import 'react-native-get-random-values';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -38,6 +39,8 @@ interface QuickExpenseModalProps {
 
 export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) {
     const { user } = useAuth();
+    // Custom name for the manual balance ("Wallet" until the user names it).
+    const walletLabel = getWalletDisplayName(useWalletDisplayName(user?.id));
     const { currencySymbol } = useCurrency();
     const { isOnline, refreshPendingCount } = useNetwork();
     const router = useRouter();
@@ -424,7 +427,7 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
                                 >
                                     {selectedBankAccountId === null ? <Check size={13} color="#FFFFFF" /> : null}
                                     <Text style={[styles.accountChipText, selectedBankAccountId === null && styles.accountChipTextSelected]}>
-                                        Wallet
+                                        {walletLabel}
                                     </Text>
                                 </Pressable>
                                 {bankAccounts.map((account) => {

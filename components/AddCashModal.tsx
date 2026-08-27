@@ -12,6 +12,7 @@ import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { supabase } from '../lib/supabase';
 import { useSingleFlight } from '../lib/singleFlight';
 import { isDuplicateTxnInsertError, mintTxnExternalId } from '../lib/txnIdempotency';
+import { getWalletDisplayName, useWalletDisplayName } from '../lib/walletName';
 import { AddCashReveal } from './animations/AddCashReveal';
 import { PotLockedReveal } from './animations/PotLockedReveal';
 
@@ -32,6 +33,8 @@ interface Pot {
 
 export function AddCashModal({ visible, onClose, currencySymbol, onSuccess }: AddCashModalProps) {
     const { user } = useAuth();
+    // Custom name for the manual balance ("Wallet" until the user names it).
+    const walletLabel = getWalletDisplayName(useWalletDisplayName(user?.id));
     const [amount, setAmount] = useState('');
     const [source, setSource] = useState('');
     const [moveToPot, setMoveToPot] = useState(false);
@@ -147,7 +150,7 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess }: Ad
             setSuccess({
                 kind: (moveToPot && !toAccount) ? 'pot' : 'cash',
                 amountLabel: `${currencySymbol}${value.toLocaleString(undefined, { maximumFractionDigits: 2 })}`,
-                destinationLabel: toAccount ? 'Bank' : moveToPot ? (selectedPot?.name ?? 'Pot') : 'Wallet',
+                destinationLabel: toAccount ? 'Bank' : moveToPot ? (selectedPot?.name ?? 'Pot') : walletLabel,
                 potEmoji: selectedPot?.icon || '🏖️',
             });
         };
@@ -331,7 +334,7 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess }: Ad
                                     >
                                         {selectedAccountId === null ? <Check size={13} color="#000" /> : null}
                                         <Text style={[styles.destinationChipText, selectedAccountId === null && styles.destinationChipTextSelected]}>
-                                            Wallet
+                                            {walletLabel}
                                         </Text>
                                     </Pressable>
                                     {bankAccounts.map((account) => {

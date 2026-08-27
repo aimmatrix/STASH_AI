@@ -13,6 +13,7 @@ import { payDebt } from '../lib/debtPayments';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { supabase } from '../lib/supabase';
 import { invalidate, buildKey } from '../lib/cache/persistentCache';
+import { getWalletDisplayName, useWalletDisplayName } from '../lib/walletName';
 
 interface DebtPaymentSheetProps {
     debt: {
@@ -40,6 +41,8 @@ interface AccountOption {
 export const DebtPaymentSheet = forwardRef<DebtPaymentSheetRef, DebtPaymentSheetProps>(
     function DebtPaymentSheet({ debt, currencyCode, onClose, onPaid }, ref) {
         const { user } = useAuth();
+        // Custom name for the manual balance ("Wallet" until the user names it).
+        const walletLabel = getWalletDisplayName(useWalletDisplayName(user?.id));
         const [visible, setVisible] = useState(false);
         const [amount, setAmount] = useState('');
         const [source, setSource] = useState<string | 'wallet'>('wallet');
@@ -205,7 +208,7 @@ export const DebtPaymentSheet = forwardRef<DebtPaymentSheetRef, DebtPaymentSheet
                                     <Text style={styles.label}>Pay from</Text>
                                     <View style={styles.sourceList}>
                                         <SourceRow
-                                            label="Wallet"
+                                            label={walletLabel}
                                             sub="Manual balance"
                                             icon={<Wallet color="#10B981" size={18} />}
                                             active={source === 'wallet'}

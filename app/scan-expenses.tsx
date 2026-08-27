@@ -26,6 +26,7 @@ import { useNetwork } from '../context/NetworkContext';
 import { useStashCamera } from '../components/StashCamera';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { accountDisplayLabel, fetchBankAccountOptions, type BankAccountOption } from '../lib/accountOptions';
+import { getWalletDisplayName, useWalletDisplayName } from '../lib/walletName';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { type ScannedTransaction, looksLikeSubscription, normalizeMerchant, totalOutgoing } from '../lib/scanParsing';
 import {
@@ -103,11 +104,14 @@ export default function ScanExpensesScreen() {
         return () => { cancelled = true; };
     }, [user?.id]);
 
+    // Custom name for the manual balance ("Wallet" until the user names it).
+    const walletLabel = getWalletDisplayName(useWalletDisplayName(user?.id));
+
     const accountLabelFor = useCallback((id: string | null): string => {
-        if (!id) return 'Wallet';
+        if (!id) return walletLabel;
         const account = bankAccounts.find((a) => a.id === id);
-        return account ? accountDisplayLabel(account) : 'Wallet';
-    }, [bankAccounts]);
+        return account ? accountDisplayLabel(account) : walletLabel;
+    }, [bankAccounts, walletLabel]);
 
     const handlePickAndScan = useCallback(async (source: 'library' | 'camera' = 'library') => {
         if (!user) return;
@@ -418,7 +422,7 @@ export default function ScanExpensesScreen() {
                                         <Text style={styles.label}>Pay everything from</Text>
                                         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.accountChipRow} keyboardShouldPersistTaps="handled">
                                             <Pressable style={styles.accountChip} onPress={() => setAllAccounts(null)} accessibilityRole="button">
-                                                <Text style={styles.accountChipText}>Wallet</Text>
+                                                <Text style={styles.accountChipText}>{walletLabel}</Text>
                                             </Pressable>
                                             {bankAccounts.map((account) => (
                                                 <Pressable key={account.id} style={styles.accountChip} onPress={() => setAllAccounts(account.id)} accessibilityRole="button">

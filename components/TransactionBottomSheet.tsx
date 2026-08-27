@@ -28,6 +28,7 @@ import { redeemPendingReferral } from '../lib/referral';
 import { maybeSweepRoundup } from '../lib/roundupSweep';
 import { useSingleFlight } from '../lib/singleFlight';
 import { isDuplicateTxnInsertError, txnExternalIdForLocalId } from '../lib/txnIdempotency';
+import { getWalletDisplayName, useWalletDisplayName } from '../lib/walletName';
 import 'react-native-get-random-values';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -57,6 +58,8 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
         const [selectedBankAccountId, setSelectedBankAccountId] = useState<string | null>(null);
         const router = useRouter();
         const { user } = useAuth();
+        // Custom name for the manual balance ("Wallet" until the user names it).
+        const walletLabel = getWalletDisplayName(useWalletDisplayName(user?.id));
         const siriNudge = useFeatureNudge(NUDGE_KEYS.siriQuickExpense, {
             enabled: Platform.OS === 'ios',
             surface: 'transaction_sheet',
@@ -587,7 +590,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                                         selectedBankAccountId === null && styles.accountChipTextSelected,
                                     ]}
                                 >
-                                    Wallet
+                                    {walletLabel}
                                 </Text>
                             </Pressable>
                             {bankAccounts.map(account => {

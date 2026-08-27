@@ -23,6 +23,11 @@ export interface DashboardModalBlockingState {
      * identically — an absent flag reads as "not visible".
      */
     roastPromptVisible?: boolean;
+    /**
+     * One-time "name your bank" sheet (components/BankNameSheet.tsx). OPTIONAL
+     * for the same back-compat reason as roastPromptVisible above.
+     */
+    bankNamePromptVisible?: boolean;
 }
 
 /** True when any blocking overlay can capture focus above the dashboard. */
@@ -40,7 +45,8 @@ export function hasBlockingDashboardModal(state: DashboardModalBlockingState): b
         state.firstRunHeroVisible ||
         state.walkthroughActive ||
         state.shakePromptVisible ||
-        state.roastPromptVisible === true
+        state.roastPromptVisible === true ||
+        state.bankNamePromptVisible === true
     );
 }
 
