@@ -3,7 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import LottieView from 'lottie-react-native';
-import { AlertTriangle, Camera, ChevronDown, FileText, FolderOpen, Lightbulb, Lock, Plus, Smartphone, Sparkles, UploadCloud, X } from 'lucide-react-native';
+import { AlertTriangle, Camera, Check, ChevronDown, FileText, FolderOpen, Lightbulb, Lock, Plus, Smartphone, Sparkles, UploadCloud, X } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Image, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { Pressable } from './Pressable';
@@ -251,7 +251,7 @@ export function BankImportScreen() {
     const [loadingPro, setLoadingPro] = useState(true);
 
     const [isAnalyzing, setIsAnalyzing] = useState(false);
-    const [analysisText, setAnalysisText] = useState('Finding subscriptions...');
+    const [analysisStage, setAnalysisStage] = useState(0);
 
     // Multi-file state
     const [uploadedFiles, setUploadedFiles] = useState<{ name: string; uri: string }[]>([]);
@@ -345,12 +345,14 @@ export function BankImportScreen() {
     }, [user?.id]);
     const reviewSheetRef = useRef<BottomSheet>(null);
 
-    const animationTexts = [
-        'Reading your statements...',
-        'Finding subscriptions...',
-        'Categorizing your spending...',
-        'Calculating personalised budget...',
-        'Generating insights...',
+    // Staged checklist (canvas 2026-08-27). Time-based, same honesty as the
+    // old cycling text — one server call backs all three, the stages just make
+    // the wait legible. The last stage never completes on its own: the real
+    // finish is the results sheet opening.
+    const ANALYSIS_STAGES = [
+        'Reading your statement',
+        'Spotting your regular bills',
+        'Building your budget and score',
     ];
 
     // Re-check Pro status every time this component mounts or re-renders from navigation
@@ -378,15 +380,15 @@ export function BankImportScreen() {
         return () => { mounted = false; };
     }, [user]);
 
-    // Cycling loading text
+    // Advance the staged checklist (never wraps — the final stage holds until
+    // the analysis actually returns).
     useEffect(() => {
         let interval: ReturnType<typeof setInterval>;
         if (isAnalyzing) {
-            let i = 0;
+            setAnalysisStage(0);
             interval = setInterval(() => {
-                i = (i + 1) % animationTexts.length;
-                setAnalysisText(animationTexts[i]);
-            }, 2500);
+                setAnalysisStage(prev => Math.min(prev + 1, ANALYSIS_STAGES.length - 1));
+            }, 4000);
         }
         return () => clearInterval(interval);
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1515,8 +1517,8 @@ export function BankImportScreen() {
         <BottomSheetModalProvider>
             <ScrollView style={styles.container} contentContainerStyle={styles.content}>
                 <View style={styles.header}>
-                    <Text style={styles.title}>Data Import</Text>
-                    <Text style={styles.subtitle}>Screenshot your bank app and Atlas does the rest</Text>
+                    <Text style={styles.title}>Get your real numbers</Text>
+                    <Text style={styles.subtitle}>Two minutes. No bank login needed.</Text>
                 </View>
 
                 <View style={styles.securityCallout}>
@@ -1534,10 +1536,28 @@ export function BankImportScreen() {
                             style={styles.lottieIcon}
                             source={require('../assets/animations/piggy-bank.json')}
                         />
-                        <Text style={styles.analyzingText}>{analysisText}</Text>
+                        <Text style={styles.analyzingText}>Reading your statement</Text>
                         <Text style={styles.analyzingSubtext}>
-                            This usually takes 10–20 seconds
+                            Usually under a minute
                         </Text>
+                        <View style={importStyles.stageList}>
+                            {ANALYSIS_STAGES.map((label, idx) => {
+                                const done = idx < analysisStage;
+                                const active = idx === analysisStage;
+                                return (
+                                    <View key={label} style={importStyles.stageRow}>
+                                        {done ? (
+                                            <Check color="#34D399" size={16} strokeWidth={2.6} />
+                                        ) : (
+                                            <View style={[importStyles.stagePending, active && importStyles.stageActive]} />
+                                        )}
+                                        <Text style={[importStyles.stageText, (done || active) && importStyles.stageTextOn]}>
+                                            {label}{active ? '…' : ''}
+                                        </Text>
+                                    </View>
+                                );
+                            })}
+                        </View>
                     </View>
                 ) : (
                     <>
@@ -1545,7 +1565,7 @@ export function BankImportScreen() {
                             No export, no download, no desktop detour — this is
                             the path almost everyone can actually complete. ── */}
                         <View style={styles.scanCard}>
-                            <Text style={styles.scanTitle}>Scan your bank statement</Text>
+                            <Text style={styles.scanTitle}>Screenshot your banking app</Text>
                             <Text style={styles.scanSubtitle}>
                                 Screenshot it in your banking app — no exports, no downloads
                             </Text>
@@ -1703,7 +1723,7 @@ export function BankImportScreen() {
                 handleIndicatorStyle={styles.handleIndicator}
             >
                 <BottomSheetScrollView contentContainerStyle={styles.sheetContent}>
-                    <Text style={styles.sheetTitle}>Review Analysis</Text>
+                    <Text style={styles.sheetTitle}>Here’s what we found</Text>
 
                     {/* Coverage — how wide a window this read stands on, and
                         the one thing the user can do to widen it. Informational
@@ -1797,10 +1817,75 @@ export function BankImportScreen() {
                         </View>
                     )}
 
+                    {/* Spending Score — a deterministic 0–100 read on this
+                        statement, computed from the same analysis payload the
+                        custom plan above is built from (lib/statementScore).
+                        Same two components as the onboarding reveal, no funnel
+                        chrome and no Pro gate: everything in this sheet is
+                        already paid for. */}
+                    {statementScore && (
+                        <View style={styles.section}>
+                            <Text style={styles.sectionTitle}>Your Spending Score</Text>
+                            <Text style={styles.sectionSubtitle}>
+                                A 0–100 read on this statement, from the same numbers as your plan
+                            </Text>
+
+                            <View style={importStyles.scoreSection}>
+                                {/* This is the one surface licensed to render
+                                    red below 45, and it pays for that with the
+                                    delta chip: an unchanged score that was amber
+                                    at signup must never read as a decline here. */}
+                                <ScoreBlock
+                                    score={statementScore.score}
+                                    colorMode="band"
+                                    allowRed={scoreDeltaLabel != null}
+                                    metaLine={scoreMetaLine}
+                                    deltaLabel={scoreDeltaLabel}
+                                    confidence={scoreConfidence}
+                                    variant={scoreProvisional ? 'provisional' : 'normal'}
+                                    gradeWord={scoreProvisional ? translateUiString('Provisional') : null}
+                                    accessibilityLabel={translateUiString('Your Spending Score')}
+                                />
+
+                                <PillarStack pillars={pillarsFromScore(statementScore)} colorMode="band" />
+
+                                {scoreBreakdown && <BreakdownUnlocked groups={scoreBreakdown.allGroups} />}
+                            </View>
+                        </View>
+                    )}
+
+                    {/* Your Custom Stash Plan — mirrors the onboarding review UI
+                        so the dashboard import shows the same rich per-bucket
+                        breakdown of the user's spending, not just totals. */}
+                    {suggestedBudget && (
+                        <View style={styles.section}>
+                            <Text style={styles.sectionTitle}>Your monthly plan</Text>
+                            <Text style={styles.sectionSubtitle}>
+                                {insights[0] ||
+                                    'Budget generated from your bank statements using the 50/30/20 rule.'}
+                            </Text>
+
+                            <View style={importStyles.planGrid}>
+                                {renderBudgetCard('needs')}
+                                {renderBudgetCard('wants')}
+                                {renderBudgetCard('savings')}
+                            </View>
+
+                            <View style={importStyles.aiBadge}>
+                                <Sparkles size={14} color="#000" />
+                                <Text style={importStyles.aiBadgeText}>Generative AI Analysis</Text>
+                            </View>
+
+                            <Text style={importStyles.editDisclaimer}>
+                                Tap any card to see the full category breakdown
+                            </Text>
+                        </View>
+                    )}
+
                     {/* Subscriptions Section */}
                     <View style={styles.section}>
-                        <Text style={styles.sectionTitle}>Found {subscriptions.length} Subscriptions</Text>
-                        <Text style={styles.sectionSubtitle}>Toggle which ones to add to your tracked recurring payments</Text>
+                        <Text style={styles.sectionTitle}>Found {subscriptions.length} bills</Text>
+                        <Text style={styles.sectionSubtitle}>Keep the real ones — they’ll be tracked and reserved for you</Text>
 
                         <View style={styles.subsList}>
                             {subscriptions.map((sub, idx) => (
@@ -1878,71 +1963,6 @@ export function BankImportScreen() {
                         </View>
                     </View>
 
-                    {/* Your Custom Stash Plan — mirrors the onboarding review UI
-                        so the dashboard import shows the same rich per-bucket
-                        breakdown of the user's spending, not just totals. */}
-                    {suggestedBudget && (
-                        <View style={styles.section}>
-                            <Text style={styles.sectionTitle}>Your Custom Stash Plan</Text>
-                            <Text style={styles.sectionSubtitle}>
-                                {insights[0] ||
-                                    'Budget generated from your bank statements using the 50/30/20 rule.'}
-                            </Text>
-
-                            <View style={importStyles.planGrid}>
-                                {renderBudgetCard('needs')}
-                                {renderBudgetCard('wants')}
-                                {renderBudgetCard('savings')}
-                            </View>
-
-                            <View style={importStyles.aiBadge}>
-                                <Sparkles size={14} color="#000" />
-                                <Text style={importStyles.aiBadgeText}>Generative AI Analysis</Text>
-                            </View>
-
-                            <Text style={importStyles.editDisclaimer}>
-                                Tap any card to see the full category breakdown
-                            </Text>
-                        </View>
-                    )}
-
-                    {/* Spending Score — a deterministic 0–100 read on this
-                        statement, computed from the same analysis payload the
-                        custom plan above is built from (lib/statementScore).
-                        Same two components as the onboarding reveal, no funnel
-                        chrome and no Pro gate: everything in this sheet is
-                        already paid for. */}
-                    {statementScore && (
-                        <View style={styles.section}>
-                            <Text style={styles.sectionTitle}>Your Spending Score</Text>
-                            <Text style={styles.sectionSubtitle}>
-                                A 0–100 read on this statement, from the same numbers as your plan
-                            </Text>
-
-                            <View style={importStyles.scoreSection}>
-                                {/* This is the one surface licensed to render
-                                    red below 45, and it pays for that with the
-                                    delta chip: an unchanged score that was amber
-                                    at signup must never read as a decline here. */}
-                                <ScoreBlock
-                                    score={statementScore.score}
-                                    colorMode="band"
-                                    allowRed={scoreDeltaLabel != null}
-                                    metaLine={scoreMetaLine}
-                                    deltaLabel={scoreDeltaLabel}
-                                    confidence={scoreConfidence}
-                                    variant={scoreProvisional ? 'provisional' : 'normal'}
-                                    gradeWord={scoreProvisional ? translateUiString('Provisional') : null}
-                                    accessibilityLabel={translateUiString('Your Spending Score')}
-                                />
-
-                                <PillarStack pillars={pillarsFromScore(statementScore)} colorMode="band" />
-
-                                {scoreBreakdown && <BreakdownUnlocked groups={scoreBreakdown.allGroups} />}
-                            </View>
-                        </View>
-                    )}
-
                     {/* Insights */}
                     {insights.length > 0 && (
                         <View style={styles.section}>
@@ -1977,8 +1997,9 @@ export function BankImportScreen() {
 
                     {/* Apply Button */}
                     <Pressable style={styles.applyBtn} onPress={handleApplyToProfile}>
-                        <Text style={styles.applyBtnText}>Apply to Profile</Text>
+                        <Text style={styles.applyBtnText}>Add this to my plan</Text>
                     </Pressable>
+                    <Text style={importStyles.applyNote}>You can change any of it later.</Text>
 
                 </BottomSheetScrollView>
             </BottomSheet>
@@ -2376,6 +2397,44 @@ const styles = StyleSheet.create({
 // Styles for the onboarding-style "Custom Stash Plan" review UI. Kept in a
 // separate StyleSheet so the section stays self-contained and easy to tweak.
 const importStyles = StyleSheet.create({
+    // Staged analysing checklist (canvas 2026-08-27).
+    stageList: {
+        alignSelf: 'stretch',
+        gap: 12,
+        marginTop: 18,
+        paddingHorizontal: 8,
+    },
+    stageRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+    },
+    stagePending: {
+        width: 16,
+        height: 16,
+        borderRadius: 999,
+        borderWidth: 2,
+        borderColor: 'rgba(148,163,184,0.25)',
+    },
+    stageActive: {
+        borderColor: '#34D399',
+    },
+    stageText: {
+        fontSize: 13.5,
+        fontFamily: 'Inter_500Medium',
+        color: '#66748C',
+        flexShrink: 1,
+    },
+    stageTextOn: {
+        color: '#D9E3F6',
+    },
+    applyNote: {
+        fontSize: 12,
+        fontFamily: 'Inter_400Regular',
+        color: '#66748C',
+        textAlign: 'center',
+        marginTop: 8,
+    },
     dupBanner: {
         backgroundColor: 'rgba(251, 191, 36, 0.08)',
         borderWidth: 1,

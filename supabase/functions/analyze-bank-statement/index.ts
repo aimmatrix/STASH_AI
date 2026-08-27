@@ -11,6 +11,7 @@ import {
     shouldKeepAiSubscription,
     type ChargeRow,
 } from '../_shared/subscriptionDetection.ts';
+import { DEFAULT_GEMINI_MODEL } from '../_shared/geminiModel.ts';
 
 const ALLOWED_ORIGINS = [
     'https://stashai.co.uk',
@@ -43,7 +44,6 @@ const MAX_IMAGES_TOTAL_B64_CHARS = 24_000_000;
 const MAX_IMAGES = 6;
 /** Image formats the multimodal path accepts. Anything else is a 400. */
 const ALLOWED_IMAGE_MIME = /^image\/(jpeg|jpg|png|webp|heic|heif)$/;
-const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
 // Free statement scans every user gets before the Pro gate. Decision
 // 2026-08-23: these are lifetime FIRST scans for ALL users, not an
 // onboarding-only window — the first analyses sell the feature. Small (>1) to

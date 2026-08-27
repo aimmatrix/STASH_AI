@@ -1,10 +1,4 @@
 
-[functions.process-csv]
-enabled = true
-verify_jwt = false
-import_map = "./functions/process-csv/deno.json"
-entrypoint = "./functions/process-csv/index.ts"
-
 [functions.stripe-bank-connect]
 enabled = true
 verify_jwt = true
