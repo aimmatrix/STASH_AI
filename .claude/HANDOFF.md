@@ -25,6 +25,35 @@ tsc 0 · lint 0 errors · jest 241 suites / 3614 tests.
 - **B5 banking** @e5783bd4 — Monzo pots fold into parent account page (`useDashboardData.ts`
   + BalanceHeader `potsNote`), cron-sync minor-unit fix, bank_connections client-read-only.
 
+## Session 3 (2026-08-27 late afternoon) — everything actionable is DONE except the build
+
+Done this session: both redirect URLs live · `log_manual_transaction` RPC applied +
+grants verified · `analyze-bank-statement` redeployed (v47) · edge-fn drift audit.
+
+**THE ONE THING LEFT — run the iOS build (Claude's classifier blocks `eas build`):**
+A clean, verified build source is already prepared at
+`/Users/ammad/Downloads/Projects/STASH_AI-easbuild` — a detached worktree at 0b06b390
+with `.env` copied and `node_modules` symlinked, so it contains ALL the batch work and
+NONE of the voice/chat session's uncommitted files. `npm run check:env production`
+passes there. Run:
+
+```
+cd /Users/ammad/Downloads/Projects/STASH_AI-easbuild && eas build --platform ios --profile production
+```
+
+Last iOS prod build was 8/24 (build 111, commit ddd01de6) — everything since is unbuilt.
+AFTER it finishes: `autoIncrement` writes buildNumber 112 into the WORKTREE's app.json,
+which is detached and disposable — copy that bump into main's app.json and commit, or the
+next build reuses 111. Then `git worktree remove ../STASH_AI-easbuild`.
+
+**FINDING — undeployed edge-fn drift (other batches, NOT this one, so left alone):**
+7 functions (summer-day/leaderboard/review/squad/submit, notify-friend-request/accepted)
+had the legacy CORS origin `https://stash.astraai.co.uk` REMOVED in @1248c9a4 (8/21) but
+were never redeployed — live still accepts that origin. Also stale: invite-preview,
+promo-announce, whisper-stt, tts-stream, notify-family-limits, resend-webhook. Do NOT
+blind-deploy resend-webhook — the email batch requires its migrations FIRST and
+RESEND_API_KEY is unset.
+
 ## Next step (updated 2026-08-27 afternoon — follow-up session)
 
 1. ~~Delete live `process-csv` edge fn~~ **DONE** (`supabase functions delete`, verified gone).
