@@ -438,7 +438,7 @@ const styles = StyleSheet.create({
 
     identityRow: {
         flexDirection: 'row',
-        alignItems: 'flex-start',
+        alignItems: 'center',
         gap: 12,
     },
     emojiTile: {
