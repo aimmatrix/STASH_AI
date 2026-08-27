@@ -39,9 +39,10 @@ import { foldBudgetLinesToCanonical } from '../../lib/budgetCategories';
 import { CURRENCY_LIST, regionCodeForCurrency, roundMoney } from '../../constants/Currencies';
 import { detectDefaultCurrency } from '../../lib/regionDetector';
 import { resolveBillingSchedule } from '../../lib/importBillingSchedule';
+import { resolveImportBudgetBasis } from '../../lib/onboardingImportBudget';
 import { uint8ArrayToBase64 } from '../../lib/base64';
 import { getSubscriptionStatus } from '../../lib/subscription';
-import { isOnboardingPaywallDeferred } from '../../lib/featureFlags';
+import { isBankLinkingEnabled, isOnboardingPaywallDeferred } from '../../lib/featureFlags';
 import {
     cancelHourlyHoursNotification,
     cancelPaydayMidnightNotification,
@@ -370,6 +371,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         // Signup-step fields (age moved here from its own screen).
         signup_email: '',
         signup_password: '',
+        signup_awaiting_confirm: false,
         terms_accepted: false,
         ...initialData,
     });
@@ -1005,19 +1007,21 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             const toBreakdown = (cats: Record<string, number>) =>
                 Object.entries(cats).map(([category, amount]) => ({ category, amount: Number(amount) }));
 
-            // Use the user's set income first, fall back to AI estimate
-            const userIncome = parseFloat(formData.monthly_income) || 0;
-            const aiIncome = analysis.monthly_income_estimate || 0;
-            const income = userIncome > 0 ? userIncome : (aiIncome || 1);
-
             let needsAmt = sb.needs?.total || 0;
             let wantsAmt = sb.wants?.total || 0;
             let savingsAmt = sb.savings?.total || 0;
 
-            // Cap the budget to not exceed monthly income
+            // Income + cap decision lives in lib/onboardingImportBudget.ts: with
+            // no income signal (lump/termly users skip the optional field and
+            // some statements show no recognizable deposit) the AI split stands
+            // uncapped — a placeholder income here used to zero every category.
             const budgetTotal = needsAmt + wantsAmt + savingsAmt;
-            if (income > 0 && budgetTotal > income) {
-                const scale = income / budgetTotal;
+            const { scale, pctBase } = resolveImportBudgetBasis(
+                formData.monthly_income,
+                analysis.monthly_income_estimate,
+                budgetTotal,
+            );
+            if (scale !== 1) {
                 needsAmt = roundMoney(needsAmt * scale, formData.currency_code);
                 wantsAmt = roundMoney(wantsAmt * scale, formData.currency_code);
                 savingsAmt = roundMoney(savingsAmt * scale, formData.currency_code);
@@ -1040,20 +1044,21 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 }
             }
 
+            const pctOf = (amt: number) => (pctBase > 0 ? Math.round((amt / pctBase) * 100) : 0);
             const budget: StashBudgetResponse = {
                 needs: {
                     amount: needsAmt,
-                    percentage: Math.round((needsAmt / income) * 100),
+                    percentage: pctOf(needsAmt),
                     breakdown: toBreakdown(sb.needs?.categories || {}),
                 },
                 wants: {
                     amount: wantsAmt,
-                    percentage: Math.round((wantsAmt / income) * 100),
+                    percentage: pctOf(wantsAmt),
                     breakdown: toBreakdown(sb.wants?.categories || {}),
                 },
                 savings: {
                     amount: savingsAmt,
-                    percentage: Math.round((savingsAmt / income) * 100),
+                    percentage: pctOf(savingsAmt),
                     breakdown: toBreakdown(sb.savings?.categories || {}),
                 },
                 advice: analysis.insights?.[0] || 'Budget generated from your bank statements.',
@@ -2280,6 +2285,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         email={formData.signup_email}
                         password={formData.signup_password}
                         termsAccepted={formData.terms_accepted}
+                        awaitingConfirmInitial={Boolean(formData.signup_awaiting_confirm)}
                         preview={revealPreview}
                         currencySymbol={formData.currency_symbol}
                         onChange={updateField}
@@ -3008,6 +3014,34 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         );
     };
 
+    // Shared exit from the link-card interstitial — also runs directly when
+    // bank linking is flag-gated off (isBankLinkingEnabled defaults false until
+    // the AISP production application is approved), so users never see a
+    // "Connect a bank" step that isn't ready.
+    const proceedPastLinkStep = async () => {
+        setShowLinkCardStep(false);
+        // Re-check Pro because connecting some bank flows can resolve a pending
+        // RevenueCat sync. If already Pro, skip the paywall.
+        try {
+            const { isPro } = await getSubscriptionStatus({ forceSync: false });
+            if (isPro) {
+                onComplete();
+                return;
+            }
+        } catch {
+            // Fall through below on status-check failure.
+        }
+        // PMF activation fix 2026-06-29: don't gate the very first session
+        // behind a paywall the user hasn't earned yet (shown to ~64%, converted
+        // ~0%). Reversible via the deferOnboardingPaywall flag (OTA). Either
+        // branch still reaches onComplete().
+        if (isOnboardingPaywallDeferred()) {
+            onComplete();
+            return;
+        }
+        setShowEndPaywall(true);
+    };
+
     return (
         <View style={styles.container}>
             <LinearGradient
@@ -3150,7 +3184,11 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         name={(formData.nickname ?? '').trim() || undefined}
                         onDone={() => {
                             setShowCelebration(false);
-                            setShowLinkCardStep(true);
+                            if (isBankLinkingEnabled()) {
+                                setShowLinkCardStep(true);
+                            } else {
+                                void proceedPastLinkStep();
+                            }
                         }}
                     />
                 )}
@@ -3160,34 +3198,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     subscription scan rather than a blank slate. */}
                 <OnboardingLinkCardStep
                     visible={showLinkCardStep}
-                    onContinue={async () => {
-                        setShowLinkCardStep(false);
-                        // Re-check Pro because connecting some bank flows can
-                        // resolve a pending RevenueCat sync. If already Pro,
-                        // skip the paywall.
-                        try {
-                            const { isPro } = await getSubscriptionStatus({ forceSync: false });
-                            if (isPro) {
-                                onComplete();
-                                return;
-                            }
-                        } catch {
-                            // Fall through below on status-check failure.
-                        }
-                        // PMF activation fix 2026-06-29: don't gate the very first
-                        // session behind a paywall the user hasn't earned yet — it
-                        // was shown to ~64% of new users and converted ~0% because
-                        // it blocked the affordability AHA. Hand straight off to the
-                        // seeded aha instead; the existing value-moment + Atlas-limit
-                        // paywalls capture the upsell AFTER first value. Reversible
-                        // via the deferOnboardingPaywall flag (OTA) if conversion
-                        // regresses. Either branch still reaches onComplete().
-                        if (isOnboardingPaywallDeferred()) {
-                            onComplete();
-                            return;
-                        }
-                        setShowEndPaywall(true);
-                    }}
+                    onContinue={proceedPastLinkStep}
                 />
 
                 {/* End-of-onboarding Pro paywall — dismissing proceeds to app */}

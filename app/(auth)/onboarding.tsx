@@ -52,9 +52,11 @@ const OnboardingScreen = () => {
             } catch { /* best-effort */ }
 
             // Did the user explicitly tap "Ask Atlas about my plan" on the budget
-            // reveal? Read+clear the flag either way — every non-invite user now
-            // lands in Atlas regardless; the flag only distinguishes the opt-in
-            // cohort from the auto-routed one for activation analytics.
+            // reveal? Only THAT cohort routes into Atlas now. Auto-routing every
+            // new user into a seeded chat (P0 experiment 2026-06-28) was reversed
+            // on user feedback 2026-08-27: finishing onboarding should land on
+            // the dashboard the user just built, not fire a prompt they didn't
+            // write.
             let optedInToAtlas = false;
             try {
                 const flag = await AsyncStorage.getItem(ASK_ATLAS_FLAG);
@@ -72,11 +74,8 @@ const OnboardingScreen = () => {
                 return;
             }
 
-            // Activation aha: drop EVERY new user straight into a seeded Atlas
-            // conversation instead of the dashboard. Reaching the AI is the
-            // activation moment, and gating it behind an opt-in tap left
-            // session-1 activation at ~8% (P0 fix 2026-06-28). The budget seed
-            // fits all users — onboarding builds a budget for everyone.
+            if (!optedInToAtlas) return;
+
             // Suppress this week's auto weekly-recap so it doesn't pop behind the
             // chat we're about to open.
             try {
@@ -86,14 +85,8 @@ const OnboardingScreen = () => {
             } catch { /* best-effort */ }
 
             // The opt-in tap already fired onboarding_ask_atlas in the flow; tag
-            // the auto-routed cohort so the existing autostart→atlas_message_sent
-            // funnel keeps its denominator.
-            if (!optedInToAtlas) {
-                try { Analytics.onboardingAtlasAutostart(); } catch { /* best-effort */ }
-            }
-            // Every new user now gets the affordability seed (below); tag it
-            // distinctly so the autostart→affordability_check aha funnel is
-            // measurable on its own.
+            // the affordability seed so the →affordability_check aha funnel stays
+            // measurable (denominator is now the opt-in cohort only).
             try { Analytics.onboardingAffordabilityAutostart(); } catch { /* best-effort */ }
 
             // PMF activation fix 2026-06-29: seed the AFFORDABILITY aha — the
