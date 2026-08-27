@@ -65,11 +65,11 @@ RESEND_API_KEY is unset.
 3. ~~stashai://confirm-email redirect URL~~ **DONE** (via Chrome + dashboard, verified in the
    allow-list). DISCOVERY: `stashai://reset-password` was NEVER on the list (only
    auth-callback was) — yet forgot-password.tsx sends `redirectTo: 'stashai://reset-password'`,
-   so the magic-link reset path falls back to the Site URL today. **USER: add
-   `stashai://reset-password` on the same page** (classifier blocked Claude typing it).
-4. **EAS build — BLOCKED on the voice/chat session landing**: EAS uploads the working tree
-   INCLUDING uncommitted changes, and this tree holds that session's half-done client files.
-   Do NOT build until their batch is committed/reverted. (check:env production is now GREEN —
+   so the magic-link reset path fell back to the Site URL. **Also FIXED in session 3** —
+   both URLs are now on the allow-list (3 total with auth-callback), verified on the page.
+4. ~~EAS build blocked on the voice/chat session~~ **WORKED AROUND in session 3** — building
+   from a clean detached worktree sidesteps the dirty tree entirely; see the session-3
+   section above for the prepared path and the one command. (check:env production is GREEN —
    the PostHog/affiliate vars got fixed; next build = first with working analytics.)
 5. Fresh-install E2E still pending: signup step's new layout, confirm-email link round-trip
    (needs step 3 first), AddCashReveal animation. Metro :8081 currently serves the
