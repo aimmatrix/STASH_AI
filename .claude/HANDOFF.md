@@ -56,9 +56,19 @@ next build reuses 111. Then `git worktree remove ../STASH_AI-easbuild`.
   still 401. All 7 are `verify_jwt = true` in config.toml, so the declaration gotcha
   didn't apply. `44d3f7dd` (the domain cutover) was already live — it predates the deploy
   by 12 min, which is why only the 8/21 commit was outstanding.
-- **STILL STALE, left alone**: invite-preview, promo-announce, whisper-stt, tts-stream,
-  notify-family-limits, resend-webhook. Do NOT blind-deploy resend-webhook — the email
+- **ALSO DEPLOYED 8/27**: invite-preview, promo-announce, whisper-stt, tts-stream,
+  notify-family-limits — each dependency-checked first (voice RPC arg lists matched live;
+  family migration already applied; all boot, no 5xx). Two live-behaviour notes:
+  `notify-family-limits` is cron-active `20 * * * *` so its new 80% member nudge started
+  firing that hour, and **`promo-announce` is now ARMED** — it has no cron so nothing fired,
+  but its fresh `ANNOUNCE_ID` (`all_pro_extended_sep2026`) means the next manual invoke
+  broadcasts "unlocked until 30 September" to all users. Live copy had been stale (31 Aug).
+- **STILL STALE, deliberately**: `resend-webhook` only. Do NOT blind-deploy it — the email
   batch requires its migrations FIRST and RESEND_API_KEY is unset.
+- **Audit caveat**: comparing deploy date to commit date gives false positives 3 ways —
+  `functions list` is UTC vs `%cI` is +01:00; the normal flow is deploy-then-commit; and
+  some commits *port live sources back into the repo* (`d683add2`, `fe7536aa`). Verify with
+  a behavioural probe (CORS preflight / unauth POST expecting 401), never timestamps alone.
 
 ## Next step (updated 2026-08-27 afternoon — follow-up session)
 
