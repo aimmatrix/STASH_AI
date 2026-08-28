@@ -37,6 +37,7 @@ import { HERO_TRANSLATIONS } from './heroStrings';
 import { SOLON_METHOD_TRANSLATIONS } from './solonMethodStrings';
 import { FEEDBACK_TRANSLATIONS } from './feedbackStrings';
 import { RETENTION_TRANSLATIONS } from './retentionStrings';
+import { GAPFILL_TRANSLATIONS } from './gapfillStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -121,6 +122,18 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // the modules above. Also backfills the exit-survey reason labels.
     const retention = RETENTION_TRANSLATIONS[code];
     if (retention) Object.assign(table, retention);
+
+    // 15. Gap-fill sweep (2026-08-28): the backlog the extractor still found
+    // rendering in English — onboarding, goals, pots, split-bill, statement
+    // scanning, family, confirm-email. Merged WITHOUT overriding: every key
+    // here was missing when the sweep ran, so if a hand-curated module above
+    // has since covered one, that copy is authoritative and keeps winning.
+    const gapfill = GAPFILL_TRANSLATIONS[code];
+    if (gapfill) {
+        for (const src of Object.keys(gapfill)) {
+            if (!table[src]) table[src] = gapfill[src];
+        }
+    }
 
     return table;
 }

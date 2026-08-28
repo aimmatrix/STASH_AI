@@ -23,31 +23,69 @@ const traverse = require('@babel/traverse').default;
 
 const ROOT = path.resolve(__dirname, '../..');
 
+// These modules are TS object literals, not JSON: keys are unquoted, strings are
+// single-quoted, and the declaration carries a type annotation. Slicing the text
+// and calling JSON.parse (as this used to) only ever worked on the two
+// JSON.stringify-generated modules and silently skipped the hand-written ones.
+// Parse them with the same babel the rest of this script already uses.
 function loadTableKeys(file, covered) {
+  const before = covered.size;
   try {
     const src = fs.readFileSync(path.join(ROOT, file), 'utf8');
-    const i = src.indexOf('= {');
-    const j = src.lastIndexOf('};');
-    if (i === -1 || j === -1) return;
-    // tolerate full-line // comments and trailing commas (valid TS, not valid JSON)
-    const body = src.slice(i + 2, j + 1)
-      .split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n')
-      .replace(/,(\s*[}\]])/g, '$1');
-    const obj = JSON.parse(body);
-    for (const lang of Object.keys(obj)) for (const k of Object.keys(obj[lang])) covered.add(k);
-  } catch { /* file may not exist yet */ }
+    const ast = parser.parse(src, { sourceType: 'module', plugins: ['typescript'] });
+    let found = false;
+    traverse(ast, {
+      // `export const X: ... = { ar: { 'source': 'translation' }, ... }`
+      ObjectExpression(p) {
+        // Only the outer language map: its values are themselves objects.
+        if (!p.parentPath.isVariableDeclarator()) return;
+        for (const langProp of p.node.properties) {
+          if (langProp.type !== 'ObjectProperty') continue;
+          if (langProp.value.type !== 'ObjectExpression') continue;
+          for (const entry of langProp.value.properties) {
+            if (entry.type !== 'ObjectProperty') continue;
+            const k = entry.key;
+            const name = k.type === 'StringLiteral' ? k.value : k.type === 'Identifier' ? k.name : null;
+            if (name !== null) { covered.add(name); found = true; }
+          }
+        }
+        p.skip();
+      },
+    });
+    return { file, keys: covered.size - before, ok: found };
+  } catch {
+    return { file, keys: 0, ok: false };
+  }
 }
+
+// autoStrings.ts merges a growing list of per-feature modules, so enumerate the
+// directory rather than naming them. Hardcoding two of them (as this did) made
+// every module added since invisible to the sweep, which reported strings as
+// untranslated that the app has been translating for months.
+const NOT_TABLES = new Set(['autoStrings.ts', 'strings.ts', 'languages.ts', 'index.ts', 'translationStore.ts']);
 
 function loadCoverage() {
   const covered = new Set();
-  loadTableKeys('constants/i18n/bulkStrings.ts', covered);
-  loadTableKeys('constants/i18n/supplementalStrings.ts', covered);
+  const dir = path.join(ROOT, 'constants/i18n');
+  const modules = fs.readdirSync(dir)
+    .filter((f) => f.endsWith('.ts') && !f.endsWith('.d.ts') && !NOT_TABLES.has(f))
+    .sort();
+  const loaded = [];
+  for (const f of modules) loaded.push(loadTableKeys(`constants/i18n/${f}`, covered));
   // curated EN_STRINGS values
   try {
     const s = fs.readFileSync(path.join(ROOT, 'constants/i18n/strings.ts'), 'utf8');
     const block = s.slice(s.indexOf('EN_STRINGS = {'), s.indexOf('} as const;'));
     for (const m of block.matchAll(/:\s*'([^']*)'/g)) covered.add(m[1]);
   } catch { /* ignore */ }
+  // A module that fails to parse contributes nothing and would silently inflate
+  // the missing list — say so rather than swallowing it.
+  const failed = loaded.filter((r) => !r.ok);
+  if (failed.length) {
+    console.log(`WARNING: ${failed.length} module(s) unreadable, coverage understated:`);
+    failed.forEach((r) => console.log(`  - ${r.file}`));
+  }
+  console.log(`translation modules: ${loaded.length - failed.length}/${loaded.length} parsed`);
   return covered;
 }
 
