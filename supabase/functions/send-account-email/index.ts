@@ -81,7 +81,8 @@ Deno.serve(async (req: Request) => {
         template,
         vars: {
             name: profile?.full_name ?? null,
-            accessEndsOn: template === 'promo_ending' ? '1 September 2026' : null,
+            // Must track PROMO_ALL_PRO_END (lib/promo.ts) — promo extended to 1 Oct.
+            accessEndsOn: template === 'promo_ending' ? '1 October 2026' : null,
         },
         // Welcome must never send twice, and neither must the one-off promo
         // campaign — it is fired from a hand-run script against 218 addresses,

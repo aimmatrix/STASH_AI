@@ -1,6 +1,7 @@
 // promo-end-reconcile — RC-checked revert for the "all Pro, free" Aug 2026 promo.
 //
-// At promo end (2026-08-15 00:00 UTC), every promo-granted profile goes back to
+// At promo end (2026-10-01 00:00 UTC — extended twice from the original
+// 2026-08-15), every promo-granted profile goes back to
 // its pre-promo state UNLESS RevenueCat says the user genuinely holds the
 // entitlement — RevenueCat is the source of truth, never profiles.is_pro.
 //
@@ -8,7 +9,8 @@
 //   Body: { "dry_run": true }  → probe + report, write nothing (runnable early)
 //         { "limit": 40 }      → max users probed this invocation (default 40)
 //
-// Scheduled via pg_cron every 10 min through the early hours of Aug 15; each
+// Scheduled via pg_cron every 10 min through the early hours of promo-end day;
+// each
 // run works a batch and marks progress on promo_aug2026_snapshot, so the fleet
 // of runs converges and later runs become cheap no-ops. The blunt nightly
 // reconcile-stale-pro job (Aug 17, grace interval) remains the fallback for
@@ -28,7 +30,11 @@
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { assertCronAuth } from '../_shared/cronAuth.ts';
 
-const PROMO_END_ISO = '2026-08-15T00:00:00+00:00';
+// MUST match the exact timestamptz stamped on profiles.referral_pro_until by
+// the latest promo-extension migration (20260823120000_promo_extend_all_pro_to_sep30.sql)
+// — the candidate query below matches it with strict equality, so a stale value
+// here makes every run a silent zero-row no-op and the promo never ends.
+const PROMO_END_ISO = '2026-10-01T00:00:00+00:00';
 const RC_ENTITLEMENT_ID = 'stash_ai_pro';
 const RC_TIMEOUT_MS = 6000;
 const DEFAULT_BATCH = 40;
