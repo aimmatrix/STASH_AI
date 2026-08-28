@@ -47,6 +47,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
+import { translateUiString } from '../../lib/i18n/translationStore';
 import { PRO_FEATURES } from '../../lib/proFeatures';
 
 /* ---------------------------------------------------------------- palette */
@@ -546,7 +547,7 @@ export function ProWelcomeModal({
                             <Pressable
                                 onPress={openSheet}
                                 accessibilityRole="button"
-                                accessibilityLabel="Explore Stash Pro"
+                                accessibilityLabel={translateUiString('Explore Stash Pro')}
                                 style={({ pressed }) => [styles.cta, pressed && styles.ctaPressed]}
                             >
                                 <LinearGradient
@@ -563,7 +564,7 @@ export function ProWelcomeModal({
                             <Pressable
                                 onPress={onContinue}
                                 accessibilityRole="button"
-                                accessibilityLabel="Continue to dashboard"
+                                accessibilityLabel={translateUiString('Continue to dashboard')}
                                 style={styles.secondary}
                             >
                                 <Text style={styles.secondaryText}>Continue to dashboard</Text>
@@ -580,7 +581,7 @@ export function ProWelcomeModal({
                                 style={StyleSheet.absoluteFill}
                                 onPress={() => closeSheet()}
                                 accessibilityRole="button"
-                                accessibilityLabel="Close"
+                                accessibilityLabel={translateUiString('Close')}
                             />
                         </Animated.View>
                         <Animated.View
@@ -622,7 +623,7 @@ export function ProWelcomeModal({
                             <Pressable
                                 onPress={onContinue}
                                 accessibilityRole="button"
-                                accessibilityLabel="Continue to dashboard"
+                                accessibilityLabel={translateUiString('Continue to dashboard')}
                                 style={({ pressed }) => [styles.sheetCta, pressed && styles.ctaPressed]}
                             >
                                 <LinearGradient
