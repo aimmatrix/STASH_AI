@@ -448,6 +448,37 @@ export const Analytics = {
   subscriptionCancelIntent: (props?: { source?: string }) =>
     track('subscription_cancel_intent', props),
 
+  // Retention save step — the card shown after a churn reason is picked in the
+  // cancel/delete exit surveys (lib/retentionOffers.ts). Funnel definitions:
+  //   * `retention_save_shown` fires ONCE per step render (ref-guarded at the
+  //     call site) and is the only denominator.
+  //   * `retention_save_action` is exactly one per shown, mutually exclusive.
+  //     'proceeded' is the ONLY churn outcome; 'dismissed' (backed out of the
+  //     whole exit flow) counts as saved.
+  //   * Save rate = 1 - proceeded/shown, sliceable by reason and flow.
+  //   * `retention_grant_result` measures offers shown but unfulfillable —
+  //     spikes if the promo-window/coverage interaction is wrong.
+  // No free-text detail on any of these (it already rides the survey events).
+  retentionSaveShown: (props: {
+    flow: 'cancel' | 'delete';
+    reason: string;
+    card_id: string;
+    has_fix: boolean;
+    has_offer: boolean;
+  }) => track('retention_save_shown', props),
+  retentionSaveAction: (props: {
+    flow: 'cancel' | 'delete';
+    reason: string;
+    card_id: string;
+    action: 'fix_tapped' | 'offer_accepted' | 'proceeded' | 'dismissed';
+  }) => track('retention_save_action', props),
+  retentionGrantResult: (props: {
+    flow: 'cancel';
+    reason: string;
+    status: 'granted' | 'already_granted' | 'already_covered' | 'error';
+    days: number;
+  }) => track('retention_grant_result', props),
+
   // PMF (Sean Ellis) survey — added 2026-06-29. Shown ONCE to the activated
   // cohort (activated ≥3 days ago). `pmfSurveyAnswered` carries the Sean-Ellis
   // bucket so % "very disappointed" (the ≥40% PMF threshold) is queryable;

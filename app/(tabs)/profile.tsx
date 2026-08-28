@@ -34,7 +34,7 @@ import {
 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
-import { ActivityIndicator, Alert, FlatList, Keyboard, KeyboardAvoidingView, Linking, Modal, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, InteractionManager, Keyboard, KeyboardAvoidingView, Linking, Modal, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { Pressable } from '../../components/Pressable';
 import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
@@ -51,7 +51,8 @@ import { ShareProfileSheet } from '../../components/share/ShareProfileSheet';
 import AvatarPicker from '../../components/AvatarPicker';
 import { ProBadge } from '../../components/ProBadge';
 import { VerifiedBadge } from '../../components/VerifiedBadge';
-import { ExitSurveyModal, type ExitSurveyResult } from '../../components/ExitSurveyModal';
+import { ExitSurveyModal, type ExitSurveyResult, type ExitSurveySaveAction } from '../../components/ExitSurveyModal';
+import { resolveDeleteSaveStep, SAVE_ACTION_SIGN_OUT, SAVE_ACTION_SUPPORT, type SaveStepSpec } from '../../lib/retentionOffers';
 import { resetAllNudges } from '../../lib/featureNudges';
 import { resetWhatsNew } from '../../lib/whatsNew';
 import { FeatureTourModal } from '../../components/FeatureTourModal';
@@ -964,19 +965,87 @@ export default function Profile() {
         }
     };
 
-    const performAccountDeletion = async (survey?: ExitSurveyResult) => {
-        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-        setDeletingAccount(true);
+    // One survey record per deletion attempt. The reason is captured at the
+    // survey's step-1 submit (onReasonSubmitted) so it lands even when the
+    // save step then talks the user out of deleting; performAccountDeletion
+    // AWAITS the same in-flight promise so session teardown can't race the
+    // insert. Reset when the survey re-opens for a fresh attempt.
+    const deleteSurveyPromiseRef = useRef<Promise<void> | null>(null);
+    // One retention_save_shown per attempt (the funnel denominator).
+    const deleteSaveShownRef = useRef(false);
 
-        // Capture the (optional) exit-survey reason BEFORE we tear down the
-        // session. Anonymous (no user_id) to honor deletion-hardening, and
-        // best-effort so it can never block or fail the deletion itself.
-        await recordExitSurvey({
+    const recordDeleteSurveyOnce = useCallback((survey?: ExitSurveyResult) => {
+        if (deleteSurveyPromiseRef.current) return;
+        // Anonymous (no user_id) to honor deletion-hardening, and best-effort
+        // so it can never block or fail the deletion itself.
+        deleteSurveyPromiseRef.current = recordExitSurvey({
             kind: 'account_delete',
             reasonId: survey?.reasonId ?? null,
             detail: survey?.detail,
             wasPro: viewerIsPro,
         }).catch(() => {});
+    }, [viewerIsPro]);
+
+    const openDeleteSurvey = useCallback(() => {
+        deleteSurveyPromiseRef.current = null;
+        deleteSaveShownRef.current = false;
+        setDeleteSurveyVisible(true);
+    }, []);
+
+    // Save step for the delete flow — FIXES ONLY, never an offer (App Review:
+    // paying a user to not delete reads as obstruction). Also carries the
+    // 5.1.1(v)-required "deleting does not cancel your subscription" notice
+    // whenever the account still holds active Pro.
+    const resolveDeleteSave = useCallback((result: ExitSurveyResult): SaveStepSpec | null => {
+        const spec = resolveDeleteSaveStep(result, { viewerIsPro });
+        if (spec && !deleteSaveShownRef.current) {
+            deleteSaveShownRef.current = true;
+            Analytics.retentionSaveShown({
+                flow: 'delete',
+                reason: result.reasonId ?? 'skipped',
+                card_id: spec.id,
+                has_fix: !!spec.fix,
+                has_offer: false,
+            });
+        }
+        return spec;
+    }, [viewerIsPro]);
+
+    const handleDeleteSaveAction = useCallback(
+        (action: ExitSurveySaveAction, spec: SaveStepSpec, result: ExitSurveyResult) => {
+            Analytics.retentionSaveAction({
+                flow: 'delete',
+                reason: result.reasonId ?? 'skipped',
+                card_id: spec.id,
+                action,
+            });
+            if (action !== 'fix_tapped' || !spec.fix) return; // proceed/dismiss handled by the modal
+            const route = spec.fix.route;
+            setDeleteSurveyVisible(false);
+            // Defer until the RN modal has dismissed so the pushed screen
+            // doesn't mount behind the closing overlay.
+            InteractionManager.runAfterInteractions(() => {
+                if (route === SAVE_ACTION_SIGN_OUT) {
+                    void _doSignOut();
+                } else if (route === SAVE_ACTION_SUPPORT) {
+                    void Linking.openURL(LEGAL_URLS.support).catch(() => {});
+                } else {
+                    router.push(route as never);
+                }
+            });
+        },
+        [router],
+    );
+
+    const performAccountDeletion = async (survey?: ExitSurveyResult) => {
+        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+        setDeletingAccount(true);
+
+        // Capture the (optional) exit-survey reason BEFORE we tear down the
+        // session (no-op when onReasonSubmitted already started it), then wait
+        // for the write so teardown can't cancel it mid-flight.
+        recordDeleteSurveyOnce(survey);
+        await deleteSurveyPromiseRef.current;
 
         // Always end in a clean signed-out state, whether the server call
         // succeeds, fails, or times out. If the server finishes deletion
@@ -1073,7 +1142,7 @@ export default function Profile() {
                                         onPress: (value?: string) => {
                                             if ((value ?? '').trim() === 'DELETE') {
                                                 // Final step: optional exit survey, then delete.
-                                                setDeleteSurveyVisible(true);
+                                                openDeleteSurvey();
                                             } else {
                                                 Alert.alert('Deletion Cancelled', 'You must type DELETE exactly to confirm.');
                                             }
@@ -1092,7 +1161,7 @@ export default function Profile() {
                                     {
                                         text: 'Delete Forever',
                                         style: 'destructive',
-                                        onPress: () => setDeleteSurveyVisible(true),
+                                        onPress: () => openDeleteSurvey(),
                                     },
                                 ]
                             );
@@ -2861,6 +2930,9 @@ export default function Profile() {
                     primaryLabel="Delete account"
                     primaryDestructive
                     dismissLabel="Cancel"
+                    onReasonSubmitted={recordDeleteSurveyOnce}
+                    resolveSaveStep={resolveDeleteSave}
+                    onSaveAction={handleDeleteSaveAction}
                     onSubmit={(result) => {
                         setDeleteSurveyVisible(false);
                         performAccountDeletion(result);

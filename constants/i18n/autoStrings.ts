@@ -36,6 +36,7 @@ import { WALLET_NAME_TRANSLATIONS } from './walletNameStrings';
 import { HERO_TRANSLATIONS } from './heroStrings';
 import { SOLON_METHOD_TRANSLATIONS } from './solonMethodStrings';
 import { FEEDBACK_TRANSLATIONS } from './feedbackStrings';
+import { RETENTION_TRANSLATIONS } from './retentionStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -114,6 +115,12 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // 13. 16-item feedback-batch copy sweep (onboarding, signup, import, reveal) — own module, same reason as the modules above.
     const feedback = FEEDBACK_TRANSLATIONS[code];
     if (feedback) Object.assign(table, feedback);
+
+    // 14. Retention save-step + exit-survey copy (ExitSurveyModal,
+    // lib/retentionOffers.ts, customer-center) — own module, same reason as
+    // the modules above. Also backfills the exit-survey reason labels.
+    const retention = RETENTION_TRANSLATIONS[code];
+    if (retention) Object.assign(table, retention);
 
     return table;
 }

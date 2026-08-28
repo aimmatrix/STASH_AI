@@ -98,10 +98,13 @@ export function renderTemplate(key: EmailTemplateKey, vars: TemplateVars): Rende
                     endsOn
                         ? `You keep full Pro access until ${endsOn}. Nothing changes before then.`
                         : 'You keep full Pro access until the end of your current billing period.',
-                    'Your data stays exactly where it is. Resubscribe whenever you like and everything is still here.',
+                    // Win-back: name what actually stops working, and when —
+                    // most cancellations happen in iOS Settings, so this email
+                    // is the only save surface those users ever see.
+                    'After that, unlimited Atlas chat, statement scanning, Solon voice and cashflow forecasting switch off. Your data stays exactly where it is — resubscribe whenever you like and everything is still here.',
                 ],
-                cta: 'Open Stash',
-                ctaPath: '/',
+                cta: 'Keep Stash Pro',
+                ctaPath: '/paywall',
             };
 
         case 'account_deleted':
