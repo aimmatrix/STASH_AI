@@ -35,6 +35,12 @@ export const PotBottomSheet = forwardRef<BottomSheet, PotBottomSheetProps>(
         const [amount, setAmount] = useState(initialAmount || '');
         const [loading, setLoading] = useState(false);
         const [paywallVisible, setPaywallVisible] = useState(false);
+        // Validation feedback the user can act on stays inline: a native Alert
+        // covers the field it is complaining about, and — unlike <Text> — is
+        // never run through translateUiString, so it always spoke English.
+        // Genuine failures (auth, network, DB) remain alerts below.
+        const [nameError, setNameError] = useState<string | null>(null);
+        const [amountError, setAmountError] = useState<string | null>(null);
         const { user } = useAuth();
 
         useEffect(() => {
@@ -49,18 +55,26 @@ export const PotBottomSheet = forwardRef<BottomSheet, PotBottomSheetProps>(
          */
         const [openCount, setOpenCount] = useState(0);
         const handleSheetChange = useCallback((index: number) => {
-            if (index >= 0) setOpenCount((n) => n + 1);
+            if (index >= 0) {
+                setOpenCount((n) => n + 1);
+                // Don't reopen onto the last attempt's complaint.
+                setNameError(null);
+                setAmountError(null);
+            }
         }, []);
 
         const handleSubmit = async () => {
+            setNameError(null);
+            setAmountError(null);
+
             const amountValue = parseMoneyInput(amount);
             if (isNaN(amountValue) || amountValue <= 0) {
-                Alert.alert('Error', 'Please enter a valid amount');
+                setAmountError('Please enter a valid amount');
                 return;
             }
 
             if (!name.trim()) {
-                Alert.alert('Error', 'Please enter a pot name');
+                setNameError('Please enter a pot name');
                 return;
             }
 
@@ -84,10 +98,7 @@ export const PotBottomSheet = forwardRef<BottomSheet, PotBottomSheetProps>(
                 const currentWallet = await getManualWalletBalance(user.id);
 
                 if (amountValue > currentWallet) {
-                    Alert.alert(
-                        'Insufficient Funds',
-                        'Your wallet is too light for this Pot. Add some funds first!'
-                    );
+                    setAmountError('Your wallet is too light for this Pot. Add some funds first!');
                     setLoading(false);
                     return;
                 }
@@ -172,15 +183,16 @@ export const PotBottomSheet = forwardRef<BottomSheet, PotBottomSheetProps>(
                     >
                         <Text style={styles.label}>Pot Name</Text>
                         <BottomSheetTextInput
-                            style={styles.input}
+                            style={[styles.input, nameError ? styles.inputError : null]}
                             placeholder={translateUiString("e.g., Rent, Emergency Fund")}
                             placeholderTextColor={C.mutedDim}
                             value={name}
-                            onChangeText={setName}
+                            onChangeText={(t) => { setName(t); if (nameError) setNameError(null); }}
                             returnKeyType="done"
                             onSubmitEditing={() => Keyboard.dismiss()}
                             inputAccessoryViewID={POT_INPUT_ACCESSORY_ID}
                         />
+                        {nameError ? <Text style={styles.errorText}>{nameError}</Text> : null}
                     </Animated.View>
 
                     {/* Amount Input */}
@@ -190,20 +202,21 @@ export const PotBottomSheet = forwardRef<BottomSheet, PotBottomSheetProps>(
                         style={styles.inputGroup}
                     >
                         <Text style={styles.label}>Amount to Lock</Text>
-                        <View style={styles.inputWithPrefix}>
+                        <View style={[styles.inputWithPrefix, amountError ? styles.inputError : null]}>
                             <Text style={styles.prefix}>{currencySymbol}</Text>
                             <BottomSheetTextInput
                                 style={[styles.input, styles.inputWithPrefixField]}
                                 placeholder={translateUiString("0.00")}
                                 placeholderTextColor={C.mutedDim}
                                 value={amount}
-                                onChangeText={setAmount}
+                                onChangeText={(t) => { setAmount(t); if (amountError) setAmountError(null); }}
                                 keyboardType="decimal-pad"
                                 returnKeyType="done"
                                 onSubmitEditing={() => Keyboard.dismiss()}
                                 inputAccessoryViewID={POT_INPUT_ACCESSORY_ID}
                             />
                         </View>
+                        {amountError ? <Text style={styles.errorText}>{amountError}</Text> : null}
                     </Animated.View>
 
                     {/* Submit Button */}
@@ -315,6 +328,15 @@ const styles = StyleSheet.create({
         flex: 1,
         borderWidth: 0,
         backgroundColor: 'transparent',
+    },
+    inputError: {
+        borderColor: C.danger,
+    },
+    errorText: {
+        fontSize: 13,
+        color: C.danger,
+        fontFamily: 'Inter_500Medium',
+        marginLeft: 4,
     },
     button: {
         backgroundColor: C.userBubble,

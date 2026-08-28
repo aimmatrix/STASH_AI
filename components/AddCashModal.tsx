@@ -1,7 +1,7 @@
 import * as Haptics from 'expo-haptics';
 import { Check, ChevronDown, X } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, FlatList, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { ActivityIndicator, FlatList, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
@@ -62,14 +62,6 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess, wall
     // reveal falls back to its label-only mode when neither arrives (or for
     // bank destinations, whose balances aren't loaded here).
     const [walletBalance, setWalletBalance] = useState<number | null>(null);
-    // Reduce-motion gate for the confetti burst (ConfettiOverlay has no
-    // built-in check; AddCashReveal queries the same setting internally).
-    const [reduceMotion, setReduceMotion] = useState(false);
-    useEffect(() => {
-        AccessibilityInfo.isReduceMotionEnabled()
-            .then(setReduceMotion)
-            .catch(() => {});
-    }, []);
     // Recent income amounts → one-tap chips for irregular earners who get
     // the same gigs repeatedly (£20 this week, £30 the next).
     const [recentAmounts, setRecentAmounts] = useState<number[]>([]);
@@ -494,7 +486,7 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess, wall
                 {/* B10 / B11 — success beat, then refresh + close */}
                 {success && (
                     <View style={styles.successOverlay}>
-                        {success.kind === 'cash' && !reduceMotion ? <ConfettiOverlay active /> : null}
+                        {success.kind === 'cash' ? <ConfettiOverlay active /> : null}
                         {success.kind === 'pot' ? (
                             <PotLockedReveal emoji={success.potEmoji} onDone={finishSuccess} />
                         ) : (

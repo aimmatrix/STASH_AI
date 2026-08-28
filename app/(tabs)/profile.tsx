@@ -2920,10 +2920,10 @@ export default function Profile() {
                                     }}
                                     accessible={true}
                                     accessibilityRole="button"
-                                    accessibilityLabel={`${item}${item === 1 ? 'st' : item === 2 ? 'nd' : item === 3 ? 'rd' : 'th'} of each month`}
+                                    accessibilityLabel={`${getOrdinalSuffix(item)} of each month`}
                                 >
                                     <Text style={styles.modalOptionText}>
-                                        {item}{item === 1 ? 'st' : item === 2 ? 'nd' : item === 3 ? 'rd' : 'th'}
+                                        {getOrdinalSuffix(item)}
                                     </Text>
                                     {payDay === item && <Check size={20} color="#10B981" />}
                                 </Pressable>

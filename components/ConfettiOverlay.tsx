@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { Animated, Dimensions, Easing, Platform, StyleSheet, View } from 'react-native';
+import { useReducedMotion } from 'react-native-reanimated';
 
 const COLORS = ['#10B981', '#F59E0B', '#EF4444', '#3B82F6', '#A855F7', '#EC4899', '#22D3EE', '#F472B6'];
 const PIECE_COUNT = 60;
@@ -24,9 +25,14 @@ interface ConfettiOverlayProps {
  * Lightweight confetti curtain — ~60 colored squares fall from the top
  * with randomized speed, rotation, and horizontal drift. Pure RN Animated
  * (no native driver dep on web), so it works everywhere without a library.
+ *
+ * Self-gates on Reduce Motion so every caller inherits the check, and reads it
+ * as a live subscription (not a one-shot mount-time query) — the setting can be
+ * toggled from Control Center while a screen is already mounted.
  */
 export function ConfettiOverlay({ active }: ConfettiOverlayProps) {
     const { width, height } = Dimensions.get('window');
+    const reduceMotion = useReducedMotion();
 
     const pieces = useMemo<Piece[]>(() => {
         const out: Piece[] = [];
@@ -45,7 +51,7 @@ export function ConfettiOverlay({ active }: ConfettiOverlayProps) {
         return out;
     }, [width]);
 
-    if (!active) return null;
+    if (!active || reduceMotion) return null;
 
     return (
         <View pointerEvents="none" style={StyleSheet.absoluteFill}>

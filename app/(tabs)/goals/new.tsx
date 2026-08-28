@@ -92,6 +92,12 @@ export default function NewGoalScreen() {
     const [goalName, setGoalName] = useState('');
     const [targetAmount, setTargetAmount] = useState('');
     const [selectedEmoji, setSelectedEmoji] = useState('🎯');
+    // Validation the user can fix stays next to the field that's wrong. A native
+    // Alert covers the form and never passes through translateUiString, so these
+    // three always spoke English. Real failures (auth, DB) stay alerts.
+    const [nameError, setNameError] = useState<string | null>(null);
+    const [amountError, setAmountError] = useState<string | null>(null);
+    const [dateError, setDateError] = useState(false);
     const [loading, setLoading] = useState(false);
     const [paywallVisible, setPaywallVisible] = useState(false);
     const [targetDate, setTargetDate] = useState<string>('');
@@ -246,14 +252,18 @@ export default function NewGoalScreen() {
 
     const handleCreate = async () => {
         // Validation
+        setNameError(null);
+        setAmountError(null);
+        setDateError(false);
+
         if (!goalName.trim()) {
-            Alert.alert('Error', 'Please enter a goal name');
+            setNameError('Please enter a goal name');
             return;
         }
 
         const amount = parseMoneyInput(targetAmount);
         if (isNaN(amount) || amount <= 0) {
-            Alert.alert('Error', 'Please enter a valid target amount');
+            setAmountError('Please enter a valid target amount');
             return;
         }
 
@@ -265,7 +275,7 @@ export default function NewGoalScreen() {
         // The toggle is on but no day was picked — the countdown, the per-week
         // figure and the recap all hang off this, so it can't be skipped.
         if (hasDate && !targetDate) {
-            Alert.alert(t('goal_needs_date'));
+            setDateError(true);
             return;
         }
 
@@ -695,21 +705,22 @@ export default function NewGoalScreen() {
                         <Text style={styles.label}>Goal Name</Text>
                         <TextInput
                             ref={goalNameRef}
-                            style={styles.input}
+                            style={[styles.input, nameError ? styles.inputError : null]}
                             placeholder="e.g., Emergency Fund, Spain Trip"
                             placeholderTextColor="#666666"
                             value={goalName}
-                            onChangeText={setGoalName}
+                            onChangeText={(text) => { setGoalName(text); if (nameError) setNameError(null); }}
                             onFocus={() => scrollToInput(goalNameRef)}
                             maxLength={50}
                             inputAccessoryViewID={INPUT_ACCESSORY_ID}
                         />
+                        {nameError ? <Text style={styles.errorText}>{nameError}</Text> : null}
                     </View>
 
                     {/* Target Amount Input */}
                     <View style={styles.section}>
                         <Text style={styles.label}>Target Amount</Text>
-                        <View style={styles.inputWithPrefix}>
+                        <View style={[styles.inputWithPrefix, amountError ? styles.inputError : null]}>
                             <Text style={styles.prefix}>{currencySymbol}</Text>
                             <TextInput
                                 ref={targetAmountRef}
@@ -717,7 +728,7 @@ export default function NewGoalScreen() {
                                 placeholder={template?.costHint ?? '0.00'}
                                 placeholderTextColor="#666666"
                                 value={targetAmount}
-                                onChangeText={setTargetAmount}
+                                onChangeText={(text) => { setTargetAmount(text); if (amountError) setAmountError(null); }}
                                 onFocus={() => scrollToInput(targetAmountRef)}
                                 keyboardType="decimal-pad"
                                 returnKeyType="done"
@@ -725,6 +736,7 @@ export default function NewGoalScreen() {
                                 inputAccessoryViewID={INPUT_ACCESSORY_ID}
                             />
                         </View>
+                        {amountError ? <Text style={styles.errorText}>{amountError}</Text> : null}
                     </View>
 
                     {/* ---- The one fork: does this happen on a day? ----
@@ -780,7 +792,7 @@ export default function NewGoalScreen() {
 
                                 <Text style={[styles.label, styles.dateFieldLabel]}>{t('goal_date_label')}</Text>
                                 <Pressable
-                                    style={styles.dateButton}
+                                    style={[styles.dateButton, dateError ? styles.inputError : null]}
                                     onPress={() => {
                                         // Commit the date the spinner is already
                                         // showing. DateTimePicker only fires
@@ -790,6 +802,7 @@ export default function NewGoalScreen() {
                                         // the user has plainly just seen a date
                                         // and agreed with it.
                                         if (!targetDate) setTargetDate(getMinDate().toISOString());
+                                        setDateError(false);
                                         setShowDatePicker((v) => !v);
                                     }}
                                     accessibilityRole="button"
@@ -806,6 +819,11 @@ export default function NewGoalScreen() {
                                             : t('goal_date_placeholder')}
                                     </Text>
                                 </Pressable>
+                                {/* t() already returns the localised string, so this
+                                    one opts out of the source-keyed auto-translate. */}
+                                {dateError ? (
+                                    <Text style={styles.errorText} translate={false}>{t('goal_needs_date')}</Text>
+                                ) : null}
                                 {showDatePicker && (
                                     <View style={styles.datePickerContainer}>
                                         <DateTimePicker
@@ -983,7 +1001,7 @@ const styles = StyleSheet.create({
     label: {
         fontSize: 14,
         fontFamily: 'Inter_500Medium',
-        color: '#888888',
+        color: '#9CA3AF',
         marginBottom: 8,
     },
     input: {
@@ -1016,6 +1034,15 @@ const styles = StyleSheet.create({
         borderWidth: 0,
         backgroundColor: 'transparent',
     },
+    inputError: {
+        borderColor: '#EF4444',
+    },
+    errorText: {
+        fontSize: 13,
+        color: '#EF4444',
+        fontFamily: 'Inter_500Medium',
+        marginTop: 6,
+    },
     emojiSection: {
         marginBottom: 24,
     },
@@ -1047,7 +1074,7 @@ const styles = StyleSheet.create({
     previewLabel: {
         fontSize: 14,
         fontFamily: 'Inter_500Medium',
-        color: '#888888',
+        color: '#9CA3AF',
         marginBottom: 12,
     },
     previewCard: {
@@ -1071,7 +1098,7 @@ const styles = StyleSheet.create({
     previewAmount: {
         fontSize: 14,
         fontFamily: 'JetBrainsMono_700Bold',
-        color: '#888888',
+        color: '#9CA3AF',
     },
     footer: {
         padding: 20,
@@ -1095,7 +1122,7 @@ const styles = StyleSheet.create({
     },
     labelHint: {
         fontSize: 12,
-        color: '#555555',
+        color: '#6B7280',
         marginBottom: 8,
         fontFamily: 'Inter_400Regular',
     },
@@ -1289,7 +1316,7 @@ const styles = StyleSheet.create({
     },
     successSubtitle: {
         fontSize: 15,
-        color: '#888888',
+        color: '#9CA3AF',
         textAlign: 'center',
         fontFamily: 'Inter_400Regular',
         lineHeight: 22,
@@ -1318,7 +1345,7 @@ const styles = StyleSheet.create({
     },
     codeHint: {
         fontSize: 13,
-        color: '#555555',
+        color: '#6B7280',
         textAlign: 'center',
         fontFamily: 'Inter_400Regular',
         marginBottom: 32,

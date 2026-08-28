@@ -2475,7 +2475,7 @@ const styles = StyleSheet.create({
     },
     targetDateText: {
         fontSize: 13,
-        color: '#888888',
+        color: '#9CA3AF',
         fontFamily: 'Inter_400Regular',
     },
     completedBanner: {
@@ -2575,7 +2575,7 @@ const styles = StyleSheet.create({
     },
     inviteCodeHint: {
         fontSize: 12,
-        color: '#888888',
+        color: '#9CA3AF',
         textAlign: 'center',
         fontFamily: 'Inter_400Regular',
         lineHeight: 17,
@@ -2737,7 +2737,7 @@ const styles = StyleSheet.create({
     },
     historyNote: {
         fontSize: 13,
-        color: '#888888',
+        color: '#9CA3AF',
         fontFamily: 'Inter_400Regular',
         marginTop: 2,
     },
@@ -2825,7 +2825,7 @@ const styles = StyleSheet.create({
     },
     sheetGoalName: {
         fontSize: 15,
-        color: '#888888',
+        color: '#9CA3AF',
         fontFamily: 'Inter_400Regular',
         marginTop: -6,
     },
