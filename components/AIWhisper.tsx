@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from '@react-navigation/native';
 import { router } from 'expo-router';
-import { RefreshCw, Sparkles } from 'lucide-react-native';
+import { ArrowRight, AudioLines, ChevronRight, Flame, RefreshCw } from 'lucide-react-native';
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { Animated, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
@@ -150,6 +150,9 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
     const [paywallVisible, setPaywallVisible] = useState(false);
     const [refreshCooldownSec, setRefreshCooldownSec] = useState(0);
     const [isProUser, setIsProUser] = useState(false);
+    // Drives the drained-grey header treatment on a failed/timed-out fetch, so a
+    // failure reads as a failure rather than as a very short insight.
+    const [fetchFailed, setFetchFailed] = useState(false);
     const [pulseAnim] = useState(new Animated.Value(0.3));
     const { language } = useLanguage();
     const lastForceRefreshRef = useRef(0);
@@ -518,10 +521,12 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                 }
             }
 
+            setFetchFailed(false);
             setInsight(response);
         } catch (err: any) {
             // Fail silently to avoid spamming console with 429 errors
             const isTimeout = err?.message === 'TIMEOUT';
+            setFetchFailed(true);
             setInsight(isTimeout
                 ? 'Taking longer than expected — check back in a moment.'
                 : "I couldn't refresh this one yet — try again in a moment."
@@ -538,13 +543,25 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
         void fetchInsight(true);
     }, [refreshCooldownSec]);
 
-    const cardInner = (
-        <View style={styles.card}>
+    const markColor = fetchFailed ? '#9CA3AF' : '#34D399';
+    const showFooter = !!onPress && !showUpgradePrompt && !showAskCta;
+
+    const cardBody = (
+        <>
             <View style={styles.header}>
-                <Sparkles size={16} color="#10B981" strokeWidth={2.5} />
-                <Text style={styles.headerText}>AI Whisper</Text>
+                <View style={[styles.mark, fetchFailed && styles.markMuted]}>
+                    <AudioLines size={14} color={markColor} strokeWidth={2} />
+                </View>
+                <Text style={[styles.headerText, fetchFailed && styles.headerTextMuted]}>AI Whisper</Text>
                 {streakDays >= 2 ? (
-                    <Text style={styles.streakChip} accessibilityLabel={`${streakDays} day insight streak`}>🔥 {streakDays}</Text>
+                    <View
+                        style={styles.streakPill}
+                        accessible
+                        accessibilityLabel={`${streakDays} day insight streak`}
+                    >
+                        <Flame size={11} color="#F59E0B" strokeWidth={2} />
+                        <Text style={styles.streakText}>{streakDays}</Text>
+                    </View>
                 ) : null}
                 {isProUser ? (
                     <Pressable
@@ -559,56 +576,91 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                                 : 'Refresh AI whisper'
                         }
                     >
-                        {backgroundLoading ? (
-                            <RefreshCw size={13} color="#666" />
-                        ) : refreshCooldownSec > 0 ? (
+                        {refreshCooldownSec > 0 && !backgroundLoading ? (
                             <Text style={styles.cooldownText}>{refreshCooldownSec}s</Text>
                         ) : (
-                            <RefreshCw size={13} color="#666" />
+                            <RefreshCw size={14} color="#9CA3AF" strokeWidth={2} />
                         )}
                     </Pressable>
-                ) : null}
-                {onPress ? (
-                    <Text style={styles.tapHint}>Tap for weekly recap</Text>
                 ) : null}
             </View>
 
             {loading && !insight ? (
-                <Animated.View style={[styles.skeleton, { opacity: pulseAnim }]} />
+                <View style={styles.skeletonGroup}>
+                    <Animated.View style={[styles.skeleton, { opacity: pulseAnim }]} />
+                    <Animated.View style={[styles.skeleton, styles.skeletonShort, { opacity: pulseAnim }]} />
+                </View>
             ) : showUpgradePrompt ? (
-                <Text style={styles.upgradeText}>Upgrade to Pro to get more insights ✨</Text>
+                <Text style={styles.insightText}>
+                    {translateUiString("That's today's read — Pro gets you a fresh one whenever your numbers move.")}
+                </Text>
             ) : (
-                <Animated.Text style={[styles.insightText, backgroundLoading && { opacity: pulseAnim }]}>{insight != null ? translateUiString(insight) : insight}</Animated.Text>
+                <Animated.Text
+                    style={[
+                        styles.insightText,
+                        fetchFailed && styles.insightTextMuted,
+                        backgroundLoading && { opacity: pulseAnim },
+                    ]}
+                >
+                    {insight != null ? translateUiString(insight) : insight}
+                </Animated.Text>
             )}
-        </View>
+
+            {showFooter ? (
+                <View style={styles.footer}>
+                    <Text style={styles.footerText}>Tap for weekly recap</Text>
+                    <ChevronRight size={13} color="#6B7280" strokeWidth={2} />
+                </View>
+            ) : null}
+        </>
     );
 
     return (
         <View style={styles.container}>
-            {onPress ? (
-                <Pressable
-                    onPress={onPress}
-                    accessible
-                    accessibilityRole="button"
-                    accessibilityLabel="Open weekly spending recap"
-                >
-                    {cardInner}
-                </Pressable>
-            ) : (
-                cardInner
-            )}
-            {showAskCta ? (
-                <Pressable
-                    onPress={handleAskAtlas}
-                    style={styles.askCta}
-                    accessible
-                    accessibilityRole="button"
-                    accessibilityLabel={translateUiString('Get your first money read from your coach')}
-                >
-                    <Sparkles size={14} color="#0a0a0a" strokeWidth={2.5} />
-                    <Text style={styles.askCtaText}>{translateUiString('Get your first money read →')}</Text>
-                </Pressable>
-            ) : null}
+            {/* One card, three sibling press targets — never nested. The recap
+                target covers the header + insight; the upgrade and Ask-Atlas
+                buttons sit beside it inside the same card surface. */}
+            <View style={styles.card}>
+                {onPress ? (
+                    <Pressable
+                        onPress={onPress}
+                        accessible
+                        accessibilityRole="button"
+                        accessibilityLabel="Open weekly spending recap"
+                    >
+                        {cardBody}
+                    </Pressable>
+                ) : (
+                    cardBody
+                )}
+
+                {showUpgradePrompt ? (
+                    <Pressable
+                        style={styles.upgradeBtn}
+                        onPress={() => setPaywallVisible(true)}
+                        accessible
+                        accessibilityRole="button"
+                        accessibilityLabel="Upgrade to Pro"
+                    >
+                        <Text style={styles.upgradeBtnText}>{translateUiString('Upgrade to Pro')}</Text>
+                        <ArrowRight size={14} color="#34D399" strokeWidth={2.5} />
+                    </Pressable>
+                ) : null}
+
+                {showAskCta ? (
+                    <Pressable
+                        onPress={handleAskAtlas}
+                        style={styles.askCta}
+                        accessible
+                        accessibilityRole="button"
+                        accessibilityLabel={translateUiString('Get your first money read from your coach')}
+                    >
+                        <Text style={styles.askCtaText}>{translateUiString('Get your first money read')}</Text>
+                        <ArrowRight size={15} color="#04261C" strokeWidth={2.5} />
+                    </Pressable>
+                ) : null}
+            </View>
+
             <ProPaywallModal
                 visible={paywallVisible}
                 onClose={() => setPaywallVisible(false)}
@@ -628,98 +680,154 @@ const styles = StyleSheet.create({
         marginBottom: 20,
     },
     card: {
-        backgroundColor: '#0a0a0a',
+        // Sits ABOVE the #111827 dashboard rather than below it — the old
+        // #0a0a0a fill read as a hole punched in the page. No emerald glow:
+        // the hairline border does the separating.
+        backgroundColor: '#161F30',
         borderRadius: 16,
         padding: 16,
         borderWidth: 1,
-        borderColor: '#1A1A1A',
-        // Emerald glow effect
-        shadowColor: '#10B981',
-        shadowOffset: { width: 0, height: 0 },
-        shadowOpacity: 0.15,
-        shadowRadius: 12,
-        elevation: 4,
+        borderColor: 'rgba(148,163,184,0.12)',
     },
     header: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 8,
+        gap: 9,
         marginBottom: 12,
     },
+    mark: {
+        width: 26,
+        height: 26,
+        borderRadius: 8,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: 'rgba(16,185,129,0.12)',
+    },
+    markMuted: {
+        backgroundColor: 'rgba(148,163,184,0.10)',
+    },
     headerText: {
-        fontSize: 12,
+        fontSize: 13,
         fontWeight: '600',
-        color: '#10B981',
-        textTransform: 'uppercase',
-        letterSpacing: 1,
+        color: '#E5E7EB',
+        letterSpacing: -0.1,
         fontFamily: 'Inter_600SemiBold',
     },
+    headerTextMuted: {
+        color: '#9CA3AF',
+    },
+    skeletonGroup: {
+        gap: 9,
+    },
     skeleton: {
-        height: 18,
-        backgroundColor: '#1A1A1A',
-        borderRadius: 8,
-        width: '90%',
+        height: 15,
+        backgroundColor: 'rgba(148,163,184,0.13)',
+        borderRadius: 7,
+        width: '100%',
+    },
+    skeletonShort: {
+        width: '62%',
     },
     insightText: {
-        fontSize: 15,
-        color: '#FFFFFF',
-        lineHeight: 22,
+        fontSize: 16,
+        color: '#F3F4F6',
+        lineHeight: 24,
+        letterSpacing: -0.1,
         fontFamily: 'Inter_400Regular',
     },
-    streakChip: {
+    insightTextMuted: {
+        fontSize: 15,
+        color: '#9CA3AF',
+    },
+    streakPill: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+        backgroundColor: 'rgba(245,158,11,0.12)',
+        borderRadius: 999,
+        paddingLeft: 6,
+        paddingRight: 8,
+        paddingVertical: 3,
+    },
+    streakText: {
         fontSize: 11,
         color: '#F59E0B',
         fontFamily: 'Inter_600SemiBold',
-        fontWeight: '600',
-        textTransform: 'none',
-        letterSpacing: 0,
+        fontWeight: '700',
     },
-    tapHint: {
-        marginLeft: 'auto',
-        fontSize: 10,
-        color: '#666666',
-        fontFamily: 'Inter_400Regular',
-        textTransform: 'none',
-        letterSpacing: 0,
+    footer: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        marginTop: 14,
+        paddingTop: 12,
+        borderTopWidth: 1,
+        borderTopColor: 'rgba(148,163,184,0.09)',
+        minHeight: 20,
+    },
+    footerText: {
+        fontSize: 12,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_500Medium',
+        fontWeight: '500',
     },
     refreshBtn: {
         marginLeft: 'auto',
-        backgroundColor: '#1A1A1A',
-        paddingHorizontal: 8,
-        paddingVertical: 6,
-        borderRadius: 8,
+        backgroundColor: 'rgba(148,163,184,0.08)',
+        paddingHorizontal: 7,
+        height: 28,
         minWidth: 28,
+        borderRadius: 999,
         alignItems: 'center',
+        justifyContent: 'center',
     },
     refreshBtnDisabled: {
         opacity: 0.55,
     },
     cooldownText: {
-        fontSize: 10,
-        color: '#666666',
+        fontSize: 11,
+        color: '#6B7280',
         fontFamily: 'Inter_600SemiBold',
+        paddingHorizontal: 3,
     },
-    upgradeText: {
+    upgradeBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        marginTop: 14,
+        minHeight: 44,
+        backgroundColor: 'rgba(16,185,129,0.10)',
+        borderWidth: 1,
+        borderColor: 'rgba(16,185,129,0.28)',
+        borderRadius: 12,
+        paddingVertical: 12,
+        paddingHorizontal: 16,
+    },
+    upgradeBtnText: {
         fontSize: 14,
-        color: '#10B981',
-        fontFamily: 'Inter_600SemiBold',
-        fontWeight: '600',
+        fontWeight: '700',
+        color: '#34D399',
+        fontFamily: 'Inter_700Bold',
     },
     askCta: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
         gap: 8,
-        marginTop: 10,
+        marginTop: 14,
+        minHeight: 44,
+        // Matches SolonCallCard's primary button exactly so the two AI surfaces
+        // never look like different design systems.
         backgroundColor: '#10B981',
         borderRadius: 12,
-        paddingVertical: 12,
+        paddingVertical: 13,
         paddingHorizontal: 16,
     },
     askCtaText: {
-        fontSize: 14,
+        fontSize: 15,
         fontWeight: '700',
-        color: '#0a0a0a',
-        fontFamily: 'Inter_600SemiBold',
+        color: '#04261C',
+        fontFamily: 'Inter_700Bold',
     },
 });
