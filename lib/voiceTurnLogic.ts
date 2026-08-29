@@ -404,7 +404,7 @@ export function createSpeechGate(opts: {
  * sync if that catch block changes.
  */
 const BRAIN_FALLBACKS: readonly { sentence: string; sentinel: string }[] = [
-    { sentence: 'My circuits are running hot — rate limit hit. Give me a moment.', sentinel: 'RATE_LIMIT' },
+    { sentence: "I've hit a temporary limit. Give me a minute, then try again.", sentinel: 'RATE_LIMIT' },
     { sentence: "You've used your 5 free Atlas messages. Your count resets 24 hours after your first message — or upgrade to Pro for unlimited chat.", sentinel: 'PRO_REQUIRED' },
     { sentence: 'Your session has expired. Please sign out and sign back in.', sentinel: 'AUTH_ERROR' },
     { sentence: 'AI service is not configured on the server. Please contact support.', sentinel: 'SERVER_CONFIG' },

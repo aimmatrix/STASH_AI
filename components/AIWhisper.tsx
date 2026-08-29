@@ -419,7 +419,7 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
             // Only short-circuit with static welcome for free users with no real data
             if ((hasOnlyStartingBalance || hasNoTransactions) && !isPro && !meaningfulIntent) {
                 const welcome =
-                    'Welcome to Stash AI. Start logging your expenses or import your bank statement to get your first personalized audit.';
+                    "Start logging a few expenses — or import a bank statement — and I'll give you a useful first read.";
                 setInsight(welcome);
                 await AsyncStorage.setItem(cacheKey, welcome);
                 // Also write the daily-fetch marker so this path is gated the same way
@@ -439,12 +439,11 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                             The user just joined Stash AI.
                             Context: ${contextToUse}
 
-                            Task: Write a short, motivating first-impression whisper.
+                            Task: Write a short, natural first-impression whisper.
                             Guidelines:
                             1. Reference their specific goal ("${primaryIntent}") and weekly allowance.
-                            2. Be confident and concise.
-                            3. End with a motivating emoji (like 📈 or 🚀).
-                            4. Keep it to exactly two sentences max.
+                            2. Sound encouraging but grounded — no hype or generic pep talk.
+                            3. Keep it to one or two short sentences, 35 words max.
                         `;
             } else {
                 // STANDARD LOGIC
@@ -483,7 +482,7 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                             2. If a specific category is >80% spent and it is mid-week (Wed-Fri), call it out specifically.
                             3. If they are well under budget, suggest moving the surplus to a "Pot" or towards their HIGHEST-PRIORITY unfinished goal (the first one listed). Never suggest putting money towards, or chase them about, a LOW-priority goal.
                             4. If the user has savings goals with deadlines, occasionally give a practical tip on how much to save per week to hit their target on time.
-                            5. Keep it to exactly ONE witty sentence.
+                            5. Keep it to exactly ONE clear sentence. A little wit is fine only when it comes naturally.
                             6. Use the user's currency symbol (${currencySymbol}).
                         `;
             }
@@ -503,7 +502,8 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                 || response.includes('having trouble connecting')
                 || response.includes('Rate Limit')
                 || response.includes('brain is a bit tired')
-                || response.includes('Keep your eyes on the prize');
+                || response.includes('temporary limit')
+                || response.includes("couldn't refresh this one yet");
             if (!isErrorResponse) {
                 await AsyncStorage.setItem(cacheKey, response);
                 void pruneWhisperCacheKeys(cacheKey);
@@ -524,7 +524,7 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
             const isTimeout = err?.message === 'TIMEOUT';
             setInsight(isTimeout
                 ? 'Taking longer than expected — check back in a moment.'
-                : 'Keep your eyes on the prize.'
+                : "I couldn't refresh this one yet — try again in a moment."
             );
         } finally {
             setLoading(false);

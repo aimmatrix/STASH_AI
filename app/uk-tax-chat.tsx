@@ -90,9 +90,7 @@ function UkTaxChat() {
         {
             id: 'intro',
             role: 'assistant',
-            text:
-                'Ask me anything about UK tax — Income Tax, NI, Self Assessment, student loans, PAYE codes, Marriage Allowance, and more. ' +
-                'I answer using official HMRC / gov.uk guidance and will cite the relevant page when I can.',
+            text: "Ask me about UK tax — I'll keep it plain and link the official HMRC source.",
         },
     ]);
     const listRef = useRef<FlatList<ChatMessage>>(null);

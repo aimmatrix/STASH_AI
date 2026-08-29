@@ -138,9 +138,7 @@ function RegionTaxChat({ model, onBack }: { model: RegionTaxModel; onBack: () =>
         {
             id: 'intro',
             role: 'assistant',
-            text:
-                `Ask me anything about ${model.name} tax — income tax, social contributions, allowances, and more. ` +
-                `I answer using official ${model.name} government sources for ${model.taxYearLabel} and will cite the relevant page when I can.`,
+            text: `Ask me about ${model.name} tax — I'll keep it plain and cite the official ${model.taxYearLabel} source.`,
         },
     ]);
     /** Assistant turns that arrived this session — see RevealText. */

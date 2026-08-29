@@ -280,6 +280,14 @@ export const Analytics = {
   atlasChatOpened: (props?: { persona: 'atlas' | 'solon' }) => track('atlas_chat_opened', props),
   atlasMessageSent: (props: { isPro: boolean; persona: 'atlas' | 'solon' }) =>
     track('atlas_message_sent', props),
+  // Privacy-safe quality signal for the concise-response contract. Counts and
+  // response type only — never the user's message or Atlas's reply text.
+  atlasReplyReceived: (props: {
+    persona: 'atlas' | 'solon';
+    responseType: 'chat' | 'simulation' | 'cascade' | 'affordability' | 'complaint';
+    wordCount: number;
+    sentenceCount: number;
+  }) => track('atlas_reply_received', props),
   atlasLimitReached: () => track('atlas_limit_reached'),
 
   // ── "Roast Me" (2026-08-08) ────────────────────────────────────────────────

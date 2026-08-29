@@ -130,65 +130,36 @@ interface PersonaMeta {
     introEmoji: string;
     introSubtitle: string;
     thinkingLabels: readonly string[];
-    introOpener: (firstName: string | null) => string;
 }
 
 const PERSONA_META: Record<Persona, PersonaMeta> = {
     atlas: {
-        name: 'ATLAS',
-        introTitle: "Hi, I'm Atlas",
+        name: 'Atlas',
+        introTitle: 'Atlas',
         introEmoji: '👋',
-        introSubtitle: 'Your virtual finance coach. Ask me anything.',
+        introSubtitle: "Ask about your money. I'll keep it simple.",
         thinkingLabels: [
             'Atlas is thinking…',
-            'Atlas is auditing your books…',
-            'Atlas is crunching the numbers…',
-            'Atlas is consulting the ledger…',
-            'Atlas is balancing the spreadsheet…',
-            'Atlas is decoding your latte habit…',
-            'Atlas is sharpening the pencil…',
-            'Atlas is summoning a forecast…',
-            'Atlas is reading the receipts…',
-            'Atlas is recalibrating the abacus…',
-            'Atlas is discombobulating your data…',
-            'Atlas is interrogating your transactions…',
-            'Atlas is wrangling decimals…',
-            'Atlas is fact-checking your budget…',
-            'Atlas is double-checking the maths…',
-            'Atlas is plotting your net worth…',
+            'Atlas is checking your numbers…',
+            'Atlas is looking at the trade-offs…',
+            'Atlas is checking your goals…',
+            'Atlas is doing the maths…',
+            'Atlas is reading the recent pattern…',
         ],
-        introOpener: (firstName) =>
-            firstName
-                ? `👋 Hey ${firstName}! I'm Atlas, your AI financial coach.`
-                : `👋 Hi! I'm Atlas, your AI financial coach.`,
     },
     solon: {
-        name: 'SOLON',
-        introTitle: "I'm Solon",
+        name: 'Solon',
+        introTitle: 'Solon',
         introEmoji: '🦉',
-        introSubtitle: 'Your impulse-control coach. Want a sanity check before you spend?',
+        introSubtitle: "Run a spend past me. I'll tell you straight.",
         thinkingLabels: [
             'Solon is thinking…',
-            'Solon is side-eyeing your cart…',
-            'Solon is judging that impulse…',
-            'Solon is preparing a stern look…',
-            'Solon is calculating regret…',
-            'Solon is raising an eyebrow…',
-            'Solon is loading the lecture…',
-            'Solon is consulting your future self…',
-            'Solon is fact-checking your wants…',
-            'Solon is reviewing the evidence…',
-            'Solon is pouring a disappointed tea…',
-            'Solon is summoning the regret oracle…',
-            'Solon is sighing audibly…',
-            'Solon is filing your impulse under "no"…',
-            'Solon is weighing buyer\'s remorse…',
-            'Solon is whispering to your wallet…',
+            'Solon is checking the numbers…',
+            'Solon is weighing it up…',
+            'Solon is looking at the trade-off…',
+            'Solon is checking what this leaves you…',
+            'Solon is comparing it with your goals…',
         ],
-        introOpener: (firstName) =>
-            firstName
-                ? `🦉 Hey ${firstName} — Solon here, your no-nonsense spending coach. Run anything past me before you tap that card.`
-                : `🦉 Hey — Solon here. I'm the stern older sibling for your wallet. Run any big spend past me first.`,
     },
 };
 
@@ -1950,7 +1921,7 @@ export default function Chat() {
             conversation_id: currentConversationId,
         };
         setMessages(prev => prev.length === 0 ? [openerMsg] : prev);
-    }, [currentConversationId, loading, messages.length, context]);
+    }, [currentConversationId, loading, messages.length, context, persona]);
 
     // Create new conversation
     const createNewConversation = useCallback(async (firstMessage?: string) => {
@@ -2280,6 +2251,20 @@ export default function Chat() {
             if (atlasResponse.places_data?.halal_filter === true) {
                 track('halal_search_shown', { surface: 'atlas' });
             }
+
+            // Measure whether the new brief-by-default contract is holding in
+            // production without sending any financial or conversation text.
+            const replyForMetrics = atlasResponse.text_reply.trim();
+            const replyWordCount = replyForMetrics
+                ? replyForMetrics.split(/\s+/).filter(Boolean).length
+                : 0;
+            const terminalPunctuationCount = replyForMetrics.match(/[.!?]+(?=\s|$)/g)?.length ?? 0;
+            Analytics.atlasReplyReceived({
+                persona,
+                responseType: atlasResponse.type,
+                wordCount: replyWordCount,
+                sentenceCount: replyForMetrics ? Math.max(1, terminalPunctuationCount) : 0,
+            });
 
             const savedAssistantMsg = await saveMessage('assistant', JSON.stringify(atlasResponse), convId!);
             if (savedAssistantMsg) {
@@ -3839,22 +3824,22 @@ export default function Chat() {
                     />
                 ) : (
                     <BubbleEnter
-                        style={[styles.bubble, styles.atlasBubble, tail]}
+                        style={styles.atlasReplyRow}
                         animate={revealIdsRef.current.has(item.id)}
                     >
-                        <RevealText
-                            text={scrubAtlasReply(parsed?.text_reply || item.content)}
-                            style={styles.atlasText}
-                            lineHeight={ATLAS_LINE_HEIGHT}
-                            animate={revealIdsRef.current.has(item.id)}
-                        />
-                        <View style={styles.atlasBubbleFooter}>
-                            <VoicePlaybackButton
-                                messageText={scrubAtlasReply(parsed?.text_reply || item.content)}
-                                onProRequired={() => setPaywallVisible(true)}
-                                onError={(msg) => Alert.alert('Voice Playback Failed', msg)}
+                        <View style={[styles.bubble, styles.atlasBubble, tail]}>
+                            <RevealText
+                                text={scrubAtlasReply(parsed?.text_reply || item.content)}
+                                style={styles.atlasText}
+                                lineHeight={ATLAS_LINE_HEIGHT}
+                                animate={revealIdsRef.current.has(item.id)}
                             />
                         </View>
+                        <VoicePlaybackButton
+                            messageText={scrubAtlasReply(parsed?.text_reply || item.content)}
+                            onProRequired={() => setPaywallVisible(true)}
+                            onError={(msg) => Alert.alert('Voice Playback Failed', msg)}
+                        />
                     </BubbleEnter>
                 )}
 
@@ -4849,7 +4834,7 @@ const styles = StyleSheet.create({
         fontWeight: '700',
         color: '#F9FAFB',
         fontFamily: 'Inter_700Bold',
-        letterSpacing: 1,
+        letterSpacing: 0.2,
     },
     personaMenuRole: {
         fontSize: 11,
@@ -4858,12 +4843,12 @@ const styles = StyleSheet.create({
         marginTop: 1,
     },
     headerTitle: {
-        fontSize: 13,
+        fontSize: 15,
         fontWeight: '700',
         color: '#10B981',
         fontFamily: 'Inter_700Bold',
-        letterSpacing: 1.5,
-        lineHeight: 16,
+        letterSpacing: 0.2,
+        lineHeight: 19,
     },
     messageListFlex: {
         flex: 1,
@@ -4935,10 +4920,13 @@ const styles = StyleSheet.create({
         lineHeight: ATLAS_LINE_HEIGHT,
         fontFamily: 'Inter_400Regular',
     },
-    atlasBubbleFooter: {
+    // Keep read-aloud beside the reply instead of stacking a 36pt control
+    // inside it. A one-line Atlas answer now occupies the same visual height as
+    // a one-line user message while the voice action stays discoverable.
+    atlasReplyRow: {
         flexDirection: 'row',
-        justifyContent: 'flex-end',
-        marginTop: 6,
+        alignItems: 'flex-end',
+        width: '100%',
     },
     emptyState: {
         flex: 1,

@@ -26,7 +26,7 @@ import {
 describe('detectSwallowedBrainError — exact match (no false hang-ups)', () => {
   // The exact gemini_v2 fallback sentences (lib/gemini_v2.ts:928-944) MUST map.
   it('maps each exact fallback sentence to its sentinel', () => {
-    expect(detectSwallowedBrainError('My circuits are running hot — rate limit hit. Give me a moment.')).toBe('RATE_LIMIT');
+    expect(detectSwallowedBrainError("I've hit a temporary limit. Give me a minute, then try again.")).toBe('RATE_LIMIT');
     expect(detectSwallowedBrainError("You've used your 5 free Atlas messages. Your count resets 24 hours after your first message — or upgrade to Pro for unlimited chat.")).toBe('PRO_REQUIRED');
     expect(detectSwallowedBrainError('Your session has expired. Please sign out and sign back in.')).toBe('AUTH_ERROR');
     expect(detectSwallowedBrainError('AI service is not configured on the server. Please contact support.')).toBe('SERVER_CONFIG');

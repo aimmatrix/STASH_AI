@@ -204,7 +204,7 @@ function mapGeminiClientError(error: unknown, personaLabel = 'Atlas'): string {
     const msg = error instanceof Error ? error.message : '';
     if (__DEV__) console.log(`[${personaLabel}] Error: ${msg}`);
     if (msg === 'RATE_LIMIT' || msg.includes('429')) {
-        return 'My brain is a bit tired (Rate Limit Reached). Please wait a moment and try again.';
+        return "I've hit a temporary limit. Give me a minute, then try again.";
     }
     if (msg === 'AUTH_ERROR') {
         return 'Session expired — please sign out and sign back in.';
@@ -1624,7 +1624,7 @@ export const getAtlasResponse = async (
         const msg = error.message ?? '';
         if (msg === 'ATLAS_QUOTA') throw error;
         if (msg === 'RATE_LIMIT' || msg.includes('429')) {
-            return { kind: 'error', code: 'RATE_LIMIT', text: "My circuits are running hot \u2014 rate limit hit. Give me a moment." };
+            return { kind: 'error', code: 'RATE_LIMIT', text: "I've hit a temporary limit. Give me a minute, then try again." };
         }
         if (msg === 'PRO_REQUIRED') {
             return {
