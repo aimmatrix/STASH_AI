@@ -521,9 +521,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 options: { emailRedirectTo: 'stashai://confirm-email' },
             });
             if (error) {
-                console.error('SignUp Error:', error);
-                console.error('SignUp Error Message:', error.message);
-                if ((error as any).cause) console.error('SignUp Error Cause:', (error as any).cause);
+                // Expected validation outcomes (weak password, duplicate email)
+                // are returned to and rendered by the signup UI — console.error
+                // here red-boxes dev builds for a handled case.
+                console.warn('[Auth] signUp failed:', error.message);
             } else {
                 if (__DEV__) console.log('SignUp Success:', data);
             }

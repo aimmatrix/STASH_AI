@@ -38,6 +38,7 @@ import { SOLON_METHOD_TRANSLATIONS } from './solonMethodStrings';
 import { FEEDBACK_TRANSLATIONS } from './feedbackStrings';
 import { RETENTION_TRANSLATIONS } from './retentionStrings';
 import { GAPFILL_TRANSLATIONS } from './gapfillStrings';
+import { SCAN_REVIEW_TRANSLATIONS } from './scanReviewStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -134,6 +135,12 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
             if (!table[src]) table[src] = gapfill[src];
         }
     }
+
+    // 16. Post-scan review + statement bank question + signup error copy
+    // (onboarding batch 2026-08-29) — own module, same reason as the
+    // hand-curated modules above.
+    const scanReview = SCAN_REVIEW_TRANSLATIONS[code];
+    if (scanReview) Object.assign(table, scanReview);
 
     return table;
 }

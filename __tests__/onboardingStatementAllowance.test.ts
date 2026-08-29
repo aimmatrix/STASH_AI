@@ -6,8 +6,8 @@ const source = readFileSync(
     'utf8',
 );
 const handler = source.slice(
-    source.indexOf('const handleSmartImportAnalyse = async () =>'),
-    source.indexOf('// Funnel entry:', source.indexOf('const handleSmartImportAnalyse = async () =>')),
+    source.indexOf('const handleSmartImportAnalyse = async ('),
+    source.indexOf('// Funnel entry:', source.indexOf('const handleSmartImportAnalyse = async (')),
 );
 
 describe('onboarding statement allowance contract', () => {

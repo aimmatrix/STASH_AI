@@ -42,6 +42,19 @@ import { supabase } from '../../../lib/supabase';
 import { formatIsolatedAmount } from '../../../lib/currencyBidi';
 import type { OnboardingPreview } from '../../../lib/onboardingPreview';
 
+// Supabase returns raw English auth errors ("Password is known to be weak and
+// easy to guess, please choose a different one." — the HIBP leaked-password
+// check). Map the expected ones to copy that says what to DO next.
+export function friendlySignUpError(raw: string): string {
+    if (/weak|easy to guess|pwned|breach|compromised/i.test(raw)) {
+        return 'That password is too easy to guess — make it longer or mix in a few unexpected words.';
+    }
+    if (/already registered|already exists/i.test(raw)) {
+        return 'That email already has an account — log in below instead.';
+    }
+    return raw || 'Could not create your account. Please try again.';
+}
+
 interface Props {
     email: string;
     password: string;
@@ -101,7 +114,7 @@ export function OnboardingSignupStep({
         try {
             const { error: signUpError } = await signUp(email.trim(), password);
             if (signUpError) {
-                setError(signUpError.message || 'Could not create your account. Please try again.');
+                setError(friendlySignUpError(signUpError.message || ''));
                 return;
             }
             void markSignUpOnce('email');

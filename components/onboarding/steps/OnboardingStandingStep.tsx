@@ -45,6 +45,8 @@ interface Props {
     bills: StandingBill[];
     /** Statements picked NOW, analysed post-auth on the smart_import step. */
     pendingStatementFiles: { name: string; uri: string }[];
+    /** Which bank the statements are from — free text, optional. */
+    statementBankName: string;
     maxStatementFiles: number;
     onAddStatementFile: () => void;
     onRemoveStatementFile: (index: number) => void;
@@ -63,6 +65,7 @@ export function OnboardingStandingStep({
     rentFrequency,
     bills,
     pendingStatementFiles,
+    statementBankName,
     maxStatementFiles,
     onAddStatementFile,
     onRemoveStatementFile,
@@ -114,6 +117,23 @@ export function OnboardingStandingStep({
                         </Pressable>
                     </View>
                 ))}
+                {pendingStatementFiles.length > 0 ? (
+                    <View style={{ gap: 6 }}>
+                        <Text style={styles.fieldLabel}>Which bank are these from?</Text>
+                        <View style={styles.inputBox}>
+                            <TextInput
+                                style={styles.inputText}
+                                value={statementBankName}
+                                onChangeText={(t) => onChange('statement_bank_name', t)}
+                                placeholder="e.g. Monzo"
+                                placeholderTextColor={textToken.muted}
+                                autoCapitalize="words"
+                                autoCorrect={false}
+                                accessibilityLabel="Bank these statements are from"
+                            />
+                        </View>
+                    </View>
+                ) : null}
             </View>
 
             {/* Overdraft — cushion framing, never a warning, never balance */}

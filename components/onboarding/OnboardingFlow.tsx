@@ -39,6 +39,7 @@ import { foldBudgetLinesToCanonical } from '../../lib/budgetCategories';
 import { CURRENCY_LIST, regionCodeForCurrency, roundMoney } from '../../constants/Currencies';
 import { detectDefaultCurrency } from '../../lib/regionDetector';
 import { resolveBillingSchedule } from '../../lib/importBillingSchedule';
+import { buildManualBankAccountPayload } from '../../lib/manualBankAccounts';
 import { resolveImportBudgetBasis } from '../../lib/onboardingImportBudget';
 import { uint8ArrayToBase64 } from '../../lib/base64';
 import { getSubscriptionStatus } from '../../lib/subscription';
@@ -140,6 +141,9 @@ interface SmartImportStepProps {
     files: { name: string; uri: string }[];
     analyzing: boolean;
     maxFiles: number;
+    /** Which bank the statements are from — free text, optional. */
+    bankName: string;
+    onBankNameChange: (value: string) => void;
     onAddFile: () => void;
     onRemoveFile: (index: number) => void;
     onAnalyse: () => void;
@@ -155,9 +159,11 @@ interface ImportedSubscription {
     /** YYYY-MM-DD of the projected next charge (rolled forward by one cycle). */
     next_due_date?: string | null;
     keep: boolean;
+    /** Name-matches a bill/rent the user already typed on the standing step. */
+    alreadyTracked?: boolean;
 }
 
-function SmartImportStep({ files, analyzing, maxFiles, onAddFile, onRemoveFile, onAnalyse, onSkip }: SmartImportStepProps) {
+function SmartImportStep({ files, analyzing, maxFiles, bankName, onBankNameChange, onAddFile, onRemoveFile, onAnalyse, onSkip }: SmartImportStepProps) {
     if (analyzing) {
         return (
             <View style={siStyles.container}>
@@ -201,6 +207,23 @@ function SmartImportStep({ files, analyzing, maxFiles, onAddFile, onRemoveFile, 
                             : `+ Add Another Statement (${files.length}/${maxFiles})`}
                 </Text>
             </Pressable>
+
+            {files.length > 0 && (
+                <View style={siStyles.bankWrap}>
+                    <Text style={siStyles.bankLabel}>Which bank are these from?</Text>
+                    <TextInput
+                        style={siStyles.bankInput}
+                        value={bankName}
+                        onChangeText={onBankNameChange}
+                        placeholder="e.g. Monzo"
+                        placeholderTextColor="#666"
+                        autoCapitalize="words"
+                        autoCorrect={false}
+                        returnKeyType="done"
+                        accessibilityLabel="Bank these statements are from"
+                    />
+                </View>
+            )}
 
             <Text style={siStyles.hint}>
                 Atlas will auto-detect subscriptions and build your budget from your real spending.
@@ -264,6 +287,13 @@ const siStyles = StyleSheet.create({
     analyzingText: { color: '#10B981', fontSize: 16, fontWeight: '600', marginTop: 16 },
     analyzingSubtext: { color: '#666', fontSize: 13, marginTop: 4 },
     pressed: { transform: [{ scale: 0.97 }], opacity: 0.9 },
+    bankWrap: { width: '100%', gap: 6 },
+    bankLabel: { fontSize: 13, fontWeight: '500', color: '#9CA3AF' },
+    bankInput: {
+        width: '100%', backgroundColor: '#1F2937', borderRadius: 14,
+        borderWidth: 1, borderColor: '#2D3748', paddingHorizontal: 14,
+        paddingVertical: 12, color: '#FFF', fontSize: 15, fontWeight: '600',
+    },
 });
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -374,6 +404,10 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         // after signup") — URIs die across restarts, so the draft restore
         // silently drops entries whose file no longer exists.
         pending_statement_files: [] as { name: string; uri: string }[],
+        // Which bank the statements are from (free text, optional). Persists
+        // in the draft; at final save it becomes a manual bank account so the
+        // detected payments carry source_bank_account_id like the in-app import.
+        statement_bank_name: '',
         // Signup-step fields.
         signup_email: '',
         signup_password: '',
@@ -637,6 +671,9 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     // Smart import state
     const [smartImportFiles, setSmartImportFiles] = useState<{ name: string; uri: string }[]>([]);
     const [smartImportAnalyzing, setSmartImportAnalyzing] = useState(false);
+    // Analysis finished — the smart_import step renders the score + findings
+    // review in place instead of the picker.
+    const [smartImportDone, setSmartImportDone] = useState(false);
     const [importedSubscriptions, setImportedSubscriptions] = useState<ImportedSubscription[]>([]);
     const [importInsights, setImportInsights] = useState<string[]>([]);
     const [importWarnings, setImportWarnings] = useState<string[]>([]);
@@ -920,7 +957,9 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     };
 
     // Post-auth pickup: files chosen on the standing step pre-load the
-    // smart_import picker so the user only confirms Analyse. One-shot and
+    // smart_import picker AND the scan starts immediately — picking before
+    // the wall is clear intent, so the score is built while the signup
+    // momentum is warm instead of gating it behind another tap. One-shot and
     // only into an empty picker, so removing a pre-loaded file can never
     // resurrect it on a later identity → smart_import back-navigation.
     const pendingFilesSeeded = useRef(false);
@@ -930,7 +969,11 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         const pending = formData.pending_statement_files as { name: string; uri: string }[];
         if (pending.length === 0 || smartImportFiles.length > 0) return;
         pendingFilesSeeded.current = true;
-        setSmartImportFiles(pending.slice(0, SMART_IMPORT_MAX_FILES));
+        const seeded = pending.slice(0, SMART_IMPORT_MAX_FILES);
+        setSmartImportFiles(seeded);
+        // On failure the handler alerts and leaves the seeded picker up, so
+        // the user can retry or skip — same recovery as a manual analyse.
+        void handleSmartImportAnalyse(seeded);
         // pending length is a dep: a draft can restore DIRECTLY onto
         // smart_import with the files landing a beat after the step index
         // (two separate state commits) — without it the seed fires early
@@ -938,8 +981,11 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [currentStepIndex, formData.pending_statement_files.length]);
 
-    const handleSmartImportAnalyse = async () => {
-        if (smartImportFiles.length === 0) return;
+    // `filesOverride` lets the post-signup auto-run pass the just-seeded list
+    // directly — the state commit hasn't landed yet inside the same effect.
+    const handleSmartImportAnalyse = async (filesOverride?: { name: string; uri: string }[]) => {
+        const filesToScan = filesOverride ?? smartImportFiles;
+        if (filesToScan.length === 0) return;
         setSmartImportAnalyzing(true);
 
         try {
@@ -957,7 +1003,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             const fileTexts: string[] = [];
             const filePdfs: string[] = []; // base64 encoded
 
-            for (const file of smartImportFiles) {
+            for (const file of filesToScan) {
                 const ext = file.name.toLowerCase().split('.').pop();
                 if (ext === 'pdf') {
                     // Read PDF as base64 for Gemini multimodal
@@ -1064,16 +1110,30 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 } catch { /* best-effort — a failed write must never break the scan */ }
             }
 
-            // Store subscriptions to insert on final save
+            // Store subscriptions to insert on final save. Rows whose name
+            // matches a bill (or rent) the user already typed on the standing
+            // step default to OFF and get an "Already added" tag — the review
+            // offers the ones they haven't seen, not duplicates.
+            const standingNames = new Set<string>(
+                (formData.bills as { name: string }[])
+                    .map(b => b.name.trim().toLowerCase())
+                    .filter(Boolean),
+            );
+            if (parseFloat(formData.rent_amount) > 0) standingNames.add('rent');
             const detectedSubscriptions = Array.isArray(analysis.subscriptions)
-                ? analysis.subscriptions.map((sub: any) => ({
-                    name: String(sub.name || 'Unknown subscription'),
-                    amount: Number(sub.amount) || 0,
-                    frequency: sub.frequency || 'monthly',
-                    last_transaction_date: sub.last_transaction_date || null,
-                    next_due_date: sub.next_due_date || null,
-                    keep: true,
-                }))
+                ? analysis.subscriptions.map((sub: any) => {
+                    const name = String(sub.name || 'Unknown subscription');
+                    const alreadyTracked = standingNames.has(name.trim().toLowerCase());
+                    return {
+                        name,
+                        amount: Number(sub.amount) || 0,
+                        frequency: sub.frequency || 'monthly',
+                        last_transaction_date: sub.last_transaction_date || null,
+                        next_due_date: sub.next_due_date || null,
+                        keep: !alreadyTracked,
+                        alreadyTracked,
+                    };
+                })
                 : [];
             setImportedSubscriptions(detectedSubscriptions);
             setImportInsights(Array.isArray(analysis.insights) ? analysis.insights : []);
@@ -1155,14 +1215,13 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             // from the deep link / clipboard before the wall).
             void redeemPendingReferral({ force: true });
 
-            // smart_import now runs BEFORE identity: completing analysis
-            // advances to identity like a skip would, holding the statement
-            // budget in state. The plan review (and the full save) only comes
-            // after identity — saving earlier flips has_completed_onboarding
-            // and the route guard evicts the user mid-flow.
-            navDirection.current = 'forward';
+            // Results render IN PLACE on this step (score + what the scan
+            // found, with add/skip toggles) — the user reviews and continues
+            // to identity themselves. The full save stays after identity:
+            // saving earlier flips has_completed_onboarding and the route
+            // guard evicts the user mid-flow.
+            setSmartImportDone(true);
             scrollOnboardingToTop(true);
-            setCurrentStepIndex(indexOfStepId(STEPS, 'identity'));
         } catch (e: any) {
             const parsedError = await parseFunctionInvokeError(e, {
                 defaultMessage: 'Something went wrong while analysing your statements.',
@@ -1707,6 +1766,49 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             }
 
             // ── Step 4: Save AI-detected subscriptions from smart import ────────
+            // Which bank the statements came from (asked at pick time). Becomes
+            // a manual bank account — the same shape the in-app import screen's
+            // account picker creates — so detected payments carry
+            // source_bank_account_id. Best-effort: never blocks onboarding.
+            let importAccountId: string | null = null;
+            const statementBank = String(formData.statement_bank_name ?? '').trim();
+            if (statementBank && scanAnalysis) {
+                try {
+                    const { data: existingAcct } = await supabase
+                        .from('bank_accounts')
+                        .select('id')
+                        .eq('user_id', activeUser!.id)
+                        .eq('account_name', statementBank)
+                        .eq('is_manual', true)
+                        .limit(1);
+                    if (existingAcct?.[0]?.id) {
+                        importAccountId = existingAcct[0].id;
+                    } else {
+                        const { data: connectionId } = await supabase.rpc(
+                            'ensure_manual_bank_connection_for_institution',
+                            { p_user_id: activeUser!.id, p_institution_name: statementBank },
+                        );
+                        if (connectionId) {
+                            const { data: acctRow } = await supabase
+                                .from('bank_accounts')
+                                .insert(buildManualBankAccountPayload({
+                                    userId: activeUser!.id,
+                                    connectionId,
+                                    accountLabel: statementBank,
+                                    institutionDisplayName: statementBank,
+                                    accountType: 'TRANSACTION',
+                                    balance: '0',
+                                    currency: formData.currency_code,
+                                    cardColor: null,
+                                }))
+                                .select('id')
+                                .single();
+                            importAccountId = acctRow?.id ?? null;
+                        }
+                    }
+                } catch { /* attribution is best-effort */ }
+            }
+
             const selectedImportedSubscriptions = importedSubscriptions.filter(sub => sub.keep !== false);
             if (selectedImportedSubscriptions.length > 0) {
                 // Resolve each subscription's real billing schedule from
@@ -1725,6 +1827,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     frequency: sub.frequency || 'monthly',
                     next_due_date: schedule.nextBillingDate,
                     source: 'ai_detected',
+                    ...(importAccountId ? { source_bank_account_id: importAccountId } : {}),
                 }));
 
                 await supabase
@@ -1752,6 +1855,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             billing_day: schedule.billingDay,
                             next_billing_date: schedule.nextBillingDate,
                             is_active: true,
+                            ...(importAccountId ? { source_bank_account_id: importAccountId } : {}),
                         });
                     }
                 }
@@ -2336,6 +2440,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         rentFrequency={formData.rent_frequency}
                         bills={formData.bills}
                         pendingStatementFiles={formData.pending_statement_files}
+                        statementBankName={formData.statement_bank_name}
                         maxStatementFiles={SMART_IMPORT_MAX_FILES}
                         onAddStatementFile={() => { void handleStandingAddStatement(); }}
                         onRemoveStatementFile={(i) => updateField(
@@ -2596,7 +2701,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                         ? formData.monthly_income
                                         : (formData.monthly_income ? formatWithCommas(formData.monthly_income) : '')}
                                     onChangeText={(text) => updateField('monthly_income', cleanDecimalInput(text))}
-                                    placeholder={isNonSalarySetup || isIrregularFrequency(formData.pay_frequency) ? 'e.g. 50 (or leave blank)' : '0'}
+                                    placeholder={isNonSalarySetup || isIrregularFrequency(formData.pay_frequency) ? 'e.g. 50' : '0'}
                                     placeholderTextColor="#666"
                                     inputMode="decimal"
                                     keyboardType="decimal-pad"
@@ -2798,14 +2903,17 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 );
 
             case 'smart_import_upsell':
+                if (smartImportDone) return renderSmartImportResults();
                 return (
                     <SmartImportStep
                         files={smartImportFiles}
                         analyzing={smartImportAnalyzing}
                         maxFiles={SMART_IMPORT_MAX_FILES}
+                        bankName={formData.statement_bank_name}
+                        onBankNameChange={(v) => updateField('statement_bank_name', v)}
                         onAddFile={handleSmartImportAddFile}
                         onRemoveFile={(i) => setSmartImportFiles(prev => prev.filter((_, idx) => idx !== i))}
-                        onAnalyse={handleSmartImportAnalyse}
+                        onAnalyse={() => void handleSmartImportAnalyse()}
                         onSkip={handleNext}
                     />
                 );
@@ -2850,6 +2958,146 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             default:
                 return null;
         }
+    };
+
+    // ── Spending Score presentation ──────────────────────────────────────
+    // Shared by the post-scan review (smart_import step) and the final plan
+    // review so one statement can never present two different scores. Thin
+    // data changes how the score is PRESENTED, never the score itself:
+    // hiding a number we genuinely computed is worse than qualifying it
+    // with "~", a dimmed arc and the word Provisional.
+    const renderScanScoreSection = () => {
+        if (scanScore == null) return null;
+        const scoreEvidence = {
+            monthsCovered: scanAnalysis?.months_covered ?? null,
+            transactionCount: scanAnalysis?.transaction_count ?? null,
+            accountCount: scanAnalysis?.account_count ?? null,
+        };
+        const scanConfidence = confidenceLine(scoreEvidence);
+        const scanProvisional = isProvisionalScan(scoreEvidence);
+        const scanLowBand = (scanScore?.score ?? 100) < 45;
+        const scanSubsCount = scanScore?.pillars.subscriptions.count ?? 0;
+        // "1 subscription" / "7 subscriptions" — a line that says
+        // "1 subscriptions" looks computed by a machine that isn't reading it.
+        const scanMetaLine = translateUiString(
+            scanSubsCount === 1
+                ? '{n} subscription · ~{amount}/mo'
+                : '{n} subscriptions · ~{amount}/mo',
+        )
+            .replace('{n}', String(scanSubsCount))
+            .replace(
+                '{amount}',
+                formatIsolatedAmount(
+                    currencySymbol || '£',
+                    Math.round(scanScore?.pillars.subscriptions.monthly ?? 0).toLocaleString(),
+                ),
+            );
+        return (
+            <View style={styles.scoreSection}>
+                <ScoreBlock
+                    score={scanScore.score}
+                    // The score reads green when it's good, amber when
+                    // it's average and red when it's bad. Red stays
+                    // reserved for below 45 so it keeps meaning something.
+                    colorMode="band"
+                    allowRed
+                    metaLine={scanMetaLine}
+                    confidence={scanConfidence}
+                    variant={scanProvisional ? 'provisional' : 'normal'}
+                    gradeWord={scanProvisional ? translateUiString('Provisional') : null}
+                    reassurance={
+                        scanProvisional
+                            ? translateUiString(
+                                'A few weeks of one account is a first look, not a verdict.',
+                            )
+                            : scanLowBand
+                                ? translateUiString(
+                                    'A starting line, not a verdict — every number here is one you can move.',
+                                )
+                                : null
+                    }
+                    accessibilityLabel={translateUiString('Spending Score')}
+                />
+                {/* The honest free layer: the three pillars the score
+                    is actually made of. A bare number invites "why?",
+                    and the answer is cheaper than the question. */}
+                <PillarStack
+                    pillars={pillarsFromScore(scanScore)}
+                    // Same ramp as the ring above, so a weak pillar and
+                    // a weak score read alike.
+                    colorMode="band"
+                    nullNote={translateUiString(
+                        'No regular income in this statement, so savings rate is out. Its weight moved to the two above.',
+                    )}
+                    footnote={
+                        scanProvisional
+                            ? translateUiString(
+                                'These are estimates — there is not enough here to be sure yet.',
+                            )
+                            : null
+                    }
+                />
+                <BreakdownUnlocked
+                    title={translateUiString('YOUR FULL BREAKDOWN')}
+                    groups={buildScoreBreakdown(scanScore).allGroups}
+                />
+            </View>
+        );
+    };
+
+    // Post-scan review, rendered in place on the smart_import step: the score
+    // the wall promised, plus every subscription/bill/obligation the scan
+    // found — with the option to add the ones not already tracked.
+    const renderSmartImportResults = () => {
+        const selectedCount = importedSubscriptions.filter(sub => sub.keep !== false).length;
+        return (
+            <Animated.View entering={FadeIn} style={{ width: '100%' }}>
+                {renderScanScoreSection()}
+
+                <View style={styles.importSection}>
+                    <Text style={styles.importSectionTitle}>Subscriptions & bills we found</Text>
+                    <Text style={styles.importSectionSubtitle}>Toggle off anything you don’t want tracked.</Text>
+                    {importedSubscriptions.length === 0 ? (
+                        <Text style={styles.importEmptyText}>No recurring subscriptions were found in this statement.</Text>
+                    ) : (
+                        <View style={styles.importSubsList}>
+                            {importedSubscriptions.map((sub, idx) => (
+                                <View key={`${sub.name}-${idx}`} style={styles.importSubItem}>
+                                    <View style={styles.importSubInfo}>
+                                        <Text style={styles.importSubName} numberOfLines={1}>{sub.name}</Text>
+                                        <Text style={styles.importSubAmount}>
+                                            {currencySymbol}{Number(sub.amount || 0).toFixed(2)} / {sub.frequency || 'monthly'}
+                                        </Text>
+                                        {sub.alreadyTracked ? (
+                                            <Text style={styles.importSubTracked}>Already added</Text>
+                                        ) : null}
+                                    </View>
+                                    <Switch
+                                        value={sub.keep !== false}
+                                        onValueChange={() => toggleImportedSubscription(idx)}
+                                        trackColor={{ false: '#333333', true: '#10B981' }}
+                                        thumbColor={sub.keep !== false ? '#FFFFFF' : '#666666'}
+                                    />
+                                </View>
+                            ))}
+                        </View>
+                    )}
+                </View>
+
+                <Pressable
+                    style={({ pressed }) => [siStyles.analyseBtn, { marginTop: 20 }, pressed && siStyles.pressed]}
+                    onPress={handleNext}
+                    accessibilityRole="button"
+                    accessibilityLabel="Continue to next step"
+                >
+                    <Text style={siStyles.analyseBtnText}>
+                        {selectedCount > 0
+                            ? translateUiString('Add {n} & continue').replace('{n}', String(selectedCount))
+                            : translateUiString('Continue')}
+                    </Text>
+                </Pressable>
+            </Animated.View>
+        );
     };
 
     const renderBudgetCard = (
@@ -2948,35 +3196,6 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         const hasSmartImportAnalysis = importedSubscriptions.length > 0 || importInsights.length > 0 || importWarnings.length > 0;
         const selectedSubscriptionCount = importedSubscriptions.filter(sub => sub.keep !== false).length;
 
-        // ── Spending Score presentation ──────────────────────────────────
-        // Thin data changes how the score is PRESENTED, never the score
-        // itself: hiding a number we genuinely computed is worse than
-        // qualifying it with "~", a dimmed arc and the word Provisional.
-        const scoreEvidence = {
-            monthsCovered: scanAnalysis?.months_covered ?? null,
-            transactionCount: scanAnalysis?.transaction_count ?? null,
-            accountCount: scanAnalysis?.account_count ?? null,
-        };
-        const scanConfidence = confidenceLine(scoreEvidence);
-        const scanProvisional = isProvisionalScan(scoreEvidence);
-        const scanLowBand = (scanScore?.score ?? 100) < 45;
-        const scanSubsCount = scanScore?.pillars.subscriptions.count ?? 0;
-        // "1 subscription" / "7 subscriptions" — a line that says
-        // "1 subscriptions" looks computed by a machine that isn't reading it.
-        const scanMetaLine = translateUiString(
-            scanSubsCount === 1
-                ? '{n} subscription · ~{amount}/mo'
-                : '{n} subscriptions · ~{amount}/mo',
-        )
-            .replace('{n}', String(scanSubsCount))
-            .replace(
-                '{amount}',
-                formatIsolatedAmount(
-                    currencySymbol || '£',
-                    Math.round(scanScore?.pillars.subscriptions.monthly ?? 0).toLocaleString(),
-                ),
-            );
-
         const planNickname = (formData.nickname ?? '').trim();
         return (
             <Animated.View entering={FadeIn} style={{ flex: 1 }}>
@@ -2989,57 +3208,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 ) : (
                     <Text style={styles.planTitle}>Your Custom Stash Plan</Text>
                 )}
-                {scanScore != null && (
-                    <View style={styles.scoreSection}>
-                        <ScoreBlock
-                            score={scanScore.score}
-                            // The score reads green when it's good, amber when
-                            // it's average and red when it's bad. Red stays
-                            // reserved for below 45 so it keeps meaning something.
-                            colorMode="band"
-                            allowRed
-                            metaLine={scanMetaLine}
-                            confidence={scanConfidence}
-                            variant={scanProvisional ? 'provisional' : 'normal'}
-                            gradeWord={scanProvisional ? translateUiString('Provisional') : null}
-                            reassurance={
-                                scanProvisional
-                                    ? translateUiString(
-                                        'A few weeks of one account is a first look, not a verdict.',
-                                    )
-                                    : scanLowBand
-                                        ? translateUiString(
-                                            'A starting line, not a verdict — every number here is one you can move.',
-                                        )
-                                        : null
-                            }
-                            accessibilityLabel={translateUiString('Spending Score')}
-                        />
-                        {/* The honest free layer: the three pillars the score
-                            is actually made of. A bare number invites "why?",
-                            and the answer is cheaper than the question. */}
-                        <PillarStack
-                            pillars={pillarsFromScore(scanScore)}
-                            // Same ramp as the ring above, so a weak pillar and
-                            // a weak score read alike.
-                            colorMode="band"
-                            nullNote={translateUiString(
-                                'No regular income in this statement, so savings rate is out. Its weight moved to the two above.',
-                            )}
-                            footnote={
-                                scanProvisional
-                                    ? translateUiString(
-                                        'These are estimates — there is not enough here to be sure yet.',
-                                    )
-                                    : null
-                            }
-                        />
-                        <BreakdownUnlocked
-                            title={translateUiString('YOUR FULL BREAKDOWN')}
-                            groups={buildScoreBreakdown(scanScore).allGroups}
-                        />
-                    </View>
-                )}
+                {renderScanScoreSection()}
 
                 <View style={styles.atlasVerdict}>
                     <View style={styles.atlasVerdictHeader}>
@@ -3235,11 +3404,24 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             {/* The step title is now neutral for everyone
                                 ("Let's set up your money"), so only the subtitle
                                 still needs a no-paycheck variant. */}
-                            <Text style={styles.question}>{currentStep.title}</Text>
+                            {/* The smart_import header follows the scan's state:
+                                the upsell copy stops being true the moment the
+                                scan is running or done. */}
+                            <Text style={styles.question}>
+                                {currentStep.type === 'smart_import_upsell' && smartImportAnalyzing
+                                    ? 'Building your Money Score'
+                                    : currentStep.type === 'smart_import_upsell' && smartImportDone
+                                        ? 'Here’s what we found'
+                                        : currentStep.title}
+                            </Text>
                             <Text style={styles.subtitle}>
-                                {currentStep.type === 'custom_income'
-                                    ? tSetup('onboarding_income_details_subtitle')
-                                    : currentStep.subtitle}
+                                {currentStep.type === 'smart_import_upsell' && smartImportAnalyzing
+                                    ? ''
+                                    : currentStep.type === 'smart_import_upsell' && smartImportDone
+                                        ? 'Your Money Score, plus the recurring payments in your statements.'
+                                        : currentStep.type === 'custom_income'
+                                            ? tSetup('onboarding_income_details_subtitle')
+                                            : currentStep.subtitle}
                             </Text>
                             <View style={styles.inputContainer}>
                                 {renderInput()}
@@ -3791,6 +3973,13 @@ const styles = StyleSheet.create({
         color: '#10B981',
         fontSize: 13,
         fontFamily: 'Inter_400Regular',
+    },
+    importSubTracked: {
+        color: '#F59E0B',
+        fontSize: 11,
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+        marginTop: 3,
     },
     importInsightsList: {
         gap: 10,
