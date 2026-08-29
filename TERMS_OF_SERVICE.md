@@ -1,10 +1,10 @@
 # TERMS OF SERVICE
 
-Last updated May 20, 2026
+Last updated August 29, 2026
 
 ## AGREEMENT TO THESE TERMS
 
-We are Stash AI ('Company', 'we', 'us', or 'our'), operated by an individual developer registered in the United Kingdom.
+We are Stash AI Ltd ('Company', 'we', 'us', or 'our'), a private limited company registered in England and Wales under company number 17428170.
 
 We operate the mobile application Stash AI (the 'App') and any related services that link to these Terms (collectively, the 'Services').
 
@@ -55,7 +55,7 @@ The Services are hosted in the United Kingdom. If you access the App from outsid
 
 ## 2. INTELLECTUAL PROPERTY
 
-All content in the App — including the software, design, graphics, logos, and the Atlas AI assistant — is owned by or licensed to Stash AI and is protected by UK and international intellectual property laws.
+All content in the App — including the software, design, graphics, logos, and the Atlas AI assistant — is owned by or licensed to Stash AI Ltd and is protected by UK and international intellectual property laws.
 
 We grant you a personal, non-exclusive, non-transferable, revocable licence to use the App on your own device strictly for personal, non-commercial purposes in accordance with these Terms.
 
@@ -194,7 +194,7 @@ NOTHING IN THESE TERMS EXCLUDES OR LIMITS OUR LIABILITY FOR DEATH OR PERSONAL IN
 
 ## 13. INDEMNIFICATION
 
-You agree to indemnify and hold harmless Stash AI and its owner from any claims, damages, losses, or expenses (including reasonable legal fees) arising from your use of the App, your breach of these Terms, or your violation of any third party's rights.
+You agree to indemnify and hold harmless Stash AI Ltd, its directors, officers, employees, and agents from any claims, damages, losses, or expenses (including reasonable legal fees) arising from your use of the App, your breach of these Terms, or your violation of any third party's rights.
 
 ---
 
@@ -245,12 +245,12 @@ The App is hosted in the United Kingdom. By using the App from outside the UK, y
 
 ## 19. MISCELLANEOUS
 
-These Terms, together with our Privacy Policy, constitute the entire agreement between you and Stash AI regarding the App. If any provision of these Terms is found unenforceable, the remaining provisions will continue in full force. Our failure to enforce any right under these Terms does not constitute a waiver of that right. We may assign our rights and obligations under these Terms to a third party at any time.
+These Terms, together with our Privacy Policy, constitute the entire agreement between you and Stash AI Ltd regarding the App. If any provision of these Terms is found unenforceable, the remaining provisions will continue in full force. Our failure to enforce any right under these Terms does not constitute a waiver of that right. We may assign our rights and obligations under these Terms to a third party at any time.
 
 ---
 
 ## 20. CONTACT US
 
-**Stash AI**
+**Stash AI Ltd**
+Registered in England and Wales, company number 17428170
 Email: support@astraai.co.uk
-United Kingdom

@@ -14,10 +14,10 @@ the blockers it has been given are real.
 
 SUBJECT                            ENTITY                      SCOPE                        METHOD
 
-Stash AI, personal finance         UK sole trader trading as   Account information (AIS),   Four parallel research
-iOS app. Live on the App           Astra AI. Operating         payment initiation, stored   tracks. Primary sources
-Store, just under 300 users,       evidence from ~Feb 2026.    value, embedded savings,     preferred; every unverified
-pre-revenue.                                                   App Store rules.             claim is flagged in Part 10.
+Stash AI, personal finance         STASH AI LTD, company       Account information (AIS),   Four parallel research
+iOS app. Live on the App           no. 17428170.               payment initiation, stored   tracks. Primary sources
+Store, just under 300 users,       Incorporated 29 Aug 2026;   value, embedded savings,     preferred; every unverified
+pre-revenue.                       trading since ~Feb 2026.    App Store rules.             claim is flagged in Part 10.
 
 
 

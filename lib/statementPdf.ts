@@ -548,7 +548,7 @@ export function buildStatementHtml(data: StatementData): string {
   </table>
 
   <div class="end-band">
-    <span class="micro">&copy; 2026 STASH AI — FOR PERSONAL USE ONLY</span>
+    <span class="micro">&copy; 2026 STASH AI LTD — FOR PERSONAL USE ONLY</span>
     <span class="micro">${confidential} <span class="emerald">·</span> 03 / 03</span>
   </div>
 </div>

@@ -1,11 +1,13 @@
 # PRIVACY POLICY
 
-Last updated May 20, 2026
+Last updated August 29, 2026
 
-This Privacy Notice for Stash AI ('we', 'us', or 'our') describes how and why we might access, collect, store, use, and/or share ('process') your personal information when you use our services ('Services'), including when you:
+This Privacy Notice for Stash AI Ltd ('we', 'us', or 'our') describes how and why we might access, collect, store, use, and/or share ('process') your personal information when you use our services ('Services'), including when you:
 
 - Download and use our mobile application (Stash AI)
 - Engage with us in other related ways, including support or feedback
+
+**Who we are.** Stash AI Ltd is the data controller for the personal information described in this notice. We are a private limited company registered in England and Wales under company number 17428170.
 
 **Questions or concerns?** Contact us at support@astraai.co.uk.
 
@@ -214,9 +216,9 @@ Yes. We may update this Privacy Notice from time to time to reflect changes in t
 
 ## 11. HOW CAN YOU CONTACT US?
 
-**Stash AI**
+**Stash AI Ltd**
+Data controller — registered in England and Wales, company number 17428170
 Email: support@astraai.co.uk
-United Kingdom
 
 ---
 

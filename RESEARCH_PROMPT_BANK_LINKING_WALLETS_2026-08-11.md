@@ -5,7 +5,7 @@ You are doing decision-grade research for a solo-founder fintech app. Use web se
 ## The company (facts you must reason around, not re-research)
 
 - **STASH AI** — AI money coach app, live on the iOS App Store (id 6760971684, v2.1.3), ~227 users, ~£37 MRR, pre-revenue for practical purposes, real burn ~£244/mo. Possible gift funding of £10–15k landing mid-August 2026.
-- **Legal entity: UK sole trader** (trading as "Astra AI") — NOT a Ltd company. No Companies House incorporation date exists. Earliest operating evidence is the domain astraai.co.uk registered **Feb 2026**, so the entity is ~6 months old and clears "1 year in operation" around **Feb 2027**.
+- **Legal entity: STASH AI LTD** — a private limited company registered in England and Wales, **company number 17428170**, incorporated **29 August 2026** (SIC 58290, other software publishing). The business traded as a UK sole trader before that; earliest operating evidence is the domain astraai.co.uk registered **Feb 2026**. For entity-age questions: the *company* is days old, while the *business* clears "1 year in operation" around **Feb 2027** — providers may score either, so state both.
 - Ships in 7 regions: UK (primary market), euro-area EU, US, CA, NG, AE, TR. UK users skew Monzo/Starling/Lloyds-group.
 - Backend: Supabase (Postgres + Deno edge functions). Website + Notion-hosted privacy policy + App Store URL all exist.
 

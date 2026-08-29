@@ -1,10 +1,13 @@
 # Stash AI — Subprocessors
 
+The data controller is **Stash AI Ltd**, a private limited company registered in
+England and Wales under company number 17428170, contactable at support@astraai.co.uk.
+
 This document lists every third-party service that processes Stash AI user data.
 Your Privacy Policy (`PRIVACY_POLICY.md`) must list each of these with a brief
 description of the data shared.
 
-Last updated: 2026-08-18
+Last updated: 2026-08-29
 
 | Subprocessor | Purpose | Data shared | Region |
 |---|---|---|---|

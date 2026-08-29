@@ -219,11 +219,11 @@ On governance — you get a one-page update every month, a full written metrics 
 
 Embedded savings — letting people actually hold money inside Stash, not just track it — is a real opportunity. It adds an interest-margin revenue line, makes the product stickier, and it's exactly the kind of revenue type that lifts the eventual exit multiple.
 
-I looked hard at Griffin — strong UK banking infrastructure, free sandbox — but going live costs £15k in setup plus £3,500 a month minimum. Not viable at this stage. There's also a real gate here I should be upfront about: every UK banking partner requires an incorporated Ltd company with active status on Companies House, and right now Stash AI is a sole trader. That's a same-day, roughly £50 fix, but it hasn't happened yet.
+I looked hard at Griffin — strong UK banking infrastructure, free sandbox — but going live costs £15k in setup plus £3,500 a month minimum. Not viable at this stage. There's also a gate here that I've already cleared: every UK banking partner requires an incorporated Ltd company with active status on Companies House. Stash AI Ltd was incorporated on 29 August 2026 — company number 17428170, active on the register today.
 
 Bondsmith looks like the better near-term fit — FCA-authorised, FSCS-protected, and they've already white-labelled into a comparable consumer app. Pricing there is deal-based, not published yet. I ruled out Weavr — their affordable tier is B2B-only, consumer use needs a custom-priced tier that doesn't fit us.
 
-Bottom line: not in the current ask. It's the next vertical once tracks one and two clear their gates, and I can start the incorporation piece in parallel, at zero cost, whenever makes sense."
+Bottom line: not in the current ask. It's the next vertical once tracks one and two clear their gates, and the incorporation piece — the one hard prerequisite — is already done."
 
 ---
 
