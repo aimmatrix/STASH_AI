@@ -28,6 +28,12 @@ const PDI = '⁩';
 /** U+200E LEFT-TO-RIGHT MARK — a strong, zero-width LTR character. */
 const LRM = '‎';
 
+/** U+2068 FIRST STRONG ISOLATE — direction taken from the string's OWN first
+ *  strong character. Correct for a NAME of unknown script: the LRI wrap used
+ *  for money would force a multi-word Arabic goal name to lay out LTR and
+ *  reverse its words. */
+const FSI = '⁨';
+
 /**
  * Render one currency amount so it always reads left-to-right, whatever script
  * its symbol is in: `formatIsolatedAmount('د.إ', '50–100')` displays as
@@ -44,6 +50,11 @@ export function formatIsolatedAmount(symbol: string, amount: string): string {
 }
 
 /** Strip the invisible marks again — for tests, logs, and anything that compares text. */
+/** Isolate a user-supplied NAME so it keeps its own direction inside prose. */
+export function isolateName(s: string): string {
+    return s ? `${FSI}${s}${PDI}` : '';
+}
+
 export function stripIsolates(s: string): string {
-    return s.split(LRI).join('').split(PDI).join('').split(LRM).join('');
+    return s.split(LRI).join('').split(FSI).join('').split(PDI).join('').split(LRM).join('');
 }

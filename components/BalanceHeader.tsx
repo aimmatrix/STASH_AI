@@ -1,18 +1,23 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Eye, EyeOff, Minus, Pencil, TrendingDown, TrendingUp } from 'lucide-react-native';
 import React, { memo, useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, Easing, LayoutAnimation, NativeScrollEvent, NativeSyntheticEvent, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, Animated, Easing, NativeScrollEvent, NativeSyntheticEvent, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import Svg, { Circle, Defs, LinearGradient as SvgLinearGradient, Stop } from 'react-native-svg';
 import { Text } from './Text';
 import { formatMoney, formatMoneyAnyCurrency, type CurrencyCode } from '../constants/Currencies';
-import { formatIsolatedAmount } from '../lib/currencyBidi';
-import { translateUiString } from '../lib/i18n/translationStore';
+import { formatIsolatedAmount, isolateName, stripIsolates } from '../lib/currencyBidi';
+import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import { refreshWidgetSnapshot } from '../lib/widgetSnapshot';
 import { HiddenAmount } from './HiddenAmount';
 import type { GoalReserveLine } from '../lib/goalReserve';
+import { C, MONO } from './chat/chatTokens';
 
 const BALANCE_HIDDEN_KEY = 'balance_hidden';
+
+/** Goal names are user data — clamped for display only, by CODE POINT so an
+ *  emoji (the goal templates ship plenty) can't be cut in half. */
+const GOAL_NAME_MAX = 20;
 
 // ── Safe-to-spend ring geometry ──────────────────────────────────────────────
 // The ring renders in a 160-unit viewBox scaled up to RING_SIZE. It starts the
@@ -203,11 +208,14 @@ interface BalanceHeaderProps {
     rightAction?: React.ReactNode;
     /** Spotlight target for the first-run tour — the ring itself, not the hero. */
     ringRef?: React.Ref<View>;
-    /** Per-goal daily savings reservations from deriveSafeToSpend.
-     *  Rendered as a compact collapsible pill below the ring when the total
-     *  reservedPerDay > 0 and we are on the normal safe-to-spend view (not
-     *  credit-card or stretch modes). */
+    /** Per-goal daily savings reservations from deriveSafeToSpend — used only
+     *  to NAME the single-goal case in the footnote below the ring. */
     goalReserveLines?: GoalReserveLine[];
+    /** goalReserve.appliedPerDay — the reserve ACTUALLY taken off the
+     *  allowance after the cap. Summing goalReserveLines yields the REQUESTED
+     *  figure, which over-reports whenever the cap binds and would then
+     *  contradict the ring directly above. */
+    goalReservePerDay?: number | null;
 }
 
 const BalanceHeaderImpl = ({
@@ -228,11 +236,11 @@ const BalanceHeaderImpl = ({
     rightAction,
     ringRef,
     goalReserveLines,
+    goalReservePerDay,
 }: BalanceHeaderProps) => {
     const [isBalanceHidden, setIsBalanceHidden] = useState(false);
     const [pageIdx, setPageIdx] = useState(0);
     const scrollRef = useRef<ScrollView | null>(null);
-    const [goalReserveExpanded, setGoalReserveExpanded] = useState(false);
 
     const pagerActive = safeToSpendPages != null && safeToSpendPages.length > 1;
     const pages = pagerActive ? safeToSpendPages : null;
@@ -637,71 +645,75 @@ const BalanceHeaderImpl = ({
                 hidden in balance-hidden mode, credit-card page, stretch mode,
                 and when there is nothing reserved. */}
             {(() => {
-                if (isBalanceHidden) return null;
-                if (isStretchMode) return null;
-                // Credit-card active page: the ring subtitle already changed;
-                // the goal-reserve concept belongs to the budget envelope, not
-                // to available credit.
-                if (currentKind === 'account' && current?.accountType === 'CREDIT_CARD') return null;
+                // Goal-reserve footnote. ONE centred line, no container, no
+                // chevron, no state: this is a caption on the ring above, not a
+                // second component under it. The figure is emphasised by
+                // TYPEFACE — mono-bold at the SAME tint as the prose — never by
+                // colour, per components/chat/chatTokens.ts. Mirrors the shipped
+                // progressLabel/progressFigure pair in chat/ChatHeader.tsx:184.
+                if (isBalanceHidden || isStretchMode) return null;
+                // ANY account page, not just credit cards: the reserve comes off
+                // the budget envelope, not off one account's balance-over-days
+                // figure, and an account page already renders its own centred
+                // grey footnote. Two stacked grey captions is the clutter this
+                // redesign exists to remove.
+                if (currentKind === 'account') return null;
+
                 const lines = goalReserveLines ?? [];
-                const totalReserved = lines.reduce((s, l) => s + l.reservedPerDay, 0);
-                if (totalReserved <= 0) return null;
+                // The APPLIED figure, not the sum of the lines: lines sum to the
+                // REQUESTED reserve, but when the cap binds lib/safeToSpend.ts
+                // subtracts only the clamped appliedPerDay — so summing here
+                // over-reports and contradicts the ring directly above.
+                const totalReserved = goalReservePerDay ?? lines.reduce((sum, l) => sum + l.reservedPerDay, 0);
+                if (lines.length === 0 || totalReserved <= 0) return null;
 
-                const formattedTotal = formatMoney(totalReserved, currencyCode as CurrencyCode);
+                const cc = currencyCode as CurrencyCode;
+                const money = formatMoney(totalReserved, cc);
+                // Currency-agnostic zero gate — never print "£0.00 set aside".
+                // formatMoney is Intl-backed per ISO fraction digits, so OMR's 3
+                // decimals and JPY's 0 both behave without a hardcoded epsilon.
+                if (money === formatMoney(0, cc)) return null;
+                const amount = formatIsolatedAmount('', money);
 
-                const toggleExpanded = () => {
-                    if (Platform.OS !== 'web') {
-                        LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-                    }
-                    setGoalReserveExpanded(prev => !prev);
-                };
+                // Clamp by code point BEFORE substitution: RN ellipsizes at the
+                // tail, so in a locale that puts {goal} first (tr does) tail
+                // truncation would eat the figure instead of the name.
+                const rawName = lines.length === 1 ? (lines[0].name ?? '').trim() : '';
+                const cps = Array.from(rawName);
+                const goalName = cps.length <= GOAL_NAME_MAX
+                    ? rawName
+                    : `${cps.slice(0, GOAL_NAME_MAX - 1).join('').trimEnd()}…`;
 
-                // Show at most 3 lines, sorted by reservedPerDay desc (already
-                // sorted from lib/goalReserve.ts — verify: lines.sort desc).
-                const visibleLines = lines.slice(0, 3);
-                const extraCount = lines.length - visibleLines.length;
+                // Translate the TEMPLATE, then substitute — translateUiString is
+                // source-keyed, so an already-interpolated sentence never matches
+                // a key. Deliberately no count: 2 goals and 47 goals render the
+                // same string, which keeps Arabic's dual/paucal out of a table
+                // that cannot express them.
+                const template = goalName
+                    ? translateUiString('{amount} set aside today for {goal}')
+                    : translateUiString('{amount} set aside today for your goals');
+
+                // Split the translated template so the mono span lands wherever
+                // the translator put the figure.
+                const at = template.indexOf('{amount}');
+                const head = at >= 0 ? template.slice(0, at) : '';
+                const tail = at >= 0 ? template.slice(at + '{amount}'.length) : ` ${template}`;
+                const fill = (part: string, name: string) => fillTokens(part, { '{goal}': name });
 
                 return (
-                    <View style={styles.goalReserveWrap}>
-                        <Pressable
-                            onPress={toggleExpanded}
-                            hitSlop={8}
-                            style={styles.goalReservePill}
-                            accessible={true}
-                            accessibilityRole="button"
-                            accessibilityLabel={
-                                goalReserveExpanded
-                                    ? translateUiString('Hide goal savings breakdown')
-                                    : translateUiString('Show goal savings breakdown')
-                            }
-                        >
-                            <Text style={styles.goalReservePillText}>
-                                {translateUiString('Saving')}{' '}{formattedTotal}/{translateUiString('day for your goals')}
-                            </Text>
-                            <Text style={styles.goalReserveChevron}>
-                                {goalReserveExpanded ? '▲' : '▼'}
-                            </Text>
-                        </Pressable>
-                        {goalReserveExpanded ? (
-                            <View style={styles.goalReserveLines}>
-                                {visibleLines.map(line => (
-                                    <View key={line.goalId} style={styles.goalReserveLine}>
-                                        <Text style={styles.goalReserveLineName} numberOfLines={1}>
-                                            {line.name ?? translateUiString('Goal')}
-                                        </Text>
-                                        <Text style={styles.goalReserveLineAmount}>
-                                            {formatMoney(line.reservedPerDay, currencyCode as CurrencyCode)}/{translateUiString('day')}
-                                        </Text>
-                                    </View>
-                                ))}
-                                {extraCount > 0 ? (
-                                    <Text style={styles.goalReserveMore}>
-                                        {translateUiString('and')} {extraCount} {translateUiString('more')}
-                                    </Text>
-                                ) : null}
-                            </View>
-                        ) : null}
-                    </View>
+                    <Text
+                        // Already translated above; components/Text must not take
+                        // a second lookup pass over these fragments.
+                        translate={false}
+                        style={styles.goalReserveNote}
+                        numberOfLines={2}
+                        // VoiceOver gets the unclamped name and no bidi marks.
+                        accessibilityLabel={stripIsolates(`${fill(head, rawName)}${money}${fill(tail, rawName)}`)}
+                    >
+                        {fill(head, isolateName(goalName))}
+                        <Text translate={false} style={styles.goalReserveAmount}>{amount}</Text>
+                        {fill(tail, isolateName(goalName))}
+                    </Text>
                 );
             })()}
 
@@ -968,62 +980,28 @@ const styles = StyleSheet.create({
     },
     // Goal reserve pill — compact, muted, non-alarming. Sits between the ring
     // area and the Total Balance row so it is clearly secondary information.
-    goalReserveWrap: {
+    // Goal-reserve footnote. No container by design: a caption on the ring
+    // above, not a second component under it. Margins inherited from the
+    // deleted goalReserveWrap so nothing below shifts. Emphasis on the figure
+    // is by TYPEFACE, never colour — components/chat/chatTokens.ts.
+    goalReserveNote: {
         alignSelf: 'stretch',
-        alignItems: 'center',
+        paddingHorizontal: 24,
+        marginTop: 2,
         marginBottom: 10,
-        marginTop: 2,
-    },
-    goalReservePill: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 5,
-        backgroundColor: '#1A2A24',
-        borderRadius: 20,
-        borderWidth: 1,
-        borderColor: '#1F3D30',
-        paddingHorizontal: 12,
-        paddingVertical: 5,
-    },
-    goalReservePillText: {
-        color: '#6B9E85',
-        fontSize: 11.5,
-        fontFamily: 'Inter_500Medium',
-    },
-    goalReserveChevron: {
-        color: '#6B9E85',
-        fontSize: 8,
-        lineHeight: 12,
-    },
-    goalReserveLines: {
-        alignSelf: 'stretch',
-        paddingHorizontal: 4,
-        paddingTop: 6,
-        gap: 3,
-    },
-    goalReserveLine: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        paddingVertical: 2,
-    },
-    goalReserveLineName: {
-        color: '#6B7280',
-        fontSize: 11,
-        fontFamily: 'Inter_400Regular',
-        flex: 1,
-        marginRight: 8,
-    },
-    goalReserveLineAmount: {
-        color: '#6B7280',
-        fontSize: 11,
-        fontFamily: 'Inter_500Medium',
-    },
-    goalReserveMore: {
-        color: '#4B5563',
-        fontSize: 10.5,
-        fontFamily: 'Inter_400Regular',
         textAlign: 'center',
-        marginTop: 2,
+        fontSize: 12,
+        lineHeight: 17,
+        fontFamily: 'Inter_400Regular',
+        color: C.muted,
+    },
+    // Family + colour + tracking ONLY — no fontSize/lineHeight. A nested Text
+    // with its own metrics shifts the iOS baseline and jitters the line box;
+    // mono already reads optically heavier at the same size, which IS the
+    // emphasis mechanism. Same shape as ChatHeader's progressFigure.
+    goalReserveAmount: {
+        fontFamily: MONO,
+        color: C.muted,
+        letterSpacing: -0.2,
     },
 });
