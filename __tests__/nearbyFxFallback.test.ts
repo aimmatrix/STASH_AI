@@ -22,6 +22,7 @@ import {
     fetchNearbyFxRate,
     parseErApiRate,
     parseFrankfurterRate,
+    resetFxRateCacheForTests,
 } from '../supabase/functions/gemini-proxy/nearbyFx';
 
 const FRANKFURTER = 'api.frankfurter.app';
@@ -56,6 +57,10 @@ let warnSpy: jest.SpyInstance;
 
 beforeEach(() => {
     warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    // The module caches fetched rates for 6h (fxRateCache). Every case here
+    // asserts on COLD-cache behaviour — which provider gets called, what a
+    // dual failure returns — so each starts from an empty cache.
+    resetFxRateCacheForTests();
 });
 
 afterEach(() => {
@@ -206,5 +211,30 @@ describe('fetchNearbyFxRate — input guarding', () => {
 
         await expect(fetchNearbyFxRate(' gbp ', 'eur')).resolves.toBe(1.17);
         expect(calls[0]).toContain('from=GBP&to=EUR');
+    });
+});
+
+describe('fetchNearbyFxRate — in-isolate cache', () => {
+    it('serves a repeat pair from cache without touching the network again', async () => {
+        const { calls } = mockFetchByHost({ frankfurter: () => ok({ rates: { EUR: 1.17 } }) });
+
+        await expect(fetchNearbyFxRate('GBP', 'EUR')).resolves.toBe(1.17);
+        await expect(fetchNearbyFxRate('GBP', 'EUR')).resolves.toBe(1.17);
+        // The second search of the same conversation is the whole point of the
+        // cache — one billed-latency fetch, not two.
+        expect(calls).toHaveLength(1);
+    });
+
+    it('never caches a failure — the next search retries the providers', async () => {
+        let attempts = 0;
+        mockFetchByHost({
+            frankfurter: () => { attempts++; return httpError(500); },
+            erApi: () => { attempts++; throw new Error('down'); },
+        });
+
+        await expect(fetchNearbyFxRate('GBP', 'AED')).resolves.toBeNull();
+        await expect(fetchNearbyFxRate('GBP', 'AED')).resolves.toBeNull();
+        // 2 providers x 2 calls: a transient outage must not stick for 6 hours.
+        expect(attempts).toBe(4);
     });
 });

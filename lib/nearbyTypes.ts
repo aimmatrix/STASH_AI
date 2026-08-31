@@ -23,6 +23,12 @@ export interface NearbyVenue {
     price_level: number | null;
     /** Accurate Google price range for the venue, in the venue's OWN currency. */
     price_range: { start: number; end: number | null; currency: string } | null;
+    /**
+     * Google's currentOpeningHours.openNow — true/false when Google knows, null
+     * when it doesn't (or on a pre-open-now server). Drives the card's
+     * "Open now"/"Closed" meta chip.
+     */
+    open_now: boolean | null;
     maps_uri: string | null;
 }
 
@@ -145,6 +151,8 @@ export function normalizeNearbyPlacesData(raw: any): NearbyPlacesData | null {
             rating: typeof v.rating === 'number' ? v.rating : null,
             rating_count: typeof v.rating_count === 'number' ? v.rating_count : null,
             price_level: typeof v.price_level === 'number' ? v.price_level : null,
+            // Absent on a pre-open-now server → null, and the card shows no chip.
+            open_now: typeof v.open_now === 'boolean' ? v.open_now : null,
             // A range without a real currency code can't be rendered honestly
             // ("? 6–9") — drop to null so the card shows the price-level/unknown
             // fallback instead.

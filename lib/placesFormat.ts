@@ -29,24 +29,29 @@ function symbolFor(currencyCode: string): string {
 
 /**
  * Google's 0..4 relative price-level scale rendered as repeated price-sign
- * glyphs (independent of the venue's actual currency — this is a relative
- * "cheap vs pricey" signal, not a monetary amount). Always at least one sign.
+ * glyphs (a relative "cheap vs pricey" signal, not a monetary amount). Always
+ * at least one sign. The sign is the VIEWER's own currency symbol — a
+ * level-only venue carries no currency of its own, and a hardcoded '£' read
+ * as a stated pound price to every non-GBP account. Mirrored on the server
+ * (gemini-proxy/nearby.ts::priceText) so model prose matches the card.
  */
-export function priceLevelSigns(level: number): string {
+export function priceLevelSigns(level: number, symbol: string = '£'): string {
     const count = Math.max(1, Math.round(level));
-    return '£'.repeat(count);
+    return symbol.repeat(count);
 }
 
 /**
  * Renders a venue's price for the PlacesCard row. Reads ONLY
  * venue.price_range / venue.price_level — never invents a figure.
- *   - price_range with an end   → "£6–9 typical"
+ *   - price_range with an end   → "£6–9 typical" (the venue's OWN currency)
  *   - price_range, end null     → "£6+ typical"
- *   - price_level only          → repeated price-sign glyphs (e.g. "££")
+ *   - price_level only          → repeated price-sign glyphs (e.g. "$$"),
+ *                                 using fallbackSymbol (the viewer's currency)
  *   - neither                   → i18n "Price unavailable"
  */
 export function formatVenuePrice(
     venue: Pick<NearbyVenue, 'price_range' | 'price_level'>,
+    fallbackSymbol: string = '£',
 ): string {
     const range = venue.price_range;
     if (range && typeof range.start === 'number') {
@@ -59,7 +64,7 @@ export function formatVenuePrice(
         return fillTemplate('{price} typical', { '{price}': priceSegment });
     }
     if (typeof venue.price_level === 'number') {
-        return priceLevelSigns(venue.price_level);
+        return priceLevelSigns(venue.price_level, fallbackSymbol);
     }
     return translateUiString('Price unavailable');
 }

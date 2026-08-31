@@ -657,7 +657,18 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                             },
                         );
                         // Last successful search wins the card.
-                        if (exec.places_data) atlasPlacesData = exec.places_data;
+                        if (exec.places_data) {
+                            // A second search just replaced the first one's
+                            // card — tell the model, or its prose keeps framing
+                            // venues the group can no longer see.
+                            if (atlasPlacesData) {
+                                exec.model_payload = {
+                                    ...exec.model_payload,
+                                    note: `${String(exec.model_payload.note ?? '')} NOTE: the card shown to the group now displays THIS search's venues only — frame your reply around these results and never mention the earlier search's venues.`.trim(),
+                                };
+                            }
+                            atlasPlacesData = exec.places_data;
+                        }
                         res = await chat.sendMessage([
                             { functionResponse: { name: 'find_nearby_food', response: exec.model_payload } },
                         ] as any);
@@ -1200,6 +1211,9 @@ OUTPUT (always this exact shape):
                     });
                     const chat = model.startChat({ history });
                     let budgetMealsRan = false;
+                    // Billed-call cap: at most 2 Places searches per request,
+                    // however many find_nearby_food calls the model emits.
+                    let nearbySearchCount = 0;
                     let res = await chat.sendMessage(userMessage);
                     // Cap tool rounds at 2 — one search + one refinement is plenty;
                     // anything more is the model looping.
@@ -1239,6 +1253,19 @@ OUTPUT (always this exact shape):
                                 });
                                 continue;
                             }
+                            if (nearbySearchCount >= 2) {
+                                // The round cap alone doesn't bound this: one
+                                // round can carry several find_nearby_food
+                                // calls, each a billed Enterprise-SKU request.
+                                toolResponses.push({
+                                    functionResponse: {
+                                        name: 'find_nearby_food',
+                                        response: { error: 'search_limit_reached', note: 'Nearby search limit reached for this message. Answer with the results you already have — do NOT invent venues.' },
+                                    },
+                                });
+                                continue;
+                            }
+                            nearbySearchCount++;
                             const exec = await executeNearbyFoodSearch(
                                 (call.args ?? {}) as Record<string, unknown>,
                                 nearbyReq.lat,

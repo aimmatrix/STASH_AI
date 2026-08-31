@@ -326,6 +326,7 @@ describe('useGoalChat', () => {
                 id: 'v1', name: 'Patty Place', address: null, lat: 51.5, lng: -0.1,
                 distance_m: 300, rating: 4.4, rating_count: 120, price_level: 1,
                 price_range: { start: 10, end: 15, currency: 'GBP' },
+                open_now: true,
                 maps_uri: 'https://maps.google.com/?cid=1',
             }],
             source: 'google_places' as const,

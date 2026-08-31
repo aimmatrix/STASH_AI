@@ -159,7 +159,30 @@ export function buildNearbyFx(params: {
     };
 }
 
-const FX_TIMEOUT_MS = 6000;
+// 2.5s per provider — the rate lookup sits INSIDE the user's send round trip,
+// so two hung providers at the old 6s each added ~12s of dead air to a turn.
+// A spend-cap conversion doesn't need a slow provider's answer; fail-soft to
+// the next one (or to an unconverted search) fast instead.
+const FX_TIMEOUT_MS = 2500;
+
+/**
+ * In-isolate cache of fetched rates. A lunch-budget cap doesn't need a rate
+ * fresher than a few hours, and the isolate recycles on its own anyway — this
+ * mostly saves the second and third search of the same conversation a network
+ * round trip.
+ */
+const FX_RATE_TTL_MS = 6 * 60 * 60 * 1000;
+const fxRateCache = new Map<string, { rate: number; at: number }>();
+
+/**
+ * TESTS ONLY. The cache is module-level state, so without a reset a rate
+ * fetched by one jest case leaks into the next and turns the fail-soft
+ * assertions into cache reads (GBP/AED=4.67 from the "Dubai case" satisfied
+ * them all). Production never calls this — the isolate recycling IS the reset.
+ */
+export function resetFxRateCacheForTests(): void {
+    fxRateCache.clear();
+}
 
 /** A rate is only usable if it's a real positive number. */
 function usableRate(rate: unknown): number | null {
@@ -230,13 +253,23 @@ export async function fetchNearbyFxRate(from: string, to: string): Promise<numbe
     // into a URL PATH segment where "../" would be a 3-character surprise.
     if (!/^[A-Z]{3}$/.test(f) || !/^[A-Z]{3}$/.test(t) || f === t) return null;
 
+    const cacheKey = `${f}/${t}`;
+    const cached = fxRateCache.get(cacheKey);
+    if (cached && Date.now() - cached.at <= FX_RATE_TTL_MS) return cached.rate;
+
     const primary = await fetchFxJson(`https://api.frankfurter.app/latest?from=${f}&to=${t}`, 'frankfurter');
     const primaryRate = primary ? parseFrankfurterRate(primary, t) : null;
-    if (primaryRate != null) return primaryRate;
+    if (primaryRate != null) {
+        fxRateCache.set(cacheKey, { rate: primaryRate, at: Date.now() });
+        return primaryRate;
+    }
 
     const fallback = await fetchFxJson(`https://open.er-api.com/v6/latest/${f}`, 'open.er-api');
     const fallbackRate = fallback ? parseErApiRate(fallback, t) : null;
-    if (fallbackRate != null) return fallbackRate;
+    if (fallbackRate != null) {
+        fxRateCache.set(cacheKey, { rate: fallbackRate, at: Date.now() });
+        return fallbackRate;
+    }
 
     console.warn('[gemini-proxy] nearby fx rate unavailable from both providers', { from: f, to: t });
     return null;

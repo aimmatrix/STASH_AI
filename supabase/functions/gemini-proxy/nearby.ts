@@ -29,10 +29,28 @@ export interface NearbyVenue {
     distance_m: number | null;
     rating: number | null;
     rating_count: number | null;
-    /** 0 (free) … 4 (very expensive), null when Google has no signal. */
+    /**
+     * 0 (free) … 4 (very expensive), null when Google has no signal.
+     *
+     * MEASURED 2026-08-31 (scripts/probe_places_price_coverage.mjs, 708 food
+     * venues across 8 cities): Google returned a price_level WITHOUT a
+     * price_range exactly ZERO times. A venue has real money or it has nothing.
+     * Everything downstream that treats a level as a standalone signal —
+     * priceLevelCeiling(), the `level_fit` budget bucket, priceText()'s glyph
+     * branch, lib/placesFormat.ts::priceLevelSigns — is therefore a path with no
+     * observed traffic. Kept as graceful degradation, NOT worth further
+     * investment; confirm against the "nearby price coverage" log before
+     * deleting it.
+     */
     price_level: number | null;
     /** Actual money range when Google has one — the accurate path. */
     price_range: { start: number; end: number | null; currency: string } | null;
+    /**
+     * Google's currentOpeningHours.openNow — true/false when Google knows,
+     * null when it doesn't. Mirrored in lib/nearbyTypes.ts; drives the card's
+     * "Open now"/"Closed" meta chip.
+     */
+    open_now: boolean | null;
     maps_uri: string | null;
 }
 
@@ -69,8 +87,10 @@ export interface NearbyPlacesData {
      */
     destination_label: string | null;
     /**
-     * Budget conversion into the destination's currency; null when none
-     * happened. converted_amount is the cap the venues below were filtered by.
+     * Budget conversion into the venues' own currency; null when none
+     * happened. Not destination-only: a near-me search whose venues price in a
+     * different currency than the asker's account converts too.
+     * converted_amount is the cap the venues below were filtered by.
      */
     fx: NearbyFx | null;
     /**
@@ -162,6 +182,18 @@ const MAX_VENUES = 5;
 const FETCH_TIMEOUT_MS = 6000;
 /** Sanity ceiling on a model-supplied party size — nobody books 200 covers from a group chat. */
 const MAX_PARTY_SIZE = 50;
+
+/**
+ * In-isolate TTL cache for the RAW Places venue fetch — the billed Enterprise
+ * SKU call. Keyed on the full text query + coords rounded to 3 decimals
+ * (~110 m) + radius/type/openNow. Budget arithmetic and FX are applied AFTER
+ * this layer, so a refined budget in the same conversation reuses the same
+ * venue fetch instead of re-billing it. Isolates recycle often anyway; 5
+ * minutes keeps "open now" answers honest.
+ */
+const PLACES_CACHE_TTL_MS = 5 * 60 * 1000;
+const PLACES_CACHE_MAX = 50;
+const placesCache = new Map<string, { at: number; venues: NearbyVenue[] }>();
 
 /**
  * Category inferred from the model's query. Two jobs:
@@ -285,27 +317,104 @@ function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number)
  * - No signal at all → kept only as filler when fewer than MAX_VENUES matched;
  *   the card shows "price unknown".
  */
-function budgetGroup(v: NearbyVenue, maxPrice: number | null): 'range_fit' | 'level_fit' | 'unknown' | 'over' {
+function budgetGroup(
+    v: NearbyVenue,
+    maxPrice: number | null,
+    /** From priceLevelCeiling; only consulted when maxPrice != null. */
+    levelCeiling: number | null,
+): 'range_fit' | 'level_fit' | 'unknown' | 'over' {
     if (maxPrice == null) {
         if (v.price_range) return 'range_fit';
         return v.price_level != null ? 'level_fit' : 'unknown';
     }
     if (v.price_range) return v.price_range.start <= maxPrice ? 'range_fit' : 'over';
     if (v.price_level != null) {
-        const maxLevel = maxPrice < 15 ? 1 : maxPrice < 40 ? 2 : 3;
-        return v.price_level <= maxLevel ? 'level_fit' : 'over';
+        return v.price_level <= (levelCeiling ?? 2) ? 'level_fit' : 'over';
     }
     return 'unknown';
 }
 
-function priceText(v: NearbyVenue): string {
+/**
+ * Ceiling on Google's 0–4 price_level for a venue to count as "in budget" when
+ * only a level (no real price range) is known. The old absolute constants
+ * (<15 → 1, <40 → 2) were pound/euro/dollar scale — nonsense against a cap in
+ * JPY or IDR — so, in preference order:
+ * 1. Derive thresholds from THIS venue set's own price_range distribution: the
+ *    median range-start is a currency-free proxy for what a mid-tier (level 2)
+ *    venue costs around here.
+ * 2. No usable distribution but an FX conversion ran: threshold the figure the
+ *    asker actually typed (fx.original_amount, in their own currency) rather
+ *    than the converted cap.
+ * 3. Otherwise the pound-scale constants stand. CONSTRAINT: an asker whose own
+ *    currency isn't pound-scale AND whose venue set has no price data still
+ *    gets a coarse guess — tolerable because level_fit venues only ever render
+ *    price-sign glyphs on the card, never a stated amount.
+ */
+function priceLevelCeiling(cap: number, rangeStarts: number[], fx: NearbyFx | null): number {
+    if (rangeStarts.length >= 3) {
+        const sorted = [...rangeStarts].sort((a, b) => a - b);
+        const median = sorted[Math.floor(sorted.length / 2)];
+        if (median > 0) {
+            if (cap < median * 0.75) return 1;
+            if (cap < median * 1.5) return 2;
+            return 3;
+        }
+    }
+    const reference = fx ? fx.original_amount : cap;
+    return reference < 15 ? 1 : reference < 40 ? 2 : 3;
+}
+
+/**
+ * Sign used for the price-tier glyph row ("££") in the model payload. Mirrors
+ * the client (lib/placesFormat.ts::priceLevelSigns): the viewer's own symbol,
+ * since a level-only venue carries no currency of its own. Falls back to '£'
+ * exactly like the client does.
+ */
+const CURRENCY_SIGNS: Record<string, string> = {
+    GBP: '£', USD: '$', CAD: '$', AUD: '$', NZD: '$', SGD: '$', HKD: '$', MXN: '$',
+    EUR: '€', JPY: '¥', CNY: '¥', INR: '₹', KRW: '₩', TRY: '₺', THB: '฿', PHP: '₱',
+    VND: '₫', ILS: '₪',
+};
+
+function priceText(v: NearbyVenue, fallbackSign: string): string {
     if (v.price_range) {
         const cur = v.price_range.currency;
         const end = v.price_range.end != null ? `–${v.price_range.end}` : '+';
         return `${cur} ${v.price_range.start}${end} typical`;
     }
-    if (v.price_level != null) return '£'.repeat(Math.max(v.price_level, 1)) + ' (price tier only)';
+    if (v.price_level != null) return fallbackSign.repeat(Math.max(v.price_level, 1)) + ' (price tier only)';
     return 'price unknown';
+}
+
+/**
+ * Price-data coverage for a venue set, split by which Google price field (if
+ * either) actually came back. DIAGNOSTIC ONLY — nothing in the search reads it,
+ * and removing it changes no behaviour.
+ *
+ * It exists to answer one question with real numbers rather than guesses,
+ * before anyone adds a second price source: how often does the card fall back
+ * to price-sign glyphs, or to "Price unavailable", because Google had no range?
+ *   - `range`      → real money, the accurate path (lib/placesFormat.ts renders
+ *                    "£6–9 typical") and the only one budgetGroup can fit exactly.
+ *   - `level_only` → glyphs on the card, and the coarse priceLevelCeiling
+ *                    heuristic decides budget fit.
+ *   - `none`       → "Price unavailable"; kept only as filler.
+ */
+export function summarizePriceCoverage(venues: NearbyVenue[]): {
+    total: number;
+    range: number;
+    level_only: number;
+    none: number;
+} {
+    let range = 0;
+    let levelOnly = 0;
+    let none = 0;
+    for (const v of venues) {
+        if (v.price_range) range++;
+        else if (v.price_level != null) levelOnly++;
+        else none++;
+    }
+    return { total: venues.length, range, level_only: levelOnly, none };
 }
 
 export async function executeNearbyFoodSearch(
@@ -361,6 +470,16 @@ export async function executeNearbyFoodSearch(
     const runSearch = async (
         opts: { radiusM: number | null; includedType: string | null },
     ): Promise<{ venues: NearbyVenue[] } | { error: true }> => {
+        // See PLACES_CACHE_TTL_MS — identical fetches within a conversation
+        // (a budget refinement, a second tool round) reuse the billed response.
+        const cacheKey = [
+            textQuery, lat.toFixed(3), lng.toFixed(3),
+            opts.radiusM ?? 'dest', opts.includedType ?? 'any', openNow ? 1 : 0,
+        ].join('|');
+        const cachedEntry = placesCache.get(cacheKey);
+        if (cachedEntry && Date.now() - cachedEntry.at <= PLACES_CACHE_TTL_MS) {
+            return { venues: cachedEntry.venues.map((v) => ({ ...v })) };
+        }
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
         let resp: Response;
@@ -381,6 +500,7 @@ export async function executeNearbyFoodSearch(
                         'places.userRatingCount',
                         'places.priceLevel',
                         'places.priceRange',
+                        'places.currentOpeningHours.openNow',
                         'places.googleMapsUri',
                     ].join(','),
                 },
@@ -442,6 +562,9 @@ export async function executeNearbyFoodSearch(
                         start != null && currency
                             ? { start, end, currency }
                             : null,
+                    open_now: typeof p.currentOpeningHours?.openNow === 'boolean'
+                        ? p.currentOpeningHours.openNow
+                        : null,
                     maps_uri: p.googleMapsUri ? String(p.googleMapsUri) : null,
                 };
             })
@@ -451,6 +574,11 @@ export async function executeNearbyFoodSearch(
             // every result is legitimately thousands of km away.
             .filter((v) => opts.radiusM == null || (v.distance_m ?? 0) <= opts.radiusM * 2);
 
+        if (placesCache.size >= PLACES_CACHE_MAX) {
+            const oldest = placesCache.keys().next().value;
+            if (oldest !== undefined) placesCache.delete(oldest);
+        }
+        placesCache.set(cacheKey, { at: Date.now(), venues: venues.map((v) => ({ ...v })) });
         return { venues };
     };
 
@@ -482,22 +610,26 @@ export async function executeNearbyFoodSearch(
         };
     }
 
-    // ── Destination currency conversion ──────────────────────────────────────
+    // ── Budget currency conversion ───────────────────────────────────────────
     // Order matters and is fixed: resolveNearbyBudget FIRST (per-head vs pot
     // logic is currency-agnostic), then convert that one per-person cap. Doing
     // it the other way round would divide a converted pot and drift on rounding.
     //
-    // The destination's currency comes from Google's own venue prices where it
-    // can — that's the currency the numbers we're filtering are actually in.
-    // The static map is only a fallback for a response with no price data.
+    // The venues' currency comes from Google's own price data where it can —
+    // that's the currency the numbers we're filtering are actually in. NOT
+    // destination-only: a near-me search can also return venues priced in a
+    // different currency than the asker's account (an account still set to USD
+    // while the user is in London), and filtering the raw $20 against £-priced
+    // venues silently mispriced everything. The static destination map is only
+    // a fallback for a destination response with no price data at all.
     let fx: NearbyFx | null = null;
     let fxUnavailable = false;
-    if (destination && maxPrice != null) {
+    if (maxPrice != null) {
         const fromCurrency = typeof group.askerCurrencyCode === 'string' && group.askerCurrencyCode.trim().length === 3
             ? group.askerCurrencyCode.trim().toUpperCase()
             : null;
         const venueCurrency = venues.find((v) => v.price_range?.currency)?.price_range?.currency ?? null;
-        const toCurrency = (venueCurrency ?? currencyForDestination(destination))?.toUpperCase() ?? null;
+        const toCurrency = (venueCurrency ?? (destination ? currencyForDestination(destination) : null))?.toUpperCase() ?? null;
         if (fromCurrency && toCurrency && fromCurrency !== toCurrency) {
             const rate = await fetchNearbyFxRate(fromCurrency, toCurrency);
             fx = buildNearbyFx({ fromCurrency, toCurrency, rate, originalAmount: maxPrice });
@@ -510,8 +642,15 @@ export async function executeNearbyFoodSearch(
     // card will display — the list and its own chip can never disagree.
     const filterCap = fx ? fx.converted_amount : maxPrice;
 
+    // Level-only venues threshold against the venue set's own price scale, not
+    // pound-scale constants — see priceLevelCeiling.
+    const rangeStarts = venues
+        .map((v) => v.price_range?.start)
+        .filter((s): s is number => s != null && s > 0);
+    const levelCeiling = filterCap != null ? priceLevelCeiling(filterCap, rangeStarts, fx) : null;
+
     const groups: Record<string, NearbyVenue[]> = { range_fit: [], level_fit: [], unknown: [], over: [] };
-    for (const v of venues) groups[budgetGroup(v, filterCap)].push(v);
+    for (const v of venues) groups[budgetGroup(v, filterCap, levelCeiling)].push(v);
     // Destination results keep Google's own relevance order within each price
     // band; only a near-me search has a distance to sort on.
     const byDistance = (a: NearbyVenue, b: NearbyVenue) => (a.distance_m ?? 0) - (b.distance_m ?? 0);
@@ -522,6 +661,15 @@ export async function executeNearbyFoodSearch(
     const byPriceThenDistance = (a: NearbyVenue, b: NearbyVenue) => {
         const as = a.price_range?.start ?? Number.MAX_SAFE_INTEGER;
         const bs = b.price_range?.start ?? Number.MAX_SAFE_INTEGER;
+        // Both comfortably inside the budget (starts under ~70% of the cap):
+        // the pennies between them stop mattering, so a better-rated venue
+        // wins before a marginally cheaper or nearer one.
+        const comfortCap = filterCap != null ? filterCap * 0.7 : null;
+        if (comfortCap != null && as < comfortCap && bs < comfortCap) {
+            const ar = a.rating ?? 0;
+            const br = b.rating ?? 0;
+            if (ar !== br) return br - ar;
+        }
         if (as !== bs) return as - bs;
         return (a.distance_m ?? 0) - (b.distance_m ?? 0);
     };
@@ -544,6 +692,26 @@ export async function executeNearbyFoodSearch(
         ...demoteLowRated(groups.level_fit.sort(secondarySort)),
         ...demoteLowRated(groups.unknown.sort(secondarySort)),
     ].slice(0, MAX_VENUES);
+
+    // ── Price-coverage instrumentation (diagnostic; no behaviour) ────────────
+    // One line per search so the real fallback rate is measurable from function
+    // logs instead of guessed at. Both sets matter and they differ: `pool` is
+    // every candidate Google returned in range, `shown` is the <=MAX_VENUES that
+    // reached the card — budget filtering and the low-rating demotion re-weight
+    // which venues survive, so the user-visible gap is the `shown` one.
+    // Counts only: no query text, no coordinates, no user id.
+    console.log('[gemini-proxy] nearby price coverage', {
+        pool: summarizePriceCoverage(venues),
+        shown: summarizePriceCoverage(picked),
+        // Which market this sample speaks for — Google's range coverage is not
+        // uniform across countries, so an aggregate without it means little.
+        currency: venues.find((v) => v.price_range?.currency)?.price_range?.currency ?? null,
+        is_destination: destination != null,
+        // RELAXED_RADIUS_M here means the first attempt came back empty — a
+        // sparse area, where price data is plausibly thinner too.
+        radius_m: destination ? null : radiusUsedM,
+        budgeted: maxPrice != null,
+    });
 
     // Echoed back to the model so its prose uses the SAME arithmetic the venue
     // filter used — it must never re-derive "£50 for 3" itself and land elsewhere.
@@ -578,6 +746,17 @@ export async function executeNearbyFoodSearch(
                 : {}),
         }
         : null;
+    // A near-me search can convert too (venues priced in a currency the asker's
+    // account isn't) — surface that conversion to the model at the top level,
+    // since there is no search_location block to carry it.
+    const nearMeFxPayload = !destination && fxPayload ? { conversion: fxPayload } : null;
+    // Sign for the price-tier glyph rows in the model payload — the viewer's
+    // own symbol, mirroring the card (lib/placesFormat.ts::priceLevelSigns).
+    const priceSign = group.budgetCurrencySymbol
+        ?? (typeof group.askerCurrencyCode === 'string'
+            ? CURRENCY_SIGNS[group.askerCurrencyCode.trim().toUpperCase()]
+            : undefined)
+        ?? '£';
 
     if (picked.length === 0) {
         const where = destination ? `in ${destination}` : 'nearby';
@@ -594,6 +773,7 @@ export async function executeNearbyFoodSearch(
                 venues: [],
                 ...(budgetPayload ? { budget: budgetPayload } : {}),
                 ...(destinationPayload ? { search_location: destinationPayload } : {}),
+                ...(nearMeFxPayload ?? {}),
                 note: (maxPrice != null
                     ? `No venues matched "${query}" within the budget ${where}`
                         + (partySize != null ? ` (${maxPrice} per person for ${partySize})` : '')
@@ -634,10 +814,11 @@ export async function executeNearbyFoodSearch(
                 name: v.name,
                 ...(v.distance_m != null ? { distance_m: v.distance_m } : {}),
                 rating: v.rating,
-                price: priceText(v),
+                price: priceText(v, priceSign),
             })),
             ...(budgetPayload ? { budget: budgetPayload } : {}),
             ...(destinationPayload ? { search_location: destinationPayload } : {}),
+            ...(nearMeFxPayload ?? {}),
             note:
                 'The app already shows these venues to the user as a card with exact prices. ' +
                 'Your text_reply is short framing only (you may name at most one venue). ' +
