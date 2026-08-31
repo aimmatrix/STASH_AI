@@ -200,22 +200,44 @@ export async function invokeGeminiProxy(action: string, payload: object): Promis
 
 export type AssistantPersona = 'atlas' | 'solon' | 'simulator';
 
+// The exact user-facing strings mapGeminiClientError can return. Kept as named
+// constants so the exported membership check below can never drift from the
+// mapper — getFinancialAdvice never throws, it returns one of these instead.
+const CLIENT_ERROR_TEXT = {
+    rateLimit: "I've hit a temporary limit. Give me a minute, then try again.",
+    auth: 'Session expired — please sign out and sign back in.',
+    serverConfig: 'AI service is not configured on the server. Please contact support.',
+    unavailable: "I'm temporarily unavailable. Please try again in a moment.",
+    network: "I'm having trouble connecting right now. Please check your internet or try again later.",
+} as const;
+
+export const GEMINI_CLIENT_ERROR_TEXTS: ReadonlySet<string> = new Set(Object.values(CLIENT_ERROR_TEXT));
+
+/**
+ * True when `text` is one of the friendly error strings getFinancialAdvice (via
+ * mapGeminiClientError) returns instead of throwing. Callers that cache model
+ * replies (AIWhisper) MUST check this so an error never gets cached as content.
+ */
+export function isGeminiClientErrorText(text: string): boolean {
+    return GEMINI_CLIENT_ERROR_TEXTS.has(text);
+}
+
 function mapGeminiClientError(error: unknown, personaLabel = 'Atlas'): string {
     const msg = error instanceof Error ? error.message : '';
     if (__DEV__) console.log(`[${personaLabel}] Error: ${msg}`);
     if (msg === 'RATE_LIMIT' || msg.includes('429')) {
-        return "I've hit a temporary limit. Give me a minute, then try again.";
+        return CLIENT_ERROR_TEXT.rateLimit;
     }
     if (msg === 'AUTH_ERROR') {
-        return 'Session expired — please sign out and sign back in.';
+        return CLIENT_ERROR_TEXT.auth;
     }
     if (msg === 'SERVER_CONFIG') {
-        return 'AI service is not configured on the server. Please contact support.';
+        return CLIENT_ERROR_TEXT.serverConfig;
     }
     if (msg === 'SERVICE_UNAVAILABLE') {
-        return "I'm temporarily unavailable. Please try again in a moment.";
+        return CLIENT_ERROR_TEXT.unavailable;
     }
-    return "I'm having trouble connecting right now. Please check your internet or try again later.";
+    return CLIENT_ERROR_TEXT.network;
 }
 
 export const getFinancialAdvice = async (history: any[], userContext: string, userMessage: string) => {

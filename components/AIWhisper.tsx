@@ -13,11 +13,11 @@ import { sortGoalsByPriority } from '../lib/goalPriority';
 import { Analytics } from '../lib/analytics';
 import { DEMO_AI_INSIGHT, USE_DEMO_DATA } from '../lib/demoData';
 import { hasSeenNudge, markNudgeSeen, NUDGE_KEYS } from '../lib/featureNudges';
-import { getFinancialAdvice } from '../lib/gemini_v2';
+import { getFinancialAdvice, isGeminiClientErrorText } from '../lib/gemini_v2';
 import { ensureStashProSync, getSubscriptionStatus } from '../lib/subscription';
 import { ProPaywallModal } from './ProPaywallModal';
 import { useLanguage } from '../context/LanguageContext';
-import { translateUiString } from '../lib/i18n/translationStore';
+import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 
 interface BudgetInsightCardProps {
     safeToSpend: number;
@@ -156,6 +156,25 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
     const [pulseAnim] = useState(new Animated.Value(0.3));
     const { language } = useLanguage();
     const lastForceRefreshRef = useRef(0);
+    // In-flight dedup: focus effects, realtime-driven refetches and manual
+    // refreshes can fire in bursts — only one fetchInsight runs at a time.
+    const inFlightRef = useRef(false);
+
+    // Latest props/state snapshot. The focus effect's deps are deliberately
+    // length-based (jitter fix — see the comment on useFocusEffect below), so
+    // the fetchInsight instance it invokes can be a stale closure. Everything
+    // fetchInsight needs is therefore read through this ref, refreshed on
+    // every render.
+    const latestRef = useRef({
+        safeToSpend, totalLocked, recentTransactions, currencySymbol,
+        currencyCode, monthlyBudget, weeklySpending, categoryBudgets, goals,
+        primaryIntent, userId, language, insight,
+    });
+    latestRef.current = {
+        safeToSpend, totalLocked, recentTransactions, currencySymbol,
+        currencyCode, monthlyBudget, weeklySpending, categoryBudgets, goals,
+        primaryIntent, userId, language, insight,
+    };
 
     useEffect(() => {
         if (refreshCooldownSec <= 0) return;
@@ -294,6 +313,24 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
             return;
         }
 
+        // Read the freshest props/state — this function may itself be a stale
+        // closure (see latestRef above), so nothing below reads component scope.
+        const {
+            safeToSpend, totalLocked, recentTransactions, currencySymbol,
+            currencyCode, monthlyBudget, weeklySpending, categoryBudgets, goals,
+            primaryIntent, userId, language, insight: currentInsight,
+        } = latestRef.current;
+
+        // No signed-in user → nothing to fetch and no valid cache/marker key.
+        // (Previously fell through with `userId ?? ''`, sharing keys across users.)
+        if (!userId) {
+            setLoading(false);
+            return;
+        }
+
+        if (inFlightRef.current) return;
+        inFlightRef.current = true;
+
         try {
             // Check subscription status — free users get 1 whisper per day
             const { isPro } = await getSubscriptionStatus({ forceSync: forceRefetch });
@@ -306,8 +343,10 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
             if (hour < 12) timeOfDay = 'Morning';
             else if (hour >= 18) timeOfDay = 'Evening';
 
-            // Calculate Weekly Metrics
-            const weeklyAllowance = monthlyBudget > 0 ? monthlyBudget / 4 : 0;
+            // Weekly figure from the monthly budget (true weeks-per-month, not /4).
+            // NOTE: profiles.monthly_budget INCLUDES bills, so the "% used" pace
+            // built on this is an upper bound on discretionary headroom.
+            const weeklyAllowance = monthlyBudget > 0 ? (monthlyBudget * 12) / 52 : 0;
 
             const cur = currencyCode || '';
             const cacheKey = isPro
@@ -322,6 +361,7 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                     // cached-or-nothing path rather than billing a fresh call.
                     const cachedDuringCooldown = await AsyncStorage.getItem(cacheKey);
                     if (cachedDuringCooldown) {
+                        setFetchFailed(false);
                         setInsight(cachedDuringCooldown);
                         setShowUpgradePrompt(false);
                     }
@@ -336,19 +376,20 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
             // Uses a separate key from the insight content cache so the daily cap
             // survives cache eviction and sign-out/sign-in cycles.
             if (!isPro) {
-                const alreadyFetchedToday = await hasFreeWhisperBeenFetchedToday(userId ?? '', language);
+                const alreadyFetchedToday = await hasFreeWhisperBeenFetchedToday(userId, language);
                 if (alreadyFetchedToday) {
                     // Daily cap reached. Try to serve the cached insight first.
                     const cachedInsight = await AsyncStorage.getItem(cacheKey);
                     if (cachedInsight) {
                         setInsight(cachedInsight);
-                        setShowUpgradePrompt(false);
                     } else {
                         // Cache was evicted — show the "come back tomorrow" fallback.
                         // Do NOT call Gemini.
                         setInsight('Come back tomorrow for your next insight 🌙');
-                        setShowUpgradePrompt(false);
                     }
+                    setFetchFailed(false);
+                    // That's today's read — surface the Pro upsell line + button.
+                    setShowUpgradePrompt(true);
                     setLoading(false);
                     setBackgroundLoading(false);
                     return;
@@ -360,6 +401,7 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
             const cachedInsight = await AsyncStorage.getItem(cacheKey);
 
             if (cachedInsight && !forceRefetch) {
+                setFetchFailed(false);
                 setInsight(cachedInsight);
                 setShowUpgradePrompt(false);
                 setLoading(false);
@@ -373,7 +415,7 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
 
             // Start pulse animation while loading
             startPulse();
-            if (insight) {
+            if (currentInsight) {
                 setBackgroundLoading(true);
             } else {
                 setLoading(true);
@@ -408,8 +450,9 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                 goalsContext = `Savings Goals:\n${goalLines}`;
             }
 
-            // Zero-data guard: if user has no transactions at all, show a welcome message
-            // for free users without a real onboarding goal.
+            // Zero-data guard: if user has no transactions at all, show a welcome
+            // message — any tier. With nothing to read, a Gemini call only produces
+            // generic filler.
             const hasOnlyStartingBalance =
                 recentTransactions.length === 1 &&
                 recentTransactions[0].description === 'Starting Balance';
@@ -419,14 +462,19 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
             const meaningfulIntent = isMeaningfulPrimaryIntent(primaryIntent);
             const spendingData = hasSpendingData(weeklySpending, recentTransactions, categoryBudgets);
 
-            // Only short-circuit with static welcome for free users with no real data
-            if ((hasOnlyStartingBalance || hasNoTransactions) && !isPro && !meaningfulIntent) {
+            // Short-circuit with the static welcome whenever there's no real data,
+            // regardless of tier.
+            if (hasOnlyStartingBalance || hasNoTransactions) {
                 const welcome =
                     "Start logging a few expenses — or import a bank statement — and I'll give you a useful first read.";
+                setFetchFailed(false);
                 setInsight(welcome);
                 await AsyncStorage.setItem(cacheKey, welcome);
-                // Also write the daily-fetch marker so this path is gated the same way
-                await markFreeWhisperFetched(userId ?? '', language);
+                // Free users: also write the daily-fetch marker so this path is gated
+                // the same way. Pro users skip it — their next fetch re-checks data.
+                if (!isPro) {
+                    await markFreeWhisperFetched(userId, language);
+                }
                 return;
             }
 
@@ -450,12 +498,16 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                         `;
             } else {
                 // STANDARD LOGIC
+                const lockedLine = totalLocked > 0
+                    ? `\n                            - Locked away in savings pots: ${formatMoney(totalLocked, currencyCode as CurrencyCode)}`
+                    : '';
                 const context = `
                             Role: Minimalist Auditor & Goal Coach
-                            
+
                             Context:
                             - Weekly Total Limit: ${formatMoney(weeklyAllowance, currencyCode as CurrencyCode)}
                             - Total Spent This Week: ${formatMoney(weeklySpending, currencyCode as CurrencyCode)} (${weekProgress.toFixed(0)}% used)
+                            - Safe to spend this week: ${formatMoney(safeToSpend, currencyCode as CurrencyCode)}${lockedLine}
                             - Current Day: ${dayOfWeek}
                             - Time of Day: ${timeOfDay}
                             
@@ -485,7 +537,7 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                             2. If a specific category is >80% spent and it is mid-week (Wed-Fri), call it out specifically.
                             3. If they are well under budget, suggest moving the surplus to a "Pot" or towards their HIGHEST-PRIORITY unfinished goal (the first one listed). Never suggest putting money towards, or chase them about, a LOW-priority goal.
                             4. If the user has savings goals with deadlines, occasionally give a practical tip on how much to save per week to hit their target on time.
-                            5. Keep it to exactly ONE clear sentence. A little wit is fine only when it comes naturally.
+                            5. A little wit is fine only when it comes naturally.
                             6. Use the user's currency symbol (${currencySymbol}).
                         `;
             }
@@ -499,29 +551,30 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                 timeoutPromise,
             ]);
 
-            // Cache the insight (but not error/fallback messages)
-            const isErrorResponse = !response
-                || response.includes('Time to wait')
-                || response.includes('having trouble connecting')
-                || response.includes('Rate Limit')
-                || response.includes('brain is a bit tired')
-                || response.includes('temporary limit')
-                || response.includes("couldn't refresh this one yet");
-            if (!isErrorResponse) {
-                await AsyncStorage.setItem(cacheKey, response);
-                void pruneWhisperCacheKeys(cacheKey);
-                if (forceRefetch && isPro) {
-                    lastForceRefreshRef.current = Date.now();
-                    setRefreshCooldownSec(WHISPER_REFRESH_COOLDOWN_MS / 1000);
-                }
-                // Write the persistent daily-fetch marker for free users so future
-                // fetches (including after cache eviction or re-login) are gated.
-                if (!isPro) {
-                    await markFreeWhisperFetched(userId ?? '', language);
-                }
+            // getFinancialAdvice never throws — failures come back as friendly
+            // client error strings. Exact-membership check (not substring sniffing)
+            // so an error is never cached as the day's insight and never burns the
+            // free daily marker.
+            if (!response || isGeminiClientErrorText(response)) {
+                setFetchFailed(true);
+                setInsight(response || "I couldn't refresh this one yet — try again in a moment.");
+                return;
+            }
+
+            await AsyncStorage.setItem(cacheKey, response);
+            void pruneWhisperCacheKeys(cacheKey);
+            if (forceRefetch && isPro) {
+                lastForceRefreshRef.current = Date.now();
+                setRefreshCooldownSec(WHISPER_REFRESH_COOLDOWN_MS / 1000);
+            }
+            // Write the persistent daily-fetch marker for free users so future
+            // fetches (including after cache eviction or re-login) are gated.
+            if (!isPro) {
+                await markFreeWhisperFetched(userId, language);
             }
 
             setFetchFailed(false);
+            setShowUpgradePrompt(false);
             setInsight(response);
         } catch (err: any) {
             // Fail silently to avoid spamming console with 429 errors
@@ -532,6 +585,7 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                 : "I couldn't refresh this one yet — try again in a moment."
             );
         } finally {
+            inFlightRef.current = false;
             setLoading(false);
             setBackgroundLoading(false);
             pulseAnim.stopAnimation();
