@@ -30,6 +30,15 @@ interface FeatureFlags {
      *  and safe to leave on regardless of this flag — it no-ops on any
      *  callback with no matching bank_connections row. */
     saltEdge: boolean;
+    /** Stripe Financial Connections "Connect a bank" flow. Unlike every other
+     *  provider here, this has NO browser-redirect path — Stripe's native
+     *  SDK (@stripe/stripe-react-native) renders the bank picker as a native
+     *  sheet. That means flipping this flag alone does nothing until the app
+     *  has been rebuilt with the SDK's native module linked in (an EAS/dev-
+     *  client build, not an OTA update). Server side (stripe-bank-connect,
+     *  stripe-sync-transactions) has existed since before this flag; the
+     *  gap this closes is purely client-side wiring. */
+    stripeFc: boolean;
     /** Defer the end-of-onboarding Pro paywall (PMF activation fix 2026-06-29).
      *  When true (default), a brand-new user hands straight off from onboarding
      *  into the seeded affordability AHA instead of hitting a paywall first —
@@ -51,6 +60,7 @@ const DEFAULT_FLAGS: FeatureFlags = {
     bankLinking: false,
     enableBanking: false,
     saltEdge: false,
+    stripeFc: false,
     deferOnboardingPaywall: true,
     summerChallenge: false,
 };
@@ -66,6 +76,7 @@ function resolve(): FeatureFlags {
         bankLinking: typeof raw.bankLinking === 'boolean' ? raw.bankLinking : DEFAULT_FLAGS.bankLinking,
         enableBanking: typeof raw.enableBanking === 'boolean' ? raw.enableBanking : DEFAULT_FLAGS.enableBanking,
         saltEdge: typeof raw.saltEdge === 'boolean' ? raw.saltEdge : DEFAULT_FLAGS.saltEdge,
+        stripeFc: typeof raw.stripeFc === 'boolean' ? raw.stripeFc : DEFAULT_FLAGS.stripeFc,
         deferOnboardingPaywall:
             typeof raw.deferOnboardingPaywall === 'boolean'
                 ? raw.deferOnboardingPaywall
@@ -96,6 +107,17 @@ export function isOnboardingPaywallDeferred(): boolean {
 
 export function isSaltEdgeEnabled(): boolean {
     return FLAGS.saltEdge || __DEV__;
+}
+
+// Deliberately NOT `|| __DEV__` like the other bank providers above. Those
+// are pure JS (expo-web-browser) and work in any dev client immediately.
+// Stripe Financial Connections needs @stripe/stripe-react-native's native
+// module linked in — force-true-in-dev would crash on any existing dev
+// client/simulator build made before that native rebuild happens. Flip this
+// on deliberately (app.config.js extra.featureFlags.stripeFc) only after a
+// fresh EAS/dev-client build that includes the plugin.
+export function isStripeFcEnabled(): boolean {
+    return FLAGS.stripeFc;
 }
 
 // Forced on in dev so the challenge flow is reachable in the simulator without

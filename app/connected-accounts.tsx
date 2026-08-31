@@ -47,7 +47,7 @@ import {
 import { syncEnableBanking } from '../lib/banking/enableBanking';
 import { supabase } from '../lib/supabase';
 import { confirmAction } from '../lib/webConfirm';
-import { isBankLinkingEnabled, isEnableBankingEnabled } from '../lib/featureFlags';
+import { isBankLinkingEnabled, isEnableBankingEnabled, isStripeFcEnabled } from '../lib/featureFlags';
 import { openGlobalPaywall } from '../context/ProStatusContext';
 
 const CARD_SURFACE = '#23303F';
@@ -805,6 +805,17 @@ export default function ConnectedAccountsScreen() {
                                 >
                                     <LinkIcon size={18} color={COLORS.emerald} />
                                     <Text style={styles.manualCardBtnText}>Connect a bank (Enable Banking · beta)</Text>
+                                </Pressable>
+                            ) : null}
+                            {isStripeFcEnabled() ? (
+                                <Pressable
+                                    onPress={() => router.push('/stripefc-connect' as Href)}
+                                    style={styles.manualCardBtn}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Connect a bank via Stripe (beta)"
+                                >
+                                    <LinkIcon size={18} color={COLORS.emerald} />
+                                    <Text style={styles.manualCardBtnText}>Connect a bank (Stripe · beta)</Text>
                                 </Pressable>
                             ) : null}
                             <Pressable

@@ -23,6 +23,7 @@ import 'react-native-reanimated';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { PostHogProvider } from 'posthog-react-native';
 import { posthog } from '../lib/posthog';
+import { StripeProvider } from '@stripe/stripe-react-native';
 import {
   clearQuickExpenseOpenRequest,
   requestQuickExpenseOpen,
@@ -1071,6 +1072,13 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <ErrorBoundary>
+        {/* Financial Connections renders its own native bottom sheet, so this
+            has to wrap the whole tree like GestureHandlerRootView does — it
+            isn't scoped to one screen the way a screen-local hook would be.
+            Safe to mount even before stripeFc is turned on: an empty/missing
+            publishableKey just means any Stripe SDK call would fail, and
+            isStripeFcEnabled() gates every call site from ever being reached. */}
+        <StripeProvider publishableKey={process.env.EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY ?? ''}>
         <SafeAreaProvider>
           <ThemeProvider value={DarkTheme}>
             <PostHogProvider
@@ -1121,6 +1129,7 @@ export default function RootLayout() {
             </PostHogProvider>
           </ThemeProvider>
         </SafeAreaProvider>
+        </StripeProvider>
       </ErrorBoundary>
     </GestureHandlerRootView>
   );
