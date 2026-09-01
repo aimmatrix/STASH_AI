@@ -7,7 +7,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, FileText, Lightbulb, Pencil, Sparkles } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, LayoutAnimation, Platform, ScrollView, StyleSheet, Switch, UIManager, View, findNodeHandle } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, LayoutAnimation, Platform, ScrollView, StyleSheet, Switch, UIManager, View, findNodeHandle } from 'react-native';
 import { Pressable } from '../Pressable';
 import { TextInput } from '../TextInput';
 import { Text } from '../Text';
@@ -116,6 +116,7 @@ import {
     canGoBack as canGoBackAcrossWall,
     firstPostAuthIndex,
     indexOfStepId,
+    questionProgress,
     type LumpCadence,
 } from '../../lib/onboardingSteps';
 import { clearDraft, migrateV2Draft, readDraft, writeDraft } from '../../lib/onboardingDraft';
@@ -2037,6 +2038,94 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         return true;
     };
 
+    // What's missing, in words (clarity pass 2026-09-01). Rendered above the
+    // footer whenever Continue is disabled — a faded anonymous chevron was the
+    // single biggest "what am I supposed to do now?" complaint. Mirrors
+    // isStepValid branch for branch; `scrollToEnd` marks fields that sit
+    // below the fold on the long income form so a nudge can bring them up.
+    const nextMissingHint = (): { text: string; scrollToEnd?: boolean } | null => {
+        if (step !== 'form' || isStepValid()) return null;
+        const stepField = currentStep.field ?? currentStep.id;
+        switch (currentStep.type) {
+            case 'card_selection':
+            case 'list_selection':
+                if (!formData[stepField]) return { text: 'Pick one to continue' };
+                return { text: 'Tell us a little more to continue' };
+            case 'nickname': {
+                if (!formData.age) return { text: 'Add your age to continue — the name is optional' };
+                const age = parseInt(formData.age);
+                // A birth year or junk in the age field is not an under-13.
+                if (isNaN(age) || age > 120) return { text: 'Enter your age in years' };
+                return { text: 'You need to be 13 or over to use Stash' };
+            }
+            // The wall owns its own CTAs and hides the footer button — no
+            // hint either, or an orphan line floats above an empty footer.
+            case 'signup':
+                return null;
+            case 'money_sources':
+                return { text: 'Pick at least one to continue' };
+            case 'standing':
+                if (!formData.living_situation) return { text: 'Choose where you live to continue' };
+                return { text: 'Add your overdraft limit, or untick it' };
+            case 'custom_income': {
+                const isIrregular = isIrregularFrequency(formData.pay_frequency);
+                if (incomeSources.includes('student_loan') && formData.lump_cadence === null) {
+                    return { text: 'Choose how often it lands' };
+                }
+                if (isHourlySetup) {
+                    if (isIrregular) return { text: 'Hourly pay needs a regular pay day' };
+                    if (!(rawIncomeAmount > 0)) return { text: 'Add your hourly rate' };
+                    if (!(setupAverageWeeklyHours > 0 && setupAverageWeeklyHours <= 168)) {
+                        return { text: 'Add your average weekly hours', scrollToEnd: true };
+                    }
+                } else if (!isNonSalarySetup && !isIrregular && !(rawIncomeAmount > 0)) {
+                    return { text: 'Add how much you get paid' };
+                }
+                if (!isIrregular && !(formData.next_payday instanceof Date)) {
+                    return { text: 'Pick your next payday below', scrollToEnd: true };
+                }
+                if (!(parseFloat(formData.current_balance) >= 0)) {
+                    return { text: 'Add your current balance below — 0 is fine', scrollToEnd: true };
+                }
+                return { text: 'Check the fields above to continue' };
+            }
+            case 'identity': {
+                const nickname = (formData.nickname ?? '').trim();
+                if (nickname.length < 2) return { text: 'Add a display name to continue' };
+                if (nickname.length > 30) return { text: 'Display name is too long' };
+                switch (usernameStatus.kind) {
+                    case 'empty': return { text: 'Choose a username to continue' };
+                    case 'checking': return { text: 'Checking that username…' };
+                    case 'taken': return { text: 'That username is taken — try another' };
+                    case 'reserved': return { text: 'That username isn’t available' };
+                    case 'invalid':
+                        if (usernameStatus.reason === 'too_short') return { text: 'Username is too short' };
+                        if (usernameStatus.reason === 'too_long') return { text: 'Username is too long' };
+                        return { text: 'Usernames use letters, numbers and underscores' };
+                    default: return null;
+                }
+            }
+            default:
+                return { text: 'Fill this in to continue' };
+        }
+    };
+    const footerHint = nextMissingHint();
+    // Tapping a not-yet-enabled Continue explains instead of ignoring the tap:
+    // hint turns amber for a beat, warning haptic, and the long income form
+    // scrolls to the field that's missing.
+    const [hintNudged, setHintNudged] = useState(false);
+    const hintNudgeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const nudgeMissingHint = () => {
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
+        setHintNudged(true);
+        if (footerHint) AccessibilityInfo.announceForAccessibility(footerHint.text);
+        if (hintNudgeTimer.current) clearTimeout(hintNudgeTimer.current);
+        hintNudgeTimer.current = setTimeout(() => setHintNudged(false), 1600);
+        if (footerHint?.scrollToEnd) scrollViewRef.current?.scrollToEnd({ animated: true });
+    };
+    useEffect(() => () => { if (hintNudgeTimer.current) clearTimeout(hintNudgeTimer.current); }, []);
+    const stepCounter = step === 'form' ? questionProgress(STEPS, currentStepIndex) : null;
+
     // Animate scaleX (left-anchored) instead of a width percentage: scaleX is a
     // pure GPU composite with no per-frame layout pass. The fill is a fixed
     // full-width bar revealed left-to-right.
@@ -2476,6 +2565,11 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             case 'nickname':
                 return (
                     <View style={{ gap: 28 }}>
+                        <View>
+                            <View style={styles.labelRow}>
+                                <Text style={styles.fieldLabel}>Your name</Text>
+                                <Text style={styles.labelOptionalTag}>optional</Text>
+                            </View>
                         <TextInput
                             style={styles.underlinedInput}
                             value={formData.nickname}
@@ -2487,6 +2581,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             maxLength={30}
                             accessibilityLabel="Your first name or nickname"
                         />
+                        </View>
                         {/* Age — moved here from the signup step (item 4): the
                             13+ rule gates Continue, exactly as it used to gate
                             account creation. */}
@@ -3409,8 +3504,14 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 <Animated.View style={[styles.progressBarFill, progressStyle]} />
                             </View>
                         )}
-                        {/* "Step X of N" removed (2026-08-27): the bar carries
-                            progress; a counter reads as homework. */}
+                        {/* "2 of 5" only on the question steps (2026-09-01):
+                            hook/reveal/wall steps show the bar alone, so the
+                            counter never reads as homework past the questions. */}
+                        {stepCounter && (
+                            <Text style={styles.stepText} accessibilityLabel={`Question ${stepCounter.current} of ${stepCounter.total}`}>
+                                {String(stepCounter.current)}{' of '}{String(stepCounter.total)}
+                            </Text>
+                        )}
                         {showLoginExit && (
                             <Pressable
                                 style={({ pressed }) => [styles.loginExitPill, pressed && { opacity: 0.6 }]}
@@ -3436,7 +3537,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 >
                 <ScrollView
                     ref={scrollViewRef}
-                    contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 140 }]}
+                    contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 170 }]}
                     keyboardShouldPersistTaps="handled"
                     showsVerticalScrollIndicator={false}
                 >
@@ -3508,6 +3609,14 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     paddingBottom: keyboardHeight > 0 ? 14 : insets.bottom + 20,
                     backgroundColor: '#111827',
                 }]}>
+                    {footerHint && !analyzing && !revealCrunchActive && (
+                        <Animated.View key={footerHint.text} entering={FadeIn.duration(180)} style={styles.footerHintWrap}>
+                            <Text style={[styles.footerHint, hintNudged && styles.footerHintNudged]} accessibilityLiveRegion="polite">
+                                {footerHint.text}
+                            </Text>
+                        </Animated.View>
+                    )}
+                    <View style={styles.footerRow}>
                     {!analyzing && ( // Hide back button during analysis
                         <Pressable
                             style={({ pressed }) => [
@@ -3533,21 +3642,32 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 (step === 'form' && !isStepValid()) && styles.disabledButton,
                                 pressed && styles.pressed,
                             ]}
-                            onPress={step === 'form' ? handleNext : handleFinalSave}
-                            disabled={(step === 'form' && !isStepValid()) || loading || isNavigating}
+                            // A not-yet-valid step keeps the button tappable so
+                            // the tap can explain (hint + haptic + scroll)
+                            // instead of silently doing nothing.
+                            onPress={step === 'form' ? (isStepValid() ? handleNext : nudgeMissingHint) : handleFinalSave}
+                            disabled={loading || isNavigating}
                             hitSlop={12}
                             accessibilityRole="button"
-                            accessibilityLabel={step === 'plan' ? 'Save plan' : 'Continue to next step'}
+                            accessibilityState={{ disabled: step === 'form' && !isStepValid() }}
+                            accessibilityLabel={step === 'plan' ? 'Save plan' : (currentStep.cta ?? 'Continue')}
+                            accessibilityHint={footerHint?.text}
                         >
                             {loading ? (
                                 <ActivityIndicator color="#000" />
                             ) : step === 'plan' ? (
                                 <Text style={styles.finishButtonText}>Save Plan</Text>
                             ) : (
-                                <ChevronRight size={24} color={isStepValid() ? '#000' : 'rgba(255,255,255,0.5)'} />
+                                <>
+                                    <Text style={[styles.nextButtonText, !isStepValid() && styles.nextButtonTextDisabled]}>
+                                        {currentStep.cta ?? 'Continue'}
+                                    </Text>
+                                    <ChevronRight size={20} color={isStepValid() ? '#000' : 'rgba(255,255,255,0.55)'} />
+                                </>
                             )}
                         </Pressable>
                     )}
+                    </View>
                 </View>
 
                 <KeyboardDoneBar nativeID="onboardingInput" />
@@ -3855,12 +3975,28 @@ const styles = StyleSheet.create({
         left: 0,
         right: 0,
         backgroundColor: 'rgba(0,0,0,0.9)', // Slight transparency
+        paddingHorizontal: 32,
+        paddingTop: 14,
+        paddingBottom: 40,
+    },
+    footerRow: {
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
-        paddingHorizontal: 32,
-        paddingTop: 20,
-        paddingBottom: 40,
+    },
+    footerHintWrap: {
+        alignItems: 'flex-end',
+        marginBottom: 10,
+    },
+    footerHint: {
+        color: '#9CA3AF',
+        fontSize: 13,
+        lineHeight: 18,
+        fontFamily: 'Inter_500Medium',
+        textAlign: 'right',
+    },
+    footerHintNudged: {
+        color: '#FBBF24',
     },
     navButton: {
         width: 64,
@@ -3874,7 +4010,10 @@ const styles = StyleSheet.create({
     },
     finishButton: {
         width: 'auto',
-        paddingHorizontal: 32,
+        // Explicit sides: nextButton's paddingLeft/Right would otherwise win
+        // over a shorthand paddingHorizontal in the merged style.
+        paddingLeft: 32,
+        paddingRight: 32,
     },
     finishButtonText: {
         color: '#000',
@@ -3887,6 +4026,14 @@ const styles = StyleSheet.create({
         borderColor: 'rgba(16, 185, 129, 0.35)',
     },
     nextButton: {
+        width: 'auto',
+        minWidth: 64,
+        height: 56,
+        borderRadius: 28,
+        paddingLeft: 22,
+        paddingRight: 16,
+        flexDirection: 'row',
+        gap: 6,
         backgroundColor: '#10B981',
         borderColor: '#10B981',
         shadowColor: '#10B981',
@@ -3894,6 +4041,14 @@ const styles = StyleSheet.create({
         shadowRadius: 12,
         shadowOffset: { width: 0, height: 4 },
         elevation: 6,
+    },
+    nextButtonText: {
+        color: '#000',
+        fontSize: 16,
+        fontFamily: 'Inter_700Bold',
+    },
+    nextButtonTextDisabled: {
+        color: 'rgba(255,255,255,0.55)',
     },
     disabledButton: {
         backgroundColor: 'rgba(16, 185, 129, 0.25)',
@@ -4255,6 +4410,17 @@ const styles = StyleSheet.create({
         color: '#888',
         fontFamily: 'Inter_400Regular',
         marginBottom: 12,
+    },
+    labelRow: {
+        flexDirection: 'row',
+        alignItems: 'baseline',
+        gap: 8,
+    },
+    labelOptionalTag: {
+        fontSize: 12,
+        color: '#6B7280',
+        fontFamily: 'Inter_500Medium',
+        marginBottom: 8,
     },
     usernameMuted: {
         fontSize: 13,

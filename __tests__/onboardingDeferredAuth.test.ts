@@ -24,6 +24,7 @@ import {
     readDraft,
     writeDraft,
 } from '../lib/onboardingDraft';
+import { buildOnboardingSteps, questionProgress } from '../lib/onboardingSteps';
 
 const read = (...segments: string[]) =>
     readFileSync(join(__dirname, '..', ...segments), 'utf8');
@@ -152,5 +153,39 @@ describe('phase A stays offline', () => {
         const src = read('lib', 'onboardingPreview.ts');
         expect(src).toContain('buildFallbackBudget');
         expect(src).not.toContain('generateStashBudget');
+    });
+});
+
+// ---------------------------------------------------------------------------
+// 4. NEXT-STEP CLARITY (2026-09-01) — every step names its own CTA and the
+//    "N of M" counter only ever counts the steps that ask a question, so the
+//    language step's "Five quick questions" promise stays true.
+// ---------------------------------------------------------------------------
+describe('next-step clarity contract', () => {
+    const steps = buildOnboardingSteps({ incomeSources: [], hasSession: false });
+    const qp = questionProgress;
+
+    it('counts exactly five question steps, in order', () => {
+        const questions = steps.filter((s) => s.question).map((s) => s.id);
+        expect(questions).toEqual(['focus', 'nickname', 'money_sources', 'income_details', 'standing']);
+        expect(steps[0].subtitle).toMatch(/^Five quick questions/);
+    });
+
+    it('questionProgress is null on hook/reveal/wall steps and 1-based on questions', () => {
+        const idx = (id: string) => steps.findIndex((s) => s.id === id);
+        expect(qp(steps, idx('language'))).toBeNull();
+        expect(qp(steps, idx('score_intro'))).toBeNull();
+        expect(qp(steps, idx('reveal'))).toBeNull();
+        expect(qp(steps, idx('signup'))).toBeNull();
+        expect(qp(steps, idx('focus'))).toEqual({ current: 1, total: 5 });
+        expect(qp(steps, idx('standing'))).toEqual({ current: 5, total: 5 });
+    });
+
+    it('the steps that lead somewhere surprising name the destination', () => {
+        const cta = (id: string) => steps.find((s) => s.id === id)?.cta;
+        expect(cta('standing')).toBe('Show my number');
+        expect(cta('score_tease')).toBe('Save my plan');
+        expect(cta('smart_import')).toBe('Skip for now');
+        expect(cta('identity')).toBe('Build my plan');
     });
 });

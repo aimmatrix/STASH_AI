@@ -77,100 +77,6 @@ export function OnboardingStandingStep({
 
     return (
         <View style={{ gap: 18 }}>
-            {/* Statement shortcut — pick now, analyse after signup. A statement
-                trivially fills bills/subscriptions, but the analysis edge
-                function needs a session, so picked files park in the draft
-                until the post-auth smart_import step. Manual fields below stay
-                the primary path. */}
-            <View style={{ gap: 8 }}>
-                <Pressable
-                    style={styles.statementCard}
-                    onPress={onAddStatementFile}
-                    disabled={pendingStatementFiles.length >= maxStatementFiles}
-                    accessibilityRole="button"
-                    accessibilityLabel="Add a bank statement"
-                >
-                    <FileText size={18} color={accent.light} />
-                    <View style={{ flex: 1 }}>
-                        <Text style={styles.statementTitle}>Have a bank statement?</Text>
-                        <Text style={styles.statementSub}>
-                            {pendingStatementFiles.length >= maxStatementFiles
-                                ? 'Maximum 3 statements added — we’ll crunch them right after you save your plan.'
-                                : 'Add it and Stash fills your bills for you — we’ll crunch it right after you save your plan.'}
-                        </Text>
-                    </View>
-                    {pendingStatementFiles.length < maxStatementFiles ? (
-                        <Plus size={16} color={accent.light} />
-                    ) : null}
-                </Pressable>
-                {pendingStatementFiles.map((f, i) => (
-                    <View key={`${f.name}-${i}`} style={styles.statementFileRow}>
-                        <FileText size={14} color={textToken.secondary} />
-                        <Text style={styles.statementFileName} numberOfLines={1}>{f.name}</Text>
-                        <Pressable
-                            onPress={() => onRemoveStatementFile(i)}
-                            hitSlop={10}
-                            accessibilityRole="button"
-                            accessibilityLabel={`Remove statement ${f.name}`}
-                        >
-                            <X size={16} color={textToken.secondary} />
-                        </Pressable>
-                    </View>
-                ))}
-                {pendingStatementFiles.length > 0 ? (
-                    <View style={{ gap: 6 }}>
-                        <Text style={styles.fieldLabel}>Which bank are these from?</Text>
-                        <View style={styles.inputBox}>
-                            <TextInput
-                                style={styles.inputText}
-                                value={statementBankName}
-                                onChangeText={(t) => onChange('statement_bank_name', t)}
-                                placeholder="e.g. Monzo"
-                                placeholderTextColor={textToken.muted}
-                                autoCapitalize="words"
-                                autoCorrect={false}
-                                accessibilityLabel="Bank these statements are from"
-                            />
-                        </View>
-                    </View>
-                ) : null}
-            </View>
-
-            {/* Overdraft — cushion framing, never a warning, never balance */}
-            <View style={{ gap: 8 }}>
-                <Pressable
-                    style={styles.overdraftRow}
-                    onPress={() => onChange('has_overdraft', !hasOverdraft)}
-                    accessibilityRole="checkbox"
-                    accessibilityState={{ checked: hasOverdraft }}
-                    accessibilityLabel="I have an arranged overdraft"
-                >
-                    <View style={[styles.checkbox, hasOverdraft && styles.checkboxOn]}>
-                        {hasOverdraft ? <Text style={styles.checkboxTick}>✓</Text> : null}
-                    </View>
-                    <Text style={styles.overdraftLabel}>I have an arranged overdraft</Text>
-                    {hasOverdraft ? (
-                        <View style={styles.overdraftAmountWrap}>
-                            <Text style={styles.currencyPrefix}>{currencySymbol}</Text>
-                            <TextInput
-                                style={styles.overdraftAmountInput}
-                                value={overdraftLimit}
-                                onChangeText={(t) => onChange('overdraft_limit', cleanDecimalInput(t))}
-                                keyboardType="decimal-pad"
-                                placeholder="0"
-                                placeholderTextColor={textToken.muted}
-                                accessibilityLabel="Overdraft limit"
-                            />
-                        </View>
-                    ) : null}
-                </Pressable>
-                {hasOverdraft ? (
-                    <Text style={styles.helper}>
-                        We won’t count it as money you have — just as how far it would carry you.
-                    </Text>
-                ) : null}
-            </View>
-
             {/* Living situation — inline chips, replaces the old full screen */}
             <View style={{ gap: 8 }}>
                 <Text style={styles.fieldLabel}>Where do you live?</Text>
@@ -241,6 +147,41 @@ export function OnboardingStandingStep({
                 </View>
             ) : null}
 
+            {/* Overdraft — cushion framing, never a warning, never balance */}
+            <View style={{ gap: 8 }}>
+                <Pressable
+                    style={styles.overdraftRow}
+                    onPress={() => onChange('has_overdraft', !hasOverdraft)}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: hasOverdraft }}
+                    accessibilityLabel="I have an arranged overdraft"
+                >
+                    <View style={[styles.checkbox, hasOverdraft && styles.checkboxOn]}>
+                        {hasOverdraft ? <Text style={styles.checkboxTick}>✓</Text> : null}
+                    </View>
+                    <Text style={styles.overdraftLabel}>I have an arranged overdraft</Text>
+                    {hasOverdraft ? (
+                        <View style={styles.overdraftAmountWrap}>
+                            <Text style={styles.currencyPrefix}>{currencySymbol}</Text>
+                            <TextInput
+                                style={styles.overdraftAmountInput}
+                                value={overdraftLimit}
+                                onChangeText={(t) => onChange('overdraft_limit', cleanDecimalInput(t))}
+                                keyboardType="decimal-pad"
+                                placeholder="0"
+                                placeholderTextColor={textToken.muted}
+                                accessibilityLabel="Overdraft limit"
+                            />
+                        </View>
+                    ) : null}
+                </Pressable>
+                {hasOverdraft ? (
+                    <Text style={styles.helper}>
+                        We won’t count it as money you have — just as how far it would carry you.
+                    </Text>
+                ) : null}
+            </View>
+
             {/* Up to two committed bills */}
             <View style={{ gap: 10 }}>
                 {bills.map((bill, i) => (
@@ -298,6 +239,67 @@ export function OnboardingStandingStep({
                     </Pressable>
                 ) : null}
             </View>
+            {/* Statement shortcut — LAST on the screen (2026-09-01): the
+                required answer (where you live) leads; this is the optional
+                accelerator. Pick now, analyse after signup. A statement
+                trivially fills bills/subscriptions, but the analysis edge
+                function needs a session, so picked files park in the draft
+                until the post-auth smart_import step. Manual fields below stay
+                the primary path. */}
+            <View style={{ gap: 8 }}>
+                <Pressable
+                    style={styles.statementCard}
+                    onPress={onAddStatementFile}
+                    disabled={pendingStatementFiles.length >= maxStatementFiles}
+                    accessibilityRole="button"
+                    accessibilityLabel="Add a bank statement"
+                >
+                    <FileText size={18} color={accent.light} />
+                    <View style={{ flex: 1 }}>
+                        <Text style={styles.statementTitle}>Have a bank statement?</Text>
+                        <Text style={styles.statementSub}>
+                            {pendingStatementFiles.length >= maxStatementFiles
+                                ? 'Maximum 3 statements added — we’ll crunch them right after you save your plan.'
+                                : 'Add it and Stash fills your bills for you — we’ll crunch it right after you save your plan.'}
+                        </Text>
+                    </View>
+                    {pendingStatementFiles.length < maxStatementFiles ? (
+                        <Plus size={16} color={accent.light} />
+                    ) : null}
+                </Pressable>
+                {pendingStatementFiles.map((f, i) => (
+                    <View key={`${f.name}-${i}`} style={styles.statementFileRow}>
+                        <FileText size={14} color={textToken.secondary} />
+                        <Text style={styles.statementFileName} numberOfLines={1}>{f.name}</Text>
+                        <Pressable
+                            onPress={() => onRemoveStatementFile(i)}
+                            hitSlop={10}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Remove statement ${f.name}`}
+                        >
+                            <X size={16} color={textToken.secondary} />
+                        </Pressable>
+                    </View>
+                ))}
+                {pendingStatementFiles.length > 0 ? (
+                    <View style={{ gap: 6 }}>
+                        <Text style={styles.fieldLabel}>Which bank are these from?</Text>
+                        <View style={styles.inputBox}>
+                            <TextInput
+                                style={styles.inputText}
+                                value={statementBankName}
+                                onChangeText={(t) => onChange('statement_bank_name', t)}
+                                placeholder="e.g. Monzo"
+                                placeholderTextColor={textToken.muted}
+                                autoCapitalize="words"
+                                autoCorrect={false}
+                                accessibilityLabel="Bank these statements are from"
+                            />
+                        </View>
+                    </View>
+                ) : null}
+            </View>
+
         </View>
     );
 }

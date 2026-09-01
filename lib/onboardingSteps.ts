@@ -25,6 +25,19 @@ export type OnboardingStep = {
     type: string;
     options?: string[];
     placeholder?: string;
+    /**
+     * Label on the footer's primary button. Every step names its own next
+     * move (2026-09-01 clarity pass) — an anonymous chevron was the single
+     * biggest "what happens now?" complaint. Defaults to "Continue".
+     */
+    cta?: string;
+    /**
+     * True for the steps that actually ask the user something. Drives the
+     * "2 of 5" counter beside the progress bar — display/hook steps (score
+     * intro, reveal, tease, wall) are deliberately NOT counted so the promise
+     * "five quick questions" on the language step stays honest.
+     */
+    question?: boolean;
 };
 
 /**
@@ -50,8 +63,9 @@ export function buildOnboardingSteps(ctx: {
             id: 'language',
             phase: 'pre_auth',
             title: 'Choose your language',
-            subtitle: 'Seven quick questions — no account needed yet. We’ll show you your number first.',
+            subtitle: 'Five quick questions — no account needed yet. We’ll show you your number first.',
             type: 'language_select',
+            cta: 'Continue',
         },
         {
             // The hook that carries users through the questions (item 7,
@@ -63,6 +77,7 @@ export function buildOnboardingSteps(ctx: {
             title: 'Discover your Money Score',
             subtitle: 'Answer a few quick questions and Stash scores how you handle money — with a plan to push it higher.',
             type: 'score_intro',
+            cta: 'Let’s go',
         },
         {
             id: 'focus',
@@ -71,6 +86,7 @@ export function buildOnboardingSteps(ctx: {
             title: 'What are you trying to sort?',
             subtitle: 'Pick the one that stings most. You can change it later.',
             type: 'card_selection',
+            question: true,
             options: [
                 'Make it last until payday',
                 'Stop being surprised by bills',
@@ -91,6 +107,7 @@ export function buildOnboardingSteps(ctx: {
             title: 'What should we call you?',
             subtitle: 'First name or nickname — skip it if you like. Your age tailors the advice to your life stage.',
             type: 'nickname',
+            question: true,
         },
         {
             id: 'money_sources',
@@ -98,6 +115,7 @@ export function buildOnboardingSteps(ctx: {
             title: 'How does money reach you?',
             subtitle: 'No wrong answers — pick everything that applies.',
             type: 'money_sources',
+            question: true,
         },
         {
             id: 'income_details',
@@ -105,6 +123,7 @@ export function buildOnboardingSteps(ctx: {
             title: 'When does it land, and how much?',
             subtitle: 'This helps us predict your cash flow.',
             type: 'custom_income',
+            question: true,
         },
         {
             id: 'standing',
@@ -112,6 +131,8 @@ export function buildOnboardingSteps(ctx: {
             title: 'What’s already spoken for?',
             subtitle: 'Rent is the one that decides everything. The rest you can add later.',
             type: 'standing',
+            question: true,
+            cta: 'Show my number',
         },
         {
             id: 'reveal',
@@ -119,6 +140,7 @@ export function buildOnboardingSteps(ctx: {
             title: 'Here’s your number',
             subtitle: '',
             type: 'reveal',
+            cta: 'Continue',
         },
         {
             // The activation hook (canvas 2026-08-27): the score exists, the
@@ -129,6 +151,7 @@ export function buildOnboardingSteps(ctx: {
             title: 'Your Money Score is ready',
             subtitle: 'Scored from how you handle money — with a plan to push it higher.',
             type: 'score_tease',
+            cta: 'Save my plan',
         },
         {
             id: 'signup',
@@ -147,6 +170,7 @@ export function buildOnboardingSteps(ctx: {
             title: 'Want the real numbers?',
             subtitle: 'Your plan is built from what you typed. Upload up to 3 months of bank statements (PDF or CSV) and Stash AI replaces the estimates with what actually happened.',
             type: 'smart_import_upsell',
+            cta: 'Skip for now',
         },
         {
             id: 'identity',
@@ -154,6 +178,7 @@ export function buildOnboardingSteps(ctx: {
             title: 'How should we know you?',
             subtitle: 'Pick a display name we can greet you with, and a username so friends can find you on Stash.',
             type: 'identity',
+            cta: 'Build my plan',
         },
     ];
     return steps;
@@ -183,4 +208,19 @@ export function canGoBack(steps: OnboardingStep[], index: number, hasSession: bo
     const cur = steps[index];
     if (cur?.phase === 'post_auth' && prev?.phase === 'pre_auth') return false;
     return true;
+}
+
+/**
+ * Position of `index` among the question steps, or null when the step at
+ * `index` isn't one (hook/reveal/wall steps show the bar alone).
+ */
+export function questionProgress(
+    steps: OnboardingStep[],
+    index: number,
+): { current: number; total: number } | null {
+    const step = steps[index];
+    if (!step?.question) return null;
+    const questions = steps.filter((s) => s.question);
+    const current = questions.indexOf(step) + 1;
+    return { current, total: questions.length };
 }

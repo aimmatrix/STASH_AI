@@ -40,6 +40,7 @@ import { RETENTION_TRANSLATIONS } from './retentionStrings';
 import { GAPFILL_TRANSLATIONS } from './gapfillStrings';
 import { SCAN_REVIEW_TRANSLATIONS } from './scanReviewStrings';
 import { ONBOARDING_REWARD_TRANSLATIONS } from './onboardingRewardStrings';
+import { ONBOARDING_CLARITY_TRANSLATIONS } from './onboardingClarityStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -147,6 +148,11 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // header "Log in" exit, trust lines, notification soft-ask primer.
     const onboardingReward = ONBOARDING_REWARD_TRANSLATIONS[code];
     if (onboardingReward) Object.assign(table, onboardingReward);
+
+    // 18. Onboarding next-step clarity pass (2026-09-01): footer "what's
+    // missing" hints, labelled Continue button, question counter.
+    const onboardingClarity = ONBOARDING_CLARITY_TRANSLATIONS[code];
+    if (onboardingClarity) Object.assign(table, onboardingClarity);
 
     return table;
 }
