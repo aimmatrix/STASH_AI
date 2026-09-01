@@ -11,8 +11,9 @@
 
 import * as Haptics from 'expo-haptics';
 import { useEffect, useState } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, StyleSheet, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
+import { ScreenOverlay, useScreenOverlayFrame } from './ScreenOverlay';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
 import { translateUiString } from '../lib/i18n/translationStore';
@@ -41,6 +42,7 @@ const ANSWERS: { id: PmfAnswer; label: string }[] = [
 const REASON_MAX = 280;
 
 export function PmfSurveyModal({ visible, onSubmit, onDismiss }: PmfSurveyModalProps) {
+  const overlayFrame = useScreenOverlayFrame();
   const [selected, setSelected] = useState<PmfAnswer | null>(null);
   const [reason, setReason] = useState('');
   // Guards against double-submission from rapid taps and blocks a late dismiss
@@ -74,10 +76,14 @@ export function PmfSurveyModal({ visible, onSubmit, onDismiss }: PmfSurveyModalP
   };
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={handleDismiss}>
+    // In-tree overlay, not a native Modal — see components/ScreenOverlay.tsx (dashboard freeze class).
+    <ScreenOverlay visible={visible} animationType="fade" onRequestClose={handleDismiss}>
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        // KAV measures itself relative to its parent; the overlay sits below the
+        // navigator header, so re-base it on the overlay's window origin.
+        keyboardVerticalOffset={overlayFrame.y}
       >
         <Pressable style={() => styles.backdrop} /* no press-dim: this is a modal backdrop/scrim, dimming it on tap looks wrong */ onPress={handleDismiss}>
           {/* Inner pressable swallows taps so the sheet itself doesn't dismiss. */}
@@ -148,7 +154,7 @@ export function PmfSurveyModal({ visible, onSubmit, onDismiss }: PmfSurveyModalP
           </Pressable>
         </Pressable>
       </KeyboardAvoidingView>
-    </Modal>
+    </ScreenOverlay>
   );
 }
 

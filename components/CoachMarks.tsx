@@ -1,15 +1,43 @@
 // components/CoachMarks.tsx
 //
 // A guided coach-mark walkthrough — the "show me how" tutorial. It runs AFTER
-// the first-run hero: a transparent full-screen modal dims the dashboard and
+// the first-run hero: an in-tree ScreenOverlay dims the dashboard and
 // spotlights the REAL on-screen elements one at a time, with a floating step
 // card and Next/Skip. Teaching by pointing at the actual UI beats a slideshow
 // of decontextualised text.
 //
-// Targets are measured live via measureInWindow on refs the dashboard passes in
-// (the elements render behind this transparent modal, so their window
-// coordinates line up with the overlay). Shows once per user; self-manages the
-// seen-state in AsyncStorage.
+// Zombie-window fix (2026-09): this used to be a transparent RN Modal. On iOS
+// a transparent Modal presented while the launch splash / Face ID sheet is
+// still up, or torn down across backgrounding, can be orphaned as an invisible
+// native window whose children stop painting while it keeps swallowing every
+// tap — the dashboard looks normal and is frozen. This walkthrough
+// auto-presents on the dashboard right after launch, i.e. exactly inside that
+// window, so it now renders through components/ScreenOverlay (same fix as the
+// feature tour, d5910e11). There is no native window left to orphan.
+//
+// Coordinate space: targets are still measured with measureInWindow, but an
+// in-tree overlay does NOT start at the window origin — the dashboard tab has a
+// navigator header above it and a tab bar below. The overlay measures its OWN
+// window frame (on layout, and again right before each step commits its rect)
+// and every target is translated into overlay space before it drives the hole /
+// halo / ring / card. Safe-area insets are translated the same way. An
+// unmeasurable overlay falls back to the window frame — the walkthrough is
+// never blocked on it.
+//
+// The onEnsureVisible hint is the one place the two spaces meet, and it needs
+// both halves of the distinction: a scroll DELTA is space-invariant (moving a
+// target 200px down moves it 200px down in either space), so the parent is
+// still handed WINDOW-space numbers and scrolls in window coords. The framed
+// BAND is not invariant — the overlay can only light the strip between the
+// navigator header and the tab bar. So the insets we send are the overlay's own
+// paintable band re-expressed as window insets (overlayBandAsWindowInsets):
+// header height + the top inset the overlay still owes, and tab-bar height +
+// its remaining bottom inset. Sending raw window insets instead made the
+// parent's isWellFramedRect short-circuit ("already framed, no scroll") on
+// targets tucked under the header that CoachMarks then had to reject — the tour
+// degraded to the fallback card for a target a single scroll would have fixed.
+//
+// Shows once per user; self-manages the seen-state in AsyncStorage.
 //
 // Freeze guard (2026-08): a Next tap used to measure the next target, paint a
 // dim overlay, and place the tooltip from raw coords. When that target sat
@@ -39,7 +67,6 @@ import {
     Animated,
     AppState,
     Easing,
-    Modal,
     StyleSheet,
     useWindowDimensions,
     View,
@@ -47,6 +74,7 @@ import {
 } from 'react-native';
 import Svg, { Defs, Path, RadialGradient, Rect as SvgRect, Stop } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ScreenOverlay } from './ScreenOverlay';
 import { Text } from './Text';
 import { Pressable } from './Pressable';
 import { Analytics, track } from '../lib/analytics';
@@ -55,8 +83,11 @@ import {
     SPOT_PAD,
     isUsableSpotlightRect,
     isWellFramedRect,
+    overlayBandAsWindowInsets,
+    overlaySafeInsets,
     spotlightFrame,
     spotlightHoleRadius,
+    toOverlayRect,
     tooltipTopForRect,
     type Rect,
     type SafeInsets,
@@ -118,7 +149,12 @@ export interface CoachStep {
 export interface EnsureVisibleHints {
     /** Current measured height of the step card. */
     tooltipH: number;
-    /** Safe-area insets the overlay is working inside. */
+    /**
+     * WINDOW-space insets describing the band the overlay can actually light —
+     * NOT the device safe area. Chrome the overlay sits under (header) or above
+     * (tab bar) is folded in, so the parent's own isWellFramedRect asks the same
+     * question CoachMarks will ask a moment later in overlay space.
+     */
     safe: SafeInsets;
 }
 
@@ -203,7 +239,10 @@ function roundedRectPath(x: number, y: number, w: number, h: number, radius: num
 
 /**
  * Layer 1 — the sleeping dashboard under a rich navy dim, with the spotlight
- * cut out of it.
+ * cut out of it. Sized to the OVERLAY box, not the window: as an in-tree
+ * overlay we only own the strip between the header and the tab bar, and an
+ * oversized SVG would depend on `overflow: hidden` to trim its overhang —
+ * unreliable for absolutely-positioned children on iOS Fabric.
  *
  * This used to be four absolutely-positioned dim panels around the target's
  * bounding box. Panels have square corners, so the hero ring — a circle — sat
@@ -212,13 +251,14 @@ function roundedRectPath(x: number, y: number, w: number, h: number, radius: num
  * rect, opposite winding) cuts a hole that actually follows the target's radius.
  */
 function DimWithHole({
-    screenW,
-    screenH,
+    boxW,
+    boxH,
     hole,
     radius,
 }: {
-    screenW: number;
-    screenH: number;
+    /** Overlay box size, in overlay space — NOT the window. */
+    boxW: number;
+    boxH: number;
     hole: Rect | null;
     radius: number;
 }) {
@@ -226,10 +266,10 @@ function DimWithHole({
         return <View style={[StyleSheet.absoluteFill, { backgroundColor: DIM }]} />;
     }
     const d =
-        `M0,0 H${screenW} V${screenH} H0 Z ` +
+        `M0,0 H${boxW} V${boxH} H0 Z ` +
         roundedRectPath(hole.x, hole.y, hole.w, hole.h, radius);
     return (
-        <Svg width={screenW} height={screenH} pointerEvents="none">
+        <Svg width={boxW} height={boxH} pointerEvents="none">
             <Path d={d} fill={DIM} fillRule="evenodd" />
         </Svg>
     );
@@ -310,6 +350,40 @@ export function CoachMarks({
     insetsRef.current = insets;
     const finishRef = useRef<(reason: 'completed' | 'skipped') => void>(() => {});
 
+    // The overlay's own window frame. Everything this component paints is
+    // positioned in OVERLAY space; targets arrive in WINDOW space. Until the
+    // measure lands (or if it fails) we assume the window itself, which is what
+    // a full-screen Modal gave us.
+    const overlayRef = useRef<RNView | null>(null);
+    const [overlayFrame, setOverlayFrame] = useState<Rect | null>(null);
+    const screenSizeRef = useRef({ w: screenW, h: screenH });
+    screenSizeRef.current = { w: screenW, h: screenH };
+
+    /** Measure the overlay container itself. Never rejects; never blocks. */
+    const syncOverlayFrame = useCallback(async (): Promise<Rect> => {
+        const measured = await measureNode(overlayRef.current);
+        const frame: Rect =
+            measured
+                && Number.isFinite(measured.x) && Number.isFinite(measured.y)
+                && measured.w > 0 && measured.h > 0
+                ? measured
+                : { x: 0, y: 0, w: screenSizeRef.current.w, h: screenSizeRef.current.h };
+        setOverlayFrame((prev) => (
+            prev
+                && Math.abs(prev.x - frame.x) < 0.5 && Math.abs(prev.y - frame.y) < 0.5
+                && Math.abs(prev.w - frame.w) < 0.5 && Math.abs(prev.h - frame.h) < 0.5
+                ? prev
+                : frame
+        ));
+        return frame;
+    }, []);
+
+    /** The box to lay out against — measured overlay, else the whole window. */
+    const overlayBox = useMemo<Rect>(
+        () => overlayFrame ?? { x: 0, y: 0, w: screenW, h: screenH },
+        [overlayFrame, screenW, screenH],
+    );
+
     // Motion 1 (tour open): the dim fades, then the halo blooms. Motion 2 (step
     // change): the halo fades out at the old target and blooms at the new one,
     // and the card content crossfades. Everything here is opacity/transform on
@@ -319,9 +393,15 @@ export function CoachMarks({
     const breatheAnim = useRef(new Animated.Value(1)).current;
     const cardAnim = useRef(new Animated.Value(0)).current;
 
-    const safe = useMemo<SafeInsets>(
+    /** WINDOW-space insets — what the parent needs for its own scroll maths. */
+    const windowSafe = useMemo<SafeInsets>(
         () => ({ top: insets.top, bottom: insets.bottom }),
         [insets.top, insets.bottom],
+    );
+    /** OVERLAY-space insets — what everything below lays out against. */
+    const safe = useMemo<SafeInsets>(
+        () => overlaySafeInsets(overlayBox, windowSafe, screenH),
+        [overlayBox, windowSafe, screenH],
     );
 
     const finish = useCallback((reason: 'completed' | 'skipped') => {
@@ -357,8 +437,8 @@ export function CoachMarks({
             setStepIdx(0);
             setRunning(true);
             // Stamp seen immediately. If the overlay freezes, the user force-
-            // quits, or iOS leaves a zombie Modal, the next launch must NOT
-            // replay a blocking overlay on top of the dashboard.
+            // quits, or the overlay is somehow left up, the next launch must
+            // NOT replay a blocking overlay on top of the dashboard.
             AsyncStorage.setItem(`${seenKey}_${userId}`, '1').catch(() => {});
             if (analyticsEvent) track(`${analyticsEvent}_shown`);
             else Analytics.coachWalkthroughShown();
@@ -397,10 +477,24 @@ export function CoachMarks({
             }
             const targetRef = current.targetRef;
             if (targetRef) {
+                // The parent scrolls in WINDOW coords, so the hint stays in
+                // window space — but it has to describe the band the OVERLAY
+                // can light, or the parent decides a target tucked under the
+                // header is already framed and never scrolls it out.
+                const frame = await syncOverlayFrame();
+                if (cancelled) return;
+                const winSafe: SafeInsets = {
+                    top: insetsRef.current.top,
+                    bottom: insetsRef.current.bottom,
+                };
                 try {
                     await ensureVisibleRef.current?.(targetRef, {
                         tooltipH: tooltipHRef.current,
-                        safe: { top: insetsRef.current.top, bottom: insetsRef.current.bottom },
+                        safe: overlayBandAsWindowInsets(
+                            frame,
+                            overlaySafeInsets(frame, winSafe, screenSizeRef.current.h),
+                            screenSizeRef.current.h,
+                        ),
                     });
                 } catch { /* best-effort */ }
             }
@@ -412,16 +506,30 @@ export function CoachMarks({
                 if (cancelled) return;
                 const measured = await measureNode(targetRef?.current ?? null);
                 if (cancelled) return;
-                if (!measured || !isUsableSpotlightRect(measured, screenW, screenH)) continue;
-                lastUsable = measured;
+                if (!measured) continue;
+                // Re-measure the overlay on every attempt, right before the rect
+                // is committed: both measures are async, and a header/keyboard/
+                // rotation change in between would otherwise shift every layer.
+                const frame = await syncOverlayFrame();
+                if (cancelled) return;
+                const local = toOverlayRect(measured, frame);
+                // Usable/framed are asked in OVERLAY space — a target hidden
+                // under the navigator header or the tab bar genuinely cannot be
+                // spotlit by an in-tree overlay, so it must fail these.
+                if (!isUsableSpotlightRect(local, frame.w, frame.h)) continue;
+                lastUsable = local;
                 const framed = isWellFramedRect(
-                    measured,
-                    screenH,
-                    { top: insetsRef.current.top, bottom: insetsRef.current.bottom },
+                    local,
+                    frame.h,
+                    overlaySafeInsets(
+                        frame,
+                        { top: insetsRef.current.top, bottom: insetsRef.current.bottom },
+                        screenSizeRef.current.h,
+                    ),
                     tooltipHRef.current,
                 );
                 if (framed) {
-                    setRect(measured);
+                    setRect(local);
                     return;
                 }
             }
@@ -429,9 +537,10 @@ export function CoachMarks({
         })();
 
         return () => { cancelled = true; };
-    }, [running, stepIdx, screenW, screenH]);
+    }, [running, stepIdx, screenW, screenH, syncOverlayFrame]);
 
-    const spotlight = rect && isUsableSpotlightRect(rect, screenW, screenH) ? rect : null;
+    // `rect` is already in overlay space (translated at measure time).
+    const spotlight = rect && isUsableSpotlightRect(rect, overlayBox.w, overlayBox.h) ? rect : null;
     const hasSpotlight = !!spotlight;
 
     // Motion 1/2 — the halo blooms (0.92 scale + 0 opacity → full) whenever a
@@ -497,15 +606,18 @@ export function CoachMarks({
         setTooltipH(TOOLTIP_FALLBACK_H);
     }, [stepIdx, steps.length, finish]);
 
-    // iOS leaves a transparent RN Modal in a zombie state across backgrounding:
-    // children stop painting but the window still eats every tap, so the
-    // dashboard looks normal and is frozen. Tear the overlay down on the way
-    // to background; do NOT stamp seen-state so a later cold start can retry.
+    // Belt-and-braces. The zombie-window failure this guards against belonged
+    // to the transparent RN Modal this component used to be; as an in-tree
+    // ScreenOverlay there is no native window to orphan. Tearing the tour down
+    // on the way to background is still the right hygiene — a walkthrough the
+    // user left mid-step should not be waiting for them on resume — so it
+    // stays. Seen-state is NOT stamped here, so a later cold start can retry.
     useEffect(() => {
         if (!running) return;
         const sub = AppState.addEventListener('change', (state) => {
-            // Only `background`. `inactive` fires when this Modal itself
-            // presents, and tearing down then leaves a zombie overlay.
+            // Only `background`. `inactive` fires for transient interruptions
+            // (Face ID, control centre, the notification shade) and tearing the
+            // tour down on those would kill it for no reason.
             if (state !== 'background') return;
             setRunning(false);
             onClose?.();
@@ -514,7 +626,7 @@ export function CoachMarks({
     }, [running, onClose]);
 
     // Parent cleared `active` (vault lock, navigation) — unmount immediately
-    // rather than leaving a Modal sitting above Face ID.
+    // rather than leaving a dim overlay sitting above Face ID.
     useEffect(() => {
         if (!active && running) setRunning(false);
     }, [active, running]);
@@ -536,7 +648,7 @@ export function CoachMarks({
     const sw = hole ? hole.w : 0;
     const sh = hole ? hole.h : 0;
 
-    const tooltipTop = tooltipTopForRect(spotlight, screenH, tooltipH, safe);
+    const tooltipTop = tooltipTopForRect(spotlight, overlayBox.h, tooltipH, safe);
 
     // Bloom drives scale AND opacity; the breath then modulates opacity only,
     // so the two never fight over the same value.
@@ -547,27 +659,33 @@ export function CoachMarks({
     });
 
     return (
-        <Modal
+        <ScreenOverlay
             visible
-            transparent
-            statusBarTranslucent
             animationType="fade"
-            presentationStyle="overFullScreen"
             onRequestClose={() => finish('skipped')}
+            ref={overlayRef}
         >
             {/* Default pointerEvents (auto) — the overlay MUST swallow every
                 tap, including the spotlight hole. box-none + a hole used to
                 forward presses into the dashboard (customize → edit mode, FAB
-                → transaction sheet) while Skip/Next sat off-screen. */}
-            <View style={StyleSheet.absoluteFill}>
-                {/* Layer 1 — the sleeping dashboard, under a rich navy dim. */}
+                → transaction sheet) while Skip/Next sat off-screen.
+                `overflow: hidden` is belt-and-braces for the halo, which
+                deliberately bleeds outwards past the cutout; the dim itself is
+                sized to the overlay box so it has no overhang to clip. */}
+            <View
+                style={[StyleSheet.absoluteFill, styles.clip]}
+                onLayout={() => { void syncOverlayFrame(); }}
+            >
+                {/* Layer 1 — the sleeping dashboard, under a rich navy dim. The
+                    SVG is sized to the overlay box (already overlay space), so
+                    it covers exactly what we own and overhangs nothing. */}
                 <Animated.View
                     pointerEvents="none"
                     style={[StyleSheet.absoluteFill, { opacity: dimAnim }]}
                 >
                     <DimWithHole
-                        screenW={screenW}
-                        screenH={screenH}
+                        boxW={overlayBox.w}
+                        boxH={overlayBox.h}
                         hole={hole}
                         radius={holeRadius}
                     />
@@ -621,7 +739,7 @@ export function CoachMarks({
                 <Pressable
                     onPress={() => finish('skipped')}
                     hitSlop={8}
-                    style={[styles.alwaysSkip, { top: insets.top + 42 }]}
+                    style={[styles.alwaysSkip, { top: safe.top + 42 }]}
                     accessibilityRole="button"
                     accessibilityLabel={translateUiString('Skip')}
                     testID="coach-marks-skip"
@@ -634,7 +752,7 @@ export function CoachMarks({
                 <Animated.View
                     style={[
                         styles.tooltip,
-                        { top: tooltipTop, width: screenW - 40, opacity: cardAnim },
+                        { top: tooltipTop, width: overlayBox.w - 40, opacity: cardAnim },
                     ]}
                     onLayout={(e) => {
                         const h = e.nativeEvent.layout.height;
@@ -699,7 +817,7 @@ export function CoachMarks({
                     )}
                 </Animated.View>
             </View>
-        </Modal>
+        </ScreenOverlay>
     );
 }
 
@@ -759,6 +877,9 @@ function ChipButton({
 }
 
 const styles = StyleSheet.create({
+    clip: {
+        overflow: 'hidden',
+    },
     alwaysSkip: {
         position: 'absolute',
         right: 20,

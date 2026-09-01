@@ -34,8 +34,7 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import { ArrowUpRight, X } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Modal, ScrollView, Share, StyleSheet, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ActivityIndicator, ScrollView, Share, StyleSheet, View } from 'react-native';
 import { CurrencyCode, formatMoney, formatMoneyWhole } from '../constants/Currencies';
 import { moneyFont } from '../constants/designTokens';
 import { getWeekWindow } from '../lib/budgetPeriod';
@@ -54,6 +53,7 @@ import {
     weekRangeLabel,
 } from '../lib/weeklyRecap';
 import { Pressable } from './Pressable';
+import { ScreenOverlay, useScreenOverlaySafeInsets } from './ScreenOverlay';
 import { Text } from './Text';
 
 interface Props {
@@ -88,7 +88,9 @@ function dayOfWeek(weekStart: Date, index: number): Date {
 }
 
 export function WeeklyRecapModal({ visible, onClose, userId, currencyCode }: Props) {
-    const insets = useSafeAreaInsets();
+    // Overlay-space insets: the tab bar under this overlay already consumed the
+    // home-indicator inset, so raw useSafeAreaInsets() would double-pad.
+    const insets = useScreenOverlaySafeInsets();
     const [loading, setLoading] = useState(true);
     const [data, setData] = useState<WeeklyRecapData | null>(null);
     const [weekStart, setWeekStart] = useState<Date>(() => startOfWeek());
@@ -250,7 +252,8 @@ export function WeeklyRecapModal({ visible, onClose, userId, currencyCode }: Pro
         : 52;
 
     return (
-        <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+        // In-tree overlay, not a native Modal — see components/ScreenOverlay.tsx (dashboard freeze class).
+        <ScreenOverlay visible={visible} animationType="slide" onRequestClose={onClose}>
             <View style={styles.backdrop}>
                 <Pressable
                     style={StyleSheet.absoluteFill}
@@ -555,7 +558,7 @@ export function WeeklyRecapModal({ visible, onClose, userId, currencyCode }: Pro
                     </View>
                 </View>
             </View>
-        </Modal>
+        </ScreenOverlay>
     );
 }
 

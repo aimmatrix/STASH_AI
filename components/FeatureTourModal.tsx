@@ -16,8 +16,9 @@ import {
 } from 'lucide-react-native';
 import { useIsFocused } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler, FlatList, StyleSheet, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { FlatList, StyleSheet, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { Pressable } from './Pressable';
+import { ScreenOverlay } from './ScreenOverlay';
 import type { FeatureTourMode } from '../lib/featureTour';
 import { Text } from './Text';
 
@@ -191,17 +192,6 @@ export function FeatureTourModal({ visible, mode = 'whatsnew', taxRoute = '/regi
         closeOnce('interrupted');
     }, [visible, isFocused, closeOnce]);
 
-    // RN Modal handled Android's hardware Back button for us. Preserve that
-    // user-driven dismissal now that the tour is an in-tree overlay.
-    useEffect(() => {
-        if (!visible || !isFocused) return;
-        const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-            closeOnce('skipped');
-            return true;
-        });
-        return () => sub.remove();
-    }, [visible, isFocused, closeOnce]);
-
     const handleMomentumEnd = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
         const page = Math.round(e.nativeEvent.contentOffset.x / Math.max(1, width));
         setIndex(Math.min(slides.length - 1, Math.max(0, page)));
@@ -262,11 +252,12 @@ export function FeatureTourModal({ visible, mode = 'whatsnew', taxRoute = '/regi
     if (!visible) return null;
 
     return (
-        <View
-            style={styles.container}
-            accessibilityViewIsModal
-            onAccessibilityEscape={() => closeOnce('skipped')}
+        <ScreenOverlay
+            visible
+            animationType="none"
+            onRequestClose={() => closeOnce('skipped')}
             testID="feature-tour-overlay"
+            style={styles.container}
         >
                 <View style={styles.topBar}>
                     <View style={styles.dots}>
@@ -306,15 +297,12 @@ export function FeatureTourModal({ visible, mode = 'whatsnew', taxRoute = '/regi
                         )}
                     </Pressable>
                 </View>
-        </View>
+        </ScreenOverlay>
     );
 }
 
 const styles = StyleSheet.create({
     container: {
-        ...StyleSheet.absoluteFillObject,
-        zIndex: 10_000,
-        elevation: 10_000,
         backgroundColor: '#111827',
     },
     topBar: {

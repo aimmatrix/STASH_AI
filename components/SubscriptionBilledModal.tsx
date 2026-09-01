@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
-import { Animated, Dimensions, Modal, ScrollView, StyleSheet, View } from 'react-native';
+import { Animated, Dimensions, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
+import { ScreenOverlay } from './ScreenOverlay';
 import { Text } from './Text';
 import { BilledSubscription } from '../lib/subscriptionBilling';
 
@@ -57,9 +58,9 @@ export function SubscriptionBilledModal({
     const plural = billed.length > 1;
 
     return (
-        <Modal
+        // In-tree overlay, not a native Modal — see components/ScreenOverlay.tsx (dashboard freeze class).
+        <ScreenOverlay
             visible={visible}
-            transparent
             animationType="none"
             onRequestClose={onDismiss}
         >
@@ -134,7 +135,7 @@ export function SubscriptionBilledModal({
                     </Pressable>
                 </Animated.View>
             </Animated.View>
-        </Modal>
+        </ScreenOverlay>
     );
 }
 

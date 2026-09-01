@@ -115,7 +115,7 @@ describe('FeatureTourModal dashboard freeze regression', () => {
 
         expect(component).not.toMatch(/<Modal\b/);
         expect(component).not.toContain('AppState.addEventListener');
-        expect(component).toContain('StyleSheet.absoluteFillObject');
+        expect(component).toContain("import { ScreenOverlay } from './ScreenOverlay'");
         expect(dashboard).toContain("AppState.currentState !== 'active'");
         expect(dashboard).toContain('!isFocusedRef.current');
         expect(dashboard).toContain('clearTimeout(openTimer)');

@@ -1,6 +1,7 @@
 import { Bell, X } from 'lucide-react-native';
-import { Modal, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
+import { ScreenOverlay } from './ScreenOverlay';
 import { Text } from './Text';
 
 interface Props {
@@ -19,7 +20,8 @@ interface Props {
  */
 export function NotificationPrePrompt({ visible, onEnable, onDismiss }: Props) {
     return (
-        <Modal visible={visible} transparent animationType="fade" onRequestClose={onDismiss}>
+        // In-tree overlay, not a native Modal — see components/ScreenOverlay.tsx (dashboard freeze class).
+        <ScreenOverlay visible={visible} animationType="fade" onRequestClose={onDismiss}>
             <View style={styles.backdrop}>
                 <View style={styles.card}>
                     <Pressable
@@ -71,7 +73,7 @@ export function NotificationPrePrompt({ visible, onEnable, onDismiss }: Props) {
                     </Pressable>
                 </View>
             </View>
-        </Modal>
+        </ScreenOverlay>
     );
 }
 

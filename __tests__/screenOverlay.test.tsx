@@ -1,0 +1,132 @@
+import fs from 'fs';
+import path from 'path';
+import React from 'react';
+import { act, fireEvent, render } from '@testing-library/react-native';
+import { BackHandler, Modal, Text, Pressable } from 'react-native';
+
+import { ScreenOverlay, translateSafeInsetsToFrame } from '../components/ScreenOverlay';
+
+const noop = () => {};
+
+describe('ScreenOverlay (in-tree replacement for transparent Modal)', () => {
+    let backHandler: (() => boolean) | undefined;
+
+    beforeEach(() => {
+        backHandler = undefined;
+        jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_type, listener: any) => {
+            backHandler = listener;
+            return { remove: jest.fn() } as any;
+        });
+    });
+
+    afterEach(() => {
+        jest.restoreAllMocks();
+    });
+
+    it('renders nothing while hidden — no absolute view left to swallow taps', () => {
+        const { queryByTestId, toJSON } = render(
+            <ScreenOverlay visible={false} onRequestClose={noop} testID="overlay">
+                <Text>hidden</Text>
+            </ScreenOverlay>,
+        );
+        expect(queryByTestId('overlay')).toBeNull();
+        expect(toJSON()).toBeNull();
+    });
+
+    it('renders children in-tree without a native Modal', () => {
+        const { getByText, UNSAFE_queryByType } = render(
+            <ScreenOverlay visible onRequestClose={noop} testID="overlay">
+                <Text>shown</Text>
+            </ScreenOverlay>,
+        );
+        expect(getByText('shown')).toBeTruthy();
+        expect(UNSAFE_queryByType(Modal)).toBeNull();
+    });
+
+    it('child presses still work through the overlay container', () => {
+        const onPress = jest.fn();
+        const { getByText } = render(
+            <ScreenOverlay visible onRequestClose={noop}>
+                <Pressable onPress={onPress}><Text>tap</Text></Pressable>
+            </ScreenOverlay>,
+        );
+        fireEvent.press(getByText('tap'));
+        expect(onPress).toHaveBeenCalledTimes(1);
+    });
+
+    it('hardware Back calls onRequestClose and is consumed, like Modal', () => {
+        const onRequestClose = jest.fn();
+        render(
+            <ScreenOverlay visible onRequestClose={onRequestClose}>
+                <Text>x</Text>
+            </ScreenOverlay>,
+        );
+        expect(backHandler).toBeDefined();
+        let consumed = false;
+        act(() => { consumed = backHandler!(); });
+        expect(consumed).toBe(true);
+        expect(onRequestClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not register a Back handler while hidden', () => {
+        render(<ScreenOverlay visible={false} onRequestClose={noop}><Text>x</Text></ScreenOverlay>);
+        expect(backHandler).toBeUndefined();
+    });
+});
+
+/**
+ * Regression guard for the dashboard freeze class: every prompt the dashboard
+ * auto-presents must be an in-tree overlay, never a transparent native Modal.
+ * Fails on the pre-fix source, passes once each file goes through ScreenOverlay.
+ */
+describe('dashboard auto-presented prompts never use a transparent native Modal', () => {
+    const AUTO_PRESENTED = [
+        'components/CoachMarks.tsx',
+        'components/NotificationPrePrompt.tsx',
+        'components/PmfSurveyModal.tsx',
+        'components/WeeklyRecapModal.tsx',
+        'components/SubscriptionBilledModal.tsx',
+        'components/RoastMeModal.tsx',
+        'components/FeatureTourModal.tsx',
+    ];
+
+    it.each(AUTO_PRESENTED)('%s renders through ScreenOverlay, not <Modal>', (rel) => {
+        const src = fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
+        expect(src).not.toMatch(/<Modal\b/);
+        expect(src).toMatch(/from ['"]\.\/ScreenOverlay['"]/);
+    });
+
+    it('the dashboard screen itself declares no transparent <Modal>', () => {
+        const src = fs.readFileSync(path.join(__dirname, '..', 'app/(tabs)/index.tsx'), 'utf8');
+        // For each <Modal, take its opening tag (up to the first `>` that is not
+        // part of an arrow function) and check it never carries `transparent`.
+        const blocks = src.split(/<Modal\b/).slice(1);
+        const openingTags = blocks.map((b) => b.replace(/=>/g, '=_').split('>')[0]);
+        const transparentTags = openingTags.filter((tag) => /\btransparent\b/.test(tag));
+        expect(transparentTags).toHaveLength(0);
+    });
+});
+
+describe('translateSafeInsetsToFrame (overlay-space safe insets)', () => {
+    const insets = { top: 59, bottom: 34, left: 0, right: 0 };
+    const window = { width: 402, height: 874 };
+
+    it('returns the raw insets until the overlay has been measured (Modal parity)', () => {
+        expect(translateSafeInsetsToFrame(insets, { x: 0, y: 0, width: 0, height: 0, measured: false }, window)).toEqual(insets);
+    });
+
+    it('is an identity for a window-sized overlay', () => {
+        expect(translateSafeInsetsToFrame(insets, { x: 0, y: 0, width: 402, height: 874, measured: true }, window)).toEqual(insets);
+    });
+
+    it('drops the insets that surrounding chrome already consumed', () => {
+        // Header 100pt above, tab bar 83pt below — both taller than the insets.
+        const frame = { x: 0, y: 100, width: 402, height: 874 - 100 - 83, measured: true };
+        expect(translateSafeInsetsToFrame(insets, frame, window)).toEqual({ top: 0, bottom: 0, left: 0, right: 0 });
+    });
+
+    it('keeps the remainder when chrome is thinner than the inset', () => {
+        const frame = { x: 0, y: 20, width: 402, height: 874 - 20 - 10, measured: true };
+        expect(translateSafeInsetsToFrame(insets, frame, window)).toEqual({ top: 39, bottom: 24, left: 0, right: 0 });
+    });
+});

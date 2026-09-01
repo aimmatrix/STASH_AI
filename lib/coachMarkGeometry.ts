@@ -13,6 +13,12 @@
 // now its own question — `isWellFramedRect` asks whether the padded hole AND
 // its tooltip both fit in the safe band — and `scrollYToRevealRect` centres the
 // hole+tooltip group rather than jamming the target at a fixed 120px band top.
+//
+// Overlay space (2026-09): CoachMarks is no longer a full-screen Modal, so it
+// paints inside an in-tree overlay that starts below the navigator header and
+// stops above the tab bar. `toOverlayRect` / `overlaySafeInsets` translate
+// window measurements into that box, and `overlayBandAsWindowInsets` translates
+// the box back out for the parent's scroll maths.
 
 export interface Rect {
     x: number;
@@ -48,6 +54,59 @@ function isFiniteNumber(n: number): boolean {
 
 function isFiniteRect(rect: Rect): boolean {
     return [rect.x, rect.y, rect.w, rect.h].every(isFiniteNumber);
+}
+
+/**
+ * Window-space rect → overlay-space rect. An in-tree overlay does NOT start at
+ * the window origin — a navigator header can sit above it — so its own measured
+ * origin is the offset every `measureInWindow` target has to be shifted by.
+ * A `{x: 0, y: 0}` frame reproduces the old full-screen-Modal behaviour exactly.
+ *
+ * A target measured ABOVE the overlay yields a negative `y`; that is deliberate
+ * — it is the callers' `isUsableSpotlightRect` / `isWellFramedRect` that decide
+ * such a rect cannot be lit, not this translation.
+ */
+export function toOverlayRect(rect: Rect, frame: Rect): Rect {
+    return { x: rect.x - frame.x, y: rect.y - frame.y, w: rect.w, h: rect.h };
+}
+
+/**
+ * Safe-area insets expressed in overlay space. Chrome ABOVE the overlay (the
+ * navigator header) has already consumed part of the window's top inset, and
+ * chrome BELOW it (the tab bar) part of the bottom one — the overlay only owes
+ * the remainder. With a window-sized frame this returns the insets untouched.
+ */
+export function overlaySafeInsets(frame: Rect, windowSafe: SafeInsets, screenH: number): SafeInsets {
+    const below = Math.max(0, screenH - frame.y - frame.h);
+    return {
+        top: Math.max(0, windowSafe.top - frame.y),
+        bottom: Math.max(0, windowSafe.bottom - below),
+    };
+}
+
+/**
+ * The inverse of `overlaySafeInsets`: the band the overlay can actually light,
+ * expressed as WINDOW insets.
+ *
+ * A parent that scrolls a target into view works in window coords, so it must
+ * be handed window-space insets — but the insets it needs are NOT the device's
+ * own safe area. The overlay can only paint inside its own frame, so everything
+ * above it (header + whatever top inset it still owes) and everything below it
+ * (tab bar + its remaining bottom inset) is off-limits. Feeding the raw window
+ * insets to `isWellFramedRect` instead makes the parent believe a target just
+ * under the header is already framed, so it never scrolls — and the overlay
+ * then rejects that same rect and degrades to a fallback card.
+ */
+export function overlayBandAsWindowInsets(
+    frame: Rect,
+    overlaySafe: SafeInsets,
+    screenH: number,
+): SafeInsets {
+    const below = Math.max(0, screenH - frame.y - frame.h);
+    return {
+        top: Math.max(0, frame.y + overlaySafe.top),
+        bottom: Math.max(0, below + overlaySafe.bottom),
+    };
 }
 
 /**

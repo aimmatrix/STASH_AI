@@ -13,6 +13,7 @@ import ReanimatedAnimated, { useSharedValue } from 'react-native-reanimated';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Text } from '../../components/Text';
 import { Pressable, Pressable as StashPressable } from '../../components/Pressable';
+import { ScreenOverlay } from '../../components/ScreenOverlay';
 import { DashboardCustomizeModal } from '../../components/DashboardCustomizeModal';
 import { NudgeBanner } from '../../components/NudgeBanner';
 import { PromoBanner } from '../../components/PromoBanner';
@@ -3370,9 +3371,9 @@ export default function DashboardScreen() {
           />
 
           {/* Shake-to-log promo nudge */}
-          <Modal
+          {/* In-tree overlay, not a native Modal — see components/ScreenOverlay.tsx (dashboard freeze class). */}
+          <ScreenOverlay
             visible={shakePromptVisible}
-            transparent
             animationType="fade"
             onRequestClose={() => setShakePromptVisible(false)}
           >
@@ -3402,7 +3403,7 @@ export default function DashboardScreen() {
                 <Text style={styles.nudgeManualText}>Not now</Text>
               </Pressable>
             </View>
-          </Modal>
+          </ScreenOverlay>
 
           {/* Notification permission pre-prompt */}
           <NotificationPrePrompt

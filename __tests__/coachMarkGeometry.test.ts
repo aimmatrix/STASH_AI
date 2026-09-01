@@ -5,9 +5,12 @@ import {
     clamp,
     isUsableSpotlightRect,
     isWellFramedRect,
+    overlayBandAsWindowInsets,
+    overlaySafeInsets,
     scrollYToRevealRect,
     spotlightFrame,
     spotlightHoleRadius,
+    toOverlayRect,
     tooltipTopForRect,
     type Rect,
 } from '../lib/coachMarkGeometry';
@@ -213,5 +216,135 @@ describe('clamp', () => {
         expect(clamp(5, 0, 10)).toBe(5);
         expect(clamp(-2, 0, 10)).toBe(0);
         expect(clamp(99, 0, 10)).toBe(10);
+    });
+});
+
+// The in-tree ScreenOverlay does not start at the window origin: on the
+// dashboard tab a ~96px navigator header sits above it and a ~83px tab bar
+// below. WINDOW_FRAME is the Modal-parity case; TAB_FRAME is the real one.
+const WINDOW_FRAME: Rect = { x: 0, y: 0, w: IPHONE.w, h: IPHONE.h };
+const HEADER_H = 96;
+const TABBAR_H = 83;
+const TAB_FRAME: Rect = {
+    x: 0,
+    y: HEADER_H,
+    w: IPHONE.w,
+    h: IPHONE.h - HEADER_H - TABBAR_H,
+};
+
+describe('toOverlayRect', () => {
+    it('is an identity for a window-sized frame (Modal parity)', () => {
+        expect(toOverlayRect(onScreen, WINDOW_FRAME)).toEqual(onScreen);
+        expect(toOverlayRect(fab, WINDOW_FRAME)).toEqual(fab);
+    });
+
+    it('subtracts the overlay origin for a header-offset frame', () => {
+        expect(toOverlayRect(onScreen, TAB_FRAME)).toEqual({
+            x: onScreen.x,
+            y: onScreen.y - HEADER_H,
+            w: onScreen.w,
+            h: onScreen.h,
+        });
+    });
+
+    it('subtracts a horizontal origin too', () => {
+        expect(toOverlayRect(onScreen, { x: 16, y: HEADER_H, w: 358, h: 600 })).toEqual({
+            x: onScreen.x - 16,
+            y: onScreen.y - HEADER_H,
+            w: onScreen.w,
+            h: onScreen.h,
+        });
+    });
+
+    it('yields a negative y for a target measured above the overlay top', () => {
+        // Deliberate: the CALLER rejects it via isUsableSpotlightRect rather
+        // than this translation silently clamping a target into view.
+        const local = toOverlayRect({ x: 20, y: 40, w: 350, h: 80 }, TAB_FRAME);
+        expect(local.y).toBe(40 - HEADER_H);
+        expect(local.y).toBeLessThan(0);
+        expect(isUsableSpotlightRect(local, TAB_FRAME.w, TAB_FRAME.h)).toBe(false);
+    });
+});
+
+describe('overlaySafeInsets', () => {
+    it('returns the window insets untouched for a window-sized frame', () => {
+        expect(overlaySafeInsets(WINDOW_FRAME, SAFE, IPHONE.h)).toEqual(SAFE);
+    });
+
+    it('reduces the top inset by the header the overlay sits under', () => {
+        const small = overlaySafeInsets({ x: 0, y: 20, w: IPHONE.w, h: IPHONE.h - 20 }, SAFE, IPHONE.h);
+        expect(small.top).toBe(Math.max(0, SAFE.top - 20));
+        // A header taller than the inset consumes it entirely — never negative.
+        expect(overlaySafeInsets(TAB_FRAME, SAFE, IPHONE.h).top).toBe(0);
+    });
+
+    it('reduces the bottom inset by the chrome below the overlay, clamped at 0', () => {
+        // Frame stops 20px above the window bottom: 20 of the 34px inset is
+        // already the tab bar's problem, so the overlay owes 14.
+        const partial = overlaySafeInsets({ x: 0, y: 0, w: IPHONE.w, h: IPHONE.h - 20 }, SAFE, IPHONE.h);
+        expect(partial.bottom).toBe(SAFE.bottom - 20);
+        // A full tab bar (83px) is taller than the 34px inset → 0, not negative.
+        expect(overlaySafeInsets(TAB_FRAME, SAFE, IPHONE.h).bottom).toBe(0);
+    });
+});
+
+describe('overlayBandAsWindowInsets', () => {
+    it('returns the window insets untouched for a window-sized frame', () => {
+        const band = overlayBandAsWindowInsets(
+            WINDOW_FRAME,
+            overlaySafeInsets(WINDOW_FRAME, SAFE, IPHONE.h),
+            IPHONE.h,
+        );
+        expect(band).toEqual(SAFE);
+    });
+
+    it('folds the header and the tab bar into the window insets', () => {
+        const band = overlayBandAsWindowInsets(
+            TAB_FRAME,
+            overlaySafeInsets(TAB_FRAME, SAFE, IPHONE.h),
+            IPHONE.h,
+        );
+        expect(band).toEqual({ top: HEADER_H, bottom: TABBAR_H });
+    });
+
+    it('never reports a band narrower than the chrome (round-trips the insets)', () => {
+        // The overlay still owes part of the top inset when the header is
+        // shorter than it: 20px header under a 59px inset → 20 + 39 = 59.
+        const frame: Rect = { x: 0, y: 20, w: IPHONE.w, h: IPHONE.h - 40 };
+        const band = overlayBandAsWindowInsets(
+            frame,
+            overlaySafeInsets(frame, SAFE, IPHONE.h),
+            IPHONE.h,
+        );
+        expect(band).toEqual(SAFE);
+    });
+
+    it('closes the gap that made the parent skip a scroll it owed', () => {
+        // A card sitting just under the navigator header. In WINDOW space with
+        // raw device insets the parent thinks it is framed and does not scroll…
+        const justUnderHeader: Rect = { x: 20, y: HEADER_H + 4, w: 350, h: 120 };
+        expect(isWellFramedRect(justUnderHeader, IPHONE.h, SAFE, 200)).toBe(true);
+
+        // …but the overlay can only light from y = HEADER_H down, and in overlay
+        // space the same rect is jammed against the top edge.
+        const local = toOverlayRect(justUnderHeader, TAB_FRAME);
+        const overlaySafe = overlaySafeInsets(TAB_FRAME, SAFE, IPHONE.h);
+        expect(isWellFramedRect(local, TAB_FRAME.h, overlaySafe, 200)).toBe(false);
+
+        // The band expressed as window insets makes the parent agree, so it
+        // scrolls instead of degrading the step to a fallback card.
+        const band = overlayBandAsWindowInsets(TAB_FRAME, overlaySafe, IPHONE.h);
+        expect(isWellFramedRect(justUnderHeader, IPHONE.h, band, 200)).toBe(false);
+        const next = scrollYToRevealRect(justUnderHeader, 200, IPHONE.w, IPHONE.h, {
+            safe: band,
+            tooltipH: 200,
+        });
+        expect(next).not.toBeNull();
+        const settled: Rect = { ...justUnderHeader, y: justUnderHeader.y - (next! - 200) };
+        expect(isWellFramedRect(settled, IPHONE.h, band, 200)).toBe(true);
+        // …and the overlay now accepts it in its own space.
+        expect(
+            isWellFramedRect(toOverlayRect(settled, TAB_FRAME), TAB_FRAME.h, overlaySafe, 200),
+        ).toBe(true);
     });
 });

@@ -12,8 +12,9 @@
 
 import { LinearGradient } from 'expo-linear-gradient';
 import { Flame, X } from 'lucide-react-native';
-import { Modal, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
+import { ScreenOverlay } from './ScreenOverlay';
 import { Text } from './Text';
 
 interface Props {
@@ -26,7 +27,8 @@ interface Props {
 
 export function RoastMeModal({ visible, onRoast, onDismiss }: Props) {
     return (
-        <Modal visible={visible} transparent animationType="fade" onRequestClose={onDismiss}>
+        // In-tree overlay, not a native Modal — see components/ScreenOverlay.tsx (dashboard freeze class).
+        <ScreenOverlay visible={visible} animationType="fade" onRequestClose={onDismiss}>
             <Pressable
                 style={styles.backdrop}
                 onPress={onDismiss}
@@ -81,7 +83,7 @@ export function RoastMeModal({ visible, onRoast, onDismiss }: Props) {
                     </View>
                 </View>
             </View>
-        </Modal>
+        </ScreenOverlay>
     );
 }
 
