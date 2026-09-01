@@ -99,6 +99,8 @@ import {
 } from '../../lib/username';
 import { ProPaywallModal } from '../ProPaywallModal';
 import { OnboardingLinkCardStep } from './OnboardingLinkCardStep';
+import { OnboardingNotifPrimerStep } from './OnboardingNotifPrimerStep';
+import { areNotificationsEnabled } from '../../lib/subscriptionNotifications';
 // Spending Score — the SAME components and the SAME scoring function the
 // in-app Money Scan uses, so one statement can never produce two scores.
 import { ScoreBlock } from '../score/ScoreBlock';
@@ -123,6 +125,7 @@ import { OnboardingScoreIntroStep } from './steps/OnboardingScoreIntroStep';
 import { OnboardingScoreTeaseStep } from './steps/OnboardingScoreTeaseStep';
 import { OnboardingStandingStep } from './steps/OnboardingStandingStep';
 import { OnboardingRevealStep } from './steps/OnboardingRevealStep';
+import { OnboardingRevealCrunch } from './steps/OnboardingRevealCrunch';
 
 
 // Enable LayoutAnimation on Android
@@ -663,6 +666,12 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     const [showEndPaywall, setShowEndPaywall] = useState(false);
     const [showCelebration, setShowCelebration] = useState(false);
     const [showLinkCardStep, setShowLinkCardStep] = useState(false);
+    // Notification soft-ask between the celebration and the link/paywall
+    // chain — only shown when OS permission isn't already granted.
+    const [showNotifPrimer, setShowNotifPrimer] = useState(false);
+    // The reveal's "crunching" beat (labor illusion, 2026-09-01): plays on
+    // forward entry to the reveal step, skipped on back-navigation.
+    const [revealCrunching, setRevealCrunching] = useState(false);
     const [showDatePicker, setShowDatePicker] = useState(false);
 
     const [editedBudget, setEditedBudget] = useState<StashBudgetResponse | null>(null);
@@ -768,6 +777,17 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     // Direction of the last step change so the slide animation matches:
     // forward slides in from the right, back slides in from the left.
     const navDirection = useRef<'forward' | 'back'>('forward');
+    // Arm the crunch beat whenever the reveal is entered moving forward
+    // (including a draft restore that lands directly on it — navDirection
+    // starts as 'forward'). Back-navigation shows the number immediately.
+    useEffect(() => {
+        setRevealCrunching(
+            step === 'form'
+            && STEPS[currentStepIndex]?.type === 'reveal'
+            && navDirection.current === 'forward',
+        );
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [currentStepIndex, step]);
     // Pending auto-advance after a single-choice selection. Cleared on manual
     // Next, on Back, and on unmount so it can never fire across steps.
     const autoAdvanceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -2509,10 +2529,16 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
 
             case 'reveal':
                 return revealPreview ? (
-                    <OnboardingRevealStep
-                        preview={revealPreview}
-                        currencySymbol={formData.currency_symbol}
-                    />
+                    revealCrunching ? (
+                        <OnboardingRevealCrunch onDone={() => setRevealCrunching(false)} />
+                    ) : (
+                        <Animated.View entering={FadeIn.duration(320)}>
+                            <OnboardingRevealStep
+                                preview={revealPreview}
+                                currencySymbol={formData.currency_symbol}
+                            />
+                        </Animated.View>
+                    )
                 ) : (
                     <Text style={styles.subtitle}>
                         Add a balance or some income on the earlier steps and your number appears here.
@@ -3345,6 +3371,28 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         setShowEndPaywall(true);
     };
 
+    // Where the celebration hands off once the notification soft-ask (if any)
+    // is resolved — the pre-existing link-card → paywall → complete chain.
+    const proceedAfterCelebration = () => {
+        if (isBankLinkingEnabled()) {
+            setShowLinkCardStep(true);
+        } else {
+            void proceedPastLinkStep();
+        }
+    };
+
+    // True while the reveal's crunch beat is playing (and there is actually a
+    // number to reveal afterwards — no preview means no theatre).
+    const revealCrunchActive =
+        step === 'form' && currentStep.type === 'reveal' && revealCrunching && !!revealPreview;
+
+    // "Log in" escape hatch for returning users (Cleo pattern, 2026-09-01):
+    // visible on every pre-wall step, not just the signup wall. A real
+    // navigation out of the flow — the local draft survives for anonymous
+    // users, and AuthContext discards it on a returning user's sign-in.
+    const showLoginExit =
+        step === 'form' && !user && currentStep.phase === 'pre_auth' && currentStep.type !== 'signup';
+
     return (
         <View style={styles.container}>
             <LinearGradient
@@ -3363,6 +3411,20 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         )}
                         {/* "Step X of N" removed (2026-08-27): the bar carries
                             progress; a counter reads as homework. */}
+                        {showLoginExit && (
+                            <Pressable
+                                style={({ pressed }) => [styles.loginExitPill, pressed && { opacity: 0.6 }]}
+                                onPress={() => {
+                                    try { Analytics.onboardingLoginExit({ step_id: currentStep.id }); } catch { /* best-effort */ }
+                                    router.push('/(auth)/login');
+                                }}
+                                hitSlop={10}
+                                accessibilityRole="button"
+                                accessibilityLabel="Log in to an existing account"
+                            >
+                                <Text style={styles.loginExitText}>Log in</Text>
+                            </Pressable>
+                        )}
                     </View>
                 </View>
 
@@ -3408,11 +3470,13 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 the upsell copy stops being true the moment the
                                 scan is running or done. */}
                             <Text style={styles.question}>
-                                {currentStep.type === 'smart_import_upsell' && smartImportAnalyzing
-                                    ? 'Building your Money Score'
-                                    : currentStep.type === 'smart_import_upsell' && smartImportDone
-                                        ? 'Here’s what we found'
-                                        : currentStep.title}
+                                {revealCrunchActive
+                                    ? 'Crunching your numbers…'
+                                    : currentStep.type === 'smart_import_upsell' && smartImportAnalyzing
+                                        ? 'Building your Money Score'
+                                        : currentStep.type === 'smart_import_upsell' && smartImportDone
+                                            ? 'Here’s what we found'
+                                            : currentStep.title}
                             </Text>
                             <Text style={styles.subtitle}>
                                 {currentStep.type === 'smart_import_upsell' && smartImportAnalyzing
@@ -3460,7 +3524,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         </Pressable>
                     )}
 
-                    {!analyzing && (step === 'form' || aiBudget) && currentStep.type !== 'signup' && (
+                    {!analyzing && !revealCrunchActive && (step === 'form' || aiBudget) && currentStep.type !== 'signup' && (
                         <Pressable
                             style={({ pressed }) => [
                                 styles.navButton,
@@ -3495,14 +3559,28 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         name={(formData.nickname ?? '').trim() || undefined}
                         onDone={() => {
                             setShowCelebration(false);
-                            if (isBankLinkingEnabled()) {
-                                setShowLinkCardStep(true);
-                            } else {
-                                void proceedPastLinkStep();
-                            }
+                            // Notification soft-ask first (Cleo pattern) — but
+                            // only when OS permission isn't already granted;
+                            // any check failure skips straight to the chain.
+                            areNotificationsEnabled()
+                                .then((enabled) => {
+                                    if (enabled) proceedAfterCelebration();
+                                    else setShowNotifPrimer(true);
+                                })
+                                .catch(() => proceedAfterCelebration());
                         }}
                     />
                 )}
+
+                {/* Notification soft-ask — a benefit demo of the payday nudge
+                    before the one-shot OS dialog. Skipping continues the chain. */}
+                <OnboardingNotifPrimerStep
+                    visible={showNotifPrimer}
+                    onFinish={() => {
+                        setShowNotifPrimer(false);
+                        proceedAfterCelebration();
+                    }}
+                />
 
                 {/* Link-card interstitial — runs BEFORE the paywall so the
                     user lands in the dashboard with real transactions and a
@@ -3551,14 +3629,29 @@ const styles = StyleSheet.create({
         marginBottom: 24,
     },
     headerTop: {
-        flexDirection: 'column',
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
     },
     progressBarBg: {
         height: 6,
         backgroundColor: '#1F2937',
         borderRadius: 3,
         overflow: 'hidden',
-        width: '100%',
+        flex: 1,
+    },
+    loginExitPill: {
+        paddingHorizontal: 12,
+        paddingVertical: 5,
+        borderRadius: 999,
+        borderWidth: 1,
+        borderColor: '#374151',
+    },
+    loginExitText: {
+        color: '#9CA3AF',
+        fontSize: 12,
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
     },
     progressBarFill: {
         height: '100%',

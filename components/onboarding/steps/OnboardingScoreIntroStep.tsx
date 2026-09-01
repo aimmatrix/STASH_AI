@@ -69,9 +69,16 @@ export function OnboardingScoreIntroStep() {
                 ))}
             </View>
 
-            <Text style={styles.footnote}>
-                A few questions is all it takes.
-            </Text>
+            <View style={styles.footnoteWrap}>
+                <Text style={styles.footnote}>
+                    A few questions is all it takes.
+                </Text>
+                {/* Reason-giving up front (Cleo pattern, 2026-09-01): honest —
+                    phase A is offline by contract, nothing is sent anywhere. */}
+                <Text style={styles.footnote}>
+                    Answer freely — nothing leaves this phone until you choose to save.
+                </Text>
+            </View>
         </View>
     );
 }
@@ -134,6 +141,10 @@ const styles = StyleSheet.create({
         fontSize: 12,
         color: textToken.secondary,
         textAlign: 'right',
+    },
+    footnoteWrap: {
+        gap: 4,
+        paddingHorizontal: 12,
     },
     footnote: {
         fontSize: 12.5,

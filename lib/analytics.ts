@@ -115,6 +115,14 @@ export const Analytics = {
   signupPromptViewed: () => track('signup_prompt_viewed', { flow_version: 'v5_deferred_auth' }),
   signupMethodSelected: (props: { method: 'email' | 'apple' | 'google' }) =>
     track('signup_method_selected', { ...props, flow_version: 'v5_deferred_auth' }),
+  // Returning user bailed out of the anonymous flow via the header "Log in"
+  // pill (2026-09-01) — distinct from the signup step's own login link.
+  onboardingLoginExit: (props: { step_id: string }) =>
+    track('onboarding_login_exit', { ...props, flow_version: 'v5_deferred_auth' }),
+  // Notification soft-ask after the save celebration: `allowed` = tapped
+  // "Notify me", `granted` = the OS dialog actually granted permission.
+  onboardingNotifPrimer: (props: { allowed: boolean; granted: boolean }) =>
+    track('onboarding_notif_primer', { ...props, flow_version: 'v5_deferred_auth' }),
 
   // Income mode — `surface` is where the change was made ('onboarding' | 'profile' | 'catch_up_card').
   incomeModeChanged: (props: { from: string; to: string; surface: string }) =>

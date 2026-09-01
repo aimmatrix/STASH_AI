@@ -330,6 +330,16 @@ export function OnboardingSignupStep({
             >
                 Already have an account? <Text style={styles.loginLinkAccent}>Log in</Text>
             </Text>
+
+            {/* Honest trust line (2026-09-01) — with zero App Store ratings a
+                stars-and-user-counts block would be fiction; the offline
+                phase-A contract is the real trust story, so tell it. */}
+            <View style={styles.trustRow}>
+                <Lock size={12} color={textToken.muted} />
+                <Text style={styles.trustText}>
+                    Until you save, your answers live only on this phone.
+                </Text>
+            </View>
         </View>
     );
 }
@@ -364,4 +374,12 @@ const styles = StyleSheet.create({
     keepSub: { fontSize: 12, lineHeight: 17, color: textToken.secondary },
     loginLink: { textAlign: 'center', fontSize: 13, lineHeight: 18, color: textToken.muted, paddingVertical: 4 },
     loginLinkAccent: { color: accent.light, fontWeight: '600' },
+    trustRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 6,
+        marginTop: 2,
+    },
+    trustText: { fontSize: 12, lineHeight: 17, color: textToken.muted, textAlign: 'center' },
 });
