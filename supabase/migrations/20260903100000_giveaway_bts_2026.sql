@@ -1,0 +1,432 @@
+-- ============================================================================
+-- Back-to-school MacBook Neo giveaway (docs/GIVEAWAY_BTS_2026.md)
+-- ============================================================================
+-- ADDITIVE ONLY. Ships with giveaway_config.active = 'false' so applying this
+-- migration changes nothing user-visible: the transaction trigger short-circuits
+-- on the kill switch, the edge function returns {active:false}, and no client
+-- role can write any of these tables.
+--
+-- Mechanics (all tunable in giveaway_config, no build needed):
+--   entry            +2  once, when the user picks a colour (giveaway_enter)
+--   daily_log        +1  per local calendar day with a user-logged transaction
+--   referral_day     +1  to the referrer for each of a referred friend's first
+--                        N (5) logged days, capped per referrer
+--   adjustment       ±n  founder review only
+-- Winner = weighted draw, one ticket per point (giveaway_pick_winner), over
+-- entries that are not excluded and meet min_age. Referral points earned from
+-- an EXCLUDED friend are voided at read time (giveaway_scores) — no ledger
+-- surgery needed when a fake account is caught.
+--
+-- Scores are written ONLY by this trigger and the service-role RPCs. Clients
+-- read their own ledger rows and the harmless columns of their own entry.
+-- ============================================================================
+
+-- ---------------------------------------------------------------------------
+-- 1. Config (kill switch + every tunable)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.giveaway_config (
+    key        TEXT PRIMARY KEY,
+    value      JSONB NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE public.giveaway_config ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.giveaway_config FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.giveaway_config TO authenticated;
+DROP POLICY IF EXISTS giveaway_config_select ON public.giveaway_config;
+CREATE POLICY giveaway_config_select ON public.giveaway_config
+    FOR SELECT TO authenticated USING (true);
+-- No write policies: service role / SQL editor only.
+
+INSERT INTO public.giveaway_config (key, value) VALUES
+    ('active',                  'false'),
+    ('starts_at',               '"2026-09-14T00:00:00Z"'),
+    ('ends_at',                 '"2026-10-12T00:00:00Z"'),
+    ('prize',                   '"MacBook Neo"'),
+    ('colours',                 '["silver","blush","indigo","citrus"]'),
+    ('entry_points',            '2'),
+    ('daily_points',            '1'),
+    ('referral_day_points',     '1'),
+    ('referral_days',           '5'),
+    ('referral_points_cap',     '50'),
+    ('min_age',                 '16'),
+    ('risk_review_threshold',   '40'),
+    ('risk_exclude_threshold',  '70')
+ON CONFLICT (key) DO NOTHING;
+
+-- ---------------------------------------------------------------------------
+-- 2. Entries — one row per entered user. Risk columns are server-only.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.giveaway_entries (
+    user_id             UUID PRIMARY KEY REFERENCES public.profiles(id) ON DELETE CASCADE,
+    colour              TEXT NOT NULL CHECK (colour IN ('silver', 'blush', 'indigo', 'citrus')),
+    entered_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    tos_accepted_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    -- computed by the giveaway edge fn (see _shared/giveawayRisk.ts)
+    risk_score          INT NOT NULL DEFAULT 0 CHECK (risk_score BETWEEN 0 AND 100),
+    risk_level          TEXT NOT NULL DEFAULT 'ok' CHECK (risk_level IN ('ok', 'review', 'excluded')),
+    risk_reasons        JSONB NOT NULL DEFAULT '[]'::jsonb,
+    risk_computed_at    TIMESTAMPTZ,
+    -- founder override; wins over risk_level when set
+    review_verdict      TEXT CHECK (review_verdict IN ('clear', 'exclude')),
+    reviewed_at         TIMESTAMPTZ,
+    review_note         TEXT,
+    guardian_consent_at TIMESTAMPTZ,
+    updated_at          TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_giveaway_entries_risk ON public.giveaway_entries (risk_level, review_verdict);
+
+ALTER TABLE public.giveaway_entries ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.giveaway_entries FROM PUBLIC, anon, authenticated;
+-- Column-level SELECT: a user may see WHICH colour they picked and when, never
+-- their risk score (shadow exclusion must be invisible).
+GRANT SELECT (user_id, colour, entered_at, tos_accepted_at) ON public.giveaway_entries TO authenticated;
+DROP POLICY IF EXISTS giveaway_entries_select_own ON public.giveaway_entries;
+CREATE POLICY giveaway_entries_select_own ON public.giveaway_entries
+    FOR SELECT TO authenticated USING (user_id = auth.uid());
+-- No INSERT/UPDATE policies: entry goes through giveaway_enter (service role)
+-- so the edge fn can fingerprint the device/IP at the moment of entry.
+
+-- ---------------------------------------------------------------------------
+-- 3. Points ledger — append-only
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.giveaway_points_ledger (
+    id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id     UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    day_key     TEXT NOT NULL CHECK (day_key ~ '^\d{4}-\d{2}-\d{2}$'),
+    source      TEXT NOT NULL CHECK (source IN ('entry', 'daily_log', 'referral_day', 'adjustment')),
+    ref_id      UUID,                       -- referral_day: the referred friend
+    dedupe_key  TEXT NOT NULL,              -- 'entry' | 'daily:<day>' | 'ref:<friend>:<day>' | 'adj:<uuid>'
+    points      INT NOT NULL,               -- negative rows are review reversals
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT giveaway_ledger_dedupe UNIQUE (user_id, dedupe_key)
+);
+CREATE INDEX IF NOT EXISTS idx_giveaway_ledger_user ON public.giveaway_points_ledger (user_id, source);
+CREATE INDEX IF NOT EXISTS idx_giveaway_ledger_ref ON public.giveaway_points_ledger (ref_id) WHERE ref_id IS NOT NULL;
+
+ALTER TABLE public.giveaway_points_ledger ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.giveaway_points_ledger FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.giveaway_points_ledger TO authenticated;
+DROP POLICY IF EXISTS giveaway_ledger_select_own ON public.giveaway_points_ledger;
+CREATE POLICY giveaway_ledger_select_own ON public.giveaway_points_ledger
+    FOR SELECT TO authenticated USING (user_id = auth.uid());
+
+CREATE OR REPLACE FUNCTION public.giveaway_ledger_block_update()
+RETURNS TRIGGER LANGUAGE plpgsql SET search_path = '' AS $$
+BEGIN
+    RAISE EXCEPTION 'giveaway_points_ledger is append-only; insert an adjustment row instead';
+END;
+$$;
+DROP TRIGGER IF EXISTS trg_giveaway_ledger_block_update ON public.giveaway_points_ledger;
+CREATE TRIGGER trg_giveaway_ledger_block_update
+    BEFORE UPDATE ON public.giveaway_points_ledger
+    FOR EACH ROW EXECUTE FUNCTION public.giveaway_ledger_block_update();
+
+-- ---------------------------------------------------------------------------
+-- 4. Device + IP observations — service role only (deny-all RLS)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.giveaway_devices (
+    id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id      UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    device_hash  TEXT NOT NULL,             -- sha256 over the stable signals (server-side)
+    install_id   TEXT,                      -- keychain-persisted UUID; survives reinstall on iOS
+    vendor_id    TEXT,                      -- identifierForVendor / Android ID
+    platform     TEXT,
+    model        TEXT,
+    os_version   TEXT,
+    is_physical  BOOLEAN,                   -- false = simulator/emulator
+    is_rooted    BOOLEAN,
+    locale       TEXT,
+    timezone     TEXT,
+    app_version  TEXT,
+    screen       TEXT,
+    first_seen   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_seen    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    seen_count   INT NOT NULL DEFAULT 1,
+    CONSTRAINT giveaway_devices_user_device UNIQUE (user_id, device_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_giveaway_devices_hash ON public.giveaway_devices (device_hash);
+CREATE INDEX IF NOT EXISTS idx_giveaway_devices_install ON public.giveaway_devices (install_id) WHERE install_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_giveaway_devices_vendor ON public.giveaway_devices (vendor_id) WHERE vendor_id IS NOT NULL;
+ALTER TABLE public.giveaway_devices ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.giveaway_devices FROM PUBLIC, anon, authenticated;
+
+CREATE TABLE IF NOT EXISTS public.giveaway_ips (
+    user_id        UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    ip_hash        TEXT NOT NULL,           -- sha256(salt || ip); raw IP is never stored
+    ip_prefix_hash TEXT NOT NULL,           -- sha256(salt || /24 or /48)
+    first_seen     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_seen      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    seen_count     INT NOT NULL DEFAULT 1,
+    PRIMARY KEY (user_id, ip_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_giveaway_ips_hash ON public.giveaway_ips (ip_hash);
+CREATE INDEX IF NOT EXISTS idx_giveaway_ips_prefix ON public.giveaway_ips (ip_prefix_hash);
+ALTER TABLE public.giveaway_ips ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.giveaway_ips FROM PUBLIC, anon, authenticated;
+
+-- ---------------------------------------------------------------------------
+-- 5. Helpers
+-- ---------------------------------------------------------------------------
+-- Local calendar day for a user. Falls back to Europe/London on a bad tz.
+CREATE OR REPLACE FUNCTION public.giveaway_day_key(p_at TIMESTAMPTZ, p_tz TEXT)
+RETURNS TEXT LANGUAGE plpgsql STABLE SET search_path = '' AS $$
+BEGIN
+    RETURN to_char((p_at AT TIME ZONE COALESCE(NULLIF(p_tz, ''), 'Europe/London'))::date, 'YYYY-MM-DD');
+EXCEPTION WHEN OTHERS THEN
+    RETURN to_char((p_at AT TIME ZONE 'Europe/London')::date, 'YYYY-MM-DD');
+END;
+$$;
+REVOKE ALL ON FUNCTION public.giveaway_day_key(TIMESTAMPTZ, TEXT) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.giveaway_day_key(TIMESTAMPTZ, TEXT) TO authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.giveaway_cfg_int(p_key TEXT, p_default INT)
+RETURNS INT LANGUAGE sql STABLE SET search_path = '' AS $$
+    SELECT COALESCE((SELECT (value)::int FROM public.giveaway_config WHERE key = p_key), p_default);
+$$;
+REVOKE ALL ON FUNCTION public.giveaway_cfg_int(TEXT, INT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.giveaway_cfg_int(TEXT, INT) TO service_role;
+
+-- Is the giveaway switched on AND is `p_at` inside the earning window?
+CREATE OR REPLACE FUNCTION public.giveaway_is_live(p_at TIMESTAMPTZ DEFAULT now())
+RETURNS BOOLEAN LANGUAGE sql STABLE SET search_path = '' AS $$
+    SELECT COALESCE((SELECT value = 'true'::jsonb FROM public.giveaway_config WHERE key = 'active'), false)
+       AND p_at >= COALESCE((SELECT (value #>> '{}')::timestamptz FROM public.giveaway_config WHERE key = 'starts_at'), 'infinity'::timestamptz)
+       AND p_at <  COALESCE((SELECT (value #>> '{}')::timestamptz FROM public.giveaway_config WHERE key = 'ends_at'), '-infinity'::timestamptz);
+$$;
+REVOKE ALL ON FUNCTION public.giveaway_is_live(TIMESTAMPTZ) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.giveaway_is_live(TIMESTAMPTZ) TO authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- 6. Effective scores (service role only). Voids referral credit earned from
+--    excluded friends and marks entries that cannot win.
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE VIEW public.giveaway_scores AS
+WITH eff AS (
+    SELECT e.user_id, e.colour, e.entered_at, e.risk_score,
+           CASE
+               WHEN e.review_verdict = 'exclude' THEN 'excluded'
+               WHEN e.review_verdict = 'clear'   THEN 'ok'
+               ELSE e.risk_level
+           END AS effective_level
+    FROM public.giveaway_entries e
+),
+excluded AS (
+    SELECT user_id FROM eff WHERE effective_level = 'excluded'
+),
+led AS (
+    SELECT l.user_id,
+           SUM(l.points) FILTER (WHERE l.source = 'entry')        AS entry_points,
+           SUM(l.points) FILTER (WHERE l.source = 'daily_log')    AS daily_points,
+           SUM(l.points) FILTER (WHERE l.source = 'adjustment')   AS adjustment_points,
+           SUM(l.points) FILTER (WHERE l.source = 'referral_day'
+                                   AND NOT EXISTS (SELECT 1 FROM excluded x WHERE x.user_id = l.ref_id)) AS referral_points,
+           SUM(l.points) FILTER (WHERE l.source = 'referral_day'
+                                   AND EXISTS (SELECT 1 FROM excluded x WHERE x.user_id = l.ref_id))     AS voided_referral_points,
+           COUNT(DISTINCT l.ref_id) FILTER (WHERE l.source = 'referral_day'
+                                   AND NOT EXISTS (SELECT 1 FROM excluded x WHERE x.user_id = l.ref_id)) AS friends_credited
+    FROM public.giveaway_points_ledger l
+    GROUP BY l.user_id
+)
+SELECT eff.user_id,
+       eff.colour,
+       eff.entered_at,
+       eff.effective_level,
+       eff.risk_score,
+       p.age,
+       (eff.effective_level <> 'excluded'
+        AND (p.age IS NULL OR p.age >= public.giveaway_cfg_int('min_age', 16))) AS eligible,
+       COALESCE(led.entry_points, 0)::int        AS entry_points,
+       COALESCE(led.daily_points, 0)::int        AS daily_points,
+       COALESCE(led.referral_points, 0)::int     AS referral_points,
+       COALESCE(led.voided_referral_points, 0)::int AS voided_referral_points,
+       COALESCE(led.adjustment_points, 0)::int   AS adjustment_points,
+       COALESCE(led.friends_credited, 0)::int    AS friends_credited,
+       GREATEST(COALESCE(led.entry_points, 0) + COALESCE(led.daily_points, 0)
+              + COALESCE(led.referral_points, 0) + COALESCE(led.adjustment_points, 0), 0)::int AS points
+FROM eff
+JOIN public.profiles p ON p.id = eff.user_id
+LEFT JOIN led ON led.user_id = eff.user_id;
+
+REVOKE ALL ON public.giveaway_scores FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.giveaway_scores TO service_role;
+
+-- ---------------------------------------------------------------------------
+-- 7. Daily point + referral credit, from the transaction insert itself.
+--    Source-agnostic on purpose: every client logging path (quick add, sheet,
+--    scan, offline replay) is one INSERT, so nothing needs wiring client-side.
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.giveaway_on_transaction_insert()
+RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER SET search_path = 'public', 'pg_temp' AS $$
+DECLARE
+    v_actor        uuid := auth.uid();
+    v_tz           text;
+    v_day          text;
+    v_referrer     uuid;
+    v_ref_granted  timestamptz;
+    v_start        timestamptz;
+    v_referee_days int;
+    v_ref_earned   int;
+BEGIN
+    BEGIN
+        -- Same exclusions as the balance trigger: backfilled statements,
+        -- internal transfers and goal moves are not "logging today's spend".
+        IF COALESCE(NEW.source, 'manual') = 'statement_import' THEN RETURN NEW; END IF;
+        IF COALESCE(NEW.type, 'expense') = 'transfer' THEN RETURN NEW; END IF;
+        IF COALESCE(NEW.category, '') = 'Goal' OR COALESCE(NEW.amount, 0) = 0 THEN RETURN NEW; END IF;
+        -- Only the user's own client session earns — server-side syncs
+        -- (auth.uid() IS NULL) and cross-user writes never do.
+        IF v_actor IS NULL OR v_actor <> NEW.user_id THEN RETURN NEW; END IF;
+
+        IF NOT public.giveaway_is_live(now()) THEN RETURN NEW; END IF;
+        IF NOT EXISTS (SELECT 1 FROM public.giveaway_entries WHERE user_id = NEW.user_id) THEN RETURN NEW; END IF;
+
+        SELECT timezone INTO v_tz FROM public.profiles WHERE id = NEW.user_id;
+        v_day := public.giveaway_day_key(now(), v_tz);
+
+        INSERT INTO public.giveaway_points_ledger (user_id, day_key, source, dedupe_key, points)
+        VALUES (NEW.user_id, v_day, 'daily_log', 'daily:' || v_day, public.giveaway_cfg_int('daily_points', 1))
+        ON CONFLICT (user_id, dedupe_key) DO NOTHING;
+        IF NOT FOUND THEN RETURN NEW; END IF;   -- already earned today
+
+        -- Referral credit: the referrer earns for each of this friend's first
+        -- N logged days, only for friends referred during the giveaway.
+        SELECT referred_by, referral_reward_granted_at INTO v_referrer, v_ref_granted
+          FROM public.profiles WHERE id = NEW.user_id;
+        IF v_referrer IS NULL OR v_ref_granted IS NULL THEN RETURN NEW; END IF;
+        SELECT (value #>> '{}')::timestamptz INTO v_start FROM public.giveaway_config WHERE key = 'starts_at';
+        IF v_start IS NULL OR v_ref_granted < v_start THEN RETURN NEW; END IF;
+        IF NOT EXISTS (SELECT 1 FROM public.giveaway_entries WHERE user_id = v_referrer) THEN RETURN NEW; END IF;
+
+        SELECT COUNT(*) INTO v_referee_days FROM public.giveaway_points_ledger
+         WHERE user_id = NEW.user_id AND source = 'daily_log';
+        IF v_referee_days > public.giveaway_cfg_int('referral_days', 5) THEN RETURN NEW; END IF;
+
+        SELECT COALESCE(SUM(points), 0) INTO v_ref_earned FROM public.giveaway_points_ledger
+         WHERE user_id = v_referrer AND source = 'referral_day';
+        IF v_ref_earned >= public.giveaway_cfg_int('referral_points_cap', 50) THEN RETURN NEW; END IF;
+
+        INSERT INTO public.giveaway_points_ledger (user_id, day_key, source, ref_id, dedupe_key, points)
+        VALUES (v_referrer, v_day, 'referral_day', NEW.user_id,
+                'ref:' || NEW.user_id::text || ':' || v_day,
+                public.giveaway_cfg_int('referral_day_points', 1))
+        ON CONFLICT (user_id, dedupe_key) DO NOTHING;
+    EXCEPTION WHEN OTHERS THEN
+        -- Never let the giveaway break a user's transaction.
+        RAISE WARNING 'giveaway_on_transaction_insert skipped for %: %', NEW.user_id, SQLERRM;
+    END;
+    RETURN NEW;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.giveaway_on_transaction_insert() FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS trg_giveaway_on_transaction_insert ON public.transactions;
+CREATE TRIGGER trg_giveaway_on_transaction_insert
+    AFTER INSERT ON public.transactions
+    FOR EACH ROW EXECUTE FUNCTION public.giveaway_on_transaction_insert();
+
+-- ---------------------------------------------------------------------------
+-- 8. Entry (service role; called by the giveaway edge fn after fingerprinting)
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.giveaway_enter(p_user_id UUID, p_colour TEXT)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = 'public', 'pg_temp' AS $$
+DECLARE
+    v_active  boolean;
+    v_colours jsonb;
+    v_new     boolean;
+    v_tz      text;
+BEGIN
+    IF p_user_id IS NULL THEN RETURN jsonb_build_object('ok', false, 'status', 'unauthenticated'); END IF;
+    SELECT value = 'true'::jsonb INTO v_active FROM public.giveaway_config WHERE key = 'active';
+    IF NOT COALESCE(v_active, false) THEN RETURN jsonb_build_object('ok', false, 'status', 'inactive'); END IF;
+    SELECT value INTO v_colours FROM public.giveaway_config WHERE key = 'colours';
+    IF v_colours IS NULL OR NOT (v_colours ? p_colour) THEN
+        RETURN jsonb_build_object('ok', false, 'status', 'invalid_colour');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM public.profiles WHERE id = p_user_id) THEN
+        RETURN jsonb_build_object('ok', false, 'status', 'profile_pending');
+    END IF;
+
+    INSERT INTO public.giveaway_entries (user_id, colour)
+    VALUES (p_user_id, p_colour)
+    ON CONFLICT (user_id) DO UPDATE SET colour = EXCLUDED.colour, updated_at = now()
+    RETURNING (xmax = 0) INTO v_new;
+
+    SELECT timezone INTO v_tz FROM public.profiles WHERE id = p_user_id;
+    INSERT INTO public.giveaway_points_ledger (user_id, day_key, source, dedupe_key, points)
+    VALUES (p_user_id, public.giveaway_day_key(now(), v_tz), 'entry', 'entry',
+            public.giveaway_cfg_int('entry_points', 2))
+    ON CONFLICT (user_id, dedupe_key) DO NOTHING;
+
+    RETURN jsonb_build_object('ok', true, 'status', CASE WHEN v_new THEN 'entered' ELSE 'updated' END, 'colour', p_colour);
+END;
+$$;
+REVOKE ALL ON FUNCTION public.giveaway_enter(UUID, TEXT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.giveaway_enter(UUID, TEXT) TO service_role;
+
+-- ---------------------------------------------------------------------------
+-- 9. Founder review (service role; giveaway edge fn gates on ADMIN_USER_IDS)
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.giveaway_review_resolve(p_user_id UUID, p_verdict TEXT, p_note TEXT DEFAULT NULL)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = 'public', 'pg_temp' AS $$
+BEGIN
+    IF p_verdict NOT IN ('clear', 'exclude') THEN
+        RETURN jsonb_build_object('ok', false, 'status', 'invalid_verdict');
+    END IF;
+    UPDATE public.giveaway_entries
+       SET review_verdict = p_verdict,
+           reviewed_at    = now(),
+           review_note    = p_note,
+           updated_at     = now()
+     WHERE user_id = p_user_id;
+    IF NOT FOUND THEN RETURN jsonb_build_object('ok', false, 'status', 'not_entered'); END IF;
+    RETURN jsonb_build_object('ok', true, 'status', p_verdict);
+END;
+$$;
+REVOKE ALL ON FUNCTION public.giveaway_review_resolve(UUID, TEXT, TEXT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.giveaway_review_resolve(UUID, TEXT, TEXT) TO service_role;
+
+-- ---------------------------------------------------------------------------
+-- 10. Weighted draw — deterministic for a published seed, so the pick can be
+--     re-run by anyone with the seed and the frozen scores (auditable).
+--     Every point is one ticket. Read-only: writes nothing.
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.giveaway_pick_winner(p_seed TEXT)
+RETURNS JSONB LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = 'public', 'pg_temp' AS $$
+DECLARE
+    v_total   bigint;
+    v_ticket  bigint;
+    v_winner  uuid;
+    v_points  int;
+    v_entries int;
+BEGIN
+    IF COALESCE(p_seed, '') = '' THEN RETURN jsonb_build_object('ok', false, 'status', 'seed_required'); END IF;
+
+    SELECT COALESCE(SUM(points), 0), COUNT(*) INTO v_total, v_entries
+      FROM public.giveaway_scores WHERE eligible AND points > 0;
+    IF v_total <= 0 THEN RETURN jsonb_build_object('ok', false, 'status', 'no_tickets'); END IF;
+
+    -- 48 bits of the seed's sha256, modulo the ticket count → 0-based ticket.
+    v_ticket := (('x' || substr(encode(extensions.digest(p_seed, 'sha256'), 'hex'), 1, 12))::bit(48)::bigint) % v_total;
+
+    SELECT user_id, points INTO v_winner, v_points
+      FROM (
+          SELECT user_id, points,
+                 SUM(points) OVER (ORDER BY user_id) AS cum
+            FROM public.giveaway_scores
+           WHERE eligible AND points > 0
+      ) t
+     WHERE cum > v_ticket
+     ORDER BY cum
+     LIMIT 1;
+
+    RETURN jsonb_build_object(
+        'ok', true, 'status', 'picked',
+        'seed', p_seed, 'ticket', v_ticket, 'total_tickets', v_total,
+        'eligible_entries', v_entries, 'winner_user_id', v_winner, 'winner_points', v_points
+    );
+END;
+$$;
+REVOKE ALL ON FUNCTION public.giveaway_pick_winner(TEXT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.giveaway_pick_winner(TEXT) TO service_role;
+
+NOTIFY pgrst, 'reload schema';

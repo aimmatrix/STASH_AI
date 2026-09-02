@@ -583,6 +583,14 @@ export const Analytics = {
   // terminal status (not_eligible / self / invalid_code / referrer_capped) —
   // the terminal cases also surface a one-time in-app banner via
   // components/referral/ReferralGrantedHost.tsx.
+  // ── Back-to-school giveaway (docs/GIVEAWAY_BTS_2026.md) ──
+  giveawayEntryShown: () => track('giveaway_entry_shown'),
+  giveawayEntryDismissed: () => track('giveaway_entry_dismissed'),
+  giveawayEntered: (props: { colour: string; first_time: boolean }) => track('giveaway_entered', props),
+  giveawayHubOpened: (props: { source: string }) => track('giveaway_hub_opened', props),
+  giveawayInviteTapped: (props: { source: string }) => track('giveaway_invite_tapped', props),
+  giveawayLeaderboardViewed: (props: { rank: number | null; participants: number }) =>
+    track('giveaway_leaderboard_viewed', props),
   referralLinkShared: (props: { context: string; has_code: boolean }) =>
     track('referral_link_shared', props),
   referralLinkOpened: (props: { via: 'deeplink' | 'add_friend_screen' }) =>

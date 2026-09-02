@@ -1,0 +1,319 @@
+// lib/giveaway.ts
+// Back-to-school MacBook Neo giveaway — the ONLY client file that talks to the
+// `giveaway` edge function (docs/GIVEAWAY_BTS_2026.md).
+//
+// Nothing score-shaped is ever written from the client: entry, colour changes,
+// points and the leaderboard all go through the function (service role), so
+// the server can fingerprint the device/IP on every call and the ledger stays
+// append-only. The server's giveaway_config.active is the real gate — this
+// module returns { active: false } whenever it says so, no matter the flag.
+
+import Constants from 'expo-constants';
+import * as Localization from 'expo-localization';
+import * as SecureStore from 'expo-secure-store';
+import { Dimensions, Platform } from 'react-native';
+import { supabase } from './supabase';
+
+// ── Types (mirror supabase/functions/giveaway/index.ts) ─────────────────────
+
+export type GiveawayColour = 'silver' | 'blush' | 'indigo' | 'citrus';
+export const GIVEAWAY_COLOURS: GiveawayColour[] = ['silver', 'blush', 'indigo', 'citrus'];
+
+/** Display metadata for the colour grid. `hex` is the lid colour, `rim` a
+ *  darker edge so the swatch reads as an object, not a flat chip. */
+export const GIVEAWAY_COLOUR_META: Record<GiveawayColour, { label: string; hex: string; rim: string; ink: string }> = {
+    silver: { label: 'Silver', hex: '#E4E5E7', rim: '#B9BBC0', ink: '#1C1C1E' },
+    blush:  { label: 'Blush',  hex: '#F3C7CD', rim: '#D99AA3', ink: '#3A1F24' },
+    indigo: { label: 'Indigo', hex: '#3F4A78', rim: '#2A3255', ink: '#FFFFFF' },
+    citrus: { label: 'Citrus', hex: '#F2D34C', rim: '#C9A92C', ink: '#2B2400' },
+};
+
+export interface DeviceSignals {
+    install_id: string | null;
+    vendor_id: string | null;
+    platform: string;
+    model: string | null;
+    os_version: string | null;
+    is_physical: boolean | null;
+    is_rooted: boolean | null;
+    locale: string | null;
+    timezone: string | null;
+    app_version: string | null;
+    screen: string | null;
+}
+
+export interface GiveawayPoints {
+    total: number;
+    entry: number;
+    daily: number;
+    referral: number;
+}
+
+export interface GiveawayStatus {
+    active: boolean;
+    /** ISO timestamps of the earning window (present even when inactive). */
+    starts_at: string | null;
+    ends_at: string | null;
+    prize: string;
+    colours: GiveawayColour[];
+    entered: boolean;
+    colour: GiveawayColour | null;
+    entered_at: string | null;
+    points: GiveawayPoints;
+    /** Local day key the server used (YYYY-MM-DD) and whether today is earned. */
+    day_key: string;
+    today_logged: boolean;
+    /** 1-based rank among all entrants, null before entry. */
+    rank: number | null;
+    participants: number;
+    referral: {
+        code: string | null;
+        friends_credited: number;
+        points_per_friend: number;
+        points_cap: number;
+    };
+    /** Only the age rule is ever surfaced; risk exclusion is invisible by design. */
+    age_eligible: boolean;
+    min_age: number;
+    entry_points: number;
+    daily_points: number;
+}
+
+export interface GiveawayLeaderboardRow {
+    rank: number;
+    user_id: string;
+    display_name: string;
+    avatar_url: string | null;
+    colour: GiveawayColour;
+    points: number;
+    is_you: boolean;
+}
+
+export interface GiveawayLeaderboard {
+    active: boolean;
+    generated_at: string;
+    participants: number;
+    top: GiveawayLeaderboardRow[];
+    you: { rank: number; points: number } | null;
+}
+
+export type GiveawayRiskLevel = 'ok' | 'review' | 'excluded';
+
+export interface GiveawayReviewItem {
+    user_id: string;
+    username: string | null;
+    full_name: string | null;
+    email_domain: string | null;
+    age: number | null;
+    created_at: string;
+    entered_at: string;
+    colour: GiveawayColour;
+    risk_score: number;
+    risk_level: GiveawayRiskLevel;
+    risk_reasons: { code: string; weight: number; detail?: string }[];
+    review_verdict: 'clear' | 'exclude' | null;
+    reviewed_at: string | null;
+    review_note: string | null;
+    points: number;
+    referral_points: number;
+    friends_credited: number;
+    referred_by_username: string | null;
+    devices: number;
+    shared_device_users: number;
+    shared_ip_users: number;
+}
+
+export interface GiveawayReviewQueue {
+    items: GiveawayReviewItem[];
+    counts: { ok: number; review: number; excluded: number };
+}
+
+// ── Device signals ──────────────────────────────────────────────────────────
+
+const INSTALL_ID_KEY = 'stash.giveaway.install_id';
+let installIdMemo: string | null = null;
+
+/** Keychain-backed UUID. On iOS keychain items outlive the app, so this is
+ *  the one signal a "delete and reinstall" does not reset. */
+async function getInstallId(): Promise<string | null> {
+    if (installIdMemo) return installIdMemo;
+    try {
+        const existing = await SecureStore.getItemAsync(INSTALL_ID_KEY);
+        if (existing) {
+            installIdMemo = existing;
+            return existing;
+        }
+        const fresh = randomUuid();
+        await SecureStore.setItemAsync(INSTALL_ID_KEY, fresh, {
+            keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK,
+        });
+        installIdMemo = fresh;
+        return fresh;
+    } catch {
+        return null;
+    }
+}
+
+function randomUuid(): string {
+    const g = globalThis as { crypto?: { randomUUID?: () => string } };
+    if (g.crypto?.randomUUID) return g.crypto.randomUUID();
+    // Fallback: not cryptographically strong, but only used as a stable label.
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+        const r = (Math.random() * 16) | 0;
+        return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+    });
+}
+
+// expo-device / expo-application are native modules added for this feature;
+// an older dev build without them must still run, so both are lazy-required.
+type DeviceModule = {
+    isDevice?: boolean;
+    modelName?: string | null;
+    modelId?: string | null;
+    osVersion?: string | null;
+    isRootedExperimentalAsync?: () => Promise<boolean>;
+};
+type ApplicationModule = {
+    nativeApplicationVersion?: string | null;
+    getIosIdForVendorAsync?: () => Promise<string | null>;
+    getAndroidId?: () => string | null;
+};
+
+function safeRequire<T>(name: string): T | null {
+    try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        return require(name) as T;
+    } catch {
+        return null;
+    }
+}
+
+let signalsMemo: DeviceSignals | null = null;
+
+export async function collectDeviceSignals(): Promise<DeviceSignals> {
+    if (signalsMemo) return signalsMemo;
+    const device = safeRequire<DeviceModule>('expo-device');
+    const application = safeRequire<ApplicationModule>('expo-application');
+
+    let vendorId: string | null = null;
+    try {
+        if (Platform.OS === 'ios' && application?.getIosIdForVendorAsync) {
+            vendorId = await application.getIosIdForVendorAsync();
+        } else if (Platform.OS === 'android' && application?.getAndroidId) {
+            vendorId = application.getAndroidId();
+        }
+    } catch {
+        vendorId = null;
+    }
+
+    let rooted: boolean | null = null;
+    try {
+        if (device?.isRootedExperimentalAsync) rooted = await device.isRootedExperimentalAsync();
+    } catch {
+        rooted = null;
+    }
+
+    let locale: string | null = null;
+    let timezone: string | null = null;
+    try {
+        locale = Localization.getLocales()[0]?.languageTag ?? null;
+        timezone = Localization.getCalendars()[0]?.timeZone ?? null;
+    } catch {
+        // leave null
+    }
+
+    const { width, height } = Dimensions.get('screen');
+    const signals: DeviceSignals = {
+        install_id: await getInstallId(),
+        vendor_id: vendorId,
+        platform: Platform.OS,
+        model: device?.modelId ?? device?.modelName ?? null,
+        os_version: device?.osVersion ?? (Platform.Version != null ? String(Platform.Version) : null),
+        is_physical: typeof device?.isDevice === 'boolean' ? device.isDevice : null,
+        is_rooted: rooted,
+        locale,
+        timezone,
+        app_version: application?.nativeApplicationVersion ?? Constants.expoConfig?.version ?? null,
+        screen: `${Math.round(width)}x${Math.round(height)}`,
+    };
+    signalsMemo = signals;
+    return signals;
+}
+
+// ── Function calls ──────────────────────────────────────────────────────────
+
+function messageOf(err: unknown): string {
+    if (err instanceof Error && err.message) return err.message;
+    if (typeof err === 'string') return err;
+    return 'Something went wrong';
+}
+
+async function giveawayAction<T>(body: Record<string, unknown>): Promise<T> {
+    const { data, error } = await supabase.functions.invoke<T & { error?: string }>('giveaway', { body });
+    if (error) {
+        const ctx = (error as { context?: Response }).context;
+        if (ctx && typeof ctx.json === 'function') {
+            try {
+                const parsed = (await ctx.json()) as { error?: string };
+                if (parsed?.error) throw new Error(parsed.error);
+            } catch (e) {
+                if (e instanceof Error && e.message) throw e;
+            }
+        }
+        throw new Error(messageOf(error));
+    }
+    if (!data) throw new Error('Empty response from giveaway');
+    if ((data as { error?: string }).error) throw new Error((data as { error?: string }).error);
+    return data;
+}
+
+/** Status for the current user. Sends device signals so every open refreshes
+ *  the fingerprint (cheap; the server upserts by device hash). */
+export async function fetchGiveawayStatus(): Promise<GiveawayStatus> {
+    const device = await collectDeviceSignals();
+    return giveawayAction<GiveawayStatus>({ action: 'status', device });
+}
+
+/** Enter (first time) or change the picked colour. Idempotent server-side —
+ *  the +2 entry points are only ever awarded once. */
+export async function enterGiveaway(colour: GiveawayColour): Promise<GiveawayStatus> {
+    const device = await collectDeviceSignals();
+    return giveawayAction<GiveawayStatus>({ action: 'enter', colour, device, tos_accepted: true });
+}
+
+export const fetchGiveawayLeaderboard = () => giveawayAction<GiveawayLeaderboard>({ action: 'leaderboard' });
+
+// Founder review — the fn gates on ADMIN_USER_IDS (requireBenchAdmin); non-admins get 403.
+export const fetchGiveawayReviewQueue = (level: GiveawayRiskLevel | 'all' = 'review') =>
+    giveawayAction<GiveawayReviewQueue>({ action: 'review_queue', level });
+export const resolveGiveawayReview = (userId: string, verdict: 'clear' | 'exclude', note?: string) =>
+    giveawayAction<{ ok: true; status: string }>({ action: 'review_resolve', user_id: userId, verdict, note: note ?? null });
+
+// ── Pure helpers (jest-covered) ─────────────────────────────────────────────
+
+/** Whole days left in the earning window, never negative. */
+export function giveawayDaysLeft(endsAt: string | null, now: Date = new Date()): number {
+    if (!endsAt) return 0;
+    const end = new Date(endsAt).getTime();
+    if (Number.isNaN(end)) return 0;
+    return Math.max(0, Math.ceil((end - now.getTime()) / 86_400_000));
+}
+
+/** True once the window has opened (entry is allowed before it opens; points
+ *  only accrue inside it). */
+export function giveawayWindowOpen(status: Pick<GiveawayStatus, 'starts_at' | 'ends_at'>, now: Date = new Date()): boolean {
+    if (!status.starts_at || !status.ends_at) return false;
+    const t = now.getTime();
+    return t >= new Date(status.starts_at).getTime() && t < new Date(status.ends_at).getTime();
+}
+
+/** Rank label — "#3" or "—" when unranked. */
+export function giveawayRankLabel(rank: number | null): string {
+    return rank && rank > 0 ? `#${rank}` : '—';
+}
+
+/** Test seam. */
+export function __resetGiveawayMemo(): void {
+    signalsMemo = null;
+    installIdMemo = null;
+}

@@ -59,3 +59,7 @@ module.exports = {
     },
   },
 };
+      // Back-to-school MacBook Neo giveaway (docs/GIVEAWAY_BTS_2026.md). OFF
+      // until greenlit; the server's giveaway_config.active row is the other
+      // half of the launch switch. Dev builds force it on via isGiveawayEnabled().
+      giveaway: false,

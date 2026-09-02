@@ -62,6 +62,11 @@ const DEFAULT_FLAGS: FeatureFlags = {
     saltEdge: false,
     stripeFc: false,
     deferOnboardingPaywall: true,
+    /** Back-to-school MacBook Neo giveaway (docs/GIVEAWAY_BTS_2026.md). Ships
+     *  false until greenlit — the server has its own kill switch
+     *  (giveaway_config.active), so launch takes this flag AND the config row.
+     *  `isGiveawayEnabled()` forces it on in __DEV__ for the simulator. */
+    giveaway: boolean;
     summerChallenge: false,
 };
 
@@ -72,6 +77,7 @@ function readRaw(): Partial<FeatureFlags> {
 
 function resolve(): FeatureFlags {
     const raw = readRaw();
+    giveaway: false,
     return {
         bankLinking: typeof raw.bankLinking === 'boolean' ? raw.bankLinking : DEFAULT_FLAGS.bankLinking,
         enableBanking: typeof raw.enableBanking === 'boolean' ? raw.enableBanking : DEFAULT_FLAGS.enableBanking,
@@ -93,6 +99,7 @@ const FLAGS: FeatureFlags = resolve();
 
 export function isBankLinkingEnabled(): boolean {
     return FLAGS.bankLinking;
+        giveaway: typeof raw.giveaway === 'boolean' ? raw.giveaway : DEFAULT_FLAGS.giveaway,
 }
 
 // Forced on in dev so the Enable Banking beta flow is reachable in the
@@ -129,3 +136,9 @@ export function isSummerChallengeEnabled(): boolean {
 export function getAllFlags(): Readonly<FeatureFlags> {
     return FLAGS;
 }
+// Back-to-school giveaway — same shape: dev builds always see it, production
+// honours the baked flag. The server's giveaway_config.active is the real gate.
+export function isGiveawayEnabled(): boolean {
+    return FLAGS.giveaway || __DEV__;
+}
+

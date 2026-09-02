@@ -41,7 +41,7 @@ const SHOWN_REFERRAL_FAILED_PREFIX = 'shown:referral_failed:';
 // activation internals; both reference the same AsyncStorage key.
 const ACTIVATED_FLAG_KEY = 'analytics:activated_v1';
 
-export type ReferralContext = 'profile' | 'share_card' | 'friends' | 'goal_completed' | 'summer_today';
+export type ReferralContext = 'profile' | 'share_card' | 'friends' | 'goal_completed' | 'summer_today' | 'giveaway';
 export type ReferralCaptureSource = 'deeplink' | 'clipboard' | 'typed';
 
 export type ReferralGrantedPayload = { proUntil: string; rewardDays: number };
@@ -459,6 +459,56 @@ export async function shareSummerInvite(): Promise<void> {
     const res = await Share.share({ message, url: webLink, title }, { subject: title });
     if (res.action === Share.sharedAction) {
       Analytics.referralLinkShared({ context: 'summer_today', has_code: !!code });
+    }
+  } catch {
+    // user cancelled / share failed — silent
+  }
+}
+
+/**
+ * Share a back-to-school giveaway invite. Same link + code mechanics as
+ * shareInvite; the lead sells the MacBook Neo draw and the points the
+ * referrer earns for each of the friend's first logged days.
+ */
+export async function shareGiveawayInvite(): Promise<void> {
+  let username: string | null = null;
+  let code: string | null = null;
+  try {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return;
+    const { data } = await supabase
+      .from('profiles')
+      .select('username, referral_code')
+      .eq('id', user.id)
+      .maybeSingle();
+    username = (data?.username as string | null) ?? null;
+    code = (data?.referral_code as string | null) ?? null;
+  } catch {
+    // fall through to the username guard
+  }
+
+  if (!username) {
+    Alert.alert(
+      translateUiString('Set a username first'),
+      translateUiString("You need a username so friends know who they're adding."),
+    );
+    return;
+  }
+
+  const { webLink } = buildAddFriendLinks(username, code);
+  const lead = translateUiString(
+    "I'm in the Stash AI back-to-school giveaway — a MacBook Neo, and every day you log a spend is a ticket. Join with my link and we both get 14 days of Pro, free. 🎒",
+  );
+  const title = translateUiString('Join the Stash AI MacBook Neo giveaway');
+  const codeLine = code
+    ? `\n${translateUiString('Your invite code (enter it when you sign up):')} ${code}`
+    : '';
+  const message = `${lead}\n${webLink}${codeLine}`;
+
+  try {
+    const res = await Share.share({ message, url: webLink, title }, { subject: title });
+    if (res.action === Share.sharedAction) {
+      Analytics.referralLinkShared({ context: 'giveaway', has_code: !!code });
     }
   } catch {
     // user cancelled / share failed — silent
