@@ -74,6 +74,23 @@ function cadenceWord(frequency?: string): string {
     return translateUiString('monthly');
 }
 
+/**
+ * Display-only tidy of a raw merchant string ("NETFLIX.COM" → "Netflix",
+ * "O2 Uk Mobile" → "O2 UK Mobile"). The persisted name is untouched — that is
+ * what the dedupe on save matches against.
+ */
+export function prettyMerchant(raw: string): string {
+    let name = raw.trim();
+    name = name.replace(/\/(bill|payment|pay)$/i, '');
+    name = name.replace(/\.(com|co\.uk|net|org|io)\b/gi, '');
+    name = name.replace(/\s+/g, ' ').trim();
+    if (name.length > 3 && name === name.toUpperCase()) {
+        name = name.toLowerCase().replace(/(^|[\s-])\S/g, (c) => c.toUpperCase());
+    }
+    name = name.replace(/\b(Uk|Us|Eu|Ltd|Plc)\b/g, (w) => (w === 'Ltd' || w === 'Plc' ? w : w.toUpperCase()));
+    return name || raw;
+}
+
 function money(symbol: string, value: number): string {
     const rounded = Math.round(value * 100) / 100;
     const text = Number.isInteger(rounded)
@@ -116,7 +133,7 @@ export function OnboardingRecurringReview({ items, currencySymbol, fromStatement
             : translateUiString('{kept} of {total} tracked · {amount} a month')
                 .replace('{kept}', String(kept.length))
                 .replace('{total}', String(items.length))
-                .replace('{amount}', money(currencySymbol, monthlyTotal));
+                .replace('{amount}', money(currencySymbol, Math.round(monthlyTotal)));
 
     return (
         <View style={styles.section}>
@@ -138,7 +155,8 @@ export function OnboardingRecurringReview({ items, currencySymbol, fromStatement
                 ) : (
                     items.map((item, index) => {
                         const on = item.keep !== false;
-                        const initial = (item.name.trim().charAt(0) || '•').toUpperCase();
+                        const displayName = prettyMerchant(item.name);
+                        const initial = (displayName.charAt(0) || '•').toUpperCase();
                         const meta = `${money(currencySymbol, Number(item.amount) || 0)} · ${cadenceWord(item.frequency)}`;
                         return (
                             <Pressable
@@ -151,13 +169,13 @@ export function OnboardingRecurringReview({ items, currencySymbol, fromStatement
                                 ]}
                                 accessibilityRole="checkbox"
                                 accessibilityState={{ checked: on }}
-                                accessibilityLabel={`${item.name}, ${meta}`}
+                                accessibilityLabel={`${displayName}, ${meta}`}
                             >
                                 <View style={[styles.mark, !on && styles.dim]}>
                                     <Text style={styles.markText}>{initial}</Text>
                                 </View>
                                 <View style={[styles.rowBody, !on && styles.dim]}>
-                                    <Text style={styles.rowName} numberOfLines={1}>{item.name}</Text>
+                                    <Text style={styles.rowName} numberOfLines={1}>{displayName}</Text>
                                     <View style={styles.rowMetaLine}>
                                         <Text style={styles.rowMeta}>{meta}</Text>
                                         {item.alreadyTracked ? (
@@ -269,7 +287,7 @@ export function OnboardingRecurringReview({ items, currencySymbol, fromStatement
 }
 
 const styles = StyleSheet.create({
-    section: { width: '100%', marginTop: 28 },
+    section: { width: '100%', marginTop: 28, marginBottom: 12 },
     eyebrow: {
         fontFamily: 'Inter_700Bold',
         fontSize: 11,

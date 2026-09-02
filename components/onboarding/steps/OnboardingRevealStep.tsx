@@ -28,7 +28,10 @@ function formatDay(date: Date): string {
 }
 
 function formatAmount(symbol: string, value: number): string {
-    const rounded = value >= 100 ? Math.round(value) : Math.round(value * 100) / 100;
+    // Whole units from £10 up — "£31.21 a day" reads like a receipt, and the
+    // plan-derived figure is an estimate anyway. Pennies only matter when
+    // the number is genuinely small.
+    const rounded = value >= 10 ? Math.round(value) : Math.round(value * 100) / 100;
     return formatIsolatedAmount(symbol, rounded.toLocaleString());
 }
 
