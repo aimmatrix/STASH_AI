@@ -1,8 +1,8 @@
 // lib/banking/stripeFC.ts
 //
 // Client-side wrapper around Stripe Financial Connections. Architecturally
-// different from every other provider in this folder: TrueLayer, Enable
-// Banking, and Salt Edge all hand the user off to a browser/webview and come
+// different from every other provider in this folder: TrueLayer and Enable
+// Banking both hand the user off to a browser/webview and come
 // back via a deep link. Financial Connections has no such redirect — Stripe's
 // native SDK (@stripe/stripe-react-native, StripeProvider mounted in
 // app/_layout.tsx) renders the whole bank-picker + consent flow as a native

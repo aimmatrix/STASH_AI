@@ -21,15 +21,6 @@ interface FeatureFlags {
      *  additionally forces it ON in __DEV__ so it can be exercised in the
      *  simulator without flipping the OTA flag. */
     enableBanking: boolean;
-    /** Salt Edge (FCA AISP #822499) "Connect a bank" flow — Test-access
-     *  request submitted 2026-08-31, awaiting Salt Edge's manual review.
-     *  Stays false until Test access is approved AND the connect-session
-     *  issuer function exists (needs a Salt Edge API key, which the Test
-     *  access dashboard won't generate until approval lands). The webhook
-     *  receiver (supabase/functions/saltedge-callback) is already deployed
-     *  and safe to leave on regardless of this flag — it no-ops on any
-     *  callback with no matching bank_connections row. */
-    saltEdge: boolean;
     /** Stripe Financial Connections "Connect a bank" flow. Unlike every other
      *  provider here, this has NO browser-redirect path — Stripe's native
      *  SDK (@stripe/stripe-react-native) renders the bank picker as a native
@@ -59,7 +50,6 @@ interface FeatureFlags {
 const DEFAULT_FLAGS: FeatureFlags = {
     bankLinking: false,
     enableBanking: false,
-    saltEdge: false,
     stripeFc: false,
     deferOnboardingPaywall: true,
     summerChallenge: false,
@@ -75,7 +65,6 @@ function resolve(): FeatureFlags {
     return {
         bankLinking: typeof raw.bankLinking === 'boolean' ? raw.bankLinking : DEFAULT_FLAGS.bankLinking,
         enableBanking: typeof raw.enableBanking === 'boolean' ? raw.enableBanking : DEFAULT_FLAGS.enableBanking,
-        saltEdge: typeof raw.saltEdge === 'boolean' ? raw.saltEdge : DEFAULT_FLAGS.saltEdge,
         stripeFc: typeof raw.stripeFc === 'boolean' ? raw.stripeFc : DEFAULT_FLAGS.stripeFc,
         deferOnboardingPaywall:
             typeof raw.deferOnboardingPaywall === 'boolean'
@@ -103,10 +92,6 @@ export function isEnableBankingEnabled(): boolean {
 
 export function isOnboardingPaywallDeferred(): boolean {
     return FLAGS.deferOnboardingPaywall;
-}
-
-export function isSaltEdgeEnabled(): boolean {
-    return FLAGS.saltEdge || __DEV__;
 }
 
 // Deliberately NOT `|| __DEV__` like the other bank providers above. Those

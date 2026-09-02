@@ -43,10 +43,6 @@ module.exports = {
       // its integration is confirmed for production. isEnableBankingEnabled()
       // forces it on in __DEV__ regardless of this value.
       enableBanking: false,
-      // Salt Edge (FCA AISP #822499) "Connect a bank" — Test-access request
-      // submitted 2026-08-31, awaiting Salt Edge's approval. Same __DEV__
-      // force-on as enableBanking above.
-      saltEdge: false,
       // Stripe Financial Connections — needs @stripe/stripe-react-native's
       // native module linked in via a rebuild before this can be true
       // anywhere. See the flag's own comment in lib/featureFlags.ts.
