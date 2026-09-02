@@ -17,6 +17,8 @@ import { ScreenOverlay } from '../../components/ScreenOverlay';
 import { DashboardCustomizeModal } from '../../components/DashboardCustomizeModal';
 import { NudgeBanner } from '../../components/NudgeBanner';
 import { PromoBanner } from '../../components/PromoBanner';
+import { GiveawayEntryCard } from '../../components/giveaway/GiveawayEntryCard';
+import { GiveawayHomeCard } from '../../components/giveaway/GiveawayHomeCard';
 import { FamilyHubCard } from '../../components/FamilyHubCard';
 import { AddCashModal } from '../../components/AddCashModal';
 import { useDashboardLayout } from '../../hooks/useDashboardLayout';
@@ -147,6 +149,9 @@ import {
 } from '../../lib/overDays';
 import { markTourSeen, resolvePendingTour, type FeatureTourMode } from '../../lib/featureTour';
 import { markWalletNamePromptSeen, shouldPromptForWalletName } from '../../lib/walletName';
+import { isGiveawayEnabled } from '../../lib/featureFlags';
+import { fetchGiveawayStatus, type GiveawayStatus } from '../../lib/giveaway';
+import { shareGiveawayInvite } from '../../lib/referral';
 import { isSolonFreeCallEligible } from '../../lib/solonFreeCall';
 import { currentAppVersion, isWhatsNewDue, markWhatsNewSeen } from '../../lib/whatsNew';
 import { formatBalance } from '../../lib/banking/trueLayer';
@@ -282,6 +287,10 @@ const PREPROMPT_STATE_KEY = 'notif_preprompt_state';
 const PREPROMPT_LEGACY_KEY = 'notif_preprompt_seen';
 const PREPROMPT_MAX_COUNT = 3;
 const PREPROMPT_SNOOZE_MS = 14 * 24 * 60 * 60 * 1000;
+
+// Back-to-school giveaway entry card: 24h snooze, keyed per user.
+const GIVEAWAY_SNOOZE_PREFIX = 'giveaway.entry_snooze_until.';
+const GIVEAWAY_SNOOZE_MS = 24 * 60 * 60 * 1000;
 
 interface PrepromptState { count: number; last: number; }
 
@@ -592,6 +601,13 @@ export default function DashboardScreen() {
   const [bankNameSheetVisible, setBankNameSheetVisible] = useState(false);
   const bankNamePromptVisibleRef = useRef(false);
   const [notifPromptVisible, setNotifPromptVisible] = useState(false);
+  // Back-to-school MacBook Neo giveaway (docs/GIVEAWAY_BTS_2026.md). Deliberately
+  // NOT wired into `refreshing`: a background fetch sharing that flag wedges the
+  // pull-to-refresh spinner. Failures are silent — the giveaway is never the
+  // reason the dashboard shows an error.
+  const [giveawayStatus, setGiveawayStatus] = useState<GiveawayStatus | null>(null);
+  const [giveawayCardVisible, setGiveawayCardVisible] = useState(false);
+  const giveawayEntryShownRef = useRef(false);
   // Feature tour (welcome / what's-new) — once per tour version (lib/featureTour.ts).
   const [tourMode, setTourMode] = useState<FeatureTourMode | null>(null);
   const [tourSlides, setTourSlides] = useState<TourSlide[] | null>(null);
@@ -1186,6 +1202,80 @@ export default function DashboardScreen() {
       if (openTimer) clearTimeout(openTimer);
     };
   }, [user?.id, isFocused, loading, data, deferSecondaryPrompts]);
+
+  // ── Back-to-school giveaway ──────────────────────────────────────────────
+  // Status is read on mount and on every focus, outside the pull-to-refresh
+  // path. The server's giveaway_config.active is the real gate; the client flag
+  // only decides whether we ask at all.
+  const loadGiveaway = useCallback(async () => {
+    if (!isGiveawayEnabled()) return;
+    try {
+      const next = await fetchGiveawayStatus();
+      setGiveawayStatus(next);
+    } catch {
+      // Silent: a giveaway that can't be read simply isn't shown.
+    }
+  }, []);
+
+  useFocusEffect(useCallback(() => { void loadGiveaway(); }, [loadGiveaway]));
+
+  const handleGiveawayDismiss = useCallback(() => {
+    setGiveawayCardVisible(false);
+    Analytics.giveawayEntryDismissed();
+    if (user?.id) {
+      void AsyncStorage.setItem(
+        `${GIVEAWAY_SNOOZE_PREFIX}${user.id}`,
+        String(Date.now() + GIVEAWAY_SNOOZE_MS),
+      ).catch(() => {});
+    }
+  }, [user?.id]);
+
+  const handleGiveawayEntered = useCallback((next: GiveawayStatus) => {
+    setGiveawayStatus(next);
+    setGiveawayCardVisible(false);
+  }, []);
+
+  const handleGiveawayInvite = useCallback(() => {
+    Analytics.giveawayInviteTapped({ source: 'home_card' });
+    void shareGiveawayInvite();
+  }, []);
+
+  const handleGiveawayOpenHub = useCallback(() => {
+    Analytics.giveawayHubOpened({ source: 'home_card' });
+    router.push('/giveaway' as Href);
+  }, [router]);
+
+  // Auto-present the entry card — same shape as every other secondary prompt:
+  // a delay, then a re-check of deferSecondaryPrompts() + focus + AppState at
+  // open time, so it can never stack over the tour / what's-new / paywall. A
+  // 24h snooze is written on dismiss so it is a nudge, not a nag.
+  useEffect(() => {
+    if (!user?.id || !isFocused) return;
+    if (!isGiveawayEnabled()) return;
+    if (giveawayEntryShownRef.current) return;
+    const status = giveawayStatus;
+    if (!status?.active || status.entered || !status.age_eligible) return;
+    let cancelled = false;
+    let openTimer: ReturnType<typeof setTimeout> | null = null;
+    const userId = user.id;
+    (async () => {
+      const snoozedUntil = await AsyncStorage.getItem(`${GIVEAWAY_SNOOZE_PREFIX}${userId}`).catch(() => null);
+      if (cancelled) return;
+      if (snoozedUntil && Date.now() < Number(snoozedUntil)) return;
+      if (deferSecondaryPrompts()) return;
+      openTimer = setTimeout(() => {
+        if (cancelled || !isFocusedRef.current || AppState.currentState !== 'active') return;
+        if (deferSecondaryPrompts()) return;
+        giveawayEntryShownRef.current = true;
+        setGiveawayCardVisible(true);
+        Analytics.giveawayEntryShown();
+      }, 2800);
+    })();
+    return () => {
+      cancelled = true;
+      if (openTimer) clearTimeout(openTimer);
+    };
+  }, [user?.id, isFocused, giveawayStatus, deferSecondaryPrompts]);
 
   // One-shot read for the Solon dashboard card's "1 free call" badge. The card
   // itself is presentational; this drives only the badge. The authoritative gate
@@ -2687,6 +2777,15 @@ export default function DashboardScreen() {
               <ProTileRefreshBanner onRetry={retryCardAlerts} />
             ) : null}
 
+            {isGiveawayEnabled() && giveawayStatus?.active ? (
+              <GiveawayHomeCard
+                status={giveawayStatus}
+                onPress={handleGiveawayOpenHub}
+                onPickColour={() => setGiveawayCardVisible(true)}
+                onInvite={handleGiveawayInvite}
+              />
+            ) : null}
+
             <PromoBanner />
 
             {/* Hero Section — Wallet Balance + Safe-to-Spend */}
@@ -3403,6 +3502,21 @@ export default function DashboardScreen() {
                 <Text style={styles.nudgeManualText}>Not now</Text>
               </Pressable>
             </View>
+          </ScreenOverlay>
+
+          {/* Back-to-school giveaway entry card */}
+          {/* In-tree overlay, not a native Modal — see components/ScreenOverlay.tsx (dashboard freeze class). */}
+          <ScreenOverlay
+            visible={giveawayCardVisible}
+            animationType="fade"
+            onRequestClose={handleGiveawayDismiss}
+          >
+            <GiveawayEntryCard
+              visible={giveawayCardVisible}
+              status={giveawayStatus}
+              onEntered={handleGiveawayEntered}
+              onDismiss={handleGiveawayDismiss}
+            />
           </ScreenOverlay>
 
           {/* Notification permission pre-prompt */}
