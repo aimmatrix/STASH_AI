@@ -607,6 +607,9 @@ export default function DashboardScreen() {
   // reason the dashboard shows an error.
   const [giveawayStatus, setGiveawayStatus] = useState<GiveawayStatus | null>(null);
   const [giveawayCardVisible, setGiveawayCardVisible] = useState(false);
+  // Mirrors the state so getCurrentDashboardModalState() reads the live value
+  // inside setTimeout callbacks, same as the recap/tour/roast/bank flags above.
+  const giveawayCardVisibleRef = useRef(false);
   const giveawayEntryShownRef = useRef(false);
   // Feature tour (welcome / what's-new) — once per tour version (lib/featureTour.ts).
   const [tourMode, setTourMode] = useState<FeatureTourMode | null>(null);
@@ -974,6 +977,7 @@ export default function DashboardScreen() {
     walkthroughActive,
     shakePromptVisible,
     roastPromptVisible,
+    giveawayCardVisible,
   }), [
     paywallVisible,
     notifPromptVisible,
@@ -988,6 +992,7 @@ export default function DashboardScreen() {
     weeklyRecapVisible,
     pmfVisible,
     roastPromptVisible,
+    giveawayCardVisible,
   ]);
 
   const getCurrentDashboardModalState = useCallback(
@@ -1000,6 +1005,7 @@ export default function DashboardScreen() {
       walkthroughActive: walkthroughActiveRef.current,
       roastPromptVisible: roastPromptVisibleRef.current,
       bankNamePromptVisible: bankNamePromptVisibleRef.current,
+      giveawayCardVisible: giveawayCardVisibleRef.current,
     }),
     [dashboardModalState],
   );
@@ -1220,6 +1226,7 @@ export default function DashboardScreen() {
   useFocusEffect(useCallback(() => { void loadGiveaway(); }, [loadGiveaway]));
 
   const handleGiveawayDismiss = useCallback(() => {
+    giveawayCardVisibleRef.current = false;
     setGiveawayCardVisible(false);
     Analytics.giveawayEntryDismissed();
     if (user?.id) {
@@ -1232,6 +1239,7 @@ export default function DashboardScreen() {
 
   const handleGiveawayEntered = useCallback((next: GiveawayStatus) => {
     setGiveawayStatus(next);
+    giveawayCardVisibleRef.current = false;
     setGiveawayCardVisible(false);
   }, []);
 
@@ -1267,6 +1275,7 @@ export default function DashboardScreen() {
         if (cancelled || !isFocusedRef.current || AppState.currentState !== 'active') return;
         if (deferSecondaryPrompts()) return;
         giveawayEntryShownRef.current = true;
+        giveawayCardVisibleRef.current = true;
         setGiveawayCardVisible(true);
         Analytics.giveawayEntryShown();
       }, 2800);
@@ -2698,12 +2707,12 @@ export default function DashboardScreen() {
 
       case 'netWorth':
         if (!netWorthFetchResolved && user?.id && netWorthCache.has(user.id)) {
-          return <AsyncProTileSkeleton title="NET WORTH" />;
+          return <AsyncProTileSkeleton title="What you have" />;
         }
         if (netWorthFetchFailed && !netWorthTileEl) {
           return (
             <AsyncProTileError
-              title="NET WORTH"
+              title={translateUiString('What you have')}
               onRetry={retryNetWorthTile}
             />
           );
@@ -2781,7 +2790,10 @@ export default function DashboardScreen() {
               <GiveawayHomeCard
                 status={giveawayStatus}
                 onPress={handleGiveawayOpenHub}
-                onPickColour={() => setGiveawayCardVisible(true)}
+                onPickColour={() => {
+                  giveawayCardVisibleRef.current = true;
+                  setGiveawayCardVisible(true);
+                }}
                 onInvite={handleGiveawayInvite}
               />
             ) : null}
@@ -3706,13 +3718,11 @@ function NetWorthTile(props: {
   // Explicit `false` only — `undefined` means the deployed function predates
   // the FX build and makes no claim either way.
   const fxUnconverted = response.fx_converted === false;
-  const isPositiveNetWorth = response.netWorthMinor >= 0;
-  const isPositiveChange = (change30d?.deltaMinor ?? 0) >= 0;
-  const netWorthColor = isPositiveNetWorth ? '#10B981' : '#EF4444';
-  const changeColor = isPositiveChange ? '#10B981' : '#EF4444';
-  const changePrefix = isPositiveChange ? '↑' : '↓';
-  const changePct = change30d?.deltaPct != null
-    ? ` (${Math.abs(change30d.deltaPct).toFixed(1)}%)`
+  const amountColor = '#F9FAFB';
+  const changePositive = (change30d?.deltaMinor ?? 0) >= 0;
+  const changeColor = changePositive ? '#6EE7B7' : '#FCA5A5';
+  const changeAbs = change30d
+    ? formatBalance(Math.abs(change30d.deltaMinor), response.currency)
     : '';
 
   return (
@@ -3721,31 +3731,35 @@ function NetWorthTile(props: {
       onPress={onPress}
       accessible
       accessibilityRole="button"
-      accessibilityLabel="Net worth, view full hub"
+      accessibilityLabel={translateUiString('What you have, view full picture')}
     >
       <View style={styles.netWorthHeader}>
-        <Text style={styles.netWorthTitle}>NET WORTH</Text>
-        <ChevronRight color="#6B7280" size={20} strokeWidth={2} />
+        <Text style={styles.netWorthTitle}>{translateUiString('What you have')}</Text>
+        <ChevronRight color="#6B7280" size={18} strokeWidth={2} />
       </View>
 
-      <Text style={[styles.netWorthAmount, { color: netWorthColor }]}>
+      <Text style={[styles.netWorthAmount, { color: amountColor }]}>
         {fxUnconverted ? '≈ ' : ''}
         {formatBalance(response.netWorthMinor, response.currency)}
       </Text>
       <Text style={styles.netWorthSubtitle}>
-        {formatBalance(response.liquidMinor, response.currency)} cash  -  {formatBalance(response.debtMinor, response.currency)} debt
+        {formatBalance(response.liquidMinor, response.currency)} {translateUiString('in accounts')}
+        {'  ·  '}
+        {formatBalance(response.debtMinor, response.currency)} {translateUiString('on cards')}
       </Text>
 
       {fxUnconverted ? (
-        <Text style={styles.netWorthFxWarn}>Approximate — rates unavailable</Text>
+        <Text style={styles.netWorthFxWarn}>{translateUiString('Approximate — rates unavailable')}</Text>
       ) : null}
 
       {change30d ? (
         <Text style={[styles.netWorthChange, { color: changeColor }]}>
-          {changePrefix} {formatBalance(Math.abs(change30d.deltaMinor), response.currency)} this month{changePct}
+          {changeAbs} {changePositive
+            ? translateUiString('more than last month')
+            : translateUiString('less than last month')}
         </Text>
       ) : (
-        <Text style={styles.netWorthHistoryText}>History begins today</Text>
+        <Text style={styles.netWorthHistoryText}>{translateUiString('History starts today')}</Text>
       )}
     </Pressable>
   );
@@ -4033,55 +4047,54 @@ const styles = StyleSheet.create({
   },
   netWorthTile: {
     backgroundColor: '#1F2937',
-    borderRadius: 16,
-    padding: 16,
+    borderRadius: 14,
+    padding: 18,
     marginBottom: 18,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: '#374151',
   },
   netWorthHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 18,
+    marginBottom: 10,
   },
   netWorthTitle: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#FFFFFF',
-    letterSpacing: 0.6,
-    fontFamily: 'Inter_700Bold',
+    fontSize: 13,
+    fontWeight: '500',
+    color: '#9CA3AF',
+    letterSpacing: 0.1,
+    fontFamily: 'Inter_500Medium',
   },
   netWorthAmount: {
-    fontSize: 32,
-    fontWeight: '700',
-    fontFamily: 'Inter_700Bold',
-    marginBottom: 8,
+    fontSize: 34,
+    fontWeight: '600',
+    fontFamily: 'Inter_600SemiBold',
+    letterSpacing: -0.8,
+    marginBottom: 6,
   },
   netWorthSubtitle: {
     color: '#9CA3AF',
-    fontSize: 14,
-    lineHeight: 20,
+    fontSize: 13,
+    lineHeight: 18,
     fontFamily: 'Inter_400Regular',
-    marginBottom: 18,
+    marginBottom: 12,
   },
   netWorthFxWarn: {
     color: '#F59E0B',
     fontSize: 12,
     fontFamily: 'Inter_400Regular',
-    // Pulls up under netWorthSubtitle's 18px gap so the caption reads as part
-    // of the amount block rather than floating above the 30d change line.
-    marginTop: -8,
+    marginTop: -6,
     marginBottom: 10,
   },
   netWorthChange: {
-    fontSize: 14,
-    fontWeight: '700',
-    fontFamily: 'Inter_700Bold',
+    fontSize: 13,
+    fontWeight: '500',
+    fontFamily: 'Inter_500Medium',
   },
   netWorthHistoryText: {
-    color: '#9CA3AF',
-    fontSize: 14,
+    color: '#6B7280',
+    fontSize: 13,
     fontFamily: 'Inter_400Regular',
   },
   hero: {

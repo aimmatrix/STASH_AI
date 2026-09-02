@@ -3,8 +3,8 @@
 // Back-to-school MacBook Neo giveaway — the ONE endpoint the client talks to
 // (docs/GIVEAWAY_BTS_2026.md, lib/giveaway.ts).
 //
-// POST {action:'status'|'enter'|'leaderboard'}            → authenticated user
-// POST {action:'review_queue'|'review_resolve'|'adjust'}  → ADMIN_USER_IDS only
+// POST {action:'status'|'enter'|'leaderboard'}                        → authenticated user
+// POST {action:'review_queue'|'review_resolve'|'adjust'|'recompute'}  → ADMIN_USER_IDS only
 //
 // Why everything funnels through here rather than through RLS:
 //   • entry and points must be written by the service role, so the ledger stays
@@ -20,7 +20,7 @@
 // render it without crashing, and writes nothing.
 
 import { AuthError, authErrorResponse, requireAuthenticatedUser, requireBenchAdmin } from '../_shared/auth.ts';
-import { isDisposableEmailDomain, scoreRisk, type RiskSignals } from '../_shared/giveawayRisk.ts';
+import { mapSignals, RISK_DEFAULT_THRESHOLDS, scoreRisk } from '../_shared/giveawayRisk.ts';
 
 const ALLOWED_ORIGINS = [
     'https://stashai.co.uk',
@@ -32,6 +32,10 @@ const ALLOWED_ORIGINS = [
 const BOARD_CACHE_TTL_MS = 60_000;
 const RISK_STALE_MS = 15 * 60_000;
 const TOP_N = 20;
+// Colour changes are cheap for the user and expensive for us (an RPC + a full
+// risk recompute each). Ten writes an hour is far above any real indecision.
+const ENTER_LIMIT_PER_HOUR = 10;
+const ENTER_LIMIT_WINDOW_SECS = 3600;
 
 function getCorsHeaders(req?: Request) {
     const origin = req?.headers.get('Origin') ?? '';
@@ -111,8 +115,8 @@ const CONFIG_DEFAULTS: GiveawayConfig = {
     referral_days: 5,
     referral_points_cap: 50,
     min_age: 16,
-    risk_review_threshold: 40,
-    risk_exclude_threshold: 70,
+    risk_review_threshold: RISK_DEFAULT_THRESHOLDS.review,
+    risk_exclude_threshold: RISK_DEFAULT_THRESHOLDS.exclude,
 };
 
 async function loadConfig(db: ServiceClient): Promise<GiveawayConfig> {
@@ -179,15 +183,36 @@ function ipPrefix(ip: string): string {
     return octets.length === 4 ? octets.slice(0, 3).join('.') : ip;
 }
 
-async function deviceHashOf(d: DeviceSignals): Promise<string> {
+/**
+ * Stable hash of a device.
+ *
+ * With an install_id (or a vendor_id) the hash identifies a real handset, and
+ * a collision between two accounts genuinely means "same phone". WITHOUT one,
+ * the inputs are only platform + model + OS major + screen — which every owner
+ * of the same popular handset shares, so a model-only hash would collide
+ * across thousands of unrelated entrants and hand each of them a
+ * `shared_device` reason worth 45+ points. That is an exclusion for owning an
+ * iPhone 15.
+ *
+ * So when there is no hardware id, the caller's user_id goes into the hash:
+ * the row is still a stable per-user device key (dedupe on repeat calls still
+ * works), but it can never equal another account's. Cross-user device overlap
+ * is then driven by install_id / vendor_id equality alone — see the matching
+ * guard in giveaway_signals / giveaway_review_queue.
+ */
+async function deviceHashOf(d: DeviceSignals, userId: string): Promise<string> {
     const osMajor = String(d.os_version ?? '').split('.')[0] ?? '';
+    const installId = typeof d.install_id === 'string' && d.install_id.length > 0 ? d.install_id : '';
+    const vendorId = typeof d.vendor_id === 'string' && d.vendor_id.length > 0 ? d.vendor_id : '';
+    const hardwareId = installId || vendorId;
     return await sha256Hex([
         d.platform ?? '',
         d.model ?? '',
         osMajor,
         d.screen ?? '',
-        d.vendor_id ?? '',
-        d.install_id ?? '',
+        vendorId,
+        installId,
+        hardwareId ? '' : `user:${userId}`,
     ].join('|'));
 }
 
@@ -209,7 +234,7 @@ async function recordObservation(
         const nowIso = new Date().toISOString();
 
         if (device && typeof device === 'object') {
-            const hash = await deviceHashOf(device);
+            const hash = await deviceHashOf(device, userId);
             const descriptive = {
                 install_id: device.install_id ?? null,
                 vendor_id: device.vendor_id ?? null,
@@ -267,33 +292,6 @@ async function recordObservation(
 
 // ── Risk ────────────────────────────────────────────────────────────────────
 
-function signalsFrom(raw: Row): RiskSignals {
-    const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
-    const nn = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-    const b = (v: unknown) => v === true;
-    const tri = (v: unknown) => (typeof v === 'boolean' ? v : null);
-    return {
-        shared_device_users: n(raw.shared_device_users),
-        shared_device_with_referrer: b(raw.shared_device_with_referrer),
-        shared_ip_with_referrer: b(raw.shared_ip_with_referrer),
-        shared_ip_users_max: n(raw.shared_ip_users_max),
-        shared_prefix_users_max: n(raw.shared_prefix_users_max),
-        is_physical: tri(raw.is_physical),
-        is_rooted: tri(raw.is_rooted),
-        email_disposable: isDisposableEmailDomain(typeof raw.email_domain === 'string' ? raw.email_domain : ''),
-        email_plus_addressed: b(raw.email_plus_addressed),
-        email_base_shared_users: n(raw.email_base_shared_users),
-        referred: b(raw.referred),
-        minutes_signup_to_entry: nn(raw.minutes_signup_to_entry),
-        minutes_signup_to_first_log: nn(raw.minutes_signup_to_first_log),
-        logged_days: n(raw.logged_days),
-        distinct_amounts: n(raw.distinct_amounts),
-        max_abs_amount: nn(raw.max_abs_amount),
-        referees_total: n(raw.referees_total),
-        referees_flagged: n(raw.referees_flagged),
-    };
-}
-
 /**
  * Recompute one entrant's risk. Writes the four risk_* columns and NOTHING
  * else — review_verdict is a human's decision and must survive every
@@ -302,6 +300,11 @@ function signalsFrom(raw: Row): RiskSignals {
  * `cascade` refreshes the referrer once (the referral_ring signal is scored on
  * the referrer, so a referee turning bad has to move THEIR row). One level, no
  * recursion: a ring of referrers cannot make this walk the whole graph.
+ *
+ * Returns false only when the score could NOT be established (signals RPC or
+ * the write failed) so the admin `recompute` sweep can report exactly which
+ * entrants still carry a stale score. A user who has not entered, or whose
+ * score is simply still fresh, is not a failure.
  */
 async function refreshRisk(
     db: ServiceClient,
@@ -309,33 +312,34 @@ async function refreshRisk(
     cfg: GiveawayConfig,
     force: boolean,
     cascade = true,
-): Promise<void> {
+): Promise<boolean> {
     try {
         const { data: entry } = await db
             .from('giveaway_entries')
             .select('risk_computed_at')
             .eq('user_id', userId)
             .maybeSingle();
-        if (!entry) return; // nothing to score until they enter
+        if (!entry) return true; // nothing to score until they enter
         if (!force && entry.risk_computed_at) {
             const age = Date.now() - new Date(entry.risk_computed_at).getTime();
-            if (Number.isFinite(age) && age < RISK_STALE_MS) return;
+            if (Number.isFinite(age) && age < RISK_STALE_MS) return true;
         }
 
         const { data: raw, error } = await db.rpc('giveaway_signals', { p_user_id: userId });
-        if (error || !raw) return;
+        if (error || !raw) return false;
 
-        const result = scoreRisk(signalsFrom(raw as Row), {
+        const result = scoreRisk(mapSignals(raw as Row), {
             review: cfg.risk_review_threshold,
             exclude: cfg.risk_exclude_threshold,
         });
-        await db.from('giveaway_entries').update({
+        const { error: writeError } = await db.from('giveaway_entries').update({
             risk_score: result.score,
             risk_level: result.level,
             risk_reasons: result.reasons,
             risk_computed_at: new Date().toISOString(),
             updated_at: new Date().toISOString(),
         }).eq('user_id', userId);
+        if (writeError) return false;
 
         if (cascade) {
             const { data: profile } = await db
@@ -344,8 +348,10 @@ async function refreshRisk(
                 await refreshRisk(db, profile.referred_by, cfg, true, false);
             }
         }
+        return true;
     } catch (e) {
         console.warn('[giveaway] risk refresh skipped:', e instanceof Error ? e.message : e);
+        return false;
     }
 }
 
@@ -385,6 +391,18 @@ function inactiveStatus(cfg: GiveawayConfig) {
     };
 }
 
+/**
+ * Age policy (H3, founder-decided): a KNOWN age below min_age may not enter
+ * and cannot win. A null age — or the 0/negative that an onboarding quirk can
+ * leave behind — is UNKNOWN, not underage: those users enter, stay eligible,
+ * and prove their age at claim time from the winner dossier. Mirrors
+ * giveaway_scores.eligible and the guard in giveaway_enter.
+ */
+function ageEligible(age: unknown, minAge: number): boolean {
+    if (typeof age !== 'number' || !Number.isFinite(age)) return true;
+    return age <= 0 || age >= minAge;
+}
+
 /** 1-based rank over the non-excluded field. Excluded entrants get their
  *  would-be rank so the shadow ban stays invisible to them. */
 async function rankFor(db: ServiceClient, points: number): Promise<number> {
@@ -399,16 +417,23 @@ async function rankFor(db: ServiceClient, points: number): Promise<number> {
 async function buildStatus(db: ServiceClient, userId: string, cfg: GiveawayConfig) {
     const [{ data: profile }, { data: entry }, { data: score }, { count: participants }] = await Promise.all([
         db.from('profiles').select('timezone, referral_code, age').eq('id', userId).maybeSingle(),
-        db.from('giveaway_entries').select('colour, entered_at').eq('user_id', userId).maybeSingle(),
+        db.from('giveaway_entries').select('colour, entered_at, timezone').eq('user_id', userId).maybeSingle(),
         db.from('giveaway_scores')
             .select('points, entry_points, daily_points, referral_points, friends_credited')
             .eq('user_id', userId).maybeSingle(),
         db.from('giveaway_entries').select('user_id', { count: 'exact', head: true }),
     ]);
 
+    // The day key MUST come from the same source the trigger and
+    // giveaway_ledger_adjust use, or "today_logged" disagrees with the ledger
+    // for anyone who has travelled: the timezone pinned on the entry at first
+    // entry, falling back to the live profile for a pre-pin row.
+    const pinnedTz = typeof entry?.timezone === 'string' && entry.timezone.length > 0
+        ? entry.timezone
+        : (profile?.timezone ?? '');
     const { data: dayKeyRaw } = await db.rpc('giveaway_day_key', {
         p_at: new Date().toISOString(),
-        p_tz: profile?.timezone ?? '',
+        p_tz: pinnedTz,
     });
     const dayKey = typeof dayKeyRaw === 'string' && dayKeyRaw.length
         ? dayKeyRaw
@@ -442,7 +467,7 @@ async function buildStatus(db: ServiceClient, userId: string, cfg: GiveawayConfi
         rank: entry ? await rankFor(db, points.total) : null,
         participants: participants ?? 0,
         referral: referralBlock(cfg, profile?.referral_code ?? null, score?.friends_credited ?? 0),
-        age_eligible: profile?.age === null || profile?.age === undefined || profile.age >= cfg.min_age,
+        age_eligible: ageEligible(profile?.age, cfg.min_age),
         min_age: cfg.min_age,
         entry_points: cfg.entry_points,
         daily_points: cfg.daily_points,
@@ -457,6 +482,8 @@ interface BoardRow {
     avatar_url: string | null;
     colour: string;
     points: number;
+    /** Board tie-break, and the key for splicing an excluded caller back in. */
+    entered_at: string;
 }
 interface Board {
     top: BoardRow[];
@@ -500,10 +527,35 @@ async function buildBoard(db: ServiceClient): Promise<Board> {
                 avatar_url: p?.avatar_url ?? null,
                 colour: r.colour,
                 points: r.points ?? 0,
+                entered_at: r.entered_at ?? '',
             };
         }),
         expiresAt: Date.now() + BOARD_CACHE_TTL_MS,
     };
+}
+
+/**
+ * Insert the caller into the cached board at the position they WOULD occupy,
+ * then trim back to TOP_N.
+ *
+ * Shadow exclusion only works if it is unobservable. An excluded entrant whose
+ * points put them 4th sees a board that skips straight from 3rd to 5th and a
+ * `you.rank` of 4 that appears nowhere in the list — a tell anyone comparing
+ * two phones would spot in seconds. So the board is built once, user-agnostic
+ * and cached, and the caller's own row is spliced in per request.
+ *
+ * Ordering matches buildBoard: points DESC, then entered_at ASC.
+ */
+function spliceCaller(top: BoardRow[], self: BoardRow): BoardRow[] {
+    let at = 0;
+    while (
+        at < top.length
+        && (top[at].points > self.points
+            || (top[at].points === self.points && top[at].entered_at <= self.entered_at))
+    ) at++;
+    const merged = top.slice();
+    merged.splice(at, 0, self);
+    return merged.slice(0, TOP_N);
 }
 
 async function leaderboard(db: ServiceClient, userId: string, cfg: GiveawayConfig) {
@@ -515,14 +567,35 @@ async function leaderboard(db: ServiceClient, userId: string, cfg: GiveawayConfi
     // The caller's own row is resolved per-request, never from the cached board:
     // they may sit outside the top 20, or be shadow-excluded from it entirely.
     const { data: score } = await db
-        .from('giveaway_scores').select('points').eq('user_id', userId).maybeSingle();
-    const you = score ? { rank: await rankFor(db, score.points ?? 0), points: score.points ?? 0 } : null;
+        .from('giveaway_scores')
+        .select('points, colour, entered_at, effective_level')
+        .eq('user_id', userId).maybeSingle();
+    const points = score?.points ?? 0;
+    const you = score ? { rank: await rankFor(db, points), points } : null;
+
+    // An excluded caller is missing from the cached board, so their view is
+    // rebuilt with their own row put back where it belongs. Everyone else's
+    // board — and the cache — is untouched.
+    let top = boardCache.top;
+    if (score && score.effective_level === 'excluded' && points > 0) {
+        const { data: self } = await db
+            .from('profiles').select('id, nickname, username, full_name, avatar_url')
+            .eq('id', userId).maybeSingle();
+        top = spliceCaller(top, {
+            user_id: userId,
+            display_name: displayName(self ?? undefined),
+            avatar_url: self?.avatar_url ?? null,
+            colour: score.colour,
+            points,
+            entered_at: score.entered_at ?? '',
+        });
+    }
 
     return {
         active: true,
         generated_at: new Date().toISOString(),
         participants: boardCache.participants,
-        top: boardCache.top.map((r, i) => ({
+        top: top.map((r, i) => ({
             rank: i + 1,
             user_id: r.user_id,
             display_name: r.display_name,
@@ -537,7 +610,7 @@ async function leaderboard(db: ServiceClient, userId: string, cfg: GiveawayConfi
 
 // ── Dispatch ────────────────────────────────────────────────────────────────
 
-const ADMIN_ACTIONS = new Set(['review_queue', 'review_resolve', 'adjust']);
+const ADMIN_ACTIONS = new Set(['review_queue', 'review_resolve', 'adjust', 'recompute']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 Deno.serve(async (req: Request) => {
@@ -557,8 +630,12 @@ Deno.serve(async (req: Request) => {
 
         switch (action) {
             case 'status': {
-                await recordObservation(db, user.id, body.device, req);
+                // The kill switch means STOP: an inactive giveaway writes no
+                // device rows and no IP rows. Fingerprinting users for a promo
+                // that has been switched off is data we have no basis to keep,
+                // and it would keep accruing silently after a mid-promo abort.
                 if (!cfg.active) return json(inactiveStatus(cfg), 200, req);
+                await recordObservation(db, user.id, body.device, req);
                 const status = await buildStatus(db, user.id, cfg);
                 await refreshRisk(db, user.id, cfg, false);
                 return json(status, 200, req);
@@ -571,23 +648,57 @@ Deno.serve(async (req: Request) => {
                 if (body.tos_accepted !== true) {
                     return json({ error: 'Terms must be accepted to enter' }, 400, req);
                 }
+
+                // Per USER, not per IP: entry is authenticated, and a shared
+                // campus NAT must not let one farmer lock out a whole hall.
+                const { data: allowed } = await db.rpc('rate_limit_hit', {
+                    p_bucket: 'giveaway_enter',
+                    p_ip: user.id,
+                    p_limit: ENTER_LIMIT_PER_HOUR,
+                    p_window_secs: ENTER_LIMIT_WINDOW_SECS,
+                });
+                if (allowed === false) {
+                    return json({ error: 'Too many changes — try again later' }, 429, req);
+                }
+
                 await recordObservation(db, user.id, body.device, req);
+
+                // Re-picking the colour they already have is a no-op, and the
+                // client sends it on every re-render of the entry card. Doing
+                // the RPC + a forced risk recompute for it turns one tap into
+                // an amplification lever (giveaway_signals is the heaviest
+                // query in the feature).
+                const { data: existing } = await db
+                    .from('giveaway_entries').select('colour').eq('user_id', user.id).maybeSingle();
+                if (existing && existing.colour === body.colour) {
+                    const unchanged = await buildStatus(db, user.id, cfg);
+                    return json({ ...unchanged, first_time: false }, 200, req);
+                }
 
                 const { data: result, error } = await db.rpc('giveaway_enter', {
                     p_user_id: user.id,
                     p_colour: body.colour,
                 });
-                if (error) return json({ error: error.message }, 500, req);
+                if (error) {
+                    // Never hand a PostgREST message to the client: it leaks
+                    // schema and, in a constraint violation, other users' data.
+                    console.error('[giveaway] enter failed:', error.message);
+                    return json({ error: 'Could not enter the giveaway' }, 500, req);
+                }
                 if (!result?.ok) {
                     const status = result?.status ?? 'unknown';
+                    if (status === 'underage') return json({ error: 'underage' }, 403, req);
                     const message = status === 'inactive'
                         ? 'The giveaway is not open'
-                        : status === 'invalid_colour'
-                            ? 'Pick one of the available colours'
-                            : status === 'profile_pending'
-                                ? 'Finish setting up your profile first'
-                                : 'Could not enter the giveaway';
-                    return json({ error: message }, status === 'inactive' ? 409 : 400, req);
+                        : status === 'closed'
+                            ? 'The giveaway has closed'
+                            : status === 'invalid_colour'
+                                ? 'Pick one of the available colours'
+                                : status === 'profile_pending'
+                                    ? 'Finish setting up your profile first'
+                                    : 'Could not enter the giveaway';
+                    return json({ error: message },
+                        status === 'inactive' || status === 'closed' ? 409 : 400, req);
                 }
 
                 await refreshRisk(db, user.id, cfg, true);
@@ -647,6 +758,37 @@ Deno.serve(async (req: Request) => {
                 if (error) return json({ error: error.message }, 500, req);
                 if (!data?.ok) return json({ error: data?.status ?? 'Could not adjust' }, 400, req);
                 return json(data, 200, req);
+            }
+
+            // Risk is otherwise only computed when a user touches the feature,
+            // so a quiet entrant can reach the draw never scored at all, and a
+            // threshold change never reaches anyone who stopped opening the
+            // app. This is the pre-draw sweep: run it, THEN triage the queue.
+            case 'recompute': {
+                if (typeof body.user_id === 'string') {
+                    if (!UUID_RE.test(body.user_id)) {
+                        return json({ error: 'user_id must be a uuid' }, 400, req);
+                    }
+                    const ok = await refreshRisk(db, body.user_id, cfg, true);
+                    return json({ ok: true, recomputed: ok ? 1 : 0, failed: ok ? [] : [body.user_id] }, 200, req);
+                }
+
+                const { data: rows, error } = await db.from('giveaway_entries').select('user_id');
+                if (error) {
+                    console.error('[giveaway] recompute list failed:', error.message);
+                    return json({ error: 'Could not list entries' }, 500, req);
+                }
+                const failed: string[] = [];
+                let recomputed = 0;
+                // Sequential on purpose: giveaway_signals is the heaviest query
+                // in the feature and this runs over every entrant. Cascade is
+                // off because the sweep visits the referrers anyway.
+                for (const row of (rows ?? []) as Row[]) {
+                    const id = String(row.user_id);
+                    if (await refreshRisk(db, id, cfg, true, false)) recomputed++;
+                    else failed.push(id);
+                }
+                return json({ ok: true, recomputed, failed }, 200, req);
             }
 
             default:

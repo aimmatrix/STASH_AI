@@ -28,6 +28,12 @@ export interface DashboardModalBlockingState {
      * for the same back-compat reason as roastPromptVisible above.
      */
     bankNamePromptVisible?: boolean;
+    /**
+     * Back-to-school giveaway entry card (components/giveaway/GiveawayEntryCard,
+     * rendered in a ScreenOverlay). OPTIONAL for the same back-compat reason as
+     * the two flags above.
+     */
+    giveawayCardVisible?: boolean;
 }
 
 /** True when any blocking overlay can capture focus above the dashboard. */
@@ -46,7 +52,8 @@ export function hasBlockingDashboardModal(state: DashboardModalBlockingState): b
         state.walkthroughActive ||
         state.shakePromptVisible ||
         state.roastPromptVisible === true ||
-        state.bankNamePromptVisible === true
+        state.bankNamePromptVisible === true ||
+        state.giveawayCardVisible === true
     );
 }
 

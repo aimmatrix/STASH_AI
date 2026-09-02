@@ -51,6 +51,59 @@ export interface RiskResult {
     reasons: RiskReason[];
 }
 
+/**
+ * The thresholds shipped in giveaway_config (migration 20260903100000) and
+ * mirrored by CONFIG_DEFAULTS in the giveaway edge fn. Declared here so the
+ * fn, the migration and the tests share ONE literal — a prize is on the line
+ * and "the defaults drifted" is not a defensible reason to have excluded
+ * somebody.
+ */
+export const RISK_DEFAULT_THRESHOLDS: { review: number; exclude: number } = {
+    review: 40,
+    exclude: 70,
+};
+
+/**
+ * The JSON giveaway_signals(user_id) returns → RiskSignals.
+ *
+ * Lives here rather than in the edge fn so it is jest-testable: two swapped
+ * snake_case keys would silently score a real entrant on someone else's
+ * numbers, and nothing in the edge fn would ever notice. Every field defaults
+ * safely (0 / false / null), so a signals payload missing a key can neither
+ * throw nor invent a reason to flag an innocent user.
+ *
+ * `email_disposable` is the one derived field: the domain list is TS-side (a
+ * list is not a query), so SQL hands back `email_domain` and the verdict is
+ * computed here.
+ */
+export function mapSignals(raw: Record<string, unknown> | null | undefined): RiskSignals {
+    const r = raw ?? {};
+    const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+    const nn = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+    const b = (v: unknown) => v === true;
+    const tri = (v: unknown) => (typeof v === 'boolean' ? v : null);
+    return {
+        shared_device_users: n(r.shared_device_users),
+        shared_device_with_referrer: b(r.shared_device_with_referrer),
+        shared_ip_with_referrer: b(r.shared_ip_with_referrer),
+        shared_ip_users_max: n(r.shared_ip_users_max),
+        shared_prefix_users_max: n(r.shared_prefix_users_max),
+        is_physical: tri(r.is_physical),
+        is_rooted: tri(r.is_rooted),
+        email_disposable: isDisposableEmailDomain(typeof r.email_domain === 'string' ? r.email_domain : ''),
+        email_plus_addressed: b(r.email_plus_addressed),
+        email_base_shared_users: n(r.email_base_shared_users),
+        referred: b(r.referred),
+        minutes_signup_to_entry: nn(r.minutes_signup_to_entry),
+        minutes_signup_to_first_log: nn(r.minutes_signup_to_first_log),
+        logged_days: n(r.logged_days),
+        distinct_amounts: n(r.distinct_amounts),
+        max_abs_amount: nn(r.max_abs_amount),
+        referees_total: n(r.referees_total),
+        referees_flagged: n(r.referees_flagged),
+    };
+}
+
 // ── Weights (the table in docs/GIVEAWAY_BTS_2026.md) ─────────────────────────
 const W_SHARED_DEVICE_BASE = 45;
 const W_SHARED_DEVICE_STEP = 15;

@@ -147,6 +147,73 @@ describe('GiveawayEntryCard', () => {
         await waitFor(() => expect(getByTestId('giveaway-error')).toHaveTextContent('Giveaway is closed'));
     });
 
+    it('shows the age rule instead of the picker when the user is under age', () => {
+        const { getByTestId, queryByTestId } = render(
+            <GiveawayEntryCard
+                visible
+                status={status({ age_eligible: false, min_age: 16 })}
+                onEntered={jest.fn()}
+                onDismiss={jest.fn()}
+            />,
+        );
+        expect(getByTestId('giveaway-age-gate')).toHaveTextContent('The giveaway is open to ages 16+.');
+        // No way to enter: no swatches, no primary action.
+        expect(queryByTestId('giveaway-enter')).toBeNull();
+        expect(queryByTestId('giveaway-swatch-silver')).toBeNull();
+        // Still dismissible.
+        expect(getByTestId('giveaway-later')).toBeTruthy();
+    });
+
+    it('translates the server\'s bare rejection codes into copy', async () => {
+        mockEnter.mockRejectedValue(new Error('underage'));
+        const { getByTestId, rerender } = render(
+            <GiveawayEntryCard visible status={status()} onEntered={jest.fn()} onDismiss={jest.fn()} />,
+        );
+        fireEvent.press(getByTestId('giveaway-swatch-silver'));
+        fireEvent.press(getByTestId('giveaway-enter'));
+        await waitFor(() =>
+            expect(getByTestId('giveaway-error')).toHaveTextContent('The giveaway is open to ages 16+.'),
+        );
+
+        // A closed promo reads as closed, never as the raw code.
+        mockEnter.mockRejectedValue(new Error('closed'));
+        rerender(
+            <GiveawayEntryCard visible status={status()} onEntered={jest.fn()} onDismiss={jest.fn()} />,
+        );
+        fireEvent.press(getByTestId('giveaway-enter'));
+        await waitFor(() => expect(getByTestId('giveaway-error')).toHaveTextContent('Entries have closed.'));
+    });
+
+    it('omits the points figure when the server did not send one', async () => {
+        const next = status({ entered: true, colour: 'silver' });
+        mockEnter.mockResolvedValue(next);
+        const { getByTestId } = render(
+            <GiveawayEntryCard
+                visible
+                status={status({ entry_points: null as unknown as number })}
+                onEntered={jest.fn()}
+                onDismiss={jest.fn()}
+            />,
+        );
+        fireEvent.press(getByTestId('giveaway-swatch-silver'));
+        fireEvent.press(getByTestId('giveaway-enter'));
+        await waitFor(() => expect(getByTestId('giveaway-success')).toHaveTextContent("You're in"));
+        expect(getByTestId('giveaway-success')).not.toHaveTextContent('2');
+    });
+
+    it('ignores a colour the client has no display data for', () => {
+        const { getByTestId, queryByTestId } = render(
+            <GiveawayEntryCard
+                visible
+                status={status({ colours: ['silver', 'mystery' as never] })}
+                onEntered={jest.fn()}
+                onDismiss={jest.fn()}
+            />,
+        );
+        expect(getByTestId('giveaway-swatch-silver')).toBeTruthy();
+        expect(queryByTestId('giveaway-swatch-mystery')).toBeNull();
+    });
+
     it('dismisses on Maybe later', () => {
         const onDismiss = jest.fn();
         const { getByTestId } = render(

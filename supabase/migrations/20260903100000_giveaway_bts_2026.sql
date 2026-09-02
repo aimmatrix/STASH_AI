@@ -31,11 +31,15 @@ CREATE TABLE IF NOT EXISTS public.giveaway_config (
 );
 ALTER TABLE public.giveaway_config ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.giveaway_config FROM PUBLIC, anon, authenticated;
-GRANT SELECT ON public.giveaway_config TO authenticated;
 DROP POLICY IF EXISTS giveaway_config_select ON public.giveaway_config;
-CREATE POLICY giveaway_config_select ON public.giveaway_config
-    FOR SELECT TO authenticated USING (true);
--- No write policies: service role / SQL editor only.
+-- Deny-all to every client role, and no policies at all. The client never
+-- reads this table: it gets the whole config through the giveaway edge fn
+-- (service role), which is also where the shape it can safely see is decided.
+-- Readable config would leak the tuning knobs a farmer wants most — the exact
+-- risk thresholds — and the kill switch's state before a launch.
+-- Every SQL reader is either service_role or SECURITY DEFINER code owned by
+-- postgres (the transaction trigger via giveaway_is_live, and the RPCs below),
+-- so nothing authenticated needs a grant here.
 
 INSERT INTO public.giveaway_config (key, value) VALUES
     ('active',                  'false'),
@@ -61,6 +65,12 @@ CREATE TABLE IF NOT EXISTS public.giveaway_entries (
     colour              TEXT NOT NULL CHECK (colour IN ('silver', 'blush', 'indigo', 'citrus')),
     entered_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
     tos_accepted_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    -- Timezone PINNED at first entry and never rewritten (not even on a colour
+    -- change). Every day_key in this promo — the trigger's, the adjustment
+    -- RPC's, and the edge fn's today_logged — reads it from here, so a user
+    -- who flies to Sydney mid-promo cannot silently re-key their days and earn
+    -- a second point for one calendar day (or lose one on the way back).
+    timezone            TEXT,
     -- computed by the giveaway edge fn (see _shared/giveawayRisk.ts)
     risk_score          INT NOT NULL DEFAULT 0 CHECK (risk_score BETWEEN 0 AND 100),
     risk_level          TEXT NOT NULL DEFAULT 'ok' CHECK (risk_level IN ('ok', 'review', 'excluded')),
@@ -193,8 +203,13 @@ RETURNS BOOLEAN LANGUAGE sql STABLE SET search_path = '' AS $$
        AND p_at >= COALESCE((SELECT (value #>> '{}')::timestamptz FROM public.giveaway_config WHERE key = 'starts_at'), 'infinity'::timestamptz)
        AND p_at <  COALESCE((SELECT (value #>> '{}')::timestamptz FROM public.giveaway_config WHERE key = 'ends_at'), '-infinity'::timestamptz);
 $$;
-REVOKE ALL ON FUNCTION public.giveaway_is_live(TIMESTAMPTZ) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.giveaway_is_live(TIMESTAMPTZ) TO authenticated, service_role;
+-- SECURITY INVOKER on purpose, and NOT granted to authenticated: its only
+-- caller is giveaway_on_transaction_insert, a SECURITY DEFINER trigger owned by
+-- postgres, so the config read inside it happens as postgres. If a client path
+-- ever needs this, give it SECURITY DEFINER rather than re-granting SELECT on
+-- giveaway_config to authenticated.
+REVOKE ALL ON FUNCTION public.giveaway_is_live(TIMESTAMPTZ) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.giveaway_is_live(TIMESTAMPTZ) TO service_role;
 
 -- ---------------------------------------------------------------------------
 -- 6. Effective scores (service role only). Voids referral credit earned from
@@ -233,8 +248,15 @@ SELECT eff.user_id,
        eff.effective_level,
        eff.risk_score,
        p.age,
+       -- Age policy: a KNOWN age below min_age cannot win. NULL — or the 0 /
+       -- negative an onboarding quirk leaves behind — is UNKNOWN, not
+       -- underage: those entries stay eligible and the age is proven from the
+       -- winner dossier before the prize ships. Treating unknown as underage
+       -- would silently void real students; treating it as verified would put
+       -- a 14-year-old in the draw, which is why the dossier check is
+       -- mandatory rather than advisory.
        (eff.effective_level <> 'excluded'
-        AND (p.age IS NULL OR p.age >= public.giveaway_cfg_int('min_age', 16))) AS eligible,
+        AND (p.age IS NULL OR p.age <= 0 OR p.age >= public.giveaway_cfg_int('min_age', 16))) AS eligible,
        COALESCE(led.entry_points, 0)::int        AS entry_points,
        COALESCE(led.daily_points, 0)::int        AS daily_points,
        COALESCE(led.referral_points, 0)::int     AS referral_points,
@@ -267,6 +289,15 @@ DECLARE
     v_referee_days int;
     v_ref_earned   int;
 BEGIN
+    -- TWO independent subtransactions on purpose. A BEGIN/EXCEPTION block is a
+    -- savepoint: anything that raises inside it rolls the block back. With one
+    -- block, a referral-credit failure (a referrer whose row is being reviewed,
+    -- a cap read that deadlocks, anything) would ALSO undo the referee's own
+    -- daily point — punishing the honest user for their referrer's problem.
+    -- Splitting them means the referee's point is committed before the referral
+    -- is even attempted.
+
+    -- ── Block 1: the logger's own daily point ───────────────────────────────
     BEGIN
         -- Same exclusions as the balance trigger: backfilled statements,
         -- internal transfers and goal moves are not "logging today's spend".
@@ -278,18 +309,32 @@ BEGIN
         IF v_actor IS NULL OR v_actor <> NEW.user_id THEN RETURN NEW; END IF;
 
         IF NOT public.giveaway_is_live(now()) THEN RETURN NEW; END IF;
-        IF NOT EXISTS (SELECT 1 FROM public.giveaway_entries WHERE user_id = NEW.user_id) THEN RETURN NEW; END IF;
 
-        SELECT timezone INTO v_tz FROM public.profiles WHERE id = NEW.user_id;
+        -- Day key from the timezone PINNED on the entry, not the live profile:
+        -- see giveaway_entries.timezone. Falls back to the profile for a row
+        -- entered before the pin existed, then to Europe/London in day_key.
+        SELECT ge.timezone INTO v_tz
+          FROM public.giveaway_entries ge WHERE ge.user_id = NEW.user_id;
+        IF NOT FOUND THEN RETURN NEW; END IF;   -- not entered
+        IF COALESCE(v_tz, '') = '' THEN
+            SELECT p.timezone INTO v_tz FROM public.profiles p WHERE p.id = NEW.user_id;
+        END IF;
         v_day := public.giveaway_day_key(now(), v_tz);
 
         INSERT INTO public.giveaway_points_ledger (user_id, day_key, source, dedupe_key, points)
         VALUES (NEW.user_id, v_day, 'daily_log', 'daily:' || v_day, public.giveaway_cfg_int('daily_points', 1))
         ON CONFLICT (user_id, dedupe_key) DO NOTHING;
         IF NOT FOUND THEN RETURN NEW; END IF;   -- already earned today
+    EXCEPTION WHEN OTHERS THEN
+        -- Never let the giveaway break a user's transaction.
+        RAISE WARNING 'giveaway daily point skipped for %: %', NEW.user_id, SQLERRM;
+        RETURN NEW;
+    END;
 
-        -- Referral credit: the referrer earns for each of this friend's first
-        -- N logged days, only for friends referred during the giveaway.
+    -- ── Block 2: referral credit to the REFERRER ────────────────────────────
+    BEGIN
+        -- The referrer earns for each of this friend's first N logged days,
+        -- only for friends referred during the giveaway.
         SELECT referred_by, referral_reward_granted_at INTO v_referrer, v_ref_granted
           FROM public.profiles WHERE id = NEW.user_id;
         IF v_referrer IS NULL OR v_ref_granted IS NULL THEN RETURN NEW; END IF;
@@ -311,9 +356,10 @@ BEGIN
                 public.giveaway_cfg_int('referral_day_points', 1))
         ON CONFLICT (user_id, dedupe_key) DO NOTHING;
     EXCEPTION WHEN OTHERS THEN
-        -- Never let the giveaway break a user's transaction.
-        RAISE WARNING 'giveaway_on_transaction_insert skipped for %: %', NEW.user_id, SQLERRM;
+        -- Rolls back ONLY this block; the daily point above stands.
+        RAISE WARNING 'giveaway referral credit skipped for %: %', NEW.user_id, SQLERRM;
     END;
+
     RETURN NEW;
 END;
 $$;
@@ -330,31 +376,59 @@ CREATE TRIGGER trg_giveaway_on_transaction_insert
 CREATE OR REPLACE FUNCTION public.giveaway_enter(p_user_id UUID, p_colour TEXT)
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = 'public', 'pg_temp' AS $$
 DECLARE
-    v_active  boolean;
-    v_colours jsonb;
-    v_new     boolean;
-    v_tz      text;
+    v_active   boolean;
+    v_colours  jsonb;
+    v_new      boolean;
+    v_tz       text;
+    v_entry_tz text;
+    v_ends     timestamptz;
+    v_age      int;
+    v_min_age  int;
 BEGIN
     IF p_user_id IS NULL THEN RETURN jsonb_build_object('ok', false, 'status', 'unauthenticated'); END IF;
     SELECT value = 'true'::jsonb INTO v_active FROM public.giveaway_config WHERE key = 'active';
     IF NOT COALESCE(v_active, false) THEN RETURN jsonb_build_object('ok', false, 'status', 'inactive'); END IF;
+
+    -- Entry BEFORE starts_at is deliberately allowed (that is the pre-launch
+    -- teaser: pick a colour now, points accrue when the window opens). Entry
+    -- AFTER ends_at is not: the draw runs on a frozen field, and a late entry
+    -- would either add a ticket to a closed promo or, worse, silently take an
+    -- entry fee of nothing and leave the user thinking they are in it.
+    SELECT (value #>> '{}')::timestamptz INTO v_ends FROM public.giveaway_config WHERE key = 'ends_at';
+    IF v_ends IS NOT NULL AND now() >= v_ends THEN
+        RETURN jsonb_build_object('ok', false, 'status', 'closed');
+    END IF;
+
     SELECT value INTO v_colours FROM public.giveaway_config WHERE key = 'colours';
     IF v_colours IS NULL OR NOT (v_colours ? p_colour) THEN
         RETURN jsonb_build_object('ok', false, 'status', 'invalid_colour');
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM public.profiles WHERE id = p_user_id) THEN
+
+    SELECT p.timezone, p.age INTO v_tz, v_age FROM public.profiles p WHERE p.id = p_user_id;
+    IF NOT FOUND THEN
         RETURN jsonb_build_object('ok', false, 'status', 'profile_pending');
     END IF;
 
-    INSERT INTO public.giveaway_entries (user_id, colour)
-    VALUES (p_user_id, p_colour)
-    ON CONFLICT (user_id) DO UPDATE SET colour = EXCLUDED.colour, updated_at = now()
-    RETURNING (xmax = 0) INTO v_new;
+    -- Age gate, mirroring giveaway_scores.eligible. A KNOWN age under min_age
+    -- is refused at the door rather than shadow-voided later — letting a
+    -- 14-year-old collect points for a prize they can never claim is the
+    -- unkind version. An age of NULL or <= 0 is UNKNOWN (an onboarding quirk
+    -- writes 0), so they enter and prove it from the winner dossier at claim.
+    v_min_age := public.giveaway_cfg_int('min_age', 16);
+    IF v_age IS NOT NULL AND v_age > 0 AND v_age < v_min_age THEN
+        RETURN jsonb_build_object('ok', false, 'status', 'underage');
+    END IF;
 
-    SELECT timezone INTO v_tz FROM public.profiles WHERE id = p_user_id;
+    -- timezone is written on INSERT only; the DO UPDATE deliberately leaves it
+    -- alone so a colour change never re-keys the user's days (M8).
+    INSERT INTO public.giveaway_entries AS ge (user_id, colour, timezone)
+    VALUES (p_user_id, p_colour, v_tz)
+    ON CONFLICT (user_id) DO UPDATE SET colour = EXCLUDED.colour, updated_at = now()
+    RETURNING (ge.xmax = 0), ge.timezone INTO v_new, v_entry_tz;
+
     INSERT INTO public.giveaway_points_ledger (user_id, day_key, source, dedupe_key, points)
-    VALUES (p_user_id, public.giveaway_day_key(now(), v_tz), 'entry', 'entry',
-            public.giveaway_cfg_int('entry_points', 2))
+    VALUES (p_user_id, public.giveaway_day_key(now(), COALESCE(NULLIF(v_entry_tz, ''), v_tz)),
+            'entry', 'entry', public.giveaway_cfg_int('entry_points', 2))
     ON CONFLICT (user_id, dedupe_key) DO NOTHING;
 
     RETURN jsonb_build_object('ok', true, 'status', CASE WHEN v_new THEN 'entered' ELSE 'updated' END, 'colour', p_colour);
@@ -497,8 +571,19 @@ BEGIN
            AND split_part(lower(u.email), '@', 2) = v_domain;
     END IF;
 
-    -- Devices: overlap on the hash OR either hardware id. install_id survives a
-    -- delete+reinstall on iOS, so it is the one a farmer cannot cheaply reset.
+    -- Devices: CROSS-USER overlap is driven by install_id and vendor_id only.
+    --
+    -- device_hash is deliberately NOT a cross-user key on its own. The edge fn
+    -- salts the hash with the user_id whenever there is no hardware id (see
+    -- deviceHashOf), because the remaining inputs — platform, model, OS major,
+    -- screen — are identical for every owner of a popular handset, and a bare
+    -- hash match would have handed thousands of unrelated students a 45-point
+    -- `shared_device` reason. The equality is kept only on the branch where an
+    -- install_id exists, where the hash IS device-specific; that branch is
+    -- redundant with the install_id test by construction, and stays as a belt
+    -- for hashes written by an older build.
+    -- install_id survives a delete+reinstall on iOS, so it is the one a farmer
+    -- cannot cheaply reset.
     SELECT count(DISTINCT d2.user_id) INTO v_shared_dev
       FROM public.giveaway_devices d2
      WHERE d2.user_id <> p_user_id
@@ -506,9 +591,9 @@ BEGIN
        AND EXISTS (
            SELECT 1 FROM public.giveaway_devices d1
             WHERE d1.user_id = p_user_id
-              AND (d1.device_hash = d2.device_hash
-                OR (d1.install_id IS NOT NULL AND d1.install_id = d2.install_id)
-                OR (d1.vendor_id IS NOT NULL AND d1.vendor_id = d2.vendor_id)));
+              AND ((d1.install_id IS NOT NULL AND d1.install_id = d2.install_id)
+                OR (d1.vendor_id IS NOT NULL AND d1.vendor_id = d2.vendor_id)
+                OR (d1.install_id IS NOT NULL AND d1.device_hash = d2.device_hash)));
 
     IF v_referrer IS NOT NULL THEN
         SELECT EXISTS (
@@ -516,9 +601,9 @@ BEGIN
               FROM public.giveaway_devices d1
               JOIN public.giveaway_devices d2 ON d2.user_id = v_referrer
              WHERE d1.user_id = p_user_id
-               AND (d1.device_hash = d2.device_hash
-                 OR (d1.install_id IS NOT NULL AND d1.install_id = d2.install_id)
-                 OR (d1.vendor_id IS NOT NULL AND d1.vendor_id = d2.vendor_id))
+               AND ((d1.install_id IS NOT NULL AND d1.install_id = d2.install_id)
+                 OR (d1.vendor_id IS NOT NULL AND d1.vendor_id = d2.vendor_id)
+                 OR (d1.install_id IS NOT NULL AND d1.device_hash = d2.device_hash))
         ) INTO v_dev_ref;
 
         SELECT EXISTS (
@@ -563,13 +648,18 @@ BEGIN
      WHERE user_id = p_user_id AND source = 'daily_log';
 
     -- Amount shape, over the same rows the daily trigger would have counted.
+    -- ALL FOUR trigger exclusions are mirrored here: miss one and the shape
+    -- signal is computed over rows that never earned a point — a user whose
+    -- goal transfers happen to be identical would look like a token farmer.
     SELECT count(DISTINCT round(abs(t.amount)::numeric, 2)), max(abs(t.amount))
       INTO v_distinct, v_max_amount
       FROM public.transactions t
      WHERE t.user_id = p_user_id
        AND (v_start IS NULL OR t.created_at >= v_start)
        AND COALESCE(t.source, 'manual') <> 'statement_import'
-       AND COALESCE(t.type, 'expense') <> 'transfer';
+       AND COALESCE(t.type, 'expense') <> 'transfer'
+       AND COALESCE(t.category, '') <> 'Goal'
+       AND COALESCE(t.amount, 0) <> 0;
 
     -- Ring signal: this user AS A REFERRER.
     SELECT count(*) INTO v_ref_total
@@ -647,6 +737,7 @@ BEGIN
                e.risk_score,
                e.risk_level,
                e.risk_reasons,
+               e.risk_computed_at,   -- NULL = never scored, not "clean"
                e.review_verdict,
                e.reviewed_at,
                e.review_note,
@@ -660,11 +751,14 @@ BEGIN
                  WHERE d2.user_id <> e.user_id
                    AND EXISTS (SELECT 1 FROM public.giveaway_entries x WHERE x.user_id = d2.user_id)
                    AND EXISTS (
+                       -- Same guard as giveaway_signals: a device_hash with no
+                       -- install_id behind it is a model fingerprint, not a
+                       -- device, so it never links two accounts on its own.
                        SELECT 1 FROM public.giveaway_devices d1
                         WHERE d1.user_id = e.user_id
-                          AND (d1.device_hash = d2.device_hash
-                            OR (d1.install_id IS NOT NULL AND d1.install_id = d2.install_id)
-                            OR (d1.vendor_id IS NOT NULL AND d1.vendor_id = d2.vendor_id)))
+                          AND ((d1.install_id IS NOT NULL AND d1.install_id = d2.install_id)
+                            OR (d1.vendor_id IS NOT NULL AND d1.vendor_id = d2.vendor_id)
+                            OR (d1.install_id IS NOT NULL AND d1.device_hash = d2.device_hash)))
                ) AS shared_device_users,
                COALESCE((
                    SELECT max(c.n)::int
@@ -683,7 +777,15 @@ BEGIN
           LEFT JOIN public.profiles rp ON rp.id = p.referred_by
           LEFT JOIN public.giveaway_scores sc ON sc.user_id = e.user_id
          WHERE (v_level = 'all')
-            OR (v_level = 'review'   AND e.risk_level = 'review'   AND e.review_verdict IS NULL)
+            -- 'review' is "needs a human", which includes NEVER SCORED. A row
+            -- with risk_computed_at IS NULL carries the table default 'ok'
+            -- while nothing has actually looked at it — a quiet entrant who
+            -- never reopened the app would otherwise sail into the draw
+            -- unexamined, wearing a clean level it did not earn. Run the admin
+            -- `recompute` sweep first; whatever is still NULL after it is a
+            -- scoring failure and belongs in front of the founder.
+            OR (v_level = 'review'   AND e.review_verdict IS NULL
+                                     AND (e.risk_level = 'review' OR e.risk_computed_at IS NULL))
             OR (v_level = 'excluded' AND e.risk_level = 'excluded' AND e.review_verdict IS NULL)
             OR (v_level = 'ok'       AND e.risk_level = 'ok')
          ORDER BY e.risk_score DESC, e.entered_at ASC
@@ -733,8 +835,17 @@ BEGIN
         RETURN jsonb_build_object('ok', false, 'status', 'invalid_points');
     END IF;
 
-    SELECT timezone INTO v_tz FROM public.profiles WHERE id = p_user_id;
-    IF NOT FOUND THEN RETURN jsonb_build_object('ok', false, 'status', 'unknown_user'); END IF;
+    IF NOT EXISTS (SELECT 1 FROM public.profiles WHERE id = p_user_id) THEN
+        RETURN jsonb_build_object('ok', false, 'status', 'unknown_user');
+    END IF;
+
+    -- Same day_key source as the trigger: the timezone pinned on the entry,
+    -- falling back to the live profile for a user who has not entered (a
+    -- founder can still adjust them) or a row from before the pin (M8).
+    SELECT ge.timezone INTO v_tz FROM public.giveaway_entries ge WHERE ge.user_id = p_user_id;
+    IF COALESCE(v_tz, '') = '' THEN
+        SELECT p.timezone INTO v_tz FROM public.profiles p WHERE p.id = p_user_id;
+    END IF;
     v_day := public.giveaway_day_key(now(), v_tz);
 
     INSERT INTO public.giveaway_points_ledger (user_id, day_key, source, dedupe_key, points)

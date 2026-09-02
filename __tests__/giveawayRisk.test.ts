@@ -5,6 +5,8 @@
 import {
     emailBase,
     isDisposableEmailDomain,
+    mapSignals,
+    RISK_DEFAULT_THRESHOLDS,
     scoreRisk,
     type RiskSignals,
 } from '../supabase/functions/_shared/giveawayRisk';
@@ -244,5 +246,82 @@ describe('emailBase', () => {
         expect(emailBase('')).toEqual({ base: '', plusAddressed: false });
         expect(emailBase('nope')).toEqual({ base: 'nope', plusAddressed: false });
         expect(emailBase('@gmail.com')).toEqual({ base: '@gmail.com', plusAddressed: false });
+    });
+});
+
+// ── mapSignals: the JSON→RiskSignals seam (review finding M12) ───────────────
+describe('mapSignals', () => {
+    const NUMERIC_KEYS: (keyof RiskSignals)[] = [
+        'shared_device_users', 'shared_ip_users_max', 'shared_prefix_users_max',
+        'email_base_shared_users', 'logged_days', 'distinct_amounts',
+        'referees_total', 'referees_flagged',
+    ];
+    const NULLABLE_NUMERIC_KEYS: (keyof RiskSignals)[] = [
+        'minutes_signup_to_entry', 'minutes_signup_to_first_log', 'max_abs_amount',
+    ];
+    const BOOL_KEYS: (keyof RiskSignals)[] = [
+        'shared_device_with_referrer', 'shared_ip_with_referrer', 'email_plus_addressed', 'referred',
+    ];
+
+    it('maps every numeric key from the identically named JSON key (a swap would fail here)', () => {
+        for (const key of [...NUMERIC_KEYS, ...NULLABLE_NUMERIC_KEYS]) {
+            const marker = 7 + NUMERIC_KEYS.indexOf(key) + NULLABLE_NUMERIC_KEYS.indexOf(key) * 100;
+            const out = mapSignals({ [key]: marker });
+            expect(out[key]).toBe(marker);
+            for (const other of [...NUMERIC_KEYS, ...NULLABLE_NUMERIC_KEYS]) {
+                if (other !== key) expect(out[other]).not.toBe(marker);
+            }
+        }
+    });
+
+    it('maps every boolean key by name', () => {
+        for (const key of BOOL_KEYS) {
+            const out = mapSignals({ [key]: true });
+            expect(out[key]).toBe(true);
+            for (const other of BOOL_KEYS) if (other !== key) expect(out[other]).toBe(false);
+        }
+    });
+
+    it('defaults safely on a missing or null payload', () => {
+        for (const raw of [null, undefined, {}]) {
+            const out = mapSignals(raw as Record<string, unknown> | null | undefined);
+            for (const key of NUMERIC_KEYS) expect(out[key]).toBe(0);
+            for (const key of NULLABLE_NUMERIC_KEYS) expect(out[key]).toBeNull();
+            for (const key of BOOL_KEYS) expect(out[key]).toBe(false);
+            expect(out.is_physical).toBeNull();
+            expect(out.is_rooted).toBeNull();
+            expect(out.email_disposable).toBe(false);
+            expect(scoreRisk(out, THRESHOLDS).score).toBe(0);
+        }
+    });
+
+    it('keeps tri-state device flags and ignores garbage types', () => {
+        expect(mapSignals({ is_physical: false, is_rooted: true }).is_physical).toBe(false);
+        expect(mapSignals({ is_physical: false, is_rooted: true }).is_rooted).toBe(true);
+        expect(mapSignals({ is_physical: 'no', shared_device_users: '3', referred: 1 })).toMatchObject({
+            is_physical: null, shared_device_users: 0, referred: false,
+        });
+        expect(mapSignals({ logged_days: Number.NaN }).logged_days).toBe(0);
+    });
+
+    it('derives email_disposable from the domain the SQL hands back', () => {
+        expect(mapSignals({ email_domain: 'mailinator.com' }).email_disposable).toBe(true);
+        expect(mapSignals({ email_domain: 'mail.yopmail.com' }).email_disposable).toBe(true);
+        expect(mapSignals({ email_domain: 'gmail.com' }).email_disposable).toBe(false);
+        expect(mapSignals({ email_domain: null }).email_disposable).toBe(false);
+    });
+});
+
+describe('RISK_DEFAULT_THRESHOLDS', () => {
+    it('are the exact values the migration seeds (review 40 / exclude 70)', () => {
+        expect(RISK_DEFAULT_THRESHOLDS).toEqual({ review: 40, exclude: 70 });
+        expect(THRESHOLDS).toEqual(RISK_DEFAULT_THRESHOLDS);
+    });
+
+    it('referral_ring fires at exactly 3 referees with half flagged', () => {
+        const at3 = scoreRisk(mapSignals({ referees_total: 3, referees_flagged: 2 }), RISK_DEFAULT_THRESHOLDS);
+        expect(at3.reasons.map((r) => r.code)).toContain('referral_ring');
+        const at3low = scoreRisk(mapSignals({ referees_total: 3, referees_flagged: 1 }), RISK_DEFAULT_THRESHOLDS);
+        expect(at3low.reasons.map((r) => r.code)).not.toContain('referral_ring');
     });
 });

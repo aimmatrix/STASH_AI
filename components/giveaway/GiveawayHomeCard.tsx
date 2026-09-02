@@ -59,7 +59,9 @@ export function GiveawayHomeCard({ status, onPress, onPickColour, onInvite }: Gi
         );
     }
 
-    const meta = status.colour ? GIVEAWAY_COLOUR_META[status.colour] : null;
+    // Guarded: status.colour is a server value, and an unknown one must not
+    // become an undefined meta object mid-render.
+    const meta = status.colour ? (GIVEAWAY_COLOUR_META[status.colour] ?? null) : null;
     const rankLine = t('{rank} of {n}')
         .replace('{rank}', giveawayRankLabel(status.rank))
         .replace('{n}', status.participants.toLocaleString());

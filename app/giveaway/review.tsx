@@ -86,7 +86,17 @@ export default function GiveawayReviewScreen() {
         try {
             await resolveGiveawayReview(item.user_id, verdict);
             setItems((prev) => prev.filter((i) => i.user_id !== item.user_id));
-            setCounts((prev) => ({ ...prev, [item.risk_level]: Math.max(0, prev[item.risk_level] - 1) }));
+            // A verdict MOVES the entry between buckets: decrement where it came
+            // from, increment where it lands (exclude → excluded, clear → ok).
+            const to: GiveawayRiskLevel = verdict === 'exclude' ? 'excluded' : 'ok';
+            setCounts((prev) => {
+                if (to === item.risk_level) return prev;
+                return {
+                    ...prev,
+                    [item.risk_level]: Math.max(0, prev[item.risk_level] - 1),
+                    [to]: prev[to] + 1,
+                };
+            });
         } catch (e) {
             Alert.alert(t('Review failed'), e instanceof Error ? e.message : String(e));
         } finally {
@@ -168,7 +178,7 @@ function Header({
     return (
         <View style={styles.headerWrap}>
             <View style={styles.headerRow}>
-                <Pressable onPress={onBack} style={styles.backBtn} hitSlop={10} accessibilityLabel="Back">
+                <Pressable onPress={onBack} style={styles.backBtn} hitSlop={10} accessibilityLabel={t('Back')}>
                     <Text style={styles.backGlyph}>‹</Text>
                 </Pressable>
                 <Text style={styles.headerTitle}>{t('Giveaway review')}</Text>

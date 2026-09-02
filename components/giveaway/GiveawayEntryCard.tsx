@@ -48,6 +48,14 @@ function colourLabel(colour: GiveawayColour): string {
     }
 }
 
+/** The server rejects with a bare code; the card never shows one raw. Anything
+ *  we don't recognise falls through unchanged (it is already prose). */
+function friendlyEnterError(message: string, minAge: number): string {
+    if (message === 'underage') return t('The giveaway is open to ages {n}+.').replace('{n}', String(minAge));
+    if (message === 'closed') return t('Entries have closed.');
+    return message;
+}
+
 export interface GiveawayEntryCardProps {
     visible: boolean;
     status: GiveawayStatus | null;
@@ -117,14 +125,23 @@ export function GiveawayEntryCard({ visible, status, onEntered, onDismiss }: Giv
             pop.value = reduceMotion ? 1 : withSpring(1, SPRING.bouncy);
             timerRef.current = setTimeout(() => onEntered(next), SUCCESS_MS);
         } catch (e) {
-            setError(e instanceof Error && e.message ? e.message : t('Something went wrong'));
+            setError(
+                e instanceof Error && e.message
+                    ? friendlyEnterError(e.message, status?.min_age ?? 16)
+                    : t('Something went wrong'),
+            );
         } finally {
             setBusy(false);
         }
-    }, [picked, busy, status?.entered, reduceMotion, pop, onEntered]);
+    }, [picked, busy, status?.entered, status?.min_age, reduceMotion, pop, onEntered]);
 
-    const colours = status?.colours?.length ? status.colours : GIVEAWAY_COLOURS;
-    const points = status?.entry_points ?? 2;
+    // Never index GIVEAWAY_COLOUR_META with an unguarded server value: a colour
+    // the client doesn't know about would crash the grid.
+    const offered = (status?.colours ?? GIVEAWAY_COLOURS).filter((c) => c in GIVEAWAY_COLOUR_META);
+    const colours = offered.length ? offered : GIVEAWAY_COLOURS;
+    // No fabricated figure: if the server didn't say, the line just omits it.
+    const points = status?.entry_points ?? null;
+    const ageEligible = status?.age_eligible !== false;
 
     if (entered) {
         return (
@@ -135,7 +152,9 @@ export function GiveawayEntryCard({ visible, status, onEntered, onDismiss }: Giv
                         <Check size={30} color={accent.onAccent} strokeWidth={3} />
                     </Animated.View>
                     <Text style={styles.successText} testID="giveaway-success">
-                        {t("You're in — {n} points").replace('{n}', String(points))}
+                        {points != null
+                            ? t("You're in — {n} points").replace('{n}', String(points))
+                            : t("You're in")}
                     </Text>
                 </View>
             </View>
@@ -147,62 +166,73 @@ export function GiveawayEntryCard({ visible, status, onEntered, onDismiss }: Giv
             <Pressable
                 style={styles.scrim}
                 onPress={onDismiss}
-                accessibilityLabel="Close"
+                accessibilityLabel={t('Close')}
                 testID="giveaway-scrim"
             />
             <View style={styles.card}>
                 <Text style={styles.eyebrow}>{t('Back to school')}</Text>
                 <Text style={styles.headline}>{t("You're in the MacBook Neo giveaway")}</Text>
-                <Text style={styles.body}>
-                    {t("Pick the colour you'd want. Every day you log a spend is a ticket.")}
-                </Text>
 
-                <View style={styles.grid}>
-                    {colours.map((colour) => {
-                        const selected = picked === colour;
-                        return (
-                            <Pressable
-                                key={colour}
-                                style={[styles.swatch, selected && styles.swatchSelected]}
-                                onPress={() => handlePick(colour)}
-                                disabled={busy}
-                                accessibilityRole="radio"
-                                accessibilityState={{ selected }}
-                                accessibilityLabel={colourLabel(colour)}
-                                testID={`giveaway-swatch-${colour}`}
-                            >
-                                <Lid colour={colour} selected={selected} />
-                                <Text style={[styles.swatchLabel, selected && styles.swatchLabelOn]}>
-                                    {colourLabel(colour)}
-                                </Text>
-                            </Pressable>
-                        );
-                    })}
-                </View>
-
-                <Text style={styles.consent}>{t('16+. By entering you accept the giveaway terms.')}</Text>
-
-                <Pressable
-                    style={[styles.primary, (!picked || busy) && styles.primaryOff]}
-                    onPress={handleEnter}
-                    disabled={!picked || busy}
-                    accessibilityRole="button"
-                    testID="giveaway-enter"
-                >
-                    {busy ? (
-                        <ActivityIndicator color={accent.onAccent} />
-                    ) : (
-                        <Text style={styles.primaryLabel}>
-                            {picked
-                                ? t('Enter with {colour}').replace('{colour}', colourLabel(picked))
-                                : t('Choose a colour')}
+                {/* The age rule is the one exclusion ever surfaced (docs/GIVEAWAY_BTS_2026.md):
+                    a calm line instead of a picker they cannot use. */}
+                {!ageEligible ? (
+                    <Text style={styles.body} testID="giveaway-age-gate">
+                        {t('The giveaway is open to ages {n}+.').replace('{n}', String(status?.min_age ?? 16))}
+                    </Text>
+                ) : (
+                    <>
+                        <Text style={styles.body}>
+                            {t("Pick the colour you'd want. Every day you log a spend is a ticket.")}
                         </Text>
-                    )}
-                </Pressable>
 
-                {error ? (
-                    <Text style={styles.error} testID="giveaway-error">{error}</Text>
-                ) : null}
+                        <View style={styles.grid}>
+                            {colours.map((colour) => {
+                                const selected = picked === colour;
+                                return (
+                                    <Pressable
+                                        key={colour}
+                                        style={[styles.swatch, selected && styles.swatchSelected]}
+                                        onPress={() => handlePick(colour)}
+                                        disabled={busy}
+                                        accessibilityRole="radio"
+                                        accessibilityState={{ selected }}
+                                        accessibilityLabel={colourLabel(colour)}
+                                        testID={`giveaway-swatch-${colour}`}
+                                    >
+                                        <Lid colour={colour} selected={selected} />
+                                        <Text style={[styles.swatchLabel, selected && styles.swatchLabelOn]}>
+                                            {colourLabel(colour)}
+                                        </Text>
+                                    </Pressable>
+                                );
+                            })}
+                        </View>
+
+                        <Text style={styles.consent}>{t('16+. By entering you accept the giveaway terms.')}</Text>
+
+                        <Pressable
+                            style={[styles.primary, (!picked || busy) && styles.primaryOff]}
+                            onPress={handleEnter}
+                            disabled={!picked || busy}
+                            accessibilityRole="button"
+                            testID="giveaway-enter"
+                        >
+                            {busy ? (
+                                <ActivityIndicator color={accent.onAccent} />
+                            ) : (
+                                <Text style={styles.primaryLabel}>
+                                    {picked
+                                        ? t('Enter with {colour}').replace('{colour}', colourLabel(picked))
+                                        : t('Choose a colour')}
+                                </Text>
+                            )}
+                        </Pressable>
+
+                        {error ? (
+                            <Text style={styles.error} testID="giveaway-error">{error}</Text>
+                        ) : null}
+                    </>
+                )}
 
                 <Pressable
                     style={styles.secondary}

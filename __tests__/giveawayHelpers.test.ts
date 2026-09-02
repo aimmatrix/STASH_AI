@@ -10,6 +10,9 @@ jest.mock('expo-localization', () => ({
 jest.mock('expo-constants', () => ({ __esModule: true, default: { expoConfig: { version: '2.1.10' } } }));
 jest.mock('../lib/supabase', () => ({ supabase: { functions: { invoke: jest.fn() } } }));
 
+import Constants from 'expo-constants';
+import * as SecureStore from 'expo-secure-store';
+
 import {
     GIVEAWAY_COLOURS,
     GIVEAWAY_COLOUR_META,
@@ -19,6 +22,12 @@ import {
     giveawayRankLabel,
     giveawayWindowOpen,
 } from '../lib/giveaway';
+
+/** The mocked module object — mutated per test so detectPhysical() sees the
+ *  model identifier a real iOS build would report. */
+const constantsMock = Constants as unknown as {
+    platform?: { ios?: { platform?: string; model?: string; systemVersion?: string } };
+};
 
 describe('giveawayDaysLeft', () => {
     const now = new Date('2026-09-20T12:00:00Z');
@@ -66,7 +75,13 @@ describe('colour metadata', () => {
 });
 
 describe('collectDeviceSignals', () => {
-    beforeEach(() => __resetGiveawayMemo());
+    beforeEach(() => {
+        __resetGiveawayMemo();
+        delete constantsMock.platform;
+        (SecureStore.getItemAsync as jest.Mock).mockReset().mockResolvedValue(null);
+        (SecureStore.setItemAsync as jest.Mock).mockReset().mockResolvedValue(undefined);
+    });
+    afterAll(() => { delete constantsMock.platform; });
 
     it('survives missing native modules and still reports the stable fields', async () => {
         const s = await collectDeviceSignals();
@@ -84,5 +99,59 @@ describe('collectDeviceSignals', () => {
         const a = await collectDeviceSignals();
         const b = await collectDeviceSignals();
         expect(b).toBe(a);
+    });
+});
+
+describe('detectPhysical (through collectDeviceSignals)', () => {
+    beforeEach(() => {
+        __resetGiveawayMemo();
+        delete constantsMock.platform;
+        (SecureStore.getItemAsync as jest.Mock).mockReset().mockResolvedValue(null);
+        (SecureStore.setItemAsync as jest.Mock).mockReset().mockResolvedValue(undefined);
+    });
+    afterAll(() => { delete constantsMock.platform; });
+
+    it('reads a simulator: the iOS "model" is the CPU architecture', async () => {
+        constantsMock.platform = { ios: { platform: 'arm64' } };
+        const s = await collectDeviceSignals();
+        expect(s.model).toBe('arm64');
+        expect(s.is_physical).toBe(false);
+    });
+
+    it('reads real hardware from the device identifier', async () => {
+        constantsMock.platform = { ios: { platform: 'iPhone17,1', systemVersion: '18.2' } };
+        const s = await collectDeviceSignals();
+        expect(s.model).toBe('iPhone17,1');
+        expect(s.is_physical).toBe(true);
+        expect(s.os_version).toBe('18.2');
+    });
+
+    it('stays null — never a guess — when no model is reported', async () => {
+        const s = await collectDeviceSignals();
+        expect(s.model).toBeNull();
+        expect(s.is_physical).toBeNull();
+    });
+});
+
+describe('getInstallId (through collectDeviceSignals)', () => {
+    beforeEach(() => {
+        __resetGiveawayMemo();
+        delete constantsMock.platform;
+        (SecureStore.getItemAsync as jest.Mock).mockReset().mockResolvedValue(null);
+        (SecureStore.setItemAsync as jest.Mock).mockReset().mockResolvedValue(undefined);
+    });
+
+    it('reuses the keychain value on a later session instead of minting a new one', async () => {
+        const first = await collectDeviceSignals();
+        expect(SecureStore.setItemAsync).toHaveBeenCalledTimes(1);
+
+        // Next session: the keychain hands back what was stored (it survives a
+        // delete + reinstall, which is the whole point of this signal).
+        (SecureStore.getItemAsync as jest.Mock).mockResolvedValue(first.install_id);
+        __resetGiveawayMemo();
+
+        const second = await collectDeviceSignals();
+        expect(second.install_id).toBe(first.install_id);
+        expect(SecureStore.setItemAsync).toHaveBeenCalledTimes(1);
     });
 });

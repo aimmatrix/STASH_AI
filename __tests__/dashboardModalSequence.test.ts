@@ -49,6 +49,16 @@ describe('hasBlockingDashboardModal', () => {
   it('blocks on PMF survey', () => {
     expect(hasBlockingDashboardModal({ ...idle, pmfVisible: true })).toBe(true);
   });
+
+  it('blocks on the giveaway entry card', () => {
+    expect(hasBlockingDashboardModal({ ...idle, giveawayCardVisible: true })).toBe(true);
+    // Absent (legacy callers) and explicit false both read as "not visible".
+    expect(hasBlockingDashboardModal({ ...idle, giveawayCardVisible: false })).toBe(false);
+  });
+
+  it('defers secondary prompts while the giveaway card is up', () => {
+    expect(shouldDeferSecondaryPrompts({ ...idle, giveawayCardVisible: true })).toBe(true);
+  });
 });
 
 describe('isEssentialFirstRunActive', () => {

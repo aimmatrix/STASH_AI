@@ -72,10 +72,13 @@ const ENGLISH_KEYS = [
     "{k} friends credited",
     "I'm in the Stash AI back-to-school giveaway — a MacBook Neo, and every day you log a spend is a ticket. Join with my link and we both get 14 days of Pro, free. 🎒",
     "Join the Stash AI MacBook Neo giveaway",
+    "The giveaway is open to ages {n}+.",
+    "Entries have closed.",
+    "You're in",
 ];
 
 // Exact count so a silently dropped/duplicated key fails loudly.
-const EXPECTED_KEY_COUNT = 58;
+const EXPECTED_KEY_COUNT = 61;
 
 // Tokens that must survive verbatim into every translation whenever the
 // English source string contains them.

@@ -9,10 +9,11 @@ import React from 'react';
 import { render, waitFor } from '@testing-library/react-native';
 
 const mockPush = jest.fn();
+const mockNavigate = jest.fn();
 const mockSearchParams: { source?: string } = {};
 
 jest.mock('expo-router', () => ({
-    useRouter: () => ({ push: mockPush }),
+    useRouter: () => ({ push: mockPush, navigate: mockNavigate }),
     useLocalSearchParams: () => mockSearchParams,
 }));
 

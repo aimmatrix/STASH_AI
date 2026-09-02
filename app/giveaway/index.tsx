@@ -13,7 +13,7 @@
 // Nothing score-shaped is computed here — status.points, .rank and the board
 // rows all come straight from the giveaway edge function.
 
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Image, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -46,7 +46,15 @@ const t = translateUiString;
 const BRONZE = '#d99760';
 const SILVER = '#cbd5e1';
 
-const fmt = (n: number) => n.toLocaleString('en-GB');
+// Device locale, not a hardcoded one — a German or Arabic reader sees their
+// own grouping, and the same call the home card uses.
+const fmt = (n: number) => n.toLocaleString();
+
+/** Colours arrive from the server (status, leaderboard rows); an unknown one
+ *  must never be an unguarded index into the display table. */
+function colourMeta(colour: GiveawayColour) {
+    return GIVEAWAY_COLOUR_META[colour] ?? GIVEAWAY_COLOUR_META.silver;
+}
 
 /** Colour names as plain literals so the i18n scanner can see them — a
  *  `t(meta.label)` call would never be picked up (source-keyed translations).
@@ -155,8 +163,15 @@ export default function GiveawayHubScreen() {
         );
     }
 
-    const showPicker = !!status?.active && (!status.entered || pickingColour);
+    // The age rule is the one exclusion ever surfaced (docs/GIVEAWAY_BTS_2026.md).
+    const ageEligible = status?.age_eligible !== false;
+    const showPicker = !!status?.active && ageEligible && (!status.entered || pickingColour);
+    const showAgeGate = !!status?.active && !ageEligible && !status.entered;
     const showEntered = !!status?.active && status.entered && !pickingColour;
+    // Never index GIVEAWAY_COLOUR_META with an unguarded server value, and offer
+    // exactly the same list the entry card does.
+    const offeredColours = (status?.colours ?? GIVEAWAY_COLOURS).filter((c) => c in GIVEAWAY_COLOUR_META);
+    const pickableColours = offeredColours.length ? offeredColours : GIVEAWAY_COLOURS;
 
     return (
         <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
@@ -177,8 +192,13 @@ export default function GiveawayHubScreen() {
                         </View>
                     ) : (
                         <>
+                            {showAgeGate ? (
+                                <AgeGateBlock minAge={status.min_age} />
+                            ) : null}
+
                             {showPicker ? (
                                 <ColourPickBlock
+                                    colours={pickableColours}
                                     selected={selectedColour}
                                     onSelect={setSelectedColour}
                                     onEnter={() => selectedColour && onEnter(selectedColour)}
@@ -193,7 +213,7 @@ export default function GiveawayHubScreen() {
                                     <HeroCard status={status} onChangeColour={onChangeColour} />
                                     <TodayBlock
                                         status={status}
-                                        onLogSpend={() => router.push('/(tabs)')}
+                                        onLogSpend={() => router.navigate('/(tabs)' as Href)}
                                     />
                                     <InviteBlock status={status} onShare={onShareInvite} />
                                 </>
@@ -224,7 +244,7 @@ export default function GiveawayHubScreen() {
 function Header({ onBack, title }: { onBack: () => void; title: string }) {
     return (
         <View style={styles.headerRow}>
-            <Pressable onPress={onBack} style={styles.backBtn} hitSlop={10} accessibilityLabel="Back">
+            <Pressable onPress={onBack} style={styles.backBtn} hitSlop={10} accessibilityLabel={t('Back')}>
                 <Text style={styles.backGlyph}>‹</Text>
             </Pressable>
             <Text style={styles.headerTitle} numberOfLines={1}>{title}</Text>
@@ -236,8 +256,9 @@ function Header({ onBack, title }: { onBack: () => void; title: string }) {
 // ── Colour picker ────────────────────────────────────────────────────────────
 
 function ColourPickBlock({
-    selected, onSelect, onEnter, busy, isChange, onCancel,
+    colours, selected, onSelect, onEnter, busy, isChange, onCancel,
 }: {
+    colours: GiveawayColour[];
     selected: GiveawayColour | null;
     onSelect: (c: GiveawayColour) => void;
     onEnter: () => void;
@@ -256,8 +277,8 @@ function ColourPickBlock({
                 ) : null}
             </View>
             <View style={styles.swatchRow}>
-                {GIVEAWAY_COLOURS.map((c) => {
-                    const meta = GIVEAWAY_COLOUR_META[c];
+                {colours.map((c) => {
+                    const meta = colourMeta(c);
                     const on = selected === c;
                     return (
                         <Pressable
@@ -288,10 +309,25 @@ function ColourPickBlock({
     );
 }
 
+// ── Age gate ─────────────────────────────────────────────────────────────────
+
+/** The only exclusion ever shown to a user: no picker, no entry button, just
+ *  the rule. Risk exclusions stay invisible by design. */
+function AgeGateBlock({ minAge }: { minAge: number }) {
+    return (
+        <View style={styles.card}>
+            <Text style={styles.eyebrow}>{t('MacBook Neo giveaway')}</Text>
+            <Text style={styles.ageGateText}>
+                {t('The giveaway is open to ages {n}+.').replace('{n}', String(minAge))}
+            </Text>
+        </View>
+    );
+}
+
 // ── Hero card (entered) ──────────────────────────────────────────────────────
 
 function HeroCard({ status, onChangeColour }: { status: GiveawayStatus; onChangeColour: () => void }) {
-    const meta = status.colour ? GIVEAWAY_COLOUR_META[status.colour] : null;
+    const meta = status.colour ? colourMeta(status.colour) : null;
     const daysLeft = giveawayDaysLeft(status.ends_at);
 
     return (
@@ -469,7 +505,7 @@ function Podium({ entries }: { entries: GiveawayLeaderboardRow[] }) {
 
 function PlaceCol({ entry, place }: { entry: GiveawayLeaderboardRow | undefined; place: 1 | 2 | 3 }) {
     if (!entry) return <View style={styles.placeCol} />;
-    const meta = GIVEAWAY_COLOUR_META[entry.colour];
+    const meta = colourMeta(entry.colour);
     const initial = (entry.display_name.trim().charAt(0) || '?').toUpperCase();
     const colour = place === 1 ? mark.goal : place === 2 ? SILVER : BRONZE;
 
@@ -503,7 +539,7 @@ function PlaceCol({ entry, place }: { entry: GiveawayLeaderboardRow | undefined;
 }
 
 function RowView({ row, first }: { row: GiveawayLeaderboardRow; first: boolean }) {
-    const meta = GIVEAWAY_COLOUR_META[row.colour];
+    const meta = colourMeta(row.colour);
     return (
         <View style={[styles.row, !first && styles.rowBorder, row.is_you && styles.rowYou]}>
             <Text style={[styles.rowRank, row.is_you && styles.rowRankYou]}>{row.rank}</Text>
@@ -575,6 +611,8 @@ const styles = StyleSheet.create({
         letterSpacing: 1.08, textTransform: 'uppercase',
     },
     linkText: { color: accent.light, fontSize: 12, fontWeight: '600' },
+
+    ageGateText: { color: text.secondary, fontSize: 13, lineHeight: 19, marginTop: 10 },
 
     // Colour picker.
     swatchRow: { flexDirection: 'row', gap: 10, marginBottom: 16 },

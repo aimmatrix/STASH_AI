@@ -89,7 +89,10 @@ video call before shipping, one prize per household in the T&Cs, SMS verificatio
 6. Flip `giveaway: true` in `app.config.js` → EAS build → store. Then
    `UPDATE giveaway_config SET value='true' WHERE key='active'`. Old builds that lack the flag simply
    never show the card; the trigger still awards them nothing because they are not entered.
-7. Close: after `ends_at`, run `scripts/giveaway_draw_audit.sql`.
+7. Close: after `ends_at`, as an admin `POST /functions/v1/giveaway {"action":"recompute"}` (re-scores
+   every entry — risk is otherwise only refreshed when a user opens the app), triage the review queue,
+   then run `scripts/giveaway_draw_audit.sql` (flips `active` off BEFORE the draw so the ticket space
+   is frozen and the published seed reproduces the winner).
 
 Kill switch mid-promo: `UPDATE giveaway_config SET value='false' WHERE key='active'` — every client
 sees `{active:false}` on next open, the trigger stops awarding, rows are kept.
