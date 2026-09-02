@@ -487,3 +487,10 @@ entrypoint = "./functions/summer-review/index.ts"
 enabled = true
 verify_jwt = false
 entrypoint = "./functions/summer-week-close/index.ts"
+
+# Back-to-school giveaway — one endpoint for status/enter/leaderboard on the
+# caller's own JWT; the review_*/adjust actions gate in-code on ADMIN_USER_IDS.
+[functions.giveaway]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/giveaway/index.ts"

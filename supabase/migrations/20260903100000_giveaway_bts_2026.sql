@@ -429,4 +429,326 @@ $$;
 REVOKE ALL ON FUNCTION public.giveaway_pick_winner(TEXT) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.giveaway_pick_winner(TEXT) TO service_role;
 
+-- ---------------------------------------------------------------------------
+-- 11. Risk signals for one user — ONE round trip for the whole fraud picture.
+--     The edge fn (_shared/giveawayRisk.ts) does the judging; this only counts.
+--     Keys are snake_case and match the RiskSignals interface exactly, except
+--     that the disposable-domain list lives in TS (a list is not a query), so
+--     the raw email_domain / email_local come back instead of a verdict.
+--
+--     Everything "shared" here counts OTHER users only, and only users who
+--     have actually ENTERED — an unentered account sharing a phone is a family
+--     member, not a competitor for the prize.
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.giveaway_signals(p_user_id UUID)
+RETURNS JSONB LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = 'public', 'pg_temp' AS $$
+DECLARE
+    v_start       timestamptz;
+    v_created_at  timestamptz;
+    v_entered_at  timestamptz;
+    v_referrer    uuid;
+    v_email       text;
+    v_local       text;
+    v_domain      text;
+    v_base_local  text;
+    v_plus        boolean := false;
+    v_shared_dev  int := 0;
+    v_dev_ref     boolean := false;
+    v_ip_ref      boolean := false;
+    v_ip_max      int := 0;
+    v_prefix_max  int := 0;
+    v_is_physical boolean;
+    v_is_rooted   boolean;
+    v_base_shared int := 0;
+    v_first_log   timestamptz;
+    v_logged_days int := 0;
+    v_distinct    int := 0;
+    v_max_amount  numeric;
+    v_ref_total   int := 0;
+    v_ref_flagged int := 0;
+BEGIN
+    IF p_user_id IS NULL THEN RETURN '{}'::jsonb; END IF;
+
+    SELECT (value #>> '{}')::timestamptz INTO v_start FROM public.giveaway_config WHERE key = 'starts_at';
+    SELECT created_at, referred_by INTO v_created_at, v_referrer FROM public.profiles WHERE id = p_user_id;
+    SELECT entered_at INTO v_entered_at FROM public.giveaway_entries WHERE user_id = p_user_id;
+    SELECT lower(email) INTO v_email FROM auth.users WHERE id = p_user_id;
+
+    -- Email base: strip a +tag, and for Google (which ignores dots) strip dots
+    -- too, so a farm of aliases collapses onto one base. Mirrors emailBase().
+    IF COALESCE(v_email, '') <> '' AND position('@' in v_email) > 0 THEN
+        v_local  := split_part(v_email, '@', 1);
+        v_domain := split_part(v_email, '@', 2);
+        v_plus   := position('+' in v_local) > 0;
+        v_base_local := split_part(v_local, '+', 1);
+        IF v_domain IN ('gmail.com', 'googlemail.com') THEN
+            v_base_local := replace(v_base_local, '.', '');
+        END IF;
+
+        SELECT count(*) INTO v_base_shared
+          FROM public.giveaway_entries ge
+          JOIN auth.users u ON u.id = ge.user_id
+         WHERE ge.user_id <> p_user_id
+           AND COALESCE(u.email, '') <> ''
+           AND (CASE WHEN split_part(lower(u.email), '@', 2) IN ('gmail.com', 'googlemail.com')
+                     THEN replace(split_part(split_part(lower(u.email), '@', 1), '+', 1), '.', '')
+                     ELSE split_part(split_part(lower(u.email), '@', 1), '+', 1)
+                END) = v_base_local
+           AND split_part(lower(u.email), '@', 2) = v_domain;
+    END IF;
+
+    -- Devices: overlap on the hash OR either hardware id. install_id survives a
+    -- delete+reinstall on iOS, so it is the one a farmer cannot cheaply reset.
+    SELECT count(DISTINCT d2.user_id) INTO v_shared_dev
+      FROM public.giveaway_devices d2
+     WHERE d2.user_id <> p_user_id
+       AND EXISTS (SELECT 1 FROM public.giveaway_entries x WHERE x.user_id = d2.user_id)
+       AND EXISTS (
+           SELECT 1 FROM public.giveaway_devices d1
+            WHERE d1.user_id = p_user_id
+              AND (d1.device_hash = d2.device_hash
+                OR (d1.install_id IS NOT NULL AND d1.install_id = d2.install_id)
+                OR (d1.vendor_id IS NOT NULL AND d1.vendor_id = d2.vendor_id)));
+
+    IF v_referrer IS NOT NULL THEN
+        SELECT EXISTS (
+            SELECT 1
+              FROM public.giveaway_devices d1
+              JOIN public.giveaway_devices d2 ON d2.user_id = v_referrer
+             WHERE d1.user_id = p_user_id
+               AND (d1.device_hash = d2.device_hash
+                 OR (d1.install_id IS NOT NULL AND d1.install_id = d2.install_id)
+                 OR (d1.vendor_id IS NOT NULL AND d1.vendor_id = d2.vendor_id))
+        ) INTO v_dev_ref;
+
+        SELECT EXISTS (
+            SELECT 1
+              FROM public.giveaway_ips i1
+              JOIN public.giveaway_ips i2 ON i2.ip_hash = i1.ip_hash AND i2.user_id = v_referrer
+             WHERE i1.user_id = p_user_id
+        ) INTO v_ip_ref;
+    END IF;
+
+    -- Worst single IP / network this user has been seen on.
+    SELECT COALESCE(max(c.n), 0) INTO v_ip_max
+      FROM public.giveaway_ips i1
+      CROSS JOIN LATERAL (
+          SELECT count(DISTINCT i2.user_id) AS n
+            FROM public.giveaway_ips i2
+            JOIN public.giveaway_entries x ON x.user_id = i2.user_id
+           WHERE i2.ip_hash = i1.ip_hash AND i2.user_id <> p_user_id
+      ) c
+     WHERE i1.user_id = p_user_id;
+
+    SELECT COALESCE(max(c.n), 0) INTO v_prefix_max
+      FROM public.giveaway_ips i1
+      CROSS JOIN LATERAL (
+          SELECT count(DISTINCT i2.user_id) AS n
+            FROM public.giveaway_ips i2
+            JOIN public.giveaway_entries x ON x.user_id = i2.user_id
+           WHERE i2.ip_prefix_hash = i1.ip_prefix_hash AND i2.user_id <> p_user_id
+      ) c
+     WHERE i1.user_id = p_user_id;
+
+    -- Most recent device wins: a farmer who moved from a simulator to a real
+    -- phone is scored on what they are using now.
+    SELECT d.is_physical, d.is_rooted INTO v_is_physical, v_is_rooted
+      FROM public.giveaway_devices d
+     WHERE d.user_id = p_user_id
+     ORDER BY d.last_seen DESC
+     LIMIT 1;
+
+    SELECT min(created_at), count(*) INTO v_first_log, v_logged_days
+      FROM public.giveaway_points_ledger
+     WHERE user_id = p_user_id AND source = 'daily_log';
+
+    -- Amount shape, over the same rows the daily trigger would have counted.
+    SELECT count(DISTINCT round(abs(t.amount)::numeric, 2)), max(abs(t.amount))
+      INTO v_distinct, v_max_amount
+      FROM public.transactions t
+     WHERE t.user_id = p_user_id
+       AND (v_start IS NULL OR t.created_at >= v_start)
+       AND COALESCE(t.source, 'manual') <> 'statement_import'
+       AND COALESCE(t.type, 'expense') <> 'transfer';
+
+    -- Ring signal: this user AS A REFERRER.
+    SELECT count(*) INTO v_ref_total
+      FROM public.profiles p
+     WHERE p.referred_by = p_user_id
+       AND p.referral_reward_granted_at IS NOT NULL
+       AND (v_start IS NULL OR p.referral_reward_granted_at >= v_start);
+
+    SELECT count(*) INTO v_ref_flagged
+      FROM public.profiles p
+      JOIN public.giveaway_entries ge ON ge.user_id = p.id
+     WHERE p.referred_by = p_user_id
+       AND p.referral_reward_granted_at IS NOT NULL
+       AND (v_start IS NULL OR p.referral_reward_granted_at >= v_start)
+       AND (ge.risk_level IN ('review', 'excluded') OR ge.review_verdict = 'exclude');
+
+    RETURN jsonb_build_object(
+        'shared_device_users',         COALESCE(v_shared_dev, 0),
+        'shared_device_with_referrer', COALESCE(v_dev_ref, false),
+        'shared_ip_with_referrer',     COALESCE(v_ip_ref, false),
+        'shared_ip_users_max',         COALESCE(v_ip_max, 0),
+        'shared_prefix_users_max',     COALESCE(v_prefix_max, 0),
+        'is_physical',                 v_is_physical,
+        'is_rooted',                   v_is_rooted,
+        'email_domain',                v_domain,
+        'email_local',                 v_local,
+        'email_plus_addressed',        COALESCE(v_plus, false),
+        'email_base_shared_users',     COALESCE(v_base_shared, 0),
+        'referred',                    (v_referrer IS NOT NULL),
+        'minutes_signup_to_entry',
+            CASE WHEN v_entered_at IS NULL OR v_created_at IS NULL THEN NULL
+                 ELSE round(EXTRACT(EPOCH FROM (v_entered_at - v_created_at))::numeric / 60.0, 2) END,
+        'minutes_signup_to_first_log',
+            CASE WHEN v_first_log IS NULL OR v_created_at IS NULL THEN NULL
+                 ELSE round(EXTRACT(EPOCH FROM (v_first_log - v_created_at))::numeric / 60.0, 2) END,
+        'logged_days',                 COALESCE(v_logged_days, 0),
+        'distinct_amounts',            COALESCE(v_distinct, 0),
+        'max_abs_amount',              v_max_amount,
+        'referees_total',              COALESCE(v_ref_total, 0),
+        'referees_flagged',            COALESCE(v_ref_flagged, 0)
+    );
+END;
+$$;
+REVOKE ALL ON FUNCTION public.giveaway_signals(UUID) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.giveaway_signals(UUID) TO service_role;
+
+-- ---------------------------------------------------------------------------
+-- 12. Founder review queue. p_level filters what needs a DECISION:
+--       'review' / 'excluded' → that computed level, verdict not yet given
+--       'ok'                  → computed-clean entries
+--       'all'                 → everything
+--     `counts` is always over the EFFECTIVE level (a founder verdict wins), so
+--     the header numbers match what the draw will actually do.
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.giveaway_review_queue(p_level TEXT DEFAULT 'review')
+RETURNS JSONB LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = 'public', 'pg_temp' AS $$
+DECLARE
+    v_level  text := COALESCE(p_level, 'review');
+    v_items  jsonb;
+    v_counts jsonb;
+BEGIN
+    IF v_level NOT IN ('review', 'excluded', 'ok', 'all') THEN v_level := 'review'; END IF;
+
+    SELECT COALESCE(jsonb_agg(to_jsonb(q) ORDER BY q.risk_score DESC, q.entered_at ASC), '[]'::jsonb)
+      INTO v_items
+      FROM (
+        SELECT e.user_id,
+               p.username,
+               p.full_name,
+               NULLIF(split_part(lower(COALESCE(u.email, '')), '@', 2), '') AS email_domain,
+               p.age,
+               p.created_at,
+               e.entered_at,
+               e.colour,
+               e.risk_score,
+               e.risk_level,
+               e.risk_reasons,
+               e.review_verdict,
+               e.reviewed_at,
+               e.review_note,
+               COALESCE(sc.points, 0)::int           AS points,
+               COALESCE(sc.referral_points, 0)::int  AS referral_points,
+               COALESCE(sc.friends_credited, 0)::int AS friends_credited,
+               rp.username                           AS referred_by_username,
+               (SELECT count(*)::int FROM public.giveaway_devices d WHERE d.user_id = e.user_id) AS devices,
+               (SELECT count(DISTINCT d2.user_id)::int
+                  FROM public.giveaway_devices d2
+                 WHERE d2.user_id <> e.user_id
+                   AND EXISTS (SELECT 1 FROM public.giveaway_entries x WHERE x.user_id = d2.user_id)
+                   AND EXISTS (
+                       SELECT 1 FROM public.giveaway_devices d1
+                        WHERE d1.user_id = e.user_id
+                          AND (d1.device_hash = d2.device_hash
+                            OR (d1.install_id IS NOT NULL AND d1.install_id = d2.install_id)
+                            OR (d1.vendor_id IS NOT NULL AND d1.vendor_id = d2.vendor_id)))
+               ) AS shared_device_users,
+               COALESCE((
+                   SELECT max(c.n)::int
+                     FROM public.giveaway_ips i1
+                     CROSS JOIN LATERAL (
+                         SELECT count(DISTINCT i2.user_id) AS n
+                           FROM public.giveaway_ips i2
+                           JOIN public.giveaway_entries x ON x.user_id = i2.user_id
+                          WHERE i2.ip_hash = i1.ip_hash AND i2.user_id <> e.user_id
+                     ) c
+                    WHERE i1.user_id = e.user_id
+               ), 0) AS shared_ip_users
+          FROM public.giveaway_entries e
+          JOIN public.profiles p ON p.id = e.user_id
+          LEFT JOIN auth.users u ON u.id = e.user_id
+          LEFT JOIN public.profiles rp ON rp.id = p.referred_by
+          LEFT JOIN public.giveaway_scores sc ON sc.user_id = e.user_id
+         WHERE (v_level = 'all')
+            OR (v_level = 'review'   AND e.risk_level = 'review'   AND e.review_verdict IS NULL)
+            OR (v_level = 'excluded' AND e.risk_level = 'excluded' AND e.review_verdict IS NULL)
+            OR (v_level = 'ok'       AND e.risk_level = 'ok')
+         ORDER BY e.risk_score DESC, e.entered_at ASC
+         LIMIT 100
+      ) q;
+
+    SELECT jsonb_build_object(
+               'ok',       count(*) FILTER (WHERE t.lvl = 'ok'),
+               'review',   count(*) FILTER (WHERE t.lvl = 'review'),
+               'excluded', count(*) FILTER (WHERE t.lvl = 'excluded'))
+      INTO v_counts
+      FROM (
+        SELECT CASE
+                   WHEN e.review_verdict = 'exclude' THEN 'excluded'
+                   WHEN e.review_verdict = 'clear'   THEN 'ok'
+                   ELSE e.risk_level
+               END AS lvl
+          FROM public.giveaway_entries e
+      ) t;
+
+    RETURN jsonb_build_object('items', v_items, 'counts', v_counts);
+END;
+$$;
+REVOKE ALL ON FUNCTION public.giveaway_review_queue(TEXT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.giveaway_review_queue(TEXT) TO service_role;
+
+-- ---------------------------------------------------------------------------
+-- 13. Founder adjustment (±n points). Append-only like every other ledger row,
+--     with a fresh dedupe key so a deliberate second adjustment is allowed.
+--
+--     p_note is written to the POSTGRES LOG, not to the ledger: the ledger has
+--     a table-level GRANT SELECT to authenticated, so any column added to it
+--     becomes readable by the very entrant a founder note would be about —
+--     which would blow the shadow-exclusion design wide open. If adjustment
+--     reasons need to be queryable, they belong in a separate founder-only
+--     table, not here.
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.giveaway_ledger_adjust(p_user_id UUID, p_points INT, p_note TEXT DEFAULT NULL)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = 'public', 'pg_temp' AS $$
+DECLARE
+    v_tz  text;
+    v_day text;
+    v_id  bigint;
+BEGIN
+    IF p_user_id IS NULL THEN RETURN jsonb_build_object('ok', false, 'status', 'unauthenticated'); END IF;
+    IF p_points IS NULL OR p_points = 0 THEN
+        RETURN jsonb_build_object('ok', false, 'status', 'invalid_points');
+    END IF;
+
+    SELECT timezone INTO v_tz FROM public.profiles WHERE id = p_user_id;
+    IF NOT FOUND THEN RETURN jsonb_build_object('ok', false, 'status', 'unknown_user'); END IF;
+    v_day := public.giveaway_day_key(now(), v_tz);
+
+    INSERT INTO public.giveaway_points_ledger (user_id, day_key, source, dedupe_key, points)
+    VALUES (p_user_id, v_day, 'adjustment', 'adj:' || gen_random_uuid()::text, p_points)
+    RETURNING id INTO v_id;
+
+    RAISE LOG 'giveaway_ledger_adjust user=% points=% ledger_id=% note=%',
+        p_user_id, p_points, v_id, COALESCE(p_note, '(none)');
+
+    RETURN jsonb_build_object('ok', true, 'status', 'adjusted',
+                              'ledger_id', v_id, 'points', p_points, 'day_key', v_day);
+END;
+$$;
+REVOKE ALL ON FUNCTION public.giveaway_ledger_adjust(UUID, INT, TEXT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.giveaway_ledger_adjust(UUID, INT, TEXT) TO service_role;
+
 NOTIFY pgrst, 'reload schema';
