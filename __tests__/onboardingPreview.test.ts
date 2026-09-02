@@ -175,16 +175,16 @@ describe('onboardingSteps', () => {
     });
 
     it('back never crosses the wall once a session exists', () => {
-        const smartImportIdx = indexOfStepId(steps, 'smart_import');
-        expect(smartImportIdx).toBe(firstPostAuthIndex(steps)); // first step past the wall
-        expect(canGoBack(steps, smartImportIdx, true)).toBe(false);
-        expect(canGoBack(steps, indexOfStepId(steps, 'identity'), true)).toBe(true); // identity → smart_import is fine
+        const identityIdx = indexOfStepId(steps, 'identity');
+        expect(identityIdx).toBe(firstPostAuthIndex(steps)); // first (and only) step past the wall
+        expect(canGoBack(steps, identityIdx, true)).toBe(false);
         expect(canGoBack(steps, 2, false)).toBe(true);
         expect(canGoBack(steps, 0, false)).toBe(false);
     });
 
-    it('smart_import runs before identity so the scan lands while signup momentum is warm', () => {
-        expect(indexOfStepId(steps, 'smart_import')).toBeLessThan(indexOfStepId(steps, 'identity'));
+    it('no post-wall statement step: identity is the only post-auth step (scan runs behind it, 2026-09-02)', () => {
+        expect(indexOfStepId(steps, 'smart_import')).toBe(-1);
+        expect(steps.filter((s) => s.phase === 'post_auth').map((s) => s.id)).toEqual(['identity']);
     });
 
     it('score_intro hooks right after language, before the first question', () => {
@@ -197,5 +197,67 @@ describe('onboardingSteps', () => {
         for (const banned of ['slc', 'saas', 'bafög', 'student finance england', 'scotland']) {
             expect(text).not.toContain(banned);
         }
+    });
+});
+
+// ---------------------------------------------------------------------------
+// Savings-first headline (owner call 2026-09-02): the number must never be
+// "empty the account by payday". The plan on income caps it; the surplus
+// stays in the bank and is reported.
+// ---------------------------------------------------------------------------
+describe('savings-first safe-to-spend', () => {
+    it('£2,000 in the bank and four days to payday is NOT £500 a day', () => {
+        const preview = buildOnboardingPreview(base({
+            incomeSources: ['job'],
+            payFrequency: 'Monthly',
+            nextPayday: new Date(2026, 7, 30), // 30 Aug → 4 days
+            monthlyIncome: 2000,
+            perPeriodIncome: 2000,
+            currentBalance: 2000,
+            rent: { amount: 650, dueDay: 2, frequency: 'monthly' }, // lands after payday
+        }));
+        expect(preview.days).toBe(4);
+        expect(preview.basis).toBe('budget');
+        // Roughly (needs + wants − rent) / 30: tens of pounds, not hundreds.
+        expect(preview.amount).toBeGreaterThan(15);
+        expect(preview.amount).toBeLessThan(80);
+        expect(preview.budgetPerDay).toBeCloseTo(preview.amount, 5);
+        // Almost everything stays in the bank on payday.
+        expect(preview.keptAtTarget).toBeGreaterThan(1600);
+        expect(preview.keptAtTarget).toBeCloseTo(2000 - preview.amount * 4, 5);
+    });
+
+    it('a thin balance still binds — the plan never hands out money that is not there', () => {
+        const preview = buildOnboardingPreview(base({
+            incomeSources: ['job'],
+            payFrequency: 'Bi-Weekly',
+            nextPayday: new Date(2026, 8, 5), // 10 days
+            monthlyIncome: 1200,
+            perPeriodIncome: 554,
+            currentBalance: 160,
+        }));
+        expect(preview.basis).toBe('balance');
+        expect(preview.amount).toBeCloseTo(16, 5);
+        expect(preview.keptAtTarget).toBeCloseTo(0, 5);
+    });
+
+    it('no income known → no plan to cap with, the balance is all we have', () => {
+        const preview = buildOnboardingPreview(base({ currentBalance: 900, monthlyIncome: 0 }));
+        expect(preview.budgetPerDay).toBeNull();
+        expect(preview.basis).toBe('balance');
+    });
+
+    it('the plan cap carries into the weekly framing for lump-funded students', () => {
+        const preview = buildOnboardingPreview(base({
+            incomeSources: ['student_loan'],
+            lumpCadence: 'termly',
+            nextLumpDate: new Date(2026, 8, 25),
+            monthlyIncome: 1500,
+            perPeriodIncome: 4500,
+            currentBalance: 4000,
+        }));
+        expect(preview.unit).toBe('per_week');
+        expect(preview.basis).toBe('budget');
+        expect(preview.amount).toBeCloseTo((preview.budgetPerDay as number) * 7, 5);
     });
 });

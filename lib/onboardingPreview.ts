@@ -93,6 +93,17 @@ export interface OnboardingPreview {
     budget: StashBudgetResponse;
     /** Total committed (rent + bills) before the target date. */
     committedBeforeTarget: number;
+    /**
+     * Which number is the headline (2026-09-02): 'budget' when a 50/30/20
+     * plan on the stated income leaves LESS per day than the balance could
+     * carry — the surplus stays in the bank; 'balance' when what's in the
+     * account is the tighter constraint (or no income is known).
+     */
+    basis: 'budget' | 'balance';
+    /** What is still in the bank on the target date at the headline pace. */
+    keptAtTarget: number;
+    /** The plan-derived daily figure, null when no income is known. */
+    budgetPerDay: number | null;
 }
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
@@ -199,6 +210,18 @@ export function buildOnboardingPreview(input: OnboardingPreviewInput): Onboardin
         }
     }
 
+    // ── Starting plan (pure 50/30/20; the AI upgrade happens post-signup) ──
+    const budget = buildFallbackBudget({
+        age: 0,
+        occupation: '',
+        income: input.monthlyIncome,
+        living_situation: input.livingSituation,
+        currency_symbol: input.currencySymbol,
+        currency_code: input.currencyCode,
+        primary_goal: input.primaryGoal,
+        dependents: false,
+    });
+
     // ── The headline: same maths for every persona ─────────────────────────
     const allowance = termAllowance({
         balance,
@@ -207,10 +230,35 @@ export function buildOnboardingPreview(input: OnboardingPreviewInput): Onboardin
         now,
     });
     const days = allowance?.days ?? horizonDays;
-    const perDay = allowance?.perDay ?? 0;
-    const perWeek = allowance?.perWeek ?? 0;
     const spendable = allowance?.spendable ?? balance;
     const unit: 'per_week' | 'per_day' = framing === 'per_week_until_instalment' ? 'per_week' : 'per_day';
+
+    // ── Savings-first cap (owner call 2026-09-02) ──────────────────────────
+    // Dividing what's in the bank by the days to payday tells someone with
+    // £2,000 and four days to go to spend £500 a day — the opposite of what
+    // Stash is for. The headline is therefore the SMALLER of two numbers:
+    // what the balance can carry (termAllowance above) and what the 50/30/20
+    // plan on the stated income leaves for day-to-day once rent and bills are
+    // out. When the plan binds, the surplus stays in the bank and the reveal
+    // says so. No income known → the balance is all we have.
+    const MONTHS_PER: Record<'weekly' | 'monthly' | 'termly' | 'yearly', number> = {
+        weekly: 52 / 12,
+        monthly: 1,
+        termly: 1 / 3,
+        yearly: 1 / 12,
+    };
+    let monthlyCommitted = 0;
+    if (input.rent && input.rent.amount > 0) monthlyCommitted += input.rent.amount * MONTHS_PER[input.rent.frequency];
+    for (const bill of input.bills) {
+        if (bill.amount > 0) monthlyCommitted += bill.amount * (MONTHS_PER[bill.frequency] ?? 1);
+    }
+    const discretionaryMonthly = (budget.needs?.amount ?? 0) + (budget.wants?.amount ?? 0) - monthlyCommitted;
+    const budgetPerDay = input.monthlyIncome > 0 && discretionaryMonthly > 0 ? discretionaryMonthly / 30.4375 : null;
+    const balancePerDay = allowance?.perDay ?? 0;
+    const basis: 'budget' | 'balance' = budgetPerDay != null && budgetPerDay < balancePerDay ? 'budget' : 'balance';
+    const perDay = basis === 'budget' ? (budgetPerDay as number) : balancePerDay;
+    const perWeek = basis === 'budget' ? perDay * 7 : (allowance?.perWeek ?? 0);
+    const keptAtTarget = Math.max(0, spendable - perDay * days);
 
     // ── The forecast line ──────────────────────────────────────────────────
     // Income events past the target keep the line honest beyond it; every
@@ -263,18 +311,6 @@ export function buildOnboardingPreview(input: OnboardingPreviewInput): Onboardin
                 ? { limit: input.overdraftLimit, extraDays: 0 }
                 : null;
 
-    // ── Starting plan (pure 50/30/20; the AI upgrade happens post-signup) ──
-    const budget = buildFallbackBudget({
-        age: 0,
-        occupation: '',
-        income: input.monthlyIncome,
-        living_situation: input.livingSituation,
-        currency_symbol: input.currencySymbol,
-        currency_code: input.currencyCode,
-        primary_goal: input.primaryGoal,
-        dependents: false,
-    });
-
     return {
         framing,
         amount: unit === 'per_week' ? perWeek : perDay,
@@ -290,5 +326,8 @@ export function buildOnboardingPreview(input: OnboardingPreviewInput): Onboardin
         overdraftNote,
         budget,
         committedBeforeTarget,
+        basis,
+        keptAtTarget,
+        budgetPerDay,
     };
 }

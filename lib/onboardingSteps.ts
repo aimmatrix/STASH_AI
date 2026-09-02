@@ -138,7 +138,10 @@ export function buildOnboardingSteps(ctx: {
             // income so the ask reads as "skip the typing". Picking is
             // offline; the analysis needs a session, so it fires the moment
             // the plan is saved and the first post-wall screen is the score.
-            // Skippers get one soft re-ask on the post-wall smart_import step.
+            // There is no post-wall re-ask (owner call 2026-09-02): the scan
+            // runs in the background from the moment the wall opens, the
+            // identity step says so, and the results land ONCE on the plan
+            // review. Skippers import later from the dashboard.
             id: 'statement',
             phase: 'pre_auth',
             title: 'Got a bank statement?',
@@ -182,21 +185,6 @@ export function buildOnboardingSteps(ctx: {
             title: 'Keep your plan',
             subtitle: 'It lives on your account, not just this phone.',
             type: 'signup',
-        },
-        {
-            // First thing past the wall (item 7, 2026-08-27): the statement
-            // scan is what unlocks the promised score, so it runs while the
-            // signup momentum is still warm. Completing OR skipping it lands
-            // on identity — the full save stays after identity.
-            // With a statement attached this step never shows its prompt: the
-            // scan auto-runs on mount and the screen IS the score. Without one
-            // it is the single soft re-ask (owner call, 2026-09-01).
-            id: 'smart_import',
-            phase: 'post_auth',
-            title: 'Want the real numbers?',
-            subtitle: 'Your plan is built from what you typed. Upload up to 3 months of bank statements (PDF or CSV) and Stash AI replaces the estimates with what actually happened.',
-            type: 'smart_import_upsell',
-            cta: 'Skip for now',
         },
         {
             id: 'identity',

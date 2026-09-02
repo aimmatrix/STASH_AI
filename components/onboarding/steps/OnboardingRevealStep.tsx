@@ -50,17 +50,28 @@ function seriesPaths(series: number[]): { line: string; area: string; min: numbe
 interface Props {
     preview: OnboardingPreview;
     currencySymbol: string;
+    /** A statement is attached: the number gets sharpened post-wall. */
+    statementAttached?: boolean;
 }
 
-export function OnboardingRevealStep({ preview, currencySymbol }: Props) {
+export function OnboardingRevealStep({ preview, currencySymbol, statementAttached = false }: Props) {
     const { line, area, min, max } = seriesPaths(preview.expectedSeries);
     const span = max - min || 1;
     const zeroY = CHART_H - 14 - ((0 - min) / span) * (CHART_H - 24);
 
     // translateUiString + {placeholder} — a template literal can never match
     // the translation tables (see env_i18n_template_literals_never_translate).
+    // Savings-first (2026-09-02): when the plan on income is the binding
+    // number, say what stays in the bank — the whole point is NOT emptying
+    // the account by payday.
     const headlineTail =
-        preview.framing === 'per_week_until_instalment' && preview.targetDate
+        preview.basis === 'budget' && preview.targetDate
+            ? translateUiString('Built on what you earn, not on emptying your account — you’d still have {kept} in the bank on {date}.')
+                .replace('{kept}', formatAmount(currencySymbol, preview.keptAtTarget))
+                .replace('{date}', formatDay(preview.targetDate))
+            : preview.basis === 'budget'
+                ? translateUiString('Built on what you earn, not on emptying your account. Rent and bills come off first.')
+                : preview.framing === 'per_week_until_instalment' && preview.targetDate
             ? translateUiString('…you reach your next instalment, due around {date}.')
                 .replace('{date}', formatDay(preview.targetDate))
             : preview.framing === 'per_day_until_payday' && preview.targetDate
@@ -74,13 +85,22 @@ export function OnboardingRevealStep({ preview, currencySymbol }: Props) {
             {/* The number — card-less and centered (canvas 2026-08-27): the
                 figure IS the screen; chrome around it just competed with it. */}
             <View style={styles.hero}>
-                <Text style={styles.eyebrow}>IF YOU SPEND</Text>
+                <Text style={styles.eyebrow}>SAFE TO SPEND</Text>
                 <View style={styles.heroRow}>
                     <Text style={styles.heroAmount}>{formatAmount(currencySymbol, preview.amount)}</Text>
                     <Text style={styles.heroUnit}>{preview.unit === 'per_week' ? 'a week' : 'a day'}</Text>
                 </View>
                 <Text style={styles.heroTail}>{headlineTail}</Text>
             </View>
+
+            {/* A statement is attached: the real daily number comes from it. */}
+            {statementAttached ? (
+                <View style={styles.noteCard}>
+                    <Text style={styles.noteText}>
+                        Your statement sharpens this into a real daily number the moment you save your plan.
+                    </Text>
+                </View>
+            ) : null}
 
             {/* The line */}
             {line ? (

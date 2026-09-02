@@ -185,7 +185,6 @@ describe('next-step clarity contract', () => {
         const cta = (id: string) => steps.find((s) => s.id === id)?.cta;
         expect(cta('standing')).toBe('Show my number');
         expect(cta('score_tease')).toBe('Save my plan');
-        expect(cta('smart_import')).toBe('Skip for now');
         expect(cta('identity')).toBe('Build my plan');
     });
 });
@@ -210,7 +209,8 @@ describe('statement-first contract', () => {
         expect(idx(without, 'standing')).toBe(idx(without, 'statement') + 1);
     });
 
-    it('upload → locked score → wall, and the wall is the last pre-auth step', () => {
+    it('upload → locked score → wall, and the wall is the last pre-auth step; identity is the only step after it', () => {
+        expect(without.filter((s) => s.phase === 'post_auth').map((s) => s.id)).toEqual(['identity']);
         expect(idx(without, 'statement')).toBeLessThan(idx(without, 'score_tease'));
         expect(idx(without, 'score_tease')).toBeLessThan(idx(without, 'signup'));
         const lastPreAuth = [...without].reverse().find((s) => s.phase === 'pre_auth');
@@ -233,14 +233,20 @@ describe('statement-first contract', () => {
         expect(withStatement.map((s) => s.id)).toEqual(without.map((s) => s.id));
     });
 
-    it('the pre-wall pick never analyses: the flow seeds the post-auth scan from the draft files', () => {
+    it('the pre-wall pick never analyses: the scan starts in the background once the wall opens', () => {
         const flow = read('components', 'onboarding', 'OnboardingFlow.tsx');
-        const pickRender = flow.slice(flow.indexOf("case 'statement_upload':"), flow.indexOf("case 'smart_import_upsell':"));
-        expect(pickRender).toContain('mode="pick"');
+        const pickRender = flow.slice(flow.indexOf("case 'statement_upload':"), flow.indexOf("case 'identity':"));
         expect(pickRender).not.toContain('onAnalyse');
-        // The seed effect keys off the draft's pending files on the smart_import step.
-        expect(flow).toContain("if (STEPS[currentStepIndex]?.type !== 'smart_import_upsell') return;");
+        // The seed effect keys off the draft's pending files on the first post-auth step.
+        expect(flow).toContain("if (STEPS[currentStepIndex]?.phase !== 'post_auth') return;");
         expect(flow).toContain('void handleSmartImportAnalyse(seeded);');
+    });
+
+    it('the score renders once: no in-place results screen, only the plan review', () => {
+        const flow = read('components', 'onboarding', 'OnboardingFlow.tsx');
+        expect(flow).not.toContain('renderSmartImportResults');
+        expect(flow).not.toContain('smart_import_upsell');
+        expect((flow.match(/renderScanScoreSection\(\)/g) ?? []).length).toBe(1);
     });
 
     it('the standing step no longer owns a statement picker', () => {

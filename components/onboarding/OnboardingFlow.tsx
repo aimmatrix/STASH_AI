@@ -7,7 +7,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, FileText, Lightbulb, Pencil, Sparkles } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, LayoutAnimation, Platform, ScrollView, StyleSheet, Switch, UIManager, View, findNodeHandle } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, LayoutAnimation, Platform, ScrollView, StyleSheet, UIManager, View, findNodeHandle } from 'react-native';
 import { Pressable } from '../Pressable';
 import { TextInput } from '../TextInput';
 import { Text } from '../Text';
@@ -15,7 +15,6 @@ import { DeleteButton } from '../ui/ActionButtons';
 import { BuildingFinancialDNA } from '../animations/BuildingFinancialDNA';
 import { FirstHello } from '../animations/FirstHello';
 import { PlanRevealCascade } from '../animations/PlanRevealCascade';
-import { ReadingTransactions } from '../animations/ReadingTransactions';
 import { YoureInReveal } from '../animations/YoureInReveal';
 import Animated, {
     FadeIn,
@@ -100,6 +99,7 @@ import {
 import { ProPaywallModal } from '../ProPaywallModal';
 import { OnboardingLinkCardStep } from './OnboardingLinkCardStep';
 import { OnboardingNotifPrimerStep } from './OnboardingNotifPrimerStep';
+import { OnboardingRecurringReview, type RecurringCadence } from './steps/OnboardingRecurringReview';
 import { areNotificationsEnabled } from '../../lib/subscriptionNotifications';
 // Spending Score — the SAME components and the SAME scoring function the
 // in-app Money Scan uses, so one statement can never produce two scores.
@@ -143,21 +143,11 @@ if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental
 // ─── SmartImportStep ────────────────────────────────────────────────────────
 interface SmartImportStepProps {
     files: { name: string; uri: string }[];
-    analyzing: boolean;
     maxFiles: number;
-    /** Which bank the statements are from — free text, optional. */
     bankName: string;
     onBankNameChange: (value: string) => void;
     onAddFile: () => void;
     onRemoveFile: (index: number) => void;
-    /**
-     * 'analyse' (default) — post-wall: analyse button + "skip" link.
-     * 'pick' — pre-wall: files only; the footer Continue/Skip carries the
-     * step, and nothing is read until the plan is saved.
-     */
-    mode?: 'pick' | 'analyse';
-    onAnalyse?: () => void;
-    onSkip?: () => void;
 }
 
 interface ImportedSubscription {
@@ -171,22 +161,14 @@ interface ImportedSubscription {
     keep: boolean;
     /** Name-matches a bill/rent the user already typed on the standing step. */
     alreadyTracked?: boolean;
+    /** Added by hand on the plan review ("Add one we missed"), not found by the scan. */
+    manual?: boolean;
 }
 
-function SmartImportStep({ files, analyzing, maxFiles, bankName, onBankNameChange, onAddFile, onRemoveFile, mode = 'analyse', onAnalyse, onSkip }: SmartImportStepProps) {
-    const pickOnly = mode === 'pick';
-    if (analyzing) {
-        return (
-            <View style={siStyles.container}>
-                {/* B2 — screenshot scan loop, same loader the scan-expenses
-                    screen uses, so statement reading feels like one product. */}
-                <ReadingTransactions />
-                <Text style={siStyles.analyzingText}>Atlas is reading your statements...</Text>
-                <Text style={siStyles.analyzingSubtext}>Building your personalised budget</Text>
-            </View>
-        );
-    }
-
+// Pre-wall statement picker (2026-09-02: pick-only — there is no analyse
+// button anywhere in the flow any more; the scan starts by itself the moment
+// the wall opens and its results land once, on the plan review).
+function SmartImportStep({ files, maxFiles, bankName, onBankNameChange, onAddFile, onRemoveFile }: SmartImportStepProps) {
     return (
         <View style={siStyles.container}>
             {files.length > 0 && (
@@ -237,25 +219,8 @@ function SmartImportStep({ files, analyzing, maxFiles, bankName, onBankNameChang
             )}
 
             <Text style={siStyles.hint}>
-                {pickOnly
-                    ? 'Nothing is read until you save your plan — then Stash pulls out your bills and subscriptions for you.'
-                    : 'Atlas will auto-detect subscriptions and build your budget from your real spending.'}
+                Nothing is read until you save your plan — then Stash pulls out your bills and subscriptions for you.
             </Text>
-
-            {!pickOnly && files.length > 0 && (
-                <Pressable style={({ pressed }) => [siStyles.analyseBtn, pressed && siStyles.pressed]} onPress={onAnalyse}>
-                    <Sparkles color="#000" size={18} />
-                    <Text style={siStyles.analyseBtnText}>
-                        Analyse & Build My Budget
-                    </Text>
-                </Pressable>
-            )}
-
-            {!pickOnly && (
-                <Pressable style={({ pressed }) => [siStyles.skipLink, pressed && { opacity: 0.6 }]} onPress={onSkip}>
-                    <Text style={siStyles.skipText}>Skip & set up manually</Text>
-                </Pressable>
-            )}
         </View>
     );
 }
@@ -378,6 +343,10 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     const [analyzing, setAnalyzing] = useState(false);
     const [aiBudget, setAiBudget] = useState<StashBudgetResponse | null>(null);
     const [step, setStep] = useState<'form' | 'plan'>('form'); // 'form' or 'plan'
+    // Mirror for async callbacks (the statement scan finishing while the
+    // user already waits on the plan screen).
+    const stepRef = useRef(step);
+    useEffect(() => { stepRef.current = step; }, [step]);
 
     // Auto-detect currency
     const defaultCurrency = detectDefaultCurrency();
@@ -693,9 +662,6 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     // Smart import state
     const [smartImportFiles, setSmartImportFiles] = useState<{ name: string; uri: string }[]>([]);
     const [smartImportAnalyzing, setSmartImportAnalyzing] = useState(false);
-    // Analysis finished — the smart_import step renders the score + findings
-    // review in place instead of the picker.
-    const [smartImportDone, setSmartImportDone] = useState(false);
     const [importedSubscriptions, setImportedSubscriptions] = useState<ImportedSubscription[]>([]);
     const [importInsights, setImportInsights] = useState<string[]>([]);
     const [importWarnings, setImportWarnings] = useState<string[]>([]);
@@ -950,7 +916,25 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         )));
     };
 
-    // One picker for BOTH surfaces — the post-auth smart_import step and the
+    // "Add one we missed" on the plan review — a payment the scan did not
+    // catch (or, with no statement, the ones the user pays anyway). Carries
+    // `manual: true` so the save writes source 'manual', never 'ai_detected'.
+    const addManualSubscription = (item: { name: string; amount: number; frequency: RecurringCadence }) => {
+        setImportedSubscriptions(prev => [
+            ...prev,
+            {
+                name: item.name,
+                amount: item.amount,
+                frequency: item.frequency,
+                last_transaction_date: null,
+                next_due_date: null,
+                keep: true,
+                manual: true,
+            },
+        ]);
+    };
+
+    // One picker for the pre-wall statement step (and, historically, the
     // pre-auth standing shortcut — so the accepted types and the duplicate
     // rule can never drift apart.
     const pickStatementFile = async (existing: { name: string; uri: string }[]) => {
@@ -974,14 +958,10 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         }
     };
 
-    const handleSmartImportAddFile = async () => {
-        const picked = await pickStatementFile(smartImportFiles);
-        if (picked) setSmartImportFiles(prev => [...prev, picked]);
-    };
 
     // Standing-step shortcut: pick now, analyse after signup. Files park in
     // formData (and the draft) — the analysis edge function needs a session,
-    // so nothing is read or uploaded until the post-auth smart_import step.
+    // so nothing is read or uploaded until the wall opens and the scan runs.
     const handleStandingAddStatement = async () => {
         const picked = await pickStatementFile(formData.pending_statement_files);
         if (picked) {
@@ -989,16 +969,15 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         }
     };
 
-    // Post-auth pickup: files chosen on the standing step pre-load the
-    // smart_import picker AND the scan starts immediately — picking before
-    // the wall is clear intent, so the score is built while the signup
-    // momentum is warm instead of gating it behind another tap. One-shot and
-    // only into an empty picker, so removing a pre-loaded file can never
-    // resurrect it on a later identity → smart_import back-navigation.
+    // Post-auth pickup: files chosen on the pre-wall statement step start
+    // the scan the moment the wall opens — in the BACKGROUND, behind the
+    // identity step (owner call 2026-09-02: the score must render once, on
+    // the plan review, never on a screen of its own). One-shot and only into
+    // an empty picker.
     const pendingFilesSeeded = useRef(false);
     useEffect(() => {
         if (pendingFilesSeeded.current) return;
-        if (STEPS[currentStepIndex]?.type !== 'smart_import_upsell') return;
+        if (STEPS[currentStepIndex]?.phase !== 'post_auth') return;
         const pending = formData.pending_statement_files as { name: string; uri: string }[];
         if (pending.length === 0 || smartImportFiles.length > 0) return;
         pendingFilesSeeded.current = true;
@@ -1007,8 +986,8 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         // On failure the handler alerts and leaves the seeded picker up, so
         // the user can retry or skip — same recovery as a manual analyse.
         void handleSmartImportAnalyse(seeded);
-        // pending length is a dep: a draft can restore DIRECTLY onto
-        // smart_import with the files landing a beat after the step index
+        // pending length is a dep: a draft can restore DIRECTLY onto a
+        // post-auth step with the files landing a beat after the step index
         // (two separate state commits) — without it the seed fires early
         // into an empty list and never again.
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1020,6 +999,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         const filesToScan = filesOverride ?? smartImportFiles;
         if (filesToScan.length === 0) return;
         setSmartImportAnalyzing(true);
+        let budgetProduced = false;
 
         try {
             Analytics.smartImportStarted({ source: 'onboarding' });
@@ -1248,13 +1228,10 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             // from the deep link / clipboard before the wall).
             void redeemPendingReferral({ force: true });
 
-            // Results render IN PLACE on this step (score + what the scan
-            // found, with add/skip toggles) — the user reviews and continues
-            // to identity themselves. The full save stays after identity:
-            // saving earlier flips has_completed_onboarding and the route
-            // guard evicts the user mid-flow.
-            setSmartImportDone(true);
-            scrollOnboardingToTop(true);
+            // Results land ONCE, on the plan review ("Build my plan"). The
+            // full save stays after identity: saving earlier flips
+            // has_completed_onboarding and the route guard evicts the user.
+            budgetProduced = true;
         } catch (e: any) {
             const parsedError = await parseFunctionInvokeError(e, {
                 defaultMessage: 'Something went wrong while analysing your statements.',
@@ -1271,6 +1248,11 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             Alert.alert('Analysis Failed', parsedError.message);
         } finally {
             setSmartImportAnalyzing(false);
+            // The user may already be waiting on the plan screen (tapped
+            // "Build my plan" while the scan was still running): a failed
+            // scan must not strand them on a spinner — build from the typed
+            // answers instead.
+            if (!budgetProduced && stepRef.current === 'plan') void handleGeneratePlan();
         }
     };
 
@@ -1302,9 +1284,14 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         if (currentStepIndex < STEPS.length - 1) {
             setCurrentStepIndex(prev => prev + 1);
         } else if (aiBudget) {
-            // A statement analysis on the smart_import step already built the
-            // budget — regenerating from the typed answers would clobber the
-            // real numbers. Straight to the review.
+            // The background statement scan already built the budget —
+            // regenerating from the typed answers would clobber the real
+            // numbers. Straight to the review.
+            Keyboard.dismiss();
+            setStep('plan');
+        } else if (smartImportAnalyzing) {
+            // Scan still running: wait on the plan screen's loader; the scan's
+            // finally() falls back to the typed-answer plan if it fails.
             Keyboard.dismiss();
             setStep('plan');
         } else {
@@ -1339,14 +1326,14 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     // only forward path past it. Also fires a tiny idempotent core persist —
     // id + language + currency only. The FULL save (handleFinalSave) stays at
     // the very end: it flips has_completed_onboarding, which must not happen
-    // with identity + smart_import still to run.
+    // with identity still to run.
     useEffect(() => {
         if (!user) return;
         if (STEPS[currentStepIndex]?.type !== 'signup') return;
         // Wait for the profile fetch: null = unknown. A RETURNING user who
         // tapped "Continue with Apple" here (thinking it's signup) must go
         // home with their existing profile untouched — never across the wall
-        // into identity/smart_import, and their anonymous draft is discarded
+        // into identity, and their anonymous draft is discarded
         // by AuthContext's applySession.
         if (hasCompletedOnboarding === null) return;
         if (hasCompletedOnboarding === true) {
@@ -1859,7 +1846,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     amount: sub.amount,
                     frequency: sub.frequency || 'monthly',
                     next_due_date: schedule.nextBillingDate,
-                    source: 'ai_detected',
+                    source: sub.manual ? 'manual' : 'ai_detected',
                     ...(importAccountId ? { source_bank_account_id: importAccountId } : {}),
                 }));
 
@@ -1984,7 +1971,6 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         // disables forever.
         const stepField = currentStep.field ?? currentStep.id;
         const val = formData[stepField];
-        if (currentStep.type === 'smart_import_upsell') return true;
         // Picking a statement is optional — the footer reads "Skip for now"
         // until a file is attached, then "Continue".
         if (currentStep.type === 'statement_upload') return true;
@@ -2141,11 +2127,9 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     useEffect(() => () => { if (hintNudgeTimer.current) clearTimeout(hintNudgeTimer.current); }, []);
     const stepCounter = step === 'form' ? questionProgress(STEPS, currentStepIndex) : null;
     // "Skip for now" is only true while there is something to skip: once a
-    // statement is attached (pre-wall) or the scan has produced a score
-    // (post-wall) the same footer button simply continues.
+    // statement is attached the same footer button simply continues.
     const ctaLabel =
-        (currentStep.type === 'statement_upload' && hasPendingStatement) ||
-        (currentStep.type === 'smart_import_upsell' && smartImportDone)
+        currentStep.type === 'statement_upload' && hasPendingStatement
             ? 'Continue'
             : (currentStep.cta ?? 'Continue');
 
@@ -2270,6 +2254,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             case 'identity':
                 return (
                     <View style={{ gap: 28 }}>
+                        {renderStatementStatus()}
                         <View>
                             <Text style={styles.fieldLabel}>Display name</Text>
                             <TextInput
@@ -2644,7 +2629,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         <OnboardingRevealCrunch onDone={() => setRevealCrunching(false)} />
                     ) : (
                         <Animated.View entering={FadeIn.duration(320)}>
-                            <OnboardingRevealStep
+                            <OnboardingRevealStep statementAttached={hasPendingStatement}
                                 preview={revealPreview}
                                 currencySymbol={formData.currency_symbol}
                             />
@@ -3045,9 +3030,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 // the moment the plan is saved.
                 return (
                     <SmartImportStep
-                        mode="pick"
                         files={formData.pending_statement_files}
-                        analyzing={false}
                         maxFiles={SMART_IMPORT_MAX_FILES}
                         bankName={formData.statement_bank_name}
                         onBankNameChange={(v) => updateField('statement_bank_name', v)}
@@ -3056,22 +3039,6 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             'pending_statement_files',
                             formData.pending_statement_files.filter((_: unknown, idx: number) => idx !== i),
                         )}
-                    />
-                );
-
-            case 'smart_import_upsell':
-                if (smartImportDone) return renderSmartImportResults();
-                return (
-                    <SmartImportStep
-                        files={smartImportFiles}
-                        analyzing={smartImportAnalyzing}
-                        maxFiles={SMART_IMPORT_MAX_FILES}
-                        bankName={formData.statement_bank_name}
-                        onBankNameChange={(v) => updateField('statement_bank_name', v)}
-                        onAddFile={handleSmartImportAddFile}
-                        onRemoveFile={(i) => setSmartImportFiles(prev => prev.filter((_, idx) => idx !== i))}
-                        onAnalyse={() => void handleSmartImportAnalyse()}
-                        onSkip={handleNext}
                     />
                 );
 
@@ -3118,12 +3085,35 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     };
 
     // ── Spending Score presentation ──────────────────────────────────────
-    // Shared by the post-scan review (smart_import step) and the final plan
-    // review so one statement can never present two different scores. Thin
-    // data changes how the score is PRESENTED, never the score itself:
+    // Rendered ONCE, on the plan review (2026-09-02) — so one statement can
+    // never present two different scores. Thin data changes how the score
+    // is PRESENTED, never the score itself:
     // hiding a number we genuinely computed is worse than qualifying it
     // with the word Provisional and a reassurance line (the numeral itself
     // reads clean — owner call, 2026-09-01).
+    // The statement scan runs behind the identity step: one quiet line so
+    // the wait is visible, never a screen of its own (owner call 2026-09-02).
+    const renderStatementStatus = () => {
+        if (!hasPendingStatement) return null;
+        if (smartImportAnalyzing) {
+            return (
+                <View style={styles.statementStatus} accessibilityLiveRegion="polite">
+                    <ActivityIndicator size="small" color="#34d399" />
+                    <Text style={styles.statementStatusText}>Reading your statement while you finish up…</Text>
+                </View>
+            );
+        }
+        if (scanScore != null) {
+            return (
+                <View style={styles.statementStatus} accessibilityLiveRegion="polite">
+                    <Check size={16} color="#34d399" strokeWidth={2.5} />
+                    <Text style={styles.statementStatusText}>Statement read — your plan is ready to build.</Text>
+                </View>
+            );
+        }
+        return null;
+    };
+
     const renderScanScoreSection = () => {
         if (scanScore == null) return null;
         const scoreEvidence = {
@@ -3200,61 +3190,6 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     groups={buildScoreBreakdown(scanScore).allGroups}
                 />
             </View>
-        );
-    };
-
-    // Post-scan review, rendered in place on the smart_import step: the score
-    // the wall promised, plus every subscription/bill/obligation the scan
-    // found — with the option to add the ones not already tracked.
-    const renderSmartImportResults = () => {
-        const selectedCount = importedSubscriptions.filter(sub => sub.keep !== false).length;
-        return (
-            <Animated.View entering={FadeIn} style={{ width: '100%' }}>
-                {renderScanScoreSection()}
-
-                <View style={styles.importSection}>
-                    <Text style={styles.importSectionTitle}>Subscriptions & bills we found</Text>
-                    <Text style={styles.importSectionSubtitle}>Toggle off anything you don’t want tracked.</Text>
-                    {importedSubscriptions.length === 0 ? (
-                        <Text style={styles.importEmptyText}>No recurring subscriptions were found in this statement.</Text>
-                    ) : (
-                        <View style={styles.importSubsList}>
-                            {importedSubscriptions.map((sub, idx) => (
-                                <View key={`${sub.name}-${idx}`} style={styles.importSubItem}>
-                                    <View style={styles.importSubInfo}>
-                                        <Text style={styles.importSubName} numberOfLines={1}>{sub.name}</Text>
-                                        <Text style={styles.importSubAmount}>
-                                            {currencySymbol}{Number(sub.amount || 0).toFixed(2)} / {sub.frequency || 'monthly'}
-                                        </Text>
-                                        {sub.alreadyTracked ? (
-                                            <Text style={styles.importSubTracked}>Already added</Text>
-                                        ) : null}
-                                    </View>
-                                    <Switch
-                                        value={sub.keep !== false}
-                                        onValueChange={() => toggleImportedSubscription(idx)}
-                                        trackColor={{ false: '#333333', true: '#10B981' }}
-                                        thumbColor={sub.keep !== false ? '#FFFFFF' : '#666666'}
-                                    />
-                                </View>
-                            ))}
-                        </View>
-                    )}
-                </View>
-
-                <Pressable
-                    style={({ pressed }) => [siStyles.analyseBtn, { marginTop: 20 }, pressed && siStyles.pressed]}
-                    onPress={handleNext}
-                    accessibilityRole="button"
-                    accessibilityLabel="Continue to next step"
-                >
-                    <Text style={siStyles.analyseBtnText}>
-                        {selectedCount > 0
-                            ? translateUiString('Add {n} & continue').replace('{n}', String(selectedCount))
-                            : translateUiString('Continue')}
-                    </Text>
-                </Pressable>
-            </Animated.View>
         );
     };
 
@@ -3335,8 +3270,13 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         );
     };
 
+    // The plan screen is "busy" while the AI plan generates OR while the
+    // background statement scan is still running and the user has already
+    // tapped "Build my plan" — same loader, same hidden footer.
+    const planBusy = analyzing || (step === 'plan' && smartImportAnalyzing);
+
     const renderPlanStep = () => {
-        if (analyzing) {
+        if (planBusy) {
             return <BudgetGeneratingLoader />;
         }
 
@@ -3351,15 +3291,11 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             );
         }
 
-        const hasSmartImportAnalysis = importedSubscriptions.length > 0 || importInsights.length > 0 || importWarnings.length > 0;
-        const selectedSubscriptionCount = importedSubscriptions.filter(sub => sub.keep !== false).length;
 
         const planNickname = (formData.nickname ?? '').trim();
         return (
             <Animated.View entering={FadeIn} style={{ flex: 1 }}>
-                {hasSmartImportAnalysis ? (
-                    <Text style={styles.planTitle}>Review Your Import</Text>
-                ) : planNickname ? (
+                {planNickname ? (
                     // Name passes through untranslated; the static tail stays a
                     // single translatable fragment.
                     <Text style={styles.planTitle}>{planNickname}{', your plan is ready'}</Text>
@@ -3385,37 +3321,16 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     </Pressable>
                 </View>
 
-                {hasSmartImportAnalysis && (
-                    <View style={styles.importSection}>
-                        <Text style={styles.importSectionTitle}>Found {importedSubscriptions.length} Subscriptions</Text>
-                        <Text style={styles.importSectionSubtitle}>
-                            {selectedSubscriptionCount} selected to add to your tracked recurring payments
-                        </Text>
-                        {importedSubscriptions.length === 0 ? (
-                            <Text style={styles.importEmptyText}>No recurring subscriptions were found in this statement.</Text>
-                        ) : (
-                            <View style={styles.importSubsList}>
-                                {importedSubscriptions.map((sub, idx) => (
-                                    <View key={`${sub.name}-${idx}`} style={styles.importSubItem}>
-                                        <View style={styles.importSubInfo}>
-                                            <Text style={styles.importSubName} numberOfLines={1}>{sub.name}</Text>
-                                            <Text style={styles.importSubAmount}>
-                                                {currencySymbol}{Number(sub.amount || 0).toFixed(2)} / {sub.frequency || 'monthly'}
-                                            </Text>
-                                        </View>
-                                        <Switch
-                                            value={sub.keep !== false}
-                                            onValueChange={() => toggleImportedSubscription(idx)}
-                                            trackColor={{ false: '#333333', true: '#10B981' }}
-                                            thumbColor={sub.keep !== false ? '#FFFFFF' : '#666666'}
-                                        />
-                                    </View>
-                                ))}
-                            </View>
-                        )}
-                    </View>
-                )}
-
+                {/* Recurring payments, reviewed ONCE (2026-09-02) — from the
+                    scan when there was a statement, otherwise whatever the
+                    user adds by hand. */}
+                <OnboardingRecurringReview
+                    items={importedSubscriptions}
+                    currencySymbol={currencySymbol || '£'}
+                    fromStatement={scanAnalysis != null}
+                    onToggle={toggleImportedSubscription}
+                    onAdd={addManualSubscription}
+                />
                 <View style={styles.importSection}>
                     <Text style={styles.importSectionTitle}>Spending Breakdown</Text>
                     <Text style={styles.importSectionSubtitle}>
@@ -3534,7 +3449,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 {/* Header / Progress */}
                 <View style={[styles.header, { paddingTop: insets.top + 20 }]}>
                     <View style={styles.headerTop}>
-                        {step === 'plan' && !analyzing ? (
+                        {step === 'plan' && !planBusy ? (
                             <Text style={styles.stepText}>Review</Text>
                         ) : (
                             <View style={styles.progressBarBg}>
@@ -3596,7 +3511,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             {/* Greet by name on the first step past the wall — the
                                 fragments keep the static copy translatable while
                                 the name passes through untouched. */}
-                            {currentStep.id === 'smart_import' && (formData.nickname ?? '').trim() !== '' && (
+                            {currentStep.id === 'identity' && (formData.nickname ?? '').trim() !== '' && (
                                 <Text style={styles.greeting}>
                                     {'Nice to meet you, '}{(formData.nickname as string).trim()}{' 👋'}
                                 </Text>
@@ -3604,26 +3519,13 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             {/* The step title is now neutral for everyone
                                 ("Let's set up your money"), so only the subtitle
                                 still needs a no-paycheck variant. */}
-                            {/* The smart_import header follows the scan's state:
-                                the upsell copy stops being true the moment the
-                                scan is running or done. */}
                             <Text style={styles.question}>
-                                {revealCrunchActive
-                                    ? 'Crunching your numbers…'
-                                    : currentStep.type === 'smart_import_upsell' && smartImportAnalyzing
-                                        ? 'Building your Money Score'
-                                        : currentStep.type === 'smart_import_upsell' && smartImportDone
-                                            ? 'Here’s what we found'
-                                            : currentStep.title}
+                                {revealCrunchActive ? 'Crunching your numbers…' : currentStep.title}
                             </Text>
                             <Text style={styles.subtitle}>
-                                {currentStep.type === 'smart_import_upsell' && smartImportAnalyzing
-                                    ? ''
-                                    : currentStep.type === 'smart_import_upsell' && smartImportDone
-                                        ? 'Your Money Score, plus the recurring payments in your statements.'
-                                        : currentStep.type === 'custom_income'
-                                            ? tSetup('onboarding_income_details_subtitle')
-                                            : currentStep.subtitle}
+                                {currentStep.type === 'custom_income'
+                                    ? tSetup('onboarding_income_details_subtitle')
+                                    : currentStep.subtitle}
                             </Text>
                             <View style={styles.inputContainer}>
                                 {renderInput()}
@@ -3646,7 +3548,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     paddingBottom: keyboardHeight > 0 ? 14 : insets.bottom + 20,
                     backgroundColor: '#111827',
                 }]}>
-                    {footerHint && !analyzing && !revealCrunchActive && (
+                    {footerHint && !planBusy && !revealCrunchActive && (
                         <Animated.View key={footerHint.text} entering={FadeIn.duration(180)} style={styles.footerHintWrap}>
                             <Text style={[styles.footerHint, hintNudged && styles.footerHintNudged]} accessibilityLiveRegion="polite">
                                 {footerHint.text}
@@ -3654,7 +3556,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         </Animated.View>
                     )}
                     <View style={styles.footerRow}>
-                    {!analyzing && ( // Hide back button during analysis
+                    {!planBusy && ( // Hide back button during analysis
                         <Pressable
                             style={({ pressed }) => [
                                 styles.navButton,
@@ -3670,7 +3572,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         </Pressable>
                     )}
 
-                    {!analyzing && !revealCrunchActive && (step === 'form' || aiBudget) && currentStep.type !== 'signup' && (
+                    {!planBusy && !revealCrunchActive && (step === 'form' || aiBudget) && currentStep.type !== 'signup' && (
                         <Pressable
                             style={({ pressed }) => [
                                 styles.navButton,
@@ -3775,6 +3677,18 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
 }
 
 const styles = StyleSheet.create({
+    statementStatus: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        paddingHorizontal: 14,
+        paddingVertical: 11,
+        borderRadius: 14,
+        backgroundColor: 'rgba(16,185,129,0.07)',
+        borderWidth: 1,
+        borderColor: 'rgba(16,185,129,0.16)',
+    },
+    statementStatusText: { flex: 1, fontFamily: 'Inter_500Medium', fontSize: 13, lineHeight: 18, color: '#e7eaf0' },
     container: {
         flex: 1,
         // Navy screen surface from constants/designTokens — the auth screens
