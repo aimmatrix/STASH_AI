@@ -150,8 +150,14 @@ interface SmartImportStepProps {
     onBankNameChange: (value: string) => void;
     onAddFile: () => void;
     onRemoveFile: (index: number) => void;
-    onAnalyse: () => void;
-    onSkip: () => void;
+    /**
+     * 'analyse' (default) — post-wall: analyse button + "skip" link.
+     * 'pick' — pre-wall: files only; the footer Continue/Skip carries the
+     * step, and nothing is read until the plan is saved.
+     */
+    mode?: 'pick' | 'analyse';
+    onAnalyse?: () => void;
+    onSkip?: () => void;
 }
 
 interface ImportedSubscription {
@@ -167,7 +173,8 @@ interface ImportedSubscription {
     alreadyTracked?: boolean;
 }
 
-function SmartImportStep({ files, analyzing, maxFiles, bankName, onBankNameChange, onAddFile, onRemoveFile, onAnalyse, onSkip }: SmartImportStepProps) {
+function SmartImportStep({ files, analyzing, maxFiles, bankName, onBankNameChange, onAddFile, onRemoveFile, mode = 'analyse', onAnalyse, onSkip }: SmartImportStepProps) {
+    const pickOnly = mode === 'pick';
     if (analyzing) {
         return (
             <View style={siStyles.container}>
@@ -230,10 +237,12 @@ function SmartImportStep({ files, analyzing, maxFiles, bankName, onBankNameChang
             )}
 
             <Text style={siStyles.hint}>
-                Atlas will auto-detect subscriptions and build your budget from your real spending.
+                {pickOnly
+                    ? 'Nothing is read until you save your plan — then Stash pulls out your bills and subscriptions for you.'
+                    : 'Atlas will auto-detect subscriptions and build your budget from your real spending.'}
             </Text>
 
-            {files.length > 0 && (
+            {!pickOnly && files.length > 0 && (
                 <Pressable style={({ pressed }) => [siStyles.analyseBtn, pressed && siStyles.pressed]} onPress={onAnalyse}>
                     <Sparkles color="#000" size={18} />
                     <Text style={siStyles.analyseBtnText}>
@@ -242,9 +251,11 @@ function SmartImportStep({ files, analyzing, maxFiles, bankName, onBankNameChang
                 </Pressable>
             )}
 
-            <Pressable style={({ pressed }) => [siStyles.skipLink, pressed && { opacity: 0.6 }]} onPress={onSkip}>
-                <Text style={siStyles.skipText}>Skip & set up manually</Text>
-            </Pressable>
+            {!pickOnly && (
+                <Pressable style={({ pressed }) => [siStyles.skipLink, pressed && { opacity: 0.6 }]} onPress={onSkip}>
+                    <Text style={siStyles.skipText}>Skip & set up manually</Text>
+                </Pressable>
+            )}
         </View>
     );
 }
@@ -435,10 +446,11 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     };
     // Step list — pure data from lib/onboardingSteps; keeping the STEPS name
     // leaves the whole machinery below (progress, analytics, bounds) untouched.
+    const hasPendingStatement = formData.pending_statement_files.length > 0;
     const STEPS = React.useMemo(
-        () => buildOnboardingSteps({ incomeSources, hasSession: !!user }),
+        () => buildOnboardingSteps({ incomeSources, hasSession: !!user, hasStatement: hasPendingStatement }),
         // eslint-disable-next-line react-hooks/exhaustive-deps
-        [incomeSources.join(','), user?.id]
+        [incomeSources.join(','), user?.id, hasPendingStatement]
     );
     const rawIncomeAmount = parseFloat(formData.monthly_income) || 0;
     const setupAverageWeeklyHours = parseFloat(formData.average_weekly_hours) || 0;
@@ -1973,6 +1985,9 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         const stepField = currentStep.field ?? currentStep.id;
         const val = formData[stepField];
         if (currentStep.type === 'smart_import_upsell') return true;
+        // Picking a statement is optional — the footer reads "Skip for now"
+        // until a file is attached, then "Continue".
+        if (currentStep.type === 'statement_upload') return true;
         if (currentStep.type === 'language_select') return true;
         if (currentStep.type === 'reveal') return true;
         // Display-only hook/tease — nothing to validate.
@@ -2125,6 +2140,14 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     };
     useEffect(() => () => { if (hintNudgeTimer.current) clearTimeout(hintNudgeTimer.current); }, []);
     const stepCounter = step === 'form' ? questionProgress(STEPS, currentStepIndex) : null;
+    // "Skip for now" is only true while there is something to skip: once a
+    // statement is attached (pre-wall) or the scan has produced a score
+    // (post-wall) the same footer button simply continues.
+    const ctaLabel =
+        (currentStep.type === 'statement_upload' && hasPendingStatement) ||
+        (currentStep.type === 'smart_import_upsell' && smartImportDone)
+            ? 'Continue'
+            : (currentStep.cta ?? 'Continue');
 
     // Animate scaleX (left-anchored) instead of a width percentage: scaleX is a
     // pure GPU composite with no per-frame layout pass. The fill is a fixed
@@ -2548,14 +2571,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         rentDueDay={formData.rent_due_day}
                         rentFrequency={formData.rent_frequency}
                         bills={formData.bills}
-                        pendingStatementFiles={formData.pending_statement_files}
-                        statementBankName={formData.statement_bank_name}
-                        maxStatementFiles={SMART_IMPORT_MAX_FILES}
-                        onAddStatementFile={() => { void handleStandingAddStatement(); }}
-                        onRemoveStatementFile={(i) => updateField(
-                            'pending_statement_files',
-                            formData.pending_statement_files.filter((_: unknown, idx: number) => idx !== i),
-                        )}
+                        statementAttached={hasPendingStatement}
                         onChange={updateField}
                         cleanDecimalInput={cleanDecimalInput}
                         cleanIntegerInput={cleanIntegerInput}
@@ -3023,6 +3039,26 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     </View>
                 );
 
+            case 'statement_upload':
+                // Pre-wall pick only: no session yet, so no analyse button and
+                // no upload — the files park in the draft and the scan fires
+                // the moment the plan is saved.
+                return (
+                    <SmartImportStep
+                        mode="pick"
+                        files={formData.pending_statement_files}
+                        analyzing={false}
+                        maxFiles={SMART_IMPORT_MAX_FILES}
+                        bankName={formData.statement_bank_name}
+                        onBankNameChange={(v) => updateField('statement_bank_name', v)}
+                        onAddFile={() => { void handleStandingAddStatement(); }}
+                        onRemoveFile={(i) => updateField(
+                            'pending_statement_files',
+                            formData.pending_statement_files.filter((_: unknown, idx: number) => idx !== i),
+                        )}
+                    />
+                );
+
             case 'smart_import_upsell':
                 if (smartImportDone) return renderSmartImportResults();
                 return (
@@ -3086,7 +3122,8 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     // review so one statement can never present two different scores. Thin
     // data changes how the score is PRESENTED, never the score itself:
     // hiding a number we genuinely computed is worse than qualifying it
-    // with "~", a dimmed arc and the word Provisional.
+    // with the word Provisional and a reassurance line (the numeral itself
+    // reads clean — owner call, 2026-09-01).
     const renderScanScoreSection = () => {
         if (scanScore == null) return null;
         const scoreEvidence = {
@@ -3102,8 +3139,8 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         // "1 subscriptions" looks computed by a machine that isn't reading it.
         const scanMetaLine = translateUiString(
             scanSubsCount === 1
-                ? '{n} subscription · ~{amount}/mo'
-                : '{n} subscriptions · ~{amount}/mo',
+                ? '{n} subscription · {amount}/mo'
+                : '{n} subscriptions · {amount}/mo',
         )
             .replace('{n}', String(scanSubsCount))
             .replace(
@@ -3650,7 +3687,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             hitSlop={12}
                             accessibilityRole="button"
                             accessibilityState={{ disabled: step === 'form' && !isStepValid() }}
-                            accessibilityLabel={step === 'plan' ? 'Save plan' : (currentStep.cta ?? 'Continue')}
+                            accessibilityLabel={step === 'plan' ? 'Save plan' : ctaLabel}
                             accessibilityHint={footerHint?.text}
                         >
                             {loading ? (
@@ -3660,7 +3697,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             ) : (
                                 <>
                                     <Text style={[styles.nextButtonText, !isStepValid() && styles.nextButtonTextDisabled]}>
-                                        {currentStep.cta ?? 'Continue'}
+                                        {ctaLabel}
                                     </Text>
                                     <ChevronRight size={20} color={isStepValid() ? '#000' : 'rgba(255,255,255,0.55)'} />
                                 </>

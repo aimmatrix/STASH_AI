@@ -57,7 +57,14 @@ export type LumpCadence = 'monthly' | 'termly' | 'yearly' | 'varies';
 export function buildOnboardingSteps(ctx: {
     incomeSources: IncomeSource[];
     hasSession: boolean;
+    /**
+     * A statement was attached on the pre-wall `statement` step. The standing
+     * step then only asks where you live and rent — bills and subscriptions
+     * come out of the statement the moment the plan is saved.
+     */
+    hasStatement?: boolean;
 }): OnboardingStep[] {
+    const hasStatement = ctx.hasStatement === true;
     const steps: OnboardingStep[] = [
         {
             id: 'language',
@@ -126,10 +133,26 @@ export function buildOnboardingSteps(ctx: {
             question: true,
         },
         {
+            // The statement lives HERE, once (2026-09-01): before the wall so
+            // the file is picked while the answers are still local, after
+            // income so the ask reads as "skip the typing". Picking is
+            // offline; the analysis needs a session, so it fires the moment
+            // the plan is saved and the first post-wall screen is the score.
+            // Skippers get one soft re-ask on the post-wall smart_import step.
+            id: 'statement',
+            phase: 'pre_auth',
+            title: 'Got a bank statement?',
+            subtitle: 'Add up to 3 months (PDF or CSV) and Stash reads your bills and subscriptions out of it — nothing to type.',
+            type: 'statement_upload',
+            cta: 'Skip for now',
+        },
+        {
             id: 'standing',
             phase: 'pre_auth',
             title: 'What’s already spoken for?',
-            subtitle: 'Rent is the one that decides everything. The rest you can add later.',
+            subtitle: hasStatement
+                ? 'Just where you live and your rent — your statement covers the bills.'
+                : 'Rent is the one that decides everything. The rest you can add later.',
             type: 'standing',
             question: true,
             cta: 'Show my number',
@@ -165,6 +188,9 @@ export function buildOnboardingSteps(ctx: {
             // scan is what unlocks the promised score, so it runs while the
             // signup momentum is still warm. Completing OR skipping it lands
             // on identity — the full save stays after identity.
+            // With a statement attached this step never shows its prompt: the
+            // scan auto-runs on mount and the screen IS the score. Without one
+            // it is the single soft re-ask (owner call, 2026-09-01).
             id: 'smart_import',
             phase: 'post_auth',
             title: 'Want the real numbers?',

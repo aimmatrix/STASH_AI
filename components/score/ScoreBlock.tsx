@@ -19,9 +19,11 @@
 //     where the arc LENGTH should carry the news on its own.
 //   · A confidence chip. A 90 built on three weeks of one account cannot
 //     present identically to a 90 built on six months — so the chip states
-//     the evidence, and `variant="provisional"` dims the arc, dots an inner
-//     ring and prefixes the numeral with "~" rather than hiding a number we
-//     genuinely computed.
+//     the evidence. `variant="provisional"` swaps the grade word for a small
+//     "Provisional" pill and keeps the reassurance line; it no longer dims
+//     the arc, dots an inner ring or prefixes the numeral with "~" (owner
+//     call, 2026-09-01: the number itself should read clean — the words
+//     around it carry the uncertainty).
 //
 // Layout is a centred column: score, grade word, optional sub, meta, chip.
 // That stack is what lets a long localised grade word ("Muss beachtet werden")
@@ -36,12 +38,11 @@ import { ScoreRing } from '../ScoreRing';
 import { scoreBand, scoreBandColor, scoreBandWord, type ScoreBand } from '../../lib/scoreBands';
 import { translateUiString } from '../../lib/i18n/translationStore';
 
-// Ring geometry, from the port spec: 152 box · r 66 · stroke 12 · round cap.
+// Ring geometry: 152 box · r 66 · stroke 10 · round cap (stroke was 12; the
+// thinner arc leaves the numeral as the only heavy element).
 const RING_SIZE = 152;
 const RING_RADIUS = 66;
-const RING_STROKE = 12;
-/** Provisional only: dotted inner ring, r 52 · 1.5 · dash 2/7. */
-const DOTTED_RADIUS = 52;
+const RING_STROKE = 10;
 
 export const SCORE_PANEL = '#101b2a';
 export const SCORE_SURFACE = '#121b2c';
@@ -136,24 +137,6 @@ const DottedRing = memo(function DottedRing() {
     );
 });
 
-/** The "we are not sure yet" inner ring — 2/7 dash, drawn inside the arc. */
-const ProvisionalRing = memo(function ProvisionalRing() {
-    const center = RING_SIZE / 2;
-    return (
-        <Svg width={RING_SIZE} height={RING_SIZE} style={StyleSheet.absoluteFill} pointerEvents="none">
-            <Circle
-                cx={center}
-                cy={center}
-                r={DOTTED_RADIUS}
-                fill="none"
-                stroke="rgba(148,163,184,0.32)"
-                strokeWidth={1.5}
-                strokeDasharray="2 7"
-            />
-        </Svg>
-    );
-});
-
 export const ScoreBlock = memo(function ScoreBlock({
     score,
     colorMode = 'mono',
@@ -203,12 +186,13 @@ export const ScoreBlock = memo(function ScoreBlock({
     // One emerald in every band unless the caller explicitly opts into the ramp.
     const arcColor = colorMode === 'band' ? scoreBandColor(band, allowRed) : SCORE_EMERALD_FILL;
     const word = gradeWord ?? translateUiString(scoreBandWord(band));
+    const wordColor = colorMode === 'band' ? scoreBandColor(band, allowRed) : SCORE_TEXT_PRIMARY;
 
     return (
         <View style={styles.card}>
             <Text style={styles.eyebrow}>{translateUiString('SPENDING SCORE')}</Text>
 
-            <View style={[styles.ringBox, provisional && styles.ringBoxProvisional]}>
+            <View style={styles.ringBox}>
                 <ScoreRing
                     score={score}
                     color={arcColor}
@@ -218,28 +202,28 @@ export const ScoreBlock = memo(function ScoreBlock({
                     trackColor={SCORE_TRACK}
                     showGlow={false}
                     caption={translateUiString('OUT OF 100')}
-                    numeralPrefix={provisional ? '~' : undefined}
-                    numeralFontFamily="JetBrainsMono_700Bold"
-                    numeralSize={54}
+                    numeralFontFamily="Inter_800ExtraBold"
+                    numeralSize={58}
                     numeralColor={SCORE_TEXT_PRIMARY}
-                    captionSize={9}
+                    captionSize={10}
                     captionColor={SCORE_TEXT_MUTED}
-                    captionLetterSpacing={1.1}
+                    captionLetterSpacing={1.4}
                     accessibilityLabel={accessibilityLabel ?? translateUiString('Spending Score')}
                 />
-                {provisional && <ProvisionalRing />}
             </View>
 
-            {/* Band-coloured wherever the caller opts in; under "mono" the word
-                stays text-primary and the arc length carries the news alone. */}
-            <Text
-                style={[
-                    styles.gradeWord,
-                    colorMode === 'band' ? { color: scoreBandColor(band, allowRed) } : null,
-                ]}
-            >
-                {word}
-            </Text>
+            {/* Provisional: a quiet pill, so the numeral stays the only loud
+                thing. Otherwise the band word — coloured wherever the caller
+                opts in; under "mono" it stays text-primary and the arc length
+                carries the news alone. */}
+            {provisional ? (
+                <View style={styles.provisionalPill}>
+                    <View style={[styles.provisionalDot, { backgroundColor: arcColor }]} />
+                    <Text style={styles.provisionalText}>{word}</Text>
+                </View>
+            ) : (
+                <Text style={[styles.gradeWord, { color: wordColor }]}>{word}</Text>
+            )}
 
             {reassurance ? <Text style={styles.reassurance}>{reassurance}</Text> : null}
 
@@ -287,8 +271,6 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
     },
-    /** The arc reads at half strength when we are not confident in the number. */
-    ringBoxProvisional: { opacity: 0.75 },
     ringCenter: {
         ...StyleSheet.absoluteFillObject,
         alignItems: 'center',
@@ -296,9 +278,10 @@ const styles = StyleSheet.create({
         gap: 4,
     },
     pillarsReadyNumeral: {
-        fontFamily: 'JetBrainsMono_700Bold',
+        fontFamily: 'Inter_800ExtraBold',
         fontSize: 40,
         lineHeight: 42,
+        letterSpacing: -1,
         color: SCORE_TEXT_MUTED,
     },
     ringCaption: {
@@ -316,6 +299,25 @@ const styles = StyleSheet.create({
         color: SCORE_TEXT_PRIMARY,
         textAlign: 'center',
     },
+    provisionalPill: {
+        marginTop: 16,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 7,
+        backgroundColor: SCORE_SUBTLE_FILL,
+        borderWidth: 1,
+        borderColor: SCORE_HAIRLINE,
+        borderRadius: 999,
+        paddingVertical: 6,
+        paddingHorizontal: 12,
+    },
+    provisionalDot: { width: 6, height: 6, borderRadius: 3 },
+    provisionalText: {
+        fontFamily: 'Inter_600SemiBold',
+        fontSize: 12.5,
+        letterSpacing: 0.2,
+        color: SCORE_TEXT_PRIMARY,
+    },
     reassurance: {
         marginTop: 6,
         fontFamily: 'Inter_400Regular',
@@ -327,8 +329,8 @@ const styles = StyleSheet.create({
     },
     metaLine: {
         marginTop: 10,
-        fontFamily: 'JetBrainsMono_700Bold',
-        fontSize: 12,
+        fontFamily: 'Inter_500Medium',
+        fontSize: 13,
         letterSpacing: -0.1,
         color: SCORE_TEXT_SECONDARY,
         textAlign: 'center',

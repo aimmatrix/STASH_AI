@@ -41,6 +41,7 @@ import { GAPFILL_TRANSLATIONS } from './gapfillStrings';
 import { SCAN_REVIEW_TRANSLATIONS } from './scanReviewStrings';
 import { ONBOARDING_REWARD_TRANSLATIONS } from './onboardingRewardStrings';
 import { ONBOARDING_CLARITY_TRANSLATIONS } from './onboardingClarityStrings';
+import { ONBOARDING_STATEMENT_TRANSLATIONS } from './onboardingStatementStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -153,6 +154,11 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // missing" hints, labelled Continue button, question counter.
     const onboardingClarity = ONBOARDING_CLARITY_TRANSLATIONS[code];
     if (onboardingClarity) Object.assign(table, onboardingClarity);
+
+    // 19. Onboarding statement-first pass (2026-09-02): pre-wall statement
+    // step, shrunken standing step, "~"-free subscriptions meta line.
+    const onboardingStatement = ONBOARDING_STATEMENT_TRANSLATIONS[code];
+    if (onboardingStatement) Object.assign(table, onboardingStatement);
 
     return table;
 }

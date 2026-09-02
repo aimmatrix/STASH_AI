@@ -103,9 +103,11 @@ describe('ScoreBlock — the reveal hero', () => {
 
     it('qualifies a thin-data score rather than hiding it', () => {
         const view = render(<ScoreBlock score={90} variant="provisional" gradeWord="Provisional" />);
-        // The number we computed is still on screen — prefixed, not suppressed.
+        // The number we computed is still on screen — qualified by the pill
+        // and the words around it, never prefixed (the "~" went on
+        // 2026-09-01: the numeral itself reads clean).
         expect(view.getByText('Provisional')).toBeTruthy();
-        expect(JSON.stringify(view.toJSON())).toContain('~');
+        expect(JSON.stringify(view.toJSON())).not.toContain('~');
     });
 
     it('reports progress rather than absence when there is no score', () => {

@@ -1339,14 +1339,14 @@ export function BankImportScreen() {
     };
 
 
-    // Spending Score meta line — the same "{n} subscriptions · ~{amount}/mo"
+    // Spending Score meta line — the same "{n} subscriptions · {amount}/mo"
     // unit the onboarding reveal shows, so one statement reads identically in
     // both places. Colour and grade word come from <ScoreBlock> / lib/scoreBands.
     const scoreMetaLine = statementScore
         ? translateUiString(
               statementScore.pillars.subscriptions.count === 1
-                  ? '{n} subscription · ~{amount}/mo'
-                  : '{n} subscriptions · ~{amount}/mo',
+                  ? '{n} subscription · {amount}/mo'
+                  : '{n} subscriptions · {amount}/mo',
           )
               .replace('{n}', String(statementScore.pillars.subscriptions.count))
               .replace(

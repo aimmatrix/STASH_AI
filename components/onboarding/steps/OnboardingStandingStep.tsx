@@ -6,13 +6,13 @@
 // two committed bills. Everything except living situation is skippable.
 //
 // Presentational + local-state-free: the parent owns formData. No network,
-// no auth — this must work in airplane mode. The statement shortcut only
-// PICKS files here (parent owns the DocumentPicker); analysis needs a
-// session, so it runs on the post-auth smart_import step.
+// no auth — this must work in airplane mode. The statement is picked on its
+// own pre-wall step now (2026-09-01); when one is attached this step shrinks
+// to living situation + rent and the statement covers the rest post-wall.
 
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
-import { FileText, Plus, X } from 'lucide-react-native';
+import { Plus, X } from 'lucide-react-native';
 import { Pressable } from '../../Pressable';
 import { Text } from '../../Text';
 import { TextInput } from '../../TextInput';
@@ -43,13 +43,12 @@ interface Props {
     rentDueDay: string;
     rentFrequency: 'weekly' | 'monthly' | 'termly' | 'yearly';
     bills: StandingBill[];
-    /** Statements picked NOW, analysed post-auth on the smart_import step. */
-    pendingStatementFiles: { name: string; uri: string }[];
-    /** Which bank the statements are from — free text, optional. */
-    statementBankName: string;
-    maxStatementFiles: number;
-    onAddStatementFile: () => void;
-    onRemoveStatementFile: (index: number) => void;
+    /**
+     * A statement was attached on the `statement` step: only living situation
+     * and rent are asked — bills and the overdraft toggle come out of the
+     * statement once the plan is saved (owner call, 2026-09-01).
+     */
+    statementAttached?: boolean;
     onChange: (field: string, value: unknown) => void;
     cleanDecimalInput: (text: string) => string;
     cleanIntegerInput: (text: string, maxLen: number) => string;
@@ -64,11 +63,7 @@ export function OnboardingStandingStep({
     rentDueDay,
     rentFrequency,
     bills,
-    pendingStatementFiles,
-    statementBankName,
-    maxStatementFiles,
-    onAddStatementFile,
-    onRemoveStatementFile,
+    statementAttached = false,
     onChange,
     cleanDecimalInput,
     cleanIntegerInput,
@@ -147,7 +142,14 @@ export function OnboardingStandingStep({
                 </View>
             ) : null}
 
+            {statementAttached ? (
+                <Text style={styles.helper}>
+                    Bills, subscriptions and anything else that repeats come from your statement once you save.
+                </Text>
+            ) : null}
+
             {/* Overdraft — cushion framing, never a warning, never balance */}
+            {!statementAttached ? (
             <View style={{ gap: 8 }}>
                 <Pressable
                     style={styles.overdraftRow}
@@ -181,8 +183,10 @@ export function OnboardingStandingStep({
                     </Text>
                 ) : null}
             </View>
+            ) : null}
 
             {/* Up to two committed bills */}
+            {!statementAttached ? (
             <View style={{ gap: 10 }}>
                 {bills.map((bill, i) => (
                     <View key={i} style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
@@ -239,97 +243,12 @@ export function OnboardingStandingStep({
                     </Pressable>
                 ) : null}
             </View>
-            {/* Statement shortcut — LAST on the screen (2026-09-01): the
-                required answer (where you live) leads; this is the optional
-                accelerator. Pick now, analyse after signup. A statement
-                trivially fills bills/subscriptions, but the analysis edge
-                function needs a session, so picked files park in the draft
-                until the post-auth smart_import step. Manual fields below stay
-                the primary path. */}
-            <View style={{ gap: 8 }}>
-                <Pressable
-                    style={styles.statementCard}
-                    onPress={onAddStatementFile}
-                    disabled={pendingStatementFiles.length >= maxStatementFiles}
-                    accessibilityRole="button"
-                    accessibilityLabel="Add a bank statement"
-                >
-                    <FileText size={18} color={accent.light} />
-                    <View style={{ flex: 1 }}>
-                        <Text style={styles.statementTitle}>Have a bank statement?</Text>
-                        <Text style={styles.statementSub}>
-                            {pendingStatementFiles.length >= maxStatementFiles
-                                ? 'Maximum 3 statements added — we’ll crunch them right after you save your plan.'
-                                : 'Add it and Stash fills your bills for you — we’ll crunch it right after you save your plan.'}
-                        </Text>
-                    </View>
-                    {pendingStatementFiles.length < maxStatementFiles ? (
-                        <Plus size={16} color={accent.light} />
-                    ) : null}
-                </Pressable>
-                {pendingStatementFiles.map((f, i) => (
-                    <View key={`${f.name}-${i}`} style={styles.statementFileRow}>
-                        <FileText size={14} color={textToken.secondary} />
-                        <Text style={styles.statementFileName} numberOfLines={1}>{f.name}</Text>
-                        <Pressable
-                            onPress={() => onRemoveStatementFile(i)}
-                            hitSlop={10}
-                            accessibilityRole="button"
-                            accessibilityLabel={`Remove statement ${f.name}`}
-                        >
-                            <X size={16} color={textToken.secondary} />
-                        </Pressable>
-                    </View>
-                ))}
-                {pendingStatementFiles.length > 0 ? (
-                    <View style={{ gap: 6 }}>
-                        <Text style={styles.fieldLabel}>Which bank are these from?</Text>
-                        <View style={styles.inputBox}>
-                            <TextInput
-                                style={styles.inputText}
-                                value={statementBankName}
-                                onChangeText={(t) => onChange('statement_bank_name', t)}
-                                placeholder="e.g. Monzo"
-                                placeholderTextColor={textToken.muted}
-                                autoCapitalize="words"
-                                autoCorrect={false}
-                                accessibilityLabel="Bank these statements are from"
-                            />
-                        </View>
-                    </View>
-                ) : null}
-            </View>
-
+            ) : null}
         </View>
     );
 }
 
 const styles = StyleSheet.create({
-    statementCard: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 12,
-        paddingHorizontal: 14,
-        paddingVertical: 12,
-        borderRadius: radius.control,
-        backgroundColor: accent.wash,
-        borderWidth: 1,
-        borderColor: border.accentStrong,
-    },
-    statementTitle: { fontSize: 14, lineHeight: 19, fontWeight: '600', color: textToken.primary },
-    statementSub: { fontSize: 12, lineHeight: 16, color: textToken.secondary, marginTop: 2 },
-    statementFileRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-        paddingHorizontal: 14,
-        paddingVertical: 10,
-        borderRadius: radius.control,
-        backgroundColor: surface.card,
-        borderWidth: 1,
-        borderColor: border.hairline,
-    },
-    statementFileName: { flex: 1, fontSize: 13, fontWeight: '500', color: textToken.primary },
     fieldLabel: { fontSize: 13, lineHeight: 18, fontWeight: '500', color: textToken.muted },
     helper: { fontSize: 11, lineHeight: 16, color: textToken.weekday },
     overdraftRow: {

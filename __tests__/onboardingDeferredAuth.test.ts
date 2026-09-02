@@ -189,3 +189,63 @@ describe('next-step clarity contract', () => {
         expect(cta('identity')).toBe('Build my plan');
     });
 });
+
+// ---------------------------------------------------------------------------
+// 5. STATEMENT-FIRST (2026-09-02) — the bank statement is asked for ONCE,
+//    pre-wall, right before "what's already spoken for?", so importing
+//    replaces typing bills rather than duplicating it. Attaching one shrinks
+//    the standing step; the locked Money Score and the wall come after.
+// ---------------------------------------------------------------------------
+describe('statement-first contract', () => {
+    const without = buildOnboardingSteps({ incomeSources: [], hasSession: false });
+    const withStatement = buildOnboardingSteps({ incomeSources: [], hasSession: false, hasStatement: true });
+    const idx = (steps: typeof without, id: string) => steps.findIndex((s) => s.id === id);
+
+    it('the statement step sits pre-wall, after income and directly before standing', () => {
+        const s = without[idx(without, 'statement')];
+        expect(s).toBeDefined();
+        expect(s.phase).toBe('pre_auth');
+        expect(s.type).toBe('statement_upload');
+        expect(idx(without, 'statement')).toBe(idx(without, 'income_details') + 1);
+        expect(idx(without, 'standing')).toBe(idx(without, 'statement') + 1);
+    });
+
+    it('upload → locked score → wall, and the wall is the last pre-auth step', () => {
+        expect(idx(without, 'statement')).toBeLessThan(idx(without, 'score_tease'));
+        expect(idx(without, 'score_tease')).toBeLessThan(idx(without, 'signup'));
+        const lastPreAuth = [...without].reverse().find((s) => s.phase === 'pre_auth');
+        expect(lastPreAuth?.id).toBe('signup');
+    });
+
+    it('is optional: it is not a counted question and its CTA is "Skip for now"', () => {
+        const s = without[idx(without, 'statement')];
+        expect(s.question).toBeUndefined();
+        expect(s.cta).toBe('Skip for now');
+        expect(questionProgress(without, idx(without, 'statement'))).toBeNull();
+        // Still five questions — the promise on the language step holds.
+        expect(without.filter((q) => q.question)).toHaveLength(5);
+    });
+
+    it('with a statement attached the standing step only asks for living situation and rent', () => {
+        expect(withStatement[idx(withStatement, 'standing')].subtitle).toMatch(/^Just where you live/);
+        expect(without[idx(without, 'standing')].subtitle).toMatch(/^Rent is the one/);
+        // The step list itself is otherwise identical — only copy changes.
+        expect(withStatement.map((s) => s.id)).toEqual(without.map((s) => s.id));
+    });
+
+    it('the pre-wall pick never analyses: the flow seeds the post-auth scan from the draft files', () => {
+        const flow = read('components', 'onboarding', 'OnboardingFlow.tsx');
+        const pickRender = flow.slice(flow.indexOf("case 'statement_upload':"), flow.indexOf("case 'smart_import_upsell':"));
+        expect(pickRender).toContain('mode="pick"');
+        expect(pickRender).not.toContain('onAnalyse');
+        // The seed effect keys off the draft's pending files on the smart_import step.
+        expect(flow).toContain("if (STEPS[currentStepIndex]?.type !== 'smart_import_upsell') return;");
+        expect(flow).toContain('void handleSmartImportAnalyse(seeded);');
+    });
+
+    it('the standing step no longer owns a statement picker', () => {
+        const standing = read('components', 'onboarding', 'steps', 'OnboardingStandingStep.tsx');
+        expect(standing).not.toContain('onAddStatementFile');
+        expect(standing).toContain('statementAttached');
+    });
+});
