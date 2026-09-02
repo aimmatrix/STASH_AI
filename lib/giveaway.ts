@@ -164,53 +164,56 @@ function randomUuid(): string {
     });
 }
 
-// expo-device / expo-application are native modules added for this feature;
-// an older dev build without them must still run, so both are lazy-required.
-type DeviceModule = {
-    isDevice?: boolean;
-    modelName?: string | null;
-    modelId?: string | null;
-    osVersion?: string | null;
-    isRootedExperimentalAsync?: () => Promise<boolean>;
-};
-type ApplicationModule = {
-    nativeApplicationVersion?: string | null;
-    getIosIdForVendorAsync?: () => Promise<string | null>;
-    getAndroidId?: () => string | null;
-};
+// No new native modules on purpose: expo-device/expo-application would need a
+// rebuild of every dev client, and posthog-react-native optionally requires
+// expo-device the moment it exists in node_modules — which crashed the
+// installed dev build at boot. Everything below comes from modules already
+// linked: expo-constants, react-native Platform, expo-localization.
+type IosPlatformManifest = { platform?: string; model?: string | null; systemVersion?: string };
+type AndroidPlatformConstants = { Model?: string; Brand?: string; Release?: string; Fingerprint?: string };
 
-function safeRequire<T>(name: string): T | null {
-    try {
-        // eslint-disable-next-line @typescript-eslint/no-require-imports
-        return require(name) as T;
-    } catch {
-        return null;
+function iosManifest(): IosPlatformManifest | null {
+    const ios = (Constants.platform as { ios?: IosPlatformManifest } | undefined)?.ios;
+    return ios ?? null;
+}
+
+/** Best-effort "is this real hardware": iOS simulators report the CPU
+ *  architecture as the model identifier; Android emulators carry 'generic',
+ *  'sdk' or 'emulator' in their brand/model/fingerprint. */
+function detectPhysical(model: string | null, extra: string | null): boolean | null {
+    if (Platform.OS === 'ios') {
+        if (!model) return null;
+        return !/^(x86_64|arm64|i386)$/i.test(model);
     }
+    if (Platform.OS === 'android') {
+        const blob = `${model ?? ''}|${extra ?? ''}`.toLowerCase();
+        if (!blob.trim()) return null;
+        return !/(generic|sdk_gphone|emulator|goldfish|ranchu|vbox)/.test(blob);
+    }
+    return null;
 }
 
 let signalsMemo: DeviceSignals | null = null;
 
 export async function collectDeviceSignals(): Promise<DeviceSignals> {
     if (signalsMemo) return signalsMemo;
-    const device = safeRequire<DeviceModule>('expo-device');
-    const application = safeRequire<ApplicationModule>('expo-application');
 
-    let vendorId: string | null = null;
+    let model: string | null = null;
+    let osVersion: string | null = Platform.Version != null ? String(Platform.Version) : null;
+    let extra: string | null = null;
     try {
-        if (Platform.OS === 'ios' && application?.getIosIdForVendorAsync) {
-            vendorId = await application.getIosIdForVendorAsync();
-        } else if (Platform.OS === 'android' && application?.getAndroidId) {
-            vendorId = application.getAndroidId();
+        if (Platform.OS === 'ios') {
+            const ios = iosManifest();
+            model = ios?.platform ?? ios?.model ?? null;
+            osVersion = ios?.systemVersion ?? osVersion;
+        } else if (Platform.OS === 'android') {
+            const c = (Platform.constants ?? {}) as AndroidPlatformConstants;
+            model = c.Model ?? null;
+            extra = [c.Brand, c.Fingerprint].filter(Boolean).join('|') || null;
+            osVersion = c.Release ?? osVersion;
         }
     } catch {
-        vendorId = null;
-    }
-
-    let rooted: boolean | null = null;
-    try {
-        if (device?.isRootedExperimentalAsync) rooted = await device.isRootedExperimentalAsync();
-    } catch {
-        rooted = null;
+        // keep nulls
     }
 
     let locale: string | null = null;
@@ -225,15 +228,17 @@ export async function collectDeviceSignals(): Promise<DeviceSignals> {
     const { width, height } = Dimensions.get('screen');
     const signals: DeviceSignals = {
         install_id: await getInstallId(),
-        vendor_id: vendorId,
+        // identifierForVendor needs expo-application (native) — deliberately
+        // not shipped; the keychain install_id is the stronger signal anyway.
+        vendor_id: null,
         platform: Platform.OS,
-        model: device?.modelId ?? device?.modelName ?? null,
-        os_version: device?.osVersion ?? (Platform.Version != null ? String(Platform.Version) : null),
-        is_physical: typeof device?.isDevice === 'boolean' ? device.isDevice : null,
-        is_rooted: rooted,
+        model,
+        os_version: osVersion,
+        is_physical: detectPhysical(model, extra),
+        is_rooted: null,
         locale,
         timezone,
-        app_version: application?.nativeApplicationVersion ?? Constants.expoConfig?.version ?? null,
+        app_version: Constants.expoConfig?.version ?? null,
         screen: `${Math.round(width)}x${Math.round(height)}`,
     };
     signalsMemo = signals;

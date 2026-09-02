@@ -25,9 +25,13 @@ points; no ledger edits.
 
 Every `status`/`enter` call to the `giveaway` edge function records the device and IP:
 
-- **Device**: keychain-persisted `install_id` (survives delete + reinstall on iOS), `vendor_id`
-  (identifierForVendor / Android ID), model, OS, screen, simulator flag, root/jailbreak flag.
-  `device_hash` = sha256 over the stable subset.
+- **Device**: keychain-persisted `install_id` (survives delete + reinstall on iOS), model
+  identifier, OS version, screen, simulator/emulator flag — all from modules already linked
+  (expo-constants, Platform, expo-localization). `device_hash` = sha256 over the stable subset.
+  **No new native modules on purpose**: expo-device/expo-application were tried and dropped —
+  posthog-react-native optionally requires expo-device once it is in node_modules, which crashed
+  every existing dev build at boot; `vendor_id` / `is_rooted` columns exist but stay null until a
+  rebuild-backed follow-up adds them.
 - **IP**: sha256(salt ‖ ip) and sha256(salt ‖ /24 or /48). Raw IPs are never stored.
   Salt = `GIVEAWAY_IP_SALT` secret (falls back to a derivation of the service key).
 
