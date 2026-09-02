@@ -1,0 +1,125 @@
+/**
+ * Sanity guard for constants/i18n/giveawayStrings.ts (back-to-school MacBook
+ * Neo giveaway, 2026-09-02).
+ *
+ * Asserts every locale has the full key set (hardcoded count, so a dropped
+ * key fails loudly instead of silently falling back to English) and that
+ * every interpolation/format token present in the English source survives
+ * into each translation verbatim.
+ */
+
+import { GIVEAWAY_TRANSLATIONS } from '../constants/i18n/giveawayStrings';
+import { SUPPORTED_LANGUAGE_CODES } from '../constants/i18n/languages';
+
+const LANGS = SUPPORTED_LANGUAGE_CODES.filter((code) => code !== 'en');
+
+const ENGLISH_KEYS = [
+    "Back to school",
+    "You're in the MacBook Neo giveaway",
+    "Pick the colour you'd want. Every day you log a spend is a ticket.",
+    "Silver",
+    "Blush",
+    "Indigo",
+    "Citrus",
+    "16+. By entering you accept the giveaway terms.",
+    "Choose a colour",
+    "Enter with {colour}",
+    "Maybe later",
+    "Something went wrong",
+    "You're in — {n} points",
+    "MacBook Neo giveaway",
+    "Pick your colour to enter",
+    "Pick colour",
+    "points",
+    "{rank} of {n}",
+    "Today's ticket earned ✓",
+    "Log a spend today for +1",
+    "Invite friends · +{n} each",
+    "{n} days left",
+    "+1 every day you log a spend",
+    "+2 for entering",
+    "+1 for each of a friend's first 5 days",
+    "Daily",
+    "Enter the giveaway",
+    "Entry",
+    "Every point is a ticket in the draw. Winner picked at random when it closes.",
+    "Exclude",
+    "Exclude this entry?",
+    "Excluded",
+    "Giveaway review",
+    "How it works",
+    "Invite a friend — +{n} points",
+    "Leaderboard",
+    "Log a spend",
+    "No entries yet — be the first.",
+    "Pick your colour",
+    "Queue clear — nothing here.",
+    "Review failed",
+    "Save colour",
+    "The giveaway isn't running right now.",
+    "They are silently dropped from the leaderboard and the draw. Their own points stay visible to them.",
+    "You earn a point for each of their first 5 days logging.",
+    "Your pick:",
+    "age",
+    "devices",
+    "friends",
+    "joined",
+    "pts",
+    "shared IP",
+    "shared device",
+    "via",
+    "you",
+    "{k} friends credited",
+    "I'm in the Stash AI back-to-school giveaway — a MacBook Neo, and every day you log a spend is a ticket. Join with my link and we both get 14 days of Pro, free. 🎒",
+    "Join the Stash AI MacBook Neo giveaway",
+];
+
+// Exact count so a silently dropped/duplicated key fails loudly.
+const EXPECTED_KEY_COUNT = 58;
+
+// Tokens that must survive verbatim into every translation whenever the
+// English source string contains them.
+const TOKEN_PATTERN = /\{n\}|\{k\}|\{rank\}|\{colour\}/g;
+
+describe('giveaway translations', () => {
+    it('has the expected number of English source keys', () => {
+        expect(ENGLISH_KEYS.length).toBe(EXPECTED_KEY_COUNT);
+        // No accidental duplicates in the source list itself.
+        expect(new Set(ENGLISH_KEYS).size).toBe(EXPECTED_KEY_COUNT);
+    });
+
+    it('covers every non-English language with the exact same key set', () => {
+        for (const code of LANGS) {
+            const table = GIVEAWAY_TRANSLATIONS[code] ?? {};
+            const keys = Object.keys(table);
+            expect(keys.length).toBe(EXPECTED_KEY_COUNT);
+            expect(new Set(keys)).toEqual(new Set(ENGLISH_KEYS));
+        }
+    });
+
+    it('preserves every {n}/{k}/{rank}/{colour} token verbatim in translation', () => {
+        for (const code of LANGS) {
+            const table = GIVEAWAY_TRANSLATIONS[code] ?? {};
+            for (const src of ENGLISH_KEYS) {
+                const srcTokens = (src.match(TOKEN_PATTERN) ?? []).sort();
+                if (srcTokens.length === 0) continue;
+                const translated = table[src];
+                expect(translated).toBeDefined();
+                const translatedTokens = (translated.match(TOKEN_PATTERN) ?? []).sort();
+                expect(translatedTokens).toEqual(srcTokens);
+            }
+        }
+    });
+
+    it('keeps "MacBook Neo" and "Stash AI" untranslated everywhere they appear', () => {
+        for (const code of LANGS) {
+            const table = GIVEAWAY_TRANSLATIONS[code] ?? {};
+            for (const src of ENGLISH_KEYS) {
+                const translated = table[src];
+                if (!translated) continue;
+                if (src.includes('MacBook Neo')) expect(translated).toContain('MacBook Neo');
+                if (src.includes('Stash AI')) expect(translated).toContain('Stash AI');
+            }
+        }
+    });
+});

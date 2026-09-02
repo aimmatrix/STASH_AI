@@ -42,6 +42,7 @@ import { SCAN_REVIEW_TRANSLATIONS } from './scanReviewStrings';
 import { ONBOARDING_REWARD_TRANSLATIONS } from './onboardingRewardStrings';
 import { ONBOARDING_CLARITY_TRANSLATIONS } from './onboardingClarityStrings';
 import { ONBOARDING_STATEMENT_TRANSLATIONS } from './onboardingStatementStrings';
+import { GIVEAWAY_TRANSLATIONS } from './giveawayStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -159,6 +160,11 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // step, shrunken standing step, "~"-free subscriptions meta line.
     const onboardingStatement = ONBOARDING_STATEMENT_TRANSLATIONS[code];
     if (onboardingStatement) Object.assign(table, onboardingStatement);
+
+    // 20. Back-to-school MacBook Neo giveaway copy (2026-09-02) — own module,
+    // same reason as the modules above.
+    const giveaway = GIVEAWAY_TRANSLATIONS[code];
+    if (giveaway) Object.assign(table, giveaway);
 
     return table;
 }
