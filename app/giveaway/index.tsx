@@ -1,9 +1,10 @@
 // app/giveaway/index.tsx
 //
-// Back-to-school MacBook Neo giveaway — hub + leaderboard in one screen
-// (docs/GIVEAWAY_BTS_2026.md). Modelled on app/summer/index.tsx and
-// app/summer/leaderboard.tsx, simplified: one scope (no week/season split),
-// one board (no solo/squad split).
+// Back-to-school MacBook Neo giveaway — the hub (docs/GIVEAWAY_BTS_2026.md).
+// Restyled to the approved design (scratchpad neo-design/Main.dc.html for the
+// pre-entry state, Entered.dc.html for the post-entry state). The full board
+// now lives on its own screen (app/giveaway/leaderboard.tsx); the hub keeps a
+// top-3 preview with a "See all" link.
 //
 // Render-gated by the giveaway flag: anything under app/ is deep-linkable
 // regardless of entry points, so flag-off shows a "Coming soon" shell rather
@@ -15,13 +16,17 @@
 
 import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Image, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { Image, LayoutChangeEvent, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import Svg, { Path } from 'react-native-svg';
 
+import { ColourPicker, colourLabel } from '../../components/giveaway/ColourPicker';
+import { Glow } from '../../components/giveaway/Glow';
+import { LID_ASPECT, LID_GLOW, LidPhoto } from '../../components/giveaway/LidPhoto';
 import { Pressable } from '../../components/Pressable';
 import { Skeleton } from '../../components/Skeleton';
 import { Text } from '../../components/Text';
-import { accent, border, mark, moneyFont, radius, surface, text } from '../../constants/designTokens';
+import { accent, border, danger, moneyFont, radius, surface, text } from '../../constants/designTokens';
 import { Analytics } from '../../lib/analytics';
 import { isGiveawayEnabled } from '../../lib/featureFlags';
 import { translateUiString } from '../../lib/i18n/translationStore';
@@ -43,10 +48,12 @@ import { shareGiveawayInvite } from '../../lib/referral';
 
 const t = translateUiString;
 
-const BRONZE = '#d99760';
-const SILVER = '#cbd5e1';
+// Ranks 1–3 on the preview rows. Same ramp as the leaderboard screen.
+const GOLD = '#fbbf24';
+const SILVER = '#c7ccd6';
+const BRONZE = '#d3a26a';
 
-// Device locale, not a hardcoded one — a German or Arabic reader sees their
+// Points are figures, not prose — device locale so 1,000 reads right per its
 // own grouping, and the same call the home card uses.
 const fmt = (n: number) => n.toLocaleString();
 
@@ -54,19 +61,6 @@ const fmt = (n: number) => n.toLocaleString();
  *  must never be an unguarded index into the display table. */
 function colourMeta(colour: GiveawayColour) {
     return GIVEAWAY_COLOUR_META[colour] ?? GIVEAWAY_COLOUR_META.silver;
-}
-
-/** Colour names as plain literals so the i18n scanner can see them — a
- *  `t(meta.label)` call would never be picked up (source-keyed translations).
- *  Mirrors components/giveaway/GiveawayEntryCard.tsx's colourLabel(). */
-function colourLabel(colour: GiveawayColour): string {
-    switch (colour) {
-        case 'silver': return t('Silver');
-        case 'blush': return t('Blush');
-        case 'indigo': return t('Indigo');
-        case 'citrus': return t('Citrus');
-        default: return colour;
-    }
 }
 
 export default function GiveawayHubScreen() {
@@ -197,15 +191,20 @@ export default function GiveawayHubScreen() {
                             ) : null}
 
                             {showPicker ? (
-                                <ColourPickBlock
-                                    colours={pickableColours}
-                                    selected={selectedColour}
-                                    onSelect={setSelectedColour}
-                                    onEnter={() => selectedColour && onEnter(selectedColour)}
-                                    busy={entering}
-                                    isChange={status.entered}
-                                    onCancel={status.entered ? () => setPickingColour(false) : undefined}
-                                />
+                                <>
+                                    <PitchCard colour={selectedColour ?? pickableColours[0]} />
+                                    <ColourPickBlock
+                                        colours={pickableColours}
+                                        selected={selectedColour}
+                                        onSelect={setSelectedColour}
+                                        onEnter={() => selectedColour && onEnter(selectedColour)}
+                                        busy={entering}
+                                        isChange={status.entered}
+                                        onCancel={status.entered ? () => setPickingColour(false) : undefined}
+                                        minAge={status.min_age}
+                                    />
+                                    <HowItWorks />
+                                </>
                             ) : null}
 
                             {showEntered ? (
@@ -216,12 +215,15 @@ export default function GiveawayHubScreen() {
                                         onLogSpend={() => router.navigate('/(tabs)' as Href)}
                                     />
                                     <InviteBlock status={status} onShare={onShareInvite} />
+                                    {board ? (
+                                        <LeaderboardPreview
+                                            board={board}
+                                            onSeeAll={() => router.push('/giveaway/leaderboard' as Href)}
+                                        />
+                                    ) : null}
+                                    <HowItWorks />
                                 </>
                             ) : null}
-
-                            <HowItWorks />
-
-                            {board ? <LeaderboardSection board={board} /> : null}
                         </>
                     )
                 ) : null}
@@ -229,7 +231,7 @@ export default function GiveawayHubScreen() {
                 {errorMsg ? (
                     <View style={styles.errorBox}>
                         <Text style={styles.errorText}>{errorMsg}</Text>
-                        <Pressable onPress={() => load()} style={styles.retryBtn}>
+                        <Pressable onPress={() => load()} style={styles.retryBtn} accessibilityRole="button">
                             <Text style={styles.retryLabel}>{t('Retry')}</Text>
                         </Pressable>
                     </View>
@@ -244,11 +246,51 @@ export default function GiveawayHubScreen() {
 function Header({ onBack, title }: { onBack: () => void; title: string }) {
     return (
         <View style={styles.headerRow}>
-            <Pressable onPress={onBack} style={styles.backBtn} hitSlop={10} accessibilityLabel={t('Back')}>
-                <Text style={styles.backGlyph}>‹</Text>
+            <Pressable onPress={onBack} style={styles.backBtn} hitSlop={12} accessibilityRole="button" accessibilityLabel={t('Back')}>
+                <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
+                    <Path d="M15 5l-7 7 7 7" stroke={text.secondary} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" />
+                </Svg>
             </Pressable>
             <Text style={styles.headerTitle} numberOfLines={1}>{title}</Text>
-            <View style={{ width: 34 }} />
+            <View style={styles.headerSpacer} />
+        </View>
+    );
+}
+
+// ── Pitch card (pre-entry hero) ──────────────────────────────────────────────
+
+/** The prize itself, in the colour the caller is currently considering, with a
+ *  soft bloom in that colour behind it (Skia — see components/giveaway/Glow). */
+function PitchCard({ colour }: { colour: GiveawayColour }) {
+    const [size, setSize] = useState({ w: 0, h: 0 });
+    const onLayout = (e: LayoutChangeEvent) => {
+        const { width, height } = e.nativeEvent.layout;
+        setSize((s) => (s.w === width && s.h === height ? s : { w: width, h: height }));
+    };
+    const photoW = Math.max(0, size.w - 40);
+    const photoH = Math.round(photoW / LID_ASPECT);
+
+    return (
+        <View style={styles.pitchCard} onLayout={onLayout}>
+            {size.w > 0 ? (
+                <Glow color={LID_GLOW[colour]} width={size.w} height={size.h} cx={0.5} cy={0.62} r={190} blur={60} testID="giveaway-pitch-glow" />
+            ) : null}
+            <View style={styles.pitchBody}>
+                <Text style={styles.eyebrow}>{t('Back to school')}</Text>
+                <Text style={styles.pitchTitle}>{t('Win a MacBook Neo.')}</Text>
+                <Text style={styles.pitchSub}>
+                    {t("Every day you log a spend is a ticket in the draw. Pick the colour you'd want.")}
+                </Text>
+                {photoW > 0 ? (
+                    <View style={styles.pitchPhotoWrap}>
+                        <LidPhoto colour={colour} width={photoW} height={photoH} radius={14} testID="giveaway-pitch-lid" />
+                    </View>
+                ) : null}
+                <View style={styles.pitchFootRow}>
+                    <View style={styles.pitchDot} />
+                    <Text style={styles.pitchFoot}>{t('One winner. Drawn when it closes.')}</Text>
+                </View>
+            </View>
         </View>
     );
 }
@@ -256,7 +298,7 @@ function Header({ onBack, title }: { onBack: () => void; title: string }) {
 // ── Colour picker ────────────────────────────────────────────────────────────
 
 function ColourPickBlock({
-    colours, selected, onSelect, onEnter, busy, isChange, onCancel,
+    colours, selected, onSelect, onEnter, busy, isChange, onCancel, minAge,
 }: {
     colours: GiveawayColour[];
     selected: GiveawayColour | null;
@@ -265,46 +307,50 @@ function ColourPickBlock({
     busy: boolean;
     isChange: boolean;
     onCancel?: () => void;
+    minAge: number;
 }) {
+    const disabled = busy || !selected;
+    const label = busy
+        ? '…'
+        : isChange
+            ? t('Save colour')
+            : selected
+                ? t('Enter with {c}').replace('{c}', colourLabel(selected))
+                : t('Pick a colour to enter');
+
     return (
         <View style={styles.card}>
             <View style={styles.cardHeadRow}>
                 <Text style={styles.eyebrow}>{t('Pick your colour')}</Text>
                 {onCancel ? (
-                    <Pressable onPress={onCancel} hitSlop={8}>
+                    <Pressable onPress={onCancel} hitSlop={16} accessibilityRole="button">
                         <Text style={styles.linkText}>{t('Cancel')}</Text>
                     </Pressable>
+                ) : selected ? (
+                    <Text style={styles.headRowValue}>{colourLabel(selected)}</Text>
                 ) : null}
             </View>
-            <View style={styles.swatchRow}>
-                {colours.map((c) => {
-                    const meta = colourMeta(c);
-                    const on = selected === c;
-                    return (
-                        <Pressable
-                            key={c}
-                            onPress={() => onSelect(c)}
-                            style={[styles.swatchWrap, on && styles.swatchWrapOn]}
-                            accessibilityRole="button"
-                            accessibilityLabel={colourLabel(c)}
-                            accessibilityState={{ selected: on }}
-                        >
-                            <View style={[styles.swatchLid, { backgroundColor: meta.hex }]} />
-                            <View style={[styles.swatchRim, { backgroundColor: meta.rim }]} />
-                            <Text style={styles.swatchLabel}>{colourLabel(c)}</Text>
-                        </Pressable>
-                    );
-                })}
-            </View>
+
+            <ColourPicker
+                colours={colours}
+                selected={selected}
+                onSelect={onSelect}
+                photoHeight={104}
+                disabled={busy}
+            />
+
             <Pressable
                 onPress={onEnter}
-                disabled={busy || !selected}
-                style={[styles.btnFill, (busy || !selected) && styles.btnDisabled]}
+                disabled={disabled}
+                accessibilityRole="button"
+                accessibilityState={{ disabled }}
+                style={[styles.btnFill, disabled && styles.btnDisabled]}
             >
-                <Text style={styles.btnFillLabel}>
-                    {busy ? '…' : isChange ? t('Save colour') : t('Enter the giveaway')}
-                </Text>
+                <Text style={styles.btnFillLabel}>{label}</Text>
             </Pressable>
+            <Text style={styles.consent}>
+                {t('{n}+. By entering you accept the giveaway terms.').replace('{n}', String(minAge))}
+            </Text>
         </View>
     );
 }
@@ -329,30 +375,62 @@ function AgeGateBlock({ minAge }: { minAge: number }) {
 function HeroCard({ status, onChangeColour }: { status: GiveawayStatus; onChangeColour: () => void }) {
     const meta = status.colour ? colourMeta(status.colour) : null;
     const daysLeft = giveawayDaysLeft(status.ends_at);
+    const [size, setSize] = useState({ w: 0, h: 0 });
+    const onLayout = (e: LayoutChangeEvent) => {
+        const { width, height } = e.nativeEvent.layout;
+        setSize((s) => (s.w === width && s.h === height ? s : { w: width, h: height }));
+    };
 
     return (
-        <View style={styles.hero}>
-            <Text style={styles.heroPoints}>{fmt(status.points.total)}</Text>
-            <Text style={styles.heroPointsLabel}>{t('points')}</Text>
+        <View style={styles.hero} onLayout={onLayout}>
+            {size.w > 0 && status.colour ? (
+                <Glow
+                    color={LID_GLOW[status.colour]}
+                    width={size.w}
+                    height={size.h}
+                    cx={0.86}
+                    cy={0.08}
+                    r={130}
+                    blur={60}
+                    testID="giveaway-hero-glow"
+                />
+            ) : null}
 
-            <View style={styles.breakdownRow}>
-                <BreakdownItem label={t('Entry')} value={status.points.entry} />
-                <View style={styles.heroDivider} />
-                <BreakdownItem label={t('Daily')} value={status.points.daily} />
-                <View style={styles.heroDivider} />
-                <BreakdownItem label={t('Friends')} value={status.points.referral} />
+            <View style={styles.heroTopRow}>
+                <View style={styles.heroTopText}>
+                    <Text style={styles.eyebrow}>{t('Your tickets')}</Text>
+                    <View style={styles.heroPointsRow}>
+                        <Text style={styles.heroPoints}>{fmt(status.points.total)}</Text>
+                        <Text style={styles.heroPointsLabel}>{t('points')}</Text>
+                    </View>
+                    <View style={styles.heroMetaRow}>
+                        <Text style={styles.heroRank}>
+                            {t('{rank} of {n}')
+                                .replace('{rank}', giveawayRankLabel(status.rank))
+                                .replace('{n}', fmt(status.participants))}
+                        </Text>
+                        <View style={styles.metaDot} />
+                        <Text style={styles.heroMeta}>
+                            {t('{n} days left').replace('{n}', String(daysLeft))}
+                        </Text>
+                    </View>
+                </View>
+                {status.colour ? (
+                    <LidPhoto
+                        colour={status.colour}
+                        width={132}
+                        height={92}
+                        radius={10}
+                        style={styles.heroLid}
+                        testID="giveaway-hero-lid"
+                    />
+                ) : null}
             </View>
 
-            <View style={styles.heroMetaRow}>
-                <Text style={styles.heroMeta}>
-                    {t('{rank} of {n}')
-                        .replace('{rank}', giveawayRankLabel(status.rank))
-                        .replace('{n}', fmt(status.participants))}
-                </Text>
-                <View style={styles.metaDot} />
-                <Text style={styles.heroMeta}>
-                    {t('{n} days left').replace('{n}', String(daysLeft))}
-                </Text>
+            <View style={styles.breakdownRow}>
+                <BreakdownItem label={t('Entry')} value={status.points.entry} rule />
+                <BreakdownItem label={t('Daily')} value={status.points.daily} rule />
+                <BreakdownItem label={t('Friends')} value={status.points.referral} />
             </View>
 
             {meta && status.colour ? (
@@ -364,7 +442,7 @@ function HeroCard({ status, onChangeColour }: { status: GiveawayStatus; onChange
                     <Text style={styles.pickText} numberOfLines={1}>
                         {t('Your pick:')} {colourLabel(status.colour)}
                     </Text>
-                    <Pressable onPress={onChangeColour} hitSlop={8}>
+                    <Pressable onPress={onChangeColour} hitSlop={16} accessibilityRole="button">
                         <Text style={styles.linkText}>{t('Change')}</Text>
                     </Pressable>
                 </View>
@@ -373,9 +451,9 @@ function HeroCard({ status, onChangeColour }: { status: GiveawayStatus; onChange
     );
 }
 
-function BreakdownItem({ label, value }: { label: string; value: number }) {
+function BreakdownItem({ label, value, rule }: { label: string; value: number; rule?: boolean }) {
     return (
-        <View style={styles.breakdownItem}>
+        <View style={[styles.breakdownItem, rule && styles.breakdownItemRule]}>
             <Text style={styles.breakdownValue}>{fmt(value)}</Text>
             <Text style={styles.breakdownLabel}>{label}</Text>
         </View>
@@ -385,19 +463,34 @@ function BreakdownItem({ label, value }: { label: string; value: number }) {
 // ── Today block ──────────────────────────────────────────────────────────────
 
 function TodayBlock({ status, onLogSpend }: { status: GiveawayStatus; onLogSpend: () => void }) {
+    const done = status.today_logged;
     return (
-        <View style={styles.card}>
-            {status.today_logged ? (
-                <View style={styles.todayRow}>
-                    <Text style={[styles.todayText, styles.todayTextOn]}>{t("Today's ticket earned ✓")}</Text>
+        <View style={[styles.card, styles.todayCard]}>
+            <View style={styles.todayIcon}>
+                <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
+                    <Path
+                        d={done ? 'M5 12.5l4.5 4.5L19 7.5' : 'M12 5v14M5 12h14'}
+                        stroke={accent.light}
+                        strokeWidth={2}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                    />
+                </Svg>
+            </View>
+            {done ? (
+                <View style={styles.todayText}>
+                    <Text style={styles.todayTitleOn}>{t("Today's ticket earned ✓")}</Text>
                 </View>
             ) : (
-                <View style={styles.todayRow}>
-                    <Text style={styles.todayText}>{t('Log a spend today for +1')}</Text>
-                    <Pressable onPress={onLogSpend} style={styles.smallBtn}>
+                <>
+                    <View style={styles.todayText}>
+                        <Text style={styles.todayTitle}>{t("Today's ticket is waiting")}</Text>
+                        <Text style={styles.todaySub}>{t('Log one spend for +1')}</Text>
+                    </View>
+                    <Pressable onPress={onLogSpend} style={styles.smallBtn} hitSlop={8} accessibilityRole="button">
                         <Text style={styles.smallBtnLabel}>{t('Log a spend')}</Text>
                     </Pressable>
-                </View>
+                </>
             )}
         </View>
     );
@@ -406,25 +499,38 @@ function TodayBlock({ status, onLogSpend }: { status: GiveawayStatus; onLogSpend
 // ── Invite block ─────────────────────────────────────────────────────────────
 
 function InviteBlock({ status, onShare }: { status: GiveawayStatus; onShare: () => void }) {
-    const n = status.referral.points_per_friend;
+    // "+5" in the design = a friend's five qualifying days at the server's
+    // per-friend rate. Never a client-side scoring rule — both numbers come
+    // from the giveaway function.
+    const perFriend = status.referral.points_per_friend;
     const credited = status.referral.friends_credited;
 
     return (
         <View style={styles.card}>
-            <Text style={styles.inviteTitle}>
-                {t('Invite a friend — +{n} points').replace('{n}', String(n))}
-            </Text>
+            <View style={styles.inviteHead}>
+                <Text style={styles.inviteTitle}>{t('Invite a friend')}</Text>
+                <Text style={styles.invitePlus}>{t('+{n}').replace('{n}', fmt(perFriend))}</Text>
+            </View>
             <Text style={styles.inviteSub}>
                 {t('You earn a point for each of their first 5 days logging.')}
             </Text>
-            <Pressable onPress={onShare} style={styles.btnFill}>
-                <Text style={styles.btnFillLabel}>{t('Share invite')}</Text>
-            </Pressable>
             {credited > 0 ? (
                 <Text style={styles.creditedText}>
                     {t('{k} friends credited').replace('{k}', String(credited))}
                 </Text>
             ) : null}
+            <Pressable onPress={onShare} style={styles.btnOutline} accessibilityRole="button">
+                <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
+                    <Path
+                        d="M18 2a3 3 0 100 6 3 3 0 000-6zM6 9a3 3 0 100 6 3 3 0 000-6zm12 7a3 3 0 100 6 3 3 0 000-6zM8.6 13.5l6.8 4M15.4 6.5l-6.8 4"
+                        stroke={accent.light}
+                        strokeWidth={2}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                    />
+                </Svg>
+                <Text style={styles.btnOutlineLabel}>{t('Share invite')}</Text>
+            </Pressable>
         </View>
     );
 }
@@ -436,123 +542,71 @@ function HowItWorks() {
         <View style={styles.card}>
             <Text style={styles.eyebrow}>{t('How it works')}</Text>
             <View style={styles.howList}>
-                <HowRow text={t('+2 for entering')} />
-                <HowRow text={t('+1 every day you log a spend')} />
-                <HowRow text={t("+1 for each of a friend's first 5 days")} />
+                <HowRow points="+2" label={t('the moment you enter')} rule />
+                <HowRow points="+1" label={t('every day you log a spend')} rule />
+                <HowRow points="+1" label={t("for each of a friend's first 5 days")} />
             </View>
             <Text style={styles.howFoot}>
-                {t('Every point is a ticket in the draw. Winner picked at random when it closes.')}
+                {t('Every point is a ticket. The winner is drawn at random when it closes.')}
             </Text>
         </View>
     );
 }
 
-function HowRow({ text: label }: { text: string }) {
+function HowRow({ points, label, rule }: { points: string; label: string; rule?: boolean }) {
     return (
-        <View style={styles.howRow}>
-            <View style={styles.howDot} />
+        <View style={[styles.howRow, rule && styles.howRowRule]}>
+            <Text style={styles.howPoints}>{points}</Text>
             <Text style={styles.howText}>{label}</Text>
         </View>
     );
 }
 
-// ── Leaderboard ──────────────────────────────────────────────────────────────
+// ── Leaderboard preview (top 3 + See all) ────────────────────────────────────
 
-function LeaderboardSection({ board }: { board: GiveawayLeaderboard }) {
-    const podium = board.top.slice(0, 3);
-    const rows = board.top.slice(3, 20);
-    const youOutsideTop = !!board.you && !board.top.some((r) => r.is_you);
+function LeaderboardPreview({ board, onSeeAll }: { board: GiveawayLeaderboard; onSeeAll: () => void }) {
+    const top = board.top.slice(0, 3);
 
     return (
-        <View style={styles.leaderboardSection}>
-            <Text style={styles.sectionTitle}>{t('Leaderboard')}</Text>
+        <View style={styles.previewSection}>
+            <View style={styles.previewHead}>
+                <Text style={styles.sectionTitle}>{t('Leaderboard')}</Text>
+                <Pressable onPress={onSeeAll} hitSlop={16} accessibilityRole="button">
+                    <Text style={styles.linkText}>{t('See all')}</Text>
+                </Pressable>
+            </View>
 
-            {podium.length > 0 ? <Podium entries={podium} /> : null}
-
-            {rows.length > 0 ? (
+            {top.length > 0 ? (
                 <View style={styles.rowsCard}>
-                    {rows.map((row, i) => (
-                        <RowView key={row.user_id} row={row} first={i === 0} />
+                    {top.map((row, i) => (
+                        <PreviewRow key={row.user_id} row={row} last={i === top.length - 1} />
                     ))}
                 </View>
-            ) : podium.length === 0 ? (
+            ) : (
                 <Text style={styles.emptyRows}>{t('No entries yet — be the first.')}</Text>
-            ) : null}
-
-            {youOutsideTop && board.you ? (
-                <View style={styles.youPinned}>
-                    <Text style={styles.youText}>
-                        {t('You')} · {giveawayRankLabel(board.you.rank)} · {fmt(board.you.points)}
-                    </Text>
-                </View>
-            ) : null}
+            )}
         </View>
     );
 }
 
-function Podium({ entries }: { entries: GiveawayLeaderboardRow[] }) {
-    // Rendered 2 · 1 · 3 so the winner stands in the middle.
-    const order: (GiveawayLeaderboardRow | undefined)[] = [entries[1], entries[0], entries[2]];
-    return (
-        <View style={styles.podium}>
-            {order.map((entry, i) => {
-                const place = (i === 1 ? 1 : i === 0 ? 2 : 3) as 1 | 2 | 3;
-                return <PlaceCol key={place} entry={entry} place={place} />;
-            })}
-        </View>
-    );
-}
-
-function PlaceCol({ entry, place }: { entry: GiveawayLeaderboardRow | undefined; place: 1 | 2 | 3 }) {
-    if (!entry) return <View style={styles.placeCol} />;
-    const meta = colourMeta(entry.colour);
-    const initial = (entry.display_name.trim().charAt(0) || '?').toUpperCase();
-    const colour = place === 1 ? mark.goal : place === 2 ? SILVER : BRONZE;
+function PreviewRow({ row, last }: { row: GiveawayLeaderboardRow; last: boolean }) {
+    const meta = colourMeta(row.colour);
+    const initial = (row.display_name.trim().charAt(0) || '?').toUpperCase();
+    const rankColour = row.rank === 1 ? GOLD : row.rank === 2 ? SILVER : row.rank === 3 ? BRONZE : text.weekday;
 
     return (
-        <View style={styles.placeCol}>
-            {place === 1 ? <Text style={styles.crown}>👑</Text> : null}
-            <View style={[styles.avatar, place === 1 && styles.avatarFirst]}>
-                {entry.avatar_url ? (
-                    <Image source={{ uri: entry.avatar_url }} style={styles.avatarImg} />
+        <View style={[styles.row, !last && styles.rowRule]}>
+            <Text style={[styles.rowRank, { color: rankColour }]}>{fmt(row.rank)}</Text>
+            <View style={[styles.avatar, { backgroundColor: meta.hex }]}>
+                {row.avatar_url ? (
+                    <Image source={{ uri: row.avatar_url }} style={styles.avatarImg} />
                 ) : (
-                    <Text style={place === 1 ? styles.avatarGlyphFirst : styles.avatarGlyph}>{initial}</Text>
+                    <Text style={[styles.avatarGlyph, { color: meta.ink }]}>{initial}</Text>
                 )}
             </View>
-            <View style={[styles.colourDot, { backgroundColor: meta.hex }]} />
-            <Text style={place === 1 ? styles.placeNameFirst : styles.placeName} numberOfLines={1}>
-                {entry.display_name}
-            </Text>
-            <Text style={[place === 1 ? styles.placePtsFirst : styles.placePts, { color: colour }]}>
-                {fmt(entry.points)}
-            </Text>
-            <View
-                style={[
-                    styles.pedestal,
-                    place === 1 ? styles.pedestalFirst : place === 2 ? styles.pedestalSecond : styles.pedestalThird,
-                ]}
-            >
-                <Text style={[styles.pedestalNum, { color: colour }]}>{place}</Text>
-            </View>
-        </View>
-    );
-}
-
-function RowView({ row, first }: { row: GiveawayLeaderboardRow; first: boolean }) {
-    const meta = colourMeta(row.colour);
-    return (
-        <View style={[styles.row, !first && styles.rowBorder, row.is_you && styles.rowYou]}>
-            <Text style={[styles.rowRank, row.is_you && styles.rowRankYou]}>{row.rank}</Text>
-            <View style={[styles.rowDot, { backgroundColor: meta.hex }]} />
-            {row.is_you ? (
-                <View style={styles.rowNameWrap}>
-                    <Text style={styles.rowNameYou} numberOfLines={1}>{row.display_name}</Text>
-                    <Text style={styles.youTag}>{t('you')}</Text>
-                </View>
-            ) : (
-                <Text style={styles.rowName} numberOfLines={1}>{row.display_name}</Text>
-            )}
-            <Text style={[styles.rowPts, row.is_you && styles.rowPtsYou]}>{fmt(row.points)}</Text>
+            <Text style={styles.rowName} numberOfLines={1}>{row.display_name}</Text>
+            <View style={[styles.chip, { backgroundColor: meta.hex }]} />
+            <Text style={styles.rowPts}>{fmt(row.points)}</Text>
         </View>
     );
 }
@@ -571,7 +625,7 @@ function HubSkeleton() {
             </View>
             <View style={[styles.rowsCard, styles.skGapLg]}>
                 {[1, 2, 3].map((i) => (
-                    <View key={i} style={[styles.row, i > 1 && styles.rowBorder]}>
+                    <View key={i} style={[styles.row, i < 3 && styles.rowRule]}>
                         <Skeleton width={18} height={10} radius={5} style={SK_DIM} />
                         <View style={styles.skRowBody}><Skeleton width="60%" height={10} radius={5} style={SK_FILL} /></View>
                         <Skeleton width={34} height={10} radius={5} style={SK_DIM} />
@@ -593,162 +647,164 @@ const styles = StyleSheet.create({
     shellEmoji: { fontSize: 40 },
     shellText: { color: text.secondary, fontSize: 15, textAlign: 'center' },
 
-    headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 10, marginBottom: 14 },
+    headerRow: { flexDirection: 'row', alignItems: 'center', marginTop: 10, marginBottom: 12, height: 44 },
     backBtn: {
         width: 34, height: 34, borderRadius: 10, backgroundColor: surface.subtle,
         alignItems: 'center', justifyContent: 'center',
     },
-    backGlyph: { color: text.secondary, fontSize: 20, marginTop: -2 },
     headerTitle: { flex: 1, color: text.primary, fontSize: 15, fontWeight: '700', textAlign: 'center', marginHorizontal: 8 },
+    headerSpacer: { width: 34 },
 
     card: {
         backgroundColor: surface.card, borderWidth: 1, borderColor: border.hairline,
         borderRadius: radius.panel, padding: 16, marginBottom: 12,
     },
     cardHeadRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
+    headRowValue: { color: text.secondary, fontSize: 12 },
     eyebrow: {
         color: text.weekday, fontSize: 9, fontWeight: '700',
-        letterSpacing: 1.08, textTransform: 'uppercase',
+        letterSpacing: 1.6, textTransform: 'uppercase',
     },
     linkText: { color: accent.light, fontSize: 12, fontWeight: '600' },
 
     ageGateText: { color: text.secondary, fontSize: 13, lineHeight: 19, marginTop: 10 },
 
-    // Colour picker.
-    swatchRow: { flexDirection: 'row', gap: 10, marginBottom: 16 },
-    swatchWrap: {
-        flex: 1, alignItems: 'center', gap: 6, paddingVertical: 8, borderRadius: 14,
-        borderWidth: 1, borderColor: 'transparent',
+    // Pitch card (pre-entry).
+    pitchCard: {
+        backgroundColor: surface.card, borderWidth: 1, borderColor: border.hairline,
+        borderRadius: radius.panel, paddingHorizontal: 20, paddingTop: 22, paddingBottom: 20,
+        marginBottom: 12, overflow: 'hidden',
     },
-    swatchWrapOn: { borderColor: border.accentStrong, backgroundColor: accent.wash },
-    swatchLid: { width: 42, height: 28, borderRadius: 9 },
-    swatchRim: { width: 42, height: 6, borderRadius: 3, marginTop: -2 },
-    swatchLabel: { color: text.secondary, fontSize: 9.5, fontWeight: '600' },
+    pitchBody: { alignItems: 'flex-start' },
+    pitchTitle: { color: text.bright, fontSize: 28, lineHeight: 33, fontWeight: '700', letterSpacing: -0.5, marginTop: 8 },
+    pitchSub: { color: text.secondary, fontSize: 14, lineHeight: 20, marginTop: 8, maxWidth: 290 },
+    pitchPhotoWrap: {
+        marginTop: 22, borderRadius: 14,
+        shadowColor: '#000', shadowOpacity: 0.6, shadowRadius: 24, shadowOffset: { width: 0, height: 18 },
+        elevation: 8,
+    },
+    pitchFootRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 14, alignSelf: 'center' },
+    pitchDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: accent.light },
+    pitchFoot: { color: text.secondary, fontSize: 12 },
 
     btnFill: {
-        height: 48, borderRadius: radius.control, backgroundColor: accent.base,
-        alignItems: 'center', justifyContent: 'center',
+        height: 52, borderRadius: radius.control, backgroundColor: accent.base,
+        alignItems: 'center', justifyContent: 'center', marginTop: 16,
+        shadowColor: accent.base, shadowOpacity: 0.45, shadowRadius: 18, shadowOffset: { width: 0, height: 10 },
+        elevation: 4,
     },
     btnDisabled: { opacity: 0.5 },
-    btnFillLabel: { color: accent.onAccent, fontSize: 15, fontWeight: '600' },
+    btnFillLabel: { color: accent.onAccent, fontSize: 16, fontWeight: '600' },
+    consent: { color: text.muted, fontSize: 11, lineHeight: 16, textAlign: 'center', marginTop: 10 },
 
-    // Hero card.
+    // Hero card (entered).
     hero: {
-        backgroundColor: surface.card, borderWidth: 1, borderColor: border.hairline,
-        borderRadius: radius.panel, padding: 18, marginBottom: 12, alignItems: 'center',
-        shadowColor: accent.base, shadowOpacity: 0.35, shadowRadius: 20, shadowOffset: { width: 0, height: 12 },
-        elevation: 3,
+        backgroundColor: surface.card, borderWidth: 1, borderColor: border.accent,
+        borderRadius: radius.panel, padding: 20, marginBottom: 12, overflow: 'hidden',
     },
-    heroPoints: { color: text.primary, fontFamily: moneyFont, fontSize: 40 },
-    heroPointsLabel: {
-        color: text.weekday, fontSize: 10, fontWeight: '700',
-        letterSpacing: 0.9, textTransform: 'uppercase', marginTop: 2,
-    },
-    breakdownRow: { flexDirection: 'row', alignItems: 'stretch', gap: 14, marginTop: 18, width: '100%' },
-    breakdownItem: { flex: 1, alignItems: 'center' },
-    breakdownValue: { color: text.secondary, fontFamily: moneyFont, fontSize: 16 },
-    breakdownLabel: { color: text.weekday, fontSize: 9.5, marginTop: 3 },
-    heroDivider: { width: 1, backgroundColor: border.hairline },
-    heroMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 16 },
-    heroMeta: { color: text.muted, fontSize: 11 },
+    heroTopRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 },
+    heroTopText: { flex: 1, minWidth: 0 },
+    heroPointsRow: { flexDirection: 'row', alignItems: 'baseline', gap: 8, marginTop: 6 },
+    heroPoints: { color: text.bright, fontFamily: moneyFont, fontSize: 52, letterSpacing: -1 },
+    heroPointsLabel: { color: text.secondary, fontSize: 13 },
+    heroMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10 },
+    heroRank: { color: accent.light, fontSize: 12, fontWeight: '600' },
+    heroMeta: { color: text.muted, fontSize: 12 },
     metaDot: { width: 3, height: 3, borderRadius: 2, backgroundColor: text.dayMuted },
-
-    pickRow: {
-        flexDirection: 'row', alignItems: 'center', gap: 9, marginTop: 16, paddingTop: 14,
-        borderTopWidth: 1, borderTopColor: border.hairline, width: '100%',
+    heroLid: {
+        marginTop: 6, transform: [{ rotate: '-7deg' }],
+        shadowColor: '#000', shadowOpacity: 0.7, shadowRadius: 20, shadowOffset: { width: 0, height: 16 },
+        elevation: 8,
     },
+
+    breakdownRow: {
+        flexDirection: 'row', alignItems: 'stretch', marginTop: 18, paddingVertical: 12,
+        borderTopWidth: 1, borderTopColor: border.divider,
+        borderBottomWidth: 1, borderBottomColor: border.divider,
+    },
+    breakdownItem: { flex: 1, alignItems: 'center' },
+    breakdownItemRule: { borderEndWidth: 1, borderEndColor: border.divider },
+    breakdownValue: { color: text.primary, fontFamily: moneyFont, fontSize: 17 },
+    breakdownLabel: {
+        color: text.weekday, fontSize: 10, marginTop: 3,
+        letterSpacing: 0.4, textTransform: 'uppercase',
+    },
+
+    pickRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 12 },
     pickSwatch: { alignItems: 'center' },
-    swatchLidSmall: { width: 26, height: 17, borderRadius: 6 },
+    swatchLidSmall: { width: 26, height: 17, borderRadius: 5 },
     swatchRimSmall: { width: 26, height: 4, borderRadius: 2, marginTop: -1 },
-    pickText: { flex: 1, minWidth: 0, color: text.secondary, fontSize: 12 },
+    pickText: { flex: 1, minWidth: 0, color: text.secondary, fontSize: 12.5 },
 
     // Today block.
-    todayRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-    todayText: { flex: 1, minWidth: 0, color: text.primary, fontSize: 13, fontWeight: '600' },
-    todayTextOn: { color: accent.light },
+    todayCard: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14 },
+    todayIcon: {
+        width: 38, height: 38, borderRadius: 12, backgroundColor: accent.washStrong,
+        alignItems: 'center', justifyContent: 'center',
+    },
+    todayText: { flex: 1, minWidth: 0 },
+    todayTitle: { color: text.primary, fontSize: 13.5, fontWeight: '700' },
+    todayTitleOn: { color: accent.light, fontSize: 13.5, fontWeight: '700' },
+    todaySub: { color: text.secondary, fontSize: 11.5, marginTop: 2 },
     smallBtn: {
-        height: 34, borderRadius: radius.control, backgroundColor: accent.base,
+        minHeight: 44, borderRadius: radius.control, backgroundColor: accent.base,
         alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14,
     },
     smallBtnLabel: { color: accent.onAccent, fontSize: 12.5, fontWeight: '600' },
 
     // Invite block.
-    inviteTitle: { color: text.primary, fontSize: 14, fontWeight: '700', marginBottom: 6 },
-    inviteSub: { color: text.secondary, fontSize: 12, lineHeight: 17, marginBottom: 14 },
-    creditedText: { color: text.weekday, fontSize: 11, textAlign: 'center', marginTop: 10 },
+    inviteHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+    inviteTitle: { color: text.primary, fontSize: 14, fontWeight: '700' },
+    invitePlus: { color: accent.light, fontFamily: moneyFont, fontSize: 13 },
+    inviteSub: { color: text.secondary, fontSize: 12, lineHeight: 17, marginTop: 6 },
+    creditedText: { color: text.weekday, fontSize: 11, marginTop: 6 },
+    btnOutline: {
+        height: 44, borderRadius: radius.control, backgroundColor: accent.wash,
+        borderWidth: 1, borderColor: border.accentStrong,
+        flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 12,
+    },
+    btnOutlineLabel: { color: accent.light, fontSize: 14, fontWeight: '600' },
 
     // How it works.
-    howList: { gap: 9, marginTop: 4 },
-    howRow: { flexDirection: 'row', alignItems: 'center', gap: 9 },
-    howDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: accent.light },
-    howText: { flex: 1, minWidth: 0, color: text.secondary, fontSize: 12.5 },
-    howFoot: { color: text.weekday, fontSize: 10.5, lineHeight: 15, marginTop: 12 },
+    howList: { marginTop: 4 },
+    howRow: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 12 },
+    howRowRule: { borderBottomWidth: 1, borderBottomColor: border.divider },
+    howPoints: { width: 44, color: accent.light, fontFamily: moneyFont, fontSize: 15 },
+    howText: { flex: 1, minWidth: 0, color: text.primary, fontSize: 13.5 },
+    howFoot: { color: text.weekday, fontSize: 11, lineHeight: 16, marginTop: 8 },
 
-    // Leaderboard.
-    leaderboardSection: { marginTop: 6 },
-    sectionTitle: { color: text.primary, fontSize: 15, fontWeight: '700', marginBottom: 12 },
+    // Leaderboard preview.
+    previewSection: { marginTop: 6, marginBottom: 12 },
+    previewHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 2, marginBottom: 10 },
+    sectionTitle: { color: text.primary, fontSize: 15, fontWeight: '700' },
     emptyRows: { color: text.secondary, fontSize: 12, textAlign: 'center', paddingVertical: 16 },
-
-    podium: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingBottom: 16 },
-    placeCol: { flex: 1, alignItems: 'center', gap: 6 },
-    crown: { fontSize: 13, marginBottom: -2 },
-    avatar: {
-        width: 44, height: 44, borderRadius: 22, backgroundColor: accent.wash,
-        borderWidth: 1, borderColor: border.accentStrong, alignItems: 'center', justifyContent: 'center',
-        overflow: 'hidden',
-    },
-    avatarFirst: { width: 54, height: 54, borderRadius: 27, backgroundColor: accent.washStrong },
-    avatarImg: { width: '100%', height: '100%' },
-    avatarGlyph: { color: accent.light, fontSize: 16, fontWeight: '700' },
-    avatarGlyphFirst: { color: accent.light, fontSize: 20, fontWeight: '700' },
-    colourDot: { width: 7, height: 7, borderRadius: 4 },
-    placeName: { color: text.primary, fontSize: 11.5, fontWeight: '600', maxWidth: '100%' },
-    placeNameFirst: { color: text.primary, fontSize: 12, fontWeight: '700', maxWidth: '100%' },
-    placePts: { fontFamily: moneyFont, fontSize: 12.5 },
-    placePtsFirst: { fontFamily: moneyFont, fontSize: 14.5 },
-    pedestal: {
-        width: '100%', borderTopLeftRadius: 14, borderTopRightRadius: 14,
-        alignItems: 'center', borderTopWidth: 1, paddingTop: 9,
-    },
-    pedestalFirst: { height: 66, backgroundColor: 'rgba(251,191,36,0.14)', borderTopColor: 'rgba(251,191,36,0.38)' },
-    pedestalSecond: { height: 48, backgroundColor: 'rgba(203,213,225,0.10)', borderTopColor: 'rgba(203,213,225,0.26)' },
-    pedestalThird: { height: 38, backgroundColor: 'rgba(217,151,96,0.11)', borderTopColor: 'rgba(217,151,96,0.30)' },
-    pedestalNum: { fontFamily: moneyFont, fontSize: 17 },
 
     rowsCard: {
         backgroundColor: surface.card, borderWidth: 1, borderColor: border.hairline,
-        borderRadius: radius.panel, overflow: 'hidden',
+        borderRadius: radius.panel, paddingHorizontal: 14,
     },
-    row: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: 14 },
-    rowBorder: { borderTopWidth: 1, borderTopColor: border.divider },
-    rowYou: { backgroundColor: accent.wash },
-    rowRank: { width: 22, color: text.weekday, fontFamily: moneyFont, fontSize: 11 },
-    rowRankYou: { color: accent.light },
-    rowDot: { width: 6, height: 6, borderRadius: 3 },
+    row: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 54, paddingVertical: 11 },
+    rowRule: { borderBottomWidth: 1, borderBottomColor: border.divider },
+    rowRank: { width: 20, fontFamily: moneyFont, fontSize: 12 },
+    avatar: {
+        width: 32, height: 32, borderRadius: 16,
+        alignItems: 'center', justifyContent: 'center', overflow: 'hidden',
+    },
+    avatarImg: { width: '100%', height: '100%' },
+    avatarGlyph: { fontSize: 12, fontWeight: '700' },
     rowName: { flex: 1, minWidth: 0, color: text.primary, fontSize: 13, fontWeight: '600' },
-    rowNameWrap: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'baseline', gap: 6 },
-    rowNameYou: { color: accent.light, fontSize: 13, fontWeight: '700', flexShrink: 1 },
-    youTag: {
-        color: 'rgba(52,211,153,0.65)', fontSize: 9, fontWeight: '600',
-        letterSpacing: 0.7, textTransform: 'uppercase',
-    },
-    rowPts: { color: text.primary, fontFamily: moneyFont, fontSize: 12 },
-    rowPtsYou: { color: accent.light },
-
-    youPinned: {
-        marginTop: 10, backgroundColor: accent.wash, borderWidth: 1, borderColor: border.accentStrong,
-        borderRadius: radius.control + 2, paddingVertical: 12, paddingHorizontal: 15,
-    },
-    youText: { color: accent.light, fontSize: 12.5, fontWeight: '700', textAlign: 'center' },
+    chip: { width: 18, height: 12, borderRadius: 3 },
+    rowPts: { minWidth: 30, textAlign: 'center', color: text.primary, fontFamily: moneyFont, fontSize: 13 },
 
     skGapLg: { marginTop: 14 },
     skRowBody: { flex: 1, minWidth: 0 },
 
     errorBox: {
         marginTop: 12, borderRadius: radius.control, padding: 12, gap: 10,
-        backgroundColor: 'rgba(239,68,68,0.10)', borderWidth: 1, borderColor: 'rgba(239,68,68,0.35)',
+        backgroundColor: danger.wash, borderWidth: 1, borderColor: danger.border,
     },
-    errorText: { color: '#ef4444', fontSize: 12 },
-    retryBtn: { alignSelf: 'flex-start' },
-    retryLabel: { color: '#ef4444', fontSize: 12, fontWeight: '700' },
+    errorText: { color: danger.base, fontSize: 12 },
+    retryBtn: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' },
+    retryLabel: { color: danger.base, fontSize: 12, fontWeight: '700' },
 });
+                                

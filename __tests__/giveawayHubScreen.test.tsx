@@ -1,12 +1,12 @@
 // __tests__/giveawayHubScreen.test.tsx
 //
-// Hub + leaderboard in one screen (app/giveaway/index.tsx). Covers the four
-// states that matter: the giveaway not running, the not-entered colour
-// picker, an entered participant's points/rank/today copy, and the board's
-// top rows plus the pinned "you" row when the caller sits outside the top.
+// The giveaway hub (app/giveaway/index.tsx). Covers the states that matter:
+// the giveaway not running, the not-entered pitch + colour picker, an entered
+// participant's points/rank/today copy, and the top-3 leaderboard preview with
+// its "See all" push to app/giveaway/leaderboard.tsx.
 
 import React from 'react';
-import { render, waitFor } from '@testing-library/react-native';
+import { fireEvent, render, waitFor } from '@testing-library/react-native';
 
 const mockPush = jest.fn();
 const mockNavigate = jest.fn();
@@ -55,7 +55,16 @@ jest.mock('expo-haptics', () => ({
 }));
 jest.mock('react-native-svg', () => {
     const { View } = require('react-native');
-    return { __esModule: true, default: View, Circle: View, Defs: View, RadialGradient: View, Stop: View };
+    return {
+        __esModule: true, default: View,
+        Circle: View, Defs: View, G: View, Path: View, Rect: View,
+        RadialGradient: View, Stop: View, Svg: View,
+    };
+});
+// Skia draws the colour bloom behind the hero/pitch cards; nothing to assert.
+jest.mock('@shopify/react-native-skia', () => {
+    const { View } = require('react-native');
+    return { __esModule: true, Canvas: View, Circle: View, Blur: () => null };
 });
 jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }));
 
@@ -173,9 +182,30 @@ describe('hub — not entered', () => {
         expect(screen.getByText('Blush')).toBeTruthy();
         expect(screen.getByText('Indigo')).toBeTruthy();
         expect(screen.getByText('Citrus')).toBeTruthy();
-        expect(screen.getByText('Enter the giveaway')).toBeTruthy();
+        // The pitch card sits above the picker before entry.
+        expect(screen.getByText('Win a MacBook Neo.')).toBeTruthy();
+        expect(screen.getByText('One winner. Drawn when it closes.')).toBeTruthy();
+        // Nothing picked yet → the button says so and stays disabled.
+        expect(screen.getByText('Pick a colour to enter')).toBeTruthy();
+        expect(screen.getByText('16+. By entering you accept the giveaway terms.')).toBeTruthy();
         // Entered-only sections stay hidden until the caller has a ticket.
         expect(screen.queryByText("Today's ticket earned ✓")).toBeNull();
+    });
+
+    it('labels the entry button with the colour once one is picked', async () => {
+        mockFetchGiveawayStatus.mockResolvedValue(statusFixture({
+            entered: false,
+            colour: null,
+            rank: null,
+            points: { total: 0, entry: 0, daily: 0, referral: 0 },
+            today_logged: false,
+        }));
+        const screen = render(<GiveawayHubScreen />);
+
+        await waitFor(() => expect(screen.getByTestId('giveaway-colour-indigo')).toBeTruthy());
+        fireEvent.press(screen.getByTestId('giveaway-colour-indigo'));
+
+        await waitFor(() => expect(screen.getByText('Enter with Indigo')).toBeTruthy());
     });
 });
 
@@ -201,42 +231,57 @@ describe('hub — entered', () => {
         expect(screen.getByText('22 days left')).toBeTruthy();
         expect(screen.getByText("Today's ticket earned ✓")).toBeTruthy();
         expect(screen.getByText('Your pick: Indigo')).toBeTruthy();
+        expect(screen.getByText('Your tickets')).toBeTruthy();
     });
 
     it('shows the log-a-spend prompt when today has not been logged', async () => {
         mockFetchGiveawayStatus.mockResolvedValue(statusFixture({ today_logged: false }));
         const screen = render(<GiveawayHubScreen />);
 
-        await waitFor(() => expect(screen.getByText('Log a spend today for +1')).toBeTruthy());
+        await waitFor(() => expect(screen.getByText("Today's ticket is waiting")).toBeTruthy());
+        expect(screen.getByText('Log one spend for +1')).toBeTruthy();
         expect(screen.queryByText("Today's ticket earned ✓")).toBeNull();
     });
 });
 
-describe('hub — leaderboard', () => {
-    it('renders the top rows and pins the caller when they rank outside the top', async () => {
+describe('hub — leaderboard preview', () => {
+    it('shows only the top three and pushes the full board from "See all"', async () => {
         mockFetchGiveawayStatus.mockResolvedValue(statusFixture());
         mockFetchGiveawayLeaderboard.mockResolvedValue(boardFixture());
         const screen = render(<GiveawayHubScreen />);
 
         await waitFor(() => expect(screen.getByText('Leaderboard')).toBeTruthy());
         expect(screen.getByText('Amara')).toBeTruthy();
+        expect(screen.getByText('Ben')).toBeTruthy();
         expect(screen.getByText('Chidi')).toBeTruthy();
-        expect(screen.getByText('Dev')).toBeTruthy();
-        expect(screen.getByText('You · #12 · 12')).toBeTruthy();
+        // Rank 4 belongs to the full board now, not the hub preview.
+        expect(screen.queryByText('Dev')).toBeNull();
+
+        fireEvent.press(screen.getByText('See all'));
+        expect(mockPush).toHaveBeenCalledWith('/giveaway/leaderboard');
     });
 
-    it('omits the pinned row when the caller is already in the visible top', async () => {
+    it('shows the empty board copy when nobody has entered', async () => {
         mockFetchGiveawayStatus.mockResolvedValue(statusFixture());
-        mockFetchGiveawayLeaderboard.mockResolvedValue(boardFixture({
-            top: [
-                { rank: 1, user_id: 'me', display_name: 'Me', avatar_url: null, colour: 'silver', points: 90, is_you: true },
-                { rank: 2, user_id: 'u2', display_name: 'Ben', avatar_url: null, colour: 'blush', points: 80, is_you: false },
-            ],
-            you: { rank: 1, points: 90 },
-        }));
+        mockFetchGiveawayLeaderboard.mockResolvedValue(boardFixture({ top: [], you: null }));
         const screen = render(<GiveawayHubScreen />);
 
-        await waitFor(() => expect(screen.getByText('Leaderboard')).toBeTruthy());
-        expect(screen.queryByText(/^You ·/)).toBeNull();
+        await waitFor(() => expect(screen.getByText('No entries yet — be the first.')).toBeTruthy());
+    });
+});
+
+describe('hub — error', () => {
+    it('surfaces the failure with a retry that refetches', async () => {
+        mockFetchGiveawayStatus.mockRejectedValueOnce(new Error('network down'));
+        mockFetchGiveawayLeaderboard.mockRejectedValueOnce(new Error('network down'));
+        const screen = render(<GiveawayHubScreen />);
+
+        await waitFor(() => expect(screen.getByText('network down')).toBeTruthy());
+
+        mockFetchGiveawayStatus.mockResolvedValue(statusFixture());
+        mockFetchGiveawayLeaderboard.mockResolvedValue(boardFixture());
+        fireEvent.press(screen.getByText('Retry'));
+
+        await waitFor(() => expect(screen.getByText('143')).toBeTruthy());
     });
 });

@@ -75,14 +75,33 @@ const ENGLISH_KEYS = [
     "The giveaway is open to ages {n}+.",
     "Entries have closed.",
     "You're in",
+    "Win a MacBook Neo.",
+    "Every day you log a spend is a ticket in the draw. Pick the colour you'd want.",
+    "One winner. Drawn when it closes.",
+    "Enter with {c}",
+    "Pick a colour to enter",
+    "{n}+. By entering you accept the giveaway terms.",
+    "the moment you enter",
+    "every day you log a spend",
+    "for each of a friend's first 5 days",
+    "Every point is a ticket. The winner is drawn at random when it closes.",
+    "Your tickets",
+    "Today's ticket is waiting",
+    "Log one spend for +1",
+    "+{n}",
+    "See all",
+    "{n} in the draw",
+    "{n} points behind {rank}",
+    "Keep logging to climb.",
+    "MacBook Neo",
 ];
 
 // Exact count so a silently dropped/duplicated key fails loudly.
-const EXPECTED_KEY_COUNT = 61;
+const EXPECTED_KEY_COUNT = 80;
 
 // Tokens that must survive verbatim into every translation whenever the
 // English source string contains them.
-const TOKEN_PATTERN = /\{n\}|\{k\}|\{rank\}|\{colour\}/g;
+const TOKEN_PATTERN = /\{n\}|\{k\}|\{rank\}|\{colour\}|\{c\}/g;
 
 describe('giveaway translations', () => {
     it('has the expected number of English source keys', () => {

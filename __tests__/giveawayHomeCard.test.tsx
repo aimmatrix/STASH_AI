@@ -21,6 +21,11 @@ jest.mock('expo-secure-store', () => ({
 
 jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }));
 
+jest.mock('@shopify/react-native-skia', () => {
+    const { View } = require('react-native');
+    return { __esModule: true, Canvas: View, Circle: View, Blur: () => null };
+});
+
 jest.mock('../lib/i18n/translationStore', () => ({
     getActiveTranslationLanguage: () => 'en',
     subscribeActiveLanguage: () => () => undefined,

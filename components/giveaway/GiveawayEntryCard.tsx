@@ -6,18 +6,23 @@
 //
 // The only write it performs is `enterGiveaway`, which is idempotent server-side:
 // the +2 entry points are awarded once, a second call only changes the colour.
+//
+// Visual: neo-design/EntryCard.dc.html — card with a top glow in the selected
+// colour, an eyebrow + round close button header, the shared ColourPicker grid,
+// and the emerald primary action.
 
 import * as Haptics from 'expo-haptics';
 import { Check } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 import Animated, {
     useAnimatedStyle,
     useReducedMotion,
     useSharedValue,
     withSpring,
 } from 'react-native-reanimated';
-import { accent, border, danger, radius, surface, text, type } from '../../constants/designTokens';
+import Svg, { Path } from 'react-native-svg';
+import { accent, danger, surface, text, type } from '../../constants/designTokens';
 import { Analytics } from '../../lib/analytics';
 import {
     enterGiveaway,
@@ -28,6 +33,9 @@ import {
 } from '../../lib/giveaway';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { SPRING } from '../../lib/motion';
+import { ColourPicker, colourLabel } from './ColourPicker';
+import { Glow } from './Glow';
+import { LID_GLOW } from './LidPhoto';
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
 
@@ -35,18 +43,6 @@ const t = translateUiString;
 
 /** How long the "you're in" beat holds before the card hands back. */
 const SUCCESS_MS = 900;
-
-/** Colour names as plain literals so the i18n scanner can see them — a
- *  `t(meta.label)` call would never be picked up (source-keyed translations). */
-function colourLabel(colour: GiveawayColour): string {
-    switch (colour) {
-        case 'silver': return t('Silver');
-        case 'blush': return t('Blush');
-        case 'indigo': return t('Indigo');
-        case 'citrus': return t('Citrus');
-        default: return colour;
-    }
-}
 
 /** The server rejects with a bare code; the card never shows one raw. Anything
  *  we don't recognise falls through unchanged (it is already prose). */
@@ -63,32 +59,12 @@ export interface GiveawayEntryCardProps {
     onDismiss: () => void;
 }
 
-/** A MacBook lid: rounded block, a thinner darker base bar under it. Both have
- *  explicit heights — a thin flex bar can fail to lay out on iOS Fabric. */
-function Lid({ colour, selected }: { colour: GiveawayColour; selected: boolean }) {
-    const meta = GIVEAWAY_COLOUR_META[colour];
-    return (
-        <View style={styles.lidWrap}>
-            <View style={[styles.lid, { backgroundColor: meta.hex, borderColor: meta.rim }]}>
-                {/* Highlight carries its own radii: overflow:hidden does not clip
-                    absolutely-positioned children on iOS Fabric. */}
-                <View style={styles.lidHighlight} pointerEvents="none" />
-                {selected ? (
-                    <View style={[styles.lidCheck, { backgroundColor: meta.rim }]}>
-                        <Check size={14} color={meta.ink} strokeWidth={3} />
-                    </View>
-                ) : null}
-            </View>
-            <View style={[styles.lidBase, { backgroundColor: meta.rim }]} />
-        </View>
-    );
-}
-
 export function GiveawayEntryCard({ visible, status, onEntered, onDismiss }: GiveawayEntryCardProps) {
     const [picked, setPicked] = useState<GiveawayColour | null>(status?.colour ?? null);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [entered, setEntered] = useState(false);
+    const [cardSize, setCardSize] = useState({ width: 0, height: 0 });
     const reduceMotion = useReducedMotion();
     const pop = useSharedValue(0);
     const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -135,6 +111,11 @@ export function GiveawayEntryCard({ visible, status, onEntered, onDismiss }: Giv
         }
     }, [picked, busy, status?.entered, status?.min_age, reduceMotion, pop, onEntered]);
 
+    const handleCardLayout = useCallback((e: LayoutChangeEvent) => {
+        const { width, height } = e.nativeEvent.layout;
+        setCardSize({ width, height });
+    }, []);
+
     // Never index GIVEAWAY_COLOUR_META with an unguarded server value: a colour
     // the client doesn't know about would crash the grid.
     const offered = (status?.colours ?? GIVEAWAY_COLOURS).filter((c) => c in GIVEAWAY_COLOUR_META);
@@ -142,6 +123,7 @@ export function GiveawayEntryCard({ visible, status, onEntered, onDismiss }: Giv
     // No fabricated figure: if the server didn't say, the line just omits it.
     const points = status?.entry_points ?? null;
     const ageEligible = status?.age_eligible !== false;
+    const glowColor = picked ? LID_GLOW[picked] : LID_GLOW.blush;
 
     if (entered) {
         return (
@@ -166,82 +148,96 @@ export function GiveawayEntryCard({ visible, status, onEntered, onDismiss }: Giv
             <Pressable
                 style={styles.scrim}
                 onPress={onDismiss}
-                accessibilityLabel={t('Close')}
                 testID="giveaway-scrim"
             />
-            <View style={styles.card}>
-                <Text style={styles.eyebrow}>{t('Back to school')}</Text>
-                <Text style={styles.headline}>{t("You're in the MacBook Neo giveaway")}</Text>
-
-                {/* The age rule is the one exclusion ever surfaced (docs/GIVEAWAY_BTS_2026.md):
-                    a calm line instead of a picker they cannot use. */}
-                {!ageEligible ? (
-                    <Text style={styles.body} testID="giveaway-age-gate">
-                        {t('The giveaway is open to ages {n}+.').replace('{n}', String(status?.min_age ?? 16))}
-                    </Text>
-                ) : (
-                    <>
-                        <Text style={styles.body}>
-                            {t("Pick the colour you'd want. Every day you log a spend is a ticket.")}
-                        </Text>
-
-                        <View style={styles.grid}>
-                            {colours.map((colour) => {
-                                const selected = picked === colour;
-                                return (
-                                    <Pressable
-                                        key={colour}
-                                        style={[styles.swatch, selected && styles.swatchSelected]}
-                                        onPress={() => handlePick(colour)}
-                                        disabled={busy}
-                                        accessibilityRole="radio"
-                                        accessibilityState={{ selected }}
-                                        accessibilityLabel={colourLabel(colour)}
-                                        testID={`giveaway-swatch-${colour}`}
-                                    >
-                                        <Lid colour={colour} selected={selected} />
-                                        <Text style={[styles.swatchLabel, selected && styles.swatchLabelOn]}>
-                                            {colourLabel(colour)}
-                                        </Text>
-                                    </Pressable>
-                                );
-                            })}
-                        </View>
-
-                        <Text style={styles.consent}>{t('16+. By entering you accept the giveaway terms.')}</Text>
-
+            <View style={styles.card} onLayout={handleCardLayout}>
+                {cardSize.width > 0 ? (
+                    <Glow
+                        color={glowColor}
+                        width={cardSize.width}
+                        height={cardSize.height}
+                        cx={0.5}
+                        cy={0.05}
+                        r={160}
+                        blur={60}
+                    />
+                ) : null}
+                <View style={styles.content}>
+                    <View style={styles.headerRow}>
+                        <Text style={styles.eyebrow}>{t('Back to school')}</Text>
                         <Pressable
-                            style={[styles.primary, (!picked || busy) && styles.primaryOff]}
-                            onPress={handleEnter}
-                            disabled={!picked || busy}
+                            style={styles.close}
+                            onPress={onDismiss}
+                            hitSlop={10}
                             accessibilityRole="button"
-                            testID="giveaway-enter"
+                            accessibilityLabel={t('Close')}
+                            testID="giveaway-close"
                         >
-                            {busy ? (
-                                <ActivityIndicator color={accent.onAccent} />
-                            ) : (
-                                <Text style={styles.primaryLabel}>
-                                    {picked
-                                        ? t('Enter with {colour}').replace('{colour}', colourLabel(picked))
-                                        : t('Choose a colour')}
-                                </Text>
-                            )}
+                            <Svg width={12} height={12} viewBox="0 0 24 24" fill="none">
+                                <Path d="M6 6l12 12M18 6L6 18" stroke="#8493a8" strokeWidth={2.4} strokeLinecap="round" />
+                            </Svg>
                         </Pressable>
+                    </View>
+                    <Text style={styles.headline}>{t("You're in the MacBook Neo giveaway")}</Text>
 
-                        {error ? (
-                            <Text style={styles.error} testID="giveaway-error">{error}</Text>
-                        ) : null}
-                    </>
-                )}
+                    {/* The age rule is the one exclusion ever surfaced (docs/GIVEAWAY_BTS_2026.md):
+                        a calm line instead of a picker they cannot use. */}
+                    {!ageEligible ? (
+                        <Text style={styles.body} testID="giveaway-age-gate">
+                            {t('The giveaway is open to ages {n}+.').replace('{n}', String(status?.min_age ?? 16))}
+                        </Text>
+                    ) : (
+                        <>
+                            <Text style={styles.body}>
+                                {t("Pick the colour you'd want. Every day you log a spend is a ticket.")}
+                            </Text>
 
-                <Pressable
-                    style={styles.secondary}
-                    onPress={onDismiss}
-                    accessibilityRole="button"
-                    testID="giveaway-later"
-                >
-                    <Text style={styles.secondaryLabel}>{t('Maybe later')}</Text>
-                </Pressable>
+                            <View style={styles.grid}>
+                                <ColourPicker
+                                    colours={colours}
+                                    selected={picked}
+                                    onSelect={handlePick}
+                                    photoHeight={92}
+                                    compact
+                                    disabled={busy}
+                                />
+                            </View>
+
+                            <Text style={styles.consent}>{t('{n}+. By entering you accept the giveaway terms.').replace('{n}', String(status?.min_age ?? 16))}</Text>
+
+                            <Pressable
+                                style={[styles.primary, (!picked || busy) && styles.primaryOff]}
+                                onPress={handleEnter}
+                                disabled={!picked || busy}
+                                accessibilityRole="button"
+                                testID="giveaway-enter"
+                            >
+                                {busy ? (
+                                    <ActivityIndicator color={accent.onAccent} />
+                                ) : (
+                                    <Text style={styles.primaryLabel}>
+                                        {picked
+                                            ? t('Enter with {colour}').replace('{colour}', colourLabel(picked))
+                                            : t('Choose a colour')}
+                                    </Text>
+                                )}
+                            </Pressable>
+
+                            {error ? (
+                                <Text style={styles.error} testID="giveaway-error">{error}</Text>
+                            ) : null}
+                        </>
+                    )}
+
+                    <Pressable
+                        style={styles.secondary}
+                        onPress={onDismiss}
+                        accessibilityRole="button"
+                        testID="giveaway-later"
+                    >
+                        <Text style={styles.secondaryLabel}>{t('Maybe later')}</Text>
+                    </Pressable>
+                </View>
             </View>
         </View>
     );
@@ -262,106 +258,83 @@ const styles = StyleSheet.create({
         width: '100%',
         maxWidth: 380,
         backgroundColor: surface.card,
-        borderRadius: radius.panel,
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: border.hairline,
-        paddingHorizontal: 24,
-        paddingVertical: 26,
+        borderRadius: 22,
+        borderWidth: 1,
+        borderColor: 'rgba(148,163,184,0.12)',
+        paddingTop: 20,
+        paddingHorizontal: 18,
+        paddingBottom: 16,
+        overflow: 'hidden',
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 24 },
+        shadowOpacity: 0.55,
+        shadowRadius: 40,
+        elevation: 20,
+    },
+    content: {
+        position: 'relative',
+    },
+    headerRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
     },
     eyebrow: {
-        ...type.meta,
-        color: text.muted,
-        letterSpacing: 1.1,
+        fontSize: 9,
+        fontWeight: '700',
+        letterSpacing: 1.6,
+        color: text.weekday,
         textTransform: 'uppercase',
-        marginBottom: 8,
+    },
+    close: {
+        width: 28,
+        height: 28,
+        borderRadius: 14,
+        backgroundColor: 'rgba(148,163,184,0.07)',
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     headline: {
-        ...type.display,
-        fontSize: 24,
-        lineHeight: 30,
+        fontSize: 22,
+        lineHeight: 27,
+        fontWeight: '700',
+        letterSpacing: -0.4,
         color: text.bright,
+        marginTop: 10,
     },
     body: {
-        ...type.body,
+        fontSize: 13.5,
+        lineHeight: 19,
         color: text.secondary,
-        marginTop: 10,
+        marginTop: 6,
     },
     grid: {
-        flexDirection: 'row',
-        flexWrap: 'wrap',
-        justifyContent: 'space-between',
-        marginTop: 22,
-    },
-    swatch: {
-        width: '48%',
-        alignItems: 'center',
-        paddingVertical: 12,
-        marginBottom: 10,
-        borderRadius: radius.control,
-        borderWidth: 2,
-        borderColor: 'transparent',
-        backgroundColor: surface.subtle,
-    },
-    swatchSelected: {
-        borderColor: accent.base,
-        backgroundColor: accent.wash,
-    },
-    swatchLabel: {
-        ...type.label,
-        color: text.secondary,
-        marginTop: 10,
-    },
-    swatchLabelOn: {
-        color: text.primary,
-    },
-    lidWrap: {
-        alignItems: 'center',
-    },
-    lid: {
-        width: 92,
-        height: 54,
-        borderRadius: 10,
-        borderWidth: StyleSheet.hairlineWidth,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    lidHighlight: {
-        position: 'absolute',
-        top: 3,
-        left: 6,
-        right: 6,
-        height: 12,
-        borderRadius: 8,
-        backgroundColor: 'rgba(255,255,255,0.18)',
-    },
-    lidCheck: {
-        width: 24,
-        height: 24,
-        borderRadius: 12,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    lidBase: {
-        width: 104,
-        height: 6,
-        borderRadius: 3,
-        marginTop: 3,
+        marginTop: 16,
     },
     consent: {
-        ...type.meta,
+        fontSize: 11,
+        lineHeight: 16,
         color: text.muted,
-        marginTop: 6,
-        marginBottom: 18,
+        textAlign: 'center',
+        marginTop: 14,
     },
     primary: {
         height: 52,
-        borderRadius: radius.control,
+        borderRadius: 14,
         backgroundColor: accent.base,
         alignItems: 'center',
         justifyContent: 'center',
+        marginTop: 10,
+        shadowColor: accent.base,
+        shadowOffset: { width: 0, height: 12 },
+        shadowOpacity: 0.55,
+        shadowRadius: 28,
+        elevation: 8,
     },
     primaryOff: {
         backgroundColor: surface.track,
+        shadowOpacity: 0,
+        elevation: 0,
     },
     primaryLabel: {
         ...type.button,
@@ -374,13 +347,14 @@ const styles = StyleSheet.create({
         textAlign: 'center',
     },
     secondary: {
-        height: 44,
+        height: 40,
         alignItems: 'center',
         justifyContent: 'center',
         marginTop: 4,
     },
     secondaryLabel: {
-        ...type.label,
+        fontSize: 13,
+        fontWeight: '600',
         color: text.muted,
     },
     successRing: {

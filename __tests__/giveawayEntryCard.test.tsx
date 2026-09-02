@@ -22,6 +22,11 @@ jest.mock('expo-secure-store', () => ({
 
 jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }));
 
+jest.mock('@shopify/react-native-skia', () => {
+    const { View } = require('react-native');
+    return { __esModule: true, Canvas: View, Circle: View, Blur: () => null };
+});
+
 jest.mock('../lib/i18n/translationStore', () => ({
     getActiveTranslationLanguage: () => 'en',
     subscribeActiveLanguage: () => () => undefined,
@@ -102,7 +107,7 @@ describe('GiveawayEntryCard', () => {
             <GiveawayEntryCard visible status={status()} onEntered={jest.fn()} onDismiss={jest.fn()} />,
         );
         for (const colour of ['silver', 'blush', 'indigo', 'citrus']) {
-            expect(getByTestId(`giveaway-swatch-${colour}`)).toBeTruthy();
+            expect(getByTestId(`giveaway-colour-${colour}`)).toBeTruthy();
         }
     });
 
@@ -114,7 +119,7 @@ describe('GiveawayEntryCard', () => {
         fireEvent.press(getByTestId('giveaway-enter'));
         expect(mockEnter).not.toHaveBeenCalled();
 
-        fireEvent.press(getByTestId('giveaway-swatch-indigo'));
+        fireEvent.press(getByTestId('giveaway-colour-indigo'));
         expect(getByText('Enter with Indigo')).toBeTruthy();
     });
 
@@ -126,7 +131,7 @@ describe('GiveawayEntryCard', () => {
             <GiveawayEntryCard visible status={status()} onEntered={onEntered} onDismiss={jest.fn()} />,
         );
 
-        fireEvent.press(getByTestId('giveaway-swatch-blush'));
+        fireEvent.press(getByTestId('giveaway-colour-blush'));
         fireEvent.press(getByTestId('giveaway-enter'));
 
         await waitFor(() => expect(mockEnter).toHaveBeenCalledWith('blush'));
@@ -141,7 +146,7 @@ describe('GiveawayEntryCard', () => {
             <GiveawayEntryCard visible status={status()} onEntered={jest.fn()} onDismiss={jest.fn()} />,
         );
 
-        fireEvent.press(getByTestId('giveaway-swatch-citrus'));
+        fireEvent.press(getByTestId('giveaway-colour-citrus'));
         fireEvent.press(getByTestId('giveaway-enter'));
 
         await waitFor(() => expect(getByTestId('giveaway-error')).toHaveTextContent('Giveaway is closed'));
@@ -159,7 +164,7 @@ describe('GiveawayEntryCard', () => {
         expect(getByTestId('giveaway-age-gate')).toHaveTextContent('The giveaway is open to ages 16+.');
         // No way to enter: no swatches, no primary action.
         expect(queryByTestId('giveaway-enter')).toBeNull();
-        expect(queryByTestId('giveaway-swatch-silver')).toBeNull();
+        expect(queryByTestId('giveaway-colour-silver')).toBeNull();
         // Still dismissible.
         expect(getByTestId('giveaway-later')).toBeTruthy();
     });
@@ -169,7 +174,7 @@ describe('GiveawayEntryCard', () => {
         const { getByTestId, rerender } = render(
             <GiveawayEntryCard visible status={status()} onEntered={jest.fn()} onDismiss={jest.fn()} />,
         );
-        fireEvent.press(getByTestId('giveaway-swatch-silver'));
+        fireEvent.press(getByTestId('giveaway-colour-silver'));
         fireEvent.press(getByTestId('giveaway-enter'));
         await waitFor(() =>
             expect(getByTestId('giveaway-error')).toHaveTextContent('The giveaway is open to ages 16+.'),
@@ -195,7 +200,7 @@ describe('GiveawayEntryCard', () => {
                 onDismiss={jest.fn()}
             />,
         );
-        fireEvent.press(getByTestId('giveaway-swatch-silver'));
+        fireEvent.press(getByTestId('giveaway-colour-silver'));
         fireEvent.press(getByTestId('giveaway-enter'));
         await waitFor(() => expect(getByTestId('giveaway-success')).toHaveTextContent("You're in"));
         expect(getByTestId('giveaway-success')).not.toHaveTextContent('2');
@@ -210,8 +215,8 @@ describe('GiveawayEntryCard', () => {
                 onDismiss={jest.fn()}
             />,
         );
-        expect(getByTestId('giveaway-swatch-silver')).toBeTruthy();
-        expect(queryByTestId('giveaway-swatch-mystery')).toBeNull();
+        expect(getByTestId('giveaway-colour-silver')).toBeTruthy();
+        expect(queryByTestId('giveaway-colour-mystery')).toBeNull();
     });
 
     it('dismisses on Maybe later', () => {

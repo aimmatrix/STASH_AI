@@ -10,11 +10,13 @@ import { StyleSheet, View } from 'react-native';
 import { accent, border, moneyFont, radius, surface, text, type } from '../../constants/designTokens';
 import {
     GIVEAWAY_COLOUR_META,
+    GIVEAWAY_COLOURS,
     giveawayDaysLeft,
     giveawayRankLabel,
     type GiveawayStatus,
 } from '../../lib/giveaway';
 import { translateUiString } from '../../lib/i18n/translationStore';
+import { LidPhoto } from './LidPhoto';
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
 
@@ -45,6 +47,11 @@ export function GiveawayHomeCard({ status, onPress, onPickColour, onInvite }: Gi
                         <Text style={styles.subtitle}>{t('Pick your colour to enter')}</Text>
                     </View>
                     <ChevronRight size={18} color={text.muted} />
+                </View>
+                <View style={styles.lidRow} testID="giveaway-home-lid-row">
+                    {GIVEAWAY_COLOURS.map((c) => (
+                        <LidPhoto key={c} colour={c} width={28} radius={5} />
+                    ))}
                 </View>
                 <Pressable
                     style={styles.cta}
@@ -81,10 +88,9 @@ export function GiveawayHomeCard({ status, onPress, onPickColour, onInvite }: Gi
                     </View>
                     <Text style={styles.rank}>{rankLine}</Text>
                 </View>
-                {meta ? (
-                    <View style={styles.miniLidWrap} testID="giveaway-home-swatch">
-                        <View style={[styles.miniLid, { backgroundColor: meta.hex, borderColor: meta.rim }]} />
-                        <View style={[styles.miniBase, { backgroundColor: meta.rim }]} />
+                {meta && status.colour ? (
+                    <View testID="giveaway-home-swatch">
+                        <LidPhoto colour={status.colour} width={44} radius={7} />
                     </View>
                 ) : null}
             </View>
@@ -164,20 +170,10 @@ const styles = StyleSheet.create({
         color: text.muted,
         marginTop: 2,
     },
-    miniLidWrap: {
-        alignItems: 'center',
-    },
-    miniLid: {
-        width: 34,
-        height: 21,
-        borderRadius: 4,
-        borderWidth: StyleSheet.hairlineWidth,
-    },
-    miniBase: {
-        width: 40,
-        height: 3,
-        borderRadius: 2,
-        marginTop: 2,
+    lidRow: {
+        flexDirection: 'row',
+        gap: 6,
+        marginTop: 12,
     },
     today: {
         ...type.label,
