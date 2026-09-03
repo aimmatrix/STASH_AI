@@ -125,7 +125,16 @@ describe('feature registry integrity', () => {
 
     // Built from a suffix appended to a dynamic `analyticsEvent` base prop
     // (app/assistant/[id].tsx), so the literal names never appear in source.
-    const DYNAMIC_EVENTS = new Set(['atlas_persona_coachmark_shown', 'atlas_persona_coachmark_completed']);
+    const DYNAMIC_EVENTS = new Set([
+        'atlas_persona_coachmark_shown',
+        'atlas_persona_coachmark_completed',
+        'atlas_persona_coachmark_skipped',
+        'atlas_history_coachmark_shown',
+        'atlas_history_coachmark_completed',
+        'atlas_history_coachmark_skipped',
+        // Emitted with a dynamic prefix the source scanner can't resolve either.
+        'feature_nudge_shown',
+    ]);
 
     it('every registered event is still captured somewhere (no stale mappings)', () => {
         const live = new Set(eventNamesInSource().names);

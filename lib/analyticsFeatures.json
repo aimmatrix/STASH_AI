@@ -273,7 +273,12 @@
     "Application Installed": "platform",
     "Application Updated": "platform",
     "atlas_persona_coachmark_shown": "atlas_chat",
-    "atlas_persona_coachmark_completed": "atlas_chat"
+    "atlas_persona_coachmark_completed": "atlas_chat",
+    "atlas_persona_coachmark_skipped": "atlas_chat",
+    "atlas_history_coachmark_shown": "atlas_chat",
+    "atlas_history_coachmark_completed": "atlas_chat",
+    "atlas_history_coachmark_skipped": "atlas_chat",
+    "feature_nudge_shown": "nudges"
   },
   "screens": [
     [
