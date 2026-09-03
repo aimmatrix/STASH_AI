@@ -153,6 +153,8 @@ const AUDIT_CURRENCY_LOCALES: Record<string, string> = {
     AED: 'en-AE',
     TRY: 'tr-TR',
     OMR: 'en-OM',
+    EGP: 'en-EG',
+    GMD: 'en-GM',
 };
 
 function formatAuditMoney(amount: number, currencyCode: string | null | undefined): string {

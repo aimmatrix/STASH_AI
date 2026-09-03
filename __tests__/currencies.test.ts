@@ -27,3 +27,47 @@ describe('Australian dollar support', () => {
         expect(formatMoney(1_234.5, 'AUD')).toBe('$1,234.50');
     });
 });
+
+describe('Egyptian pound support', () => {
+    it('is available through the shared currency and country registries', () => {
+        expect(SUPPORTED_CURRENCIES.EGP).toEqual({
+            code: 'EGP',
+            symbol: 'E£',
+            locale: 'en-EG',
+            name: 'Egyptian Pound',
+        });
+        expect(CURRENCY_LIST).toContain(SUPPORTED_CURRENCIES.EGP);
+        expect(COUNTRIES).toContainEqual(expect.objectContaining({
+            value: 'Egypt',
+            code: 'EG',
+            currency: SUPPORTED_CURRENCIES.EGP,
+        }));
+        expect(regionCodeForCurrency('EGP')).toBe('EG');
+    });
+
+    it('formats EGP with 2 decimals', () => {
+        expect(formatMoney(1_234.5, 'EGP')).toMatch(/1,234\.50/);
+    });
+});
+
+describe('Gambian dalasi support', () => {
+    it('is available through the shared currency and country registries', () => {
+        expect(SUPPORTED_CURRENCIES.GMD).toEqual({
+            code: 'GMD',
+            symbol: 'D',
+            locale: 'en-GM',
+            name: 'Gambian Dalasi',
+        });
+        expect(CURRENCY_LIST).toContain(SUPPORTED_CURRENCIES.GMD);
+        expect(COUNTRIES).toContainEqual(expect.objectContaining({
+            value: 'Gambia',
+            code: 'GM',
+            currency: SUPPORTED_CURRENCIES.GMD,
+        }));
+        expect(regionCodeForCurrency('GMD')).toBe('GM');
+    });
+
+    it('formats GMD with 2 decimals', () => {
+        expect(formatMoney(1_234.5, 'GMD')).toMatch(/1,234\.50/);
+    });
+});

@@ -55,6 +55,7 @@ const REGION_LANGUAGE_HINT: Record<string, LanguageCode> = {
     ES: 'es',
     IT: 'it',
     NL: 'nl',
+    EG: 'ar',
 };
 
 export function defaultLanguageForRegion(regionCode: string | null | undefined): LanguageCode {

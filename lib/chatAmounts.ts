@@ -19,7 +19,7 @@
 // Currency glyphs we recognise as an amount prefix. Extend via `extraSymbol`
 // (the active goal's currency) so non-listed symbols still light up.
 const BASE_SYMBOLS = '£$€₦₺₹¥₩₽﷼';
-const ISO_CODES = 'USD|GBP|EUR|NGN|TRY|AED|CAD|OMR|INR|JPY|CHF|AUD|ZAR|SAR|QAR';
+const ISO_CODES = 'USD|GBP|EUR|NGN|TRY|AED|CAD|OMR|EGP|GMD|INR|JPY|CHF|AUD|ZAR|SAR|QAR';
 
 export interface AmountSegment {
     text: string;

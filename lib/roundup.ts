@@ -24,6 +24,8 @@ const CURRENCY_ROUND_TO_OPTIONS: Record<string, readonly number[]> = {
     TRY: [5, 10, 25, 50],
     AED: [1, 2, 5, 10],
     OMR: [0.1, 0.2, 0.5, 1],
+    EGP: [5, 10, 25, 50],
+    GMD: [5, 10, 25, 50],
 };
 
 /** Preset round-to steps for a currency (major units). */

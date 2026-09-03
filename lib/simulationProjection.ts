@@ -117,7 +117,7 @@ export function extractHypotheticalAmount(
     currencyCode = '',
 ): number | null {
     const amount = String.raw`([0-9][0-9,]*(?:\.[0-9]{1,3})?)\s*([kK])?`;
-    const allIsoCodes = 'GBP|USD|EUR|JPY|INR|AUD|CAD|NZD|NGN|AED|TRY|OMR';
+    const allIsoCodes = 'GBP|USD|EUR|JPY|INR|AUD|CAD|NZD|NGN|AED|TRY|OMR|EGP|GMD';
     const localMarkers = [currencySymbol, currencyCode]
         .map(marker => marker.trim())
         .filter(Boolean)

@@ -317,7 +317,7 @@ describe('region tax engine', () => {
   describe('currency → tax region mapping', () => {
     it('maps every supported currency to a unique region code', () => {
       expect(CURRENCY_TO_REGION_CODE).toEqual({
-        GBP: 'GB', EUR: 'EU', USD: 'US', CAD: 'CA', AUD: 'AU', NGN: 'NG', AED: 'AE', TRY: 'TR', OMR: 'OM',
+        GBP: 'GB', EUR: 'EU', USD: 'US', CAD: 'CA', AUD: 'AU', NGN: 'NG', AED: 'AE', TRY: 'TR', OMR: 'OM', EGP: 'EG', GMD: 'GM',
       });
       // Unique regions → unique currencies (so currency determines the jurisdiction).
       const codes = Object.values(CURRENCY_TO_REGION_CODE);

@@ -92,7 +92,7 @@ const DESTINATION_CURRENCIES: readonly (readonly [string, string])[] = [
     ['brazil', 'BRL'], ['rio de janeiro', 'BRL'], ['sao paulo', 'BRL'],
     ['cape town', 'ZAR'], ['johannesburg', 'ZAR'],
     ['morocco', 'MAD'], ['marrakech', 'MAD'],
-    ['egypt', 'EGP'], ['cairo', 'EGP'],
+    ['egypt', 'EGP'], ['gambia', 'GMD'], ['banjul', 'GMD'], ['cairo', 'EGP'],
     ['indonesia', 'IDR'], ['bali', 'IDR'], ['jakarta', 'IDR'],
     ['vietnam', 'VND'], ['hanoi', 'VND'],
     ['malaysia', 'MYR'], ['kuala lumpur', 'MYR'],

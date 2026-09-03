@@ -58,6 +58,22 @@ export const SUPPORTED_CURRENCIES = {
         locale: 'en-OM',
         name: 'Omani Rial',
     },
+    // Egyptian Pound. Symbol 'E£' (Latin, not 'ج.م') matches the existing
+    // profiles_currency_symbol_check whitelist and keeps the picker LTR-safe.
+    EGP: {
+        code: 'EGP',
+        symbol: 'E£',
+        locale: 'en-EG',
+        name: 'Egyptian Pound',
+    },
+    // Gambian Dalasi (2dp, 1 dalasi = 100 bututs). Symbol 'D' is the local
+    // convention (e.g. "D1,500").
+    GMD: {
+        code: 'GMD',
+        symbol: 'D',
+        locale: 'en-GM',
+        name: 'Gambian Dalasi',
+    },
 } as const;
 
 export type CurrencyCode = keyof typeof SUPPORTED_CURRENCIES;
@@ -95,6 +111,8 @@ export const COUNTRIES = [
     { label: '🇦🇪  UAE',            value: 'UAE',            code: 'AE', currency: SUPPORTED_CURRENCIES.AED },
     { label: '🇹🇷  Turkey',         value: 'Turkey',         code: 'TR', currency: SUPPORTED_CURRENCIES.TRY },
     { label: '🇴🇲  Oman',           value: 'Oman',           code: 'OM', currency: SUPPORTED_CURRENCIES.OMR },
+    { label: '🇪🇬  Egypt',          value: 'Egypt',          code: 'EG', currency: SUPPORTED_CURRENCIES.EGP },
+    { label: '🇬🇲  Gambia',         value: 'Gambia',         code: 'GM', currency: SUPPORTED_CURRENCIES.GMD },
 ] as const;
 
 /** @deprecated Use COUNTRIES — kept as an alias so existing imports keep working. */
@@ -129,6 +147,8 @@ export const CURRENCY_TO_REGION_CODE: Record<CurrencyCode, string> = {
     AED: 'AE',
     TRY: 'TR',
     OMR: 'OM',
+    EGP: 'EG',
+    GMD: 'GM',
 };
 
 /** ISO/sentinel region code for a supported currency (null if unknown). */
