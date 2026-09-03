@@ -34,6 +34,12 @@ export interface DashboardModalBlockingState {
      * the two flags above.
      */
     giveawayCardVisible?: boolean;
+    /**
+     * One-time "Set your accountability" card (components/CoachStylePrompt)
+     * for accounts that onboarded before the coaching-style step. OPTIONAL
+     * for the same back-compat reason as the flags above.
+     */
+    coachPromptVisible?: boolean;
 }
 
 /** True when any blocking overlay can capture focus above the dashboard. */
@@ -53,7 +59,8 @@ export function hasBlockingDashboardModal(state: DashboardModalBlockingState): b
         state.shakePromptVisible ||
         state.roastPromptVisible === true ||
         state.bankNamePromptVisible === true ||
-        state.giveawayCardVisible === true
+        state.giveawayCardVisible === true ||
+        state.coachPromptVisible === true
     );
 }
 

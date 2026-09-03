@@ -119,7 +119,7 @@ import {
     type LumpCadence,
 } from '../../lib/onboardingSteps';
 import { clearDraft, migrateV2Draft, readDraft, writeDraft } from '../../lib/onboardingDraft';
-import { coachIntensityFromOnboardingOption } from '../../lib/coachIntensity';
+import { coachIntensityFromOnboardingOption, coachStylePromptSeenKey } from '../../lib/coachIntensity';
 import { buildOnboardingPreview } from '../../lib/onboardingPreview';
 import { OnboardingSignupStep } from './steps/OnboardingSignupStep';
 import { OnboardingScoreIntroStep } from './steps/OnboardingScoreIntroStep';
@@ -1911,6 +1911,9 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 living_situation: formData.living_situation,
                 primary_goal: formData.primary_goal,
             });
+            // Answered in-flow — the dashboard's one-time card is for accounts that
+            // onboarded before this step existed.
+            AsyncStorage.setItem(coachStylePromptSeenKey(activeUser.id), '1').catch(() => {});
             track('onboarding_coach_style_set', {
                 level: coachIntensityFromOnboardingOption(formData.coach_intensity),
                 source: 'onboarding',

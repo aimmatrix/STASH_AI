@@ -79,6 +79,21 @@ export function coachIntensityFromOnboardingOption(option: unknown): CoachIntens
     return DEFAULT_COACH_INTENSITY;
 }
 
+/**
+ * One-time dashboard card for accounts that onboarded before the step existed
+ * (components/CoachStylePrompt.tsx). Seen-key is per user and device-local
+ * (like the Roast invite): written when the card is SHOWN, so it asks once.
+ */
+export const COACH_PROMPT_TITLE = 'Set your accountability';
+export const COACH_PROMPT_BODY =
+    'How blunt should Atlas and Solon be about your money? Same honest numbers — only the delivery changes.';
+export const COACH_PROMPT_FOOTNOTE = 'You can change this any time in Profile → App settings.';
+export const COACH_PROMPT_DISMISS_A11Y = 'Dismiss coaching style prompt';
+
+export function coachStylePromptSeenKey(userId: string): string {
+    return `coachStylePromptSeen:${userId}`;
+}
+
 /** Every user-facing source string in this module, for the i18n pin test. */
 export const COACH_INTENSITY_UI_STRINGS: readonly string[] = [
     ...Object.values(COACH_INTENSITY_LABEL),
@@ -88,4 +103,8 @@ export const COACH_INTENSITY_UI_STRINGS: readonly string[] = [
     COACH_STYLE_STEP_TITLE,
     COACH_STYLE_STEP_SUBTITLE,
     ...COACH_STYLE_STEP_OPTIONS,
+    COACH_PROMPT_TITLE,
+    COACH_PROMPT_BODY,
+    COACH_PROMPT_FOOTNOTE,
+    COACH_PROMPT_DISMISS_A11Y,
 ];

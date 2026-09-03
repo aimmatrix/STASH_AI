@@ -52,12 +52,15 @@ describe('hasBlockingDashboardModal', () => {
 
   it('blocks on the giveaway entry card', () => {
     expect(hasBlockingDashboardModal({ ...idle, giveawayCardVisible: true })).toBe(true);
+    expect(hasBlockingDashboardModal({ ...idle, coachPromptVisible: true })).toBe(true);
+    expect(hasBlockingDashboardModal({ ...idle, coachPromptVisible: false })).toBe(false);
     // Absent (legacy callers) and explicit false both read as "not visible".
     expect(hasBlockingDashboardModal({ ...idle, giveawayCardVisible: false })).toBe(false);
   });
 
   it('defers secondary prompts while the giveaway card is up', () => {
     expect(shouldDeferSecondaryPrompts({ ...idle, giveawayCardVisible: true })).toBe(true);
+    expect(shouldDeferSecondaryPrompts({ ...idle, coachPromptVisible: true })).toBe(true);
   });
 });
 
