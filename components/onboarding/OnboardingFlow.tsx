@@ -1281,7 +1281,13 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         navDirection.current = 'forward';
         scrollOnboardingToTop(true);
         if (currentStepIndex < STEPS.length - 1) {
-            setCurrentStepIndex(prev => prev + 1);
+            // Clamp INSIDE the updater. Two taps that land in the same React
+            // batch (easy on a thermally throttled phone: the tap-lock state
+            // and this closure's `currentStepIndex` are both a render behind)
+            // each queue `prev + 1`, walking the index past the last step —
+            // `STEPS[currentStepIndex]` then renders undefined and the very
+            // first `currentStep.id` read throws.
+            setCurrentStepIndex(prev => Math.min(prev + 1, STEPS.length - 1));
         } else if (aiBudget) {
             // The background statement scan already built the budget —
             // regenerating from the typed answers would clobber the real
@@ -1314,7 +1320,11 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         if (!canGoBackAcrossWall(STEPS, currentStepIndex, !!user)) return;
         if (currentStepIndex > 0) {
             navDirection.current = 'back';
-            setCurrentStepIndex(prev => prev - 1);
+            // Same batched-double-tap clamp as handleNext, the other way: the
+            // Back button's own `disabled` prop is a render behind too, so two
+            // taps from step 1 would otherwise queue `prev - 1` twice and land
+            // on -1.
+            setCurrentStepIndex(prev => Math.max(prev - 1, 0));
         }
     };
 
