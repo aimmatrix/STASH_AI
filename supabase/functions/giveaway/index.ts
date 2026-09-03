@@ -100,9 +100,15 @@ interface GiveawayConfig {
     min_age: number;
     risk_review_threshold: number;
     risk_exclude_threshold: number;
+    /** Option A (migration 20260904100000): one-time quests, streak
+     *  milestones, and the second draw over post-window daily logs. */
+    quest_points: Record<string, number>;
+    streak_bonuses: Record<string, number>;
+    retention_ends_at: string | null;
+    retention_prize: string | null;
 }
 
-/** Mirrors the INSERT in migration 20260903100000. */
+/** Mirrors the INSERTs in migrations 20260903100000 + 20260904100000. */
 const CONFIG_DEFAULTS: GiveawayConfig = {
     active: false,
     starts_at: '2026-09-14T00:00:00Z',
@@ -117,6 +123,12 @@ const CONFIG_DEFAULTS: GiveawayConfig = {
     min_age: 16,
     risk_review_threshold: RISK_DEFAULT_THRESHOLDS.review,
     risk_exclude_threshold: RISK_DEFAULT_THRESHOLDS.exclude,
+    quest_points: { connect: 5, budget: 3, goal: 3, notifications: 3 },
+    streak_bonuses: { '7': 3, '14': 5, '30': 8 },
+    // Ships disabled; the runbook enables it once the build that understands
+    // `phase` has adoption (see the migration comment).
+    retention_ends_at: null,
+    retention_prize: '1 year of Stash Pro',
 };
 
 async function loadConfig(db: ServiceClient): Promise<GiveawayConfig> {
@@ -129,6 +141,17 @@ async function loadConfig(db: ServiceClient): Promise<GiveawayConfig> {
     const str = (k: keyof GiveawayConfig, d: string | null) => {
         const v = m.get(k);
         return typeof v === 'string' && v.length > 0 ? v : d;
+    };
+    // Positive-integer maps only; a malformed row falls back to the default
+    // so the points the client shows always match what the SQL awards.
+    const intMap = (k: keyof GiveawayConfig, d: Record<string, number>) => {
+        const v = m.get(k);
+        if (!v || typeof v !== 'object' || Array.isArray(v)) return d;
+        const out: Record<string, number> = {};
+        for (const [key, val] of Object.entries(v as Record<string, unknown>)) {
+            if (typeof val === 'number' && Number.isInteger(val) && val > 0) out[key] = val;
+        }
+        return Object.keys(out).length ? out : d;
     };
     const colours = m.get('colours');
     return {
@@ -147,6 +170,12 @@ async function loadConfig(db: ServiceClient): Promise<GiveawayConfig> {
         min_age: num('min_age', CONFIG_DEFAULTS.min_age),
         risk_review_threshold: num('risk_review_threshold', CONFIG_DEFAULTS.risk_review_threshold),
         risk_exclude_threshold: num('risk_exclude_threshold', CONFIG_DEFAULTS.risk_exclude_threshold),
+        quest_points: intMap('quest_points', CONFIG_DEFAULTS.quest_points),
+        streak_bonuses: intMap('streak_bonuses', CONFIG_DEFAULTS.streak_bonuses),
+        // A JSON null row disables the retention draw — str() maps it to null,
+        // and the SQL side (giveaway_phase) treats it the same way.
+        retention_ends_at: m.has('retention_ends_at') ? str('retention_ends_at', null) : CONFIG_DEFAULTS.retention_ends_at,
+        retention_prize: str('retention_prize', CONFIG_DEFAULTS.retention_prize),
     };
 }
 
@@ -378,7 +407,7 @@ function inactiveStatus(cfg: GiveawayConfig) {
         entered: false,
         colour: null,
         entered_at: null,
-        points: { total: 0, entry: 0, daily: 0, referral: 0 },
+        points: { total: 0, entry: 0, daily: 0, referral: 0, quests: 0, streak: 0 },
         day_key: new Date().toISOString().slice(0, 10),
         today_logged: false,
         rank: null,
@@ -388,7 +417,71 @@ function inactiveStatus(cfg: GiveawayConfig) {
         min_age: cfg.min_age,
         entry_points: cfg.entry_points,
         daily_points: cfg.daily_points,
+        phase: null,
+        quests: [],
+        streak: { current: 0, bonuses: cfg.streak_bonuses, earned: [] },
+        // Round two is a surprise mechanic — nothing about it leaves the
+        // server while the giveaway is off.
+        retention: { ends_at: null, prize: null, points: 0 },
     };
+}
+
+// ── Option A: quests / streak / retention ───────────────────────────────────
+
+interface QuestRow { code: string; points: number; done: boolean; ready: boolean }
+interface QuestsSync {
+    phase: 'main' | 'retention' | null;
+    quests: QuestRow[];
+    streak: { current: number; bonuses: Record<string, number>; earned: number[] };
+}
+
+function retentionBlock(cfg: GiveawayConfig, points: number) {
+    return { ends_at: cfg.retention_ends_at, prize: cfg.retention_prize, points };
+}
+
+/**
+ * Awards any newly-satisfied one-time quest (server-side, on state) and
+ * returns the quest/streak picture. Runs BEFORE the score read in buildStatus
+ * so a quest earned on this very open is already in `points`. Failure here
+ * must never take the status call down: the user just sees no quests until
+ * the next open.
+ */
+async function syncQuests(db: ServiceClient, userId: string, cfg: GiveawayConfig): Promise<QuestsSync> {
+    const empty: QuestsSync = { phase: null, quests: [], streak: { current: 0, bonuses: cfg.streak_bonuses, earned: [] } };
+    try {
+        const { data, error } = await db.rpc('giveaway_quests_sync', { p_user_id: userId });
+        if (error || !data || typeof data !== 'object') {
+            if (error) console.warn('[giveaway] quests sync failed:', error.message);
+            return empty;
+        }
+        const raw = data as Row;
+        const phase = raw.phase === 'main' || raw.phase === 'retention' ? raw.phase : null;
+        const quests: QuestRow[] = Array.isArray(raw.quests)
+            ? raw.quests
+                .filter((q: Row) => q && typeof q.code === 'string')
+                .map((q: Row) => ({
+                    code: q.code,
+                    points: typeof q.points === 'number' ? q.points : 0,
+                    done: q.done === true,
+                    ready: q.ready === true,
+                }))
+            : [];
+        const streakRaw = (raw.streak ?? {}) as Row;
+        const bonuses = streakRaw.bonuses && typeof streakRaw.bonuses === 'object' && !Array.isArray(streakRaw.bonuses)
+            ? (streakRaw.bonuses as Record<string, number>)
+            : cfg.streak_bonuses;
+        const earned = Array.isArray(streakRaw.earned)
+            ? streakRaw.earned.filter((n: unknown): n is number => typeof n === 'number')
+            : [];
+        return {
+            phase,
+            quests,
+            streak: { current: typeof streakRaw.current === 'number' ? streakRaw.current : 0, bonuses, earned },
+        };
+    } catch (e) {
+        console.warn('[giveaway] quests sync threw:', e instanceof Error ? e.message : e);
+        return empty;
+    }
 }
 
 /**
@@ -415,22 +508,42 @@ async function rankFor(db: ServiceClient, points: number): Promise<number> {
 }
 
 async function buildStatus(db: ServiceClient, userId: string, cfg: GiveawayConfig) {
-    const [{ data: profile }, { data: entry }, { data: score }, { count: participants }] = await Promise.all([
-        db.from('profiles').select('timezone, referral_code, age').eq('id', userId).maybeSingle(),
+    // Sequenced before the score read on purpose (see syncQuests).
+    const extras = await syncQuests(db, userId, cfg);
+
+    const SCORE_COLS = 'points, entry_points, daily_points, referral_points, quest_points, streak_points, retention_points, friends_credited';
+    const LEGACY_SCORE_COLS = 'points, entry_points, daily_points, referral_points, friends_credited';
+
+    const [{ data: profile }, { data: entry }, scoreRes, { count: participants }] = await Promise.all([
+        db.from('profiles').select('referral_code, age').eq('id', userId).maybeSingle(),
         db.from('giveaway_entries').select('colour, entered_at, timezone').eq('user_id', userId).maybeSingle(),
-        db.from('giveaway_scores')
-            .select('points, entry_points, daily_points, referral_points, friends_credited')
-            .eq('user_id', userId).maybeSingle(),
+        db.from('giveaway_scores').select(SCORE_COLS).eq('user_id', userId).maybeSingle(),
         db.from('giveaway_entries').select('user_id', { count: 'exact', head: true }),
     ]);
 
+    // Deploy-order guard: if this function ships before migration
+    // 20260904100000, the new columns 42703 and a null score would render
+    // every entrant at 0 points / last place. Fall back to the legacy column
+    // list instead of serving zeros.
+    let score: Row | null = scoreRes.data ?? null;
+    if (scoreRes.error) {
+        console.warn('[giveaway] score select failed, retrying legacy columns:', scoreRes.error.message);
+        const legacy = await db.from('giveaway_scores').select(LEGACY_SCORE_COLS).eq('user_id', userId).maybeSingle();
+        if (legacy.error) console.error('[giveaway] legacy score select failed:', legacy.error.message);
+        score = legacy.data ?? null;
+    }
+
+    // Round two is for people already in the draw. Entry is closed after
+    // ends_at (giveaway_enter → 'closed'), so a non-entrant in the retention
+    // window must see the giveaway as not running — on THIS build and on every
+    // older one — rather than an "Enter" CTA that can only fail.
+    if (extras.phase === 'retention' && !entry) return inactiveStatus(cfg);
+
     // The day key MUST come from the same source the trigger and
     // giveaway_ledger_adjust use, or "today_logged" disagrees with the ledger
-    // for anyone who has travelled: the timezone pinned on the entry at first
-    // entry, falling back to the live profile for a pre-pin row.
-    const pinnedTz = typeof entry?.timezone === 'string' && entry.timezone.length > 0
-        ? entry.timezone
-        : (profile?.timezone ?? '');
+    // for anyone who has travelled: the timezone pinned on the entry (blank →
+    // Europe/London inside giveaway_day_key, never the live profile).
+    const pinnedTz = typeof entry?.timezone === 'string' ? entry.timezone : '';
     const { data: dayKeyRaw } = await db.rpc('giveaway_day_key', {
         p_at: new Date().toISOString(),
         p_tz: pinnedTz,
@@ -450,6 +563,8 @@ async function buildStatus(db: ServiceClient, userId: string, cfg: GiveawayConfi
         entry: score?.entry_points ?? 0,
         daily: score?.daily_points ?? 0,
         referral: score?.referral_points ?? 0,
+        quests: score?.quest_points ?? 0,
+        streak: score?.streak_points ?? 0,
     };
 
     return {
@@ -471,6 +586,10 @@ async function buildStatus(db: ServiceClient, userId: string, cfg: GiveawayConfi
         min_age: cfg.min_age,
         entry_points: cfg.entry_points,
         daily_points: cfg.daily_points,
+        phase: extras.phase,
+        quests: extras.quests,
+        streak: extras.streak,
+        retention: retentionBlock(cfg, score?.retention_points ?? 0),
     };
 }
 

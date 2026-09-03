@@ -11,11 +11,32 @@ switch `giveaway_config.active` ships `'false'`. Nothing is visible to users unt
 | Daily log | +1 | Per local calendar day (profiles.timezone, fallback Europe/London) on which the user's own session inserts a transaction. Statement imports, transfers, goal moves and £0 rows do not count. Server-side syncs never count. |
 | Referral | +1 per friend-day | Referrer earns for each of a referred friend's first 5 logged days. Friend must have been referred (`profiles.referral_reward_granted_at`) after `starts_at` and must be entered. Capped at `referral_points_cap` (50) per referrer. |
 | Adjustment | ±n | Founder only, via an `adjustment` ledger row. |
+| Quest (one-time each) | +5 connect · +3 budget · +3 goal · +3 notifications | Awarded on **state**, not on the event, by `giveaway_quests_sync(uid)` which the edge function runs on every `status`/`enter`: a statement import or active bank connection; `profiles.monthly_budget > 0`; an unarchived goal with a `target_date`; a `push_tokens` row. Existing users who already did the thing get it too. Main window only. Points in `giveaway_config.quest_points`. |
+| Streak | +3 / +5 / +8 | When a run of **consecutive** logged days first reaches 7 / 14 / 30 (`giveaway_config.streak_bonuses`). Once per milestone for the whole giveaway — breaking and rebuilding does not pay twice. Main window only. |
 
 **Winner = weighted draw.** Every point is one ticket (`giveaway_pick_winner(seed)`), over entries
 that are not excluded and are ≥ `min_age` (16; 16–17 need guardian consent before the prize ships,
 stamped on `giveaway_entries.guardian_consent_at`). Deterministic for a published seed, so anyone
 can re-run it. The leaderboard is social proof, not the selection mechanism.
+
+**Retention draw (round two).** After `ends_at` the giveaway stays `active` until
+`giveaway_config.retention_ends_at` (**ships as JSON `null` = disabled**; set it to a timestamp ~30
+days after `ends_at` to enable). In that window the transaction trigger keeps minting `daily_log`
+rows tagged `phase='retention'` — nothing else (no quests, streaks or referral credit), and the
+edge function returns `{active:false}` to anyone who never entered (entry is closed; an "Enter" CTA
+could only fail). `giveaway_pick_winner(seed, 'retention')` draws `giveaway_config.retention_prize`
+over `giveaway_scores.retention_points` with the same eligibility. Every ledger row carries
+`phase`, so the MacBook ticket space (`phase='main'`) is frozen at `ends_at` by construction — the
+only thing that can add a main row afterwards is a founder `adjustment`, so don't run one between
+the draw and publishing the result.
+
+Known edges: (1) `ends_at` is a UTC instant while day keys are local days, so the local day
+containing `ends_at` is a main ticket or a round-two ticket depending on which side the user's first
+log lands — one day per user, bounded; put `ends_at` on a UK midnight. (2) A build that predates
+`phase` keeps showing "+1 today" during round two against a frozen main total — only enable
+`retention_ends_at` once that build has adoption. (3) Deploy order is **migration first, then the
+function**: the function reads the new score columns and falls back to the legacy list if they are
+missing, but the reverse order (migration first, old function) is the only one with zero surprises.
 
 Referral points earned from a friend who is later **excluded are voided at read time**
 (`giveaway_scores` view). Catching a fake account automatically removes the referrer's farmed
@@ -68,6 +89,11 @@ video call before shipping, one prize per household in the T&Cs, SMS verificatio
 - Migration `supabase/migrations/20260903100000_giveaway_bts_2026.sql` — config, entries, ledger,
   devices, ips, scores view, transaction trigger, `giveaway_enter`, `giveaway_review_resolve`,
   `giveaway_pick_winner`, `giveaway_signals`, `giveaway_review_queue`.
+- Migration `supabase/migrations/20260904100000_giveaway_quests_streaks_retention.sql` — ledger
+  sources `quest`/`streak` + `phase` column, config `quest_points`/`streak_bonuses`/
+  `retention_ends_at`/`retention_prize`, `giveaway_phase()`, `giveaway_quests_sync(uid)`, streak
+  block in the trigger, scores view with quest/streak/retention sums,
+  `giveaway_pick_winner(seed, phase)`.
 - Edge fn `supabase/functions/giveaway/index.ts` (+ `config.toml`, verify_jwt = true). Actions:
   `status`, `enter`, `leaderboard`, `review_queue`, `review_resolve`.
 - `supabase/functions/_shared/giveawayRisk.ts` — pure scorer, jest-covered.
@@ -89,10 +115,16 @@ video call before shipping, one prize per household in the T&Cs, SMS verificatio
 6. Flip `giveaway: true` in `app.config.js` → EAS build → store. Then
    `UPDATE giveaway_config SET value='true' WHERE key='active'`. Old builds that lack the flag simply
    never show the card; the trigger still awards them nothing because they are not entered.
-7. Close: after `ends_at`, as an admin `POST /functions/v1/giveaway {"action":"recompute"}` (re-scores
-   every entry — risk is otherwise only refreshed when a user opens the app), triage the review queue,
-   then run `scripts/giveaway_draw_audit.sql` (flips `active` off BEFORE the draw so the ticket space
-   is frozen and the published seed reproduces the winner).
+7. Close (MacBook): after `ends_at`, as an admin `POST /functions/v1/giveaway {"action":"recompute"}`
+   (re-scores every entry — risk is otherwise only refreshed when a user opens the app), triage the
+   review queue, then run `scripts/giveaway_draw_audit.sql` steps 1–8. Do **not** flip `active` off —
+   that would stop the retention window; the main ticket space is already frozen (see Retention draw).
+8. Round two: once the `phase`-aware build has adoption, enable it —
+   `UPDATE giveaway_config SET value='"2026-11-11T00:00:00Z"' WHERE key='retention_ends_at'` (and
+   `retention_prize` if not "1 year of Stash Pro"). After `retention_ends_at`, recompute + triage
+   again, run step 9 of the audit script (`giveaway_pick_winner(seed2, 'retention')`), dossier the
+   winner, and only then set `active='false'`. If round two stays disabled, flip `active` off right
+   after the main draw as before.
 
 Kill switch mid-promo: `UPDATE giveaway_config SET value='false' WHERE key='active'` — every client
 sees `{active:false}` on next open, the trigger stops awarding, rows are kept.

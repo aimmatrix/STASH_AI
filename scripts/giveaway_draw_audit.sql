@@ -10,10 +10,13 @@
 --       PUBLISHED seed → 7 dossier on the winner → identity/age/guardian check
 --       off-platform → ship.
 --
--- ORDER MATTERS: active is flipped to false BEFORE the draw. Drawing on a live
--- promo means a transaction logged mid-query can mint a ticket after the
--- ticket count was read, and the published seed then no longer reproduces the
--- winner — which is the entire point of a deterministic draw.
+-- FROZEN TICKET SPACE: every ledger row carries `phase`. Main-draw rows can
+-- only be minted while giveaway_phase(now()) = 'main', i.e. before ends_at, so
+-- once ends_at has passed the MacBook ticket space cannot change on its own
+-- and the published seed reproduces the winner forever. Do NOT flip `active`
+-- off before the main draw — that would also stop the retention window (round
+-- two). The one thing that CAN still add a main row is a founder `adjustment`:
+-- don't run one between drawing and publishing.
 --
 -- SEED: announce the seed source BEFORE the draw (e.g. "the closing FTSE 100
 -- level on <date>" or a hash you post on Instagram beforehand). Anyone with
@@ -26,7 +29,9 @@ SELECT key, value, updated_at FROM giveaway_config ORDER BY key;
 
 -- Step 2 — population by effective level + eligibility
 SELECT effective_level, eligible, COUNT(*) AS entries, SUM(points) AS tickets,
-       SUM(voided_referral_points) AS voided_referral
+       SUM(quest_points) AS quest, SUM(streak_points) AS streak,
+       SUM(voided_referral_points) AS voided_referral,
+       SUM(retention_points) AS round_two_tickets
 FROM giveaway_scores
 GROUP BY 1, 2 ORDER BY 1, 2;
 
@@ -53,15 +58,15 @@ JOIN profiles p ON p.id = s.user_id
 ORDER BY s.points DESC, s.entered_at ASC
 LIMIT 25;
 
--- Step 5 — CLOSE THE BOOKS FIRST. Flips the kill switch, which stops the
--- transaction trigger awarding anything further; every row is kept for the
--- record. Do this BEFORE the draw so the ticket space is frozen and the
--- published seed reproduces the same winner forever.
---   UPDATE giveaway_config SET value = 'false', updated_at = now() WHERE key = 'active';
+-- Step 5 — CONFIRM THE BOOKS ARE CLOSED. Must return 'retention' (or NULL if
+-- round two is disabled) and true: the main window has passed and no main row
+-- can be minted any more. Do NOT flip `active` here (see header).
+SELECT public.giveaway_phase(now()) AS phase_now,
+       now() >= (SELECT (value #>> '{}')::timestamptz FROM giveaway_config WHERE key = 'ends_at') AS main_window_closed;
 
 -- Step 6 — THE DRAW. Replace the seed literally. Deterministic: same seed +
 -- same scores = same winner. Re-run as many times as you like; it writes nothing.
---   SELECT giveaway_pick_winner('<published seed>');
+--   SELECT giveaway_pick_winner('<published seed>');            -- = ('<seed>', 'main')
 
 -- Step 7 — winner dossier (replace <winner_user_id>)
 --   7a identity + age. A NULL or 0 age is UNKNOWN, not verified: those users
@@ -114,3 +119,26 @@ ORDER BY fe.risk_score DESC NULLS LAST;
 -- (the ticket space changes, so the pick changes deterministically):
 --   SELECT giveaway_review_resolve('<winner_user_id>', 'exclude', 'failed winner audit: <why>');
 --   SELECT giveaway_pick_winner('<published seed>');
+
+-- ============================================================================
+-- Step 9 — ROUND TWO (retention draw), after retention_ends_at.
+-- ============================================================================
+-- Recompute + triage the queue again first (steps 1–3). Then confirm the
+-- retention window has closed — phase must be NULL:
+SELECT public.giveaway_phase(now()) AS phase_now,
+       now() >= (SELECT NULLIF(value, 'null'::jsonb) #>> '{}' FROM giveaway_config WHERE key = 'retention_ends_at')::timestamptz AS round_two_closed;
+
+-- Round-two field: who kept logging after the MacBook draw.
+SELECT s.user_id, p.username, s.effective_level, s.eligible, s.retention_points, s.points AS main_points
+FROM giveaway_scores s JOIN profiles p ON p.id = s.user_id
+WHERE s.retention_points > 0
+ORDER BY s.retention_points DESC, s.entered_at ASC
+LIMIT 25;
+
+-- The draw: a second PUBLISHED seed, over retention_points only. Same
+-- eligibility rules; the phase is mixed into the hash so the same seed never
+-- lands on the same ticket index in both draws.
+--   SELECT giveaway_pick_winner('<published seed 2>', 'retention');
+-- Then run the step-7 dossier on this winner too (7a–7d, swapping the id).
+-- Only NOW close everything:
+--   UPDATE giveaway_config SET value = 'false', updated_at = now() WHERE key = 'active';
