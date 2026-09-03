@@ -49,7 +49,7 @@ import {
     schedulePaydayMidnightNotification,
 } from '../../lib/notificationService';
 import { estimateHourlyMonthlyIncome, estimateHourlyPaycheck } from '../../lib/hourlyPay';
-import { Analytics, markActivatedOnce } from '../../lib/analytics';
+import { Analytics, markActivatedOnce, track } from '../../lib/analytics';
 import IncomeSourceChips from '../IncomeSourceChips';
 import { useIncomeMode } from '../../hooks/useIncomeMode';
 import {
@@ -119,6 +119,7 @@ import {
     type LumpCadence,
 } from '../../lib/onboardingSteps';
 import { clearDraft, migrateV2Draft, readDraft, writeDraft } from '../../lib/onboardingDraft';
+import { coachIntensityFromOnboardingOption } from '../../lib/coachIntensity';
 import { buildOnboardingPreview } from '../../lib/onboardingPreview';
 import { OnboardingSignupStep } from './steps/OnboardingSignupStep';
 import { OnboardingScoreIntroStep } from './steps/OnboardingScoreIntroStep';
@@ -365,6 +366,10 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         current_balance: '',
         primary_goal: '',
         other_primary_goal: '',
+        // Coaching style card (gentle/balanced/direct) picked right after
+        // focus — stores the OPTION STRING here; coachIntensityFromOnboardingOption
+        // maps it to the enum column at save time. See lib/coachIntensity.ts.
+        coach_intensity: '',
         currency_code: defaultCurrency.code,
         currency_symbol: defaultCurrency.symbol,
         stretch_horizon_days: 30,
@@ -591,7 +596,12 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 // pre-filled and the walk forward is quick.
                 const savedAge = parseInt(String((draft.data as Record<string, unknown>)?.age ?? ''), 10);
                 const ageOk = Number.isFinite(savedAge) && savedAge >= 13 && savedAge <= 120;
-                const target = ageOk ? idx : Math.min(idx, indexOfStepId(STEPS, 'nickname'));
+                const ageTarget = ageOk ? idx : Math.min(idx, indexOfStepId(STEPS, 'nickname'));
+                // Coaching style was inserted after focus (2026-09-03). A draft
+                // written before it exists sits past the step with no answer —
+                // clamp back so the question is actually asked, not defaulted.
+                const coachAnswered = !!(draft.data as Record<string, unknown>)?.coach_intensity;
+                const target = coachAnswered ? ageTarget : Math.min(ageTarget, indexOfStepId(STEPS, 'coach_style'));
                 setCurrentStepIndex(user ? target : Math.min(target, boundary - 1));
             }
             const savedFormData = draft.data as Record<string, unknown>;
@@ -1641,6 +1651,9 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     income_mode: derivedIncomeMode,
                     manual_wallet_balance: currentBalance,
                     primary_goal,
+                    // Read server-side by gemini-proxy for the AI's tone; an
+                    // unset/'Other'-shaped value falls back to 'balanced'.
+                    coach_intensity: coachIntensityFromOnboardingOption(formData.coach_intensity),
                     currency_code: formData.currency_code,
                     currency_symbol: formData.currency_symbol,
                     // Persist the tax jurisdiction derived from the chosen currency so the
@@ -1897,6 +1910,10 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             Analytics.onboardingCompleted({
                 living_situation: formData.living_situation,
                 primary_goal: formData.primary_goal,
+            });
+            track('onboarding_coach_style_set', {
+                level: coachIntensityFromOnboardingOption(formData.coach_intensity),
+                source: 'onboarding',
             });
             // "You're In" celebration first; its onDone opens the link-card
             // interstitial (then the paywall for free users — handled in the

@@ -67,6 +67,8 @@
     "onboarding_notif_primer": "onboarding",
     "onboarding_ask_atlas": "onboarding",
     "onboarding_atlas_autostart": "onboarding",
+    "coach_style_set": "profile",
+    "onboarding_coach_style_set": "onboarding",
     "onboarding_affordability_autostart": "onboarding",
     "signup_prompt_viewed": "onboarding",
     "signup_method_selected": "onboarding",

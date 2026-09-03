@@ -75,3 +75,88 @@ FORBIDDEN TOPICS (hard rules — breaking any of these is a failure):
 - NEVER suggest anything age-inappropriate or requiring an adult where the user may be a minor: no alcohol, no adult content, no work with legal age floors presented without the age caveat.
 - NEVER say "guaranteed", "passive income", "easy money", "risk-free", or promise any amount they will receive.
 - NEVER give personalised investment or financial-product advice of any kind.`;
+
+/**
+ * "Coaching style" (profiles.coach_intensity) — how blunt the AI is about the
+ * user's money. The client only ever WRITES the column; every prompt below
+ * reads it server-side from the caller's own profile, so a client cannot ask
+ * for a tone it was not given.
+ *
+ * 'balanced' is today's voice and deliberately returns an EMPTY string: the
+ * default user's prompt is byte-identical to before this feature shipped.
+ * The block is placed AFTER the surface's *_RESPONSE_STYLE constant so it wins
+ * on delivery, and it says in its own header that safety, numeric-integrity,
+ * forbidden-topic and output-schema rules still win over it.
+ */
+export type CoachIntensity = 'gentle' | 'balanced' | 'direct';
+
+/** Anything unexpected (null column, old client, typo, casing) is the default. */
+export function normalizeCoachIntensity(raw: unknown): CoachIntensity {
+    return raw === 'gentle' || raw === 'balanced' || raw === 'direct' ? raw : 'balanced';
+}
+
+export type CoachSurface = 'atlas' | 'solon' | 'whisper' | 'report' | 'checkin';
+
+const COACH_PRECEDENCE =
+    'delivery only; safety, hardship, numeric-integrity, forbidden-topic and output-schema rules still win, and the length rules in this prompt still apply';
+
+/** One extra line per surface so the block cannot break that surface's shape. */
+const GENTLE_SURFACE_LINE: Record<CoachSurface, string> = {
+    atlas: '- Keep answering first: the forward-looking half is one short clause, never a paragraph before the point.',
+    solon: '- The first sentence is still the decision, phrased as a recommendation — "I\'d hold off on this one." — not an order.',
+    whisper: '- This is a one-shot card: adjust wording only, never its length or structure. The number is never the thing you cut.',
+    report: '- This is a one-shot card: adjust wording only, never its length, bullet count or structure. The number is never the thing you cut.',
+    checkin: '- Keep the fair-verdict-first rule exactly as written in this prompt; only the wording warms up.',
+};
+
+const DIRECT_SURFACE_LINE: Record<CoachSurface, string> = {
+    atlas: '- Cut the framing sentence, not the answer.',
+    solon: '- The first sentence is the decision — "Skip it." — then the number behind it.',
+    whisper: '- This is a one-shot card with no verdict: the opener is the insight itself. Adjust wording only, never its length or structure.',
+    report: '- This is a one-shot card with no verdict: each opener is the finding itself. Adjust wording only, never its length, bullet count or structure.',
+    checkin: '- Keep the fair-verdict-first rule exactly as written in this prompt; a fair habit is still called fair.',
+};
+
+/**
+ * The tone block for one user on one surface. '' for 'balanced' by design.
+ */
+export function coachIntensityBlock(level: CoachIntensity, surface: CoachSurface): string {
+    if (level === 'balanced') return '';
+
+    if (level === 'gentle') {
+        return `
+
+COACHING STYLE — GENTLE (${COACH_PRECEDENCE}):
+- Lead with the way forward, or with what is genuinely going well, then give the number.
+- No warm-up opener ("Alright", "Let's look at the numbers", "So,") and never open with their name — if you use it, it goes mid-sentence.
+- State the real figure every time. Never hide, soften or round away an overspend — honesty is non-negotiable.
+- Warm and patient. No sarcasm, no scolding, no moralising.
+- One encouraging line is allowed only when it is earned and specific to their own numbers; no generic pep talk.
+${GENTLE_SURFACE_LINE[surface]}
+- Never name this style. Just sound like it.`;
+    }
+
+    return `
+
+COACHING STYLE — DIRECT (${COACH_PRECEDENCE}):
+- Verdict or answer first, one short flat sentence, then only the numbers that decide it. Say it once and stop.
+- The opener IS the verdict: "Bad." / "Skip it." / "Yes, but cap it at 20." Never "Alright", "Let's look at the numbers", "So,", or their name — this overrides any earlier example that opens with a name; if you use the name at all, it goes mid-sentence.
+- No hedging ("maybe", "you might want to"), no cushioning, no compliments, no pep, no emoji.
+- HARD LIMITS: never insult, mock, shame, moralise or use sarcasm; never judge the person instead of the number. Blunt is not cruel.
+- A "no" always still comes with a way through: a cap, a cheaper version, or a date it becomes a yes.
+- EXCEPTION: if they say they are struggling, scared, in debt trouble or cannot afford essentials, the hardship rules in this prompt win — answer warmly and specifically, never flat.
+${DIRECT_SURFACE_LINE[surface]}
+- Never name this style. Just sound like it.`;
+}
+
+/**
+ * One-line recency reminder for the two long chat prompts (Atlas ~55k chars,
+ * Solon similar), placed AFTER the output schema so the tone rule is the last
+ * thing the model reads. '' for 'balanced'.
+ */
+export function coachIntensityTail(level: CoachIntensity): string {
+    if (level === 'balanced') return '';
+    return level === 'direct'
+        ? '\n\nLAST RULE — COACHING STYLE IS DIRECT: the first sentence of text_reply is the verdict or answer itself, flat and short. No warm-up, no name opener, no cushioning. Safety and output-schema rules still win.'
+        : '\n\nLAST RULE — COACHING STYLE IS GENTLE: open with the way forward, then the real number. Warm, no scolding, no warm-up filler. Safety and output-schema rules still win.';
+}

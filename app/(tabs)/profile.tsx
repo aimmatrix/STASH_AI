@@ -34,7 +34,7 @@ import {
 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
-import { ActivityIndicator, Alert, FlatList, InteractionManager, Keyboard, KeyboardAvoidingView, Linking, Modal, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Alert, FlatList, InteractionManager, Keyboard, KeyboardAvoidingView, Linking, Modal, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { Pressable } from '../../components/Pressable';
 import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
@@ -103,7 +103,17 @@ import { shareInvite } from '../../lib/referral';
 import { ReferralStatusCard } from '../../components/referral/ReferralStatusCard';
 import { ReferralGrantedHost } from '../../components/referral/ReferralGrantedHost';
 import { translateUiString } from '../../lib/i18n/translationStore';
-import { Analytics } from '../../lib/analytics';
+import { Analytics, track } from '../../lib/analytics';
+import {
+    COACH_INTENSITY_LABEL,
+    COACH_STYLE_ROW_A11Y_HINT,
+    COACH_STYLE_ROW_HINT,
+    COACH_STYLE_ROW_TITLE,
+    DEFAULT_COACH_INTENSITY,
+    nextCoachIntensity,
+    normalizeCoachIntensity,
+    type CoachIntensity,
+} from '../../lib/coachIntensity';
 import { getBiometricLockEnabled, setBiometricLockEnabled } from '../../lib/biometricPrefs';
 import { fetchHalalPreference, updateHalalPreference } from '../../lib/halalPreference';
 import { LEGAL_URLS } from '../../constants/Legal';
@@ -391,6 +401,10 @@ export default function Profile() {
     // (the dashboard shows the call-or-text sheet each time).
     const [solonMethod, setSolonMethod] = useState<'ask' | SolonContactMethod>('ask');
 
+    // Coaching style — how blunt Atlas/Solon are about the user's money.
+    // Persisted to profiles.coach_intensity, read server-side by gemini-proxy.
+    const [coachIntensity, setCoachIntensity] = useState<CoachIntensity>(DEFAULT_COACH_INTENSITY);
+
     useEffect(() => {
         getShakeEnabled().then(setShakeToLogEnabled);
         getBiometricLockEnabled().then(setBiometricLockEnabledState);
@@ -404,6 +418,34 @@ export default function Profile() {
         setSolonMethod(next);
         void setSolonContactPreference(next === 'ask' ? null : next);
         Haptics.selectionAsync().catch(() => {});
+    };
+
+    // Cycles gentle → balanced → direct → gentle. Optimistic update, then
+    // persist to the server — reverted on failure since gemini-proxy reads
+    // this column directly.
+    const coachSavingRef = useRef(false);
+    const handleCycleCoachIntensity = async () => {
+        if (!user || coachSavingRef.current) return;
+        coachSavingRef.current = true;
+        const previous = coachIntensity;
+        const next = nextCoachIntensity(previous);
+        setCoachIntensity(next);
+        Haptics.selectionAsync().catch(() => {});
+
+        const { error } = await supabase
+            .from('profiles')
+            .update({ coach_intensity: next })
+            .eq('id', user.id);
+
+        coachSavingRef.current = false;
+        if (error) {
+            setCoachIntensity(previous);
+            Alert.alert(translateUiString("Couldn't save your coaching style. Try again."));
+            return;
+        }
+
+        AccessibilityInfo.announceForAccessibility(translateUiString(COACH_INTENSITY_LABEL[next]));
+        track('coach_style_set', { level: next, source: 'settings' });
     };
 
     const handleToggleShake = async (value: boolean) => {
@@ -451,11 +493,12 @@ export default function Profile() {
             if (!user) return;
             const { data } = await supabase
                 .from('profiles')
-                .select('region, currency_code, currency_symbol, income_amount, pay_frequency, pay_day, working_days_only, stretch_horizon_days, next_payday, income_pay_type, hourly_rate, average_weekly_hours, hours_prompt_enabled')
+                .select('region, currency_code, currency_symbol, income_amount, pay_frequency, pay_day, working_days_only, stretch_horizon_days, next_payday, income_pay_type, hourly_rate, average_weekly_hours, hours_prompt_enabled, coach_intensity')
                 .eq('id', user.id)
                 .single();
 
             if (data) {
+                setCoachIntensity(normalizeCoachIntensity((data as any).coach_intensity));
                 setRegion(data.region || '');
                 setCurrencyCode(data.currency_code || '');
                 setCurrencySymbol(data.currency_symbol || '$');
@@ -2557,6 +2600,26 @@ export default function Profile() {
                         </View>
                         <Text style={styles.solonMethodValue}>
                             {solonMethod === 'ask' ? 'Ask each time' : solonMethod === 'call' ? 'Call Solon' : 'Text Atlas'}
+                        </Text>
+                    </Pressable>
+
+                    <Pressable
+                        style={styles.toggleRow}
+                        onPress={handleCycleCoachIntensity}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${translateUiString(COACH_STYLE_ROW_TITLE)}: ${translateUiString(COACH_INTENSITY_LABEL[coachIntensity])}`}
+                        accessibilityHint={translateUiString(COACH_STYLE_ROW_A11Y_HINT)}
+                        accessibilityValue={{ text: translateUiString(COACH_INTENSITY_LABEL[coachIntensity]) }}
+                    >
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.toggleLabel}>{COACH_STYLE_ROW_TITLE}</Text>
+                            <Text style={styles.toggleHint}>
+                                {COACH_STYLE_ROW_HINT}
+                            </Text>
+                        </View>
+                        <Text style={styles.solonMethodValue}>
+                            {COACH_INTENSITY_LABEL[coachIntensity]}
                         </Text>
                     </Pressable>
 

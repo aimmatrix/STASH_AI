@@ -11,7 +11,8 @@
 // duplicated here.
 //
 // The onboarding language-step subtitle changed from "Seven quick
-// questions…" to "Five quick questions…" — that key is included here as a
+// questions…" to "Five quick questions…" (now "Six quick questions…" since the
+// coaching-style step, 2026-09-03) — that key is included here as a
 // NEW source string. The old "Seven quick questions — no account needed
 // yet. We’ll show you your number first." key still lives, untouched, in
 // feedbackStrings.ts; it is now dead (no component renders that English text
@@ -52,7 +53,7 @@ export const ONBOARDING_CLARITY_TRANSLATIONS: Partial<Record<LanguageCode, Recor
     "Username is too long": "اسم المستخدم طويل جدًا",
     "Usernames use letters, numbers and underscores": "أسماء المستخدمين تستخدم حروفًا وأرقامًا وشرطات سفلية",
     "Fill this in to continue": "املأ هذا الحقل للمتابعة",
-    "Five quick questions — no account needed yet. We’ll show you your number first.": "خمسة أسئلة سريعة — لا حاجة لحساب بعد. سنُريك رقمك أولًا.",
+    "Six quick questions — no account needed yet. We’ll show you your number first.": "ستة أسئلة سريعة — لا حاجة لحساب بعد. سنُريك رقمك أولًا.",
   },
   "de": {
     "Let’s go": "Los geht's",
@@ -85,7 +86,7 @@ export const ONBOARDING_CLARITY_TRANSLATIONS: Partial<Record<LanguageCode, Recor
     "Username is too long": "Der Benutzername ist zu lang",
     "Usernames use letters, numbers and underscores": "Benutzernamen bestehen aus Buchstaben, Zahlen und Unterstrichen",
     "Fill this in to continue": "Fülle dies aus, um fortzufahren",
-    "Five quick questions — no account needed yet. We’ll show you your number first.": "Fünf kurze Fragen — noch kein Konto nötig. Wir zeigen dir zuerst deine Zahl.",
+    "Six quick questions — no account needed yet. We’ll show you your number first.": "Sechs kurze Fragen — noch kein Konto nötig. Wir zeigen dir zuerst deine Zahl.",
   },
   "fr": {
     "Let’s go": "C'est parti",
@@ -118,7 +119,7 @@ export const ONBOARDING_CLARITY_TRANSLATIONS: Partial<Record<LanguageCode, Recor
     "Username is too long": "Le nom d'utilisateur est trop long",
     "Usernames use letters, numbers and underscores": "Les noms d'utilisateur utilisent des lettres, des chiffres et des tirets bas",
     "Fill this in to continue": "Remplissez ce champ pour continuer",
-    "Five quick questions — no account needed yet. We’ll show you your number first.": "Cinq questions rapides — pas besoin de compte pour l'instant. Nous vous montrerons d'abord votre chiffre.",
+    "Six quick questions — no account needed yet. We’ll show you your number first.": "Six questions rapides — pas besoin de compte pour l'instant. Nous vous montrerons d'abord votre chiffre.",
   },
   "es": {
     "Let’s go": "Vamos",
@@ -151,7 +152,7 @@ export const ONBOARDING_CLARITY_TRANSLATIONS: Partial<Record<LanguageCode, Recor
     "Username is too long": "El nombre de usuario es demasiado largo",
     "Usernames use letters, numbers and underscores": "Los nombres de usuario usan letras, números y guiones bajos",
     "Fill this in to continue": "Rellena esto para continuar",
-    "Five quick questions — no account needed yet. We’ll show you your number first.": "Cinco preguntas rápidas — de momento no necesitas cuenta. Primero te mostramos tu número.",
+    "Six quick questions — no account needed yet. We’ll show you your number first.": "Seis preguntas rápidas — de momento no necesitas cuenta. Primero te mostramos tu número.",
   },
   "it": {
     "Let’s go": "Andiamo",
@@ -184,7 +185,7 @@ export const ONBOARDING_CLARITY_TRANSLATIONS: Partial<Record<LanguageCode, Recor
     "Username is too long": "Il nome utente è troppo lungo",
     "Usernames use letters, numbers and underscores": "I nomi utente usano lettere, numeri e trattini bassi",
     "Fill this in to continue": "Compila questo campo per continuare",
-    "Five quick questions — no account needed yet. We’ll show you your number first.": "Cinque domande veloci — per ora non serve un account. Ti mostriamo prima il tuo numero.",
+    "Six quick questions — no account needed yet. We’ll show you your number first.": "Sei domande veloci — per ora non serve un account. Ti mostriamo prima il tuo numero.",
   },
   "nl": {
     "Let’s go": "Aan de slag",
@@ -217,7 +218,7 @@ export const ONBOARDING_CLARITY_TRANSLATIONS: Partial<Record<LanguageCode, Recor
     "Username is too long": "De gebruikersnaam is te lang",
     "Usernames use letters, numbers and underscores": "Gebruikersnamen bestaan uit letters, cijfers en underscores",
     "Fill this in to continue": "Vul dit in om door te gaan",
-    "Five quick questions — no account needed yet. We’ll show you your number first.": "Vijf korte vragen — nog geen account nodig. We laten je eerst je cijfer zien.",
+    "Six quick questions — no account needed yet. We’ll show you your number first.": "Zes korte vragen — nog geen account nodig. We laten je eerst je cijfer zien.",
   },
   "tr": {
     "Let’s go": "Hadi başlayalım",
@@ -250,6 +251,6 @@ export const ONBOARDING_CLARITY_TRANSLATIONS: Partial<Record<LanguageCode, Recor
     "Username is too long": "Kullanıcı adı çok uzun",
     "Usernames use letters, numbers and underscores": "Kullanıcı adları harf, rakam ve alt çizgi içerir",
     "Fill this in to continue": "Devam etmek için bunu doldur",
-    "Five quick questions — no account needed yet. We’ll show you your number first.": "Beş hızlı soru — henüz hesaba gerek yok. Önce sana sayını göstereceğiz.",
+    "Six quick questions — no account needed yet. We’ll show you your number first.": "Altı hızlı soru — henüz hesaba gerek yok. Önce sana sayını göstereceğiz.",
   },
 };

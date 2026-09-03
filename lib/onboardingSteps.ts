@@ -12,6 +12,11 @@
 // without this silently disables the button forever).
 
 import type { IncomeSource } from './incomeMode';
+import {
+    COACH_STYLE_STEP_OPTIONS,
+    COACH_STYLE_STEP_SUBTITLE,
+    COACH_STYLE_STEP_TITLE,
+} from './coachIntensity';
 
 export type StepPhase = 'pre_auth' | 'post_auth';
 
@@ -70,7 +75,7 @@ export function buildOnboardingSteps(ctx: {
             id: 'language',
             phase: 'pre_auth',
             title: 'Choose your language',
-            subtitle: 'Five quick questions — no account needed yet. We’ll show you your number first.',
+            subtitle: 'Six quick questions — no account needed yet. We’ll show you your number first.',
             type: 'language_select',
             cta: 'Continue',
         },
@@ -101,6 +106,23 @@ export function buildOnboardingSteps(ctx: {
                 'Clear debt or an overdraft',
                 'Just see where it goes',
             ],
+        },
+        {
+            // Coaching style (user interviews 2026-09-03): responses split
+            // hard on brutal-vs-gentle accountability, so let the user pick
+            // rather than guessing. Asked right after focus — "what to fix,
+            // then how to be told about it" — while nickname/age still sit
+            // ahead. Stored on profiles.coach_intensity, read server-side by
+            // gemini-proxy; 'balanced' is the no-answer default there, so a
+            // skip (or a pre-this-step draft) never breaks the AI's tone.
+            id: 'coach_style',
+            field: 'coach_intensity',
+            phase: 'pre_auth',
+            title: COACH_STYLE_STEP_TITLE,
+            subtitle: COACH_STYLE_STEP_SUBTITLE,
+            type: 'card_selection',
+            question: true,
+            options: [...COACH_STYLE_STEP_OPTIONS],
         },
         {
             // Name moved BEFORE the wall (user feedback 2026-08-27, item 5):

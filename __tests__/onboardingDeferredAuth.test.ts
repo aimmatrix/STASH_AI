@@ -25,6 +25,7 @@ import {
     writeDraft,
 } from '../lib/onboardingDraft';
 import { buildOnboardingSteps, questionProgress } from '../lib/onboardingSteps';
+import { coachIntensityFromOnboardingOption } from '../lib/coachIntensity';
 
 const read = (...segments: string[]) =>
     readFileSync(join(__dirname, '..', ...segments), 'utf8');
@@ -159,16 +160,16 @@ describe('phase A stays offline', () => {
 // ---------------------------------------------------------------------------
 // 4. NEXT-STEP CLARITY (2026-09-01) — every step names its own CTA and the
 //    "N of M" counter only ever counts the steps that ask a question, so the
-//    language step's "Five quick questions" promise stays true.
+//    language step's "Six quick questions" promise stays true.
 // ---------------------------------------------------------------------------
 describe('next-step clarity contract', () => {
     const steps = buildOnboardingSteps({ incomeSources: [], hasSession: false });
     const qp = questionProgress;
 
-    it('counts exactly five question steps, in order', () => {
+    it('counts exactly six question steps, in order', () => {
         const questions = steps.filter((s) => s.question).map((s) => s.id);
-        expect(questions).toEqual(['focus', 'nickname', 'money_sources', 'income_details', 'standing']);
-        expect(steps[0].subtitle).toMatch(/^Five quick questions/);
+        expect(questions).toEqual(['focus', 'coach_style', 'nickname', 'money_sources', 'income_details', 'standing']);
+        expect(steps[0].subtitle).toMatch(/^Six quick questions/);
     });
 
     it('questionProgress is null on hook/reveal/wall steps and 1-based on questions', () => {
@@ -177,8 +178,20 @@ describe('next-step clarity contract', () => {
         expect(qp(steps, idx('score_intro'))).toBeNull();
         expect(qp(steps, idx('reveal'))).toBeNull();
         expect(qp(steps, idx('signup'))).toBeNull();
-        expect(qp(steps, idx('focus'))).toEqual({ current: 1, total: 5 });
-        expect(qp(steps, idx('standing'))).toEqual({ current: 5, total: 5 });
+        expect(qp(steps, idx('focus'))).toEqual({ current: 1, total: 6 });
+        expect(qp(steps, idx('standing'))).toEqual({ current: 6, total: 6 });
+    });
+
+    it('coach_style sits immediately after focus, pre-auth, and round-trips through coachIntensityFromOnboardingOption', () => {
+        const idx = (id: string) => steps.findIndex((s) => s.id === id);
+        const coachStyle = steps[idx('coach_style')];
+        expect(idx('coach_style')).toBe(idx('focus') + 1);
+        expect(coachStyle.phase).toBe('pre_auth');
+        expect(coachStyle.type).toBe('card_selection');
+        expect(coachStyle.question).toBe(true);
+        expect(coachStyle.field).toBe('coach_intensity');
+        const mapped = (coachStyle.options ?? []).map((o) => coachIntensityFromOnboardingOption(o));
+        expect(mapped).toEqual(['gentle', 'balanced', 'direct']);
     });
 
     it('the steps that lead somewhere surprising name the destination', () => {
@@ -222,8 +235,10 @@ describe('statement-first contract', () => {
         expect(s.question).toBeUndefined();
         expect(s.cta).toBe('Skip for now');
         expect(questionProgress(without, idx(without, 'statement'))).toBeNull();
-        // Still five questions — the promise on the language step holds.
-        expect(without.filter((q) => q.question)).toHaveLength(5);
+        // Still six questions — the language step's "Six quick questions"
+        // promise now undercounts by one; that copy is a follow-up, not this
+        // step list (coach_style added 2026-09-03).
+        expect(without.filter((q) => q.question)).toHaveLength(6);
     });
 
     it('with a statement attached the standing step only asks for living situation and rent', () => {

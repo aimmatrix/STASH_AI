@@ -9,6 +9,19 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    // Coaching style (gentle / balanced / direct) — 2026-09-03
+    "Gentle": "لطيف",
+    "Balanced": "متوازن",
+    "Direct": "مباشر",
+    "Tap to switch between gentle, balanced and direct.": "اضغط للتبديل بين لطيف ومتوازن ومباشر.",
+    "Coaching style": "أسلوب التوجيه",
+    "How blunt Atlas and Solon are about your money. Same honest numbers — only the delivery changes.": "مدى صراحة أطلس وسولون بشأن أموالك. نفس الأرقام الصادقة — يتغيّر فقط أسلوب الطرح.",
+    "How should we talk to you about money?": "كيف تريدنا أن نتحدث معك عن أموالك؟",
+    "Same honest numbers either way — this only changes the delivery. Change it any time in settings.": "نفس الأرقام الصادقة في الحالتين — هذا يغيّر فقط طريقة الطرح. يمكنك تغييره في أي وقت من الإعدادات.",
+    "Gentle — encourage me first, then the numbers": "لطيف — شجّعني أولاً، ثم أعطني الأرقام",
+    "Balanced — straight, but kind": "متوازن — صريح، لكن لطيف",
+    "Direct — no cushioning, just the verdict": "مباشر — بلا تلطيف، فقط الحكم",
+    "Couldn't save your coaching style. Try again.": "تعذّر حفظ أسلوب التوجيه الخاص بك. حاول مرة أخرى.",
     // UK tax year rolled 2025/26 -> 2026/27 (2026-09-02)
     "Estimate your take-home from gross income — Income Tax, NI, student loan, 2026/27 bands.": "قدّر الراتب الصافي من الدخل الإجمالي — ضريبة الدخل، التأمين الوطني، قروض الطلاب، فئات 2026/27.",
     "2026/27 ESTIMATE": "تقدير 2026/27",
@@ -2636,6 +2649,19 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Ask the tax AI assistant — unlock with Stash Pro": "اسأل مساعد الذكاء الاصطناعي الضريبي — افتحه مع Stash Pro",
   },
   "de": {
+    // Coaching style (gentle / balanced / direct) — 2026-09-03
+    "Gentle": "Sanft",
+    "Balanced": "Ausgewogen",
+    "Direct": "Direkt",
+    "Tap to switch between gentle, balanced and direct.": "Tippen, um zwischen Sanft, Ausgewogen und Direkt zu wechseln.",
+    "Coaching style": "Coaching-Stil",
+    "How blunt Atlas and Solon are about your money. Same honest numbers — only the delivery changes.": "Wie direkt Atlas und Solon über dein Geld sprechen. Gleiche ehrliche Zahlen — nur die Art der Vermittlung ändert sich.",
+    "How should we talk to you about money?": "Wie sollen wir mit dir über Geld sprechen?",
+    "Same honest numbers either way — this only changes the delivery. Change it any time in settings.": "So oder so die gleichen ehrlichen Zahlen — nur die Art der Vermittlung ändert sich. Du kannst das jederzeit in den Einstellungen ändern.",
+    "Gentle — encourage me first, then the numbers": "Sanft — ermutige mich zuerst, dann die Zahlen",
+    "Balanced — straight, but kind": "Ausgewogen — direkt, aber freundlich",
+    "Direct — no cushioning, just the verdict": "Direkt — keine Schonung, nur das Urteil",
+    "Couldn't save your coaching style. Try again.": "Dein Coaching-Stil konnte nicht gespeichert werden. Versuch es erneut.",
     // UK tax year rolled 2025/26 -> 2026/27 (2026-09-02)
     "Estimate your take-home from gross income — Income Tax, NI, student loan, 2026/27 bands.": "Schätze dein Nettoeinkommen aus dem Bruttoeinkommen – Einkommensteuer, Versicherungsbeitrag, Studentendarlehen, 2026/27-Steuersätze.",
     "2026/27 ESTIMATE": "2026/27 SCHÄTZUNG",
@@ -5268,6 +5294,19 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Ask the tax AI assistant — unlock with Stash Pro": "Den Steuer-KI-Assistenten fragen — mit Stash Pro freischalten",
   },
   "fr": {
+    // Coaching style (gentle / balanced / direct) — 2026-09-03
+    "Gentle": "Doux",
+    "Balanced": "Équilibré",
+    "Direct": "Franc",
+    "Tap to switch between gentle, balanced and direct.": "Appuie pour passer de Doux à Équilibré ou Franc.",
+    "Coaching style": "Style de coaching",
+    "How blunt Atlas and Solon are about your money. Same honest numbers — only the delivery changes.": "À quel point Atlas et Solon sont francs sur ton argent. Mêmes chiffres honnêtes — seule la façon de les annoncer change.",
+    "How should we talk to you about money?": "Comment veux-tu qu'on te parle d'argent ?",
+    "Same honest numbers either way — this only changes the delivery. Change it any time in settings.": "Mêmes chiffres honnêtes dans tous les cas — seule la façon de les annoncer change. Modifiable à tout moment dans les réglages.",
+    "Gentle — encourage me first, then the numbers": "Doux — encourage-moi d'abord, puis les chiffres",
+    "Balanced — straight, but kind": "Équilibré — franc, mais bienveillant",
+    "Direct — no cushioning, just the verdict": "Franc — sans ménagement, juste le verdict",
+    "Couldn't save your coaching style. Try again.": "Impossible d'enregistrer ton style de coaching. Réessaie.",
     // UK tax year rolled 2025/26 -> 2026/27 (2026-09-02)
     "Estimate your take-home from gross income — Income Tax, NI, student loan, 2026/27 bands.": "Estimez votre revenu net à partir du revenu brut — Impôt sur le revenu, cotisations sociales, prêt étudiant, tranches 2026/27.",
     "2026/27 ESTIMATE": "ESTIMATION 2026/27",
@@ -7901,6 +7940,19 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Ask the tax AI assistant — unlock with Stash Pro": "Demander à l’assistant IA fiscal — débloquer avec Stash Pro",
   },
   "es": {
+    // Coaching style (gentle / balanced / direct) — 2026-09-03
+    "Gentle": "Suave",
+    "Balanced": "Equilibrado",
+    "Direct": "Directo",
+    "Tap to switch between gentle, balanced and direct.": "Toca para cambiar entre Suave, Equilibrado y Directo.",
+    "Coaching style": "Estilo de coaching",
+    "How blunt Atlas and Solon are about your money. Same honest numbers — only the delivery changes.": "Lo directos que son Atlas y Solon sobre tu dinero. Mismos números honestos — solo cambia la forma de decirlo.",
+    "How should we talk to you about money?": "¿Cómo quieres que te hablemos de dinero?",
+    "Same honest numbers either way — this only changes the delivery. Change it any time in settings.": "Los mismos números honestos en ambos casos — esto solo cambia la forma de decirlo. Cámbialo cuando quieras en ajustes.",
+    "Gentle — encourage me first, then the numbers": "Suave — anímame primero, luego los números",
+    "Balanced — straight, but kind": "Equilibrado — directo, pero amable",
+    "Direct — no cushioning, just the verdict": "Directo — sin suavizarlo, solo el veredicto",
+    "Couldn't save your coaching style. Try again.": "No se pudo guardar tu estilo de coaching. Inténtalo de nuevo.",
     // UK tax year rolled 2025/26 -> 2026/27 (2026-09-02)
     "Estimate your take-home from gross income — Income Tax, NI, student loan, 2026/27 bands.": "Estima tu ingreso neto del ingreso bruto — Impuesto sobre la Renta, NI, préstamo para estudiantes, bandas 2026/27.",
     "2026/27 ESTIMATE": "ESTIMACIÓN 2026/27",
@@ -10534,6 +10586,19 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Ask the tax AI assistant — unlock with Stash Pro": "Pregunta al asistente de IA fiscal — desbloquéalo con Stash Pro",
   },
   "it": {
+    // Coaching style (gentle / balanced / direct) — 2026-09-03
+    "Gentle": "Gentile",
+    "Balanced": "Equilibrato",
+    "Direct": "Diretto",
+    "Tap to switch between gentle, balanced and direct.": "Tocca per passare tra Gentile, Equilibrato e Diretto.",
+    "Coaching style": "Stile di coaching",
+    "How blunt Atlas and Solon are about your money. Same honest numbers — only the delivery changes.": "Quanto sono diretti Atlas e Solon riguardo ai tuoi soldi. Stessi numeri onesti — cambia solo il modo di dirlo.",
+    "How should we talk to you about money?": "Come vuoi che ti parliamo di soldi?",
+    "Same honest numbers either way — this only changes the delivery. Change it any time in settings.": "Stessi numeri onesti in entrambi i casi — cambia solo il modo di dirlo. Puoi modificarlo quando vuoi nelle impostazioni.",
+    "Gentle — encourage me first, then the numbers": "Gentile — incoraggiami prima, poi i numeri",
+    "Balanced — straight, but kind": "Equilibrato — diretto, ma gentile",
+    "Direct — no cushioning, just the verdict": "Diretto — senza addolcire, solo il verdetto",
+    "Couldn't save your coaching style. Try again.": "Non è stato possibile salvare il tuo stile di coaching. Riprova.",
     // UK tax year rolled 2025/26 -> 2026/27 (2026-09-02)
     "Estimate your take-home from gross income — Income Tax, NI, student loan, 2026/27 bands.": "Stima il tuo netto dal reddito lordo — Imposta sul reddito, NI, prestito studentesco, fasce 2026/27.",
     "2026/27 ESTIMATE": "STIMA 2026/27",
@@ -13166,6 +13231,19 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Ask the tax AI assistant — unlock with Stash Pro": "Chiedi all’assistente IA fiscale — sbloccalo con Stash Pro",
   },
   "nl": {
+    // Coaching style (gentle / balanced / direct) — 2026-09-03
+    "Gentle": "Zacht",
+    "Balanced": "Gebalanceerd",
+    "Direct": "Bot",
+    "Tap to switch between gentle, balanced and direct.": "Tik om te wisselen tussen Zacht, Gebalanceerd en Bot.",
+    "Coaching style": "Coachingstijl",
+    "How blunt Atlas and Solon are about your money. Same honest numbers — only the delivery changes.": "Hoe bot Atlas en Solon zijn over je geld. Dezelfde eerlijke cijfers — alleen de manier waarop verandert.",
+    "How should we talk to you about money?": "Hoe moeten we met je over geld praten?",
+    "Same honest numbers either way — this only changes the delivery. Change it any time in settings.": "Sowieso dezelfde eerlijke cijfers — dit verandert alleen de manier waarop. Wijzig het altijd in instellingen.",
+    "Gentle — encourage me first, then the numbers": "Zacht — moedig me eerst aan, dan de cijfers",
+    "Balanced — straight, but kind": "Gebalanceerd — direct, maar vriendelijk",
+    "Direct — no cushioning, just the verdict": "Bot — geen opsmuk, gewoon het oordeel",
+    "Couldn't save your coaching style. Try again.": "Kon je coachingstijl niet opslaan. Probeer het opnieuw.",
     // UK tax year rolled 2025/26 -> 2026/27 (2026-09-02)
     "Estimate your take-home from gross income — Income Tax, NI, student loan, 2026/27 bands.": "Schat je netto-inkomsten van bruto-inkomen — Inkomstenbelasting, NI, studieleninglening, 2026/27-bands.",
     "2026/27 ESTIMATE": "2026/27 SCHATTING",
@@ -15799,6 +15877,19 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Ask the tax AI assistant — unlock with Stash Pro": "Vraag de belasting-AI-assistent — ontgrendel met Stash Pro",
   },
   "tr": {
+    // Coaching style (gentle / balanced / direct) — 2026-09-03
+    "Gentle": "Yumuşak",
+    "Balanced": "Dengeli",
+    "Direct": "Doğrudan",
+    "Tap to switch between gentle, balanced and direct.": "Yumuşak, Dengeli ve Doğrudan arasında geçiş yapmak için dokun.",
+    "Coaching style": "Koçluk tarzı",
+    "How blunt Atlas and Solon are about your money. Same honest numbers — only the delivery changes.": "Atlas ve Solon'un paran hakkında ne kadar açık sözlü olduğu. Aynı dürüst rakamlar — sadece anlatım şekli değişir.",
+    "How should we talk to you about money?": "Para hakkında seninle nasıl konuşmalıyız?",
+    "Same honest numbers either way — this only changes the delivery. Change it any time in settings.": "Her durumda aynı dürüst rakamlar — bu sadece anlatım şeklini değiştirir. İstediğin zaman ayarlardan değiştirebilirsin.",
+    "Gentle — encourage me first, then the numbers": "Yumuşak — önce beni cesaretlendir, sonra rakamları söyle",
+    "Balanced — straight, but kind": "Dengeli — açık ama nazik",
+    "Direct — no cushioning, just the verdict": "Doğrudan — yumuşatmadan, direkt sonucu söyle",
+    "Couldn't save your coaching style. Try again.": "Koçluk tarzın kaydedilemedi. Tekrar dene.",
     // UK tax year rolled 2025/26 -> 2026/27 (2026-09-02)
     "Estimate your take-home from gross income — Income Tax, NI, student loan, 2026/27 bands.": "Brüt gelirden eve götürülebilecek maaşı tahmin edin — Gelir Vergisi, NI, öğrenci kredisi, 2026/27 dilimler.",
     "2026/27 ESTIMATE": "2026/27 TAHMİNİ",
