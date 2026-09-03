@@ -14,8 +14,10 @@
  *     audit.tsx never caches the card.
  *   - generateAIInsights: non-402 failures still console.error + return
  *     the generic "Thinking…" fallback.
- *   - getUkTaxChatResponse / getRegionTaxChatResponse: 402 → Pro-specific
- *     reply, not the misleading "check your connection" fallback.
+ *   - getRegionTaxChatResponse: 402 → Pro-specific reply, not the misleading
+ *     "check your connection" fallback. This is now the ONLY tax chat client —
+ *     the UK used to have a parallel getUkTaxChatResponse/uk_tax_chat path, and
+ *     the GB case is covered here through GB_CHAT_MODEL.
  */
 
 jest.mock('../lib/functionAuth', () => ({
@@ -43,8 +45,8 @@ jest.mock('expo-calendar', () => ({
 }));
 
 import { generateAIInsights } from '../lib/gemini_v2';
-import { getUkTaxChatResponse } from '../lib/tax/ukTaxChat';
 import { getRegionTaxChatResponse } from '../lib/tax/regions/chat';
+import { GB_CHAT_MODEL } from '../lib/tax/regions/data/gb';
 import type { RegionTaxModel } from '../lib/tax/regions/types';
 import { invokeAuthedFunction } from '../lib/functionAuth';
 
@@ -117,10 +119,14 @@ describe('PRO_REQUIRED classification across Pro-gated AI wrappers', () => {
     });
 
     describe('tax chat wrappers', () => {
-        it('uk_tax_chat: 402 → Pro-specific reply, not the connection fallback', async () => {
+        it('tax_chat (GB): 402 → Pro-specific reply, not the connection fallback', async () => {
             pro402();
 
-            const result = await getUkTaxChatResponse([], 'How much is my personal allowance?');
+            const result = await getRegionTaxChatResponse(
+                GB_CHAT_MODEL,
+                [],
+                'How much is my personal allowance?',
+            );
 
             expect(result.reply).toContain('Stash Pro');
             expect(result.reply).not.toMatch(/connection/i);

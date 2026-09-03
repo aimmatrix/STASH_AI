@@ -1,6 +1,7 @@
 import { SUPPORTED_CURRENCIES, CURRENCY_TO_REGION_CODE, regionCodeForCurrency } from '../../../../constants/Currencies';
 import { calculateRegionTax } from '../engine';
 import { AE_TAX } from '../data/ae';
+import { AU_TAX } from '../data/au';
 import { CA_TAX } from '../data/ca';
 import { DE_TAX } from '../data/de';
 import { ES_TAX } from '../data/es';
@@ -92,6 +93,23 @@ describe('region tax engine', () => {
     });
   });
 
+  // ── Australia (resident rates + LITO + Medicare levy, 2026–27) ──────────
+  describe('Australia', () => {
+    it('computes resident income tax and Medicare levy at A$100,000', () => {
+      const r = takeHome(AU_TAX, 100_000);
+      expect(r.incomeTax).toBeCloseTo(20_520, 2);
+      expect(r.totalContributions).toBeCloseTo(2_000, 0);
+      expect(r.takeHome).toBeCloseTo(77_480, 0);
+    });
+
+    it('applies the LITO and low-income Medicare phase-in', () => {
+      const r = takeHome(AU_TAX, 30_000);
+      expect(r.creditsApplied).toBe(700);
+      expect(r.incomeTax).toBe(1_070);
+      expect(r.totalContributions).toBeCloseTo(198.9, 2);
+    });
+  });
+
   // ── Ireland (income tax + USC + PRSI, single PAYE, 2026) ─────────────────────
   describe('Ireland', () => {
     it('computes income tax (after credits), PRSI and USC at €50,000', () => {
@@ -113,15 +131,16 @@ describe('region tax engine', () => {
     });
   });
 
-  // ── Netherlands (Box 1, below AOW, 2025) ─────────────────────────────────────
+  // ── Netherlands (Box 1, below AOW, 2026) ─────────────────────────────────────
   describe('Netherlands', () => {
     it('applies the combined first-bracket rate and tapered credits at €50,000', () => {
       const r = takeHome(NL_TAX, 50_000);
-      // 35.82%·38,441 + 37.48%·11,559 = 18,101.88 before credits
-      // credits: algemene 1,699.59 + arbeids 5,147.92 = 6,847.51
-      expect(r.incomeTax).toBeCloseTo(11_254.37, 0);
+      // 2026: 35.75%·38,883 (=13,900.67) + 37.56%·11,117 (=4,175.55) = 18,076.22 before credits
+      // credits: algemene 3,115 − 6.398%·20,264 = 1,818.51
+      //          arbeids  5,685 − 6.510%·4,408  = 5,398.04  → 7,216.55 total
+      expect(r.incomeTax).toBeCloseTo(10_859.67, 0);
       expect(r.totalContributions).toBe(0); // NI is inside the bracket; Zvw employer-paid
-      expect(r.takeHome).toBeCloseTo(38_745.63, 0);
+      expect(r.takeHome).toBeCloseTo(39_140.33, 0);
     });
   });
 
@@ -185,9 +204,12 @@ describe('region tax engine', () => {
       ['France €30k', FR_TAX, 30_000, 787.42, 6_252.08, 22_960.5],
       ['France €40k', FR_TAX, 40_000, 1_966.69, 8_336.1, 29_697.21],
       ['France €60k', FR_TAX, 60_000, 6_423.3, 12_378.78, 41_197.92],
-      ['Spain €30k', ES_TAX, 30_000, 4_927.8, 1_944, 23_128.2],
-      ['Spain €45k', ES_TAX, 45_000, 9_478.08, 2_916, 32_605.92],
-      ['Spain €70k', ES_TAX, 70_000, 18_729.07, 3_817.63, 47_453.3],
+      // Spain 2026: employee social security is 6.50% (MEI 0.13% → 0.15%), ceiling €61,214.40.
+      ['Spain €30k', ES_TAX, 30_000, 4_926, 1_950, 23_124],
+      ['Spain €45k', ES_TAX, 45_000, 9_474.75, 2_925, 32_600.25],
+      // 3,978.94, not .93: 6.50% of the €61,214.40 ceiling = 3,978.936, rounded
+      // ONCE on the total rather than across the four contribution lines.
+      ['Spain €70k', ES_TAX, 70_000, 18_656.48, 3_978.94, 47_364.58],
       ['Italy €20k', IT_TAX, 20_000, 1_366.7, 1_838, 16_795.3],
       ['Italy €30k', IT_TAX, 30_000, 3_286.6, 2_757, 23_956.4],
       ['Italy €45k', IT_TAX, 45_000, 9_892.16, 4_135.5, 30_972.34],
@@ -199,6 +221,67 @@ describe('region tax engine', () => {
       expect(r.totalContributions).toBeCloseTo(contrib, 0);
       expect(r.takeHome).toBeCloseTo(net, 0);
     });
+  });
+
+  // ── Override models must still produce a reconcilable breakdown ─────────────
+  describe('incomeTaxOverride band breakdown', () => {
+    it('Spain €70,000: the bands sum to the income tax actually charged', () => {
+      const r = takeHome(ES_TAX, 70_000);
+
+      // The formula nets employee SS + €2,000 gastos off the base, so the bands
+      // must be summed on ~€64,021, not on the €70,000 gross. Before this fix the
+      // breakdown summed to €22,401.50 against a stated €19,710.98 of tax.
+      const summed = r.bandBreakdown.reduce((sum, b) => sum + b.amount, 0);
+      expect(r.incomeTaxBeforeCredits).toBeCloseTo(19_710.98, 2);
+      expect(summed).toBeCloseTo(r.incomeTaxBeforeCredits, 1);
+      expect(summed).not.toBeCloseTo(22_401.5, 1);
+
+      // ...and the stated income tax is that total less the personal minimum
+      // delivered at the 19% bottom rate (barème(€5,550) = €1,054.50).
+      expect(r.creditsApplied).toBeCloseTo(1_054.5, 2);
+      expect(r.incomeTax).toBeCloseTo(summed - r.creditsApplied, 1);
+
+      // The top band the breakdown reaches is the 45% one, on the real base.
+      const top = r.bandBreakdown.filter((b) => b.taxable > 0).at(-1)!;
+      expect(top.rate).toBe(0.45);
+      expect(top.taxable).toBeCloseTo(4_021.06, 1);
+    });
+
+    it.each(ALL_REGION_MODELS.filter((m) => m.incomeTaxOverride).map((m) => [m.code, m] as const))(
+      '%s breakdown reconciles to incomeTaxBeforeCredits at several incomes',
+      (_code, model) => {
+        for (const gross of [0, 12_000, 30_000, 75_000, 200_000]) {
+          const r = calculateRegionTax({ model, grossAnnual: gross });
+          const summed = r.bandBreakdown.reduce((sum, b) => sum + b.amount, 0);
+          expect(summed).toBeCloseTo(r.incomeTaxBeforeCredits, 1);
+        }
+      },
+    );
+  });
+
+  // ── Contribution totals round once, not per line ────────────────────────────
+  describe('contribution rounding', () => {
+    it('Spain €70,000: 6.50% of the ceiling totals €3,978.94, not €3,978.93', () => {
+      const r = takeHome(ES_TAX, 70_000);
+      expect(r.totalContributions).toBe(3_978.94);
+      // Each displayed line is still rounded, and those DO sum to a cent less —
+      // which is exactly why the total is computed from the raw amounts.
+      const summedRows = r.contributions.reduce((sum, c) => sum + c.amount, 0);
+      expect(Math.abs(summedRows - r.totalContributions)).toBeLessThanOrEqual(0.01);
+    });
+
+    it.each(ALL_REGION_MODELS.map((m) => [m.code, m] as const))(
+      '%s total never drifts more than a rounding unit from its rows',
+      (_code, model) => {
+        for (const gross of [25_000, 60_000, 150_000]) {
+          const r = calculateRegionTax({ model, grossAnnual: gross });
+          const summedRows = r.contributions.reduce((sum, c) => sum + c.amount, 0);
+          expect(Math.abs(summedRows - r.totalContributions)).toBeLessThanOrEqual(
+            0.01 * Math.max(1, model.contributions.length),
+          );
+        }
+      },
+    );
   });
 
   // ── Jurisdiction resolution ──────────────────────────────────────────────────
@@ -234,7 +317,7 @@ describe('region tax engine', () => {
   describe('currency → tax region mapping', () => {
     it('maps every supported currency to a unique region code', () => {
       expect(CURRENCY_TO_REGION_CODE).toEqual({
-        GBP: 'GB', EUR: 'EU', USD: 'US', CAD: 'CA', NGN: 'NG', AED: 'AE', TRY: 'TR', OMR: 'OM',
+        GBP: 'GB', EUR: 'EU', USD: 'US', CAD: 'CA', AUD: 'AU', NGN: 'NG', AED: 'AE', TRY: 'TR', OMR: 'OM',
       });
       // Unique regions → unique currencies (so currency determines the jurisdiction).
       const codes = Object.values(CURRENCY_TO_REGION_CODE);
@@ -244,6 +327,7 @@ describe('region tax engine', () => {
     it('resolves currency → region_code → the right tax experience', () => {
       expect(resolveTaxJurisdiction(regionCodeForCurrency('USD'))).toMatchObject({ kind: 'single', model: { code: 'US' } });
       expect(resolveTaxJurisdiction(regionCodeForCurrency('CAD'))).toMatchObject({ kind: 'single', model: { code: 'CA' } });
+      expect(resolveTaxJurisdiction(regionCodeForCurrency('AUD'))).toMatchObject({ kind: 'single', model: { code: 'AU' } });
       expect(resolveTaxJurisdiction(regionCodeForCurrency('NGN'))).toMatchObject({ kind: 'single', model: { code: 'NG' } });
       expect(resolveTaxJurisdiction(regionCodeForCurrency('AED'))).toMatchObject({ kind: 'single', model: { code: 'AE' } });
       expect(resolveTaxJurisdiction(regionCodeForCurrency('OMR'))).toMatchObject({ kind: 'single', model: { code: 'OM' } });

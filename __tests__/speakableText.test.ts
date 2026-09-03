@@ -3,8 +3,12 @@
 
 import {
     expandCurrencyAmounts,
+    expandCurrencyRanges,
+    expandPercentages,
     fixMinorUnitWords,
     makeSpeakable,
+    normalizeCommaDecimals,
+    stripMarkdown,
 } from '../lib/voice/speakableText';
 
 describe('expandCurrencyAmounts', () => {
@@ -63,6 +67,10 @@ describe('expandCurrencyAmounts', () => {
         expect(expandCurrencyAmounts('CA$10.50')).toBe('10 dollars 50 cents');
     });
 
+    it('prefers A$ over $ and identifies Australian dollars', () => {
+        expect(expandCurrencyAmounts('A$10.50')).toBe('10 Australian dollars 50 cents');
+    });
+
     it('expands naira/kobo and lira', () => {
         expect(expandCurrencyAmounts('₦9,900.50 and ₺20'))
             .toBe('9,900 naira 50 kobo and 20 lira');
@@ -111,6 +119,7 @@ describe('fixMinorUnitWords', () => {
         expect(fixMinorUnitWords('save 50 cents', 'TRY')).toBe('save 50 kuruş');
         expect(fixMinorUnitWords('save 50 cents', 'AED')).toBe('save 50 fils');
         expect(fixMinorUnitWords('save 50 cents', 'OMR')).toBe('save 50 baisa');
+        expect(fixMinorUnitWords('save 50 cents', 'AUD')).toBe('save 50 cents');
     });
 
     it('leaves cents alone for cent-based currencies and unknown codes', () => {
@@ -124,14 +133,14 @@ describe('makeSpeakable', () => {
     it('applies both passes for a typical GBP reply', () => {
         expect(makeSpeakable(
             "Your Safe to Spend is £84.20, and your total balance is £1,902.45 — that's about 12 cents per minute.",
-            'GBP',
+            { currencyCode: 'GBP' },
         )).toBe(
             "Your Safe to Spend is 84 pounds 20 pence, and your total balance is 1,902 pounds 45 pence — that's about 12 pence per minute.",
         );
     });
 
     it('keeps foreign-symbol amounts in their own units for a GBP user', () => {
-        expect(makeSpeakable('That would be about $13.40 in US dollars.', 'GBP'))
+        expect(makeSpeakable('That would be about $13.40 in US dollars.', { currencyCode: 'GBP' }))
             .toBe('That would be about 13 dollars 40 cents in US dollars.');
     });
 });
@@ -157,5 +166,185 @@ describe('makeSpeakable — localized currency speech', () => {
             language: 'de',
             currencyCode: 'GBP',
         })).toBe('Spare 30 Pence am Tag — Safe to Spend ist 84 Pfund.');
+    });
+});
+
+
+describe('expandPercentages', () => {
+    it('expands a bare percentage', () => {
+        expect(expandPercentages('You have spent 40% of your budget.'))
+            .toBe('You have spent 40 percent of your budget.');
+    });
+
+    it('keeps the decimal part intact', () => {
+        expect(expandPercentages('Up 12.5% this month')).toBe('Up 12.5 percent this month');
+    });
+
+    it('handles a space before the sign and thousands separators', () => {
+        expect(expandPercentages('1,200 % growth')).toBe('1,200 percent growth');
+    });
+
+    it('uses the localized word', () => {
+        expect(expandPercentages('40%', 'de')).toBe('40 Prozent');
+        expect(expandPercentages('40%', 'es')).toBe('40 por ciento');
+        expect(expandPercentages('40%', 'fr')).toBe('40 pour cent');
+        expect(expandPercentages('40%', 'nl')).toBe('40 procent');
+        expect(expandPercentages('40%', 'it')).toBe('40 per cento');
+    });
+
+    it('puts the word FIRST in Turkish', () => {
+        expect(expandPercentages('40%', 'tr')).toBe('yüzde 40');
+    });
+
+    it('uses the Arabic word, asserted by code point', () => {
+        // Per the repo bidi gotcha, Arabic strings are compared as code points
+        // rather than by eye — a visually identical string can differ.
+        const out = expandPercentages('40%', 'ar');
+        expect([...out].map((c) => c.codePointAt(0))).toEqual([
+            0x34, 0x30, 0x20, // "40 "
+            0x628, 0x627, 0x644, 0x645, 0x626, 0x629, // بالمئة
+        ]);
+    });
+
+    it('leaves a currency amount alone', () => {
+        expect(expandPercentages('£40')).toBe('£40');
+    });
+});
+
+describe('normalizeCommaDecimals', () => {
+    it('rewrites a comma decimal into the dot form', () => {
+        expect(normalizeCommaDecimals('€12,50')).toBe('€12.50');
+    });
+
+    it('leaves a thousands separator alone', () => {
+        expect(normalizeCommaDecimals('£1,234')).toBe('£1,234');
+        expect(normalizeCommaDecimals('£1,234,567')).toBe('£1,234,567');
+    });
+});
+
+describe('comma-decimal amounts expand like dot amounts', () => {
+    it('expands €12,50 exactly like €12.50', () => {
+        expect(makeSpeakable('€12,50')).toBe(makeSpeakable('€12.50'));
+        expect(makeSpeakable('€12,50')).toBe('12 euros 50 cents');
+    });
+
+    it('expands a comma decimal with a thousands group', () => {
+        expect(makeSpeakable('€1,234,56')).toBe('1,234 euros 56 cents');
+    });
+
+    it('still expands a plain thousands amount', () => {
+        expect(makeSpeakable('£1,234')).toBe('1,234 pounds');
+    });
+});
+
+describe('expandCurrencyRanges', () => {
+    it('expands a bare hyphen range with the unit once', () => {
+        expect(expandCurrencyRanges('£10-20')).toBe('10 to 20 pounds');
+    });
+
+    it('expands a repeated-symbol en-dash range', () => {
+        expect(expandCurrencyRanges('£10–£20')).toBe('10 to 20 pounds');
+    });
+
+    it('expands a spaced em-dash range', () => {
+        expect(expandCurrencyRanges('$5 — $9')).toBe('5 to 9 dollars');
+    });
+
+    it('expands both ends in full when minor units are present', () => {
+        expect(expandCurrencyRanges('£10.50-£20.25'))
+            .toBe('10 pounds 50 pence to 20 pounds 25 pence');
+    });
+
+    it('uses the singular unit when the high end is 1', () => {
+        expect(expandCurrencyRanges('£0-1')).toBe('0 to 1 pound');
+    });
+
+    it('localizes the joiner', () => {
+        expect(expandCurrencyRanges('£10-20', 'de')).toBe('10 bis 20 Pfund');
+        expect(expandCurrencyRanges('£10-20', 'es')).toBe('10 a 20 libras');
+        expect(expandCurrencyRanges('£10-20', 'tr')).toBe('10 ile 20 sterlin');
+    });
+
+    it('does not turn a real negative amount into a range', () => {
+        expect(makeSpeakable('You are -£5.25 overdrawn.'))
+            .toBe('You are minus 5 pounds 25 pence overdrawn.');
+    });
+
+    it('runs before the amount expander in makeSpeakable (no stray minus)', () => {
+        expect(makeSpeakable('Budget £10-20 a day.')).toBe('Budget 10 to 20 pounds a day.');
+    });
+});
+
+describe('stripMarkdown', () => {
+    it('removes bold and italic markers', () => {
+        expect(stripMarkdown('You have **£250** left, *really*.'))
+            .toBe('You have £250 left, really.');
+    });
+
+    it('removes backticks', () => {
+        expect(stripMarkdown('Try `safe to spend`.')).toBe('Try safe to spend.');
+    });
+
+    it('removes leading list markers', () => {
+        expect(stripMarkdown('- Rent\n- Food\n2. Fun')).toBe('Rent\nFood\nFun');
+    });
+
+    it('removes headings and blockquotes', () => {
+        expect(stripMarkdown('## This month\n> Careful')).toBe('This month\nCareful');
+    });
+
+    it('leaves plain prose untouched', () => {
+        expect(stripMarkdown('You have 250 pounds left.')).toBe('You have 250 pounds left.');
+    });
+
+    it('is applied by makeSpeakable after expansion', () => {
+        expect(makeSpeakable('**You have £250 left** — that is 40% of budget.'))
+            .toBe('You have 250 pounds left — that is 40 percent of budget.');
+    });
+});
+
+/**
+ * Leading list/heading markers MUST be stripped before any amount expansion.
+ * A bullet's "- " is the same hyphen the currency expander reads as a minus, so
+ * with the strip running last a budget line "- £10 for food" was spoken as
+ * "minus 10 pounds for food" — the opposite of what the reply meant.
+ */
+describe('makeSpeakable — a bullet marker is not a minus sign', () => {
+    it('speaks a bulleted amount as a positive figure', () => {
+        expect(makeSpeakable('- £10 for food', { currencyCode: 'GBP' }))
+            .toBe('10 pounds for food');
+    });
+
+    it('still speaks a GENUINE negative as minus', () => {
+        expect(makeSpeakable('-£10', { currencyCode: 'GBP' })).toBe('minus 10 pounds');
+    });
+
+    it('keeps a mid-sentence negative negative, bullet or not', () => {
+        expect(makeSpeakable("- You're at -£10 this week", { currencyCode: 'GBP' }))
+            .toBe("You're at minus 10 pounds this week");
+    });
+
+    it('handles a whole bulleted list without inventing a minus on any line', () => {
+        expect(makeSpeakable('- £10 for food\n- £20 for travel', { currencyCode: 'GBP' }))
+            .toBe('10 pounds for food\n20 pounds for travel');
+    });
+
+    it('does the same for numbered and heading markers', () => {
+        expect(makeSpeakable('## £250 left\n1. £10 for food', { currencyCode: 'GBP' }))
+            .toBe('250 pounds left\n10 pounds for food');
+    });
+
+    it('is language-aware — a German bullet is not "minus" either', () => {
+        expect(makeSpeakable('- £10 fürs Essen', { language: 'de', currencyCode: 'GBP' }))
+            .toBe('10 Pfund fürs Essen');
+    });
+});
+
+describe('makeSpeakable — percent word survives the minor-unit fix', () => {
+    it('does not turn French "pour cent" into a minor unit', () => {
+        // fixMinorUnitWords rewrites the WORD "cent"; expandPercentages must run
+        // after it, or "40 pour cent" would become "40 pour penny" for a GBP user.
+        expect(makeSpeakable('40%', { language: 'fr', currencyCode: 'GBP' }))
+            .toBe('40 pour cent');
     });
 });

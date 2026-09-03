@@ -1,11 +1,10 @@
 import * as Haptics from 'expo-haptics';
-import { Check, ChevronDown, X } from 'lucide-react-native';
+import { X } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, FlatList, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
-import { KeyboardDoneBar } from './KeyboardDoneBar';
 import { useAuth } from '../context/AuthContext';
 import { accountDisplayLabel, fetchBankAccountOptions, type BankAccountOption } from '../lib/accountOptions';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
@@ -13,6 +12,7 @@ import { supabase } from '../lib/supabase';
 import { useSingleFlight } from '../lib/singleFlight';
 import { isDuplicateTxnInsertError, mintTxnExternalId } from '../lib/txnIdempotency';
 import { getManualWalletBalance } from '../lib/wallet';
+import { translateUiString } from '../lib/i18n/translationStore';
 import { getWalletDisplayName, useWalletDisplayName } from '../lib/walletName';
 import { AddCashReveal } from './animations/AddCashReveal';
 import { PotLockedReveal } from './animations/PotLockedReveal';
@@ -47,8 +47,6 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess, wall
     const [loading, setLoading] = useState(false);
     const [pots, setPots] = useState<Pot[]>([]);
     const [selectedPot, setSelectedPot] = useState<Pot | null>(null);
-    const [potDropdownVisible, setPotDropdownVisible] = useState(false);
-    const [, setKeyboardVisible] = useState(false);
     // Destination: null = manual wallet, otherwise a bank_accounts.id.
     // Credit cards are excluded — their balance_minor is debt owed, so a
     // deposit means a payment, which is the debt flow's job.
@@ -91,20 +89,6 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess, wall
         }
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [visible]);
-
-    // Keyboard Listeners
-    useEffect(() => {
-        const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
-        const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
-
-        const showSubscription = Keyboard.addListener(showEvent, () => setKeyboardVisible(true));
-        const hideSubscription = Keyboard.addListener(hideEvent, () => setKeyboardVisible(false));
-
-        return () => {
-            showSubscription.remove();
-            hideSubscription.remove();
-        };
-    }, []);
 
     const fetchPots = async () => {
         if (!user) return;
@@ -285,6 +269,33 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess, wall
         onClose();
     };
 
+    const parsedAmount = parseMoneyInput(amount);
+    const amountValid = Number.isFinite(parsedAmount) && parsedAmount > 0;
+    const showDestinations = bankAccounts.length > 0 || pots.length > 0;
+    const walletSelected = selectedAccountId === null && !moveToPot;
+    const ctaLabel = amountValid
+        ? `Add ${currencySymbol}${parsedAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+        : translateUiString('Add money');
+
+    const pickWallet = () => {
+        setSelectedAccountId(null);
+        setMoveToPot(false);
+        setSelectedPot(null);
+        Haptics.selectionAsync().catch(() => {});
+    };
+    const pickBank = (id: string) => {
+        setSelectedAccountId(id);
+        setMoveToPot(false);
+        setSelectedPot(null);
+        Haptics.selectionAsync().catch(() => {});
+    };
+    const pickPotDest = (pot: Pot) => {
+        setSelectedAccountId(null);
+        setMoveToPot(true);
+        setSelectedPot(pot);
+        Haptics.selectionAsync().catch(() => {});
+    };
+
     return (
         <Modal
             visible={visible}
@@ -294,9 +305,9 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess, wall
         >
             <View style={styles.container}>
                 <View style={styles.header}>
-                    <Text style={styles.title}>Add One-Off Cash</Text>
-                    <Pressable onPress={onClose} hitSlop={20}>
-                        <X size={24} color="#666" />
+                    <Text style={styles.title}>{translateUiString('Add money')}</Text>
+                    <Pressable onPress={onClose} hitSlop={20} accessibilityRole="button" accessibilityLabel={translateUiString('Close')}>
+                        <X size={22} color="#9CA3AF" />
                     </Pressable>
                 </View>
 
@@ -309,48 +320,47 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess, wall
                         keyboardShouldPersistTaps="handled"
                         showsVerticalScrollIndicator={false}
                     >
-                        <View>
-                            <Text style={styles.label}>Amount</Text>
-                            <View style={styles.inputWrapper}>
+                        <View style={styles.amountBlock}>
+                            <View style={styles.amountRow}>
                                 <Text style={styles.currencyPrefix}>{currencySymbol}</Text>
                                 <TextInput
                                     style={styles.amountInput}
                                     value={amount}
                                     onChangeText={setAmount}
-                                    placeholder="0.00"
-                                    placeholderTextColor="#444"
+                                    placeholder="0"
+                                    placeholderTextColor="#4B5563"
                                     keyboardType="decimal-pad"
                                     autoFocus
-                                    inputAccessoryViewID="addCashDone"
                                 />
                             </View>
-                            {/* One-tap repeats of recent income amounts — the
-                                irregular-income fast path (same gig, same pay). */}
                             {recentAmounts.length > 0 && (
                                 <View style={styles.quickAmountRow}>
-                                    {recentAmounts.map((value) => (
-                                        <Pressable
-                                            key={value}
-                                            style={styles.quickAmountChip}
-                                            onPress={() => {
-                                                setAmount(value.toFixed(2));
-                                                Haptics.selectionAsync().catch(() => {});
-                                            }}
-                                            accessibilityRole="button"
-                                            accessibilityLabel={`Use amount ${currencySymbol}${value.toFixed(2)}`}
-                                        >
-                                            <Text style={styles.quickAmountText}>{currencySymbol}{value.toFixed(2)}</Text>
-                                        </Pressable>
-                                    ))}
+                                    {recentAmounts.map((value) => {
+                                        const active = amount === value.toFixed(2);
+                                        return (
+                                            <Pressable
+                                                key={value}
+                                                style={[styles.quickAmountChip, active && styles.quickAmountChipActive]}
+                                                onPress={() => {
+                                                    setAmount(value.toFixed(2));
+                                                    Haptics.selectionAsync().catch(() => {});
+                                                }}
+                                                accessibilityRole="button"
+                                                accessibilityLabel={`${translateUiString('Use amount')} ${currencySymbol}${value.toFixed(2)}`}
+                                            >
+                                                <Text style={[styles.quickAmountText, active && styles.quickAmountTextActive]}>
+                                                    {currencySymbol}{value.toFixed(2)}
+                                                </Text>
+                                            </Pressable>
+                                        );
+                                    })}
                                 </View>
                             )}
                         </View>
 
-                        {/* Destination — wallet by default; bank accounts when the
-                            user has any (credit cards excluded). */}
-                        {bankAccounts.length > 0 && (
+                        {showDestinations && (
                             <View>
-                                <Text style={styles.label}>Add to</Text>
+                                <Text style={styles.label}>{translateUiString('Goes to')}</Text>
                                 <ScrollView
                                     horizontal
                                     directionalLockEnabled
@@ -359,13 +369,12 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess, wall
                                     contentContainerStyle={styles.destinationRow}
                                 >
                                     <Pressable
-                                        onPress={() => setSelectedAccountId(null)}
-                                        style={[styles.destinationChip, selectedAccountId === null && styles.destinationChipSelected]}
+                                        onPress={pickWallet}
+                                        style={[styles.destinationChip, walletSelected && styles.destinationChipSelected]}
                                         accessibilityRole="button"
-                                        accessibilityState={{ selected: selectedAccountId === null }}
+                                        accessibilityState={{ selected: walletSelected }}
                                     >
-                                        {selectedAccountId === null ? <Check size={13} color="#000" /> : null}
-                                        <Text style={[styles.destinationChipText, selectedAccountId === null && styles.destinationChipTextSelected]}>
+                                        <Text style={[styles.destinationChipText, walletSelected && styles.destinationChipTextSelected]}>
                                             {walletLabel}
                                         </Text>
                                     </Pressable>
@@ -374,12 +383,11 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess, wall
                                         return (
                                             <Pressable
                                                 key={account.id}
-                                                onPress={() => setSelectedAccountId(account.id)}
+                                                onPress={() => pickBank(account.id)}
                                                 style={[styles.destinationChip, active && styles.destinationChipSelected]}
                                                 accessibilityRole="button"
                                                 accessibilityState={{ selected: active }}
                                             >
-                                                {active ? <Check size={13} color="#000" /> : null}
                                                 <Text
                                                     style={[styles.destinationChipText, active && styles.destinationChipTextSelected]}
                                                     numberOfLines={1}
@@ -389,99 +397,53 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess, wall
                                             </Pressable>
                                         );
                                     })}
+                                    {pots.map((pot) => {
+                                        const active = moveToPot && selectedPot?.id === pot.id;
+                                        return (
+                                            <Pressable
+                                                key={pot.id}
+                                                onPress={() => pickPotDest(pot)}
+                                                style={[styles.destinationChip, active && styles.destinationChipSelected]}
+                                                accessibilityRole="button"
+                                                accessibilityState={{ selected: active }}
+                                            >
+                                                <Text
+                                                    style={[styles.destinationChipText, active && styles.destinationChipTextSelected]}
+                                                    numberOfLines={1}
+                                                >
+                                                    {pot.name}
+                                                </Text>
+                                            </Pressable>
+                                        );
+                                    })}
                                 </ScrollView>
                             </View>
                         )}
 
                         <View>
-                            <Text style={styles.label}>Source (optional)</Text>
+                            <Text style={styles.label}>{translateUiString('From (optional)')}</Text>
                             <TextInput
                                 style={styles.textInput}
                                 value={source}
                                 onChangeText={setSource}
-                                placeholder="e.g. Babysitting, Sold Bike — or leave blank"
-                                placeholderTextColor="#444"
-                                inputAccessoryViewID="addCashDone"
+                                placeholder="Shift, tips, sold notes"
+                                placeholderTextColor="#4B5563"
                             />
                         </View>
 
-                        {/* Pots hold wallet money — hide the option when the cash
-                            is landing in a bank account. */}
-                        {selectedAccountId === null && (
-                            <View style={styles.switchRow}>
-                                <Text style={styles.switchLabel}>Move straight to Pot?</Text>
-                                <Switch
-                                    value={moveToPot}
-                                    onValueChange={setMoveToPot}
-                                    trackColor={{ false: '#333', true: '#FBBF24' }}
-                                    thumbColor={moveToPot ? '#fff' : '#f4f3f4'}
-                                />
-                            </View>
-                        )}
-
-                        {moveToPot && selectedAccountId === null && (
-                            <View>
-                                <Text style={styles.label}>Select Pot</Text>
-                                <Pressable
-                                    style={styles.dropdown}
-                                    onPress={() => setPotDropdownVisible(true)}
-                                >
-                                    <Text style={selectedPot ? styles.dropdownText : styles.dropdownPlaceholder}>
-                                        {selectedPot ? `${selectedPot.icon} ${selectedPot.name}` : 'Select a Pot'}
-                                    </Text>
-                                    <ChevronDown size={20} color="#666" />
-                                </Pressable>
-                            </View>
-                        )}
-
                         <Pressable
-                            style={[styles.saveBtn, loading && styles.disabledBtn]}
+                            style={[styles.saveBtn, (!amountValid || loading) && styles.disabledBtn]}
                             onPress={handleSave}
-                            disabled={loading}
+                            disabled={loading || !amountValid}
                         >
                             {loading ? (
-                                <ActivityIndicator color="#000" />
+                                <ActivityIndicator color="#111827" />
                             ) : (
-                                <Text style={styles.saveBtnText}>Add Cash</Text>
+                                <Text style={styles.saveBtnText}>{ctaLabel}</Text>
                             )}
                         </Pressable>
                     </ScrollView>
                 </KeyboardAvoidingView>
-
-                {/* Pot Selection Modal */}
-                <Modal
-                    visible={potDropdownVisible}
-                    transparent
-                    animationType="fade"
-                    onRequestClose={() => setPotDropdownVisible(false)}
-                >
-                    <Pressable
-                        style={styles.modalOverlay}
-                        onPress={() => setPotDropdownVisible(false)}
-                    >
-                        <View style={styles.modalContent}>
-                            <Text style={styles.modalTitle}>Select Pot</Text>
-                            <FlatList
-                                data={pots}
-                                keyExtractor={item => item.id}
-                                renderItem={({ item }) => (
-                                    <Pressable
-                                        style={styles.potOption}
-                                        onPress={() => {
-                                            setSelectedPot(item);
-                                            setPotDropdownVisible(false);
-                                        }}
-                                    >
-                                        <Text style={styles.potOptionText}>{item.icon} {item.name}</Text>
-                                        {selectedPot?.id === item.id && <Check size={20} color="#FBBF24" />}
-                                    </Pressable>
-                                )}
-                            />
-                        </View>
-                    </Pressable>
-                </Modal>
-
-                <KeyboardDoneBar nativeID="addCashDone" />
 
                 {/* B10 / B11 — success beat, then refresh + close */}
                 {success && (
@@ -508,11 +470,11 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess, wall
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#1F2937',
+        backgroundColor: '#111827',
     },
     successOverlay: {
         ...StyleSheet.absoluteFillObject,
-        backgroundColor: '#1F2937',
+        backgroundColor: '#111827',
         alignItems: 'center',
         justifyContent: 'center',
     },
@@ -520,197 +482,137 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
-        padding: 20,
-        borderBottomWidth: 1,
-        borderBottomColor: '#1A1A1A',
+        paddingHorizontal: 24,
+        paddingTop: 20,
+        paddingBottom: 8,
     },
     title: {
-        fontSize: 18,
-        fontWeight: '700',
-        color: '#fff',
-        fontFamily: 'Inter_700Bold',
+        fontSize: 22,
+        fontWeight: '600',
+        color: '#F9FAFB',
+        fontFamily: 'Inter_600SemiBold',
+        letterSpacing: -0.3,
     },
     content: {
-        padding: 20,
-        gap: 20,
+        paddingHorizontal: 24,
+        paddingTop: 12,
+        paddingBottom: 32,
+        gap: 28,
     },
     label: {
-        color: '#888',
-        marginBottom: 8,
-        fontSize: 14,
+        color: '#6B7280',
+        marginBottom: 10,
+        fontSize: 13,
         fontFamily: 'Inter_500Medium',
+        letterSpacing: 0.2,
     },
-    inputWrapper: {
+    amountBlock: {
+        paddingTop: 8,
+    },
+    amountRow: {
         flexDirection: 'row',
-        alignItems: 'center',
-        backgroundColor: '#000',
-        borderRadius: 12,
-        paddingHorizontal: 16,
-        paddingVertical: 16,
-        borderWidth: 1,
-        borderColor: '#333',
+        alignItems: 'baseline',
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: '#374151',
+        paddingBottom: 8,
     },
     currencyPrefix: {
-        fontSize: 24,
-        color: '#FBBF24',
-        fontWeight: '600',
-        marginRight: 8,
+        fontSize: 36,
+        color: '#9CA3AF',
+        fontWeight: '500',
+        fontFamily: 'Inter_500Medium',
+        marginRight: 6,
+        letterSpacing: -0.8,
     },
     amountInput: {
         flex: 1,
-        fontSize: 24,
-        color: '#fff',
+        fontSize: 48,
+        color: '#F9FAFB',
         fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
+        letterSpacing: -1.2,
+        paddingVertical: 0,
     },
     textInput: {
-        backgroundColor: '#000',
-        borderRadius: 12,
-        paddingHorizontal: 16,
-        paddingVertical: 16,
-        borderWidth: 1,
-        borderColor: '#333',
-        color: '#fff',
+        backgroundColor: 'transparent',
+        borderRadius: 0,
+        paddingHorizontal: 0,
+        paddingVertical: 10,
+        borderWidth: 0,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: '#374151',
+        color: '#F9FAFB',
         fontSize: 16,
         fontFamily: 'Inter_400Regular',
     },
     quickAmountRow: {
         flexDirection: 'row',
+        flexWrap: 'wrap',
         gap: 8,
-        marginTop: 10,
+        marginTop: 16,
     },
     quickAmountChip: {
-        backgroundColor: '#FBBF2415',
+        backgroundColor: 'transparent',
         borderWidth: 1,
-        borderColor: '#FBBF2455',
-        borderRadius: 999,
-        paddingHorizontal: 14,
-        paddingVertical: 7,
+        borderColor: '#374151',
+        borderRadius: 8,
+        paddingHorizontal: 12,
+        paddingVertical: 6,
+    },
+    quickAmountChipActive: {
+        borderColor: '#D1D5DB',
+        backgroundColor: '#1F2937',
     },
     quickAmountText: {
-        color: '#FBBF24',
+        color: '#9CA3AF',
         fontSize: 13,
-        fontWeight: '700',
-        fontFamily: 'Inter_700Bold',
-    },
-    destinationRow: {
-        gap: 8,
-        paddingRight: 20,
-    },
-    destinationChip: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 6,
-        maxWidth: 220,
-        backgroundColor: '#000',
-        borderRadius: 999,
-        paddingHorizontal: 12,
-        paddingVertical: 9,
-        borderWidth: 1,
-        borderColor: '#333',
-    },
-    destinationChipSelected: {
-        backgroundColor: '#FBBF24',
-        borderColor: '#FBBF24',
-    },
-    destinationChipText: {
-        flexShrink: 1,
-        color: '#888',
-        fontSize: 13,
-        fontWeight: '700',
-        fontFamily: 'Inter_600SemiBold',
-    },
-    destinationChipTextSelected: {
-        color: '#000',
-    },
-    switchRow: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        backgroundColor: '#1A1A1A',
-        padding: 16,
-        borderRadius: 12,
-        marginTop: 10,
-    },
-    switchLabel: {
-        color: '#fff',
-        fontSize: 16,
         fontWeight: '500',
         fontFamily: 'Inter_500Medium',
     },
-    dropdown: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        backgroundColor: '#000',
-        borderRadius: 12,
-        padding: 16,
+    quickAmountTextActive: {
+        color: '#F9FAFB',
+    },
+    destinationRow: {
+        gap: 8,
+        paddingRight: 24,
+    },
+    destinationChip: {
+        maxWidth: 200,
+        backgroundColor: 'transparent',
+        borderRadius: 8,
+        paddingHorizontal: 12,
+        paddingVertical: 8,
         borderWidth: 1,
-        borderColor: '#333',
+        borderColor: '#374151',
     },
-    dropdownText: {
-        color: '#fff',
-        fontSize: 16,
+    destinationChipSelected: {
+        backgroundColor: '#F9FAFB',
+        borderColor: '#F9FAFB',
     },
-    dropdownPlaceholder: {
-        color: '#666',
-        fontSize: 16,
+    destinationChipText: {
+        flexShrink: 1,
+        color: '#9CA3AF',
+        fontSize: 13,
+        fontWeight: '500',
+        fontFamily: 'Inter_500Medium',
+    },
+    destinationChipTextSelected: {
+        color: '#111827',
     },
     saveBtn: {
         backgroundColor: '#FBBF24',
-        padding: 16,
-        borderRadius: 12,
+        paddingVertical: 16,
+        borderRadius: 10,
         alignItems: 'center',
-        marginTop: 20,
+        marginTop: 8,
     },
     disabledBtn: {
-        opacity: 0.7,
+        opacity: 0.4,
     },
     saveBtnText: {
-        color: '#000',
+        color: '#111827',
         fontSize: 16,
         fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
-    },
-    accessory: {
-        backgroundColor: '#1A1A1A',
-        padding: 12,
-        alignItems: 'flex-end',
-        borderTopWidth: 1,
-        borderTopColor: '#333',
-    },
-    accessoryText: {
-        color: '#FBBF24',
-        fontWeight: '600',
-        fontSize: 16,
-    },
-    modalOverlay: {
-        flex: 1,
-        backgroundColor: 'rgba(0,0,0,0.8)',
-        justifyContent: 'center',
-        padding: 20,
-    },
-    modalContent: {
-        backgroundColor: '#1A1A1A',
-        borderRadius: 16,
-        padding: 20,
-        maxHeight: '60%',
-    },
-    modalTitle: {
-        color: '#fff',
-        fontSize: 18,
-        fontWeight: '600',
-        marginBottom: 16,
-    },
-    potOption: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        paddingVertical: 16,
-        borderBottomWidth: 1,
-        borderBottomColor: '#333',
-    },
-    potOptionText: {
-        color: '#fff',
-        fontSize: 16,
     },
 });

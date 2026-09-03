@@ -23,6 +23,12 @@ export const SUPPORTED_CURRENCIES = {
         locale: 'en-CA',
         name: 'Canadian Dollar',
     },
+    AUD: {
+        code: 'AUD',
+        symbol: 'A$',
+        locale: 'en-AU',
+        name: 'Australian Dollar',
+    },
     NGN: {
         code: 'NGN',
         symbol: '₦',
@@ -78,6 +84,7 @@ export const COUNTRIES = [
     { label: '🇬🇧  United Kingdom', value: 'United Kingdom', code: 'GB', currency: SUPPORTED_CURRENCIES.GBP },
     { label: '🇺🇸  United States',  value: 'United States',  code: 'US', currency: SUPPORTED_CURRENCIES.USD },
     { label: '🇨🇦  Canada',         value: 'Canada',         code: 'CA', currency: SUPPORTED_CURRENCIES.CAD },
+    { label: '🇦🇺  Australia',      value: 'Australia',      code: 'AU', currency: SUPPORTED_CURRENCIES.AUD },
     { label: '🇩🇪  Germany',        value: 'Germany',        code: 'DE', currency: SUPPORTED_CURRENCIES.EUR },
     { label: '🇫🇷  France',         value: 'France',         code: 'FR', currency: SUPPORTED_CURRENCIES.EUR },
     { label: '🇮🇪  Ireland',        value: 'Ireland',        code: 'IE', currency: SUPPORTED_CURRENCIES.EUR },
@@ -117,6 +124,7 @@ export const CURRENCY_TO_REGION_CODE: Record<CurrencyCode, string> = {
     EUR: 'EU',
     USD: 'US',
     CAD: 'CA',
+    AUD: 'AU',
     NGN: 'NG',
     AED: 'AE',
     TRY: 'TR',

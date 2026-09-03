@@ -7,7 +7,6 @@ import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
 import { SimulatorForecast } from './animations/SimulatorForecast';
-import { KeyboardDoneBar } from './KeyboardDoneBar';
 import Animated, { FadeIn, FadeInDown, FadeOut } from 'react-native-reanimated';
 import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
@@ -19,8 +18,6 @@ import { formatMoneyAnyCurrency } from '../constants/Currencies';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GoalBottomSheet } from './GoalBottomSheet';
-
-const SIMULATION_INPUT_ACCESSORY_ID = 'simulationInput';
 
 type SimulationViewResult = Omit<SimulatorResult, 'impact_summary'> & {
     affordability_status: SimulationStatus;
@@ -319,7 +316,6 @@ export function SimulationScreen() {
                             maxLength={150}
                             editable={!isSimulating}
                             onSubmitEditing={handleSimulate}
-                            inputAccessoryViewID={SIMULATION_INPUT_ACCESSORY_ID}
                         />
                         <Pressable
                             style={[
@@ -336,7 +332,6 @@ export function SimulationScreen() {
                     </View>
                 </View>
             )}
-            <KeyboardDoneBar nativeID={SIMULATION_INPUT_ACCESSORY_ID} />
             <GoalBottomSheet
                 ref={goalSheetRef}
                 onGoalAdded={() => {}}

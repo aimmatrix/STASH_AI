@@ -5,6 +5,7 @@
 // Federal only — state and local income tax is NOT modelled (see disclaimers).
 
 import type { RegionTaxModel } from '../types';
+import { regionCitations } from '../citations';
 
 export const US_TAX: RegionTaxModel = {
   code: 'US',
@@ -60,53 +61,7 @@ export const US_TAX: RegionTaxModel = {
       note: '0.9% on wages above $200,000 (single/employer-withholding threshold). Employee only.',
     },
   ],
-  citations: [
-    {
-      id: 'irs_2026_inflation_adjustments',
-      title: 'IRS tax inflation adjustments for tax year 2026',
-      url: 'https://www.irs.gov/newsroom/irs-releases-tax-inflation-adjustments-for-tax-year-2026-including-amendments-from-the-one-big-beautiful-bill',
-      section: 'Standard deduction; marginal rates',
-      summary:
-        'TY2026 single standard deduction $16,100. Single marginal rates: 10% to $12,400; 12% to $50,400; 22% to $105,700; 24% to $201,775; 32% to $256,225; 35% to $640,600; 37% above.',
-    },
-    {
-      id: 'irs_rev_proc_2025_32',
-      title: 'Rev. Proc. 2025-32 (TY2026 inflation adjustments)',
-      url: 'https://www.irs.gov/pub/irs-drop/rp-25-32.pdf',
-      section: 'Tax rate tables; standard deduction',
-      summary: 'Official revenue procedure setting the TY2026 brackets and standard deduction amounts.',
-    },
-    {
-      id: 'irs_topic_751_fica_rates',
-      title: 'Topic no. 751, Social Security and Medicare withholding rates',
-      url: 'https://www.irs.gov/taxtopics/tc751',
-      section: 'FICA withholding rates',
-      summary:
-        'Employee Social Security 6.2% up to the wage base; Medicare 1.45% on all wages; Additional Medicare 0.9% on wages over $200,000.',
-    },
-    {
-      id: 'ssa_2026_cola_factsheet',
-      title: '2026 Social Security Cost-of-Living Adjustment fact sheet',
-      url: 'https://www.ssa.gov/news/en/cola/factsheets/2026.html',
-      section: 'Maximum taxable earnings',
-      summary: 'The 2026 Social Security wage base (taxable maximum) is $184,500, up from $176,100 in 2025.',
-    },
-    {
-      id: 'irs_topic_560_additional_medicare',
-      title: 'Topic no. 560, Additional Medicare Tax',
-      url: 'https://www.irs.gov/taxtopics/tc560',
-      section: 'Additional Medicare Tax',
-      summary:
-        'Additional Medicare Tax 0.9% on income above $200,000 single / $250,000 MFJ / $125,000 MFS; employers withhold over $200,000.',
-    },
-    {
-      id: 'irs_federal_rates_brackets',
-      title: 'Federal income tax rates and brackets',
-      url: 'https://www.irs.gov/filing/federal-income-tax-rates-and-brackets',
-      section: 'Rates and brackets',
-      summary: 'Seven-bracket progressive structure (10–37%) applied to taxable income after the standard deduction.',
-    },
-  ],
+  citations: regionCitations('US'),
   disclaimers: [
     {
       id: 'federal_only',

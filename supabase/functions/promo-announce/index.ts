@@ -36,42 +36,42 @@ const COPY: Record<string, Copy> = {
     en: {
         title: 'All Pro features are free 🎉',
         body:
-            'Everything is unlocked for everyone until 30 September — unlimited Atlas, Solon calls, bank linking, cashflow and more.',
+            'Everything is unlocked for everyone until 30 September — unlimited Atlas, Solon calls, cashflow and more.',
     },
     ar: {
         title: 'جميع ميزات Pro مجانية 🎉',
         body:
-            'كل شيء مُتاح للجميع حتى 30 سبتمبر — Atlas غير محدود، مكالمات Solon، ربط البنك، التدفق النقدي والمزيد.',
+            'كل شيء مُتاح للجميع حتى 30 سبتمبر — Atlas غير محدود، مكالمات Solon، التدفق النقدي والمزيد.',
     },
     de: {
         title: 'Alle Pro-Funktionen sind kostenlos 🎉',
         body:
-            'Für alle freigeschaltet bis zum 30. September — unbegrenztes Atlas, Solon-Anrufe, Bankverknüpfung, Cashflow und mehr.',
+            'Für alle freigeschaltet bis zum 30. September — unbegrenztes Atlas, Solon-Anrufe, Cashflow und mehr.',
     },
     es: {
         title: 'Todas las funciones Pro son gratis 🎉',
         body:
-            'Todo está desbloqueado para todos hasta el 30 de septiembre — Atlas ilimitado, llamadas Solon, vinculación bancaria, flujo de caja y más.',
+            'Todo está desbloqueado para todos hasta el 30 de septiembre — Atlas ilimitado, llamadas Solon, flujo de caja y más.',
     },
     fr: {
         title: 'Toutes les fonctionnalités Pro sont gratuites 🎉',
         body:
-            "Tout est débloqué pour tout le monde jusqu'au 30 septembre — Atlas illimité, appels Solon, connexion bancaire, flux de trésorerie et plus encore.",
+            "Tout est débloqué pour tout le monde jusqu'au 30 septembre — Atlas illimité, appels Solon, flux de trésorerie et plus encore.",
     },
     it: {
         title: 'Tutte le funzioni Pro sono gratuite 🎉',
         body:
-            'Tutto è sbloccato per tutti fino al 30 settembre — Atlas illimitato, chiamate Solon, collegamento bancario, flusso di cassa e altro.',
+            'Tutto è sbloccato per tutti fino al 30 settembre — Atlas illimitato, chiamate Solon, flusso di cassa e altro.',
     },
     nl: {
         title: 'Alle Pro-functies zijn gratis 🎉',
         body:
-            'Alles is voor iedereen ontgrendeld tot 30 september — onbeperkt Atlas, Solon-gesprekken, bankkoppeling, cashflow en meer.',
+            'Alles is voor iedereen ontgrendeld tot 30 september — onbeperkt Atlas, Solon-gesprekken, cashflow en meer.',
     },
     tr: {
         title: 'Tüm Pro özellikleri ücretsiz 🎉',
         body:
-            "30 Eylül'e kadar herkes için her şeyin kilidi açık — sınırsız Atlas, Solon aramaları, banka bağlama, nakit akışı ve daha fazlası.",
+            "30 Eylül'e kadar herkes için her şeyin kilidi açık — sınırsız Atlas, Solon aramaları, nakit akışı ve daha fazlası.",
     },
 };
 

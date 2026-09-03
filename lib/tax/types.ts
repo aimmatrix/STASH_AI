@@ -1,4 +1,4 @@
-export type TaxYear = '2025_26';
+export type TaxYear = '2026_27';
 
 export type EmploymentType = 'employed' | 'self_employed';
 

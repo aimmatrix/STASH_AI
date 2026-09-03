@@ -33,11 +33,12 @@ interface CurrencyUnits {
 
 type SymbolUnits = Record<string, CurrencyUnits>;
 
-// Symbol → spoken units per reply language. 'CA$' must be listed before '$' in
-// the alternation so it wins the match.
+// Symbol → spoken units per reply language. The qualified dollar symbols must
+// be listed before '$' in the alternation so they win the match.
 const UNITS_BY_LANG: Record<LanguageCode, SymbolUnits> = {
   en: {
     'CA$': { major: ['dollar', 'dollars'], minor: ['cent', 'cents'], minorDigits: 2 },
+    'A$': { major: ['Australian dollar', 'Australian dollars'], minor: ['cent', 'cents'], minorDigits: 2 },
     '£': { major: ['pound', 'pounds'], minor: ['penny', 'pence'], minorDigits: 2 },
     '$': { major: ['dollar', 'dollars'], minor: ['cent', 'cents'], minorDigits: 2 },
     '€': { major: ['euro', 'euros'], minor: ['cent', 'cents'], minorDigits: 2 },
@@ -48,6 +49,7 @@ const UNITS_BY_LANG: Record<LanguageCode, SymbolUnits> = {
   },
   de: {
     'CA$': { major: ['Dollar', 'Dollar'], minor: ['Cent', 'Cent'], minorDigits: 2 },
+    'A$': { major: ['Australischer Dollar', 'Australische Dollar'], minor: ['Cent', 'Cent'], minorDigits: 2 },
     '£': { major: ['Pfund', 'Pfund'], minor: ['Penny', 'Pence'], minorDigits: 2 },
     '$': { major: ['Dollar', 'Dollar'], minor: ['Cent', 'Cent'], minorDigits: 2 },
     '€': { major: ['Euro', 'Euro'], minor: ['Cent', 'Cent'], minorDigits: 2 },
@@ -58,6 +60,7 @@ const UNITS_BY_LANG: Record<LanguageCode, SymbolUnits> = {
   },
   es: {
     'CA$': { major: ['dólar', 'dólares'], minor: ['centavo', 'centavos'], minorDigits: 2 },
+    'A$': { major: ['dólar australiano', 'dólares australianos'], minor: ['centavo', 'centavos'], minorDigits: 2 },
     '£': { major: ['libra', 'libras'], minor: ['penique', 'peniques'], minorDigits: 2 },
     '$': { major: ['dólar', 'dólares'], minor: ['centavo', 'centavos'], minorDigits: 2 },
     '€': { major: ['euro', 'euros'], minor: ['céntimo', 'céntimos'], minorDigits: 2 },
@@ -68,6 +71,7 @@ const UNITS_BY_LANG: Record<LanguageCode, SymbolUnits> = {
   },
   fr: {
     'CA$': { major: ['dollar', 'dollars'], minor: ['cent', 'cents'], minorDigits: 2 },
+    'A$': { major: ['dollar australien', 'dollars australiens'], minor: ['cent', 'cents'], minorDigits: 2 },
     '£': { major: ['livre', 'livres'], minor: ['penny', 'pence'], minorDigits: 2 },
     '$': { major: ['dollar', 'dollars'], minor: ['cent', 'cents'], minorDigits: 2 },
     '€': { major: ['euro', 'euros'], minor: ['centime', 'centimes'], minorDigits: 2 },
@@ -78,6 +82,7 @@ const UNITS_BY_LANG: Record<LanguageCode, SymbolUnits> = {
   },
   it: {
     'CA$': { major: ['dollaro', 'dollari'], minor: ['centesimo', 'centesimi'], minorDigits: 2 },
+    'A$': { major: ['dollaro australiano', 'dollari australiani'], minor: ['centesimo', 'centesimi'], minorDigits: 2 },
     '£': { major: ['sterlina', 'sterline'], minor: ['penny', 'pence'], minorDigits: 2 },
     '$': { major: ['dollaro', 'dollari'], minor: ['centesimo', 'centesimi'], minorDigits: 2 },
     '€': { major: ['euro', 'euro'], minor: ['centesimo', 'centesimi'], minorDigits: 2 },
@@ -88,6 +93,7 @@ const UNITS_BY_LANG: Record<LanguageCode, SymbolUnits> = {
   },
   nl: {
     'CA$': { major: ['dollar', 'dollar'], minor: ['cent', 'cent'], minorDigits: 2 },
+    'A$': { major: ['Australische dollar', 'Australische dollar'], minor: ['cent', 'cent'], minorDigits: 2 },
     '£': { major: ['pond', 'ponden'], minor: ['pence', 'pence'], minorDigits: 2 },
     '$': { major: ['dollar', 'dollar'], minor: ['cent', 'cent'], minorDigits: 2 },
     '€': { major: ['euro', 'euro'], minor: ['cent', 'cent'], minorDigits: 2 },
@@ -98,6 +104,7 @@ const UNITS_BY_LANG: Record<LanguageCode, SymbolUnits> = {
   },
   tr: {
     'CA$': { major: ['dolar', 'dolar'], minor: ['sent', 'sent'], minorDigits: 2 },
+    'A$': { major: ['Avustralya doları', 'Avustralya doları'], minor: ['sent', 'sent'], minorDigits: 2 },
     '£': { major: ['sterlin', 'sterlin'], minor: ['penny', 'pence'], minorDigits: 2 },
     '$': { major: ['dolar', 'dolar'], minor: ['sent', 'sent'], minorDigits: 2 },
     '€': { major: ['euro', 'euro'], minor: ['sent', 'sent'], minorDigits: 2 },
@@ -108,6 +115,7 @@ const UNITS_BY_LANG: Record<LanguageCode, SymbolUnits> = {
   },
   ar: {
     'CA$': { major: ['دولار', 'دولار'], minor: ['سنت', 'سنت'], minorDigits: 2 },
+    'A$': { major: ['دولار أسترالي', 'دولار أسترالي'], minor: ['سنت', 'سنت'], minorDigits: 2 },
     '£': { major: ['جنيه', 'جنيه'], minor: ['بنس', 'بنس'], minorDigits: 2 },
     '$': { major: ['دولار', 'دولار'], minor: ['سنت', 'سنت'], minorDigits: 2 },
     '€': { major: ['يورو', 'يورو'], minor: ['سنت', 'سنت'], minorDigits: 2 },
@@ -116,6 +124,33 @@ const UNITS_BY_LANG: Record<LanguageCode, SymbolUnits> = {
     'د.إ': { major: ['درهم', 'درهم'], minor: ['فلس', 'فلس'], minorDigits: 2 },
     'ر.ع.': { major: ['ريال', 'ريال'], minor: ['بَيْسَة', 'بَيْسَة'], minorDigits: 3 },
   },
+};
+
+/** Word joining the two ends of a range ("10 to 20 pounds"). */
+const RANGE_JOINER_BY_LANG: Record<LanguageCode, string> = {
+  en: 'to',
+  de: 'bis',
+  es: 'a',
+  fr: 'à',
+  it: 'a',
+  nl: 'tot',
+  tr: 'ile',
+  ar: 'إلى',
+};
+
+/**
+ * How "%" is spoken. `before` languages put the word FIRST (Turkish: "yüzde 40",
+ * never "40 yüzde"), which is why this is a position and not just a word.
+ */
+const PERCENT_BY_LANG: Record<LanguageCode, { word: string; position: 'before' | 'after' }> = {
+  en: { word: 'percent', position: 'after' },
+  de: { word: 'Prozent', position: 'after' },
+  es: { word: 'por ciento', position: 'after' },
+  fr: { word: 'pour cent', position: 'after' },
+  it: { word: 'per cento', position: 'after' },
+  nl: { word: 'procent', position: 'after' },
+  tr: { word: 'yüzde', position: 'before' },
+  ar: { word: 'بالمئة', position: 'after' },
 };
 
 const MINUS_BY_LANG: Record<LanguageCode, string> = {
@@ -170,18 +205,164 @@ function speakAmount(
   return `${negative ? `${minusWord} ` : ''}${parts.join(' ')}`;
 }
 
+/**
+ * Rewrite a COMMA-decimal amount into the dot form the expander understands:
+ * "€12,50" → "€12.50". Non-English locales (and the model, when replying in
+ * those languages) write money that way; AMOUNT_RE deliberately refuses to match
+ * it, so before this the amount was left as "€12,50" and TTS read it as "twelve
+ * thousand fifty" or stranded ",50" mid-sentence.
+ *
+ * Only 1-2 trailing digits NOT followed by another digit are treated as a
+ * decimal, so a thousands separator ("£1,234") is untouched.
+ */
+export function normalizeCommaDecimals(text: string): string {
+  return text.replace(
+    new RegExp(`((?:${SYMBOL_ALTERNATION})\\s?\\d+(?:,\\d{3})*),(\\d{1,2})(?!\\d)`, 'gu'),
+    (_m, head: string, dec: string) => `${head}.${dec}`,
+  );
+}
+
+// A range: "£10-20", "£10–£20", "£10.50 — £20". The second symbol is optional
+// (writers usually drop it) and en/em dashes count as the separator alongside
+// the hyphen. Both ends must be plain numbers so "£10 - the rest" can't match.
+const RANGE_RE = new RegExp(
+  `(${SYMBOL_ALTERNATION})\\s?(\\d+(?:,\\d{3})*)(?:\\.(\\d{1,3}))?\\s?[-–—]\\s?(?:${SYMBOL_ALTERNATION})?\\s?(\\d+(?:,\\d{3})*)(?:\\.(\\d{1,3}))?(?!\\.?\\w)`,
+  'gu',
+);
+
+/**
+ * Speak a currency range as a range. "£10-20" read literally becomes "ten pounds
+ * minus twenty" (the hyphen is the same character the expander treats as a minus
+ * sign), which inverts the meaning of a budget answer. Whole-number ranges get
+ * the unit ONCE at the end ("10 to 20 pounds"); if either end has minor units,
+ * both ends are expanded in full so nothing is ambiguous.
+ *
+ * Must run BEFORE expandCurrencyAmounts, which would otherwise consume the
+ * leading amount and leave a bare "-20" behind.
+ */
+export function expandCurrencyRanges(
+  text: string,
+  language: LanguageCode | string = DEFAULT_LANGUAGE,
+): string {
+  const lang = resolveLanguage(language);
+  const joiner = RANGE_JOINER_BY_LANG[lang];
+  const minusWord = MINUS_BY_LANG[lang];
+
+  return text.replace(RANGE_RE, (match, symbol, loMajor, loMinor, hiMajor, hiMinor) => {
+    const units = getUnits(symbol as string, lang);
+    if (!units) return match;
+    const lo = loMinor as string | undefined;
+    const hi = hiMinor as string | undefined;
+    if ((lo && lo.length > units.minorDigits) || (hi && hi.length > units.minorDigits)) return match;
+
+    if (!lo && !hi) {
+      // Plain range — name the unit once, pluralised on the HIGH end (the
+      // number the unit word actually sits next to).
+      const hiNum = Number((hiMajor as string).replace(/,/g, ''));
+      const word = hiNum === 1 ? units.major[0] : units.major[1];
+      return `${loMajor} ${joiner} ${hiMajor} ${word}`;
+    }
+    return [
+      speakAmount(units, loMajor as string, lo, false, minusWord),
+      joiner,
+      speakAmount(units, hiMajor as string, hi, false, minusWord),
+    ].join(' ');
+  });
+}
+
+// A bare percentage: the number, optional decimal, then "%". A preceding
+// currency symbol is excluded so a (nonsensical) "£40%" is left alone.
+const PERCENT_RE = /(?<![\p{Sc}\d])(\d+(?:,\d{3})*(?:\.\d+)?)\s?%/gu;
+
+/**
+ * "40%" → "40 percent" in the reply language. TTS engines read a bare "%"
+ * inconsistently across locales — sometimes silently dropping it, which turns
+ * "you've spent 40% of your budget" into "you've spent 40 of your budget".
+ * Turkish puts the word first ("yüzde 40"), hence the position field.
+ */
+export function expandPercentages(
+  text: string,
+  language: LanguageCode | string = DEFAULT_LANGUAGE,
+): string {
+  const lang = resolveLanguage(language);
+  const { word, position } = PERCENT_BY_LANG[lang];
+  return text.replace(PERCENT_RE, (_m, num: string) =>
+    position === 'before' ? `${word} ${num}` : `${num} ${word}`,
+  );
+}
+
+/**
+ * Strip the LEADING per-line markdown markers: headings, blockquotes, bullets,
+ * ordered-list numbers.
+ *
+ * This must run BEFORE any amount expansion. A bullet line the model writes as
+ * "- £10 for food" starts with a hyphen, which is exactly the character the
+ * currency expander reads as a minus sign — so with the strip running last,
+ * "- £10 for food" was spoken as "minus 10 pounds for food", inverting a
+ * spending figure into a credit. Removing the marker first leaves the expander
+ * looking at a plain amount, while a genuine negative ("-£10", no space) is
+ * untouched because it is not a list marker: markers require the trailing space.
+ */
+export function stripLineMarkers(text: string): string {
+  return text
+    .split('\n')
+    .map((line) =>
+      line
+        .replace(/^\s{0,3}#{1,6}\s+/, '')
+        .replace(/^\s{0,3}>\s?/, '')
+        // The required trailing space is what separates a bullet from a minus.
+        .replace(/^\s{0,3}[-+•]\s+/, '')
+        .replace(/^\s{0,3}\d{1,3}[.)]\s+/, ''),
+    )
+    .join('\n');
+}
+
+/**
+ * Strip markdown the model sometimes emits. Left in, TTS either spells the
+ * punctuation out ("asterisk asterisk") or, worse, reads a bullet list as one
+ * run-on sentence.
+ *
+ * The INLINE markers (emphasis, code fences) are safe to remove last, on
+ * fully-expanded prose. The leading LINE markers are not — see stripLineMarkers
+ * — so makeSpeakable runs those first and this function's own line pass is then
+ * a no-op. Standalone callers still get the full strip from this one function.
+ */
+export function stripMarkdown(text: string): string {
+  return stripLineMarkers(
+    text
+      // Fenced/inline code — keep the contents, drop the backticks.
+      .replace(/```+/g, '')
+      .replace(/`/g, '')
+      // Bold / italic / strikethrough markers.
+      .replace(/\*\*\*|\*\*|\*/g, '')
+      .replace(/(^|\s)__([^_]+)__(?=\s|$|[.,!?;:])/g, '$1$2')
+      .replace(/(^|\s)_([^_]+)_(?=\s|$|[.,!?;:])/g, '$1$2')
+      .replace(/~~/g, ''),
+  )
+    // Collapse the whitespace the removals left behind, without eating newlines.
+    .replace(/[^\S\n]{2,}/g, ' ')
+    .split('\n')
+    .map((line) => line.trimEnd())
+    .join('\n')
+    .trim();
+}
+
 export interface MakeSpeakableOptions {
   language?: LanguageCode | string | null;
   currencyCode?: string | null;
 }
 
-function normalizeOptions(opts?: MakeSpeakableOptions | string | null): {
+/**
+ * Options-only. A bare string used to be accepted and silently read as the
+ * CURRENCY code, which meant a caller passing a language got neither: the
+ * language was ignored and an invalid currency was looked up. tsc accepted it,
+ * so the mistake was invisible. The overload is gone — pass the object.
+ */
+function normalizeOptions(opts?: MakeSpeakableOptions | null): {
   language: LanguageCode;
   currencyCode?: string | null;
 } {
-  if (typeof opts === 'string' || opts == null) {
-    return { language: DEFAULT_LANGUAGE, currencyCode: typeof opts === 'string' ? opts : undefined };
-  }
+  if (opts == null) return { language: DEFAULT_LANGUAGE, currencyCode: undefined };
   return {
     language: resolveLanguage(opts.language),
     currencyCode: opts.currencyCode,
@@ -212,6 +393,7 @@ const SYMBOL_BY_CODE: Record<string, string> = {
   GBP: '£',
   USD: '$',
   CAD: 'CA$',
+  AUD: 'A$',
   EUR: '€',
   NGN: '₦',
   TRY: '₺',
@@ -245,7 +427,27 @@ export function fixMinorUnitWords(
  * THEN expand currency notation. `currencyCode` is the user's home currency;
  * `language` is the reply language (profiles.language).
  */
-export function makeSpeakable(text: string, opts?: MakeSpeakableOptions | string | null): string {
+export function makeSpeakable(text: string, opts?: MakeSpeakableOptions | null): string {
   const { language, currencyCode } = normalizeOptions(opts);
-  return expandCurrencyAmounts(fixMinorUnitWords(text, currencyCode ?? undefined, language), language);
+
+  // ORDER IS LOAD-BEARING:
+  //   1. minor-unit words first — it rewrites the WORD "cent", and must run
+  //      before expandPercentages introduces "pour cent" (French), whose second
+  //      word would otherwise be rewritten into "penny".
+  //   2. comma-decimals → dot form, so the expander can see them at all.
+  //   3. ranges BEFORE amounts — the amount expander would eat the low end and
+  //      leave a bare "-20" that reads as a minus.
+  //   4. amounts, then percentages.
+  //   5. inline markdown strip last, on fully-expanded prose.
+  //
+  //   ...but step 0 comes before ALL of it: leading list/heading markers. A
+  //   bullet's "- " is the same hyphen the amount expander reads as a minus, so
+  //   stripping it last turned "- £10 for food" into "minus 10 pounds".
+  let out = stripLineMarkers(text);
+  out = fixMinorUnitWords(out, currencyCode ?? undefined, language);
+  out = normalizeCommaDecimals(out);
+  out = expandCurrencyRanges(out, language);
+  out = expandCurrencyAmounts(out, language);
+  out = expandPercentages(out, language);
+  return stripMarkdown(out);
 }

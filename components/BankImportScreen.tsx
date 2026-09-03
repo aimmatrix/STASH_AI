@@ -30,7 +30,7 @@ import { auditFromCategoryAverages, buildBudgetFromAudit } from '../lib/spending
 import { foldBudgetLinesToCanonical } from '../lib/budgetCategories';
 import type { StashBudgetResponse } from '../lib/aiService';
 import { StatementAccountPicker, type ImportableBankAccount } from './StatementAccountPicker';
-import { statementScoreFromAnalysis, type StatementAnalysisLike } from '../lib/statementAnalysis';
+import { statementScoreFromAnalysis, type StatementAnalysisLike, type StatementReconciliation } from '../lib/statementAnalysis';
 import { formatIsolatedAmount } from '../lib/currencyBidi';
 import { type StatementScore } from '../lib/statementScore';
 import { buildScoreBreakdown, confidenceLine, isProvisionalScan } from '../lib/scoreBreakdown';
@@ -302,6 +302,12 @@ export function BankImportScreen() {
     const [expandedBucket, setExpandedBucket] = useState<BucketKey | null>(null);
     const [monthlyIncomeEstimate, setMonthlyIncomeEstimate] = useState<number>(0);
     const [duplicateGroups, setDuplicateGroups] = useState<DuplicateSubscriptionGroup[]>([]);
+    /**
+     * Server balance check: do the rows it read add up to the statement's own
+     * opening→closing change? null = unknown (no balance column, or a
+     * PDF/screenshot run), which renders nothing.
+     */
+    const [reconciliation, setReconciliation] = useState<StatementReconciliation | null>(null);
     // Recent Activity backfill — itemized statement lines + the offer's state.
     const [itemizedLines, setItemizedLines] = useState<ItemizedLine[]>([]);
     const [backfillStatus, setBackfillStatus] = useState<BackfillStatus>('none');
@@ -544,6 +550,7 @@ export function BankImportScreen() {
         setIsAnalyzing(true);
         setCoverage(null);
         setDuplicateGroups([]); // clear any duplicates from a previous run
+        setReconciliation(null);
         // Clear the previous run's backfill offer/result so a second statement
         // never shows the first one's numbers.
         setItemizedLines([]);
@@ -792,6 +799,16 @@ export function BankImportScreen() {
 
                 // What the batch actually covered. Additive server field — absent
                 // on an older build, which simply renders no chip.
+                // Balance reconciliation — top-level response field, additive.
+                // Absent on an older function build, which renders no row.
+                const rawReconciliation = (data as { reconciliation?: unknown })?.reconciliation
+                    ?? (data.analysis as { reconciliation?: unknown })?.reconciliation;
+                setReconciliation(
+                    rawReconciliation && typeof rawReconciliation === 'object'
+                        ? (rawReconciliation as StatementReconciliation)
+                        : null,
+                );
+
                 const range = (data.analysis as any).date_range;
                 const hadScreenshots = screenshots.length > 0;
                 if (range && typeof range.from === 'string' && typeof range.to === 'string') {
@@ -1754,6 +1771,26 @@ export function BankImportScreen() {
                                     • You appear to be paying for {g.service} {g.count}× — cancelling the extra could save about {formatMoney(g.monthlyWaste, currencyCode)}/mo.
                                 </Text>
                             ))}
+                        </View>
+                    )}
+
+                    {/* Balance check — the rows we read don't add up to the
+                        statement's own opening→closing change, so some are
+                        missing or duplicated. Same banner language as the
+                        duplicate heads-up: a caution, not a failure. */}
+                    {reconciliation?.ok === false && (
+                        <View style={importStyles.dupBanner}>
+                            <View style={importStyles.dupHeader}>
+                                <AlertTriangle color="#FBBF24" size={18} />
+                                <Text style={importStyles.dupTitle}>
+                                    {translateUiString('Some rows may be missing')}
+                                </Text>
+                            </View>
+                            <Text style={importStyles.dupText}>
+                                {translateUiString(
+                                    "These transactions don't add up to your statement's balance change (off by {amount}). Check the list before importing.",
+                                ).replace('{amount}', formatMoney(Math.abs(Number(reconciliation.delta) || 0), currencyCode))}
+                            </Text>
                         </View>
                     )}
 

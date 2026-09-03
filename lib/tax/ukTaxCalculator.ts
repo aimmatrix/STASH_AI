@@ -1,4 +1,4 @@
-import { UK_TAX_2025_26 } from './brackets';
+import { UK_TAX_2026_27 } from './brackets';
 import type {
   EmploymentType,
   IncomeTaxBreakdown,
@@ -61,8 +61,8 @@ export function calculatePersonalAllowance(adjustedNetIncomePence: number): {
   personalAllowanceLostPence: number;
 } {
   const income = sanitizePence(adjustedNetIncomePence);
-  const standardAllowance = UK_TAX_2025_26.personalAllowancePence;
-  const taperThreshold = UK_TAX_2025_26.personalAllowanceTaperThresholdPence;
+  const standardAllowance = UK_TAX_2026_27.personalAllowancePence;
+  const taperThreshold = UK_TAX_2026_27.personalAllowanceTaperThresholdPence;
   const excess = Math.max(0, income - taperThreshold);
   const lost = clampPence(Math.floor(excess / 2), 0, standardAllowance);
 
@@ -74,7 +74,7 @@ export function calculatePersonalAllowance(adjustedNetIncomePence: number): {
 
 function calculateCumulativeBands(
   taxablePence: number,
-  bands: typeof UK_TAX_2025_26.englandWalesNorthernIrelandBands,
+  bands: typeof UK_TAX_2026_27.englandWalesNorthernIrelandBands,
 ): RateBandBreakdown[] {
   const income = sanitizePence(taxablePence);
   let previousUpper = 0;
@@ -116,10 +116,10 @@ export function calculateIncomeTax(
   const taxableIncomePence = Math.max(0, adjustedNetIncome - personalAllowancePence);
   const bands = calculateCumulativeBands(
     taxableIncomePence,
-    UK_TAX_2025_26.englandWalesNorthernIrelandBands,
+    UK_TAX_2026_27.englandWalesNorthernIrelandBands,
   );
   const taxBeforeReductionsPence = bands.reduce((sum, band) => sum + band.amountPence, 0);
-  const basicBand = UK_TAX_2025_26.englandWalesNorthernIrelandBands[0];
+  const basicBand = UK_TAX_2026_27.englandWalesNorthernIrelandBands[0];
   const basicBandUpperPence = basicBand.upperPence ?? 0;
   const receivesMarriageAllowance =
     options.marriageAllowance === true &&
@@ -128,7 +128,7 @@ export function calculateIncomeTax(
   const marriageAllowanceReductionPence = receivesMarriageAllowance
     ? Math.min(
       taxBeforeReductionsPence,
-      basisPointAmount(UK_TAX_2025_26.marriageAllowanceTransferPence, basicBand.rateBasisPoints),
+      basisPointAmount(UK_TAX_2026_27.marriageAllowanceTransferPence, basicBand.rateBasisPoints),
     )
     : 0;
 
@@ -189,7 +189,7 @@ export function calculateNationalInsurance(
   employmentType: EmploymentType,
 ): NationalInsuranceBreakdown {
   if (employmentType === 'self_employed') {
-    const class4 = UK_TAX_2025_26.nationalInsurance.class4;
+    const class4 = UK_TAX_2026_27.nationalInsurance.class4;
     return calculateTwoRateContribution({
       incomePence,
       lowerPence: class4.lowerProfitsLimitPence,
@@ -200,7 +200,7 @@ export function calculateNationalInsurance(
     });
   }
 
-  const class1 = UK_TAX_2025_26.nationalInsurance.class1;
+  const class1 = UK_TAX_2026_27.nationalInsurance.class1;
   return calculateTwoRateContribution({
     incomePence,
     lowerPence: class1.primaryThresholdPence,
@@ -216,7 +216,7 @@ export function calculateStudentLoan(
   plan: StudentLoanPlan = 'none',
 ): StudentLoanBreakdown {
   const income = sanitizePence(incomePence);
-  const rule = UK_TAX_2025_26.studentLoans[plan];
+  const rule = UK_TAX_2026_27.studentLoans[plan];
 
   if (!rule) {
     return {
@@ -256,7 +256,7 @@ export function calculateSelfEmploymentProfit(input: UkTaxInput): SelfEmployment
     grossTradingIncomePence,
   );
   const tradingAllowancePence = Math.min(
-    UK_TAX_2025_26.selfEmployment.tradingAllowancePence,
+    UK_TAX_2026_27.selfEmployment.tradingAllowancePence,
     grossTradingIncomePence,
   );
   const requestedMode = resolveSelfEmploymentDeductionMode(input);
@@ -319,7 +319,7 @@ export function calculateUkTax(input: UkTaxInput): UkTaxCalculation {
 
   if (!incomeTax) {
     return {
-      taxYear: UK_TAX_2025_26.taxYear,
+      taxYear: UK_TAX_2026_27.taxYear,
       employmentType,
       taxRegion,
       grossPence,
@@ -347,7 +347,7 @@ export function calculateUkTax(input: UkTaxInput): UkTaxCalculation {
   const takeHomePence = Math.max(0, grossPence - totalDeductionsPence);
 
   return {
-    taxYear: UK_TAX_2025_26.taxYear,
+    taxYear: UK_TAX_2026_27.taxYear,
     employmentType,
     taxRegion,
     grossPence,

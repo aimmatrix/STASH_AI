@@ -4,8 +4,9 @@ import React, { useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
-import { UkTaxAiButton } from './UkTaxAiButton';
+import { RegionTaxAiButton } from './RegionTaxAiButton';
 import { useUserRegion } from '../hooks/useUserRegion';
+import { UK_TAX_YEAR_LABEL } from '../lib/tax/brackets';
 import {
   calculateUkTax,
   formatPenceAsPounds,
@@ -43,7 +44,7 @@ export function UkTaxCard({ gross, employmentType }: UkTaxCardProps) {
   const chatContext = useMemo(
     () =>
       [
-        'Tax year 2025/26',
+        `Tax year ${UK_TAX_YEAR_LABEL}`,
         `Gross income: ${formatPenceAsPounds(grossPence)}`,
         `Employment: ${employmentType === 'employed' ? 'Employed' : 'Self-employed'}`,
         `Estimated take-home: ${formatPenceAsPounds(takeHomePence)}`,
@@ -81,7 +82,7 @@ export function UkTaxCard({ gross, employmentType }: UkTaxCardProps) {
           </View>
           <View style={styles.headerText}>
             <Text style={styles.title}>UK Tax</Text>
-            <Text style={styles.subtitle}>2025/26 ESTIMATE</Text>
+            <Text style={styles.subtitle}>2026/27 ESTIMATE</Text>
           </View>
           <ChevronRight size={20} color="#9CA3AF" strokeWidth={2} />
         </View>
@@ -142,7 +143,7 @@ export function UkTaxCard({ gross, employmentType }: UkTaxCardProps) {
         </View>
       </Pressable>
       </View>
-      <UkTaxAiButton calculatorContext={chatContext} compact />
+      <RegionTaxAiButton calculatorContext={chatContext} regionName="UK" regionCode="GB" compact />
     </View>
   );
 }

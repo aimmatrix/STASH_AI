@@ -41,8 +41,9 @@ export const PlacesCard = ({ data, currencySymbol, containerStyle, testID }: Pla
         <Animated.View entering={FadeInDown.duration(380)} style={[styles.card, containerStyle]} testID={testID}>
             <View style={styles.headerRow}>
                 <Text style={styles.headerTitle} numberOfLines={1}>
-                    {translateUiString('Nearby picks')}
-                    {data.query ? ` · ${data.query}` : ''}
+                    {data.query
+                        ? data.query
+                        : translateUiString('Nearby spots')}
                 </Text>
                 {data.halal_filter ? (
                     <View style={styles.halalChip}>
@@ -101,6 +102,8 @@ const VenueRow = ({ venue, index }: { venue: NearbyVenue; index: number }) => {
             <View style={styles.venueMain}>
                 <Text style={styles.venueName} numberOfLines={1}>{venue.name}</Text>
                 <View style={styles.venueMetaRow}>
+                    {venue.open_now === true ? <Text style={styles.venueOpen}>{translateUiString('Open')}</Text> : null}
+                    {venue.open_now === false ? <Text style={styles.venueClosed}>{translateUiString('Closed')}</Text> : null}
                     {distanceText ? <Text style={styles.venueMeta}>{distanceText}</Text> : null}
                     {ratingText ? <Text style={styles.venueMeta}>{ratingText}</Text> : null}
                 </View>
@@ -216,10 +219,20 @@ const styles = StyleSheet.create({
     },
     venueMetaRow: {
         flexDirection: 'row',
-        gap: 10,
+        flexWrap: 'wrap',
+        gap: 8,
     },
     venueMeta: {
         color: '#8B95A5',
+        fontSize: 12,
+    },
+    venueOpen: {
+        color: '#6EE7B7',
+        fontSize: 12,
+        fontWeight: '600',
+    },
+    venueClosed: {
+        color: '#9CA3AF',
         fontSize: 12,
     },
     venuePrice: {

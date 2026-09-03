@@ -12,6 +12,23 @@ import {
     type ChargeRow,
 } from '../_shared/subscriptionDetection.ts';
 import { DEFAULT_GEMINI_MODEL } from '../_shared/geminiModel.ts';
+import { generateWithModelFallback } from '../_shared/geminiCall.ts';
+import { languageDirective, makeProfileLanguageGetter } from '../_shared/language.ts';
+import { regionAdviceFor } from '../_shared/regionAdvice.ts';
+import {
+    DEFAULT_NUMBER_FORMAT,
+    detectDateOrder,
+    detectNumberFormat,
+    parseBalanceCell,
+    parseMoneyWith,
+    openingClosingFrom,
+    parseTransactionDateWith,
+    reconcile,
+    type DateOrder,
+    type DateOrderDetection,
+    type NumberFormat,
+    type ReconciliationResult,
+} from '../_shared/statementParsing.ts';
 
 const ALLOWED_ORIGINS = [
     'https://stashai.co.uk',
@@ -145,7 +162,25 @@ interface MediaPart {
     mimeType: string;
 }
 
-async function callGemini(prompt: string, mediaParts: MediaPart[] = [], maxOutputTokens = 8192): Promise<string> {
+/**
+ * Telemetry / deadline context for one model call. Every call site passes the
+ * service client + user so `public.ai_calls` records which statement action ran,
+ * on which model, how long it took and how it failed.
+ */
+interface GeminiCallContext {
+    serviceClient?: { from: (table: string) => any } | null;
+    userId?: string | null;
+    /** 'statement_analysis' | 'statement_itemized' */
+    action?: string;
+    fallbackUsed?: boolean;
+}
+
+async function callGemini(
+    prompt: string,
+    mediaParts: MediaPart[] = [],
+    maxOutputTokens = 8192,
+    ctx: GeminiCallContext = {},
+): Promise<string> {
     const apiKey = Deno.env.get('GEMINI_API_KEY');
     if (!apiKey) {
         throw new FunctionHttpError(
@@ -156,7 +191,6 @@ async function callGemini(prompt: string, mediaParts: MediaPart[] = [], maxOutpu
     }
 
     const genAI = new GoogleGenerativeAI(apiKey);
-    const model = genAI.getGenerativeModel({ model: DEFAULT_GEMINI_MODEL });
     const parts: any[] = [{ text: prompt }];
     for (const media of mediaParts) {
         parts.push({
@@ -174,29 +208,40 @@ async function callGemini(prompt: string, mediaParts: MediaPart[] = [], maxOutpu
             mediaBase64Chars: mediaParts.reduce((sum, media) => sum + media.data.length, 0),
         });
 
-        const result = await model.generateContent({
-            contents: [{ role: 'user', parts }],
-            // Cast to any — the @google/generative-ai@0.24.1 typings have not
-            // yet caught up with the runtime-supported thinkingConfig field.
-            generationConfig: {
-                // GREEDY. Anything above 0 samples, and sampling means the same
-                // statement can extract slightly differently on a re-run — which
-                // the user sees as "the same file gave me a different score".
-                temperature: 0,
-                // Per-call budget. Output tokens generate serially, so the cap
-                // is also a wall-clock cap — callers pass the smallest budget
-                // that fits their response shape (the analysis call and the
-                // itemized-extraction call run as two smaller parallel
-                // requests instead of one 32k-token monolith).
-                maxOutputTokens,
-                responseMimeType: 'application/json',
-                // Disable thinking entirely — for a strict JSON-output task
-                // with a tight budget we do NOT want hidden CoT tokens
-                // consuming the 24576 allotment (observed: empty / truncated
-                // JSON responses under real bank-statement traffic).
-                thinkingConfig: { thinkingBudget: 0 },
-            } as any,
-        });
+        const action = ctx.action ?? 'statement_analysis';
+        // Shared with gemini-proxy: safety thresholds, the per-call deadline,
+        // telemetry, and the ONE retry on the rolling alias when the pinned id
+        // has been retired (fallback_used:true on the retry row).
+        const result: any = await generateWithModelFallback(
+            genAI,
+            DEFAULT_GEMINI_MODEL,
+            {
+                generationConfig: {
+                    // GREEDY. Anything above 0 samples, and sampling means the same
+                    // statement can extract slightly differently on a re-run — which
+                    // the user sees as "the same file gave me a different score".
+                    temperature: 0,
+                    // Per-call budget. Output tokens generate serially, so the cap
+                    // is also a wall-clock cap — callers pass the smallest budget
+                    // that fits their response shape (the analysis call and the
+                    // itemized-extraction call run as two smaller parallel
+                    // requests instead of one 32k-token monolith).
+                    maxOutputTokens,
+                    responseMimeType: 'application/json',
+                    // thinkingConfig is added per-model by the shared helper —
+                    // disabled on the full tier (hidden CoT tokens were eating the
+                    // output budget and truncating the JSON), omitted on lite.
+                },
+            },
+            (model: any) => model.generateContent({ contents: [{ role: 'user', parts }] }),
+            {
+                serviceClient: ctx.serviceClient ?? null,
+                userId: ctx.userId ?? null,
+                action,
+                promptChars: prompt.length,
+                fallbackUsed: ctx.fallbackUsed ?? false,
+            },
+        );
 
         const text = result.response.text();
         const usage = (result.response as any).usageMetadata ?? null;
@@ -377,95 +422,11 @@ function findColumn(headers: string[], patterns: RegExp[], exclusions: RegExp[] 
     );
 }
 
-function parseTransactionDate(value: unknown): Date | null {
-    const raw = String(value ?? '').trim();
-    if (!raw) return null;
-
-    const isoPrefix = raw.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
-    if (isoPrefix) {
-        const [, year, month, day] = isoPrefix;
-        const date = new Date(Number(year), Number(month) - 1, Number(day));
-        if (!Number.isNaN(date.getTime())) return date;
-    }
-
-    const ukMatch = raw.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})(?:\s|$)/);
-    if (ukMatch) {
-        const [, day, month, year] = ukMatch;
-        const fullYear = year.length === 2 ? `20${year}` : year;
-        const dayNumber = Number(day);
-        const monthNumber = Number(month);
-        const yearNumber = Number(fullYear);
-        const date = new Date(yearNumber, monthNumber - 1, dayNumber);
-        if (
-            Number.isNaN(date.getTime()) ||
-            date.getFullYear() !== yearNumber ||
-            date.getMonth() !== monthNumber - 1 ||
-            date.getDate() !== dayNumber
-        ) {
-            return null;
-        }
-        return date;
-    }
-
-    const monthNameMatch = raw.match(/^(\d{1,2})\s+([a-z]{3,9})\s+(\d{2,4})/i);
-    if (monthNameMatch) {
-        const [, day, monthName, year] = monthNameMatch;
-        const monthLookup: Record<string, number> = {
-            jan: 0,
-            feb: 1,
-            mar: 2,
-            apr: 3,
-            may: 4,
-            jun: 5,
-            jul: 6,
-            aug: 7,
-            sep: 8,
-            sept: 8,
-            oct: 9,
-            nov: 10,
-            dec: 11,
-        };
-        const monthNumber = monthLookup[monthName.toLowerCase().slice(0, 4)] ?? monthLookup[monthName.toLowerCase().slice(0, 3)];
-        const fullYear = year.length === 2 ? `20${year}` : year;
-        if (monthNumber !== undefined) {
-            const date = new Date(Number(fullYear), monthNumber, Number(day));
-            if (!Number.isNaN(date.getTime())) return date;
-        }
-    }
-
-    const isoParsed = Date.parse(raw);
-    if (!Number.isNaN(isoParsed)) return new Date(isoParsed);
-
-    return null;
-}
-
-function parseMoney(value: unknown): number {
-    if (value === null || value === undefined) return 0;
-    const raw = String(value).trim();
-    if (!raw) return 0;
-
-    const hasParentheses = /^\(.*\)$/.test(raw);
-    const hasTrailingMinus = /-\s*$/.test(raw);
-    const isDebit = /\b(?:dr|debit|withdrawal|money out|paid out)\b/i.test(raw);
-    const isCredit = /\b(?:cr|credit|deposit|money in|paid in)\b/i.test(raw);
-    let cleaned = raw
-        .replace(/[£$€\s]/g, '')
-        .replace(/[()]/g, '')
-        .replace(/[^\d.,-]/g, '');
-    if (cleaned.includes(',') && !cleaned.includes('.')) {
-        const parts = cleaned.split(',');
-        cleaned = parts.length === 2 && parts[1].length <= 2
-            ? `${parts[0]}.${parts[1]}`
-            : parts.join('');
-    } else {
-        cleaned = cleaned.replace(/,/g, '');
-    }
-    cleaned = cleaned.replace(/(?!^)-/g, '');
-    const parsed = Number.parseFloat(cleaned);
-    if (!Number.isFinite(parsed)) return 0;
-    if (hasParentheses || hasTrailingMinus || (isDebit && !isCredit)) return -Math.abs(parsed);
-    return parsed;
-}
+// parseTransactionDate / parseMoney moved to ../_shared/statementParsing.ts
+// (pure + jest-tested). They are now FILE-AWARE: the decimal separator and the
+// day/month order are detected once per statement and passed in, instead of
+// each cell being guessed at in isolation. See that module's header for the two
+// bugs this fixed.
 
 function cleanMerchant(value: string): string {
     return value
@@ -491,8 +452,81 @@ function categorizeMerchant(merchant: string, amount: number): string {
     return 'Other';
 }
 
-function parseTransactionsFromCsv(csvRows: string[][]): ParsedTransaction[] {
-    if (csvRows.length < 2) return [];
+/**
+ * One parsed statement file: its rows plus the balance evidence needed to check
+ * that we actually read ALL of them.
+ */
+interface ParsedStatementFile {
+    transactions: ParsedTransaction[];
+    /** Balance BEFORE the earliest row we read, or null when no balance column. */
+    opening: number | null;
+    /** Balance AFTER the latest row we read, or null. */
+    closing: number | null;
+    numberFormat: NumberFormat;
+    dateOrder: DateOrder;
+}
+
+/** Distinct calendar months a date column covers when read under one order. */
+function monthSpread(samples: string[], order: DateOrder): number {
+    const months = new Set<string>();
+    for (const sample of samples) {
+        const date = parseTransactionDateWith(sample, order);
+        if (date instanceof Date && !Number.isNaN(date.getTime())) {
+            months.add(`${date.getFullYear()}-${date.getMonth()}`);
+        }
+    }
+    return months.size;
+}
+
+/**
+ * Final sanity check on the detected date order, for the case the file itself
+ * could not settle (confidence 0).
+ *
+ * A short export is a statement period, not a year: ~40 rows do not span more
+ * than a couple of months. When the chosen order smears such a file across
+ * three or more months and the OTHER order lands it inside two, the other one
+ * is right — the classic symptom of a single-month European export read
+ * month-first (every "05/03, 07/03, 09/03" becomes May, July, September) or
+ * vice versa. Only ever applied when no row in the file carried a component
+ * > 12: that evidence is definitive and must never be overridden.
+ */
+function resolveDateOrder(samples: string[], detection: DateOrderDetection): DateOrder {
+    const chosen = detection.order;
+    if (detection.confidence > 0 || chosen === 'YMD') return chosen;
+    if (samples.length === 0 || samples.length > 40) return chosen;
+    const other: DateOrder = chosen === 'MDY' ? 'DMY' : 'MDY';
+    const chosenMonths = monthSpread(samples, chosen);
+    const otherMonths = monthSpread(samples, other);
+    if (chosenMonths > 2 && otherMonths > 0 && otherMonths <= 2) {
+        console.warn('[analyze-bank-statement] date order switched by month-spread guard', {
+            from: chosen, to: other, rows: samples.length, chosenMonths, otherMonths,
+        });
+        return other;
+    }
+    return chosen;
+}
+
+/**
+ * Parse one CSV/text statement.
+ *
+ * Number format and date order are detected ONCE from every amount/date cell in
+ * this file and then applied to every row — a statement never mixes "1.234,56"
+ * with "1,234.56", nor DD/MM with MM/DD, so a per-cell guess is strictly worse
+ * than a per-file decision. `regionHint` only breaks ties the file itself
+ * cannot (e.g. every amount is "12.50", every date is 01/02/2026).
+ */
+function parseTransactionsFromCsv(
+    csvRows: string[][],
+    regionHint: { decimal: '.' | ','; dateOrder: DateOrder } = { decimal: '.', dateOrder: 'DMY' },
+): ParsedStatementFile {
+    const empty: ParsedStatementFile = {
+        transactions: [],
+        opening: null,
+        closing: null,
+        numberFormat: DEFAULT_NUMBER_FORMAT,
+        dateOrder: regionHint.dateOrder,
+    };
+    if (csvRows.length < 2) return empty;
 
     const table = getCsvTable(csvRows);
     const headers = table.headers.map(normalizeHeader);
@@ -520,11 +554,32 @@ function parseTransactionsFromCsv(csvRows: string[][]): ParsedTransaction[] {
     const typeIdx = findColumn(headers, [/type/, /direction/]);
     const balanceIdx = findColumn(headers, [/balance/]);
 
+    // ── File-level format detection (money bugs (a) and (b)) ────────────────
+    const moneyIndices = [amountIdx, debitIdx, creditIdx, balanceIdx].filter((idx) => idx >= 0);
+    const moneySamples: string[] = [];
+    const dateSamples: string[] = [];
+    for (const row of table.rows) {
+        for (const idx of moneyIndices) {
+            const cell = row[idx];
+            if (typeof cell === 'string' && cell.trim()) moneySamples.push(cell);
+        }
+        if (dateIdx >= 0) {
+            const cell = row[dateIdx];
+            if (typeof cell === 'string' && cell.trim()) dateSamples.push(cell);
+        }
+    }
+    const numberFormat = detectNumberFormat(moneySamples, regionHint.decimal);
+    const dateDetection = detectDateOrder(dateSamples, regionHint.dateOrder);
+    const dateOrder = resolveDateOrder(dateSamples, dateDetection);
+    const parseAmount = (value: unknown) => parseMoneyWith(value, numberFormat);
+
     const excludedDescriptionIndices = new Set(
         [dateIdx, amountIdx, debitIdx, creditIdx, typeIdx, balanceIdx].filter((idx) => idx >= 0),
     );
 
     const transactions: ParsedTransaction[] = [];
+    /** Kept rows, in FILE order, with their running balance where present. */
+    const ledger: { amount: number; balance: number | null; date: Date | null }[] = [];
     for (const row of table.rows) {
         const fallbackDescription = row.find((cell, index) =>
             !excludedDescriptionIndices.has(index) &&
@@ -540,12 +595,12 @@ function parseTransactionsFromCsv(csvRows: string[][]): ParsedTransaction[] {
         );
 
         let amount = 0;
-        const debit = debitIdx >= 0 ? Math.abs(parseMoney(row[debitIdx])) : 0;
-        const credit = creditIdx >= 0 ? Math.abs(parseMoney(row[creditIdx])) : 0;
+        const debit = debitIdx >= 0 ? Math.abs(parseAmount(row[debitIdx])) : 0;
+        const credit = creditIdx >= 0 ? Math.abs(parseAmount(row[creditIdx])) : 0;
         if (credit > 0 || debit > 0) {
             amount = credit > 0 ? credit : -debit;
         } else if (amountIdx >= 0) {
-            amount = parseMoney(row[amountIdx]);
+            amount = parseAmount(row[amountIdx]);
             const type = typeIdx >= 0 ? String(row[typeIdx]).toLowerCase() : '';
             if (amount > 0 && /\b(debit|withdrawal|out|expense|payment)\b/.test(type)) {
                 amount = -amount;
@@ -554,16 +609,26 @@ function parseTransactionsFromCsv(csvRows: string[][]): ParsedTransaction[] {
 
         if (!amount || !Number.isFinite(amount)) continue;
 
-        const parsedDate = dateIdx >= 0 ? parseTransactionDate(row[dateIdx]) : null;
+        const parsedDate = dateIdx >= 0 ? parseTransactionDateWith(row[dateIdx], dateOrder) : null;
+        // A dashed-out / "n/a" / empty balance cell is UNKNOWN, never 0 — a
+        // literal 0 here made openingClosingFrom() reconcile the file against
+        // a balance the account never had.
+        const balance = balanceIdx >= 0 ? parseBalanceCell(row[balanceIdx], numberFormat) : null;
         transactions.push({
             date: parsedDate,
             merchant: description,
             amount,
             category: categorizeMerchant(description, amount),
         });
+        ledger.push({
+            amount,
+            balance: balance !== null && Number.isFinite(balance) ? balance : null,
+            date: parsedDate,
+        });
     }
 
-    return transactions;
+    const { opening, closing } = openingClosingFrom(ledger);
+    return { transactions, opening, closing, numberFormat, dateOrder };
 }
 
 function monthCountFor(transactions: ParsedTransaction[]): number {
@@ -1139,6 +1204,38 @@ function buildDeterministicAnalysis(transactions: ParsedTransaction[], currencyS
     };
 }
 
+// ── Balance reconciliation ─────────────────────────────────────────────────
+// Bug (c): balance columns were only ever used to FIND the header row. Nothing
+// checked that the rows we read add up to the statement's own balance change,
+// so a half-read file produced a confident analysis of half a month.
+
+// The reconciliation VERDICT ships as the response's `reconciliation` field and
+// the client renders a translated banner from it. Nothing is pushed into
+// analysis.warnings any more: that warning was a hardcoded English sentence
+// with a hardcoded currency symbol, landing untranslated in the middle of a
+// list the model had just written in the user's own language.
+
+/**
+ * Reconcile every parsed file in one request. Openings and closings sum, so a
+ * multi-file batch compares Σamounts against Σ(closing - opening) — but ONLY
+ * when every file that produced rows carried a balance column. Otherwise the
+ * comparison would weigh all the rows against some of the balances and invent
+ * a mismatch, so the answer is honestly "unknown" (ok: null).
+ */
+function reconcileParsedFiles(
+    files: ParsedStatementFile[],
+    rows: { amount: number }[],
+): ReconciliationResult {
+    const filesWithRows = files.filter((file) => file.transactions.length > 0);
+    const withBalances = filesWithRows.filter((file) => file.opening !== null && file.closing !== null);
+    if (filesWithRows.length === 0 || withBalances.length !== filesWithRows.length) {
+        return reconcile(rows, null, null);
+    }
+    const opening = withBalances.reduce((sum, file) => sum + (file.opening as number), 0);
+    const closing = withBalances.reduce((sum, file) => sum + (file.closing as number), 0);
+    return reconcile(rows, opening, closing);
+}
+
 // Check if content looks like binary (PDF, image, etc.) rather than text
 function isBinaryContent(text: string): boolean {
     // PDF always starts with %PDF
@@ -1356,20 +1453,35 @@ Deno.serve(async (req: Request) => {
         // ── 4. Fetch user currency ──────────────────────────────────────────
         const { data: profile } = await serviceClient
             .from('profiles')
-            .select('currency_symbol')
+            .select('currency_symbol, region_code')
             .eq('id', userId)
             .single();
 
         const currencySymbol: string = profile?.currency_symbol || '£';
+        // Region only ever breaks TIES the statement itself cannot settle —
+        // a file that shows 31/01/2026 or 1.234,56 overrides it. Payload wins
+        // over profile so a caller importing a foreign statement can say so.
+        const regionCode: string = (typeof body.region_code === 'string' && body.region_code.trim())
+            || (typeof body.regionCode === 'string' && body.regionCode.trim())
+            || (typeof profile?.region_code === 'string' ? profile.region_code : '')
+            || '';
+        const regionAdvice = regionAdviceFor(regionCode);
+        const regionHint = { decimal: regionAdvice.decimalSeparator, dateOrder: regionAdvice.dateOrder };
+        // Localises the model's insights/warnings. Lazy + memoised — a
+        // deterministic CSV run never issues the query.
+        const getProfileLanguage = makeProfileLanguageGetter(serviceClient, userId);
 
         // ── 5. PARSE CSV / PLAIN TEXT (combine all text files) ──────────────
         const allReadableTexts: string[] = [];
         const parsedTransactions: ParsedTransaction[] = [];
+        const parsedFiles: ParsedStatementFile[] = [];
         for (let i = 0; i < fileTexts.length; i++) {
             const text = fileTexts[i];
             const csvRows = parseCSV(text);
             if (csvRows.length >= 2) {
-                parsedTransactions.push(...parseTransactionsFromCsv(csvRows));
+                const parsed = parseTransactionsFromCsv(csvRows, regionHint);
+                parsedTransactions.push(...parsed.transactions);
+                parsedFiles.push(parsed);
                 allReadableTexts.push(`--- Statement ${i + 1} ---\n${csvToReadableText(csvRows)}`);
             } else {
                 if (text.trim().length > 50) {
@@ -1390,6 +1502,20 @@ Deno.serve(async (req: Request) => {
             );
         }
         const readableText = allReadableTexts.length > 0 ? allReadableTexts.join('\n\n') : '';
+
+        // Do the rows we read add up to the statement's own balance change?
+        // null for PDF/screenshot runs — there are no parsed rows to check.
+        const reconciliation: ReconciliationResult | null = parsedTransactions.length > 0
+            ? reconcileParsedFiles(parsedFiles, parsedTransactions)
+            : null;
+        if (reconciliation && reconciliation.ok === false) {
+            console.warn('[analyze-bank-statement] balance reconciliation FAILED', {
+                net: reconciliation.net,
+                expectedNet: reconciliation.expectedNet,
+                delta: reconciliation.delta,
+                deltaPct: reconciliation.deltaPct,
+            });
+        }
 
         // ── 1b. Gate: bank-statement analysis is a Pro-only feature, after a
         // lifetime allowance of free scans ───────────────────────────────────
@@ -1465,6 +1591,7 @@ Deno.serve(async (req: Request) => {
             return jsonResponse({
                 success: true,
                 analysis: buildDeterministicAnalysis(parsedTransactions, currencySymbol),
+                reconciliation,
                 message: `Parsed ${parsedTransactions.length} transaction(s) from CSV.`,
                 deterministic: true,
             }, 200, req);
@@ -1487,6 +1614,12 @@ Deno.serve(async (req: Request) => {
 - Extract settled transaction rows only — unless a row is clearly a real pending card transaction, in which case include it with the date shown.
 - A date shown without a year is the MOST RECENT occurrence of that date.`
             : '';
+        // The deterministic CSV path detects separator and date order from the
+        // file itself; the PDF/screenshot path has no such evidence, and the
+        // model happily reads "1.234,56" as £1.23 or 05/03 as 3 May. Give it
+        // the region's conventions as a PRIOR, not a rule — the document still
+        // wins when it plainly says otherwise.
+        const regionConventionsLine = `Amounts in this statement most likely use '${regionAdvice.decimalSeparator}' as the decimal separator and dates are ${regionAdvice.dateOrder}; only deviate if the document itself clearly shows otherwise.`;
         const prompt = `You are an expert financial analyst. Analyze ${fileCount > 1 ? `these ${fileCount} bank statements` : 'this bank statement'} and provide a deeply personalised financial analysis.
 
 TASKS:
@@ -1538,6 +1671,7 @@ IMPORTANT BUDGET RULE: The total suggested_budget (needs + wants + savings) must
 CRITICAL DATE RULE: For every subscription you MUST set last_transaction_date and next_due_date based on the REAL transaction dates you read in the statement. Never set them all to the same value. Never default to the 1st of the month. If a subscription's most recent transaction is dated 2026-03-15, its next_due_date for a monthly cycle is 2026-04-15 — not 2026-04-01.
 
 Use ${currencySymbol} as the currency symbol. Average figures across all statements if multiple provided.
+${regionConventionsLine}
 ${filePdfs.length > 0 ? `\nThe bank statement PDF(s) are attached as inline data — read the transaction rows directly from them.` : ''}${screenshotGuidance}
 ${readableText ? `\nTRANSACTION DATA (text/CSV):\n${readableText}` : ''}
 
@@ -1568,7 +1702,7 @@ RESPOND IN VALID JSON ONLY. No markdown, no code fences, no explanatory text. Ke
   "warnings": [
     "Specific warning about reckless spending area"
   ]
-}`;
+}${languageDirective(await getProfileLanguage())}`;
 
         // ── 6a. Itemized-extraction call (separate, parallel) ────────────────
         // The itemized rows used to ride in the main response and dominated the
@@ -1583,6 +1717,7 @@ RULES:
 - Cover roughly the LAST 35 DAYS present in the statement(s), measured from the most recent transaction date IN the statement — not from today.
 - Most recent first. Return at most 120 rows; if the window holds more, keep the 120 most recent.
 - Skip internal transfers between the user's own accounts, and skip balance/summary lines.
+- ${regionConventionsLine}
 - The date MUST be the real posting date read off that row. Never invent, never estimate, never reuse another row's date. If you cannot read individual rows reliably, return {"rows":[]} — DO NOT invent transactions.
 - merchant: short display name (e.g. "Tesco", not "TESCO STORES 3241 CARD 09").
 - amount: POSITIVE magnitude only.
@@ -1608,19 +1743,28 @@ ${readableText ? `\nTRANSACTION DATA (text/CSV):\n${readableText}` : ''}`;
         // Resolves to null on skip OR on failure — the backfill offer is a
         // nice-to-have, never worth failing (or slowing) the analysis for.
         const itemizedPromise: Promise<string | null> = needItemizedCall
-            ? callGemini(itemizedPrompt, geminiMedia, 8192).catch((err) => {
+            ? callGemini(itemizedPrompt, geminiMedia, 8192, {
+                serviceClient,
+                userId,
+                action: 'statement_itemized',
+            }).catch((err) => {
                 console.warn('[analyze-bank-statement] itemized extraction failed (non-fatal):', err instanceof Error ? err.message : String(err));
                 return null;
             })
             : Promise.resolve(null);
         try {
-            rawResponse = await callGemini(prompt, geminiMedia, 8192);
+            rawResponse = await callGemini(prompt, geminiMedia, 8192, {
+                serviceClient,
+                userId,
+                action: 'statement_analysis',
+            });
         } catch (providerErr) {
             if (parsedTransactions.length > 0 && !(providerErr instanceof FunctionHttpError && providerErr.code === 'RATE_LIMIT')) {
                 console.warn('[analyze-bank-statement] Gemini failed; using deterministic CSV fallback:', providerErr instanceof Error ? providerErr.message : String(providerErr));
                 return jsonResponse({
                     success: true,
                     analysis: buildDeterministicAnalysis(parsedTransactions, currencySymbol),
+                    reconciliation,
                     message: 'Analysed statement using deterministic parser.',
                     fallback: true,
                 }, 200, req);
@@ -1682,7 +1826,12 @@ Use ${currencySymbol} as currency.
 ${filePdfs.length > 0 ? 'Bank statement PDFs are attached — read them directly.' : ''}${screenshotGuidance}
 ${readableText ? `\nTRANSACTION DATA:\n${readableText.slice(0, 4000)}` : ''}`;
 
-                    const retryRaw = await callGemini(fallbackPrompt, geminiMedia);
+                    const retryRaw = await callGemini(fallbackPrompt, geminiMedia, 8192, {
+                        serviceClient,
+                        userId,
+                        action: 'statement_analysis',
+                        fallbackUsed: true,
+                    });
                     let retryJson = retryRaw.replace(/```json?\s*/g, '').replace(/```/g, '').trim();
                     const rfb = retryJson.indexOf('{');
                     const rlb = retryJson.lastIndexOf('}');
@@ -1971,6 +2120,7 @@ ${readableText ? `\nTRANSACTION DATA:\n${readableText.slice(0, 4000)}` : ''}`;
         return jsonResponse({
             success: true,
             analysis,
+            reconciliation,
             message: `Found ${analysis.subscriptions?.length || 0} recurring payment(s).`,
         }, 200, req);
 

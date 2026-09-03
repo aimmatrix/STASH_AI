@@ -2,6 +2,7 @@
 // All Gemini calls routed through the Supabase Edge Function (gemini-proxy).
 // The API key lives server-side — never exposed to the client.
 
+import * as Sentry from '@sentry/react-native';
 import { FunctionsHttpError } from '@supabase/supabase-js';
 import type { CurrencyCode } from '../constants/Currencies';
 import { SUPPORTED_CURRENCIES, currencyFractionDigits, currencyMinorUnitFactor } from '../constants/Currencies';
@@ -19,6 +20,11 @@ import { normalizeNearbyPlacesData, type NearbyPlacesData } from './nearbyTypes'
 import type { MerchantAverage } from './merchantAverages';
 import type { RoastLevel } from './roastMode';
 import {
+    parseActionProposal,
+    sanitizeReplyText,
+    type ActionProposal,
+} from './api/geminiWrapper';
+import {
     parseProxyErrorFields,
     resolveProxyErrorSentinel,
 } from './userFacingError';
@@ -31,89 +37,11 @@ import {
 
 // ── Proxy helper ─────────────────────────────────────────────────────────────
 
-/**
- * Strip any JSON structure from a model reply so raw JSON never leaks to the UI.
- *
- * Handles three envelope shapes the model produces:
- *   1. Proper JSON:        `{"type":"chat","text_reply":"..."}`
- *   2. Quoted-keys, no braces: `"type":"chat","text_reply":"..."`
- *   3. Unquoted (YAML-ish):    `type: chat, text_reply: ...`           ← prod leak (bug-191)
- *
- * Plus nested JSON (up to 2 levels) and code fences.
- *
- * Kept in sync with lib/api/geminiWrapper.ts::stripJsonEnvelope — both implementations
- * exist because they are reached from different call paths. Update both together.
- */
-function sanitizeReplyText(raw: string): string {
-    if (!raw) return "I hit a snag — try that again?";
-    let s = raw.replace(/```json?\s*/gi, '').replace(/```/g, '').trim();
-
-    // Path 1: proper JSON envelope.
-    if (s.includes('"text_reply"') || (s.startsWith('{') && s.endsWith('}'))) {
-        for (let i = 0; i < 2; i++) {
-            try {
-                const firstBrace = s.indexOf('{');
-                const lastBrace = s.lastIndexOf('}');
-                if (firstBrace === -1 || lastBrace <= firstBrace) break;
-                const parsed = JSON.parse(s.slice(firstBrace, lastBrace + 1));
-                if (typeof parsed?.text_reply === 'string') {
-                    s = parsed.text_reply.trim();
-                    if (!s.includes('"text_reply"')) break;
-                } else {
-                    break;
-                }
-            } catch {
-                const match = s.match(/"text_reply"\s*:\s*"((?:[^"\\]|\\.)*)"/);
-                if (match) {
-                    s = match[1].replace(/\\"/g, '"').replace(/\\n/g, '\n').trim();
-                }
-                break;
-            }
-        }
-    }
-
-    // Path 2/3: malformed envelopes the JSON parser missed.
-    const fullEnvelope = s.match(
-        /^\s*['"]?type['"]?\s*:\s*['"]?(?:chat|simulation)['"]?\s*[,;]\s*['"]?text_reply['"]?\s*:\s*(.*)$/is,
-    );
-    if (fullEnvelope) {
-        s = fullEnvelope[1].trim();
-    } else {
-        const bareReply = s.match(/^\s*['"]?text_reply['"]?\s*:\s*(.*)$/is);
-        if (bareReply) s = bareReply[1].trim();
-    }
-
-    // Strip trailing `, simulation_data: ...` if it leaked in.
-    s = s.replace(/[,;]\s*['"]?simulation_data['"]?\s*:.*$/is, '').trim();
-
-    // Strip surrounding quotes/braces left behind.
-    s = s.replace(/^['"\{]+|['"\}]+$/g, '').trim();
-
-    // Final scrub — if structural remnants remain, strip braces/brackets/quotes.
-    if (/[{}\[\]]/.test(s) && /"(type|text_reply|simulation_data)"/.test(s)) {
-        s = s.replace(/[{}\[\]"]/g, '').replace(/\s+/g, ' ').trim();
-    }
-
-    // Markdown never renders in the chat bubbles (bare <Text>), so leaked
-    // syntax shows as literal punctuation. The prompt forbids markdown; this
-    // is the belt-and-braces strip for when the model ignores it. Kept in
-    // sync with lib/api/geminiWrapper.ts::stripMarkdownSyntax.
-    s = s
-        .replace(/\*\*([^*]+)\*\*/g, '$1')
-        .replace(/__([^_]+)__/g, '$1')
-        .replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s.,!?;:)]|$)/g, '$1$2')
-        .replace(/`([^`\n]*)`/g, '$1')
-        .replace(/^#{1,6}\s+/gm, '')
-        .replace(/^[ \t]*[-*]\s+/gm, '• ');
-
-    // Anti-garbage bound, NOT a product length limit: 800 silently cut roast
-    // replies (2-3 paragraphs ≈ 900-1100 chars) mid-word — sim-verified
-    // 2026-08-08 via chat_history lengths. Raised 2000 → 4000 (2026-08-11):
-    // a level-4 roast under the 8192-token server budget can legitimately
-    // exceed 2000 chars; 4000 still stops runaway JSON leak debris.
-    const clean = s.slice(0, 4000).trim();
-    return clean.length > 0 ? clean : "I hit a snag — try that again?";
-}
+// Envelope parsing/sanitising lives in ONE place: lib/api/geminiWrapper.ts.
+// `sanitizeReplyText` there is the call-site variant (scrub + 4000-char bound +
+// friendly fallback); `scrubAtlasReply` is the render-site clamp. This module
+// used to carry a byte-for-byte duplicate that drifted from the wrapper's
+// bug-191 fixes — never re-fork it.
 
 function mapProxyHttpError(
     status: number,
@@ -222,9 +150,60 @@ export function isGeminiClientErrorText(text: string): boolean {
     return GEMINI_CLIENT_ERROR_TEXTS.has(text);
 }
 
+/**
+ * Error sentinels that are EXPECTED product states, not defects: a user hit
+ * their daily cap, a free user asked for a Pro feature, the phone lost signal.
+ * Reporting these would bury the real failures in noise, so they are never
+ * sent to Sentry.
+ */
+const NON_REPORTABLE_AI_ERRORS: ReadonlySet<string> = new Set([
+    'RATE_LIMIT',
+    'PRO_REQUIRED',
+    'ATLAS_QUOTA',
+    'NETWORK',
+]);
+
+function isNonReportableAiError(msg: string): boolean {
+    if (NON_REPORTABLE_AI_ERRORS.has(msg)) return true;
+    // 429 is the raw-status form of RATE_LIMIT; the network branch below
+    // mirrors the message sniffing the error mappers already do.
+    if (msg.includes('429')) return true;
+    return /network|fetch|Network/.test(msg);
+}
+
+/**
+ * Report a genuine AI failure (SERVER_CONFIG / SERVICE_UNAVAILABLE / AUTH_ERROR /
+ * timeout / anything unrecognised) to Sentry before the caller swaps it for a
+ * friendly sentence. Without this, every AI outage is invisible in telemetry —
+ * the user just sees "I'm temporarily unavailable" and we never hear about it.
+ *
+ * Best-effort and never throws: telemetry must not be able to break a reply.
+ */
+function reportAiError(
+    error: unknown,
+    ctx: { action: string; persona?: string; code?: string },
+): void {
+    const msg = error instanceof Error ? error.message : String(error ?? '');
+    if (isNonReportableAiError(msg)) return;
+    try {
+        Sentry.captureException(error instanceof Error ? error : new Error(msg || 'UNKNOWN_AI_ERROR'), {
+            tags: {
+                ai_action: ctx.action,
+                ...(ctx.persona ? { ai_persona: ctx.persona } : {}),
+                ...(ctx.code ? { ai_error_code: ctx.code } : {}),
+            },
+        });
+    } catch {
+        /* telemetry is never allowed to break a reply */
+    }
+}
+
 function mapGeminiClientError(error: unknown, personaLabel = 'Atlas'): string {
     const msg = error instanceof Error ? error.message : '';
     if (__DEV__) console.log(`[${personaLabel}] Error: ${msg}`);
+    // Telemetry first: everything below returns a friendly sentence, which is
+    // exactly what makes these failures invisible without this call.
+    reportAiError(error, { action: 'chat', persona: personaLabel, code: msg || 'UNKNOWN' });
     if (msg === 'RATE_LIMIT' || msg.includes('429')) {
         return CLIENT_ERROR_TEXT.rateLimit;
     }
@@ -676,6 +655,54 @@ export function isAtlasErrorReply(reply: AtlasReply): reply is AtlasErrorReply {
     return 'kind' in reply && reply.kind === 'error';
 }
 
+/**
+ * How a voice turn's brain call failed.
+ *
+ * TEXT chat swaps a failure for a friendly sentence and renders it as a bubble.
+ * A VOICE call cannot: speaking "I'm temporarily unavailable" as if it were an
+ * answer is worse than saying nothing, and lib/voiceTurnLogic.ts previously had
+ * to string-match those sentences to tell an error from a reply. So a voice
+ * turn THROWS this instead — a typed failure the call loop can branch on.
+ */
+export type AtlasBrainErrorKind =
+    | 'rate_limit'
+    | 'pro_required'
+    | 'auth'
+    | 'server_config'
+    | 'service_unavailable'
+    | 'network'
+    | 'timeout'
+    | 'unknown';
+
+export class AtlasBrainError extends Error {
+    readonly kind: AtlasBrainErrorKind;
+
+    constructor(kind: AtlasBrainErrorKind, message: string) {
+        super(message);
+        this.name = 'AtlasBrainError';
+        this.kind = kind;
+        // Restores the prototype chain under the ES5 target RN transpiles to,
+        // so `err instanceof AtlasBrainError` holds at the call site.
+        Object.setPrototypeOf(this, AtlasBrainError.prototype);
+    }
+}
+
+export function isAtlasBrainError(e: unknown): e is AtlasBrainError {
+    return e instanceof AtlasBrainError
+        || (typeof e === 'object' && e !== null && (e as { name?: string }).name === 'AtlasBrainError');
+}
+
+/** Maps an AtlasErrorReply code onto the voice-side kind. Single source of truth. */
+const BRAIN_ERROR_KIND_BY_CODE: Record<AtlasErrorCode, AtlasBrainErrorKind> = {
+    RATE_LIMIT: 'rate_limit',
+    PRO_REQUIRED: 'pro_required',
+    AUTH_ERROR: 'auth',
+    SERVER_CONFIG: 'server_config',
+    SERVICE_UNAVAILABLE: 'service_unavailable',
+    NETWORK: 'network',
+    UNKNOWN: 'unknown',
+};
+
 export interface AtlasResponse {
     type: 'chat' | 'simulation' | 'cascade' | 'affordability' | 'complaint';
     text_reply: string;
@@ -718,9 +745,27 @@ export interface AtlasResponse {
      * PlacesCard renders EXCLUSIVELY from this — never from text_reply.
      */
     places_data?: NearbyPlacesData | null;
+    /**
+     * A concrete money action the model is proposing (log this expense, create
+     * this pot, put this into that goal). Validated by
+     * lib/api/geminiWrapper.ts::parseActionProposal — null whenever the server
+     * proposed nothing OR the payload was malformed. Rendered by
+     * components/chat/ActionProposalCard.tsx; NOTHING executes without an
+     * explicit user tap.
+     */
+    action_proposal?: ActionProposal | null;
 }
 
 export interface AtlasFinancialContext {
+    /**
+     * True when at least one per-field lookup that builds this context failed
+     * and was swallowed. The server reads this (plus the field list) and tells
+     * the model to say what it cannot see rather than answer from a zero it
+     * mistook for a fact. See lib/atlasContext.ts.
+     */
+    data_incomplete?: boolean;
+    /** Names of the lookups that failed. Empty/absent when everything loaded. */
+    data_incomplete_fields?: string[];
     /**
      * Resolved Pro entitlement (RevenueCat + promo profile grants) — advisory
      * only: it colours the prompt's Pro-mention phrasing, never enforcement
@@ -1030,14 +1075,48 @@ export const getAtlasResponse = async (
     });
     const currentMonth = now.toLocaleString('en-GB', { month: 'long', year: 'numeric' });
 
+    // Every lookup that fails and gets swallowed is NAMED here, so the model is
+    // told what it cannot see instead of reading a swallowed failure as a real
+    // zero. Seeded from the context builder (lib/atlasContext.ts) and topped up
+    // by this function's own fetches below.
+    const missingFields: string[] = [...(context.data_incomplete_fields ?? [])];
+    const noteMissing = (field: string) => {
+        if (!missingFields.includes(field)) missingFields.push(field);
+    };
+
     // Learned financial personality — use what the caller passed, else lazily
     // fetch (cached) so both the text chat and voice paths get it without each
     // call site having to wire it. Fail-soft: null when free / not computed.
-    const personality: AtlasPersonality | null =
-        context.financial_personality ?? (await getAtlasPersonalityContext());
+    let personality: AtlasPersonality | null = context.financial_personality ?? null;
+    if (personality == null && context.financial_personality === undefined) {
+        try {
+            personality = await getAtlasPersonalityContext();
+        } catch {
+            personality = null;
+            noteMissing('financial_personality');
+        }
+    }
+
+    // If the user is asking about currency exchange, fetch a live rate and inject it.
+    // Resolved BEFORE contextJSON so a failed rate lookup can be declared in
+    // data_incomplete_fields rather than silently answered around.
+    const exchangeQuery = detectCurrencyQueryWithFallback(userMessage, context.currency_code);
+    let exchangeRateNote: string | null = null;
+    if (exchangeQuery) {
+        exchangeRateNote = await fetchLiveExchangeRate(
+            exchangeQuery.from, exchangeQuery.to, exchangeQuery.amount,
+        );
+        if (!exchangeRateNote) noteMissing('exchange_rate');
+    }
 
     // Build the context JSON string that the edge function will inject into the system prompt
     const contextJSON = JSON.stringify({
+        // Honesty contract: when true, one or more reads below failed and the
+        // numbers they would have carried are placeholders, NOT facts. The
+        // server prompt turns this into "say what you can't see" rather than
+        // letting the model confidently quote a swallowed zero.
+        data_incomplete: missingFields.length > 0,
+        data_incomplete_fields: missingFields,
         user_name: (context.user_name ?? '').trim() || null,
         // The Atlas prompt's Pro-mention rule reads this ("context shows
         // is_pro: false"); omitted when the caller doesn't know.
@@ -1483,14 +1562,6 @@ export const getAtlasResponse = async (
         })),
     }, null, 2);
 
-    // If the user is asking about currency exchange, fetch a live rate and inject it.
-    const exchangeQuery = detectCurrencyQueryWithFallback(userMessage, context.currency_code);
-    let exchangeRateNote: string | null = null;
-    if (exchangeQuery) {
-        exchangeRateNote = await fetchLiveExchangeRate(
-            exchangeQuery.from, exchangeQuery.to, exchangeQuery.amount,
-        );
-    }
 
     // Atlas Nearby — only ever surfaced for atlas text chat, never solon/voice.
     // nearby_supported is sent on every atlas turn so the server always knows
@@ -1552,6 +1623,7 @@ export const getAtlasResponse = async (
                 type: 'chat',
                 text_reply: sanitizeReplyText(raw),
                 simulation_data: null,
+                action_proposal: null,
                 places_data: normalizeNearbyPlacesData(atlasChatData?.places_data),
             };
         }
@@ -1640,38 +1712,54 @@ export const getAtlasResponse = async (
             // ran a Places search this turn. Normalized/validated so a
             // malformed venue never reaches PlacesCard.
             places_data: normalizeNearbyPlacesData(atlasChatData?.places_data),
+            // Re-validated from the raw envelope — a malformed proposal becomes
+            // null (no card) rather than a half-formed write.
+            action_proposal: parseActionProposal(parsed.action_proposal),
         };
     } catch (error: any) {
         if (__DEV__) console.warn(`[Atlas] Error: ${error.message}`);
         const msg = error.message ?? '';
+        // Quota is a control-flow signal the caller unwinds on, not a failure.
         if (msg === 'ATLAS_QUOTA') throw error;
-        if (msg === 'RATE_LIMIT' || msg.includes('429')) {
-            return { kind: 'error', code: 'RATE_LIMIT', text: "I've hit a temporary limit. Give me a minute, then try again." };
+
+        const errorReply: AtlasErrorReply =
+            msg === 'RATE_LIMIT' || msg.includes('429')
+                ? { kind: 'error', code: 'RATE_LIMIT', text: "I've hit a temporary limit. Give me a minute, then try again." }
+            : msg === 'PRO_REQUIRED'
+                ? {
+                    kind: 'error',
+                    code: 'PRO_REQUIRED',
+                    text: "You've used your 5 free Atlas messages. Your count resets 24 hours after your first message \u2014 or upgrade to Pro for unlimited chat.",
+                }
+            : msg === 'AUTH_ERROR'
+                ? { kind: 'error', code: 'AUTH_ERROR', text: 'Your session has expired. Please sign out and sign back in.' }
+            : msg === 'SERVER_CONFIG'
+                ? { kind: 'error', code: 'SERVER_CONFIG', text: 'AI service is not configured on the server. Please contact support.' }
+            : msg === 'SERVICE_UNAVAILABLE'
+                ? {
+                    kind: 'error',
+                    code: 'SERVICE_UNAVAILABLE',
+                    text: "I'm temporarily unavailable. Please try again in a moment.",
+                }
+            : /network|fetch|Network/.test(msg)
+                ? { kind: 'error', code: 'NETWORK', text: "Can't reach Atlas right now \u2014 check your connection and try again." }
+            : { kind: 'error', code: 'UNKNOWN', text: 'Something went wrong on my end. Try asking again!' };
+
+        // Report the UNDERLYING error before it is swapped for friendly copy —
+        // expected states (rate limit / Pro gate / offline) are filtered inside.
+        reportAiError(error, { action: 'atlas_chat', persona, code: errorReply.code });
+
+        // Voice has no bubble to put a friendly sentence in, and the call loop
+        // must not have to string-match one to know the turn failed. Throw a
+        // typed error instead; text chat behaviour is unchanged.
+        if (opts?.voiceCall === true) {
+            const kind: AtlasBrainErrorKind = /timeout|timed out|ATLAS_TIMEOUT|aborted/i.test(msg)
+                ? 'timeout'
+                : BRAIN_ERROR_KIND_BY_CODE[errorReply.code];
+            throw new AtlasBrainError(kind, msg || errorReply.text);
         }
-        if (msg === 'PRO_REQUIRED') {
-            return {
-                kind: 'error',
-                code: 'PRO_REQUIRED',
-                text: "You've used your 5 free Atlas messages. Your count resets 24 hours after your first message — or upgrade to Pro for unlimited chat.",
-            };
-        }
-        if (msg === 'AUTH_ERROR') {
-            return { kind: 'error', code: 'AUTH_ERROR', text: "Your session has expired. Please sign out and sign back in." };
-        }
-        if (msg === 'SERVER_CONFIG') {
-            return { kind: 'error', code: 'SERVER_CONFIG', text: "AI service is not configured on the server. Please contact support." };
-        }
-        if (msg === 'SERVICE_UNAVAILABLE') {
-            return {
-                kind: 'error',
-                code: 'SERVICE_UNAVAILABLE',
-                text: "I'm temporarily unavailable. Please try again in a moment.",
-            };
-        }
-        if (msg.includes('network') || msg.includes('fetch') || msg.includes('Network')) {
-            return { kind: 'error', code: 'NETWORK', text: "Can't reach Atlas right now \u2014 check your connection and try again." };
-        }
-        return { kind: 'error', code: 'UNKNOWN', text: "Something went wrong on my end. Try asking again!" };
+
+        return errorReply;
     }
 };
 

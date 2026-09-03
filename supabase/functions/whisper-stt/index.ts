@@ -3,7 +3,14 @@
 
 import { AuthError, authErrorResponse, requireProUser, requireSolonVoiceAccess } from '../_shared/auth.ts';
 import { releaseVoiceUsage, reserveVoiceUsage } from '../_shared/voiceUsage.ts';
-import { minimumPlausibleAudioDurationMs, parseJsonBody, whisperSttBody } from '../_shared/validation.ts';
+import {
+  minimumPlausibleAudioDurationMs,
+  parseJsonBody,
+  WHISPER_PROMPT_MAX_CHARS,
+  whisperSttBody,
+} from '../_shared/validation.ts';
+import { classifyAiError, recordAiCall } from '../_shared/aiTelemetry.ts';
+import { fetchWithTimeout, TimeoutError } from '../_shared/withTimeout.ts';
 
 const ALLOWED_ORIGINS = [
   'https://stashai.co.uk',
@@ -13,6 +20,23 @@ const ALLOWED_ORIGINS = [
 ];
 
 const MAX_AUDIO_BYTES = 24 * 1024 * 1024; // under OpenAI 25MB cap
+
+// Provider deadlines. Groq's turbo model is the fast path on the call's critical
+// path, so it gets the tighter budget and a timeout falls THROUGH to OpenAI
+// exactly like an HTTP error does. Before these, a hung provider socket held the
+// turn until the platform killed the whole request and the call froze in
+// "processing".
+const GROQ_TIMEOUT_MS = 20_000;
+const OPENAI_TIMEOUT_MS = 25_000;
+
+const GROQ_MODEL = 'whisper-large-v3-turbo';
+const OPENAI_MODEL = 'whisper-1';
+
+// Fixed vocabulary prefix. Whisper's `prompt` biases decoding toward the tokens
+// it contains, so naming our own proper nouns stops "Solon" → "Solon/Solomon/so
+// long" and "safe to spend" → "safe to spend it". The client may append its own
+// short list of the user's frequent MERCHANT names (no other PII).
+const VOCAB_PREFIX = 'Stash, Solon, Atlas, safe to spend, pot, goal.';
 
 function getCorsHeaders(req?: Request) {
   const origin = req?.headers.get('Origin') ?? '';
@@ -109,43 +133,121 @@ Deno.serve(async (req: Request) => {
     // the brain as if the user had spoken — see looksLikeSilenceHallucination in
     // lib/voiceTurnLogic.ts. temperature=0 removes the sampling jitter that
     // makes those hallucinations more likely in the first place.
+    // Composed once: fixed vocabulary prefix + the (already sanitised, capped)
+    // client hint. Re-capped here so the prefix can never be pushed out of the
+    // window and a stale/looser client can't widen the field.
+    const sttPrompt = (body.prompt
+      ? `${VOCAB_PREFIX} ${body.prompt}`
+      : VOCAB_PREFIX
+    ).slice(0, VOCAB_PREFIX.length + 1 + WHISPER_PROMPT_MAX_CHARS);
+
     const buildForm = (model: string) => {
       const fd = new FormData();
       fd.append('file', new Blob([bytes], { type: mime }), 'clip.m4a');
       fd.append('model', model);
       fd.append('response_format', 'verbose_json');
       fd.append('temperature', '0');
+      // Skips Whisper's language-ID pass (faster) and stops a short turn in a
+      // non-English language being decoded as English-sounding nonsense.
+      if (body.language) fd.append('language', body.language);
+      fd.append('prompt', sttPrompt);
       return fd;
+    };
+
+    // Every attempt is timed and recorded (action 'whisper_stt'), so a slow or
+    // failing provider is visible in ai_calls instead of only in raw edge logs.
+    const telemetry = (
+      provider: 'groq' | 'openai',
+      model: string,
+      startedAt: number,
+      ok: boolean,
+      errorClass?: string,
+      meta?: Record<string, unknown>,
+    ) => {
+      recordAiCall(authCtx.serviceClient, {
+        userId: authCtx.user.id,
+        action: 'whisper_stt',
+        model,
+        provider,
+        latencyMs: Date.now() - startedAt,
+        ok,
+        errorClass: ok ? null : (errorClass ?? 'other'),
+        promptChars: sttPrompt.length,
+        meta: {
+          bytes: bytes.byteLength,
+          duration_ms: durationMs,
+          language: body.language ?? null,
+          voice_call: body.voice_call === true,
+          ...(meta ?? {}),
+        },
+      });
     };
 
     // FormData bodies are single-use — rebuild per attempt.
     let tr: Response | null = null;
-    let provider = '';
+    let provider: 'groq' | 'openai' = 'openai';
+    let usedFallback = false;
     if (groqKey) {
       provider = 'groq';
+      const startedAt = Date.now();
       try {
-        tr = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+        tr = await fetchWithTimeout('https://api.groq.com/openai/v1/audio/transcriptions', {
           method: 'POST',
           headers: { Authorization: `Bearer ${groqKey}` },
-          body: buildForm('whisper-large-v3-turbo'),
+          body: buildForm(GROQ_MODEL),
+          timeoutMs: GROQ_TIMEOUT_MS,
+          label: 'groq whisper',
         });
       } catch (e) {
-        console.error('[whisper-stt] Groq fetch failed, falling back to OpenAI:', e instanceof Error ? e.message : String(e));
+        // A TimeoutError falls through to OpenAI exactly like a network error —
+        // the caller is mid-call and would rather wait for the slower provider
+        // than get nothing.
+        const isTimeout = e instanceof TimeoutError;
+        console.error(
+          `[whisper-stt] Groq ${isTimeout ? 'timed out' : 'fetch failed'}, falling back to OpenAI:`,
+          e instanceof Error ? e.message : String(e),
+        );
+        telemetry('groq', GROQ_MODEL, startedAt, false, classifyAiError(e));
         tr = null;
       }
       if (tr && !tr.ok) {
-        console.error('[whisper-stt] Groq error, falling back to OpenAI:', tr.status, (await tr.text()).slice(0, 300));
+        const status = tr.status;
+        console.error('[whisper-stt] Groq error, falling back to OpenAI:', status, (await tr.text()).slice(0, 300));
+        telemetry('groq', GROQ_MODEL, startedAt, false, status === 429 ? 'rate_limit' : 'provider', { status });
         tr = null;
+      } else if (tr) {
+        telemetry('groq', GROQ_MODEL, startedAt, true);
       }
     }
     if (!tr) {
       if (!apiKey) return json({ error: 'STT unavailable (Groq failed, no OpenAI fallback key)' }, 502, req);
+      usedFallback = groqKey != null;
       provider = 'openai';
-      tr = await fetch('https://api.openai.com/v1/audio/transcriptions', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${apiKey}` },
-        body: buildForm('whisper-1'),
-      });
+      const startedAt = Date.now();
+      try {
+        tr = await fetchWithTimeout('https://api.openai.com/v1/audio/transcriptions', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${apiKey}` },
+          body: buildForm(OPENAI_MODEL),
+          timeoutMs: OPENAI_TIMEOUT_MS,
+          label: 'openai whisper',
+        });
+      } catch (e) {
+        console.error('[whisper-stt] OpenAI fetch failed:', e instanceof Error ? e.message : String(e));
+        telemetry('openai', OPENAI_MODEL, startedAt, false, classifyAiError(e), { fallback: usedFallback });
+        return json({ error: 'STT provider unavailable' }, 502, req);
+      }
+      if (!tr.ok) {
+        const status = tr.status;
+        const errText = await tr.text();
+        console.error('[whisper-stt] openai error:', status, errText);
+        telemetry('openai', OPENAI_MODEL, startedAt, false, status === 429 ? 'rate_limit' : 'provider', {
+          status,
+          fallback: usedFallback,
+        });
+        return json({ error: `STT provider error (${status})` }, 502, req);
+      }
+      telemetry('openai', OPENAI_MODEL, startedAt, true, undefined, { fallback: usedFallback });
     }
 
     const trText = await tr.text();
@@ -174,12 +276,17 @@ Deno.serve(async (req: Request) => {
       // Duration-weighted means across segments, so a long confident stretch
       // isn't outvoted by a short trailing one (a short turn is usually a
       // single segment, where this is just that segment's value).
+      // Each mean carries its OWN weight total: the two fields are reported
+      // per-segment and independently, and dividing the logprob sum by the
+      // no_speech weight (as this did) scaled avg_logprob by the ratio of the
+      // two segment sets — a transcript where only some segments reported
+      // no_speech_prob came back with an avg_logprob several times too
+      // confident, and the low-confidence gate never fired.
       const segments = Array.isArray(parsed.segments) ? parsed.segments : [];
-      let weight = 0;
+      let nspWeight = 0;
+      let logprobWeight = 0;
       let nspSum = 0;
       let logprobSum = 0;
-      let nspCount = 0;
-      let logprobCount = 0;
       for (const seg of segments) {
         const span = typeof seg.start === 'number' && typeof seg.end === 'number'
           ? Math.max(0, seg.end - seg.start)
@@ -187,18 +294,17 @@ Deno.serve(async (req: Request) => {
         // A zero-length (or unreported) span still carries evidence — weight it
         // minimally rather than discarding the segment entirely.
         const w = span > 0 ? span : 0.01;
-        if (typeof seg.no_speech_prob === 'number') {
+        if (typeof seg.no_speech_prob === 'number' && Number.isFinite(seg.no_speech_prob)) {
           nspSum += seg.no_speech_prob * w;
-          nspCount += 1;
-          weight += w;
+          nspWeight += w;
         }
-        if (typeof seg.avg_logprob === 'number') {
+        if (typeof seg.avg_logprob === 'number' && Number.isFinite(seg.avg_logprob)) {
           logprobSum += seg.avg_logprob * w;
-          logprobCount += 1;
+          logprobWeight += w;
         }
       }
-      if (nspCount > 0 && weight > 0) noSpeechProb = nspSum / weight;
-      if (logprobCount > 0 && weight > 0) avgLogprob = logprobSum / weight;
+      if (nspWeight > 0) noSpeechProb = nspSum / nspWeight;
+      if (logprobWeight > 0) avgLogprob = logprobSum / logprobWeight;
     } catch {
       // Not JSON (a provider ignoring response_format returns raw text) — the
       // transcript still works, just without the confidence signals.

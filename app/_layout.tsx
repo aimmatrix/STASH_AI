@@ -881,7 +881,6 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
       <Stack.Screen name="goal-journal/[id]" options={{ headerShown: false }} />
       <Stack.Screen name="assistant/[id]" options={{ headerShown: false }} />
       <Stack.Screen name="uk-tax" options={{ headerShown: false }} />
-      <Stack.Screen name="uk-tax-chat" options={{ headerShown: false }} />
       <Stack.Screen name="region-tax" options={{ headerShown: false }} />
       <Stack.Screen name="region-tax-chat" options={{ headerShown: false }} />
       <Stack.Screen name="solon-bench" options={{ headerShown: false }} />

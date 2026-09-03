@@ -28,7 +28,6 @@ import Animated, {
     withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { KeyboardDoneBar } from '../../components/KeyboardDoneBar';
 import { useAuth } from '../../context/AuthContext';
 import { useCurrency } from '../../context/CurrencyContext';
 import { useLanguage, useTranslation } from '../../context/LanguageContext';
@@ -2267,9 +2266,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 autoCapitalize="words"
                                 autoCorrect={false}
                                 maxLength={30}
-                                returnKeyType="next"
-                                inputAccessoryViewID="onboardingInput"
-                                onFocus={scrollFocusedInputIntoView}
+                                returnKeyType="next"                                onFocus={scrollFocusedInputIntoView}
                                 accessibilityLabel="Display name"
                             />
                         </View>
@@ -2286,9 +2283,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                     autoCapitalize="none"
                                     autoCorrect={false}
                                     maxLength={20}
-                                    returnKeyType="done"
-                                    inputAccessoryViewID="onboardingInput"
-                                    blurOnSubmit
+                                    returnKeyType="done"                                    blurOnSubmit
                                     onSubmitEditing={dismissKeyboard}
                                     onFocus={scrollFocusedInputIntoView}
                                     accessibilityLabel="Username"
@@ -2337,9 +2332,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                     autoCapitalize="characters"
                                     autoCorrect={false}
                                     maxLength={16}
-                                    returnKeyType="done"
-                                    inputAccessoryViewID="onboardingInput"
-                                    onFocus={scrollFocusedInputIntoView}
+                                    returnKeyType="done"                                    onFocus={scrollFocusedInputIntoView}
                                     accessibilityLabel={translateUiString('Invite code')}
                                 />
                                 <Pressable
@@ -2405,9 +2398,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                     value={formData[`other_${currentStep.field ?? currentStep.id}`]}
                                     onChangeText={(text) => updateField(`other_${currentStep.field ?? currentStep.id}`, text)}
                                     autoFocus
-                                    returnKeyType="done"
-                                    inputAccessoryViewID="onboardingInput"
-                                    blurOnSubmit
+                                    returnKeyType="done"                                    blurOnSubmit
                                     onSubmitEditing={dismissKeyboard}
                                     onFocus={scrollFocusedInputIntoView}
                                 />
@@ -2485,9 +2476,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                     value={formData[`other_${currentStep.field ?? currentStep.id}`]}
                                     onChangeText={(text) => updateField(`other_${currentStep.field ?? currentStep.id}`, text)}
                                     autoFocus
-                                    returnKeyType="done"
-                                    inputAccessoryViewID="onboardingInput"
-                                    blurOnSubmit
+                                    returnKeyType="done"                                    blurOnSubmit
                                     onSubmitEditing={dismissKeyboard}
                                     onFocus={scrollFocusedInputIntoView}
                                 />
@@ -2509,9 +2498,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             inputMode="decimal"
                             keyboardType="decimal-pad"
                             autoFocus
-                            returnKeyType="done"
-                            inputAccessoryViewID="onboardingInput"
-                            blurOnSubmit
+                            returnKeyType="done"                            blurOnSubmit
                             onSubmitEditing={dismissKeyboard}
                             onFocus={scrollFocusedInputIntoView}
                         />
@@ -2597,9 +2584,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 inputMode="numeric"
                                 keyboardType="number-pad"
                                 returnKeyType="done"
-                                maxLength={3}
-                                inputAccessoryViewID="onboardingInput"
-                                blurOnSubmit
+                                maxLength={3}                                blurOnSubmit
                                 onSubmitEditing={dismissKeyboard}
                                 onFocus={scrollFocusedInputIntoView}
                                 accessibilityLabel="Your age"
@@ -2827,9 +2812,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                     placeholderTextColor="#666"
                                     inputMode="decimal"
                                     keyboardType="decimal-pad"
-                                    returnKeyType="done"
-                                    inputAccessoryViewID="onboardingInput"
-                                    blurOnSubmit
+                                    returnKeyType="done"                                    blurOnSubmit
                                     onSubmitEditing={dismissKeyboard}
                                     onFocus={(e) => {
                                         setFocusedIncomeField('monthly_income');
@@ -2855,9 +2838,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                         placeholderTextColor="#666"
                                         inputMode="decimal"
                                         keyboardType="decimal-pad"
-                                        returnKeyType="done"
-                                        inputAccessoryViewID="onboardingInput"
-                                        blurOnSubmit
+                                        returnKeyType="done"                                        blurOnSubmit
                                         onSubmitEditing={dismissKeyboard}
                                         onFocus={(e) => {
                                             setFocusedIncomeField('average_weekly_hours');
@@ -2941,9 +2922,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                     placeholderTextColor="#666"
                                     inputMode="decimal"
                                     keyboardType="decimal-pad"
-                                    returnKeyType="done"
-                                    inputAccessoryViewID="onboardingInput"
-                                    blurOnSubmit
+                                    returnKeyType="done"                                    blurOnSubmit
                                     onSubmitEditing={dismissKeyboard}
                                     onFocus={(e) => {
                                         setFocusedIncomeField('current_balance');
@@ -2977,9 +2956,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                         placeholder={formData.stretch_horizon_unit === 'weeks' ? '4' : '30'}
                                         placeholderTextColor="#666"
                                         keyboardType="number-pad"
-                                        returnKeyType="done"
-                                        inputAccessoryViewID="onboardingInput"
-                                        blurOnSubmit
+                                        returnKeyType="done"                                        blurOnSubmit
                                         onSubmitEditing={dismissKeyboard}
                                         onFocus={scrollFocusedInputIntoView}
                                         accessible
@@ -3054,9 +3031,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         keyboardType="number-pad"
                         autoFocus
                         returnKeyType="done"
-                        maxLength={3}
-                        inputAccessoryViewID="onboardingInput"
-                        blurOnSubmit
+                        maxLength={3}                        blurOnSubmit
                         onSubmitEditing={dismissKeyboard}
                         onFocus={scrollFocusedInputIntoView}
                     />
@@ -3071,9 +3046,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         placeholder={currentStep.placeholder}
                         placeholderTextColor="#666"
                         autoFocus
-                        returnKeyType="done"
-                        inputAccessoryViewID="onboardingInput"
-                        blurOnSubmit
+                        returnKeyType="done"                        blurOnSubmit
                         onSubmitEditing={dismissKeyboard}
                         onFocus={scrollFocusedInputIntoView}
                     />
@@ -3249,9 +3222,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                         value={item.amount.toString()}
                                         onChangeText={(text) => updateCategoryAmount(bucket, idx, cleanDecimalInput(text))}
                                         selectTextOnFocus
-                                        returnKeyType="done"
-                                        inputAccessoryViewID="onboardingInput"
-                                        blurOnSubmit
+                                        returnKeyType="done"                                        blurOnSubmit
                                         onSubmitEditing={dismissKeyboard}
                                         onFocus={scrollFocusedInputIntoView}
                                     />
@@ -3608,8 +3579,6 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     )}
                     </View>
                 </View>
-
-                <KeyboardDoneBar nativeID="onboardingInput" />
 
                 {/* "You're In" — full-screen save celebration; hands off to
                     the link-card interstitial when the moment completes. */}

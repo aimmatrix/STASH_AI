@@ -10,42 +10,30 @@
 //
 // Opt out per-input with `translate={false}`.
 //
-// It also gives every numeric input an iOS keyboard-dismiss affordance — see
-// NUMERIC_PAD_KEYBOARD_TYPES below. Opt out with `doneAccessory={false}`.
+// It also guarantees every input a way to put the keyboard away:
+//   · iOS: a "Done" bar above the keyboard, one per input, for EVERY keyboard
+//     type (number pads have no return key; multiline keyboards use return for
+//     newlines; and a consistent bar beats hunting for the return key). See
+//     useKeyboardDoneAccessory in components/KeyboardDoneBar.tsx for why the bar
+//     has to be per-input on Fabric and how autoFocus is handled.
+//   · Both platforms: single-line inputs that don't choose a returnKeyType get
+//     "done", so the keyboard's own action key also reads as a way out.
+// Opt out of the bar with `doneAccessory={false}` (required under app/(auth)).
 
-import React, { forwardRef, useSyncExternalStore } from 'react';
-import { Platform, StyleSheet, TextInput as RNTextInput, type TextInputProps } from 'react-native';
+import React, { forwardRef, useCallback, useRef, useSyncExternalStore } from 'react';
+import { StyleSheet, TextInput as RNTextInput, type TextInputProps } from 'react-native';
 import {
     getActiveTranslationLanguage,
     subscribeActiveLanguage,
     translateUiString,
 } from '../lib/i18n/translationStore';
+import { useKeyboardDoneAccessory } from './KeyboardDoneBar';
 
 export type AppTextInputProps = TextInputProps & {
     translate?: boolean;
-    /** Set false to suppress the iOS number-pad "Done" bar (required under app/(auth)). */
+    /** Set false to suppress the iOS "Done" bar (required under app/(auth)). */
     doneAccessory?: boolean;
 };
-
-// iOS number pads have NO return key, so a focused numeric field is a dead end
-// unless something else can dismiss the keyboard. React Native builds a native
-// "Done" toolbar for exactly those keyboard types when
-// `inputAccessoryViewButtonLabel` is set — see -setDefaultInputAccessoryView in
-// RCTTextInputComponentView.mm — so defaulting the label here covers every
-// numeric input in the app at once. All four types below map to a native
-// UIKeyboardType*Pad ('numeric' → DecimalPad), which is what that check gates on.
-//
-// This deliberately does NOT go through `inputAccessoryViewID`/<KeyboardDoneBar/>:
-// on Fabric an <InputAccessoryView> resolves its target in didMoveToWindow and
-// binds to a SINGLE text input, once, so one bar cannot serve several fields (nor
-// a field mounted later); attaching the ID is also what made the auth-screen
-// keyboard jitter. The native toolbar has neither problem.
-const NUMERIC_PAD_KEYBOARD_TYPES: ReadonlySet<TextInputProps['keyboardType']> = new Set([
-    'numeric',
-    'number-pad',
-    'decimal-pad',
-    'phone-pad',
-] as const);
 
 // RN 0.81 New Architecture (Fabric) on iOS renders a TextInput PLACEHOLDER with
 // spurious wide letter-spacing when a custom `fontFamily` is set but
@@ -63,7 +51,9 @@ export const TextInput = forwardRef<React.ComponentRef<typeof RNTextInput>, AppT
         translate,
         style,
         doneAccessory,
-        keyboardType,
+        autoFocus,
+        multiline,
+        returnKeyType,
         inputAccessoryViewID,
         inputAccessoryViewButtonLabel,
         ...props
@@ -73,24 +63,33 @@ export const TextInput = forwardRef<React.ComponentRef<typeof RNTextInput>, AppT
         const content = translate === false || typeof placeholder !== 'string'
             ? placeholder
             : translateUiString(placeholder);
-        // Leave the input alone if it already carries an accessory of its own.
-        const wantsDoneBar = Platform.OS === 'ios'
-            && doneAccessory !== false
-            && inputAccessoryViewID === undefined
-            && inputAccessoryViewButtonLabel === undefined
-            && NUMERIC_PAD_KEYBOARD_TYPES.has(keyboardType);
+
+        const innerRef = useRef<RNTextInput | null>(null);
+        const setRefs = useCallback((node: RNTextInput | null) => {
+            innerRef.current = node;
+            if (typeof ref === 'function') ref(node);
+            else if (ref) ref.current = node;
+        }, [ref]);
+
+        const { inputProps: accessoryProps, accessory } = useKeyboardDoneAccessory(
+            { doneAccessory, inputAccessoryViewID, inputAccessoryViewButtonLabel, autoFocus },
+            innerRef,
+        );
+
         return (
-            <RNTextInput
-                ref={ref}
-                placeholder={content}
-                style={[baseStyles.input, style]}
-                keyboardType={keyboardType}
-                inputAccessoryViewID={inputAccessoryViewID}
-                inputAccessoryViewButtonLabel={
-                    wantsDoneBar ? translateUiString('Done') : inputAccessoryViewButtonLabel
-                }
-                {...props}
-            />
+            <>
+                <RNTextInput
+                    ref={setRefs}
+                    placeholder={content}
+                    style={[baseStyles.input, style]}
+                    multiline={multiline}
+                    // Multiline keeps the platform default so return still inserts a newline.
+                    returnKeyType={returnKeyType ?? (multiline ? undefined : 'done')}
+                    {...props}
+                    {...accessoryProps}
+                />
+                {accessory}
+            </>
         );
     },
 );

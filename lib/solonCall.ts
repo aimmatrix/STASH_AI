@@ -1,7 +1,7 @@
 // lib/solonCall.ts
 // Auto-loop voice-call helpers for Solon. Sits on top of expo-av plus the
 // reused voice pipeline:
-//   STT      → lib/voice/whisper.ts  (transcribeAudioWithWhisper)
+//   STT      → lib/voice/whisper.ts  (transcribeAudioDetailed)
 //   brain    → lib/gemini_v2.ts      (getAtlasResponse, persona 'solon')
 //   TTS      → lib/voice/tts.ts      (playVoiceTts / stopVoicePlayback)
 //
@@ -19,22 +19,35 @@
 import { Audio } from 'expo-av';
 
 import { getAtlasResponse, isAtlasErrorReply, type AtlasFinancialContext } from './gemini_v2';
-import { transcribeAudioWithWhisper } from './voice/whisper';
+import {
+    transcribeAudioDetailed,
+    type TranscribeOptions,
+    type WhisperTranscription,
+} from './voice/whisper';
 import { stopVoicePlayback } from './voice/tts';
 import {
     appendTurn,
     createSpeechGate,
     detectSwallowedBrainError,
     isBlankTranscript,
+    looksLikeSilenceHallucination,
     shouldEndpoint,
     type ChatTurn,
     type VoiceCallState,
+    type WhisperConfidenceMeta,
 } from './voiceTurnLogic';
 
 // Re-export the pure helpers + types so existing import sites / tests can get
 // them from solonCall without loading the native audio stack themselves.
-export { isBlankTranscript, appendTurn, classifyVoiceError, detectSwallowedBrainError } from './voiceTurnLogic';
-export type { ChatTurn, VoiceErrorKind } from './voiceTurnLogic';
+export {
+    isBlankTranscript,
+    appendTurn,
+    classifyVoiceError,
+    detectSwallowedBrainError,
+    looksLikeSilenceHallucination,
+} from './voiceTurnLogic';
+export type { ChatTurn, VoiceErrorKind, WhisperConfidenceMeta } from './voiceTurnLogic';
+export type { TranscribeOptions, WhisperTranscription } from './voice/whisper';
 
 // Silence-detection tuning. The ABSOLUTE threshold stays loose (-50 dB) because
 // the iOS Simulator mic is quiet; real-world false positives are filtered by
@@ -112,7 +125,11 @@ export async function prepareCallAudioSession(forRecording: boolean): Promise<vo
  * `thresholdDb` overrides the speech-detection threshold (default -50). Barge-in
  * passes a lower (more sensitive) value (~-42) tuned for close-held speech.
  *
- * `onSpeechStart` (optional) fires EXACTLY ONCE, mid-utterance, as soon as the
+ * `onSpeechStart` (optional) is DORMANT for the Solon call and must stay that
+ * way: expo-av has no acoustic echo cancellation, so Solon's own loudspeaker
+ * playback trips the detector and he barges in on himself.
+ *
+ * `onSpeechStart` fires EXACTLY ONCE, mid-utterance, as soon as the
  * level has stayed above threshold for ~300ms (SPEECH_ONSET_TICKS consecutive
  * ticks) — i.e. BEFORE the utterance completes. Barge-in uses this to stop
  * Solon's playback the instant the user starts talking, while THIS SAME
@@ -125,6 +142,8 @@ export async function startListening(opts: {
     onNoSpeech: () => void;
     onError: (err: Error) => void;
     onLevel?: (db: number) => void;
+    // DORMANT — do NOT wire this for barge-in: expo-av has no echo cancellation,
+    // so Solon's own playback trips the detector and he interrupts himself.
     onSpeechStart?: () => void;
     thresholdDb?: number;
 }): Promise<void> {
@@ -316,9 +335,10 @@ export async function runVoiceTurn(
     durationMs: number,
     history: ChatTurn[],
     context: AtlasFinancialContext,
+    options?: TranscribeOptions,
 ): Promise<VoiceTurnResult> {
-    const transcript_in = await transcribeTurn(audioUri, durationMs);
-    return brainTurn(transcript_in, history, context);
+    const stt = await transcribeTurnDetailed(audioUri, durationMs, options);
+    return brainTurn(stt.text, history, context, stt);
 }
 
 /**
@@ -327,11 +347,30 @@ export async function runVoiceTurn(
  * retried with the SAME transcript — without re-recording and, crucially,
  * without committing the STT budget twice for one utterance.
  */
-export async function transcribeTurn(audioUri: string, durationMs: number): Promise<string> {
+export async function transcribeTurn(
+    audioUri: string,
+    durationMs: number,
+    options?: TranscribeOptions,
+): Promise<string> {
+    const { text } = await transcribeTurnDetailed(audioUri, durationMs, options);
+    return text;
+}
+
+/**
+ * As transcribeTurn, but returns Whisper's confidence signals alongside the
+ * text. The call loop uses this one so it can reject a turn Whisper invented
+ * from silence (see looksLikeSilenceHallucination) instead of feeding "Thank
+ * you." to the brain as if the user had said it.
+ */
+export async function transcribeTurnDetailed(
+    audioUri: string,
+    durationMs: number,
+    options?: TranscribeOptions,
+): Promise<WhisperTranscription> {
     // voiceCall:true — this is a Solon call turn, so the STT proxy allows a free
     // user's one-free-call window (Pro-only otherwise). The brain (consume_solon_call)
     // remains the single authority on the one-call limit.
-    return transcribeAudioWithWhisper(audioUri, durationMs, true);
+    return transcribeAudioDetailed(audioUri, durationMs, true, options);
 }
 
 /**
@@ -346,8 +385,13 @@ export async function brainTurn(
     transcript_in: string,
     history: ChatTurn[],
     context: AtlasFinancialContext,
+    sttMeta?: WhisperConfidenceMeta | null,
 ): Promise<VoiceTurnResult> {
-    if (isBlankTranscript(transcript_in)) {
+    // A hallucinated turn is treated EXACTLY like a blank one: same empty:true
+    // short-circuit, same untouched history, so the screen just re-listens. The
+    // alternative — sending Whisper's "Thank you for watching." to the brain —
+    // burns a model turn AND makes Solon answer something the user never said.
+    if (isBlankTranscript(transcript_in) || looksLikeSilenceHallucination(transcript_in, sttMeta)) {
         return { empty: true, transcript_in: '', transcript_out: '', history };
     }
 

@@ -31,6 +31,32 @@ const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY!;
 
 const OPENAI_TTS_MAX_CHARS = 4096;
 
+/**
+ * Who is speaking. Solon (the live call) and Atlas (read-aloud) had the SAME
+ * voice, so the call sounded like the chat feature reading out loud rather than
+ * someone on the phone. 'onyx' is the lower, calmer OpenAI voice and reads as a
+ * person; Atlas keeps 'alloy', the voice read-aloud shipped with, so nothing
+ * about the existing feature changes. Model stays 'tts-1' for BOTH — it has the
+ * lowest time-to-first-byte and the call's first chunk is on the critical path
+ * (tts-1-hd is slower to synthesize, never "better" here).
+ *
+ * tts-stream validates the resolved voice against OpenAI's list and falls back
+ * to 'alloy' if this client ever ships a voice the deployed function rejects.
+ */
+export type VoicePersona = 'atlas' | 'solon';
+
+export const PERSONA_VOICES: Record<VoicePersona, string> = {
+  solon: 'onyx',
+  atlas: 'alloy',
+};
+
+const DEFAULT_PERSONA: VoicePersona = 'atlas';
+
+function resolveVoice(options: { voice?: string; persona?: VoicePersona }): string {
+  if (typeof options.voice === 'string' && options.voice.length > 0) return options.voice;
+  return PERSONA_VOICES[options.persona ?? DEFAULT_PERSONA];
+}
+
 // Chunked-playback tuning. The goal is fast FIRST audio without a bunch of
 // audible "breaks" between sentences (each separately-synthesized chunk has a
 // little leading/trailing silence + a hand-off, so MORE chunks = MORE pauses,
@@ -71,6 +97,13 @@ function notifyPlaybackEnd(): void {
 
 // ── Single-blob playback state (playVoiceTts) ───────────────────────────────
 let activeSound: Audio.Sound | null = null;
+/**
+ * Overall deadline for one voice HTTP round trip, body read included. React
+ * Native's fetch has no timeout of its own, so without this a stalled socket
+ * strands the call indefinitely.
+ */
+const VOICE_HTTP_TIMEOUT_MS = 30_000;
+
 let activeLocalUri: string | null = null;
 
 // ── Chunked playback state (playVoiceTtsChunked) ────────────────────────────
@@ -111,32 +144,51 @@ async function synthesizeToFile(
   model: string,
   voiceCall: boolean,
 ): Promise<string> {
-  const res = await fetch(`${supabaseUrl}/functions/v1/tts-stream`, {
-    method: 'POST',
-    headers: {
-      ...auth,
-      apikey: supabaseAnonKey,
-      'Content-Type': 'application/json',
-      'x-client-info': 'stash-ai-voice',
-    },
-    // voice_call marks a Solon call turn so the proxy allows a free user's
-    // one-free-call window; Atlas read-aloud omits it and stays Pro-only.
-    body: JSON.stringify({ text: input, voice, model, voice_call: voiceCall }),
-  });
+  // One deadline covering the request AND the body read. Without it a socket
+  // that connects and then stalls mid-body hangs forever: fetch's promise has
+  // already resolved, so nothing downstream ever fires, and a Solon call sits in
+  // 'speaking' with no audio and no error. 'timed out' in the message is what
+  // classifyVoiceError reads to make this a RETRY rather than a hang-up.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), VOICE_HTTP_TIMEOUT_MS);
+  let buf: ArrayBuffer;
+  try {
+    const res = await fetch(`${supabaseUrl}/functions/v1/tts-stream`, {
+      method: 'POST',
+      headers: {
+        ...auth,
+        apikey: supabaseAnonKey,
+        'Content-Type': 'application/json',
+        'x-client-info': 'stash-ai-voice',
+      },
+      // voice_call marks a Solon call turn so the proxy allows a free user's
+      // one-free-call window; Atlas read-aloud omits it and stays Pro-only.
+      body: JSON.stringify({ text: input, voice, model, voice_call: voiceCall }),
+      signal: controller.signal,
+    });
 
-  if (!res.ok) {
-    const errText = await res.text();
-    let msg = errText;
-    try {
-      const j = JSON.parse(errText) as { error?: string };
-      if (j.error) msg = j.error;
-    } catch {
-      /* keep raw */
+    if (!res.ok) {
+      const errText = await res.text();
+      let msg = errText;
+      try {
+        const j = JSON.parse(errText) as { error?: string };
+        if (j.error) msg = j.error;
+      } catch {
+        /* keep raw */
+      }
+      throw new Error(msg || `TTS failed (${res.status})`);
     }
-    throw new Error(msg || `TTS failed (${res.status})`);
+
+    buf = await res.arrayBuffer();
+  } catch (err) {
+    if (controller.signal.aborted) {
+      throw new Error('Voice synthesis timed out. Trying again.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
   }
 
-  const buf = await res.arrayBuffer();
   if (buf.byteLength === 0) {
     throw new Error('Empty audio response');
   }
@@ -230,7 +282,10 @@ export async function stopVoicePlayback(): Promise<void> {
 }
 
 export type PlayVoiceTtsOptions = {
+  /** Explicit OpenAI voice id. Overrides `persona` when set (escape hatch). */
   voice?: string;
+  /** Who is speaking — resolves to a voice via PERSONA_VOICES. Default 'atlas'. */
+  persona?: VoicePersona;
   model?: string;
   /**
    * When true, do NOT switch the iOS audio session to playback-only
@@ -287,7 +342,7 @@ export async function playVoiceTts(text: string, options: PlayVoiceTtsOptions = 
   const path = await synthesizeToFile(
     input,
     auth,
-    options.voice ?? 'alloy',
+    resolveVoice(options),
     options.model ?? 'tts-1',
     options.keepRecordingMode === true,
   );
@@ -320,6 +375,15 @@ export type PlayVoiceTtsChunkedOptions = PlayVoiceTtsOptions & {
   onChunkStart?: (index: number, sentence: string) => void;
   /** Fires when chunk `index` finishes playing. */
   onChunkEnd?: (index: number) => void;
+  /**
+   * The reply was CUT SHORT: chunk 0 played but a later chunk failed to
+   * synthesize, so Solon stopped mid-thought. Fires at most once, before the
+   * playback-end signal. The returned promise still RESOLVES (it resolved at
+   * chunk 0 anyway), so this callback is the only way the caller can tell a
+   * truncated reply from a complete one — and app/solon-call.tsx uses it to show
+   * the "Lost the connection mid-sentence" line instead of going silently quiet.
+   */
+  onTruncated?: (info: { truncated: true; spokenChunks: number; totalChunks: number }) => void;
 };
 
 interface ChunkHandle {
@@ -387,7 +451,7 @@ export async function playVoiceTtsChunked(
   }
 
   const auth = await getFunctionAuthHeaders();
-  const voice = options.voice ?? 'alloy';
+  const voice = resolveVoice(options);
   const model = options.model ?? 'tts-1';
 
   // Chunked playback is the Solon call path (keepRecordingMode); pass voice_call
@@ -469,6 +533,17 @@ export async function playVoiceTtsChunked(
       onFirstPlaying: settleResolve,
       onChunkStart: options.onChunkStart,
       onChunkEnd: options.onChunkEnd,
+      // A later chunk failed to synthesize: the user heard a reply that stops
+      // mid-thought. Surface it rather than reporting a clean success.
+      onTruncated: options.onTruncated
+        ? (spokenChunks, totalChunks) => {
+            try {
+              options.onTruncated?.({ truncated: true, spokenChunks, totalChunks });
+            } catch {
+              /* a listener must never abort the utterance's end-signal */
+            }
+          }
+        : undefined,
       // Natural end → fire the single owed end-signal (idempotent: a prior
       // interrupt would already have fired + cleared it).
       onAllEnd: fireChunkEnd,

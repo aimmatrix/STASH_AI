@@ -12,7 +12,8 @@
 // the Modal variant would crash with "BottomSheetModalInternalContext cannot
 // be null".
 
-import BottomSheet, { BottomSheetBackdrop, BottomSheetBackdropProps, BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
+import BottomSheet, { BottomSheetBackdrop, BottomSheetBackdropProps, BottomSheetScrollView } from '@gorhom/bottom-sheet';
+import { BottomSheetTextInput } from './BottomSheetTextInput';
 import { AlertTriangle, Search, Send, UserPlus } from 'lucide-react-native';
 import React, { forwardRef, useCallback, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';

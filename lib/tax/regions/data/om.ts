@@ -17,6 +17,7 @@
 // deductions and filing rules.
 
 import type { RegionTaxModel } from '../types';
+import { regionCitations } from '../citations';
 
 export const OM_TAX: RegionTaxModel = {
   code: 'OM',
@@ -41,40 +42,7 @@ export const OM_TAX: RegionTaxModel = {
   // Empty: PASI social insurance applies only to Omani/GCC nationals; the
   // expatriate majority pay nothing and instead receive an end-of-service gratuity.
   contributions: [],
-  citations: [
-    {
-      id: 'oman_pit_law_taxoman',
-      title: 'Issuance of Personal Income Tax (PIT) Law — Oman Tax Authority',
-      url: 'https://tms.taxoman.gov.om/portal/w/issuance-of-personal-income-tax-pit-law',
-      section: 'Issuance of Personal Income Tax Law',
-      summary:
-        'The Oman Tax Authority confirms Royal Decree No. 56/2025 imposes a 5% tax on a natural person whose total annual income exceeds OMR 42,000, entering into force at the beginning of 2028 — so no personal income tax applies before then.',
-    },
-    {
-      id: 'pwc_oman_individual_income_tax',
-      title: 'Oman — Individual — Taxes on personal income (PwC Worldwide Tax Summaries)',
-      url: 'https://taxsummaries.pwc.com/oman/individual/taxes-on-personal-income',
-      section: 'Individual > Taxes on personal income',
-      summary:
-        'PwC confirms there is currently no personal income tax in Oman; a PIT is effective 1 January 2028 with a 5% rate on annual income above the OMR 42,000 threshold.',
-    },
-    {
-      id: 'pwc_oman_vat_other_taxes',
-      title: 'Oman — Corporate — Other taxes (PwC Worldwide Tax Summaries)',
-      url: 'https://taxsummaries.pwc.com/oman/corporate/other-taxes',
-      section: 'Other taxes > Value-added tax (VAT)',
-      summary:
-        'Oman implemented VAT under Royal Decree No. 121/2020 with effect from 16 April 2021 at a standard rate of 5%, consistent with the GCC Unified VAT Agreement.',
-    },
-    {
-      id: 'ey_oman_pit_2028',
-      title: 'Oman to introduce personal income tax from January 2028 (EY Global Tax Alert)',
-      url: 'https://www.ey.com/en_gl/technical/tax-alerts/oman-to-introduce-personal-income-tax-from-january-2028',
-      section: 'Personal income tax announcement',
-      summary:
-        'EY reports Oman issued Royal Decree No. 56/2025 on 22 June 2025 introducing a 5% personal income tax on individuals earning more than OMR 42,000 annually, effective 1 January 2028 — the first such regime in the GCC.',
-    },
-  ],
+  citations: regionCitations('OM'),
   disclaimers: [
     {
       id: 'no_personal_income_tax',

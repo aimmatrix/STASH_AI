@@ -69,7 +69,7 @@ export const MONO = 'JetBrainsMono_700Bold';
 // ── Currency ────────────────────────────────────────────────────────────────
 const CURRENCY_SYMBOLS: Record<string, string> = {
     GBP: '£', USD: '$', EUR: '€', NGN: '₦', TRY: '₺', INR: '₹', JPY: '¥',
-    AUD: '$', CAD: '$', CHF: 'CHF ', ZAR: 'R', AED: 'د.إ', SAR: '﷼', QAR: '﷼', OMR: '﷼',
+    AUD: 'A$', CAD: 'CA$', CHF: 'CHF ', ZAR: 'R', AED: 'د.إ', SAR: '﷼', QAR: '﷼', OMR: '﷼',
 };
 
 /** ISO 4217 code → display symbol. Defaults to '£' (UK-first app) when unknown. */

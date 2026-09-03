@@ -19,11 +19,68 @@ export function minimumPlausibleAudioDurationMs(byteLength: number, hasPcmHeader
     return Math.max(1, Math.ceil((payloadBytes * 1000) / maxBytesPerSecond));
 }
 
+/**
+ * ISO-639-1 codes Whisper accepts for the `language` form field. Passing the
+ * language removes Whisper's own language-ID step, which is BOTH a latency win
+ * and the main cause of "my Turkish turn came back as English words". Anything
+ * outside this list is rejected rather than forwarded — an unknown code makes
+ * OpenAI/Groq 400 the whole transcription.
+ *
+ * Source: OpenAI's published Whisper language list, normalised to the 2-letter
+ * form the API expects (it also tolerates 3-letter codes for a few languages,
+ * hence the 2-3 length allowance in the schema).
+ */
+export const WHISPER_LANGUAGE_CODES: ReadonlySet<string> = new Set([
+    'af', 'ar', 'hy', 'az', 'be', 'bn', 'bs', 'bg', 'ca', 'zh', 'hr', 'cs', 'da', 'nl',
+    'en', 'et', 'fi', 'fr', 'gl', 'de', 'el', 'he', 'hi', 'hu', 'is', 'id', 'it',
+    'ja', 'kn', 'kk', 'ko', 'lv', 'lt', 'mk', 'ms', 'mr', 'mi', 'ne', 'no', 'fa',
+    'pl', 'pt', 'ro', 'ru', 'sr', 'sk', 'sl', 'es', 'sw', 'sv', 'tl', 'ta', 'th',
+    'tr', 'uk', 'ur', 'vi', 'cy',
+]);
+
+/** Hard cap on the caller-supplied vocabulary hint (the fixed prefix is added server-side). */
+export const WHISPER_PROMPT_MAX_CHARS = 400;
+
 export const whisperSttBody = z.object({
     audio_base64: z.string().min(1),
     mime_type: z.string().optional(),
     duration_ms: z.coerce.number().finite().int().min(1).max(MAX_STT_DURATION_MS),
     voice_call: z.boolean().optional(),
+    /**
+     * Optional BCP-47-ish language tag ("en", "en-GB", "tr_TR"). Normalised to
+     * its primary subtag and validated against WHISPER_LANGUAGE_CODES; an
+     * unsupported/garbage value is dropped (undefined) rather than 400-ing the
+     * turn, so a client on a newer locale still gets a transcript via
+     * auto-detection instead of a hard failure mid-call.
+     */
+    language: z
+        .string()
+        .max(35)
+        .optional()
+        .transform((raw) => {
+            if (typeof raw !== 'string') return undefined;
+            const primary = raw.trim().toLowerCase().split(/[-_]/)[0] ?? '';
+            if (primary.length < 2 || primary.length > 3) return undefined;
+            return WHISPER_LANGUAGE_CODES.has(primary) ? primary : undefined;
+        }),
+    /**
+     * Optional vocabulary hint — proper nouns Whisper would otherwise mangle
+     * (the user's frequent merchant names). Control characters are stripped and
+     * the result is capped; NEVER put anything but merchant/brand names here.
+     */
+    prompt: z
+        .string()
+        .max(4000)
+        .optional()
+        .transform((raw) => {
+            if (typeof raw !== 'string') return undefined;
+            const cleaned = raw
+                .replace(/[\u0000-\u001F\u007F-\u009F]+/g, ' ')
+                .replace(/\s+/g, ' ')
+                .trim()
+                .slice(0, WHISPER_PROMPT_MAX_CHARS);
+            return cleaned.length > 0 ? cleaned : undefined;
+        }),
 });
 
 export const ttsStreamBody = z.object({

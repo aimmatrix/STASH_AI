@@ -23,7 +23,8 @@
 // has no room for it, and the goal detail screen the user lands on immediately
 // after joining shows it twice (app/(tabs)/goals/[id].tsx).
 
-import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
+import BottomSheet, { BottomSheetScrollView } from '@gorhom/bottom-sheet';
+import { BottomSheetTextInput } from './BottomSheetTextInput';
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
 import { Check, X } from 'lucide-react-native';
@@ -47,11 +48,9 @@ import { emitGoalsChanged } from '../lib/goals';
 import { supabase } from '../lib/supabase';
 import { resolveDisplayName } from '../lib/userDisplay';
 import { parseLocalDate } from '../utils/paydayLogic';
-import { KeyboardDoneBar } from './KeyboardDoneBar';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 
-const JOIN_GOAL_INPUT_ACCESSORY_ID = 'joinGoalInput';
 const CODE_LENGTH = 6;
 
 export interface JoinGoalSheetRef {
@@ -679,7 +678,6 @@ export const JoinGoalSheet = forwardRef<JoinGoalSheetRef, JoinGoalSheetProps>(
                                         selectTextOnFocus
                                         underlineColorAndroid="transparent"
                                         editable={!loading}
-                                        inputAccessoryViewID={JOIN_GOAL_INPUT_ACCESSORY_ID}
                                         accessibilityLabel="Six character goal invite code"
                                     />
                                 </View>
@@ -809,7 +807,6 @@ export const JoinGoalSheet = forwardRef<JoinGoalSheetRef, JoinGoalSheetProps>(
                     )}
                 </BottomSheetScrollView>
             </BottomSheet>
-            <KeyboardDoneBar nativeID={JOIN_GOAL_INPUT_ACCESSORY_ID} />
             </>
         );
     }

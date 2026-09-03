@@ -1,4 +1,5 @@
-import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
+import BottomSheet, { BottomSheetScrollView } from '@gorhom/bottom-sheet';
+import { BottomSheetTextInput } from './BottomSheetTextInput';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import * as Haptics from 'expo-haptics';
 import { Users, Share2 } from 'lucide-react-native';
@@ -16,7 +17,6 @@ import { translateUiString } from '../lib/i18n/translationStore';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { getSubscriptionStatus } from '../lib/subscription';
 import { supabase } from '../lib/supabase';
-import { KeyboardDoneBar } from './KeyboardDoneBar';
 import { FriendPicker } from './FriendPicker';
 import { sendGoalInvite } from '../hooks/useGoalInvites';
 import {
@@ -33,8 +33,6 @@ interface GoalBottomSheetProps {
     initialTargetAmount?: string;
     initialTargetDate?: Date | null;
 }
-
-const GOAL_INPUT_ACCESSORY_ID = 'goalBottomSheetInputs';
 
 const GOAL_EMOJIS = ['🎯', '🏠', '🚗', '✈️', '💍', '📱', '🎓', '💪', '🌴', '💰', '🛡️', '🎁'];
 
@@ -341,7 +339,6 @@ export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
                         value={name}
                         onChangeText={setName}
                         returnKeyType="next"
-                        inputAccessoryViewID={GOAL_INPUT_ACCESSORY_ID}
                     />
                 </View>
 
@@ -359,7 +356,6 @@ export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
                             keyboardType="decimal-pad"
                             returnKeyType="done"
                             onSubmitEditing={() => Keyboard.dismiss()}
-                            inputAccessoryViewID={GOAL_INPUT_ACCESSORY_ID}
                         />
                     </View>
                 </View>
@@ -518,7 +514,6 @@ export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
                         </View>
                     ) : step === 'picker' ? renderPicker() : renderForm()}
                 </BottomSheetScrollView>
-                <KeyboardDoneBar nativeID={GOAL_INPUT_ACCESSORY_ID} />
             </BottomSheet>
         );
     }

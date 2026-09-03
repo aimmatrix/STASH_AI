@@ -14,8 +14,8 @@ import BottomSheet, {
     BottomSheetBackdrop,
     BottomSheetBackdropProps,
     BottomSheetScrollView,
-    BottomSheetTextInput,
 } from '@gorhom/bottom-sheet';
+import { BottomSheetTextInput } from './BottomSheetTextInput';
 import { Search, Send, UserPlus } from 'lucide-react-native';
 import React, { forwardRef, useCallback, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Share, StyleSheet, View } from 'react-native';

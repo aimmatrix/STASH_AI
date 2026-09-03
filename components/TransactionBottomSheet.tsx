@@ -1,4 +1,5 @@
-import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
+import BottomSheet, { BottomSheetScrollView } from '@gorhom/bottom-sheet';
+import { BottomSheetTextInput } from './BottomSheetTextInput';
 import { useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { Check, ChevronRight, ScanLine, Users, WifiOff } from 'lucide-react-native';
@@ -7,7 +8,6 @@ import { ActivityIndicator, Alert, Keyboard, Platform, ScrollView, StyleSheet, V
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { FeatureNudgeCard } from './FeatureNudgeCard';
-import { KeyboardDoneBar } from './KeyboardDoneBar';
 import { SiriShortcutSetupSheet } from './SiriShortcutSetupSheet';
 import { CATEGORIES } from '../constants/Categories';
 import { useAuth } from '../context/AuthContext';
@@ -31,8 +31,6 @@ import { isDuplicateTxnInsertError, txnExternalIdForLocalId } from '../lib/txnId
 import { getWalletDisplayName, useWalletDisplayName } from '../lib/walletName';
 import 'react-native-get-random-values';
 import { v4 as uuidv4 } from 'uuid';
-
-const TXN_INPUT_ACCESSORY_ID = 'transactionBottomSheetInputs';
 
 interface TransactionBottomSheetProps {
     onTransactionAdded: () => void;
@@ -639,7 +637,6 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                                 keyboardType="decimal-pad"
                                 returnKeyType="done"
                                 onSubmitEditing={() => Keyboard.dismiss()}
-                                inputAccessoryViewID={TXN_INPUT_ACCESSORY_ID}
                             />
                         </View>
                     </View>
@@ -655,7 +652,6 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                             onChangeText={setMerchant}
                             returnKeyType="done"
                             onSubmitEditing={() => Keyboard.dismiss()}
-                            inputAccessoryViewID={TXN_INPUT_ACCESSORY_ID}
                         />
                     </View>
 
@@ -736,7 +732,6 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                     </Pressable>
 
                 </BottomSheetScrollView>
-                <KeyboardDoneBar nativeID={TXN_INPUT_ACCESSORY_ID} />
             </BottomSheet>
             <SiriShortcutSetupSheet
                 visible={siriSheetOpen}

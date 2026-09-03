@@ -201,7 +201,7 @@ export function paymentReference(billId: string, participantId: string): string 
 // ── Country-aware bank-transfer field templates + validators ──────────────────
 export type BankFieldKey =
     | 'account_name' | 'sort_code' | 'account_number'
-    | 'bank_name' | 'routing_number' | 'iban' | 'bic';
+    | 'bank_name' | 'routing_number' | 'bsb' | 'iban' | 'bic';
 
 export interface BankFieldSpec {
     key: BankFieldKey;
@@ -223,6 +223,14 @@ const digitsRange = (label: string, min: number, max: number) => (v: string): st
     if (d.length === 0) return `${label} is required`;
     return /^\d+$/.test(d) && d.length >= min && d.length <= max ? null : `${label} must be ${min}-${max} digits`;
 };
+const digitsWithSeparatorsExactly = (label: string, len: number) => (v: string): string | null => {
+    const raw = v.trim();
+    if (raw.length === 0) return `${label} is required`;
+    const digits = raw.replace(/[\s-]/g, '');
+    return /^[\d\s-]+$/.test(raw) && digits.length === len
+        ? null
+        : `${label} must be ${len} digits`;
+};
 const validateIban = (v: string): string | null => {
     const s = v.replace(/\s/g, '').toUpperCase();
     if (s.length === 0) return 'IBAN is required';
@@ -242,6 +250,8 @@ const f = {
     nuban: (): BankFieldSpec => ({ key: 'account_number', label: 'Account number (NUBAN)', placeholder: '0123456789', keyboardType: 'number-pad', validate: digitsExactly('Account number', 10) }),
     routing: (): BankFieldSpec => ({ key: 'routing_number', label: 'Routing number (ABA)', placeholder: '021000021', keyboardType: 'number-pad', validate: digitsExactly('Routing number', 9) }),
     accountNumberUS: (): BankFieldSpec => ({ key: 'account_number', label: 'Account number', placeholder: '000123456789', keyboardType: 'number-pad', validate: digitsRange('Account number', 4, 17) }),
+    bsb: (): BankFieldSpec => ({ key: 'bsb', label: 'BSB', placeholder: '123-456', keyboardType: 'number-pad', validate: digitsWithSeparatorsExactly('BSB', 6) }),
+    accountNumberAU: (): BankFieldSpec => ({ key: 'account_number', label: 'Account number', placeholder: '123456789', keyboardType: 'number-pad', validate: digitsRange('Account number', 5, 9) }),
     iban: (): BankFieldSpec => ({ key: 'iban', label: 'IBAN', placeholder: 'GB29 NWBK 6016 1331 9268 19', keyboardType: 'default', validate: validateIban }),
     bic: (): BankFieldSpec => ({ key: 'bic', label: 'BIC (optional)', placeholder: 'NWBKGB2L', keyboardType: 'default',
         validate: (v: string) => v.trim().length === 0 ? null
@@ -253,6 +263,7 @@ export function bankFieldsForCountry(isoCode: string | null | undefined): BankFi
         case 'GB': return [f.accountName(), f.sortCode(), f.accountNumberUK()];
         case 'NG': return [f.accountName(), f.bankName(), f.nuban()];
         case 'US': return [f.accountName(), f.routing(), f.accountNumberUS()];
+        case 'AU': return [f.accountName(), f.bsb(), f.accountNumberAU()];
         default:   return [f.accountName(), f.iban(), f.bic()];
     }
 }

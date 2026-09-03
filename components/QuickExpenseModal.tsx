@@ -2,7 +2,7 @@ import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
 import { Check, WifiOff, X, Zap } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, InputAccessoryView, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
@@ -29,8 +29,6 @@ import { isDuplicateTxnInsertError, txnExternalIdForLocalId } from '../lib/txnId
 import { getWalletDisplayName, useWalletDisplayName } from '../lib/walletName';
 import 'react-native-get-random-values';
 import { v4 as uuidv4 } from 'uuid';
-
-const INPUT_ACCESSORY_ID = 'quickExpenseInputs';
 
 interface QuickExpenseModalProps {
     visible: boolean;
@@ -311,16 +309,6 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
     const guardSave = useSingleFlight();
     const handleSave = () => guardSave(saveExpense);
 
-    const doneBar = Platform.OS === 'ios' ? (
-        <InputAccessoryView nativeID={INPUT_ACCESSORY_ID}>
-            <View style={styles.doneBar}>
-                <Pressable onPress={() => Keyboard.dismiss()} style={styles.doneBarBtn}>
-                    <Text style={styles.doneBarText}>Done</Text>
-                </Pressable>
-            </View>
-        </InputAccessoryView>
-    ) : null;
-
     return (
         <Modal
             visible={visible}
@@ -380,9 +368,7 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
                             placeholderTextColor="#555555"
                             value={merchant}
                             onChangeText={setMerchant}
-                            returnKeyType="next"
-                            inputAccessoryViewID={INPUT_ACCESSORY_ID}
-                            maxLength={60}
+                            returnKeyType="next"                            maxLength={60}
                         />
                     </View>
 
@@ -399,9 +385,7 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
                                 onChangeText={setAmount}
                                 keyboardType="decimal-pad"
                                 returnKeyType="done"
-                                onSubmitEditing={handleSave}
-                                inputAccessoryViewID={INPUT_ACCESSORY_ID}
-                            />
+                                onSubmitEditing={handleSave}                            />
                         </View>
                     </View>
 
@@ -506,7 +490,6 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
                 </ScrollView>
             </KeyboardAvoidingView>
 
-            {doneBar}
         </Modal>
     );
 }
@@ -682,23 +665,5 @@ const styles = StyleSheet.create({
         fontSize: 13,
         color: '#F59E0B',
         fontFamily: 'Inter_400Regular',
-    },
-    doneBar: {
-        backgroundColor: '#1C1C1E',
-        borderTopWidth: 1,
-        borderTopColor: '#333333',
-        paddingHorizontal: 16,
-        paddingVertical: 8,
-        alignItems: 'flex-end',
-    },
-    doneBarBtn: {
-        paddingHorizontal: 8,
-        paddingVertical: 4,
-    },
-    doneBarText: {
-        fontSize: 16,
-        color: '#10B981',
-        fontFamily: 'Inter_600SemiBold',
-        fontWeight: '600',
     },
 });

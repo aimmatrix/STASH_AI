@@ -8,6 +8,7 @@
 // exceeds €4,000 (≈ the first €20,000 of income).
 
 import type { RegionTaxModel } from '../types';
+import { regionCitations } from '../citations';
 
 export const IE_TAX: RegionTaxModel = {
   code: 'IE',
@@ -57,44 +58,7 @@ export const IE_TAX: RegionTaxModel = {
       note: 'Fully exempt if total income ≤ €13,000. Over-70s / medical-card holders capped at 2% (not modelled); self-employed +3% over €100,000 (not modelled).',
     },
   ],
-  citations: [
-    {
-      id: 'revenue_tax_relief_charts',
-      title: 'Tax rates, bands and reliefs',
-      url: 'https://www.revenue.ie/en/personal-tax-credits-reliefs-and-exemptions/tax-relief-charts/index.aspx',
-      section: 'Rate bands and personal credits 2026',
-      summary:
-        '2026 single standard-rate cut-off €44,000 @ 20%, balance @ 40%. Personal credits: Single €2,000, Married €4,000, Employee (PAYE) €2,000, Earned Income €2,000.',
-    },
-    {
-      id: 'revenue_usc_standard_rates',
-      title: 'Standard rates and thresholds of USC',
-      url: 'https://www.revenue.ie/en/jobs-and-pensions/usc/standard-rates-thresholds.aspx',
-      section: 'USC rates 2026',
-      summary: '2026 USC: 0.5% to €12,012; 2% to €28,700; 3% to €70,044; 8% above. Exempt if income ≤ €13,000.',
-    },
-    {
-      id: 'revenue_employee_tax_credit',
-      title: 'Employee Tax Credit',
-      url: 'https://www.revenue.ie/en/personal-tax-credits-reliefs-and-exemptions/income-and-employment/employee-tax-credit/index.aspx',
-      section: 'Employee (PAYE) Tax Credit',
-      summary: 'Max €2,000 for 2026, full where PAYE income ≥ €10,000; below that capped at 20% of PAYE income.',
-    },
-    {
-      id: 'gov_prsi_class_a',
-      title: 'PRSI Class A Rates',
-      url: 'https://www.gov.ie/en/publication/ffa563-prsi-class-a-rates/',
-      section: 'Class A employee rates 2026',
-      summary: 'Class A employee PRSI 4.2% (1 Oct 2025–30 Sep 2026), rising to 4.35% from 1 Oct 2026. No PRSI on weekly pay ≤ €352; no ceiling.',
-    },
-    {
-      id: 'revenue_budget_2026_summary',
-      title: 'Budget 2026 Summary (Revenue)',
-      url: 'https://www.revenue.ie/en/corporate/press-office/budget-information/current-year/budget-summary.pdf',
-      section: 'Budget 2026 income tax, USC, PRSI',
-      summary: 'Confirms 2026 bands/credits held at 2025 levels, USC 2% band widened to €28,700, USC exemption €13,000, PRSI rising to 4.35% from 1 Oct 2026.',
-    },
-  ],
+  citations: regionCitations('IE'),
   disclaimers: [
     {
       id: 'not_advice',

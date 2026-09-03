@@ -35,6 +35,173 @@ export function isBlankTranscript(t: string | null | undefined): boolean {
     return !/[\p{L}\p{N}]/u.test(t);
 }
 
+/**
+ * Whisper's confidence signals for one transcription, forwarded verbatim by the
+ * whisper-stt edge function (duration-weighted means across segments). `null`/
+ * absent means the provider reported nothing usable — NOT "confident".
+ */
+export interface WhisperConfidenceMeta {
+    no_speech_prob?: number | null;
+    avg_logprob?: number | null;
+}
+
+/** no_speech_prob at/above which Whisper itself believes the clip was silence. */
+export const SILENCE_NO_SPEECH_PROB = 0.6;
+/** Mean token log-probability at/below which a SHORT transcript is guesswork. */
+export const SILENCE_AVG_LOGPROB = -1.0;
+/** A low-confidence transcript only counts as a hallucination if it is this short. */
+export const SILENCE_MAX_WORDS = 6;
+
+/**
+ * The stock sentences Whisper INVENTS from near-silence: subtitle credits and
+ * end-card boilerplate from its YouTube training data. Matched case- and
+ * punctuation-insensitively on the WHOLE transcript, so a real sentence that
+ * merely contains one ("thank you for watching my spending") is not filtered.
+ *
+ * EVERY entry here is three words or more, and that is a hard rule, not an
+ * accident of the list. The short entries this list used to carry — "bye",
+ * "thanks", "thank you", "you", "gracias", "merci", "danke" — are also the most
+ * common REAL one-word turns in a voice call: a user ending the call, or
+ * thanking Solon for an answer. Dropping those on the phrase check alone made
+ * Solon ignore people saying goodbye. Short utterances now live in
+ * SHORT_SILENCE_PHRASES and are only dropped when Whisper's own
+ * no_speech_prob agrees the clip was silence.
+ */
+const WHISPER_SILENCE_PHRASES: readonly string[] = [
+    // English
+    'thank you for watching',
+    'thanks for watching',
+    'thank you for watching this video',
+    'please subscribe',
+    'subtitles by',
+    'subtitles by the amara org community',
+    'amara org',
+    'amara org community',
+    'transcription by castingwords',
+    // Spanish
+    'gracias por ver',
+    'gracias por ver el video',
+    'subtitulos realizados por la comunidad de amara org',
+    // French
+    "merci d'avoir regarde",
+    "merci d'avoir regarde cette video",
+    'sous titres realises par la communaute damara org',
+    // German
+    'danke furs zuschauen',
+    'vielen dank furs zuschauen',
+    'untertitel von stephanie geiges',
+    // Turkish
+    'izlediginiz icin tesekkurler',
+    'izlediginiz icin tesekkur ederim',
+    // Italian / Dutch / Arabic
+    'grazie per aver guardato',
+    'bedankt voor het kijken',
+    'شكرا لمشاهدتكم',
+    'ترجمة نانسي قنقر',
+];
+
+/**
+ * One- and two-word transcripts that Whisper also emits from silence, but which
+ * are equally plausible as a genuine short turn. These are ONLY treated as
+ * hallucinations when Whisper independently reports the clip was probably
+ * silence (no_speech_prob ≥ SHORT_PHRASE_NO_SPEECH_PROB). With no meta at all,
+ * they are believed — a real "bye" costs nothing to answer, a dropped one ends
+ * the call badly.
+ */
+const SHORT_SILENCE_PHRASES: readonly string[] = [
+    'thank you',
+    'thanks',
+    'you',
+    'bye',
+    'bye bye',
+    'subscribe',
+    'gracias',
+    'merci',
+    'danke',
+    'tesekkurler',
+    'grazie',
+    'bedankt',
+    'شكرا',
+];
+
+/**
+ * The bar a SHORT stock phrase must clear before it is discarded. Deliberately
+ * far below SILENCE_NO_SPEECH_PROB: for these exact strings, a merely
+ * suspicious clip is enough, whereas an arbitrary transcript needs 0.6.
+ */
+export const SHORT_PHRASE_NO_SPEECH_PROB = 0.3;
+
+/**
+ * Normalise a transcript for stock-phrase comparison: lowercase, strip every
+ * character that is neither a letter nor a digit nor a space (so punctuation,
+ * emoji and combining marks can't defeat the match), collapse whitespace.
+ * Latin diacritics are folded (é → e) so "merci d'avoir regardé" matches its
+ * ASCII table entry; non-Latin scripts (Arabic) are compared as written.
+ */
+function normalizeForSilenceMatch(text: string): string {
+    return text
+        .normalize('NFD')
+        // Strip Latin combining accents only — leaves Arabic/CJK text intact.
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+function wordCount(text: string): number {
+    const t = text.trim();
+    return t.length === 0 ? 0 : t.split(/\s+/).length;
+}
+
+/**
+ * True when a NON-BLANK transcript is almost certainly Whisper hallucinating
+ * words out of silence rather than something the user said. Three independent
+ * signals, any of which is enough:
+ *
+ *   1. Whisper's own no_speech_prob ≥ 0.6 — the model says the clip was silence
+ *      while still emitting text.
+ *   2. avg_logprob ≤ -1.0 AND ≤ 6 words — a short, low-confidence guess. The
+ *      length guard matters: a long transcript with a poor mean logprob is
+ *      usually real speech in noise, and dropping it would eat a real turn.
+ *   3. The text (case/punctuation-insensitive) IS one of Whisper's stock
+ *      subtitle-credit phrases (≥3 words), in any of the languages we ship.
+ *   4. The text is a SHORT stock phrase ("bye", "thanks") AND no_speech_prob
+ *      ≥ 0.3. Short phrases never qualify on the text alone — they are the
+ *      most common real one-word turns in a call.
+ *
+ * Callers treat `true` exactly like isBlankTranscript: re-listen, don't spend a
+ * model turn. Missing meta falls back to the phrase check alone, which is why
+ * whisper-stt returns null rather than 0 for an unreported field.
+ */
+export function looksLikeSilenceHallucination(
+    text: string | null | undefined,
+    meta?: WhisperConfidenceMeta | null,
+): boolean {
+    if (text == null) return false;
+    const normalized = normalizeForSilenceMatch(text);
+    if (normalized.length === 0) return false; // blank — isBlankTranscript's job
+
+    const noSpeech = typeof meta?.no_speech_prob === 'number' ? meta.no_speech_prob : null;
+    if (noSpeech != null && noSpeech >= SILENCE_NO_SPEECH_PROB) return true;
+
+    const logprob = typeof meta?.avg_logprob === 'number' ? meta.avg_logprob : null;
+    if (logprob != null && logprob <= SILENCE_AVG_LOGPROB && wordCount(normalized) <= SILENCE_MAX_WORDS) {
+        return true;
+    }
+
+    if (WHISPER_SILENCE_PHRASES.some((phrase) => normalizeForSilenceMatch(phrase) === normalized)) {
+        return true;
+    }
+
+    // Short stock phrases need corroboration from Whisper itself. No meta (or a
+    // low no_speech_prob) means we believe the user actually said it.
+    if (noSpeech != null && noSpeech >= SHORT_PHRASE_NO_SPEECH_PROB) {
+        return SHORT_SILENCE_PHRASES.some((phrase) => normalizeForSilenceMatch(phrase) === normalized);
+    }
+    return false;
+}
+
 /** Rolling history window: 24 turns = 12 user/model exchanges. */
 export const MAX_HISTORY_TURNS = 24;
 
@@ -78,11 +245,62 @@ export function appendTurn(
  *
  * `fatal: true` means hang up the call; `fatal: false` means retry the turn.
  */
+/**
+ * The `kind` values lib/gemini_v2.ts's AtlasBrainError carries (source of truth:
+ * its own AtlasBrainErrorKind union). Deliberately RE-DECLARED rather than
+ * imported: this module must stay free of gemini_v2 (jest loads it directly, and
+ * gemini_v2 pulls in the whole network/analytics stack), and duck-typing on
+ * `.kind` means a rename of the exported class cannot silently break the
+ * mapping — an unrecognised kind just falls through to the string matcher.
+ * Keep this union in sync if gemini_v2 adds a kind.
+ */
+export type AtlasBrainErrorKind =
+    | 'rate_limit'
+    | 'pro_required'
+    | 'auth'
+    | 'server_config'
+    | 'service_unavailable'
+    | 'network'
+    | 'timeout'
+    | 'unknown';
+
+const ATLAS_BRAIN_ERROR_KINDS: Record<AtlasBrainErrorKind, { kind: VoiceErrorKind; fatal: boolean; message: string }> = {
+    pro_required: { kind: 'pro', fatal: true, message: 'Solon voice calls are a Pro feature.' },
+    auth: { kind: 'auth', fatal: true, message: 'Session expired — sign out and back in.' },
+    server_config: { kind: 'server', fatal: true, message: "Voice isn't configured on the server." },
+    rate_limit: { kind: 'rate', fatal: false, message: "Solon's a bit busy — one sec." },
+    service_unavailable: { kind: 'server', fatal: false, message: VOICE_SERVICE_UNAVAILABLE_MESSAGE },
+    network: { kind: 'transient', fatal: false, message: 'Connection hiccup — trying again.' },
+    timeout: { kind: 'transient', fatal: false, message: 'Connection hiccup — trying again.' },
+    unknown: { kind: 'transient', fatal: false, message: 'Connection hiccup — trying again.' },
+};
+
+/**
+ * Read a structured AtlasBrainError kind off a thrown value, if present. Pure
+ * duck-typing on a string `.kind` that is one of the known values — a stray
+ * object with an unrelated `.kind` (e.g. 'mic') simply doesn't match and falls
+ * through to the string matcher below.
+ */
+function atlasBrainErrorKind(err: unknown): AtlasBrainErrorKind | null {
+    const k = (err as { kind?: unknown } | null | undefined)?.kind;
+    return typeof k === 'string' && Object.prototype.hasOwnProperty.call(ATLAS_BRAIN_ERROR_KINDS, k)
+        ? (k as AtlasBrainErrorKind)
+        : null;
+}
+
 export function classifyVoiceError(err: unknown): {
     kind: VoiceErrorKind;
     fatal: boolean;
     message: string;
 } {
+    // STRUCTURED first: getAtlasResponse(..., { voiceCall: true }) throws an
+    // AtlasBrainError carrying an explicit `kind`, which is exact where the
+    // string matching below is heuristic. Everything after this point is the
+    // legacy path for errors that still arrive as bare messages (whisper-stt,
+    // tts-stream, the swallowed-fallback sentinels, ATLAS_TIMEOUT).
+    const brainKind = atlasBrainErrorKind(err);
+    if (brainKind) return { ...ATLAS_BRAIN_ERROR_KINDS[brainKind] };
+
     const raw =
         err instanceof Error
             ? err.message
@@ -412,6 +630,14 @@ const BRAIN_FALLBACKS: readonly { sentence: string; sentinel: string }[] = [
     { sentence: 'Something went wrong on my end. Try asking again!', sentinel: 'TRANSIENT' },
 ];
 
+/**
+ * LEGACY (kept as a secondary fallback). Once getAtlasResponse throws
+ * AtlasBrainError for voiceCall turns, brain failures never reach the reply
+ * string at all and this returns null. It stays because (a) a version skew
+ * between the client bundle and gemini_v2 would otherwise reintroduce
+ * "Solon speaks the error", and (b) the NON-voice fallback path in gemini_v2 is
+ * unchanged. Delete only once the throwing path has shipped everywhere.
+ */
 export function detectSwallowedBrainError(reply: string): string | null {
     const r = reply.trim();
     for (const { sentence, sentinel } of BRAIN_FALLBACKS) {

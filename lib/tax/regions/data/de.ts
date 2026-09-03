@@ -12,6 +12,7 @@
 //     ~€2,500/yr at €50k. We approximate that deduction below.
 
 import type { RegionTaxModel } from '../types';
+import { regionCitations } from '../citations';
 
 // 2026 employee social-insurance rates + annual contribution ceilings.
 const PENSION_RATE = 0.093;        // Rentenversicherung employee share
@@ -87,51 +88,7 @@ export const DE_TAX: RegionTaxModel = {
     { kind: 'flat', name: 'Health additional contribution (Zusatzbeitrag)', rate: ZUSATZ_RATE, ceiling: CEILING_HEALTH, note: 'Avg 2.9% total, ~1.45% employee. Fund-specific.' },
     { kind: 'flat', name: 'Long-term care insurance (Pflege)', rate: CARE_RATE, ceiling: CEILING_HEALTH, note: 'Employee ~1.8%. Childless 23+ pay +0.6pt (not modelled).' },
   ],
-  citations: [
-    {
-      id: 'bmf_aenderungen_2026',
-      title: 'Die wichtigsten steuerlichen Änderungen 2026 (BMF)',
-      url: 'https://www.bundesfinanzministerium.de/Content/DE/Standardartikel/Themen/Steuern/das-aendert-sich-2026.html',
-      section: 'Grundfreibetrag 2026',
-      summary: '2026 Grundfreibetrag €12,348 (single), €24,696 (joint); Kinderfreibetrag €9,756.',
-    },
-    {
-      id: 'bmf_lsth_2026_para32a',
-      title: 'LStH 2026 §32a Einkommensteuertarif (BMF)',
-      url: 'https://esth.bundesfinanzministerium.de/lsth/2026/A-Einkommensteuergesetz/IV-Tarif-31-34b/Paragraf-32a/inhalt.html',
-      section: '§32a EStG tariff 2026',
-      summary:
-        '2026 zones: 0% to €12,348; €12,349–17,799 (914.51y+1400)y; €17,800–69,878 (173.10z+2397)z+1034.87; €69,879–277,825 0.42x−11,135.63; from €277,826 0.45x−19,470.38.',
-    },
-    {
-      id: 'estg_gii_para32a',
-      title: 'EStG §32a (gesetze-im-internet.de)',
-      url: 'https://www.gesetze-im-internet.de/estg/__32a.html',
-      section: '§32a EStG (VZ 2026)',
-      summary: 'Consolidated statute confirming the 2026 §32a zones; final tax rounded down to the full euro.',
-    },
-    {
-      id: 'bundesregierung_bbg_2026',
-      title: 'Beitragsbemessungsgrenzen 2026 (Bundesregierung)',
-      url: 'https://www.bundesregierung.de/breg-de/aktuelles/beitragsgemessungsgrenzen-2386514',
-      section: 'Sozialversicherungsrechengrößen 2026',
-      summary: '2026 ceilings: pension/unemployment €101,400/yr; health/care €69,750/yr.',
-    },
-    {
-      id: 'bmg_zusatzbeitrag_pflege_2026',
-      title: 'Beiträge der gesetzlichen Krankenversicherung 2026 (BMG)',
-      url: 'https://www.bundesgesundheitsministerium.de/beitraege',
-      section: 'GKV Beitragssätze 2026',
-      summary: '2026 GKV general rate 14.6% (7.3% employee), avg Zusatzbeitrag 2.9% (~1.45% employee), Pflege 3.6% (~1.8% employee, +0.6pt childless).',
-    },
-    {
-      id: 'bmf_steuerrechner_2026',
-      title: 'Lohn- und Einkommensteuerrechner 2026 (BMF)',
-      url: 'https://www.bmf-steuerrechner.de/bl/bl2026/eingabeformbl2026.xhtml',
-      section: 'Official BMF calculator',
-      summary: 'Official BMF wage/income tax calculator implementing the 2026 §32a tariff — use it for an exact figure.',
-    },
-  ],
+  citations: regionCitations('DE'),
   disclaimers: [
     {
       id: 'not_advice',

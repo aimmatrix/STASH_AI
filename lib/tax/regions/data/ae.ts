@@ -9,6 +9,7 @@
 // type 'none', no contributions. The GPSSA regime is documented in citations/notes.
 
 import type { RegionTaxModel } from '../types';
+import { regionCitations } from '../citations';
 
 export const AE_TAX: RegionTaxModel = {
   code: 'AE',
@@ -33,50 +34,7 @@ export const AE_TAX: RegionTaxModel = {
   // Empty: expatriate employees (the majority) pay no social security. GPSSA pension
   // applies only to UAE/GCC nationals (documented in citations/simplifications).
   contributions: [],
-  citations: [
-    {
-      id: 'uae_income_tax_individuals',
-      title: 'Income tax — The Official Portal of the UAE Government',
-      url: 'https://u.ae/en/information-and-services/finance-and-investment/taxation/other-taxes/income-tax',
-      section: 'Other taxes › Income tax',
-      summary: 'The UAE Government portal states the UAE does not levy income tax on individuals — no personal income tax, bands, or allowance.',
-    },
-    {
-      id: 'uae_taxation_overview',
-      title: 'Taxation — The Official Platform of the UAE Government',
-      url: 'https://u.ae/en/information-and-services/finance-and-investment/taxation',
-      section: 'Finance and investment › Taxation',
-      summary: 'No personal income tax. The UAE levies 5% VAT, excise tax on health-harmful goods, and a 9% corporate tax on business profit.',
-    },
-    {
-      id: 'uae_corporate_tax_natural_person',
-      title: 'Basis of Taxation — Natural Person (Federal Tax Authority)',
-      url: 'https://tax.gov.ae/en/taxes/corporate.tax/corporate.tax.topics/basis.of.taxation.natural.person.aspx',
-      section: 'Corporate Tax › Natural person',
-      summary: 'Corporate Tax (0% to AED 375,000, 9% above) touches a natural person only on UAE business income above AED 1,000,000/yr turnover. Salary, personal investment and real-estate income are excluded.',
-    },
-    {
-      id: 'uae_vat_mof',
-      title: 'Value Added Tax (VAT) — UAE Ministry of Finance',
-      url: 'https://mof.gov.ae/en/public-finance/tax/vat/',
-      section: 'Tax › VAT',
-      summary: 'VAT has applied since 1 Jan 2018 at a standard 5%. Mandatory registration threshold AED 375,000 of taxable supplies.',
-    },
-    {
-      id: 'uae_gpssa_citizens_pension',
-      title: 'Pensions and social security for UAE citizens (UAE Government Portal)',
-      url: 'https://u.ae/en/information-and-services/jobs/working-in-uae-government-sector/pensions-and-social-security-for-uae-citizens',
-      section: 'Pensions and social security',
-      summary: 'GPSSA pension applies to UAE/GCC nationals: employee 5% (legacy 1999 law) or 11% (new entrants from Oct 2023). Expatriates are not covered and pay nothing.',
-    },
-    {
-      id: 'uae_expat_no_pension',
-      title: 'Pension schemes for expatriate workers (UAE Government Portal)',
-      url: 'https://u.ae/en/information-and-services/moving-to-the-uae/expatriates-working-in-the-uae/pension-schemes-for-expatriate-workers',
-      section: 'Expatriates › Pension schemes',
-      summary: 'Expatriate (non-GCC) workers pay no social-security contributions; they receive an end-of-service gratuity (21 days/yr for years 1–5, 30 days/yr thereafter).',
-    },
-  ],
+  citations: regionCitations('AE'),
   disclaimers: [
     {
       id: 'no_personal_income_tax',

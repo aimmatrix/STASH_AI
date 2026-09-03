@@ -7,7 +7,8 @@
 // Exposed alongside Add Transaction on the dashboard so users have a
 // single mental anchor for "log something owed".
 
-import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
+import BottomSheet, { BottomSheetScrollView } from '@gorhom/bottom-sheet';
+import { BottomSheetTextInput } from './BottomSheetTextInput';
 import * as Haptics from 'expo-haptics';
 import { Check } from 'lucide-react-native';
 import { forwardRef, useState } from 'react';
@@ -17,14 +18,11 @@ import { Text } from './Text';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
-import { KeyboardDoneBar } from './KeyboardDoneBar';
 
 interface DebtBottomSheetProps {
     onDebtAdded: () => void;
     currencySymbol?: string;
 }
-
-const DEBT_INPUT_ACCESSORY_ID = 'debtBottomSheetInputs';
 
 type PayoffStrategy = 'avalanche' | 'snowball';
 
@@ -159,7 +157,6 @@ export const DebtBottomSheet = forwardRef<BottomSheet, DebtBottomSheetProps>(
                             value={name}
                             onChangeText={setName}
                             returnKeyType="next"
-                            inputAccessoryViewID={DEBT_INPUT_ACCESSORY_ID}
                         />
                     </View>
 
@@ -175,7 +172,6 @@ export const DebtBottomSheet = forwardRef<BottomSheet, DebtBottomSheetProps>(
                                 onChangeText={setBalance}
                                 keyboardType="decimal-pad"
                                 returnKeyType="next"
-                                inputAccessoryViewID={DEBT_INPUT_ACCESSORY_ID}
                             />
                         </View>
                     </View>
@@ -191,7 +187,6 @@ export const DebtBottomSheet = forwardRef<BottomSheet, DebtBottomSheetProps>(
                                 onChangeText={setInterestRate}
                                 keyboardType="decimal-pad"
                                 returnKeyType="next"
-                                inputAccessoryViewID={DEBT_INPUT_ACCESSORY_ID}
                             />
                             <Text style={styles.suffix}>% APR</Text>
                         </View>
@@ -213,7 +208,6 @@ export const DebtBottomSheet = forwardRef<BottomSheet, DebtBottomSheetProps>(
                                 keyboardType="decimal-pad"
                                 returnKeyType="done"
                                 onSubmitEditing={() => Keyboard.dismiss()}
-                                inputAccessoryViewID={DEBT_INPUT_ACCESSORY_ID}
                             />
                         </View>
                         <Text style={styles.helper}>
@@ -265,7 +259,6 @@ export const DebtBottomSheet = forwardRef<BottomSheet, DebtBottomSheetProps>(
                         )}
                     </Pressable>
                 </BottomSheetScrollView>
-                <KeyboardDoneBar nativeID={DEBT_INPUT_ACCESSORY_ID} />
             </BottomSheet>
         );
     },

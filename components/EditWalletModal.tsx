@@ -9,9 +9,6 @@ import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
-import { KeyboardDoneBar } from './KeyboardDoneBar';
-
-const INPUT_ACCESSORY_ID = 'editWalletInputs';
 
 interface EditWalletModalProps {
     visible: boolean;
@@ -168,7 +165,6 @@ export function EditWalletModal({
                                     placeholderTextColor="#444"
                                     selectTextOnFocus
                                     autoFocus
-                                    inputAccessoryViewID={INPUT_ACCESSORY_ID}
                                 />
                             </View>
                         </View>
@@ -200,7 +196,6 @@ export function EditWalletModal({
                                 maxLength={60}
                                 returnKeyType="done"
                                 onSubmitEditing={() => Keyboard.dismiss()}
-                                inputAccessoryViewID={INPUT_ACCESSORY_ID}
                             />
                         </View>
 
@@ -219,7 +214,6 @@ export function EditWalletModal({
                         </Pressable>
                     </View>
 
-                    <KeyboardDoneBar nativeID={INPUT_ACCESSORY_ID} />
                 </KeyboardAvoidingView>
             </Modal>
 

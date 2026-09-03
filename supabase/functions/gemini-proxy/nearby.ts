@@ -15,6 +15,7 @@ import {
     fetchNearbyFxRate,
     type NearbyFx,
 } from './nearbyFx.ts';
+import { queryImpliesCheap, queryImpliesTreat } from '../_shared/nearbyIntent.ts';
 
 export interface NearbyVenue {
     id: string;
@@ -124,8 +125,9 @@ export const NEARBY_FOOD_TOOL = {
     name: 'find_nearby_food',
     description:
         'Search real restaurants/cafes/food places near the user with accurate price data. ' +
-        'Use when the user asks for food, coffee, lunch, dinner or restaurant suggestions ' +
-        'nearby, optionally within a budget.',
+        'Use when the user asks for food, coffee, lunch, dinner, cheap eats, meal deals or restaurant suggestions ' +
+        'nearby, optionally within a budget. For student/cheap/skint questions, still call this even if they ' +
+        'did not name a number — the server ranks inexpensive spots first. Do not invent a max_price.',
     parameters: {
         type: 'OBJECT',
         properties: {
@@ -371,7 +373,7 @@ function priceLevelCeiling(cap: number, rangeStarts: number[], fx: NearbyFx | nu
  * exactly like the client does.
  */
 const CURRENCY_SIGNS: Record<string, string> = {
-    GBP: '£', USD: '$', CAD: '$', AUD: '$', NZD: '$', SGD: '$', HKD: '$', MXN: '$',
+    GBP: '£', USD: '$', CAD: 'CA$', AUD: 'A$', NZD: '$', SGD: '$', HKD: '$', MXN: '$',
     EUR: '€', JPY: '¥', CNY: '¥', INR: '₹', KRW: '₩', TRY: '₺', THB: '฿', PHP: '₱',
     VND: '₫', ILS: '₪',
 };
@@ -451,6 +453,8 @@ export async function executeNearbyFoodSearch(
     const queryHasHalal = /halal/i.test(rawQuery);
     const halalFilter = queryHasHalal || (group.halalOnly === true && !category.halalExempt);
     const query = halalFilter && !queryHasHalal ? `halal ${rawQuery}` : rawQuery;
+    const cheapIntent = queryImpliesCheap(rawQuery);
+    const treatIntent = queryImpliesTreat(rawQuery) && !cheapIntent;
     // The stored preference existed but this category was exempt — the model
     // gets told so its prose can stay halal-aware without a filtered search.
     const halalPrefExempted = group.halalOnly === true && !halalFilter;
@@ -651,13 +655,23 @@ export async function executeNearbyFoodSearch(
 
     const groups: Record<string, NearbyVenue[]> = { range_fit: [], level_fit: [], unknown: [], over: [] };
     for (const v of venues) groups[budgetGroup(v, filterCap, levelCeiling)].push(v);
+    // Student default: with no stated budget and no "treat" language, expensive
+    // price-level venues (3–4) drop behind cheaper ones instead of winning on
+    // distance. A typed budget still uses budgetGroup; a "nice dinner" query
+    // keeps Google's mix.
+    const preferInexpensive = filterCap == null && !treatIntent;
+    if (preferInexpensive) {
+        const pricey = groups.level_fit.filter((v) => (v.price_level ?? 0) >= 3);
+        groups.level_fit = groups.level_fit.filter((v) => (v.price_level ?? 0) < 3);
+        groups.over.push(...pricey);
+    }
     // Destination results keep Google's own relevance order within each price
     // band; only a near-me search has a distance to sort on.
     const byDistance = (a: NearbyVenue, b: NearbyVenue) => (a.distance_m ?? 0) - (b.distance_m ?? 0);
-    // When the user named a budget, lead with the cheaper price band and only
-    // then by distance. Google's bands are coarse (~10 units wide), so this
-    // surfaces a genuinely cheaper bracket first rather than burying it behind
-    // a marginally nearer, pricier venue. With no budget, distance rules.
+    // When ranking by price (budgeted or student cheap-default), lead with the
+    // cheaper band and only then by distance. Google's bands are coarse
+    // (~10 units wide), so this surfaces a genuinely cheaper bracket first
+    // rather than burying it behind a marginally nearer, pricier venue.
     const byPriceThenDistance = (a: NearbyVenue, b: NearbyVenue) => {
         const as = a.price_range?.start ?? Number.MAX_SAFE_INTEGER;
         const bs = b.price_range?.start ?? Number.MAX_SAFE_INTEGER;
@@ -675,6 +689,11 @@ export async function executeNearbyFoodSearch(
     };
     const keepOrder = () => 0;
     const secondarySort = destination ? keepOrder : byDistance;
+    // Cheap / no-budget student searches: lead with the cheaper price band.
+    // Treat searches and destination relevance keep distance / Google order.
+    const sortInBudgetBand = (filterCap != null || cheapIntent || preferInexpensive) && !treatIntent
+        ? byPriceThenDistance
+        : secondarySort;
     // Ratings were fetched (and billed) all along but never consulted: a 2★
     // venue 50m away outranked a 4.8★ one at 300m. Within each price band,
     // demonstrably poorly-reviewed venues now sink to the back — a soft demotion
@@ -688,7 +707,7 @@ export async function executeNearbyFoodSearch(
         ...arr.filter(isLowRated),
     ];
     const picked = [
-        ...demoteLowRated(groups.range_fit.sort(filterCap != null ? byPriceThenDistance : secondarySort)),
+        ...demoteLowRated(groups.range_fit.sort(sortInBudgetBand)),
         ...demoteLowRated(groups.level_fit.sort(secondarySort)),
         ...demoteLowRated(groups.unknown.sort(secondarySort)),
     ].slice(0, MAX_VENUES);

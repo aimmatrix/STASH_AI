@@ -60,8 +60,16 @@ export interface DriftInput {
     baselines: CategoryBaseline[];
     /** current calendar-month spend so far, per category */
     currentByCategory: Record<string, number>;
+    /**
+     * How many countable spend txns landed in each category this month.
+     * Used to ignore a single night out that would otherwise look like a
+     * habit change when linearly projected. Omit to skip the gate (tests).
+     */
+    currentCountByCategory?: Record<string, number>;
     /** fraction of the current month elapsed, 0..1 */
     periodFraction: number;
+    /** Calendar days still left in the month — for the student-facing copy. */
+    daysRemaining?: number;
     currencySymbol?: string;
     /** Minimum |pct change| vs baseline to flag. Default 0.30 (30%). */
     minPctChange?: number;
@@ -69,6 +77,10 @@ export interface DriftInput {
     minPeriodFraction?: number;
     /** Minimum absolute monthly change (in currency units) to be "material". Default 20. */
     minAbsolute?: number;
+    /** Complete months of baseline required before we trust "usual". Default 2. */
+    minSampleCount?: number;
+    /** Spend events in-category this month required for an UP alert. Default 3. */
+    minTxnCountUp?: number;
 }
 
 function round2(n: number): number {
@@ -95,6 +107,16 @@ function severityFor(direction: DriftDirection, absPct: number): DriftSeverity {
 
 const SEVERITY_RANK: Record<DriftSeverity, number> = { high: 3, watch: 2, info: 1 };
 
+/** Student-relevant categories surface first when severity ties. */
+const STUDENT_CATEGORY_RANK: Record<string, number> = {
+    Food: 6,
+    Social: 5,
+    Entertainment: 4,
+    Transport: 3,
+    Shopping: 2,
+    Coffee: 1,
+};
+
 /**
  * Detect per-category drift of the CURRENT month vs the learned baseline.
  *
@@ -104,13 +126,22 @@ const SEVERITY_RANK: Record<DriftSeverity, number> = { high: 3, watch: 2, info: 
  *   - off by a material absolute amount (>= minAbsolute), AND
  *   - beyond the category's own normal month-to-month wobble (>= 1 stddev),
  * so a naturally-volatile category doesn't cry wolf every month.
+ *
+ * Extra student-precision gates:
+ *   - at least `minSampleCount` complete months of baseline (a "usual" exists),
+ *   - UP alerts need `minTxnCountUp` spend events this month (a pattern, not
+ *     one textbook / one night out linearly projected across the month).
  */
 export function detectDrift(input: DriftInput): DriftFinding[] {
     const cs = input.currencySymbol || '$';
     const minPct = input.minPctChange ?? 0.3;
     const minFraction = input.minPeriodFraction ?? 0.4;
     const minAbs = input.minAbsolute ?? 20;
+    const minSamples = input.minSampleCount ?? 2;
+    const minTxnUp = input.minTxnCountUp ?? 3;
     const frac = input.periodFraction;
+    const daysLeft = input.daysRemaining;
+    const counts = input.currentCountByCategory;
 
     // Too early in the month to project reliably.
     if (!(frac >= minFraction) || frac <= 0) return [];
@@ -119,6 +150,7 @@ export function detectDrift(input: DriftInput): DriftFinding[] {
     for (const b of input.baselines) {
         const baseline = b.mean_monthly;
         if (!(baseline > 0)) continue;
+        if ((b.sample_count ?? 0) < minSamples) continue;
 
         const toDate = input.currentByCategory[b.category] ?? 0;
         const projected = toDate / frac;
@@ -133,12 +165,21 @@ export function detectDrift(input: DriftInput): DriftFinding[] {
         if (b.stddev_monthly > 0 && absDelta < b.stddev_monthly) continue;
 
         const direction: DriftDirection = delta > 0 ? 'up' : 'down';
+
+        if (direction === 'up') {
+            const n = counts?.[b.category];
+            if (n != null && n < minTxnUp) continue;
+        }
+
         const severity = severityFor(direction, Math.abs(pct));
-        // pct is a fraction (0.4 = 40%); pctLabel expects a 0–100 number.
         const pctText = pctLabel(pct * 100);
+        const extra = Math.abs(projected - baseline);
+        const daysBit = daysLeft != null && daysLeft > 0
+            ? ` ${daysLeft} day${daysLeft === 1 ? '' : 's'} left.`
+            : '';
         const message = direction === 'up'
-            ? `Your ${b.category} spending is running about ${pctText} above your usual — on track for ${money(cs, projected)} this month vs your typical ${money(cs, baseline)}.`
-            : `You've eased off ${b.category} — about ${pctText} below your usual, on track for ${money(cs, projected)} vs your typical ${money(cs, baseline)}.`;
+            ? `${b.category} is about ${pctText} over usual — ${money(cs, extra)} extra if this pace holds (typical ${money(cs, baseline)}).${daysBit}`
+            : `${b.category} is quieter than usual — about ${pctText} below, on track for ${money(cs, projected)} vs typical ${money(cs, baseline)}.`;
 
         findings.push({
             category: b.category,
@@ -155,6 +196,8 @@ export function detectDrift(input: DriftInput): DriftFinding[] {
     findings.sort((a, b) => {
         const s = SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity];
         if (s !== 0) return s;
+        const cat = (STUDENT_CATEGORY_RANK[b.category] ?? 0) - (STUDENT_CATEGORY_RANK[a.category] ?? 0);
+        if (cat !== 0) return cat;
         return Math.abs(b.pct_change) - Math.abs(a.pct_change);
     });
     return findings;
@@ -182,6 +225,23 @@ export function currentMonthSpendByCategory(txns: RawTxn[], nowIso: string): Rec
     return out;
 }
 
+/** Count countable spend events in the CURRENT calendar month, per category. */
+export function currentMonthTxnCountByCategory(txns: RawTxn[], nowIso: string): Record<string, number> {
+    const now = new Date(nowIso);
+    const y = now.getUTCFullYear();
+    const m = now.getUTCMonth();
+    const out: Record<string, number> = {};
+    for (const tx of txns) {
+        if (!isCountableSpendTxn(tx)) continue;
+        const d = new Date(tx.created_at);
+        if (Number.isNaN(d.getTime())) continue;
+        if (d.getUTCFullYear() !== y || d.getUTCMonth() !== m) continue;
+        const cat = (tx.category && tx.category.trim()) || 'Other';
+        out[cat] = (out[cat] ?? 0) + 1;
+    }
+    return out;
+}
+
 /** Fraction of the current calendar month elapsed (day/daysInMonth), 0..1. */
 export function monthElapsedFraction(nowIso: string): number {
     const now = new Date(nowIso);
@@ -190,6 +250,15 @@ export function monthElapsedFraction(nowIso: string): number {
     const daysInMonth = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
     const day = now.getUTCDate();
     return Math.min(1, Math.max(0, day / daysInMonth));
+}
+
+/** Whole days remaining in the current UTC calendar month (0 on the last day). */
+export function monthDaysRemaining(nowIso: string): number {
+    const now = new Date(nowIso);
+    const y = now.getUTCFullYear();
+    const m = now.getUTCMonth();
+    const daysInMonth = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+    return Math.max(0, daysInMonth - now.getUTCDate());
 }
 
 /** Stable key so we alert at most once per (category, month). */

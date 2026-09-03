@@ -1,14 +1,12 @@
-import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
+import BottomSheet, { BottomSheetScrollView } from '@gorhom/bottom-sheet';
+import { BottomSheetTextInput } from './BottomSheetTextInput';
 import * as Haptics from 'expo-haptics';
 import { Users } from 'lucide-react-native';
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Keyboard, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
-import { KeyboardDoneBar } from './KeyboardDoneBar';
 import { getFamilyInvitePreview, joinFamily, notifyFamilyJoined, type FamilyRole } from '../lib/family';
-
-const JOIN_FAMILY_INPUT_ACCESSORY_ID = 'joinFamilyInput';
 
 export interface JoinFamilySheetRef {
     /** Pass a pre-filled code (e.g. from a deep link) to skip manual entry. */
@@ -312,7 +310,6 @@ export const JoinFamilySheet = forwardRef<JoinFamilySheetRef, JoinFamilySheetPro
                                     selectTextOnFocus
                                     underlineColorAndroid="transparent"
                                     editable={!loading}
-                                    inputAccessoryViewID={JOIN_FAMILY_INPUT_ACCESSORY_ID}
                                 />
                             </View>
 
@@ -374,7 +371,6 @@ export const JoinFamilySheet = forwardRef<JoinFamilySheetRef, JoinFamilySheetPro
                     )}
                 </BottomSheetScrollView>
             </BottomSheet>
-            <KeyboardDoneBar nativeID={JOIN_FAMILY_INPUT_ACCESSORY_ID} />
             </>
         );
     }

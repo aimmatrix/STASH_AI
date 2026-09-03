@@ -1,0 +1,139 @@
+/**
+ * The honesty contract: a swallowed read must never reach the model disguised
+ * as a fact.
+ *
+ * Every lookup that builds the Atlas context fails soft — a failed goals query
+ * degrades to `[]`, a failed profile read to a zero balance. Those are
+ * indistinguishable, at the prompt, from a user who genuinely has no goals and
+ * no money. `data_incomplete` + `data_incomplete_fields` are what let the
+ * server tell the model "you cannot see this" instead of letting it confidently
+ * quote a swallowed zero.
+ *
+ * These tests pin both halves: the builder NAMES what failed
+ * (lib/atlasContext.ts), and getAtlasResponse puts the flags at the TOP LEVEL
+ * of the context JSON the server reads (lib/gemini_v2.ts).
+ */
+
+jest.mock('../lib/functionAuth', () => ({
+    invokeAuthedFunction: jest.fn(),
+}));
+
+jest.mock('../lib/financialPersonality', () => ({
+    getAtlasPersonalityContext: jest.fn(async () => null),
+}));
+
+// formatBalance lives in the TrueLayer module, whose unused auth helpers pull
+// Expo native linking modules at import time. Keep the real formatter while
+// replacing only those native edges for this Node test.
+jest.mock('expo-linking', () => ({ createURL: jest.fn(() => 'stashai://') }));
+jest.mock('expo-web-browser', () => ({
+    openAuthSessionAsync: jest.fn(),
+    maybeCompleteAuthSession: jest.fn(),
+}));
+jest.mock('../lib/supabase', () => ({
+    supabase: {
+        functions: { invoke: jest.fn() },
+        from: jest.fn(() => { throw new Error('db down'); }),
+        auth: { getUser: jest.fn() },
+        rpc: jest.fn(),
+    },
+}));
+// lib/atlasContext → lib/wallet drags in the offline queue, NetInfo and the
+// PostHog/expo-constants native chain. None of it is reachable here — the DB
+// mock above fails every read first — so stub the one helper atlasContext
+// actually calls rather than booting the native edge.
+jest.mock('../lib/wallet', () => ({
+    manualWalletFromProfile: jest.fn(() => 0),
+}));
+
+jest.mock('expo-calendar', () => ({
+    requestCalendarPermissionsAsync: jest.fn(),
+    getCalendarsAsync: jest.fn(),
+    getEventsAsync: jest.fn(),
+    EntityTypes: { EVENT: 'event' },
+}));
+
+import { invokeAuthedFunction } from '../lib/functionAuth';
+import { getAtlasResponse, type AtlasFinancialContext } from '../lib/gemini_v2';
+import { buildAtlasContext } from '../lib/atlasContext';
+
+const invokeMock = invokeAuthedFunction as jest.MockedFunction<typeof invokeAuthedFunction>;
+
+function baseContext(overrides: Partial<AtlasFinancialContext> = {}): AtlasFinancialContext {
+    return {
+        user_name: 'Amina',
+        wallet_balance: 1200,
+        monthly_income: 3000,
+        currency_symbol: '£',
+        currency_code: 'GBP',
+        region: 'GB',
+        safe_to_spend_today: 42,
+        true_safe_to_spend: 42,
+        spent_this_month: 800,
+        total_locked_in_pots: 250,
+        upcoming_obligations_total: 0,
+        pots: [],
+        goals: [],
+        upcoming_obligations: [],
+        all_obligations: [],
+        financial_personality: null,
+        ...overrides,
+    } as AtlasFinancialContext;
+}
+
+/** The contextJSON string the proxy was called with, parsed back to an object. */
+async function capturedContext(context: AtlasFinancialContext): Promise<any> {
+    invokeMock.mockResolvedValue({
+        data: { result: JSON.stringify({ type: 'chat', text_reply: 'ok' }) },
+        error: null,
+    } as any);
+    await getAtlasResponse([], context, 'how am I doing?');
+    const payload = (invokeMock.mock.calls.at(-1)?.[1] as any)?.body?.payload;
+    return JSON.parse(payload.contextJSON);
+}
+
+describe('getAtlasResponse — data_incomplete threading', () => {
+    beforeEach(() => invokeMock.mockReset());
+
+    it('declares a complete context as complete', async () => {
+        const parsed = await capturedContext(baseContext());
+        expect(parsed.data_incomplete).toBe(false);
+        expect(parsed.data_incomplete_fields).toEqual([]);
+    });
+
+    it('forwards the builder\'s missing-field list to the top level of contextJSON', async () => {
+        const parsed = await capturedContext(baseContext({
+            data_incomplete: true,
+            data_incomplete_fields: ['goals', 'net_worth'],
+        }));
+        expect(parsed.data_incomplete).toBe(true);
+        expect(parsed.data_incomplete_fields).toEqual(['goals', 'net_worth']);
+    });
+
+    it('keeps the flags at the TOP level, where the server prompt reads them', async () => {
+        const parsed = await capturedContext(baseContext({
+            data_incomplete: true,
+            data_incomplete_fields: ['profile'],
+        }));
+        expect(Object.keys(parsed)).toEqual(
+            expect.arrayContaining(['data_incomplete', 'data_incomplete_fields']),
+        );
+    });
+});
+
+describe('buildAtlasContext — names what it could not read', () => {
+    it('flags an unusable context rather than returning silent zeros', async () => {
+        // supabase.from throws for every table (see the mock above), so the
+        // whole gather collapses into the minimal-context fallback.
+        const ctx = await buildAtlasContext('user-1');
+        expect(ctx.wallet_balance).toBe(0);
+        expect(ctx.data_incomplete).toBe(true);
+        expect(ctx.data_incomplete_fields).toContain('all');
+    });
+
+    it('flags a missing user id too — there is nothing real behind those zeros', async () => {
+        const ctx = await buildAtlasContext('');
+        expect(ctx.data_incomplete).toBe(true);
+        expect(ctx.data_incomplete_fields).toContain('all');
+    });
+});

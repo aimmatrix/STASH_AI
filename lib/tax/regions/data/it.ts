@@ -15,6 +15,7 @@
 //     to 33% on the €28,000–50,000 slice, effective for income earned from 1 Jan 2026.
 
 import type { RegionTaxModel } from '../types';
+import { regionCitations } from '../citations';
 
 // ── 2026 INPS (employee-side) parameters — INPS circolare n. 6 del 30-01-2026. ───────────────────
 const INPS_RATE = 0.0919;            // FPLD private-sector employee IVS rate (employer pays 23.81%; combined 33%)
@@ -122,64 +123,7 @@ export const IT_TAX: RegionTaxModel = {
       note: 'Extra 1% (employee) on pay above the €56,224 prima fascia (2026), to the €122,295 massimale — so effectively 10.19% on the excess.',
     },
   ],
-  citations: [
-    {
-      id: 'ade_irpef_aliquote',
-      title: "Agenzia delle Entrate — Irpef: aliquote e calcolo dell'Irpef",
-      url: 'https://www.agenziaentrate.gov.it/portale/imposta-sul-reddito-delle-persone-fisiche-irpef-/aliquote-e-calcolo-dell-irpef',
-      section: 'Aliquote e scaglioni',
-      summary:
-        'Official IRPEF bracket page. Three-band structure (made structural by Budget Law 2025): 23% to €28,000; 28,000–50,000 (35% for 2025, cut to 33% by Bilancio 2026); 43% over €50,000. For 2026 income: tax at €28,000 = €6,440; tax at €50,000 = €13,700.',
-    },
-    {
-      id: 'gu_lb2026_l199',
-      title: 'Gazzetta Ufficiale — Legge 30 dicembre 2025, n. 199 (Legge di Bilancio 2026)',
-      url: 'https://www.gazzettaufficiale.it/eli/id/2025/12/30/25G00212/SG',
-      section: "Bilancio di previsione dello Stato per l'anno finanziario 2026",
-      summary:
-        'Official Budget Law 2026 (GU Serie Generale n. 301 of 30 Dec 2025, Suppl. Ord. n. 42). Cuts the second IRPEF band from 35% to 33% on the €28,000–50,000 slice from 1 Jan 2026, plus a €440 clawback of 19% detrazioni for reddito complessivo above €200,000.',
-    },
-    {
-      id: 'mef_lb2026',
-      title: 'MEF — Principali misure della legge di bilancio 2026',
-      url: 'https://www.mef.gov.it/focus/Principali-misure-della-legge-di-bilancio-2026/',
-      section: 'IRPEF — riduzione seconda aliquota',
-      summary:
-        "Confirms the 35%→33% second-band cut on the €28k–50k slice (up to €440/yr saving), effective from tax period 2026, 'sterilised' only for incomes above €200,000.",
-    },
-    {
-      id: 'ade_circolare_4_2025_irpef',
-      title: 'Agenzia delle Entrate — Circolare n. 4 del 16 maggio 2025 (IRPEF lavoro dipendente)',
-      url: 'https://www.agenziaentrate.gov.it/portale/documents/20143/8410823/Circolare+lavoro+dipendente+LB2025+DD+IRPEF+n.+4+del+16+maggio+2025.pdf/36979eaa-9fc5-a4ec-a7aa-136497c53f91',
-      section: '1.1 Rimodulazione aliquote/scaglioni e detrazioni lavoro dipendente',
-      summary:
-        'Sets the employment detrazione at €1,955 (min €690; €1,380 fixed-term; nil over €50,000), the no-tax area at €8,500, and the ulteriore detrazione of €1,000 for €20k–32k income tapering to nil at €40,000. Basis for the creditsOverride formula.',
-    },
-    {
-      id: 'inps_circolare_6_2026',
-      title: 'INPS — Circolare n. 6 del 30-01-2026 (parametri contributivi 2026)',
-      url: 'https://www.inps.it/it/it/inps-comunica/atti/circolari-messaggi-e-normativa/dettaglio.circolari-e-messaggi.2026.01.circolare-numero-6-del-30-01-2026_15151.html',
-      section: 'Massimale e prima fascia 2026',
-      summary:
-        '2026 INPS parameters (ISTAT +1.4%): massimale €122,295 (post-1995 enrollees); prima fascia €56,224/yr (~€4,685/mo) above which the +1% additional employee rate applies. Standard employee FPLD rate 9.19%.',
-    },
-    {
-      id: 'inps_aliquote_contributive',
-      title: 'INPS — Aliquote contributive (Fondo Pensioni Lavoratori Dipendenti)',
-      url: 'https://www.inps.it/it/it/inps-comunica/diritti-e-obblighi-in-materia-di-sicurezza-sociale-nell-unione-e/per-le-imprese/aliquote-contributive.html',
-      section: 'Aliquote IVS dipendenti',
-      summary:
-        'Combined FPLD private-sector IVS rate is 33%, of which 23.81% is employer-borne and 9.19% is withheld from the employee gross pay.',
-    },
-    {
-      id: 'lavoro_lb2026',
-      title: 'Ministero del Lavoro — Legge di Bilancio 2026: le principali misure',
-      url: 'https://www.lavoro.gov.it/notizie/pagine/legge-di-bilancio-2026-le-principali-misure-lavoratori-imprese-e-famiglie',
-      section: 'IRPEF e lavoro',
-      summary:
-        'Confirms the 35%→33% second-band reduction for €28k–50k income (up to €440/yr), identifying the law as Legge 30 dicembre 2025, n. 199.',
-    },
-  ],
+  citations: regionCitations('IT'),
   disclaimers: [
     {
       id: 'not_advice',

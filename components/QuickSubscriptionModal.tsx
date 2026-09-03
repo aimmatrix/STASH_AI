@@ -2,7 +2,7 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import * as Haptics from 'expo-haptics';
 import { Calendar, CreditCard, Gift, X } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, InputAccessoryView, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
@@ -21,8 +21,6 @@ import { supabase } from '../lib/supabase';
 import { invalidate, buildKey } from '../lib/cache/persistentCache';
 import { FeatureNudgeCard } from './FeatureNudgeCard';
 import { SiriShortcutSetupSheet } from './SiriShortcutSetupSheet';
-
-const INPUT_ACCESSORY_ID = 'quickSubscriptionInputs';
 
 const CYCLE_OPTIONS: { label: string; value: 'weekly' | 'biweekly' | 'monthly' | 'yearly' }[] = [
     { label: 'Weekly', value: 'weekly' },
@@ -194,16 +192,6 @@ export function QuickSubscriptionModal({ visible, onClose }: QuickSubscriptionMo
         }
     };
 
-    const doneBar = Platform.OS === 'ios' ? (
-        <InputAccessoryView nativeID={INPUT_ACCESSORY_ID}>
-            <View style={styles.doneBar}>
-                <Pressable onPress={() => Keyboard.dismiss()} style={styles.doneBarBtn}>
-                    <Text style={styles.doneBarText}>Done</Text>
-                </Pressable>
-            </View>
-        </InputAccessoryView>
-    ) : null;
-
     return (
         <Modal
             visible={visible}
@@ -261,9 +249,7 @@ export function QuickSubscriptionModal({ visible, onClose }: QuickSubscriptionMo
                             placeholderTextColor="#555555"
                             value={merchant}
                             onChangeText={setMerchant}
-                            returnKeyType="next"
-                            inputAccessoryViewID={INPUT_ACCESSORY_ID}
-                            maxLength={60}
+                            returnKeyType="next"                            maxLength={60}
                         />
                     </View>
 
@@ -278,9 +264,7 @@ export function QuickSubscriptionModal({ visible, onClose }: QuickSubscriptionMo
                                 value={amount}
                                 onChangeText={setAmount}
                                 keyboardType="decimal-pad"
-                                returnKeyType="done"
-                                inputAccessoryViewID={INPUT_ACCESSORY_ID}
-                            />
+                                returnKeyType="done"                            />
                         </View>
                     </View>
 
@@ -399,9 +383,7 @@ export function QuickSubscriptionModal({ visible, onClose }: QuickSubscriptionMo
                                     placeholderTextColor="#555555"
                                     value={bnplProvider}
                                     onChangeText={setBnplProvider}
-                                    returnKeyType="next"
-                                    inputAccessoryViewID={INPUT_ACCESSORY_ID}
-                                    maxLength={40}
+                                    returnKeyType="next"                                    maxLength={40}
                                 />
                                 <TextInput
                                     style={[styles.input, { marginTop: 8 }]}
@@ -410,9 +392,7 @@ export function QuickSubscriptionModal({ visible, onClose }: QuickSubscriptionMo
                                     value={bnplInstallments}
                                     onChangeText={(t) => setBnplInstallments(t.replace(/[^0-9]/g, ''))}
                                     keyboardType="number-pad"
-                                    returnKeyType="done"
-                                    inputAccessoryViewID={INPUT_ACCESSORY_ID}
-                                    maxLength={3}
+                                    returnKeyType="done"                                    maxLength={3}
                                 />
                                 {(() => {
                                     const count = parseInt(bnplInstallments, 10);
@@ -433,9 +413,7 @@ export function QuickSubscriptionModal({ visible, onClose }: QuickSubscriptionMo
                                                 value={bnplTotal}
                                                 onChangeText={setBnplTotal}
                                                 keyboardType="decimal-pad"
-                                                returnKeyType="done"
-                                                inputAccessoryViewID={INPUT_ACCESSORY_ID}
-                                            />
+                                                returnKeyType="done"                                            />
                                             {ready ? (
                                                 <>
                                                     <Text style={styles.bnplTotalText}>
@@ -475,7 +453,6 @@ export function QuickSubscriptionModal({ visible, onClose }: QuickSubscriptionMo
                 </ScrollView>
             </KeyboardAvoidingView>
 
-            {doneBar}
             <SiriShortcutSetupSheet
                 visible={siriSheetOpen}
                 onClose={() => setSiriSheetOpen(false)}
@@ -694,23 +671,5 @@ const styles = StyleSheet.create({
         fontWeight: '700',
         color: '#000000',
         fontFamily: 'Inter_700Bold',
-    },
-    doneBar: {
-        backgroundColor: '#1C1C1E',
-        borderTopWidth: 1,
-        borderTopColor: '#333333',
-        paddingHorizontal: 16,
-        paddingVertical: 8,
-        alignItems: 'flex-end',
-    },
-    doneBarBtn: {
-        paddingHorizontal: 8,
-        paddingVertical: 4,
-    },
-    doneBarText: {
-        fontSize: 16,
-        color: '#10B981',
-        fontFamily: 'Inter_600SemiBold',
-        fontWeight: '600',
     },
 });

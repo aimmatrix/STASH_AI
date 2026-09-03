@@ -17,6 +17,7 @@
 //     incomeTax.credits stays empty to avoid double-counting.
 
 import type { RegionTaxModel } from '../types';
+import { regionCitations } from '../citations';
 
 // 2026 social-security ceiling (PASS) and its multiples, in euros/year.
 const PASS = 48060;        // 1 PASS = 48,060 €/yr (4,005 €/mo), arrêté du 22 déc. 2025
@@ -216,72 +217,7 @@ export const FR_TAX: RegionTaxModel = {
       note: 'CRDS 0.50% on 98.25% of gross within 4 PASS (effective 0.49125% of gross). Not deductible.',
     },
   ],
-  citations: [
-    {
-      id: 'bareme_ir_2026',
-      title: "Impôt sur le revenu : tranches et taux d'imposition 2026 — Service-Public.gouv.fr",
-      url: 'https://www.service-public.gouv.fr/particuliers/actualites/A18045',
-      section: 'Barème progressif 2026 (revenus 2025), par part de quotient familial',
-      summary:
-        'Barème 2026 on 2025 income, 1 part: 0% to €11,600; 11% €11,600–29,579; 30% €29,579–84,577; 41% €84,577–181,917; 45% above. Brackets indexed +0.9% for inflation.',
-    },
-    {
-      id: 'loi_finances_2026_indexation',
-      title: 'IR — Indexation du barème (revenus 2025) — loi n° 2026-103 du 19 février 2026 — BOFiP ACTU-2026-00022',
-      url: 'https://bofip.impots.gouv.fr/bofip/14954-PGP.html/ACTU-2026-00022',
-      section: "Indexation du barème et des seuils (imposition des revenus 2025)",
-      summary:
-        'Official tax doctrine confirming the 2026 barème (revenus 2025) and associated thresholds were indexed +0.9% by the loi de finances pour 2026 (art. 4).',
-    },
-    {
-      id: 'bareme_progressif_impots',
-      title: "Comment se détermine ma tranche et mon taux d'imposition au barème progressif ? — impots.gouv.fr",
-      url: 'https://www.impots.gouv.fr/particulier/questions/comment-calculer-mon-taux-dimposition-dapres-le-bareme-progressif-de-limpot',
-      section: 'Barème progressif et quotient familial',
-      summary:
-        'The barème is applied to net taxable income per part of the quotient familial (1 part = single), then multiplied by the number of parts; rates range 0% to 45%.',
-    },
-    {
-      id: 'decote_2026',
-      title: "Pouvez-vous bénéficier de la décote de l'impôt sur le revenu ? — economie.gouv.fr",
-      url: 'https://www.economie.gouv.fr/particuliers/impots-et-fiscalite/gerer-mon-impot-sur-le-revenu/pouvez-vous-beneficier-de-la-decote-de-limpot-sur-le-revenu',
-      section: 'Décote — revenus 2025 (impôt 2026)',
-      summary:
-        'Décote applies when gross tax is below €1,982 (single) / €3,277 (couple). Amount = €897 (single) or €1,483 (couple) minus 45.25% of gross tax; applied automatically.',
-    },
-    {
-      id: 'deduction_10pct',
-      title: 'Comment puis-je bénéficier de la déduction forfaitaire de 10% ? — impots.gouv.fr',
-      url: 'https://www.impots.gouv.fr/particulier/questions/comment-puis-je-beneficier-de-la-deduction-forfaitaire-de-10',
-      section: 'Déduction forfaitaire de 10% sur les salaires (revenus 2025)',
-      summary:
-        'An automatic 10% professional-expense deduction is applied to net imposable salary: minimum €509, maximum €14,555 per household member, for 2025 income.',
-    },
-    {
-      id: 'cotisations_salariales_secteur_prive',
-      title: 'Cotisations salariales — Salarié du secteur privé — Service-Public.gouv.fr',
-      url: 'https://www.service-public.gouv.fr/particuliers/vosdroits/F2302',
-      section: 'Taux des cotisations salariales (part salariale)',
-      summary:
-        'Employee shares (1 Jan 2026): vieillesse plafonnée 6.90% + déplafonnée 0.40%; AGIRC-ARRCO T1 3.15% / T2 8.64%; CEG T1 0.86% / T2 1.08%; CET T2 0.14%; CSG 9.20% (6.80% deductible + 2.40% non) and CRDS 0.50% on 98.25% of gross within 4 PASS. Employee unemployment contribution abolished since 1 Oct 2018.',
-    },
-    {
-      id: 'pass_2026',
-      title: "Sécurité sociale : le plafond annuel en 2026 — Service-Public.gouv.fr",
-      url: 'https://www.service-public.gouv.fr/particuliers/actualites/A15386',
-      section: 'Plafond annuel de la Sécurité sociale (PASS) 2026',
-      summary:
-        'The PASS for 2026 is €48,060/yr (€4,005/mo), +2% over 2025, fixed by arrêté du 22 décembre 2025. The PASS caps old-age, AGIRC-ARRCO and CSG/CRDS contribution bases.',
-    },
-    {
-      id: 'csg_crds_urssaf',
-      title: 'La CSG-CRDS — Urssaf.fr',
-      url: 'https://www.urssaf.fr/accueil/employeur/cotisations/liste-cotisations/csg-crds.html',
-      section: "Assiette et taux CSG-CRDS sur revenus d'activité",
-      summary:
-        'CSG and CRDS are levied on gross wages reduced to 98.25% (within 4 PASS); CSG total 9.20% (6.80% deductible + 2.40% non-deductible) and CRDS 0.50%.',
-    },
-  ],
+  citations: regionCitations('FR'),
   disclaimers: [
     {
       id: 'single_part_only',

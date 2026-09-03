@@ -263,6 +263,7 @@ export default function ResetPasswordScreen() {
                         returnKeyType="next"
                         submitBehavior="submit"
                         onSubmitEditing={() => confirmRef.current?.focus()}
+                        doneAccessory={false}
                         accessible={true}
                         accessibilityLabel="New password"
                     />
@@ -294,6 +295,7 @@ export default function ResetPasswordScreen() {
                         keyboardType={hideConfirm ? 'default' : 'visible-password'}
                         returnKeyType="go"
                         onSubmitEditing={handleSave}
+                        doneAccessory={false}
                         accessible={true}
                         accessibilityLabel="Confirm new password"
                     />

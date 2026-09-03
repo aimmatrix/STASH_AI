@@ -134,6 +134,10 @@ export const AuthField = forwardRef<TextInput, AuthFieldProps>(function AuthFiel
                     ref={ref}
                     placeholderTextColor={textColor.muted}
                     accessibilityLabel={label}
+                    // Auth fields never carry an input accessory (see
+                    // __tests__/authScreensKeyboard.test.tsx); the return key
+                    // ("next"/"go") is the way out of the keyboard here.
+                    doneAccessory={false}
                     {...props}
                     style={[styles.fieldInput, style]}
                     secureTextEntry={secure && hidden}

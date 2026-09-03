@@ -1,6 +1,9 @@
-// Region-aware tax chat client. Mirrors lib/tax/ukTaxChat.ts but routes through a
-// generic `tax_chat` proxy action and resolves citations against the active
-// region's own citation library (model.citations) rather than the HMRC set.
+// The ONE tax chat client. Every region — including the UK, via GB_CHAT_MODEL —
+// routes through the generic `tax_chat` proxy action and resolves citations
+// against the active region's own citation library (model.citations). For GB
+// that library IS the shared HMRC set, so [ref:id] tokens the model emits
+// resolve to the same gov.uk links the server prompted with.
+// (The parallel lib/tax/ukTaxChat.ts + `uk_tax_chat` action were deleted.)
 
 import { invokeGeminiProxy } from '../../gemini_v2';
 import type { RegionTaxModel } from './types';

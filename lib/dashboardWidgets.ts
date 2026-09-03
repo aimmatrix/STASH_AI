@@ -124,7 +124,7 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
   {
     id: 'habitChange',
     title: 'Habit change alerts',
-    description: 'A heads-up when your spending in a category jumps above your usual.',
+    description: 'A heads-up when food, going out or similar spend is running above your usual — not a one-off.',
     icon: Activity,
     defaultHidden: false,
     proFeature: 'moneyPersonality',
@@ -240,8 +240,8 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
   },
   {
     id: 'netWorth',
-    title: 'Net worth',
-    description: 'Total wealth across every linked account, updated in real time.',
+    title: 'What you have',
+    description: 'Accounts minus cards, in one number.',
     icon: Gem,
     defaultHidden: true,
     proFeature: 'netWorth',

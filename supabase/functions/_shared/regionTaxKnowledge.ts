@@ -8,7 +8,15 @@
  * figures (bands, allowance, social security) drawn from the same JSON.
  *
  * Keep in sync with lib/tax/.research/<CODE>.json.
+ *
+ * GB is the exception: its refs are not hand-written here but mapped straight from
+ * HMRC_REFERENCE_DOCS in ./hmrcKnowledge.ts, which is the single source of truth the
+ * client (lib/tax/regions/data/gb.ts) also reads. That is what lets one `tax_chat`
+ * action serve every region including the UK — the [ref:id] tokens the model emits
+ * resolve identically on both sides.
  */
+
+import { HMRC_REFERENCE_DOCS } from './hmrcKnowledge.ts';
 
 export interface RegionTaxReferenceDoc {
     id: string;
@@ -26,6 +34,38 @@ export interface RegionTaxKnowledgeEntry {
 }
 
 export const REGION_TAX_KNOWLEDGE: Record<string, RegionTaxKnowledgeEntry> = {
+    AU: {
+        name: 'Australia',
+        taxYear: '2026–27',
+        scope:
+            'Australian resident individual income tax for 1 July 2026 to 30 June 2027. The first AUD 18,200 is tax-free; rates are 15% from AUD 18,201 to 45,000, 30% to 135,000, 37% to 190,000 and 45% above. The non-refundable Low Income Tax Offset is up to AUD 700 and tapers to nil at AUD 66,667. The ordinary Medicare levy is 2%, with no levy for a single non-senior taxpayer through AUD 28,011 and a 10% phase-in to AUD 35,013. Excludes Medicare levy surcharge, HELP/study-loan repayments, deductions, other offsets, and non-resident or working-holiday-maker rules.',
+        refs: [
+            {
+                id: 'income_tax_rates_act_2026_27',
+                title: 'Income Tax Rates Act 1986 — Schedule 7 resident rates',
+                url: 'https://www.legislation.gov.au/C2004A03348/2026-07-01/2026-07-01/text/original/epub/OEBPS/document_1/document_1.html',
+                section: 'Schedule 7, Part I — 2026–27 resident taxpayers',
+                summary:
+                    'Sets the 2026–27 resident rates: 15% above the AUD 18,200 tax-free threshold to AUD 45,000; 30% to AUD 135,000; 37% to AUD 190,000; and 45% above.',
+            },
+            {
+                id: 'ato_2026_withholding_schedule',
+                title: 'Taxation Administration (Withholding Schedules) Instrument 2026',
+                url: 'https://www.legislation.gov.au/F2026L00716/asmade/2026-06-12/text/original/epub/OEBPS/document_1/document_1.html',
+                section: 'Medicare levy parameters for 2026–27',
+                summary:
+                    'Confirms the ordinary 2% Medicare levy, no levy through AUD 28,011 and the 10% phase-in until AUD 35,013 for a single taxpayer.',
+            },
+            {
+                id: 'income_tax_assessment_act_lito',
+                title: 'Income Tax Assessment Act 1997 — Low Income tax offset',
+                url: 'https://www.legislation.gov.au/C2004A05138/2026-06-27/2026-06-27/text/original/pdf/2',
+                section: 'Subdivision 61-D, sections 61-110 and 61-115',
+                summary:
+                    'LITO is AUD 700 through AUD 37,500, reduces by 5% to AUD 325 at AUD 45,000, then by 1.5% to nil at AUD 66,667.',
+            },
+        ],
+    },
     US: {
         name: 'United States',
         taxYear: '2026',
@@ -212,11 +252,13 @@ export const REGION_TAX_KNOWLEDGE: Record<string, RegionTaxKnowledgeEntry> = {
             },
             {
                 id: 'fmbn_nhf',
-                title: 'Federal Mortgage Bank of Nigeria — National Housing Fund (NHF)',
-                url: 'https://www.fmbn.gov.ng/National%20Housing%20Fund/nhf.php',
+                title: 'Federal Mortgage Bank of Nigeria — National Housing Fund scheme FAQs',
+                // The old /National%20Housing%20Fund/nhf.php path 404s since FMBN
+                // rebuilt its site; this is the live NHF scheme page. 2026-09-02.
+                url: 'https://fmbn.gov.ng/products/nhf-scheme/faqs',
                 section: 'NHF contribution rate (NHF Act 1992)',
                 summary:
-                    'Under the National Housing Fund Act No. 3 of 1992, contributors pay 2.5% of monthly basic salary to the Fund (deducted by employer and remitted to FMBN). The Business Facilitation Act 2022 made NHF non-compulsory for private-sector employees.',
+                    'FMBN states the NHF contribution as 2.5% of monthly gross salary or income, deducted by the employer and remitted to the Fund under the National Housing Fund Act No. 3 of 1992. The Business Facilitation Act 2022 made NHF non-compulsory for private-sector employees.',
             },
             {
                 id: 'nmw_amendment_act_2024',
@@ -237,8 +279,11 @@ export const REGION_TAX_KNOWLEDGE: Record<string, RegionTaxKnowledgeEntry> = {
         refs: [
             {
                 id: 'uae_income_tax_individuals',
-                title: 'Income tax - The Official Portal of the UAE Government',
-                url: 'https://u.ae/en/information-and-services/finance-and-investment/taxation/other-taxes/income-tax',
+                title: 'Other taxes - The Official Portal of the UAE Government',
+                // The dedicated .../other-taxes/income-tax page was folded into the
+                // parent "Other taxes" page and now 404s. Re-checked 2026-09-02: the
+                // live page still carries "The UAE does not levy income tax on individuals."
+                url: 'https://u.ae/en/information-and-services/finance-and-investment/taxation/other-taxes',
                 section: 'Other taxes > Income tax',
                 summary:
                     'The UAE Federal Government\'s official portal states that the UAE does not levy income tax on individuals. There is no personal income tax, no bands, and no personal allowance for natural persons.',
@@ -284,12 +329,17 @@ export const REGION_TAX_KNOWLEDGE: Record<string, RegionTaxKnowledgeEntry> = {
                     'Corporate Tax is levied at a headline rate of 9% on taxable income exceeding AED 375,000, with a 0% rate on taxable income up to AED 375,000. It is a business tax, not a personal income tax, and applies to financial years starting on or after 1 June 2023.',
             },
             {
-                id: 'uae_gpssa_citizens_pension',
-                title: 'Pensions and social security for UAE citizens - The Official Platform of the UAE Government',
-                url: 'https://u.ae/en/information-and-services/jobs/working-in-uae-government-sector/pensions-and-social-security-for-uae-citizens',
-                section: 'Jobs > Working in UAE government sector > Pensions and social security',
+                id: 'pwc_uae_social_security',
+                title: 'United Arab Emirates - Individual - Other taxes (PwC Worldwide Tax Summaries)',
+                // Replaces the u.ae "Pensions and social security for UAE citizens"
+                // page, which 404s since the portal dropped the whole
+                // /jobs/working-in-uae-government-sector/ branch (checked 2026-09-02).
+                // No live u.ae equivalent was found; GPSSA's own pages are behind a
+                // bot-blocking WAF, so this is the verifiable source for the rates.
+                url: 'https://taxsummaries.pwc.com/united-arab-emirates/individual/other-taxes',
+                section: 'Individual > Other taxes > Social security contributions',
                 summary:
-                    'Under Federal Law No. 7 of 1999 the total GPSSA contribution is 20% of the contribution-account salary: employee 5%, employer 15% (government sector) or 12.5% (private sector) plus 2.5% government support in the private sector. The contribution-account salary for government-sector Emiratis is capped at AED 300,000; the private-sector cap was AED 50,000. Applies to UAE nationals (and GCC nationals); expatriates are not covered.',
+                    'Social security applies ONLY to UAE and other GCC national employees; non-GCC nationals pay no social security in the UAE. For UAE nationals the legacy total is 20% of gross remuneration stated in the employment contract — employee 5%, employer 12.5%, government 2.5%. Abu Dhabi applies 26% (employer 15%, government 6%, employee still 5%). Other GCC nationals contribute under their home country\'s rules. Last reviewed 12 March 2026.',
             },
             {
                 id: 'uae_gpssa_law57_features',
@@ -521,6 +571,22 @@ export const REGION_TAX_KNOWLEDGE: Record<string, RegionTaxKnowledgeEntry> = {
         ],
     },
 
+    GB: {
+        name: 'United Kingdom',
+        taxYear: '2026/27',
+        scope:
+            'United Kingdom personal tax for the 2026/27 tax year (6 April 2026 to 5 April 2027). Personal allowance GBP 12,570, frozen, tapered by GBP 1 for every GBP 2 of adjusted net income over GBP 100,000 and nil at GBP 125,140. England, Wales and Northern Ireland Income Tax: basic 20% on the first GBP 37,700 of taxable income above the allowance (total income GBP 12,571-50,270), higher 40% to GBP 125,140, additional 45% above. Scotland sets its own bands: starter 19% GBP 12,571-16,537; basic 20% to GBP 29,526; intermediate 21% to GBP 43,662; higher 42% to GBP 75,000; advanced 45% to GBP 125,140; top 48% above. Class 1 employee National Insurance is 8% between the GBP 12,570 primary threshold and the GBP 50,270 upper earnings limit, then 2% above; Class 4 self-employed NI is 6% between GBP 12,570 and GBP 50,270, then 2%. National Insurance is not devolved, so Scottish taxpayers use the same NI figures. Student loan repayment thresholds for 2026/27: Plan 1 GBP 26,900, Plan 2 GBP 29,385, Plan 4 GBP 33,795 and Plan 5 GBP 25,000, all at 9% of income above the threshold; Postgraduate Loan GBP 21,000 at 6%. Marriage Allowance transfers GBP 1,260 of unused personal allowance. Trading allowance and property allowance are GBP 1,000 each. Dividend rates rose on 6 April 2026 to 10.75% / 35.75% / 39.35% with a GBP 500 dividend allowance; the starting rate for savings is 0% on up to GBP 5,000 and the personal savings allowance is GBP 1,000 basic-rate, GBP 500 higher-rate, GBP 0 additional-rate. Self Assessment: register by 5 October after the tax year, file online and pay by the following 31 January. Every UK figure except the student loan thresholds is frozen at its 2025/26 level.',
+        // Mapped, not copied — see the file header. HMRC_REFERENCE_DOCS is the single
+        // source of truth shared with the client's GB chat model.
+        refs: HMRC_REFERENCE_DOCS.map((doc) => ({
+            id: doc.id,
+            title: doc.title,
+            url: doc.url,
+            section: doc.section,
+            summary: doc.summary,
+        })),
+    },
+
     IE: {
         name: 'Ireland',
         taxYear: '2026',
@@ -588,20 +654,20 @@ export const REGION_TAX_KNOWLEDGE: Record<string, RegionTaxKnowledgeEntry> = {
 
     ES: {
         name: 'Spain',
-        taxYear: '2025',
+        taxYear: '2026',
         scope:
-            'Spain personal income tax (IRPF) for the 2025 tax year (Renta 2025, filed Apr–Jun 2026), using the aggregated general scale (state + default supplementary regional scale). No simple tax-free band; the mínimo personal y familiar (general taxpayer minimum) is 5,550 EUR/year, applied via the scale rather than deducted from income. Aggregated general marginal rates: 19% to 12,450 EUR; 24% to 20,200 EUR; 30% to 35,200 EUR; 37% to 60,000 EUR; 45% to 300,000 EUR; 47% above (regional half varies by autonomous community; the Basque Country and Navarra have separate foral systems). Employee-side social security on a base capped at 4,909.50 EUR/month (58,914 EUR/year): common contingencies 4.70%, unemployment (permanent) 1.55%, vocational training 0.10%, MEI 0.13% (total ~6.48%). The separate savings-income scale (19–28%) is not covered.',
+            'Spain personal income tax (IRPF) for the 2026 calendar tax year, using the aggregated general scale (state + default supplementary regional scale). No simple tax-free band; the mínimo personal y familiar (general taxpayer minimum) is 5,550 EUR/year, applied via the scale rather than deducted from income. Aggregated general marginal rates: 19% to 12,450 EUR; 24% to 20,200 EUR; 30% to 35,200 EUR; 37% to 60,000 EUR; 45% to 300,000 EUR; 47% above (the regional half varies by autonomous community; the Basque Country and Navarra have separate foral systems). Employee-side social security for 2026 on a base capped at 5,101.20 EUR/month (61,214.40 EUR/year): common contingencies 4.70%, unemployment (permanent contract) 1.55%, vocational training 0.10%, MEI 0.15% — total 6.50%. IMPORTANT SOURCING CAVEAT: the social-security figures are natively 2026 (Orden PJC/297/2026), but the IRPF scale and the 5,550 EUR minimum are carried forward from the Manual Renta 2025 — the Agencia Tributaria publishes its practical manual a year in arrears and Ley 9/2025 does not amend the state scale for 2026. The separate savings-income scale (19/21/23/27/30%) is not covered.',
         refs: [
             {
-                id: 'irpf_escala_estatal_2025',
-                title: 'Agencia Tributaria — Manual Renta 2025: Gravamen estatal (escala general estatal)',
+                id: 'irpf_escala_estatal_2026',
+                title: 'Agencia Tributaria — Manual Renta 2025: Gravamen estatal (escala general estatal, carried forward to 2026)',
                 url: 'https://sede.agenciatributaria.gob.es/Sede/ayuda/manuales-videos-folletos/manuales-practicos/irpf-2025/c15-calculo-impuesto-determinacion-cuotas-integras/gravamen-base-liquidable-general/gravamen-estatal.html',
                 section: 'Cap. 15 — Gravamen de la base liquidable general: gravamen estatal',
                 summary:
-                    'State general IRPF scale for 2025: up to EUR 12,450 = 9.50%, 12,450–20,200 = 12.00%, 20,200–35,200 = 15.00%, 35,200–60,000 = 18.50%, 60,000–300,000 = 22.50%, over 300,000 = 24.50%. Verified against the official manual table (cuota acumulada 0 / 1,182.75 / 2,112.75 / 4,362.75 / 8,950.75 / 62,950.75). The same scale is applied to the personal & family minimum, and that result is subtracted.',
+                    'State general IRPF scale, unchanged for 2026: up to EUR 12,450 = 9.50%, 12,450–20,200 = 12.00%, 20,200–35,200 = 15.00%, 35,200–60,000 = 18.50%, 60,000–300,000 = 22.50%, over 300,000 = 24.50%. Verified against the official manual table (cuota acumulada 0 / 1,182.75 / 2,112.75 / 4,362.75 / 8,950.75 / 62,950.75). The same scale is applied to the personal & family minimum, and that result is subtracted.',
             },
             {
-                id: 'irpf_escala_autonomica_2025',
+                id: 'irpf_escala_autonomica_2026',
                 title: 'Agencia Tributaria — Manual Renta 2025: Gravamen autonómico (escalas autonómicas)',
                 url: 'https://sede.agenciatributaria.gob.es/Sede/ayuda/manuales-videos-folletos/manuales-practicos/irpf-2025/c15-calculo-impuesto-determinacion-cuotas-integras/gravamen-base-liquidable-general/gravamen-autonomico.html',
                 section: 'Cap. 15 — Gravamen de la base liquidable general: gravamen autonómico',
@@ -609,7 +675,7 @@ export const REGION_TAX_KNOWLEDGE: Record<string, RegionTaxKnowledgeEntry> = {
                     'Each autonomous community approves its own regional scale (Ley 22/2009); the general taxable base is taxed by combining the state scale with the applicable regional scale. The default/supplementary regional scale combined with the state scale yields the standard 19/24/30/37/45/47% marginal rates; regional rates and thresholds vary by community.',
             },
             {
-                id: 'irpf_minimo_contribuyente_2025',
+                id: 'irpf_minimo_contribuyente_2026',
                 title: 'Agencia Tributaria — Mínimo del contribuyente / Cuantías de los mínimos',
                 url: 'https://sede.agenciatributaria.gob.es/Sede/ciudadanos-familias-personas-discapacidad/minimo-personal-familiar/cuantias-minimos.html',
                 section: 'Mínimo personal y familiar — mínimo del contribuyente',
@@ -617,7 +683,7 @@ export const REGION_TAX_KNOWLEDGE: Record<string, RegionTaxKnowledgeEntry> = {
                     'General taxpayer minimum (mínimo del contribuyente) is EUR 5,550/year. Increases by +EUR 1,150 for taxpayers over 65 and a further +EUR 1,400 for those over 75. Applied via the tax scale, not as an income deduction.',
             },
             {
-                id: 'irpf_cuadro_minimos_2025',
+                id: 'irpf_cuadro_minimos_2026',
                 title: 'Agencia Tributaria — Manual Renta 2025: Cuadro-resumen del mínimo personal y familiar',
                 url: 'https://sede.agenciatributaria.gob.es/Sede/ayuda/manuales-videos-folletos/manuales-practicos/irpf-2025/c14-adecuacion-impuesto-circunstancias-personales/cuadro-resumen-minimo-personal-familiar.html',
                 section: 'Cap. 14 — Adecuación del impuesto a las circunstancias personales y familiares',
@@ -625,97 +691,80 @@ export const REGION_TAX_KNOWLEDGE: Record<string, RegionTaxKnowledgeEntry> = {
                     'Summary table of personal and family minimums for 2025: taxpayer EUR 5,550 (+1,150 if over 65, +1,400 if over 75); plus minimums for descendants, ascendants and disability. Regional communities may approve their own minimum amounts.',
             },
             {
-                id: 'ss_orden_cotizacion_2025',
-                title: 'BOE — Orden PJC/178/2025, de 25 de febrero (cotización a la Seguridad Social 2025)',
-                url: 'https://www.boe.es/diario_boe/txt.php?id=BOE-A-2025-3780',
-                section: 'Cotización al Régimen General 2025 — tipos y bases',
+                id: 'irpf_reduccion_rendimientos_trabajo_2025',
+                title: 'Agencia Tributaria — Manual Renta 2025: Determinación del rendimiento neto reducido (reducción por rendimientos del trabajo)',
+                url: 'https://sede.agenciatributaria.gob.es/Sede/ayuda/manuales-videos-folletos/manuales-practicos/irpf-2025/c03-rendimientos-trabajo/rendimiento-neto-trabajo-integrar-base-imponible/fase-3-determinacion-rendimiento-neto-reducido.html',
+                section: 'Cap. 3 — Fase 3ª: rendimiento neto reducido',
                 summary:
-                    'Maximum contribution base from 1 Jan 2025: EUR 4,909.50/month (EUR 58,914/year). Régimen General worker shares: common contingencies 4.70% (total 28.30%, employer 23.60%); unemployment permanent 1.55% (total 7.05%, employer 5.50%); vocational training 0.10% (total 0.70%, employer 0.60%); MEI 0.13% (total 0.80%, employer 0.67%). Verified directly from the BOE text for common contingencies, MEI and the maximum base.',
+                    'Earned-income reduction, carried forward from 2025 because no 2026 manual is published: EUR 7,302 for net work income up to EUR 14,852; 7,302 − 1.75×(RNT − 14,852) to EUR 17,673.52; 2,364.34 − 1.14×(RNT − 17,673.52) to EUR 19,747.50; EUR 0 above. Plus the flat EUR 2,000 otros gastos deducibles (art. 19.2.f LIRPF) every employee gets.',
             },
             {
-                id: 'ss_cotizacion_trabajadores',
-                title: 'Seguridad Social — Cotización / Recaudación de Trabajadores: bases y tipos',
-                url: 'https://www.seg-social.es/wps/portal/wss/internet/Trabajadores/CotizacionRecaudacionTrabajadores/36537/36538',
-                section: 'Bases y tipos de cotización 2025',
+                id: 'ss_orden_cotizacion_2026',
+                title: 'BOE — Orden PJC/297/2026, de 30 de marzo (cotización a la Seguridad Social 2026)',
+                url: 'https://www.boe.es/diario_boe/txt.php?id=BOE-A-2026-7296',
+                section: 'Cotización al Régimen General 2026 — tipos y bases (arts. 2, 4, 16, 33)',
                 summary:
-                    'Official rate tables for 2025. Régimen General total rates: common contingencies 28.30% (employer 23.60% / worker 4.70%); unemployment permanent 7.05% (employer 5.50% / worker 1.55%); vocational training 0.70% (employer 0.60% / worker 0.10%); FOGASA 0.20% (employer only). Maximum monthly base EUR 4,909.50.',
+                    'Maximum contribution base from 1 Jan 2026: EUR 5,101.20/month (EUR 61,214.40/year, art. 2.1). Régimen General worker shares: common contingencies 4.70% (total 28.30%, employer 23.60%, art. 4.a); unemployment on a permanent contract 1.55% (total 7.05%, employer 5.50%, art. 33.2.a); vocational training 0.10% (total 0.70%, employer 0.60%, art. 33.2.c); MEI 0.15% (total 0.90%, employer 0.75%, art. 16). FOGASA 0.20% is employer-only. Verified directly from the consolidated BOE text 2026-09-02.',
+            },
+            {
+                id: 'irpf_ley_medidas_2026',
+                title: 'BOE — Ley 9/2025, de Medidas Fiscales y Administrativas para 2026',
+                url: 'https://www.boe.es/diario_boe/txt.php?id=BOE-A-2026-991',
+                section: 'Medidas en el IRPF para 2026',
+                summary:
+                    'The 2026 fiscal measures law does NOT amend the state general IRPF scale; it only adds a deflation mechanism for La Rioja\'s regional scale. This is the basis for carrying the 2025 state scale forward to the 2026 tax year while no Manual Renta 2026 exists.',
             },
         ],
     },
 
     NL: {
         name: 'Netherlands',
-        taxYear: '2025',
+        taxYear: '2026',
         scope:
-            'Netherlands personal income tax for the 2025 tax year, Box 1 (income from work and home), taxpayers below AOW (state pension) age. No zero-rate personal allowance — tax is levied on the first euro and relief is delivered via income-dependent tax credits (heffingskortingen). Box 1 brackets: up to 38,441 EUR at 35.82% combined (income tax 8.17% + national insurance premiums 27.65%); 38,441–76,817 EUR at 37.48%; above 76,817 EUR at 49.50%. National insurance premiums (AOW 17.90% + Anw 0.10% + Wlz 9.65% = 27.65%) apply only within bracket 1 and are collected inside the 35.82% rate. Key credits: algemene heffingskorting max 3,068 EUR (tapers above 28,406 EUR); arbeidskorting max 5,599 EUR (tapers above 43,071 EUR). The income-dependent Zvw health contribution is employer-borne for standard employees.',
+            'Netherlands personal income tax for the 2026 tax year, Box 1 (income from work and home), taxpayers below AOW (state pension) age. No zero-rate personal allowance — tax is levied on the first euro and relief is delivered via income-dependent tax credits (heffingskortingen). Box 1 brackets for 2026: up to and including 38,883 EUR at 35.75% combined (income tax + national insurance premiums); 38,883–78,426 EUR at 37.56%; above 78,426 EUR at 49.50%. National insurance premiums (AOW 17.90% + Anw 0.10% + Wlz 9.65% = 27.65%) apply only within bracket 1 and are collected inside the 35.75% rate. Key credits: algemene heffingskorting max 3,115 EUR (full up to 29,736 EUR, then −6.398%, nil from 78,427 EUR); arbeidskorting max 5,685 EUR at 45,592 EUR (then −6.510%, nil from 132,921 EUR). Taxpayers at or above AOW age pay 17.85% in bracket 1 instead. Box 3 (savings and investments) 2026: 59,357 EUR tax-free capital per person, 36% rate, deemed returns 1.28% bank savings / 6.00% other assets / 2.70% debts. The income-dependent Zvw health contribution is employer-borne for standard employees.',
         refs: [
             {
-                id: 'box1_rates_2025',
-                title: 'Box 1: uitleg en tarieven (Belastingdienst)',
-                url: 'https://www.belastingdienst.nl/wps/wcm/connect/bldcontentnl/belastingdienst/prive/inkomstenbelasting/heffingskortingen_boxen_tarieven/boxen_en_tarieven/box_1/box_1',
-                section: 'Box 1 tarieven 2025 (jonger dan AOW-leeftijd)',
+                id: 'box1_rates_2026',
+                title: 'Tarieven en heffingskortingen 2026 (Belastingdienst)',
+                url: 'https://www.belastingdienst.nl/wps/wcm/connect/nl/voorlopige-aanslag/content/voorlopige-aanslag-tarieven-en-heffingskortingen',
+                section: 'Box 1 tarieven 2026 (jonger dan AOW-leeftijd)',
                 summary:
-                    '2025 Box 1 brackets for those below AOW age: up to EUR 38,441 at 35.82% combined (income tax 8.17% + national insurance premium 27.65%); EUR 38,441-76,817 at 37.48%; above EUR 76,817 at 49.50%. Verified directly: bracket bounds and rates match.',
+                    '2026 Box 1 brackets below AOW age, verbatim: "Schijf 1: tot en met EUR 38.883 - 35,75%", "Schijf 2: meer dan EUR 38.883 tot en met EUR 78.426 - 37,56%", "Schijf 3: meer dan EUR 78.426 - 49,50%". For those at/above AOW age (born on or after 1 Jan 1946) bracket 1 is 17.85%. Verified directly 2026-09-02.',
             },
             {
-                id: 'wage_tax_brackets_2025',
-                title: 'Table 1: Brackets for wage tax/national insurance contributions 2025 (Belastingdienst)',
-                url: 'https://www.belastingdienst.nl/wps/wcm/connect/bldcontenten/belastingdienst/business/payroll_taxes/you_are_not_established_in_the_netherlands_are_you_required_to_withhold_payroll_taxes/when_you_are_going_to_withhold_payroll_taxes/calculating_payroll_taxes/rates/rates-2025/table-1-brackets-wage-tax-national-insurance-contributions-2025',
-                section: 'Table 1 - brackets below state pension age 2025',
+                id: 'algemene_heffingskorting_2026',
+                title: 'Tabel algemene heffingskorting 2026 (Belastingdienst)',
+                url: 'https://www.belastingdienst.nl/wps/wcm/connect/bldcontentnl/belastingdienst/prive/inkomstenbelasting/heffingskortingen_boxen_tarieven/heffingskortingen/algemene_heffingskorting/tabel-algemene-heffingskorting-2026',
+                section: 'Tabel algemene heffingskorting 2026 (jonger dan AOW-leeftijd)',
                 summary:
-                    'Confirms 2025 wage-tax/national-insurance brackets below AOW age: bracket 1 up to EUR 38,441 at 35.82% (incl. national insurance: AOW 17.90% etc.), bracket 2 EUR 38,441-76,817 at 37.48%, bracket 3 above EUR 76,817 at 49.50%.',
+                    'General tax credit 2026 below AOW age: maximum EUR 3,115 for aggregate income up to and including EUR 29,736; above that it reduces by 6.398% of the excess and is EUR 0 from EUR 78,427. Verified directly 2026-09-02.',
             },
             {
-                id: 'algemene_heffingskorting_2025',
-                title: 'Tabel algemene heffingskorting 2025 (Belastingdienst)',
-                url: 'https://www.belastingdienst.nl/wps/wcm/connect/bldcontentnl/belastingdienst/prive/inkomstenbelasting/heffingskortingen_boxen_tarieven/heffingskortingen/algemene_heffingskorting/tabel-algemene-heffingskorting-2025',
-                section: 'Tabel algemene heffingskorting 2025 (jonger dan AOW-leeftijd)',
+                id: 'arbeidskorting_2026',
+                title: 'Tabel arbeidskorting 2026 (Belastingdienst)',
+                url: 'https://www.belastingdienst.nl/wps/wcm/connect/bldcontentnl/belastingdienst/prive/inkomstenbelasting/heffingskortingen_boxen_tarieven/heffingskortingen/arbeidskorting/tabel-arbeidskorting-2026',
+                section: 'Tabel arbeidskorting 2026 (jonger dan AOW-leeftijd)',
                 summary:
-                    'General tax credit 2025 below AOW age: maximum EUR 3,068; full up to aggregate income EUR 28,406; tapers at 6.337% of income above EUR 28,406; reaches EUR 0 at EUR 76,817. Verified directly.',
+                    'Labour tax credit 2026 below AOW age, full table: up to EUR 11,965 = 8.324% x arbeidsinkomen; EUR 11,966-25,845 = EUR 996 + 31.009% x (income - 11,965); EUR 25,846-45,592 = EUR 5,300 + 1.950% x (income - 25,845), reaching the EUR 5,685 maximum at EUR 45,592; EUR 45,593-132,920 = EUR 5,685 - 6.510% x (income - 45,592); EUR 0 from EUR 132,921. Verified directly 2026-09-02.',
             },
             {
-                id: 'arbeidskorting_2025',
-                title: 'Tabel arbeidskorting 2025 (Belastingdienst)',
-                url: 'https://www.belastingdienst.nl/wps/wcm/connect/bldcontentnl/belastingdienst/prive/inkomstenbelasting/heffingskortingen_boxen_tarieven/heffingskortingen/arbeidskorting/tabel-arbeidskorting-2025',
-                section: 'Tabel arbeidskorting 2025 (jonger dan AOW-leeftijd)',
-                summary:
-                    'Labour tax credit 2025 below AOW age: maximum EUR 5,599 for labour income EUR 26,289-43,071; above EUR 43,071 tapers at 6.510% of labour income over EUR 43,071; reaches EUR 0 at about EUR 129,078. Verified directly (max-band lower bound is EUR 26,289).',
-            },
-            {
-                id: 'premie_volksverzekeringen_2025',
-                title: 'Premie volksverzekeringen / premiepercentages 2025 (Belastingdienst)',
+                id: 'premie_volksverzekeringen_2026',
+                title: 'Premie volksverzekeringen / premiepercentages 2026 (Belastingdienst)',
                 url: 'https://www.belastingdienst.nl/wps/wcm/connect/bldcontentnl/belastingdienst/prive/werk_en_inkomen/sociale_verzekeringen/premies_volks_en_werknemersverzekeringen/volksverzekeringen/hoeveel_moet_u_betalen',
-                section: 'Premiepercentages volksverzekeringen 2025',
+                section: 'Premiepercentages volksverzekeringen 2026',
                 summary:
-                    'Confirms 2025 national insurance premium percentages: AOW 17.90%, Anw 0.10%, Wlz 9.65%, total 27.65%, levied on income up to the first-bracket ceiling of EUR 38,441 for those below AOW age.',
+                    'Confirms the 2026 national insurance premium percentages: AOW 17.90%, Anw 0.10%, Wlz 9.65%, total 27.65%, levied on income up to the first-bracket ceiling of EUR 38,883 for those below AOW age. Verified directly 2026-09-02.',
             },
             {
-                id: 'zvw_percentages_2025',
-                title: 'Percentages inkomensafhankelijke bijdrage Zvw 2025 (Belastingdienst)',
-                url: 'https://www.belastingdienst.nl/wps/wcm/connect/bldcontentnl/belastingdienst/prive/werk_en_inkomen/zorgverzekeringswet/veranderingen-bijdrage-zvw/percentages-zvw',
-                section: 'Percentages inkomensafhankelijke bijdrage Zvw 2025',
+                id: 'box3_2026',
+                title: 'Berekening box 3-inkomen 2026 (Belastingdienst)',
+                url: 'https://www.belastingdienst.nl/wps/wcm/connect/nl/box-3/content/berekening-box-3-inkomen-2026',
+                section: 'Box 3 2026 — heffingsvrij vermogen en forfaitair rendement',
                 summary:
-                    'Confirms 2025 income-dependent Zvw contribution: higher (employer) rate 6.51%, lower rate 5.26% (self-employed/pension), maximum contribution base EUR 75,864.',
-            },
-            {
-                id: 'rates_amounts_2025',
-                title: 'The most important rates, amounts and percentages for 2025 (Belastingdienst)',
-                url: 'https://www.belastingdienst.nl/wps/wcm/connect/bldcontenten/belastingdienst/business/payroll_taxes/you_are_not_established_in_the_netherlands_are_you_required_to_withhold_payroll_taxes/when_you_are_going_to_withhold_payroll_taxes/calculating_payroll_taxes/rates/rates-2025/most-important-rates-amounts-percentages-2025',
-                section: 'Rates 2025 index (Tables 1, 2a/2b, 9, 11)',
-                summary:
-                    'Official 2025 payroll-tax rate index. National insurance premium is levied on income up to EUR 38,441 (first-bracket ceiling) in 2025; links to detailed credit and contribution tables.',
-            },
-            {
-                id: 'algemene_heffingskorting_uitleg',
-                title: 'Wat is de algemene heffingskorting en hoeveel krijg ik? (Belastingdienst)',
-                url: 'https://www.belastingdienst.nl/wps/wcm/connect/bldcontentnl/belastingdienst/prive/inkomstenbelasting/heffingskortingen_boxen_tarieven/heffingskortingen/algemene_heffingskorting/algemene_heffingskorting',
-                section: 'Algemene heffingskorting - uitleg',
-                summary:
-                    'Explains the general tax credit reduces income tax + national insurance owed and is income-dependent; 2025 maximum EUR 3,068, tapering to zero as income rises.',
+                    'Box 3 for 2026: tax-free capital (heffingsvrij vermogen) EUR 59,357 per person, tax rate 36%, and deemed-return percentages of 1.28% on bank savings, 6.00% on other assets/investments and 2.70% on debts. The savings and debt percentages are provisional and are finalised in early 2027.',
             },
         ],
     },
-
     IT: {
         name: 'Italy',
         taxYear: '2026',

@@ -54,6 +54,42 @@ function sumBands(taxable: number, bands: TaxBand[], scale: number): { total: nu
   return { total, breakdown };
 }
 
+/**
+ * Inverse of sumBands: the taxable amount whose marginal-band total equals
+ * `target`. sumBands is piecewise-linear and non-decreasing in the taxable
+ * amount, so this walks the bands consuming each one's capacity.
+ *
+ * Used only for incomeTaxOverride models, where a formula sets the total but the
+ * UI still wants a per-band breakdown. Feeding the raw taxable amount to
+ * sumBands there produced a breakdown summing to something else entirely (ES at
+ * €70k: €22,401.50 of bands against a stated €19,710.98 of tax) — the breakdown
+ * has to reconcile to the number shown or it is worse than no breakdown.
+ * Zero-rate bands hold no tax, so they are stepped over.
+ */
+function bandsForTotal(target: number, bands: TaxBand[]): number {
+  let remaining = clampNonNegative(target);
+  if (remaining === 0) return 0;
+
+  let base = 0;
+  for (const band of bands) {
+    const upper = band.to ?? Number.POSITIVE_INFINITY;
+    const width = upper - band.from;
+    if (band.rate <= 0) {
+      // No tax accrues here; the base still has to cross the band.
+      base = Number.isFinite(upper) ? upper : band.from;
+      continue;
+    }
+    const capacity = width * band.rate;
+    if (remaining <= capacity || !Number.isFinite(capacity)) {
+      return band.from + remaining / band.rate;
+    }
+    remaining -= capacity;
+    base = upper;
+  }
+  // Every band exhausted (top band was capped): the residue cannot be placed.
+  return base;
+}
+
 /** Apply a UK-style allowance taper, returning the surviving allowance. */
 function resolveAllowance(income: number, incomeTax: RegionIncomeTax): number {
   const base = incomeTax.personalAllowance ?? 0;
@@ -111,8 +147,15 @@ export function calculateRegionTax({ model, grossAnnual }: RegionTaxInput): Regi
   if (hasIncomeTax) {
     if (model.incomeTaxOverride) {
       incomeTaxBeforeCredits = clampNonNegative(model.incomeTaxOverride(taxableForBands));
-      // Bands still drive the display breakdown even when a formula sets the total.
-      bandBreakdown = sumBands(taxableForBands, incomeTax.bands, scale).breakdown;
+      // Bands still drive the display breakdown even when a formula sets the
+      // total — but they must be summed on the base the FORMULA taxed, not on
+      // the raw taxable amount. Overrides (DE, ES, …) net deductions off inside
+      // themselves, so sumBands(taxableForBands) reconciles to nothing.
+      bandBreakdown = sumBands(
+        bandsForTotal(incomeTaxBeforeCredits, incomeTax.bands),
+        incomeTax.bands,
+        scale,
+      ).breakdown;
     } else {
       const summed = sumBands(taxableForBands, incomeTax.bands, scale);
       incomeTaxBeforeCredits = summed.total;
@@ -129,16 +172,17 @@ export function calculateRegionTax({ model, grossAnnual }: RegionTaxInput): Regi
   const incomeTaxFinal = clampNonNegative(incomeTaxBeforeCredits - creditsApplied);
 
   // ── Contributions ───────────────────────────────────────────────────────────
-  const contributions: ContributionResult[] = model.contributions.map((c) => {
-    const amount = computeContribution(c, gross, scale);
-    return {
-      name: c.name,
-      amount: roundCur(amount),
-      effectiveRate: gross > 0 ? amount / gross : 0,
-      note: c.note,
-    };
-  });
-  const totalContributions = contributions.reduce((sum, c) => sum + c.amount, 0);
+  const rawContributions = model.contributions.map((c) => computeContribution(c, gross, scale));
+  const contributions: ContributionResult[] = model.contributions.map((c, i) => ({
+    name: c.name,
+    amount: roundCur(rawContributions[i]),
+    effectiveRate: gross > 0 ? rawContributions[i] / gross : 0,
+    note: c.note,
+  }));
+  // Round the TOTAL once, off the unrounded amounts. Summing already-rounded
+  // rows drifts by up to half a minor unit per row — Spain splits one 6.50%
+  // rate across four lines, which cost a cent at €70k (€3,978.93 vs €3,978.94).
+  const totalContributions = roundCur(rawContributions.reduce((sum, a) => sum + a, 0));
 
   // ── Totals ────────────────────────────────────────────────────────────────
   const roundedIncomeTax = roundCur(incomeTaxFinal);
@@ -156,7 +200,7 @@ export function calculateRegionTax({ model, grossAnnual }: RegionTaxInput): Regi
     incomeTax: roundedIncomeTax,
     bandBreakdown,
     contributions,
-    totalContributions: roundCur(totalContributions),
+    totalContributions,
     totalDeductions,
     takeHome,
     effectiveRate: gross > 0 ? totalDeductions / gross : 0,

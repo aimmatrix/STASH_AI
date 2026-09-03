@@ -16,6 +16,7 @@
 //     the engine, so a minimum-wage earner pays zero income tax).
 
 import type { RegionTaxModel } from '../types';
+import { regionCitations } from '../citations';
 
 // 2026 employee social-security rates (4/a SSK employee shares).
 const SGK_RATE = 0.14;          // disability/old-age/death 9% + general health 5%
@@ -102,56 +103,7 @@ export const TR_TAX: RegionTaxModel = {
       note: 'Employee 1% on the same SGK earnings base/ceiling (employer 2% + state 1% not modelled). Total mandatory employee deduction = 14% SGK + 1% = 15%.',
     },
   ],
-  citations: [
-    {
-      id: 'gib_gelir_vergisi_tarifesi_2026',
-      title: 'Gelir Vergisi Tarifesi 2026 (2026 Income Tax Tariff)',
-      url: 'https://cdn.gib.gov.tr/api/gibportal-file/file/getFileResources?objectKey=arsiv%2Fyardim-kaynaklar%2Fyararli-bilgiler%2Fgelir-vergisi-tarifeleri%2Fgelir-vergisi-tarifesi-2026.pdf',
-      section: 'Art. 103, Law No. 193 — 2026 tariff',
-      summary:
-        'Official 2026 wage tariff: 15% to 190,000 TL; 20% to 400,000 (28,500 + 20%); 27% to 1,500,000 for wages (70,500 + 27%); 35% to 5,300,000 (367,500 + 35%); 40% above (1,697,500 + 40%). Wage income (ücret) gets the wider 27% band to 1,500,000 TL.',
-    },
-    {
-      id: 'gib_ucret_geliri_vergi_rehberi',
-      title: 'Ücret Geliri Elde Edenler İçin Vergi Rehberi (Tax Guide for Wage Earners)',
-      url: 'https://intvrg.gib.gov.tr/hazirbeyan/assets/pdf/2025UcretGeliriVergiRehberi.pdf',
-      section: 'Wage income taxation, withholding & exemptions',
-      summary:
-        'GİB guide: taxable base is gross pay less employee SGK (14%) and unemployment (1%); progressive tariff applied; minimum-wage income-tax exemption granted to all wage earners since 2022.',
-    },
-    {
-      id: 'sgk_isveren_prim_oranlari_2026',
-      title: 'SGK İşveren ve Sigortalı Prim Oranları 2026 (Premium Rates)',
-      url: 'https://www.sgk.gov.tr/Content/Post/c7812ea8-5087-413f-aeb5-d3c1d153e11a/Isveren-Prim-Oranlari-2026-01-13-04-52-38',
-      section: '4/a (SSK) premium rate breakdown',
-      summary:
-        'Employee (sigortalı) 4/a share: disability/old-age/death 9% + general health 5% = 14% SGK; short-term insurance 0% (employer); unemployment 1%. Total employee deduction 15%.',
-    },
-    {
-      id: 'sgk_taban_tavan_2026',
-      title: '2026 SGK Prime Esas Kazanç Alt ve Üst Sınırı (Earnings Floor & Ceiling)',
-      url: 'https://www.turmob.org.tr/ekutuphane/Read/ee6f7739-85bc-417a-b3c6-3375282de56a',
-      section: 'SGK earnings base from 01/01/2026',
-      summary:
-        'Effective 01/01/2026: monthly SGK floor 33,030 TL (= gross minimum wage), ceiling 297,270 TL (= 9× minimum wage). Annualised floor 396,360 TL, ceiling 3,567,240 TL.',
-    },
-    {
-      id: 'ey_turkiye_asgari_ucret_2026',
-      title: 'EY Türkiye — Sosyal Güvenlik Sirküler No: 54 (2026 minimum wage & SGK limits)',
-      url: 'https://www.ey.com/tr_tr/services/tax/sosyal-guvenlikte-gundem/sirkuler/2025/sirkuler-no-54',
-      section: '2026 asgari ücret & SGK taban/tavan',
-      summary:
-        'Independent corroboration of the 2026 gross minimum wage (33,030 TL/mo) and SGK limits: monthly floor 33,030 TL, ceiling 297,270 TL; ceiling = 9× minimum wage.',
-    },
-    {
-      id: 'pwc_turkey_personal_income',
-      title: 'Turkey — Individual — Taxes on personal income (PwC Worldwide Tax Summaries)',
-      url: 'https://taxsummaries.pwc.com/turkey/individual/taxes-on-personal-income',
-      section: 'Personal income tax rates & social security',
-      summary:
-        'Cross-check of Turkey’s progressive PIT (15–40%) with wider wage-income bands, 14% employee SGK + 1% unemployment, and the SGK ceiling at 9× the minimum wage.',
-    },
-  ],
+  citations: regionCitations('TR'),
   disclaimers: [
     {
       id: 'not_advice',

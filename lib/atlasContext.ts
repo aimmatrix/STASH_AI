@@ -99,8 +99,13 @@ function minimalContext(
     currencyCode = 'USD',
     region = 'Unknown',
     userName = '',
+    missing: string[] = ['all'],
 ): AtlasFinancialContext {
     return {
+        // Every number below is a placeholder, not a reading. Saying so is the
+        // whole point: without it the model quotes a £0 balance as fact.
+        data_incomplete: missing.length > 0,
+        data_incomplete_fields: missing,
         wallet_balance: 0,
         monthly_income: 0,
         currency_symbol: currencySymbol,
@@ -177,6 +182,15 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
     let currencyCode = 'USD';
     let region = 'Unknown';
     let firstName = '';
+
+    // Every read below fails soft (a null/empty result rather than a throw), and
+    // a swallowed failure is indistinguishable from a genuine zero once it
+    // reaches the model. This ledger names each one that failed so the prompt
+    // can say "I can't see your goals right now" instead of "you have no goals".
+    const missing: string[] = [];
+    const noteMissing = (field: string) => {
+        if (!missing.includes(field)) missing.push(field);
+    };
 
     try {
         // Fetch all data in parallel
@@ -277,6 +291,19 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
                 .eq('user_id', userId)
                 .eq('goal_type', 'debt_payoff'),
         ]);
+
+        // Name every read that came back with an error. Nothing here changes
+        // control flow — the derivations below still degrade exactly as before.
+        if (profileRes.error || !profileRes.data) noteMissing('profile');
+        if (potsRes.error) noteMissing('pots');
+        if (!goalsRes) noteMissing('goals');
+        if (obligationsRes.error) noteMissing('obligations');
+        if (subsRes.error) noteMissing('subscriptions');
+        if (cardsRes.error) noteMissing('credit_cards');
+        if (alertsRes.error) noteMissing('card_alerts');
+        if (cashAccountsRes.error) noteMissing('cash_accounts');
+        if (debitCardsRes.error) noteMissing('debit_cards');
+        if (debtPotsRes.error) noteMissing('debts');
 
         const profile = profileRes.data;
         const pots = potsRes.data;
@@ -394,7 +421,7 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
             Math.min(startOfMonth.getTime(), payCycle.cycleStart.getTime())
         );
 
-        const { data: transactions } = await supabase
+        const { data: transactions, error: transactionsError } = await supabase
             .from('transactions')
             // currency_code + bank_account_id let deriveSafeToSpend drop
             // foreign-currency linked-account spend (see homeCurrency).
@@ -402,6 +429,8 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
             .eq('user_id', userId)
             .gte('created_at', fetchFrom.toISOString())
             .lt('amount', 0);
+        // A failed spend read makes spent_this_month AND safe-to-spend fiction.
+        if (transactionsError) noteMissing('transactions');
 
         // Internal transfers (Manual Stash / Goal) and foreign-currency
         // linked-account rows are excluded exactly like the dashboard's
@@ -664,6 +693,7 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
         // Cashflow Hub rollup — 60s cache. Atlas grounds
         // "where is my money going" / "save more" answers here.
         const cashflow = await fetchCashflowForChatContext(userId);
+        if (!cashflow) noteMissing('cashflow');
         const cycleExpensesMinor = cashflow?.expenses.totalMinor ?? 0;
         const cycleIncomeMinor = cashflow?.income.actualMinor ?? 0;
         const cycleDaysRemaining = cashflow?.daysRemaining ?? 0;
@@ -674,6 +704,7 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
         // "how am I doing financially" / "what's my net worth"
         // answers and reinforces / diagnoses 30d direction.
         const netWorth = await fetchNetWorthForChatContext(userId);
+        if (!netWorth) noteMissing('net_worth');
         const netWorthMinor = netWorth?.netWorthMinor ?? null;
         const netWorthLiquidMinor = netWorth?.liquidMinor ?? null;
         const netWorthDebtMinor = netWorth?.debtMinor ?? null;
@@ -685,12 +716,13 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
         // cycle/month query above so it can't perturb safe-to-spend. Lets voice
         // Solon answer multi-month "where am I overspending" questions too.
         const historyStart = new Date(now.getFullYear(), now.getMonth() - 2, 1);
-        const { data: historyTx } = await supabase
+        const { data: historyTx, error: historyTxError } = await supabase
             .from('transactions')
             .select('amount, category, created_at')
             .eq('user_id', userId)
             .lt('amount', 0)
             .gte('created_at', historyStart.toISOString());
+        if (historyTxError) noteMissing('spending_history');
         const categorySpendingHistory = buildCategorySpendingHistory(
             (historyTx ?? []) as { amount: number; category: string | null; created_at: string }[],
             now,
@@ -701,6 +733,8 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
         // camelCase → snake_case mapping (mirrors the getAtlasResponse call
         // site in app/assistant/[id].tsx). Returns AtlasFinancialContext directly.
         return {
+            data_incomplete: missing.length > 0,
+            data_incomplete_fields: missing,
             wallet_balance: walletBalance,
             monthly_income: income,
             currency_symbol: currencySymbol,
@@ -759,6 +793,8 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
         if (__DEV__) console.error('buildAtlasContext failed; using minimal context:', error);
         // Degrade to a minimal valid context. Use whatever profile fields we
         // managed to capture before the failure so currency/region stay right.
-        return minimalContext(currencySymbol, currencyCode, region, firstName);
+        // Keep whatever the gather already proved missing, and mark the rest
+        // wholesale — every number in the minimal context is a placeholder.
+        return minimalContext(currencySymbol, currencyCode, region, firstName, [...new Set([...missing, 'all'])]);
     }
 }

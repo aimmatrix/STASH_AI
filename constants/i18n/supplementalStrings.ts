@@ -9,6 +9,11 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    // UK tax year rolled 2025/26 -> 2026/27 (2026-09-02)
+    "Estimate your take-home from gross income — Income Tax, NI, student loan, 2026/27 bands.": "قدّر الراتب الصافي من الدخل الإجمالي — ضريبة الدخل، التأمين الوطني، قروض الطلاب، فئات 2026/27.",
+    "2026/27 ESTIMATE": "تقدير 2026/27",
+    "· tax year 2026/27": "· السنة الضريبية 2026/27",
+    "Calculations apply England, Wales and Northern Ireland bands for the 2026/27 tax year unless you select Scotland above.": "تنطبق الحسابات على فئات إنجلترا وويلز وأيرلندا الشمالية للسنة الضريبية 2026/27 ما لم تختر اسكتلندا أعلاه.",
     // Answer-first persona copy + AI fallback text (2026-08-29)
     "Ask about your money. I'll keep it simple.": "اسألني عن أموالك، وسأجيبك ببساطة.",
     "Run a spend past me. I'll tell you straight.": "اعرض عليّ ما تنوي إنفاقه، وسأخبرك برأيي الصريح.",
@@ -380,7 +385,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Live exchange rate unavailable — budget shown as you typed it.": "سعر الصرف المباشر غير متاح — الميزانية معروضة كما كتبتها.",
     // All-Pro promo banner (2026-07-31)
     "All Pro features are free 🎉": "جميع ميزات Pro مجانية 🎉",
-    "Everything is unlocked for everyone until 30 September — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "كل شيء مُتاح للجميع حتى 30 سبتمبر — Atlas غير محدود، مكالمات Solon، ربط البنك، التدفق النقدي والمزيد.",
+    "Everything is unlocked for everyone until 30 September — unlimited Atlas, Solon calls, cashflow and more.": "كل شيء مُتاح للجميع حتى 30 سبتمبر — Atlas غير محدود، مكالمات Solon، التدفق النقدي والمزيد.",
     "{days} days left": "تبقّى {days} يومًا",
     "Dismiss promo banner": "إغلاق شريط العرض الترويجي",
     // What-Stash-does deck promo intro (2026-08-11)
@@ -2596,8 +2601,46 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "With their consent, see a linked family member’s spending totals and categories, and set spending limits.": "بموافقته، اطّلع على إجماليات وفئات إنفاق أحد أفراد عائلتك المرتبطين، وحدّد حدود الإنفاق.",
     "Family monitoring is a Pro feature": "مراقبة العائلة ميزة من Pro",
     "With their agreement, see a linked family member’s weekly and monthly spending summary — totals and categories only, never individual transactions — and set spending limits with alerts. With Stash Pro.": "بموافقته، اطّلع على ملخص الإنفاق الأسبوعي والشهري لأحد أفراد عائلتك المرتبطين — الإجماليات والفئات فقط، أبدًا المعاملات الفردية — وحدّد حدود إنفاق مع تنبيهات. مع Stash Pro.",
+
+    // Statement balance reconciliation warning (2026-09-02)
+    "Some rows may be missing": "قد تكون بعض الصفوف مفقودة",
+    "These transactions don't add up to your statement's balance change (off by {amount}). Check the list before importing.": "هذه المعاملات لا تتطابق مع تغيّر رصيد كشف حسابك (بفارق {amount}). راجع القائمة قبل الاستيراد.",
+
+    // Atlas action proposals + reply feedback (2026-09-02)
+    "Log income": "تسجيل دخل",
+    "Log expense": "تسجيل مصروف",
+    "Create pot": "إنشاء Pot",
+    "Add to goal": "إضافة إلى الهدف",
+    "Starting with": "مبلغ البداية",
+    "Logged to your spending.": "تمت إضافته إلى مصروفاتك.",
+    "Pot created.": "تم إنشاء الـ Pot.",
+    "Added to your goal.": "تمت الإضافة إلى هدفك.",
+    "I couldn't find that goal.": "لم أعثر على هذا الهدف.",
+    "That didn't work. Try again.": "لم تنجح العملية. حاول مرة أخرى.",
+    "Already logged.": "مُسجَّل بالفعل.",
+    "Your wallet is too light for this. Add funds first.": "رصيد محفظتك لا يكفي لهذا. أضف أموالًا أولًا.",
+    "You have reached your pot limit.": "لقد وصلت إلى الحد الأقصى لعدد الـ Pots.",
+    "Thanks — noted.": "شكرًا — تم التسجيل.",
+    "This reply was helpful": "هذا الرد كان مفيدًا",
+    "This reply was not helpful": "هذا الرد لم يكن مفيدًا",
+
+    // Region tax AI button — source-keyed (was a template literal) (2026-09-02)
+    "Ask {region} AI": "اسأل ذكاء {region} الاصطناعي",
+    "Ask Tax AI": "اسأل الذكاء الاصطناعي الضريبي",
+    "Any {region} tax question · published tax guidance": "أي سؤال ضريبي عن {region} · إرشادات ضريبية منشورة",
+    "Any tax question · published tax guidance": "أي سؤال ضريبي · إرشادات ضريبية منشورة",
+    "Guidance grounded in published tax sources — not personalised tax advice.": "إرشادات مبنية على مصادر ضريبية منشورة — وليست استشارة ضريبية شخصية.",
+    "Ask the {region} tax AI assistant": "اسأل مساعد الذكاء الاصطناعي الضريبي لـ {region}",
+    "Ask the {region} tax AI assistant — unlock with Stash Pro": "اسأل مساعد الذكاء الاصطناعي الضريبي لـ {region} — افتحه مع Stash Pro",
+    "Ask the tax AI assistant": "اسأل مساعد الذكاء الاصطناعي الضريبي",
+    "Ask the tax AI assistant — unlock with Stash Pro": "اسأل مساعد الذكاء الاصطناعي الضريبي — افتحه مع Stash Pro",
   },
   "de": {
+    // UK tax year rolled 2025/26 -> 2026/27 (2026-09-02)
+    "Estimate your take-home from gross income — Income Tax, NI, student loan, 2026/27 bands.": "Schätze dein Nettoeinkommen aus dem Bruttoeinkommen – Einkommensteuer, Versicherungsbeitrag, Studentendarlehen, 2026/27-Steuersätze.",
+    "2026/27 ESTIMATE": "2026/27 SCHÄTZUNG",
+    "· tax year 2026/27": "· Steuerjahr 2026/27",
+    "Calculations apply England, Wales and Northern Ireland bands for the 2026/27 tax year unless you select Scotland above.": "Berechnungen gelten für die Steuersätze von England, Wales und Nordirland für das Steuerjahr 2026/27, sofern du nicht oben Schottland auswählst.",
     // Answer-first persona copy + AI fallback text (2026-08-29)
     "Ask about your money. I'll keep it simple.": "Frag mich zu deinem Geld. Ich halte es einfach.",
     "Run a spend past me. I'll tell you straight.": "Frag mich vor dem Ausgeben. Ich sag's dir ehrlich.",
@@ -2969,7 +3012,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Live exchange rate unavailable — budget shown as you typed it.": "Live-Wechselkurs nicht verfügbar — Budget wird so angezeigt, wie du es eingegeben hast.",
     // All-Pro promo banner (2026-07-31)
     "All Pro features are free 🎉": "Alle Pro-Funktionen sind kostenlos 🎉",
-    "Everything is unlocked for everyone until 30 September — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "Für alle freigeschaltet bis zum 30. September — unbegrenztes Atlas, Solon-Anrufe, Bankverknüpfung, Cashflow und mehr.",
+    "Everything is unlocked for everyone until 30 September — unlimited Atlas, Solon calls, cashflow and more.": "Für alle freigeschaltet bis zum 30. September — unbegrenztes Atlas, Solon-Anrufe, Cashflow und mehr.",
     "{days} days left": "Noch {days} Tage",
     "Dismiss promo banner": "Promo-Banner schließen",
     // What-Stash-does deck promo intro (2026-08-11)
@@ -5190,8 +5233,46 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "With their consent, see a linked family member’s spending totals and categories, and set spending limits.": "Sieh mit ihrer Zustimmung die Ausgaben-Summen und -Kategorien eines verknüpften Familienmitglieds und lege Ausgabenlimits fest.",
     "Family monitoring is a Pro feature": "Familienüberwachung ist eine Pro-Funktion",
     "With their agreement, see a linked family member’s weekly and monthly spending summary — totals and categories only, never individual transactions — and set spending limits with alerts. With Stash Pro.": "Sieh mit Stash Pro und der Zustimmung eines verknüpften Familienmitglieds dessen wöchentliche und monatliche Ausgabenübersicht — nur Summen und Kategorien, nie einzelne Transaktionen — und lege Ausgabenlimits mit Benachrichtigungen fest.",
+
+    // Statement balance reconciliation warning (2026-09-02)
+    "Some rows may be missing": "Einige Zeilen könnten fehlen",
+    "These transactions don't add up to your statement's balance change (off by {amount}). Check the list before importing.": "Diese Transaktionen ergeben nicht die Saldoveränderung deines Kontoauszugs (Abweichung: {amount}). Prüfe die Liste vor dem Import.",
+
+    // Atlas action proposals + reply feedback (2026-09-02)
+    "Log income": "Einnahme buchen",
+    "Log expense": "Ausgabe buchen",
+    "Create pot": "Pot erstellen",
+    "Add to goal": "Zum Ziel hinzufügen",
+    "Starting with": "Startbetrag",
+    "Logged to your spending.": "Zu deinen Ausgaben hinzugefügt.",
+    "Pot created.": "Pot erstellt.",
+    "Added to your goal.": "Zu deinem Ziel hinzugefügt.",
+    "I couldn't find that goal.": "Ich konnte dieses Ziel nicht finden.",
+    "That didn't work. Try again.": "Das hat nicht geklappt. Versuch es noch einmal.",
+    "Already logged.": "Bereits erfasst.",
+    "Your wallet is too light for this. Add funds first.": "Dein Guthaben reicht dafür nicht. Lade zuerst Geld auf.",
+    "You have reached your pot limit.": "Du hast dein Pot-Limit erreicht.",
+    "Thanks — noted.": "Danke — notiert.",
+    "This reply was helpful": "Diese Antwort war hilfreich",
+    "This reply was not helpful": "Diese Antwort war nicht hilfreich",
+
+    // Region tax AI button — source-keyed (was a template literal) (2026-09-02)
+    "Ask {region} AI": "{region}-Steuer-KI fragen",
+    "Ask Tax AI": "Steuer-KI fragen",
+    "Any {region} tax question · published tax guidance": "Jede Steuerfrage zu {region} · veröffentlichte Steuerquellen",
+    "Any tax question · published tax guidance": "Jede Steuerfrage · veröffentlichte Steuerquellen",
+    "Guidance grounded in published tax sources — not personalised tax advice.": "Hinweise auf Basis veröffentlichter Steuerquellen — keine persönliche Steuerberatung.",
+    "Ask the {region} tax AI assistant": "Den {region}-Steuer-KI-Assistenten fragen",
+    "Ask the {region} tax AI assistant — unlock with Stash Pro": "Den {region}-Steuer-KI-Assistenten fragen — mit Stash Pro freischalten",
+    "Ask the tax AI assistant": "Den Steuer-KI-Assistenten fragen",
+    "Ask the tax AI assistant — unlock with Stash Pro": "Den Steuer-KI-Assistenten fragen — mit Stash Pro freischalten",
   },
   "fr": {
+    // UK tax year rolled 2025/26 -> 2026/27 (2026-09-02)
+    "Estimate your take-home from gross income — Income Tax, NI, student loan, 2026/27 bands.": "Estimez votre revenu net à partir du revenu brut — Impôt sur le revenu, cotisations sociales, prêt étudiant, tranches 2026/27.",
+    "2026/27 ESTIMATE": "ESTIMATION 2026/27",
+    "· tax year 2026/27": "· année fiscale 2026/27",
+    "Calculations apply England, Wales and Northern Ireland bands for the 2026/27 tax year unless you select Scotland above.": "Les calculs appliquent les tranches d'Angleterre, du Pays de Galles et d'Irlande du Nord pour l'année fiscale 2026/27 sauf si vous sélectionnez l'Écosse ci-dessus.",
     // Answer-first persona copy + AI fallback text (2026-08-29)
     "Ask about your money. I'll keep it simple.": "Pose-moi des questions sur ton argent. Je garde ça simple.",
     "Run a spend past me. I'll tell you straight.": "Parle-moi d'une dépense. Je te le dirai franchement.",
@@ -5563,7 +5644,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Live exchange rate unavailable — budget shown as you typed it.": "Taux de change en direct indisponible — budget affiché tel que vous l'avez saisi.",
     // All-Pro promo banner (2026-07-31)
     "All Pro features are free 🎉": "Toutes les fonctionnalités Pro sont gratuites 🎉",
-    "Everything is unlocked for everyone until 30 September — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "Tout est débloqué pour tout le monde jusqu'au 30 septembre — Atlas illimité, appels Solon, connexion bancaire, flux de trésorerie et plus encore.",
+    "Everything is unlocked for everyone until 30 September — unlimited Atlas, Solon calls, cashflow and more.": "Tout est débloqué pour tout le monde jusqu'au 30 septembre — Atlas illimité, appels Solon, flux de trésorerie et plus encore.",
     "{days} days left": "Encore {days} jours",
     "Dismiss promo banner": "Fermer la bannière promo",
     // What-Stash-does deck promo intro (2026-08-11)
@@ -7785,8 +7866,46 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "With their consent, see a linked family member’s spending totals and categories, and set spending limits.": "Avec leur accord, consulte les totaux et catégories de dépenses d'un membre de la famille lié, et définis des limites de dépenses.",
     "Family monitoring is a Pro feature": "Le suivi familial est une fonctionnalité Pro",
     "With their agreement, see a linked family member’s weekly and monthly spending summary — totals and categories only, never individual transactions — and set spending limits with alerts. With Stash Pro.": "Avec Stash Pro et l'accord d'un membre de la famille lié, consulte son résumé de dépenses hebdomadaire et mensuel — totaux et catégories uniquement, jamais les transactions individuelles — et définis des limites de dépenses avec alertes.",
+
+    // Statement balance reconciliation warning (2026-09-02)
+    "Some rows may be missing": "Certaines lignes sont peut-être manquantes",
+    "These transactions don't add up to your statement's balance change (off by {amount}). Check the list before importing.": "Ces transactions ne correspondent pas à la variation de solde de ton relevé (écart de {amount}). Vérifie la liste avant d'importer.",
+
+    // Atlas action proposals + reply feedback (2026-09-02)
+    "Log income": "Enregistrer un revenu",
+    "Log expense": "Enregistrer une dépense",
+    "Create pot": "Créer un Pot",
+    "Add to goal": "Ajouter à l'objectif",
+    "Starting with": "Montant de départ",
+    "Logged to your spending.": "Ajouté à tes dépenses.",
+    "Pot created.": "Pot créé.",
+    "Added to your goal.": "Ajouté à ton objectif.",
+    "I couldn't find that goal.": "Je n'ai pas trouvé cet objectif.",
+    "That didn't work. Try again.": "Ça n'a pas marché. Réessaie.",
+    "Already logged.": "Déjà enregistré.",
+    "Your wallet is too light for this. Add funds first.": "Ton portefeuille est trop léger pour ça. Ajoute des fonds d'abord.",
+    "You have reached your pot limit.": "Tu as atteint ta limite de Pots.",
+    "Thanks — noted.": "Merci — c'est noté.",
+    "This reply was helpful": "Cette réponse a été utile",
+    "This reply was not helpful": "Cette réponse n'a pas été utile",
+
+    // Region tax AI button — source-keyed (was a template literal) (2026-09-02)
+    "Ask {region} AI": "Demander à l’IA fiscale {region}",
+    "Ask Tax AI": "Demander à l’IA fiscale",
+    "Any {region} tax question · published tax guidance": "Toute question fiscale sur {region} · sources fiscales publiées",
+    "Any tax question · published tax guidance": "Toute question fiscale · sources fiscales publiées",
+    "Guidance grounded in published tax sources — not personalised tax advice.": "Informations fondées sur des sources fiscales publiées — pas un conseil fiscal personnalisé.",
+    "Ask the {region} tax AI assistant": "Demander à l’assistant IA fiscal {region}",
+    "Ask the {region} tax AI assistant — unlock with Stash Pro": "Demander à l’assistant IA fiscal {region} — débloquer avec Stash Pro",
+    "Ask the tax AI assistant": "Demander à l’assistant IA fiscal",
+    "Ask the tax AI assistant — unlock with Stash Pro": "Demander à l’assistant IA fiscal — débloquer avec Stash Pro",
   },
   "es": {
+    // UK tax year rolled 2025/26 -> 2026/27 (2026-09-02)
+    "Estimate your take-home from gross income — Income Tax, NI, student loan, 2026/27 bands.": "Estima tu ingreso neto del ingreso bruto — Impuesto sobre la Renta, NI, préstamo para estudiantes, bandas 2026/27.",
+    "2026/27 ESTIMATE": "ESTIMACIÓN 2026/27",
+    "· tax year 2026/27": "· año fiscal 2026/27",
+    "Calculations apply England, Wales and Northern Ireland bands for the 2026/27 tax year unless you select Scotland above.": "Los cálculos aplican las bandas de Inglaterra, Gales e Irlanda del Norte para el año fiscal 2026/27 a menos que selecciones Escocia arriba.",
     // Answer-first persona copy + AI fallback text (2026-08-29)
     "Ask about your money. I'll keep it simple.": "Pregúntame sobre tu dinero. Lo mantendré simple.",
     "Run a spend past me. I'll tell you straight.": "Cuéntame en qué vas a gastar. Te lo diré sin rodeos.",
@@ -8158,7 +8277,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Live exchange rate unavailable — budget shown as you typed it.": "Tipo de cambio en vivo no disponible — el presupuesto se muestra tal como lo escribiste.",
     // All-Pro promo banner (2026-07-31)
     "All Pro features are free 🎉": "Todas las funciones Pro son gratis 🎉",
-    "Everything is unlocked for everyone until 30 September — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "Todo está desbloqueado para todos hasta el 30 de septiembre — Atlas ilimitado, llamadas Solon, vinculación bancaria, flujo de caja y más.",
+    "Everything is unlocked for everyone until 30 September — unlimited Atlas, Solon calls, cashflow and more.": "Todo está desbloqueado para todos hasta el 30 de septiembre — Atlas ilimitado, llamadas Solon, flujo de caja y más.",
     "{days} days left": "Quedan {days} días",
     "Dismiss promo banner": "Cerrar banner promocional",
     // What-Stash-does deck promo intro (2026-08-11)
@@ -10380,8 +10499,46 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "With their consent, see a linked family member’s spending totals and categories, and set spending limits.": "Con su consentimiento, consulta los totales y categorías de gasto de un familiar vinculado, y establece límites de gasto.",
     "Family monitoring is a Pro feature": "Supervisión familiar es una función Pro",
     "With their agreement, see a linked family member’s weekly and monthly spending summary — totals and categories only, never individual transactions — and set spending limits with alerts. With Stash Pro.": "Con su acuerdo, consulta el resumen de gastos semanal y mensual de un familiar vinculado — solo totales y categorías, nunca transacciones individuales — y establece límites de gasto con alertas. Con Stash Pro.",
+
+    // Statement balance reconciliation warning (2026-09-02)
+    "Some rows may be missing": "Puede que falten algunas filas",
+    "These transactions don't add up to your statement's balance change (off by {amount}). Check the list before importing.": "Estas transacciones no cuadran con el cambio de saldo de tu extracto (diferencia de {amount}). Revisa la lista antes de importar.",
+
+    // Atlas action proposals + reply feedback (2026-09-02)
+    "Log income": "Registrar ingreso",
+    "Log expense": "Registrar gasto",
+    "Create pot": "Crear Pot",
+    "Add to goal": "Añadir al objetivo",
+    "Starting with": "Cantidad inicial",
+    "Logged to your spending.": "Añadido a tus gastos.",
+    "Pot created.": "Pot creado.",
+    "Added to your goal.": "Añadido a tu objetivo.",
+    "I couldn't find that goal.": "No he encontrado ese objetivo.",
+    "That didn't work. Try again.": "No ha funcionado. Inténtalo de nuevo.",
+    "Already logged.": "Ya está registrado.",
+    "Your wallet is too light for this. Add funds first.": "Tu cartera se queda corta para esto. Añade fondos primero.",
+    "You have reached your pot limit.": "Has alcanzado tu límite de Pots.",
+    "Thanks — noted.": "Gracias — anotado.",
+    "This reply was helpful": "Esta respuesta fue útil",
+    "This reply was not helpful": "Esta respuesta no fue útil",
+
+    // Region tax AI button — source-keyed (was a template literal) (2026-09-02)
+    "Ask {region} AI": "Pregunta a la IA fiscal de {region}",
+    "Ask Tax AI": "Pregunta a la IA fiscal",
+    "Any {region} tax question · published tax guidance": "Cualquier duda fiscal sobre {region} · fuentes fiscales publicadas",
+    "Any tax question · published tax guidance": "Cualquier duda fiscal · fuentes fiscales publicadas",
+    "Guidance grounded in published tax sources — not personalised tax advice.": "Orientación basada en fuentes fiscales publicadas — no es asesoramiento fiscal personalizado.",
+    "Ask the {region} tax AI assistant": "Pregunta al asistente de IA fiscal de {region}",
+    "Ask the {region} tax AI assistant — unlock with Stash Pro": "Pregunta al asistente de IA fiscal de {region} — desbloquéalo con Stash Pro",
+    "Ask the tax AI assistant": "Pregunta al asistente de IA fiscal",
+    "Ask the tax AI assistant — unlock with Stash Pro": "Pregunta al asistente de IA fiscal — desbloquéalo con Stash Pro",
   },
   "it": {
+    // UK tax year rolled 2025/26 -> 2026/27 (2026-09-02)
+    "Estimate your take-home from gross income — Income Tax, NI, student loan, 2026/27 bands.": "Stima il tuo netto dal reddito lordo — Imposta sul reddito, NI, prestito studentesco, fasce 2026/27.",
+    "2026/27 ESTIMATE": "STIMA 2026/27",
+    "· tax year 2026/27": "· anno fiscale 2026/27",
+    "Calculations apply England, Wales and Northern Ireland bands for the 2026/27 tax year unless you select Scotland above.": "I calcoli applicano le fasce dell'Inghilterra, Galles e Irlanda del Nord per l'anno fiscale 2026/27 a meno che non selezionate la Scozia sopra.",
     // Answer-first persona copy + AI fallback text (2026-08-29)
     "Ask about your money. I'll keep it simple.": "Chiedimi dei tuoi soldi. Lo terrò semplice.",
     "Run a spend past me. I'll tell you straight.": "Parlami di una spesa. Te lo dirò senza peli sulla lingua.",
@@ -10753,7 +10910,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Live exchange rate unavailable — budget shown as you typed it.": "Tasso di cambio in tempo reale non disponibile — budget mostrato come l'hai digitato.",
     // All-Pro promo banner (2026-07-31)
     "All Pro features are free 🎉": "Tutte le funzioni Pro sono gratuite 🎉",
-    "Everything is unlocked for everyone until 30 September — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "Tutto è sbloccato per tutti fino al 30 settembre — Atlas illimitato, chiamate Solon, collegamento bancario, flusso di cassa e altro.",
+    "Everything is unlocked for everyone until 30 September — unlimited Atlas, Solon calls, cashflow and more.": "Tutto è sbloccato per tutti fino al 30 settembre — Atlas illimitato, chiamate Solon, flusso di cassa e altro.",
     "{days} days left": "Mancano {days} giorni",
     "Dismiss promo banner": "Chiudi il banner promozionale",
     // What-Stash-does deck promo intro (2026-08-11)
@@ -12974,8 +13131,46 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "With their consent, see a linked family member’s spending totals and categories, and set spending limits.": "Con il loro consenso, consulta i totali e le categorie di spesa di un familiare collegato e imposta limiti di spesa.",
     "Family monitoring is a Pro feature": "Il monitoraggio familiare è una funzione Pro",
     "With their agreement, see a linked family member’s weekly and monthly spending summary — totals and categories only, never individual transactions — and set spending limits with alerts. With Stash Pro.": "Con il suo consenso, consulta il riepilogo di spesa settimanale e mensile di un familiare collegato — solo totali e categorie, mai le transazioni singole — e imposta limiti di spesa con avvisi. Con Stash Pro.",
+
+    // Statement balance reconciliation warning (2026-09-02)
+    "Some rows may be missing": "Alcune righe potrebbero mancare",
+    "These transactions don't add up to your statement's balance change (off by {amount}). Check the list before importing.": "Queste transazioni non corrispondono alla variazione di saldo del tuo estratto conto (differenza di {amount}). Controlla l'elenco prima di importare.",
+
+    // Atlas action proposals + reply feedback (2026-09-02)
+    "Log income": "Registra entrata",
+    "Log expense": "Registra spesa",
+    "Create pot": "Crea Pot",
+    "Add to goal": "Aggiungi all'obiettivo",
+    "Starting with": "Importo iniziale",
+    "Logged to your spending.": "Aggiunto alle tue spese.",
+    "Pot created.": "Pot creato.",
+    "Added to your goal.": "Aggiunto al tuo obiettivo.",
+    "I couldn't find that goal.": "Non ho trovato quell'obiettivo.",
+    "That didn't work. Try again.": "Non ha funzionato. Riprova.",
+    "Already logged.": "Già registrato.",
+    "Your wallet is too light for this. Add funds first.": "Il tuo portafoglio non basta per questo. Aggiungi fondi prima.",
+    "You have reached your pot limit.": "Hai raggiunto il limite di Pot.",
+    "Thanks — noted.": "Grazie — annotato.",
+    "This reply was helpful": "Questa risposta è stata utile",
+    "This reply was not helpful": "Questa risposta non è stata utile",
+
+    // Region tax AI button — source-keyed (was a template literal) (2026-09-02)
+    "Ask {region} AI": "Chiedi all’IA fiscale {region}",
+    "Ask Tax AI": "Chiedi all’IA fiscale",
+    "Any {region} tax question · published tax guidance": "Qualsiasi domanda fiscale su {region} · fonti fiscali pubblicate",
+    "Any tax question · published tax guidance": "Qualsiasi domanda fiscale · fonti fiscali pubblicate",
+    "Guidance grounded in published tax sources — not personalised tax advice.": "Indicazioni basate su fonti fiscali pubblicate — non è una consulenza fiscale personalizzata.",
+    "Ask the {region} tax AI assistant": "Chiedi all’assistente IA fiscale {region}",
+    "Ask the {region} tax AI assistant — unlock with Stash Pro": "Chiedi all’assistente IA fiscale {region} — sbloccalo con Stash Pro",
+    "Ask the tax AI assistant": "Chiedi all’assistente IA fiscale",
+    "Ask the tax AI assistant — unlock with Stash Pro": "Chiedi all’assistente IA fiscale — sbloccalo con Stash Pro",
   },
   "nl": {
+    // UK tax year rolled 2025/26 -> 2026/27 (2026-09-02)
+    "Estimate your take-home from gross income — Income Tax, NI, student loan, 2026/27 bands.": "Schat je netto-inkomsten van bruto-inkomen — Inkomstenbelasting, NI, studieleninglening, 2026/27-bands.",
+    "2026/27 ESTIMATE": "2026/27 SCHATTING",
+    "· tax year 2026/27": "· belastingjaar 2026/27",
+    "Calculations apply England, Wales and Northern Ireland bands for the 2026/27 tax year unless you select Scotland above.": "Berekeningen gebruiken de belastingschijven voor Engeland, Wales en Noord-Ierland voor belastingjaar 2026/27, tenzij je hierboven Schotland selecteert.",
     // Answer-first persona copy + AI fallback text (2026-08-29)
     "Ask about your money. I'll keep it simple.": "Vraag me iets over je geld. Ik hou het simpel.",
     "Run a spend past me. I'll tell you straight.": "Leg een uitgave aan me voor. Ik zeg het je eerlijk.",
@@ -13347,7 +13542,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Live exchange rate unavailable — budget shown as you typed it.": "Live wisselkoers niet beschikbaar — budget wordt getoond zoals je het hebt ingevoerd.",
     // All-Pro promo banner (2026-07-31)
     "All Pro features are free 🎉": "Alle Pro-functies zijn gratis 🎉",
-    "Everything is unlocked for everyone until 30 September — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "Alles is voor iedereen ontgrendeld tot 30 september — onbeperkt Atlas, Solon-gesprekken, bankkoppeling, cashflow en meer.",
+    "Everything is unlocked for everyone until 30 September — unlimited Atlas, Solon calls, cashflow and more.": "Alles is voor iedereen ontgrendeld tot 30 september — onbeperkt Atlas, Solon-gesprekken, cashflow en meer.",
     "{days} days left": "Nog {days} dagen",
     "Dismiss promo banner": "Promobanner sluiten",
     // What-Stash-does deck promo intro (2026-08-11)
@@ -15569,8 +15764,46 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "With their consent, see a linked family member’s spending totals and categories, and set spending limits.": "Bekijk met toestemming de uitgaventotalen en -categorieën van een gekoppeld familielid, en stel uitgavenlimieten in.",
     "Family monitoring is a Pro feature": "Gezinsmonitoring is een Pro-functie",
     "With their agreement, see a linked family member’s weekly and monthly spending summary — totals and categories only, never individual transactions — and set spending limits with alerts. With Stash Pro.": "Bekijk met toestemming en met Stash Pro het wekelijkse en maandelijkse uitgavenoverzicht van een gekoppeld familielid — alleen totalen en categorieën, nooit losse transacties — en stel uitgavenlimieten met meldingen in.",
+
+    // Statement balance reconciliation warning (2026-09-02)
+    "Some rows may be missing": "Er ontbreken mogelijk regels",
+    "These transactions don't add up to your statement's balance change (off by {amount}). Check the list before importing.": "Deze transacties komen niet overeen met de saldowijziging op je afschrift (verschil van {amount}). Controleer de lijst voordat je importeert.",
+
+    // Atlas action proposals + reply feedback (2026-09-02)
+    "Log income": "Inkomsten vastleggen",
+    "Log expense": "Uitgave vastleggen",
+    "Create pot": "Pot maken",
+    "Add to goal": "Aan doel toevoegen",
+    "Starting with": "Startbedrag",
+    "Logged to your spending.": "Toegevoegd aan je uitgaven.",
+    "Pot created.": "Pot aangemaakt.",
+    "Added to your goal.": "Toegevoegd aan je doel.",
+    "I couldn't find that goal.": "Ik kon dat doel niet vinden.",
+    "That didn't work. Try again.": "Dat lukte niet. Probeer het opnieuw.",
+    "Already logged.": "Al vastgelegd.",
+    "Your wallet is too light for this. Add funds first.": "Je portemonnee is hier te licht voor. Voeg eerst geld toe.",
+    "You have reached your pot limit.": "Je hebt je Pot-limiet bereikt.",
+    "Thanks — noted.": "Bedankt — genoteerd.",
+    "This reply was helpful": "Dit antwoord was nuttig",
+    "This reply was not helpful": "Dit antwoord was niet nuttig",
+
+    // Region tax AI button — source-keyed (was a template literal) (2026-09-02)
+    "Ask {region} AI": "Vraag de {region}-belasting-AI",
+    "Ask Tax AI": "Vraag de belasting-AI",
+    "Any {region} tax question · published tax guidance": "Elke belastingvraag over {region} · gepubliceerde belastingbronnen",
+    "Any tax question · published tax guidance": "Elke belastingvraag · gepubliceerde belastingbronnen",
+    "Guidance grounded in published tax sources — not personalised tax advice.": "Uitleg op basis van gepubliceerde belastingbronnen — geen persoonlijk belastingadvies.",
+    "Ask the {region} tax AI assistant": "Vraag de {region}-belasting-AI-assistent",
+    "Ask the {region} tax AI assistant — unlock with Stash Pro": "Vraag de {region}-belasting-AI-assistent — ontgrendel met Stash Pro",
+    "Ask the tax AI assistant": "Vraag de belasting-AI-assistent",
+    "Ask the tax AI assistant — unlock with Stash Pro": "Vraag de belasting-AI-assistent — ontgrendel met Stash Pro",
   },
   "tr": {
+    // UK tax year rolled 2025/26 -> 2026/27 (2026-09-02)
+    "Estimate your take-home from gross income — Income Tax, NI, student loan, 2026/27 bands.": "Brüt gelirden eve götürülebilecek maaşı tahmin edin — Gelir Vergisi, NI, öğrenci kredisi, 2026/27 dilimler.",
+    "2026/27 ESTIMATE": "2026/27 TAHMİNİ",
+    "· tax year 2026/27": "· vergi yılı 2026/27",
+    "Calculations apply England, Wales and Northern Ireland bands for the 2026/27 tax year unless you select Scotland above.": "Hesaplamalar İngiltere, Galler ve Kuzey İrlanda vergi dilimlerini 2026/27 vergi yılı için uygular (yukarıda İskoçya seçmediğiniz sürece).",
     // Answer-first persona copy + AI fallback text (2026-08-29)
     "Ask about your money. I'll keep it simple.": "Paranla ilgili soru sor. Kısa ve öz tutarım.",
     "Run a spend past me. I'll tell you straight.": "Bir harcamayı bana danış. Sana dürüstçe söylerim.",
@@ -15942,7 +16175,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Live exchange rate unavailable — budget shown as you typed it.": "Canlı döviz kuru kullanılamıyor — bütçe yazdığın gibi gösteriliyor.",
     // All-Pro promo banner (2026-07-31)
     "All Pro features are free 🎉": "Tüm Pro özellikleri ücretsiz 🎉",
-    "Everything is unlocked for everyone until 30 September — unlimited Atlas, Solon calls, bank linking, cashflow and more.": "30 Eylül'e kadar herkes için her şeyin kilidi açık — sınırsız Atlas, Solon aramaları, banka bağlama, nakit akışı ve daha fazlası.",
+    "Everything is unlocked for everyone until 30 September — unlimited Atlas, Solon calls, cashflow and more.": "30 Eylül'e kadar herkes için her şeyin kilidi açık — sınırsız Atlas, Solon aramaları, nakit akışı ve daha fazlası.",
     "{days} days left": "{days} gün kaldı",
     "Dismiss promo banner": "Promosyon bannerini kapat",
     // What-Stash-does deck promo intro (2026-08-11)
@@ -18164,5 +18397,38 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "With their consent, see a linked family member’s spending totals and categories, and set spending limits.": "Onaylarıyla, bağlı bir aile üyesinin harcama toplamlarını ve kategorilerini gör, harcama limitleri belirle.",
     "Family monitoring is a Pro feature": "Aile izleme bir Pro özelliğidir",
     "With their agreement, see a linked family member’s weekly and monthly spending summary — totals and categories only, never individual transactions — and set spending limits with alerts. With Stash Pro.": "Onaylarıyla ve Stash Pro ile, bağlı bir aile üyesinin haftalık ve aylık harcama özetini gör — yalnızca toplamlar ve kategoriler, bireysel işlemler asla — ve uyarılı harcama limitleri belirle.",
+
+    // Statement balance reconciliation warning (2026-09-02)
+    "Some rows may be missing": "Bazı satırlar eksik olabilir",
+    "These transactions don't add up to your statement's balance change (off by {amount}). Check the list before importing.": "Bu işlemler ekstrenizdeki bakiye değişimiyle uyuşmuyor ({amount} fark var). İçe aktarmadan önce listeyi kontrol et.",
+
+    // Atlas action proposals + reply feedback (2026-09-02)
+    "Log income": "Gelir kaydet",
+    "Log expense": "Harcama kaydet",
+    "Create pot": "Pot Oluştur",
+    "Add to goal": "Hedefe ekle",
+    "Starting with": "Başlangıç tutarı",
+    "Logged to your spending.": "Harcamalarına eklendi.",
+    "Pot created.": "Pot oluşturuldu.",
+    "Added to your goal.": "Hedefine eklendi.",
+    "I couldn't find that goal.": "O hedefi bulamadım.",
+    "That didn't work. Try again.": "Bu işe yaramadı. Tekrar dene.",
+    "Already logged.": "Zaten kaydedildi.",
+    "Your wallet is too light for this. Add funds first.": "Cüzdanın bunun için yetersiz. Önce para ekle.",
+    "You have reached your pot limit.": "Pot limitine ulaştın.",
+    "Thanks — noted.": "Teşekkürler — not alındı.",
+    "This reply was helpful": "Bu yanıt yardımcı oldu",
+    "This reply was not helpful": "Bu yanıt yardımcı olmadı",
+
+    // Region tax AI button — source-keyed (was a template literal) (2026-09-02)
+    "Ask {region} AI": "{region} vergi yapay zekâsına sor",
+    "Ask Tax AI": "Vergi yapay zekâsına sor",
+    "Any {region} tax question · published tax guidance": "{region} hakkında her vergi sorusu · yayımlanmış vergi kaynakları",
+    "Any tax question · published tax guidance": "Her vergi sorusu · yayımlanmış vergi kaynakları",
+    "Guidance grounded in published tax sources — not personalised tax advice.": "Yayımlanmış vergi kaynaklarına dayalı bilgi — kişiye özel vergi danışmanlığı değildir.",
+    "Ask the {region} tax AI assistant": "{region} vergi yapay zekâ asistanına sor",
+    "Ask the {region} tax AI assistant — unlock with Stash Pro": "{region} vergi yapay zekâ asistanına sor — Stash Pro ile aç",
+    "Ask the tax AI assistant": "Vergi yapay zekâ asistanına sor",
+    "Ask the tax AI assistant — unlock with Stash Pro": "Vergi yapay zekâ asistanına sor — Stash Pro ile aç",
   }
 };

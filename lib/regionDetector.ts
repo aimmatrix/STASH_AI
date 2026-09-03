@@ -8,6 +8,7 @@ export const detectDefaultCurrency = () => {
         GB: 'GBP',
         US: 'USD',
         CA: 'CAD',
+        AU: 'AUD',
         NG: 'NGN',
         AE: 'AED',
         TR: 'TRY',

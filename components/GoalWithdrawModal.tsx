@@ -1,4 +1,5 @@
-import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
+import BottomSheet, { BottomSheetScrollView } from '@gorhom/bottom-sheet';
+import { BottomSheetTextInput } from './BottomSheetTextInput';
 import * as Haptics from 'expo-haptics';
 import { forwardRef, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, StyleSheet, View } from 'react-native';
@@ -8,7 +9,6 @@ import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import type { PersonalGoalContribution } from '../hooks/useGoalWithdrawals';
-import { KeyboardDoneBar } from './KeyboardDoneBar';
 import { MathWithdrawChallenge } from './MathWithdrawChallenge';
 
 /**
@@ -27,8 +27,6 @@ import { MathWithdrawChallenge } from './MathWithdrawChallenge';
  * visually (fully-withdrawn rows are collapsed behind a "Show withdrawn"
  * toggle so they don't disappear entirely).
  */
-
-const WITHDRAW_INPUT_ID = 'goalWithdrawAmountInput';
 
 export interface GoalWithdrawModalRef {
     open: () => void;
@@ -347,7 +345,6 @@ export const GoalWithdrawModal = forwardRef<GoalWithdrawModalRef, GoalWithdrawMo
                                     keyboardType="decimal-pad"
                                     returnKeyType="done"
                                     onSubmitEditing={() => Keyboard.dismiss()}
-                                    inputAccessoryViewID={WITHDRAW_INPUT_ID}
                                 />
                                 <Pressable
                                     onPress={() => setAmount(maxWithdrawable > 0 ? maxWithdrawable.toFixed(2) : '')}
@@ -481,7 +478,6 @@ export const GoalWithdrawModal = forwardRef<GoalWithdrawModalRef, GoalWithdrawMo
                         )}
                     </BottomSheetScrollView>
                 </BottomSheet>
-                <KeyboardDoneBar nativeID={WITHDRAW_INPUT_ID} />
             </>
         );
     },

@@ -1,4 +1,5 @@
-import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
+import BottomSheet, { BottomSheetScrollView } from '@gorhom/bottom-sheet';
+import { BottomSheetTextInput } from './BottomSheetTextInput';
 import * as Haptics from 'expo-haptics';
 import { forwardRef, useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, StyleSheet, View } from 'react-native';
@@ -18,7 +19,6 @@ import { getManualWalletBalance, moveMoneyToPot } from '../lib/wallet';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { Analytics } from '../lib/analytics';
 import { ProPaywallModal } from './ProPaywallModal';
-import { KeyboardDoneBar } from './KeyboardDoneBar';
 
 interface PotBottomSheetProps {
     onPotAdded: () => void;
@@ -26,8 +26,6 @@ interface PotBottomSheetProps {
     initialName?: string;
     initialAmount?: string;
 }
-
-const POT_INPUT_ACCESSORY_ID = 'potBottomSheetInputs';
 
 export const PotBottomSheet = forwardRef<BottomSheet, PotBottomSheetProps>(
     function PotBottomSheet({ onPotAdded, currencySymbol = '$', initialName, initialAmount }, ref) {
@@ -190,7 +188,6 @@ export const PotBottomSheet = forwardRef<BottomSheet, PotBottomSheetProps>(
                             onChangeText={(t) => { setName(t); if (nameError) setNameError(null); }}
                             returnKeyType="done"
                             onSubmitEditing={() => Keyboard.dismiss()}
-                            inputAccessoryViewID={POT_INPUT_ACCESSORY_ID}
                         />
                         {nameError ? <Text style={styles.errorText}>{nameError}</Text> : null}
                     </Animated.View>
@@ -213,7 +210,6 @@ export const PotBottomSheet = forwardRef<BottomSheet, PotBottomSheetProps>(
                                 keyboardType="decimal-pad"
                                 returnKeyType="done"
                                 onSubmitEditing={() => Keyboard.dismiss()}
-                                inputAccessoryViewID={POT_INPUT_ACCESSORY_ID}
                             />
                         </View>
                         {amountError ? <Text style={styles.errorText}>{amountError}</Text> : null}
@@ -235,7 +231,6 @@ export const PotBottomSheet = forwardRef<BottomSheet, PotBottomSheetProps>(
                     </Animated.View>
 
                 </BottomSheetScrollView>
-                <KeyboardDoneBar nativeID={POT_INPUT_ACCESSORY_ID} />
             </BottomSheet>
 
             <ProPaywallModal

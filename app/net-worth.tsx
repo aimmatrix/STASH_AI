@@ -12,6 +12,7 @@ import { useAuth } from '../context/AuthContext';
 import { useProStatus } from '../context/ProStatusContext';
 import { ProGate } from '../components/ProGate';
 import { formatBalance } from '../lib/banking/trueLayer';
+import { translateUiString } from '../lib/i18n/translationStore';
 import { supabase } from '../lib/supabase';
 import { isProRequiredError } from '../lib/functionsErrorInfo';
 
@@ -245,7 +246,7 @@ export default function NetWorthScreen() {
         [],
     );
 
-    const heroTone = data ? (data.netWorthMinor >= 0 ? COLORS.emerald : COLORS.rose) : COLORS.text;
+    const heroTone = COLORS.text;
 
     // Entitlement not read yet (and no server verdict either): viewerIsPro is
     // `false` here as an initial value, not a verdict — hold a neutral spinner
@@ -259,7 +260,7 @@ export default function NetWorthScreen() {
                     <Pressable onPress={() => router.back()} hitSlop={12} accessibilityRole="button" style={styles.headerSide}>
                         <ArrowLeft size={24} color={COLORS.text} />
                     </Pressable>
-                    <Text style={styles.headerTitleCenter}>Net Worth</Text>
+                    <Text style={styles.headerTitleCenter}>{translateUiString('What you have')}</Text>
                     <View style={styles.headerSide} />
                 </View>
 
@@ -279,7 +280,7 @@ export default function NetWorthScreen() {
                     <Pressable onPress={() => router.back()} hitSlop={12} accessibilityRole="button" style={styles.headerSide}>
                         <ArrowLeft size={24} color={COLORS.text} />
                     </Pressable>
-                    <Text style={styles.headerTitleCenter}>Net Worth</Text>
+                    <Text style={styles.headerTitleCenter}>{translateUiString('What you have')}</Text>
                     <View style={styles.headerSide} />
                 </View>
 
@@ -296,7 +297,7 @@ export default function NetWorthScreen() {
                 <Pressable onPress={() => router.back()} hitSlop={12} accessibilityRole="button" style={styles.headerSide}>
                     <ArrowLeft size={24} color={COLORS.text} />
                 </Pressable>
-                <Text style={styles.headerTitleCenter}>Net Worth</Text>
+                <Text style={styles.headerTitleCenter}>{translateUiString('What you have')}</Text>
                 <View style={styles.headerRight}>
                     <Pressable
                         onPress={() => setWindowSel('30d')}
@@ -366,16 +367,15 @@ export default function NetWorthScreen() {
 
                     {/* Hero */}
                     <View style={styles.card}>
-                        <Text style={styles.heroEyebrow}>Net Worth</Text>
                         <Text style={[styles.heroBig, { color: heroTone }]}>
                             {fxUnconverted ? '≈ ' : ''}
                             {formatBalance(data.netWorthMinor, currency)}
                         </Text>
                         <Text style={styles.heroSub}>
                             {formatBalance(data.liquidMinor, currency)}
-                            <Text style={styles.heroSubMuted}> liquid − </Text>
+                            <Text style={styles.heroSubMuted}> {translateUiString('in accounts')}  ·  </Text>
                             <Text style={styles.heroSubDebt}>{formatBalance(data.debtMinor, currency)}</Text>
-                            <Text style={styles.heroSubMuted}> debt</Text>
+                            <Text style={styles.heroSubMuted}> {translateUiString('on cards')}</Text>
                         </Text>
                         {/* Only an explicit `false` is a warning — the pre-FX
                             deployment omits the field entirely and its totals
@@ -406,7 +406,7 @@ export default function NetWorthScreen() {
                     <View style={styles.card}>
                         {!data.historyAvailable ? (
                             <Text style={styles.chartEmpty}>
-                                📊 Net worth history starts today. Check back tomorrow to see how it changes.
+                                {translateUiString('History starts today. Check back tomorrow to see the line move.')}
                             </Text>
                         ) : historyPoints.length === 0 ? (
                             <Text style={styles.chartEmpty}>No history points in this window yet.</Text>
@@ -452,11 +452,11 @@ export default function NetWorthScreen() {
                     {/* Liquid */}
                     <View style={styles.card}>
                         <View style={styles.sectionHead}>
-                            <Text style={styles.sectionTitle}>Cash</Text>
+                            <Text style={styles.sectionTitle}>{translateUiString('Accounts')}</Text>
                             <Text style={styles.sectionSum}>{formatBalance(data.liquidMinor, currency)}</Text>
                         </View>
                         {data.breakdown.liquid.length === 0 ? (
-                            <Text style={styles.emptyRow}>No cash accounts linked</Text>
+                            <Text style={styles.emptyRow}>{translateUiString('No accounts linked yet')}</Text>
                         ) : (
                             data.breakdown.liquid.map((row, idx) => (
                                 <View
@@ -475,11 +475,11 @@ export default function NetWorthScreen() {
                     {/* Debt */}
                     <View style={styles.card}>
                         <View style={styles.sectionHead}>
-                            <Text style={styles.sectionTitle}>Cards</Text>
+                            <Text style={styles.sectionTitle}>{translateUiString('On cards')}</Text>
                             <Text style={[styles.sectionSum, styles.debtSum]}>{formatBalance(data.debtMinor, currency)}</Text>
                         </View>
                         {data.breakdown.debt.length === 0 ? (
-                            <Text style={styles.emptyRow}>No card debt</Text>
+                            <Text style={styles.emptyRow}>{translateUiString('Nothing on cards')}</Text>
                         ) : (
                             data.breakdown.debt.map((row, idx) => {
                                 const fill = utilizationBarColor(row.utilization);
@@ -533,6 +533,7 @@ const styles = StyleSheet.create({
         fontSize: 17,
         fontWeight: '600',
         textAlign: 'center',
+        letterSpacing: -0.2,
     },
     headerRight: {
         flexDirection: 'row',
@@ -541,10 +542,10 @@ const styles = StyleSheet.create({
         justifyContent: 'flex-end',
         minWidth: 130,
     },
-    winPill: { paddingHorizontal: 8, paddingVertical: 6, borderRadius: 999 },
-    winPillOn: { backgroundColor: COLORS.emerald },
-    winPillOff: { backgroundColor: COLORS.surfaceAlt },
-    winPillTxt: { fontSize: 11, fontWeight: '700' },
+    winPill: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 6 },
+    winPillOn: { backgroundColor: COLORS.text },
+    winPillOff: { backgroundColor: 'transparent' },
+    winPillTxt: { fontSize: 12, fontWeight: '500' },
     winPillTxtOn: { color: COLORS.bg },
     winPillTxtOff: { color: COLORS.textMuted },
     fullBleed: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
@@ -576,17 +577,16 @@ const styles = StyleSheet.create({
     inlineRetry: { color: COLORS.emerald, fontWeight: '600', fontSize: 13 },
     card: {
         backgroundColor: COLORS.surface,
-        borderRadius: 16,
-        padding: 16,
+        borderRadius: 14,
+        padding: 18,
         marginBottom: 12,
         borderWidth: StyleSheet.hairlineWidth,
         borderColor: COLORS.border,
     },
-    heroEyebrow: { color: COLORS.textMuted, fontSize: 13, fontWeight: '600', marginBottom: 8 },
-    heroBig: { fontSize: 40, fontWeight: '700', marginBottom: 10 },
-    heroSub: { fontSize: 15, fontWeight: '600', color: COLORS.text },
-    heroSubMuted: { color: COLORS.textMuted, fontWeight: '500' },
-    heroSubDebt: { color: COLORS.textMuted, fontWeight: '600' },
+    heroBig: { fontSize: 36, fontWeight: '600', marginBottom: 8, letterSpacing: -0.8 },
+    heroSub: { fontSize: 14, fontWeight: '500', color: COLORS.text },
+    heroSubMuted: { color: COLORS.textMuted, fontWeight: '400' },
+    heroSubDebt: { color: COLORS.textMuted, fontWeight: '500' },
     fxWarn: {
         color: COLORS.amber,
         fontSize: 12,

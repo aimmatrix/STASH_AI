@@ -85,7 +85,7 @@ interface AmountCandidate {
 }
 
 const DURATION_AFTER_AMOUNT = /^\s*(?:days?|weeks?|months?|years?|instalments?|installments?|payments?|times?|people|members?)\b/i;
-const KNOWN_CURRENCY_SYMBOLS = ['د.إ', 'ر.ع.', 'CA$', '£', '$', '€', '¥', '₹', '₦', '₺'];
+const KNOWN_CURRENCY_SYMBOLS = ['د.إ', 'ر.ع.', 'CA$', 'A$', '£', '$', '€', '¥', '₹', '₦', '₺'];
 
 function hasMismatchedCurrencyMarker(
     question: string,

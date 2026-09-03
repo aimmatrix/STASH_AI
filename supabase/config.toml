@@ -201,6 +201,11 @@ enabled = true
 verify_jwt = false
 entrypoint = "./functions/promo-announce/index.ts"
 
+[functions.promo-announce-email]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/promo-announce-email/index.ts"
+
 [functions.promo-end-reconcile]
 enabled = true
 verify_jwt = false
@@ -494,3 +499,34 @@ entrypoint = "./functions/summer-week-close/index.ts"
 enabled = true
 verify_jwt = true
 entrypoint = "./functions/giveaway/index.ts"
+
+# ── Plaid (Hosted Link) ─────────────────────────────────────────────────────
+# Mints the Hosted Link token for the signed-in user. Normal authenticated
+# call, so the gateway JWT check stays on.
+[functions.plaid-link-token]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/plaid-link-token/index.ts"
+
+# Completes the flow: looks the finished Link session up by link_token, then
+# exchanges + persists. Authenticated — the caller must be the linking user.
+[functions.plaid-exchange]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/plaid-exchange/index.ts"
+
+# Public bounce from Plaid's https completion redirect into stashai://. The
+# bank's browser has no JWT, and this endpoint forwards only opaque status
+# params — no tokens pass through it.
+[functions.plaid-redirect]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/plaid-redirect/index.ts"
+
+# Plaid POSTs directly with no Supabase JWT — auth is the ES256
+# `Plaid-Verification` JWT check inside the function itself (same arrangement
+# as saltedge-callback's Signature header).
+[functions.plaid-webhook]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/plaid-webhook/index.ts"

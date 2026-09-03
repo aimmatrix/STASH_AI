@@ -20,7 +20,6 @@ import { C, RADIUS, MONO, GROUP_WINDOW_MS } from '../../components/chat/chatToke
 import { CascadeCard } from '../../components/CascadeCard';
 import { ComplaintCard } from '../../components/ComplaintCard';
 import ConversationDrawer, { Conversation } from '../../components/ConversationDrawer';
-import { KeyboardDoneBar } from '../../components/KeyboardDoneBar';
 import { GoalBottomSheet } from '../../components/GoalBottomSheet';
 import { SimulationCard } from '../../components/SimulationCard';
 import { AiThinkingDots } from '../../components/animations/AiThinkingDots';
@@ -28,7 +27,9 @@ import { AffordabilitySearching } from '../../components/animations/Affordabilit
 import { VoiceInputButton } from '../../components/VoiceInputButton';
 import { VoicePlaybackButton } from '../../components/VoicePlaybackButton';
 import { useAuth } from '../../context/AuthContext';
-import { safeParseGeminiResponse, scrubAtlasReply } from '../../lib/api/geminiWrapper';
+import { chatHistoryContentFor, envelopeHasStructure, safeParseGeminiResponse, scrubAtlasReply, type ActionProposal } from '../../lib/api/geminiWrapper';
+import { ActionProposalCard, type ProposalGoalRef } from '../../components/chat/ActionProposalCard';
+import { ReplyFeedback } from '../../components/chat/ReplyFeedback';
 import { NEW_CONVERSATION_INACTIVITY_MS, shouldResumeConversation } from '../../lib/chatSession';
 import { AtlasResponse, getAtlasResponse, isAtlasErrorReply } from '../../lib/gemini_v2';
 import { canCreateGoal, canCreatePot, canUseAtlas, canUseSolonCall, getSubscriptionStatus, ensureStashProSync, canCreateNewConversation, formatTimeUntilReset } from '../../lib/subscription';
@@ -75,6 +76,7 @@ import type { AffordabilityResult } from '../../lib/affordability';
 import { getProductSuggestions } from '../../lib/productSuggestions';
 import type { ProductPick } from '../../lib/productSuggestions';
 import { useTranslation } from '../../context/LanguageContext';
+import { useCurrency } from '../../context/CurrencyContext';
 import FindMoneyCard from '../../components/FindMoneyCard';
 import { CoachMarks, type CoachStep } from '../../components/CoachMarks';
 import { findMoney, isFindMoneyEmpty, type FindMoneyResult } from '../../lib/findMoney';
@@ -92,7 +94,6 @@ import { RoastHeatSheet } from '../../components/RoastHeatSheet';
 import type { CashflowSummary } from '../../hooks/useCashflowSummary';
 import type { NetWorthResponse } from '../../hooks/useNetWorth';
 
-const INPUT_ACCESSORY_ID = 'chatInput';
 const ATLAS_INTRO_KEY = 'atlas_intro_shown';
 /** Where a roast was invited from. Only 'chat_chip' is already on a fresh thread. */
 type RoastSource = 'dashboard_popup' | 'chat_retry' | 'chat_chip';
@@ -261,6 +262,21 @@ interface Message {
     checkinAdvice?: CheckinAdvice;
     /** ISO currency of the check-in the advice belongs to (prices are in it). */
     checkinCurrency?: string;
+    /**
+     * A concrete money action Atlas proposed on this reply (log this expense,
+     * create this pot, add to this goal). Client-only and deliberately NOT
+     * persisted: an action offered last Tuesday should not still be sitting
+     * there with a live Confirm button when the thread is reopened.
+     */
+    actionProposal?: ActionProposal | null;
+    /**
+     * The full structured reply for THIS session. `content` now stores plain
+     * text (see saveMessage at the send site), so the cards that used to be
+     * recovered by re-parsing a stored JSON envelope read this instead. Absent
+     * on rows loaded from the DB — those render as plain bubbles, which is the
+     * point: a card is an offer made in the moment, not history.
+     */
+    structured?: AtlasResponse | null;
 }
 
 function detectPlannerIntent(text: string): 'pot' | 'goal' | null {
@@ -401,6 +417,12 @@ function fillTemplate(key: string, vars: Record<string, string>): string {
  * The whole formatted amount rides inside an LTR isolate, the same way
  * DebtSummaryCard wraps formatMoney. Never hand-build symbol + number.
  */
+/**
+ * Cap on clientMetaRef — the client-only meta a reload would otherwise strip.
+ * 50 turns is far more than any reload window needs to re-decorate.
+ */
+const MAX_CLIENT_META_ENTRIES = 50;
+
 function checkinMoney(amount: number, currencyCode: string): string {
     return formatIsolatedAmount('', formatMoneyAnyCurrency(amount, currencyCode));
 }
@@ -574,6 +596,10 @@ const ThinkingLabel = memo(function ThinkingLabel({ labels }: { labels: readonly
 export default function Chat() {
     const { user } = useAuth();
     const { t, language } = useTranslation();
+    // App-wide user currency (profiles.currency_code behind the root provider).
+    // The chat `context` object carries its own copy for the prompt; this is the
+    // fallback for the window before that fetch lands — never a hardcoded 'GBP'.
+    const { currencyCode: userCurrencyCode } = useCurrency();
     const { open: openCamera, cameraElement } = useStashCamera();
     const params = useLocalSearchParams<{
         id?: string;
@@ -856,7 +882,25 @@ export default function Chat() {
     // including the one triggered when executeSend's finally commits a newly
     // created conversation id — would silently strip them from the on-screen
     // objects. Every path that sets messages from DB rows re-applies this map.
-    const clientMetaRef = useRef<Map<string, { roast?: boolean; plannerIntent?: 'pot' | 'goal' }>>(new Map());
+    const clientMetaRef = useRef<Map<string, {
+        roast?: boolean;
+        plannerIntent?: 'pot' | 'goal';
+        actionProposal?: ActionProposal | null;
+        structured?: AtlasResponse | null;
+    }>>(new Map());
+    /**
+     * Hard cap on that map. It is keyed by message id and nothing ever deletes
+     * from it, so a long-lived thread would grow one full envelope per turn for
+     * the life of the screen. Only rows still on screen can be re-decorated
+     * after a reload, and the reveal window is far shorter than 50 turns.
+     */
+    const trimClientMeta = useCallback(() => {
+        const map = clientMetaRef.current;
+        const overflow = map.size - MAX_CLIENT_META_ENTRIES;
+        if (overflow <= 0) return;
+        // Map iterates in insertion order — the first keys are the oldest turns.
+        for (const key of Array.from(map.keys()).slice(0, overflow)) map.delete(key);
+    }, []);
     /**
      * Assistant messages that should render through RevealText's word-by-word
      * path. Only replies that landed during THIS screen session are added, so
@@ -868,6 +912,15 @@ export default function Chat() {
      * and reflow it for no reason.
      */
     const revealIdsRef = useRef<Set<string>>(new Set());
+    /**
+     * id + name for the user's owned AND joined-shared goals.
+     *
+     * Kept OUT of the AI context object on purpose — `context.goals` is
+     * deliberately id-free so row UUIDs never ride into a prompt payload. But
+     * an action proposal names a goal, and writing to it needs its id, so the
+     * ids live here and are resolved locally by exact name.
+     */
+    const [goalRefs, setGoalRefs] = useState<ProposalGoalRef[]>([]);
     const applyClientMeta = useCallback((m: Message): Message => {
         const meta = clientMetaRef.current.get(m.id);
         return meta ? { ...m, ...meta } : m;
@@ -988,9 +1041,12 @@ export default function Chat() {
                         // text-Atlas and voice-Solon never disagree on the goal list.
                         // .eq('user_id') alone would drop shared goals the user
                         // contributes to but doesn't own.
-                        fetchGoalsForAiContext<{ user_id: string; name: string; target_amount: number; current_amount: number; target_date: string | null }>(
+                        // `id` is fetched for the LOCAL goal index only (action
+                        // proposals resolve a goal name to a row); it is stripped
+                        // before the goals reach the AI context below.
+                        fetchGoalsForAiContext<{ id: string; user_id: string; name: string; target_amount: number; current_amount: number; target_date: string | null }>(
                             user.id,
-                            'user_id, name, target_amount, current_amount, target_date',
+                            'id, user_id, name, target_amount, current_amount, target_date',
                         ),
                         supabase
                             .from('obligations')
@@ -1064,6 +1120,11 @@ export default function Chat() {
                     const profile = profileRes.data;
                     const pots = potsRes.data;
                     const goals = goalsRes; // fetchGoalsForAiContext returns rows directly
+                    setGoalRefs(
+                        (goals ?? [])
+                            .filter(g => typeof g.id === 'string' && typeof g.name === 'string')
+                            .map(g => ({ id: g.id, name: g.name })),
+                    );
                     const obligations = obligationsRes.data;
                     const subscriptions = subsRes.data ?? [];
                     const cards = (cardsRes.data ?? []) as Array<{
@@ -2266,7 +2327,16 @@ export default function Chat() {
                 sentenceCount: replyForMetrics ? Math.max(1, terminalPunctuationCount) : 0,
             });
 
-            const savedAssistantMsg = await saveMessage('assistant', JSON.stringify(atlasResponse), convId!);
+            // Plain text for a plain reply; the full envelope whenever the turn
+            // carries a card payload — see chatHistoryContentFor. That keeps a
+            // reloaded thread's simulation/cascade/affordability/complaint/
+            // places cards intact while stopping ordinary chat from storing
+            // (and risking leaking) raw JSON.
+            const savedAssistantMsg = await saveMessage(
+                'assistant',
+                chatHistoryContentFor(atlasResponse),
+                convId!,
+            );
             if (savedAssistantMsg) {
                 const responseText = atlasResponse?.text_reply ?? '';
                 let intent = detectPlannerIntent(responseText);
@@ -2289,11 +2359,29 @@ export default function Chat() {
                 // guard: the reload triggered by committing a newly created
                 // conversation id (finally block below) rebuilds messages from
                 // DB rows, and applyClientMeta is what puts these back on.
-                if (roastTurn || intent) {
+                // The structured payload and any action proposal are client-only
+                // too — `content` is now plain text, so this map is the ONLY
+                // place they survive the reload the finally block triggers.
+                const actionProposal = atlasResponse.action_proposal ?? null;
+                // `atlasResponse` is ALWAYS truthy, so the old `|| atlasResponse`
+                // arm made this branch unconditional and parked a full envelope
+                // for every single turn in a Map that is never pruned. Keep the
+                // envelope only when it carries something a card can render —
+                // the same rule chatHistoryContentFor persists by.
+                // ...plus the reply TYPE when it isn't a plain chat turn: the
+                // affordability spinner at render time keys off `parsed.type`,
+                // and a typed envelope whose *_data hasn't landed yet would
+                // otherwise lose its type the moment the reload fires.
+                const keepStructured =
+                    envelopeHasStructure(atlasResponse) || atlasResponse.type !== 'chat';
+                if (roastTurn || intent || actionProposal || keepStructured) {
                     clientMetaRef.current.set(savedAssistantMsg.id, {
                         ...(roastTurn ? { roast: true } : null),
                         ...(intent ? { plannerIntent: intent } : null),
+                        ...(actionProposal ? { actionProposal } : null),
+                        ...(keepStructured ? { structured: atlasResponse } : null),
                     });
+                    trimClientMeta();
                 }
                 // This reply just arrived, so it gets the word-by-word reveal.
                 // Marked here rather than in render: renderMessage must stay a
@@ -2305,7 +2393,16 @@ export default function Chat() {
                         if (prev.some(m => m.id === savedAssistantMsg.id)) {
                             return prev.map(m => (m.id === savedAssistantMsg.id ? applyClientMeta(m) : m));
                         }
-                        return [{ ...savedAssistantMsg, plannerIntent: intent, roast: roastTurn || undefined }, ...prev];
+                        return [
+                            {
+                                ...savedAssistantMsg,
+                                plannerIntent: intent,
+                                roast: roastTurn || undefined,
+                                actionProposal,
+                                structured: atlasResponse,
+                            },
+                            ...prev,
+                        ];
                     });
                 }
                 if (roastTurn) {
@@ -3536,7 +3633,7 @@ export default function Chat() {
         return (
             <View style={styles.checkinAdviceCard}>
                 {item.checkinAdvice.alternatives.map((alt, i) => {
-                    const code = item.checkinCurrency || context?.currencyCode || 'GBP';
+                    const code = item.checkinCurrency || context?.currencyCode || userCurrencyCode;
                     // A null url is the NORMAL case for a grounded pick
                     // (lib/atlasCheckin strips the expiring Google redirect),
                     // not a reason to drop the link: with a merchant to search,
@@ -3665,11 +3762,17 @@ export default function Chat() {
             );
         }
 
-        let parsed: any = null;
-        try {
-            parsed = safeParseGeminiResponse(item.content);
-        } catch (e) {
-            if (__DEV__) console.warn("Failed to parse atlas response:", e);
+        // This session's structured reply wins; otherwise fall back to parsing
+        // `content`. Both shapes reach here: rows written before this change
+        // hold a JSON envelope, rows written after hold plain text — and
+        // safeParseGeminiResponse returns plain text unchanged.
+        let parsed: any = item.structured ?? null;
+        if (!parsed) {
+            try {
+                parsed = safeParseGeminiResponse(item.content);
+            } catch (e) {
+                if (__DEV__) console.warn("Failed to parse atlas response:", e);
+            }
         }
 
         // What Atlas is proposing, when it can be recovered.
@@ -3855,6 +3958,20 @@ export default function Chat() {
                     renders from the parsed payload, never from the prose. */}
                 {item.findMoney && <FindMoneyCard result={item.findMoney} />}
 
+                {/* Action proposal — Atlas describes a write, the USER performs
+                    it. Same contract as every card above: rendered from the
+                    validated payload, never sniffed out of the prose. */}
+                {item.actionProposal && user && (
+                    <ActionProposalCard
+                        proposal={item.actionProposal}
+                        userId={user.id}
+                        proposalRef={item.id}
+                        currencyCode={context?.currencyCode ?? userCurrencyCode}
+                        goals={goalRefs}
+                        onCompleted={() => { void fetchContext(); }}
+                    />
+                )}
+
                 {/* Roast tail — the roast always ends by offering a budget or
                     cheaper swaps, so the offer gets real buttons instead of
                     asking the user to type it out. */}
@@ -4005,6 +4122,18 @@ export default function Chat() {
                             </Text>
                         </Pressable>
                     </View>
+                )}
+
+                {/* Was this any good? Sits last and quiet — an affordance, not a
+                    survey. `replyRef` is the chat_history row id whenever the
+                    reply was persisted, and the local id for the ephemeral ones
+                    (errors, openers), so a rating always has a stable key. */}
+                {!item.localOnly && (
+                    <ReplyFeedback
+                        surface="atlas_chat"
+                        replyRef={item.id}
+                        replyExcerpt={scrubAtlasReply(parsed?.text_reply || item.content)}
+                    />
                 )}
             </View>
         );
@@ -4416,7 +4545,6 @@ export default function Chat() {
                     maxLength={500}
                     textAlignVertical="center"
                     editable={!sending && !!context && !quotaLocked}
-                    inputAccessoryViewID={INPUT_ACCESSORY_ID}
                     accessible={true}
                     accessibilityLabel="Type a message to Atlas"
                     onFocus={async () => {
@@ -4464,7 +4592,6 @@ export default function Chat() {
                 </View>
             </View>
 
-            <KeyboardDoneBar nativeID={INPUT_ACCESSORY_ID} />
 
             {/* Conversation Drawer */}
             {/* One-time chat-history coach-mark — points at the Menu icon so

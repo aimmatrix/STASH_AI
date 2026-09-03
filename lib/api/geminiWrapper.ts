@@ -1,3 +1,114 @@
+/**
+ * A single, concrete money action the model is PROPOSING the user take. The
+ * server validates the shape before it ever reaches us (see gemini-proxy's
+ * atlas_chat envelope); this module still re-validates every field because a
+ * malformed proposal must degrade to "no card", never to a bad write.
+ *
+ * Nothing here executes anything — the user confirms in
+ * components/chat/ActionProposalCard.tsx, which then calls the app's normal
+ * write paths.
+ */
+export type ActionProposal =
+    | {
+        kind: 'log_transaction';
+        amount: number;
+        type: 'income' | 'expense';
+        description: string;
+        category: string;
+    }
+    | {
+        kind: 'create_pot';
+        name: string;
+        // No target_amount: `pots` has no target column, so the card would be
+        // stating a figure the confirm never writes. The server drops it too.
+        initial_amount: number | null;
+    }
+    | {
+        kind: 'contribute_to_goal';
+        goal_name: string;
+        amount: number;
+    };
+
+/**
+ * The ceiling the server enforces on any proposed amount. A model that emits a
+ * runaway figure must produce NO card, never a card offering to move a million
+ * pounds. Kept identical to gemini-proxy's own bound so client and server can
+ * never disagree about what a valid proposal is.
+ */
+const MAX_PROPOSAL_AMOUNT = 1_000_000;
+/** Server's label cap. Longer strings are rejected outright, not silently cut. */
+const MAX_PROPOSAL_STRING = 80;
+
+/**
+ * The only categories the app's spending views know how to bucket. Anything
+ * else (a model inventing "Coffee") is folded into 'Other' rather than written
+ * as a category that no filter, chart or budget will ever match.
+ */
+const PROPOSAL_CATEGORIES = [
+    'Food', 'Transport', 'Housing', 'Bills', 'Shopping',
+    'Entertainment', 'Health', 'Subscriptions', 'Savings', 'Other',
+] as const;
+
+const asPositiveNumber = (v: unknown): number | null => {
+    const n = typeof v === 'number' ? v : typeof v === 'string' ? Number(v) : NaN;
+    if (!Number.isFinite(n)) return null;
+    return n > 0 && n <= MAX_PROPOSAL_AMOUNT ? n : null;
+};
+
+const asNonEmptyString = (v: unknown): string | null => {
+    if (typeof v !== 'string') return null;
+    const s = v.trim();
+    if (s.length === 0 || s.length > MAX_PROPOSAL_STRING) return null;
+    return s;
+};
+
+/** Snap a proposed category onto the known list; unknown → 'Other'. */
+const asProposalCategory = (v: unknown): string => {
+    if (typeof v !== 'string') return 'Other';
+    const wanted = v.trim().toLowerCase();
+    return PROPOSAL_CATEGORIES.find((c) => c.toLowerCase() === wanted) ?? 'Other';
+};
+
+/**
+ * Validate an `action_proposal` field off the envelope. Returns null for
+ * anything that isn't a complete, well-formed proposal — a missing amount, an
+ * unknown kind, a negative figure, an empty label. Callers render the card
+ * only for a non-null result, so "null" is always the safe outcome.
+ */
+export function parseActionProposal(raw: unknown): ActionProposal | null {
+    if (!raw || typeof raw !== 'object') return null;
+    const p = raw as Record<string, unknown>;
+    switch (p.kind) {
+        case 'log_transaction': {
+            const amount = asPositiveNumber(p.amount);
+            const description = asNonEmptyString(p.description);
+            // An unknown category degrades to 'Other'; an unknown TYPE cannot
+            // degrade — it decides the sign of the write — so it kills the card.
+            const category = asProposalCategory(p.category);
+            const type = p.type === 'income' ? 'income' : p.type === 'expense' ? 'expense' : null;
+            if (amount === null || !description || !type) return null;
+            return { kind: 'log_transaction', amount, type, description, category };
+        }
+        case 'create_pot': {
+            const name = asNonEmptyString(p.name);
+            if (!name) return null;
+            return {
+                kind: 'create_pot',
+                name,
+                initial_amount: p.initial_amount == null ? null : asPositiveNumber(p.initial_amount),
+            };
+        }
+        case 'contribute_to_goal': {
+            const goal_name = asNonEmptyString(p.goal_name);
+            const amount = asPositiveNumber(p.amount);
+            if (!goal_name || amount === null) return null;
+            return { kind: 'contribute_to_goal', goal_name, amount };
+        }
+        default:
+            return null;
+    }
+}
+
 interface AtlasResponse {
     type: 'chat' | 'simulation';
     text_reply: string;
@@ -9,6 +120,8 @@ interface AtlasResponse {
         fund_name: string;
         suggested_action: string;
     } | null;
+    /** A concrete money action the user can confirm. null when nothing was proposed. */
+    action_proposal?: ActionProposal | null;
 }
 
 /**
@@ -112,6 +225,80 @@ const _scrubCache = new Map<string, string>();
 export const scrubAtlasReply = (text: string): string =>
     memoByString(_scrubCache, text, () => stripJsonEnvelope(text));
 
+/**
+ * The friendly stand-in shown when a reply sanitises down to nothing. Lives
+ * here because lib/gemini_v2.ts returns it too — this module is the single
+ * envelope parser/sanitiser for the whole app.
+ */
+export const ATLAS_SNAG_FALLBACK = "I hit a snag \u2014 try that again?";
+
+/**
+ * Canonical reply sanitiser. `scrubAtlasReply` is the render-site clamp (pure
+ * scrub, returns '' for empty); this is the CALL-site version used by
+ * lib/gemini_v2.ts: same scrub, plus the anti-garbage 4000-char bound and the
+ * friendly fallback when nothing survives.
+ *
+ * 4000, not 800/2000: tighter caps silently cut long legitimate replies
+ * (level-4 roasts run 900-1100+ chars) mid-word.
+ */
+export function sanitizeReplyText(raw: string): string {
+    if (!raw) return ATLAS_SNAG_FALLBACK;
+    const clean = scrubAtlasReply(raw).slice(0, 4000).trim();
+    return clean.length > 0 ? clean : ATLAS_SNAG_FALLBACK;
+}
+
+/**
+ * What to persist in `chat_history.content` for an assistant reply.
+ *
+ * Two competing needs. Storing the raw JSON envelope made every reader
+ * responsible for unwrapping it, and any reader that forgot leaked structure at
+ * the user. Storing bare text threw away the payload the simulation / cascade /
+ * affordability / complaint / places cards are rebuilt from on reload, silently
+ * downgrading an old thread to plain bubbles.
+ *
+ * So: a reply that carries a structured payload keeps its envelope (the card
+ * survives), and a plain conversational reply — every other turn, the vast
+ * majority — is stored as exactly what Atlas said. Readers stay tolerant of
+ * both shapes via safeParseGeminiResponse, which passes plain text through
+ * unchanged.
+ */
+export interface StructuredEnvelope {
+    type?: string;
+    text_reply?: string;
+    simulation_data?: unknown;
+    cascade_data?: unknown;
+    affordability_data?: unknown;
+    complaint_data?: unknown;
+    places_data?: unknown;
+    action_proposal?: unknown;
+}
+
+/**
+ * True when the envelope carries something a CARD could render. The single
+ * definition of "worth keeping the whole envelope for" — chatHistoryContentFor
+ * uses it to decide what to persist, and the chat screen uses it to decide
+ * whether an envelope is worth holding in its client-only meta map. Two copies
+ * of this rule would eventually disagree about which replies survive a reload.
+ */
+export function envelopeHasStructure(envelope: StructuredEnvelope | null | undefined): boolean {
+    if (!envelope) return false;
+    return envelope.simulation_data != null
+        || envelope.cascade_data != null
+        || envelope.affordability_data != null
+        || envelope.complaint_data != null
+        || envelope.places_data != null
+        || envelope.action_proposal != null;
+}
+
+export function chatHistoryContentFor(envelope: StructuredEnvelope): string {
+    if (envelopeHasStructure(envelope)) return JSON.stringify(envelope);
+    const text = typeof envelope.text_reply === 'string' ? envelope.text_reply : '';
+    // A non-chat type with no payload has nothing a card could render, but the
+    // envelope is still the honest record of what the server said.
+    if (!text) return JSON.stringify(envelope);
+    return text;
+}
+
 const _parseCache = new Map<string, AtlasResponse>();
 export const safeParseGeminiResponse = (rawResponse: string): AtlasResponse =>
     memoByString(_parseCache, rawResponse, () => computeSafeParse(rawResponse));
@@ -128,6 +315,7 @@ const computeSafeParse = (rawResponse: string): AtlasResponse => {
             type: 'chat',
             text_reply: stripJsonEnvelope(rawResponse),
             simulation_data: null,
+            action_proposal: null,
         };
     }
 
@@ -145,6 +333,7 @@ const computeSafeParse = (rawResponse: string): AtlasResponse => {
                 type: 'chat',
                 text_reply: stripJsonEnvelope(String(parsed.text_reply || parsed.text || rawResponse)),
                 simulation_data: null,
+                action_proposal: parseActionProposal(parsed.action_proposal),
             };
         }
 
@@ -153,6 +342,9 @@ const computeSafeParse = (rawResponse: string): AtlasResponse => {
         return {
             ...(parsed as AtlasResponse),
             text_reply: stripJsonEnvelope(String(parsed.text_reply)),
+            // Re-validated rather than spread through: a malformed proposal must
+            // degrade to "no card", never reach a write path half-formed.
+            action_proposal: parseActionProposal(parsed.action_proposal),
         };
     } catch (error) {
         if (__DEV__) console.warn("Atlas failed to parse JSON, falling back to plain text:", error);
@@ -165,6 +357,7 @@ const computeSafeParse = (rawResponse: string): AtlasResponse => {
             // lib/gemini_v2.ts::sanitizeReplyText.
             text_reply: cleaned.length > 0 ? cleaned.slice(0, 4000) : rawResponse,
             simulation_data: null,
+            action_proposal: null,
         };
     }
 };

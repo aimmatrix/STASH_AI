@@ -14,6 +14,9 @@ import { Analytics } from '../lib/analytics';
 import { DEMO_AI_INSIGHT, USE_DEMO_DATA } from '../lib/demoData';
 import { hasSeenNudge, markNudgeSeen, NUDGE_KEYS } from '../lib/featureNudges';
 import { getFinancialAdvice, isGeminiClientErrorText } from '../lib/gemini_v2';
+import { buildFirstImpressionPrompt, buildStandardPrompt } from '../lib/aiWhisperPrompt';
+import { scrubAtlasReply } from '../lib/api/geminiWrapper';
+import { ReplyFeedback } from './chat/ReplyFeedback';
 import { ensureStashProSync, getSubscriptionStatus } from '../lib/subscription';
 import { ProPaywallModal } from './ProPaywallModal';
 import { useLanguage } from '../context/LanguageContext';
@@ -32,6 +35,13 @@ interface BudgetInsightCardProps {
     primaryIntent?: string;
     userId?: string;
     onPress?: () => void;
+}
+
+// Stable per-reply id for thumbs feedback (the card has no server row id).
+function whisperReplyRef(text: string): string {
+    let h = 5381;
+    for (let i = 0; i < text.length; i++) h = ((h << 5) + h + text.charCodeAt(i)) | 0;
+    return (h >>> 0).toString(36);
 }
 
 const INSIGHT_STORAGE_KEY = 'budget_insight_cache_v2';
@@ -336,13 +346,6 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
             const { isPro } = await getSubscriptionStatus({ forceSync: forceRefetch });
             setIsProUser(isPro);
 
-            // Determine time of day (used only for prompt context; no longer
-            // drives the Pro cache key so refresh always generates fresh content)
-            const hour = new Date().getHours();
-            let timeOfDay = 'Day';
-            if (hour < 12) timeOfDay = 'Morning';
-            else if (hour >= 18) timeOfDay = 'Evening';
-
             // Weekly figure from the monthly budget (true weeks-per-month, not /4).
             // NOTE: profiles.monthly_budget INCLUDES bills, so the "% used" pace
             // built on this is an upper bound on discretionary headroom.
@@ -484,62 +487,30 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
             // First-impression whisper only for brand-new users with a real onboarding goal
             // and no spending yet. Pro users (and anyone with transactions) get spending insights.
             if (meaningfulIntent && !spendingData && !isPro) {
-                contextToUse = `User joined with the goal "${primaryIntent}" and a weekly limit of ${formatMoney(weeklyAllowance, currencyCode as CurrencyCode)}.`;
-                prompt = `
-                            Act as a minimalist financial coach.
-                            The user just joined Stash AI.
-                            Context: ${contextToUse}
-
-                            Task: Write a short, natural first-impression whisper.
-                            Guidelines:
-                            1. Reference their specific goal ("${primaryIntent}") and weekly allowance.
-                            2. Sound encouraging but grounded — no hype or generic pep talk.
-                            3. Keep it to one or two short sentences, 35 words max.
-                        `;
+                const built = buildFirstImpressionPrompt({
+                    primaryIntent: primaryIntent || '',
+                    weeklyAllowance,
+                    currencyCode,
+                });
+                contextToUse = built.context;
+                prompt = built.prompt;
             } else {
                 // STANDARD LOGIC
-                const lockedLine = totalLocked > 0
-                    ? `\n                            - Locked away in savings pots: ${formatMoney(totalLocked, currencyCode as CurrencyCode)}`
-                    : '';
-                const context = `
-                            Role: Minimalist Auditor & Goal Coach
-
-                            Context:
-                            - Weekly Total Limit: ${formatMoney(weeklyAllowance, currencyCode as CurrencyCode)}
-                            - Total Spent This Week: ${formatMoney(weeklySpending, currencyCode as CurrencyCode)} (${weekProgress.toFixed(0)}% used)
-                            - Safe to spend this week: ${formatMoney(safeToSpend, currencyCode as CurrencyCode)}${lockedLine}
-                            - Current Day: ${dayOfWeek}
-                            - Time of Day: ${timeOfDay}
-                            
-                            Category Budgets Breakdown:
-                            ${categoryBreakdown}
-                            
-                            ${goalsContext}
-                        `;
-
-                contextToUse = context;
-
-                const recentSpendLines = recentTransactions
-                    .filter(t => t.description !== 'Starting Balance')
-                    .slice(0, 5)
-                    .map(t => `- ${t.description}: ${formatMoney(Math.abs(t.amount), currencyCode as CurrencyCode)}`)
-                    .join('\n');
-
-                if (recentSpendLines) {
-                    contextToUse += `\n\nRecent transactions:\n${recentSpendLines}`;
-                }
-
-                prompt = `
-                            Act as a minimalist spending analyst and goal coach. You have the user's weekly spending and savings goals above.
-                            
-                            Instructions:
-                            1. Lead with a concrete insight about THIS user's spending — category pace, recent purchases, or budget headroom. Do not give generic onboarding advice.
-                            2. If a specific category is >80% spent and it is mid-week (Wed-Fri), call it out specifically.
-                            3. If they are well under budget, suggest moving the surplus to a "Pot" or towards their HIGHEST-PRIORITY unfinished goal (the first one listed). Never suggest putting money towards, or chase them about, a LOW-priority goal.
-                            4. If the user has savings goals with deadlines, occasionally give a practical tip on how much to save per week to hit their target on time.
-                            5. A little wit is fine only when it comes naturally.
-                            6. Use the user's currency symbol (${currencySymbol}).
-                        `;
+                const built = buildStandardPrompt({
+                    weeklyAllowance,
+                    weeklySpending,
+                    weekProgress,
+                    safeToSpend,
+                    totalLocked,
+                    dayOfWeek,
+                    categoryBreakdown,
+                    goalsContext,
+                    recentTransactions,
+                    currencySymbol,
+                    currencyCode,
+                });
+                contextToUse = built.context;
+                prompt = built.prompt;
             }
 
             // Call Gemini with a 15-second timeout
@@ -561,7 +532,9 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                 return;
             }
 
-            await AsyncStorage.setItem(cacheKey, response);
+            const scrubbedResponse = scrubAtlasReply(response);
+
+            await AsyncStorage.setItem(cacheKey, scrubbedResponse);
             void pruneWhisperCacheKeys(cacheKey);
             if (forceRefetch && isPro) {
                 lastForceRefreshRef.current = Date.now();
@@ -575,7 +548,7 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
 
             setFetchFailed(false);
             setShowUpgradePrompt(false);
-            setInsight(response);
+            setInsight(scrubbedResponse);
         } catch (err: any) {
             // Fail silently to avoid spamming console with 429 errors
             const isTimeout = err?.message === 'TIMEOUT';
@@ -659,6 +632,14 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
                     {insight != null ? translateUiString(insight) : insight}
                 </Animated.Text>
             )}
+
+            {insight && !fetchFailed && !showUpgradePrompt && !loading ? (
+                <ReplyFeedback
+                    surface="ai_whisper"
+                    replyRef={`whisper:${whisperReplyRef(insight)}`}
+                    replyExcerpt={insight}
+                />
+            ) : null}
 
             {showFooter ? (
                 <View style={styles.footer}>

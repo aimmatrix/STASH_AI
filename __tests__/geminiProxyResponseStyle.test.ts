@@ -17,12 +17,9 @@ const assistantSource = fs.readFileSync(
     path.join(process.cwd(), 'app/assistant/[id].tsx'),
     'utf8',
 );
+// The AI Whisper prompts moved out of the component into lib/aiWhisperPrompt.ts.
 const whisperSource = fs.readFileSync(
-    path.join(process.cwd(), 'components/AIWhisper.tsx'),
-    'utf8',
-);
-const ukTaxChatSource = fs.readFileSync(
-    path.join(process.cwd(), 'app/uk-tax-chat.tsx'),
+    path.join(process.cwd(), 'lib/aiWhisperPrompt.ts'),
     'utf8',
 );
 const regionTaxChatSource = fs.readFileSync(
@@ -129,7 +126,8 @@ describe('conversational AI response style', () => {
         expect(whisperSource).not.toContain('End with a motivating emoji');
         expect(whisperSource).not.toContain('exactly ONE witty sentence');
 
-        expect(ukTaxChatSource).toContain("I'll keep it plain and link the official HMRC source");
+        // app/region-tax-chat.tsx is the single tax chat screen for every region
+        // including the UK — the bespoke app/uk-tax-chat.tsx was deleted.
         expect(regionTaxChatSource).toContain("I'll keep it plain and cite the official");
     });
 

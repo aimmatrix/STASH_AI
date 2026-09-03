@@ -46,9 +46,7 @@ import { supabase } from '../lib/supabase';
 import { Analytics } from '../lib/analytics';
 import { useFeatureNudge } from '../hooks/useFeatureNudge';
 import { FeatureNudgeCard } from './FeatureNudgeCard';
-import { KeyboardDoneBar } from './KeyboardDoneBar';
 
-const INPUT_ACCESSORY_ID = 'subCarouselInputs';
 
 interface SubscriptionCarouselProps {
     currencySymbol: string;
@@ -787,7 +785,6 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                                         onChangeText={setEditMerchant}
                                         placeholder="e.g. Netflix"
                                         placeholderTextColor="#4B5563"
-                                        inputAccessoryViewID={INPUT_ACCESSORY_ID}
                                     />
 
                                     <Text style={styles.addLabel}>Amount</Text>
@@ -807,7 +804,6 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                                             keyboardType="decimal-pad"
                                             placeholder="0.00"
                                             placeholderTextColor="#4B5563"
-                                            inputAccessoryViewID={INPUT_ACCESSORY_ID}
                                         />
                                     </View>
 
@@ -1017,7 +1013,6 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                                         placeholder="e.g. Netflix"
                                         placeholderTextColor="#4B5563"
                                         autoFocus
-                                        inputAccessoryViewID={INPUT_ACCESSORY_ID}
                                     />
 
                                     <Text style={styles.addLabel}>{addIsBnpl ? translateUiString('Amount per payment') : 'Amount'}</Text>
@@ -1030,7 +1025,6 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                                             keyboardType="decimal-pad"
                                             placeholder="0.00"
                                             placeholderTextColor="#4B5563"
-                                            inputAccessoryViewID={INPUT_ACCESSORY_ID}
                                         />
                                     </View>
 
@@ -1202,7 +1196,6 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                                                     value={addBnplProvider}
                                                     onChangeText={setAddBnplProvider}
                                                     returnKeyType="next"
-                                                    inputAccessoryViewID={INPUT_ACCESSORY_ID}
                                                     maxLength={40}
                                                 />
                                                 <TextInput
@@ -1213,7 +1206,6 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                                                     onChangeText={(t) => setAddBnplInstallments(t.replace(/[^0-9]/g, ''))}
                                                     keyboardType="number-pad"
                                                     returnKeyType="done"
-                                                    inputAccessoryViewID={INPUT_ACCESSORY_ID}
                                                     maxLength={3}
                                                 />
                                                 {(() => {
@@ -1236,7 +1228,6 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                                                                 onChangeText={setAddBnplTotal}
                                                                 keyboardType="decimal-pad"
                                                                 returnKeyType="done"
-                                                                inputAccessoryViewID={INPUT_ACCESSORY_ID}
                                                             />
                                                             {ready ? (
                                                                 <>
@@ -1286,7 +1277,6 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                     )}
                 </View>
             </Modal>
-            <KeyboardDoneBar nativeID={INPUT_ACCESSORY_ID} />
         </View>
     );
 }

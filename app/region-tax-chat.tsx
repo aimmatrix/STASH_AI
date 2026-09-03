@@ -11,6 +11,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { ProGate } from '../components/ProGate';
 import { useProStatus } from '../context/ProStatusContext';
 import { useRegionTax } from '../hooks/useRegionTax';
+import { TAX_CHAT_CODES, resolveTaxChatModel, taxChatModelFor } from '../lib/tax/regions/registry';
 import { readRegionTaxChatContext } from '../lib/tax/regions/chatContext';
 import {
     getRegionTaxChatResponse,
@@ -33,27 +34,79 @@ function openCitation(url: string) {
 
 export default function RegionTaxChatScreen() {
     const router = useRouter();
-    const { viewerIsPro } = useProStatus();
-    const { jurisdiction } = useRegionTax();
+    const { viewerIsPro, proStatusLoading } = useProStatus();
+    const { jurisdiction, regionResolved } = useRegionTax();
+    const params = useLocalSearchParams<{ regionCode?: string }>();
+
+    // An explicit regionCode (handed over by RegionTaxAiButton on a calculator
+    // screen) wins over the profile-resolved region: a user reading the UK
+    // calculator must not land in a chat answering for their profile's country.
+    // Anything not in TAX_CHAT_CODES is ignored rather than trusted.
+    const routeModel = useMemo((): RegionTaxModel | null => {
+        const raw = typeof params.regionCode === 'string' ? params.regionCode.trim().toUpperCase() : '';
+        if (!raw || !TAX_CHAT_CODES.has(raw)) return null;
+        return resolveTaxChatModel(raw);
+    }, [params.regionCode]);
+
+    const onBack = useCallback(() => router.back(), [router]);
+
+    // viewerIsPro reads `false` while entitlement is still loading — showing the
+    // paywall then would flash the lock at a paying subscriber. Wait for it.
+    if (proStatusLoading) {
+        return <LoadingState onBack={onBack} />;
+    }
 
     // The AI tax assistant is a Stash Pro feature. This screen is reachable via
     // deep link, so gate it here too (server enforces as well) — render the lock
     // instead of the chat so RegionTaxChat (which fetches) never mounts and no
     // message is ever sent for a free user.
     if (!viewerIsPro) {
-        return <LockedState onBack={() => router.back()} />;
+        return <LockedState onBack={onBack} />;
     }
 
-    // Only single-country and Europe jurisdictions carry a model. UK has its own
-    // bespoke screen (app/uk-tax-chat.tsx); unsupported regions get nothing.
-    const model: RegionTaxModel | null =
-        jurisdiction.kind === 'single' || jurisdiction.kind === 'europe' ? jurisdiction.model : null;
+    // On a cold start / deep link the profile has not landed yet, so the region
+    // resolves to null → 'unsupported' and sticks. Only render a verdict once the
+    // region is actually resolved (a route-supplied region needs no profile).
+    if (!routeModel && !regionResolved) {
+        return <LoadingState onBack={onBack} />;
+    }
+
+    // This is now the ONLY tax chat screen. Single-country and Europe jurisdictions
+    // use their own model; the UK maps onto GB_CHAT_MODEL (the UK take-home maths
+    // still lives in the bespoke calculator). Unsupported regions get nothing.
+    const model: RegionTaxModel | null = routeModel ?? taxChatModelFor(jurisdiction);
 
     if (!model) {
-        return <UnavailableState onBack={() => router.back()} />;
+        return <UnavailableState onBack={onBack} />;
     }
 
-    return <RegionTaxChat model={model} onBack={() => router.back()} />;
+    return <RegionTaxChat model={model} onBack={onBack} />;
+}
+
+/** Neutral waiting state — entitlement or region still resolving. */
+function LoadingState({ onBack }: { onBack: () => void }) {
+    return (
+        <SafeAreaView style={styles.safeArea} edges={['top']}>
+            <Stack.Screen options={{ headerShown: false }} />
+            <View style={styles.header}>
+                <Pressable
+                    onPress={onBack}
+                    style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Go back"
+                >
+                    <ArrowLeft size={20} color="#E5E7EB" />
+                </Pressable>
+                <View style={styles.headerCopy}>
+                    <Text style={styles.eyebrow}>Tax guidance</Text>
+                    <Text style={styles.title}>Tax AI Assistant</Text>
+                </View>
+            </View>
+            <View style={styles.unavailableBody}>
+                <ActivityIndicator size="small" color="#10B981" />
+            </View>
+        </SafeAreaView>
+    );
 }
 
 function LockedState({ onBack }: { onBack: () => void }) {
@@ -109,10 +162,10 @@ function UnavailableState({ onBack }: { onBack: () => void }) {
 
 function RegionTaxChat({ model, onBack }: { model: RegionTaxModel; onBack: () => void }) {
     const insets = useSafeAreaInsets();
-    const params = useLocalSearchParams<{ context?: string }>();
-    const [calculatorContext, setCalculatorContext] = useState<string | undefined>(
-        typeof params.context === 'string' ? params.context : undefined,
-    );
+    // The calculator context is handed over through AsyncStorage
+    // (persistRegionTaxChatContext), never a route param — it can be long enough
+    // to be unsafe in a URL and it must survive a cold start of this screen.
+    const [calculatorContext, setCalculatorContext] = useState<string | undefined>(undefined);
 
     useEffect(() => {
         let active = true;

@@ -20,6 +20,7 @@
 //     incomeTaxOverride — the standard above_allowance path is correct here.
 
 import type { RegionTaxModel } from '../types';
+import { regionCitations } from '../citations';
 
 // 2026 federal Basic Personal Amount: max $16,452 to net income $181,440, then withdrawn
 // linearly to the $14,829 floor at $258,482. (BPA_MAX - BPA_FLOOR) / (HI - LO) per-unit.
@@ -90,64 +91,7 @@ export const CA_TAX: RegionTaxModel = {
       note: 'Employee EI premium $1.63 per $100 (1.63%) of insurable earnings up to the 2026 maximum insurable earnings of $68,900. Max annual employee premium $1,123.07. Quebec differs ($1.30 per $100 due to the QPIP reduction) — not modelled.',
     },
   ],
-  citations: [
-    {
-      id: 'federal_income_tax_rates',
-      title: 'Tax rates and income brackets for individuals — Canada.ca (CRA)',
-      url: 'https://www.canada.ca/en/revenue-agency/services/tax/individuals/frequently-asked-questions-individuals/canadian-income-tax-rates-individuals-current-previous-years.html',
-      section: 'Federal tax rates for 2026',
-      summary:
-        '2026 federal marginal rates: 14% on first $58,523; 20.5% on $58,523–$117,045; 26% on $117,045–$181,440; 29% on $181,440–$258,482; 33% above $258,482. Lowest rate reduced to 14% effective 1 Jan 2026; thresholds indexed 2.0%.',
-    },
-    {
-      id: 'payroll_deductions_formulas_t4127',
-      title: 'Payroll Deductions Formulas (T4127) — 122nd Edition, effective 1 January 2026 — Canada.ca (CRA)',
-      url: 'https://www.canada.ca/en/revenue-agency/services/forms-publications/payroll/t4127-payroll-deductions-formulas/t4127-jan/t4127-jan-payroll-deductions-formulas-computer-programs.html',
-      section: 'Federal rates and thresholds; Basic Personal Amount (BPAF)',
-      summary:
-        'Confirms the 2026 federal bracket thresholds/rates and the federal Basic Personal Amount: maximum $16,452, minimum $14,829, reduced over net income $181,440–$258,482 (federal indexing factor 2.0%).',
-    },
-    {
-      id: 'basic_personal_amount',
-      title: 'Basic Personal Amount 2026 / TD1 Personal Tax Credits Return — Canada.ca (CRA)',
-      url: 'https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/income-tax/reducing-remuneration-subject-income-tax.html',
-      section: 'Federal Basic Personal Amount for 2026',
-      summary:
-        '2026 federal BPA: full $16,452 for net income up to $181,440, reduced to a $14,829 floor at net income of $258,482 and above. Claimed as a non-refundable credit at the 14% rate.',
-    },
-    {
-      id: 'cpp_contribution_rates',
-      title: 'CPP contribution rates, maximums and exemptions — Canada.ca (CRA)',
-      url: 'https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/canada-pension-plan-cpp/cpp-contribution-rates-maximums-exemptions.html',
-      section: '2026 CPP rates and maximums',
-      summary:
-        '2026 base CPP employee rate 5.95%; basic exemption $3,500; YMPE $74,600; maximum employee contribution $4,230.45 (employer matches; self-employed 11.90%).',
-    },
-    {
-      id: 'cpp2_contribution_rates',
-      title: 'Second additional CPP (CPP2) contribution rates and maximums — Canada.ca (CRA)',
-      url: 'https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/calculating-deductions/making-deductions/second-additional-cpp-contribution-rates-maximums.html',
-      section: '2026 CPP2 rates and maximums',
-      summary:
-        '2026 CPP2 employee rate 4% on earnings between the YMPE ($74,600) and the YAMPE second ceiling ($85,000); maximum employee CPP2 contribution $416.00.',
-    },
-    {
-      id: 'ei_premium_rates',
-      title: 'EI premium rates and maximums — Canada.ca (CRA)',
-      url: 'https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/employment-insurance-ei/ei-premium-rates-maximums.html',
-      section: '2026 EI rates and maximum insurable earnings',
-      summary:
-        '2026 EI employee premium $1.63 per $100 (1.63%); maximum insurable earnings $68,900; maximum annual employee premium $1,123.07. Quebec employee rate $1.30 per $100 (QPIP).',
-    },
-    {
-      id: 'ei_max_insurable_earnings_notice',
-      title: 'EI — Important notice about maximum insurable earnings for 2026 — Canada.ca (ESDC/CEIC)',
-      url: 'https://www.canada.ca/en/employment-social-development/programs/ei/ei-list/ei-employers/premium-reduction-program/2026-maximum-insurable-earnings.html',
-      section: '2026 Maximum Insurable Earnings',
-      summary:
-        'CEIC set the 2026 maximum insurable earnings at $68,900 (up from $65,700 in 2025) and the employee premium rate at $1.63 per $100 of insurable earnings.',
-    },
-  ],
+  citations: regionCitations('CA'),
   disclaimers: [
     {
       id: 'federal_only',

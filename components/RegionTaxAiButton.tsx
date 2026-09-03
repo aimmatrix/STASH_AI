@@ -5,12 +5,20 @@ import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { useProStatus } from '../context/ProStatusContext';
 import { persistRegionTaxChatContext } from '../lib/tax/regions/chatContext';
+import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 
 type RegionTaxAiButtonProps = {
     onPress?: () => void;
     calculatorContext?: string;
     compact?: boolean;
     regionName?: string;
+    /**
+     * ISO code of the region this calculator is for (e.g. 'GB'). When set it is
+     * handed to the chat screen as a search param so the conversation opens on
+     * the SAME region the user was calculating in, rather than whatever the
+     * profile resolves to. Omitted → the screen keeps its profile-based default.
+     */
+    regionCode?: string;
 };
 
 export function RegionTaxAiButton({
@@ -18,6 +26,7 @@ export function RegionTaxAiButton({
     calculatorContext,
     compact = false,
     regionName,
+    regionCode,
 }: RegionTaxAiButtonProps) {
     const router = useRouter();
     const { viewerIsPro, proStatusLoading, openPaywall } = useProStatus();
@@ -25,9 +34,33 @@ export function RegionTaxAiButton({
     // resolved false may show the lock or open the paywall.
     const lockedForViewer = !viewerIsPro && !proStatusLoading;
 
+    // Source-keyed i18n: a template literal can never match a translation key,
+    // so every label is a FIXED English source string translated first, with the
+    // region name (user/route data, not UI copy) substituted afterwards. Each
+    // string therefore has a region and a no-region variant.
     const region = regionName?.trim() || '';
-    const askLabel = `Ask ${region || 'Tax'} AI`;
-    const subtitle = `Any ${region ? `${region} ` : ''}tax question · official government guidance`;
+    const askLabel = region
+        ? fillTokens(translateUiString('Ask {region} AI'), { '{region}': region })
+        : translateUiString('Ask Tax AI');
+    const subtitle = region
+        ? fillTokens(translateUiString('Any {region} tax question · published tax guidance'), {
+              '{region}': region,
+          })
+        : translateUiString('Any tax question · published tax guidance');
+    const accessibilityLabel = region
+        ? fillTokens(
+              translateUiString(
+                  lockedForViewer
+                      ? 'Ask the {region} tax AI assistant — unlock with Stash Pro'
+                      : 'Ask the {region} tax AI assistant',
+              ),
+              { '{region}': region },
+          )
+        : translateUiString(
+              lockedForViewer
+                  ? 'Ask the tax AI assistant — unlock with Stash Pro'
+                  : 'Ask the tax AI assistant',
+          );
 
     const handlePress = () => {
         // The AI tax assistant is a Stash Pro feature — the calculator above
@@ -48,7 +81,14 @@ export function RegionTaxAiButton({
         void persistRegionTaxChatContext(calculatorContext)
             .catch(() => undefined)
             .finally(() => {
-                router.push('/region-tax-chat');
+                // The calculator's own region wins over the profile-resolved
+                // one — a user on the UK calculator must not land in a chat
+                // answering for their profile's region.
+                router.push(
+                    regionCode
+                        ? { pathname: '/region-tax-chat', params: { regionCode } }
+                        : '/region-tax-chat',
+                );
             });
     };
 
@@ -58,13 +98,7 @@ export function RegionTaxAiButton({
                 onPress={handlePress}
                 style={({ pressed }) => [styles.hitArea, pressed && styles.pressed]}
                 accessibilityRole="button"
-                accessibilityLabel={
-                    lockedForViewer
-                        ? `Ask ${region || ''} tax AI assistant — unlock with Stash Pro`
-                              .replace(/\s+/g, ' ')
-                              .trim()
-                        : `Ask ${region || ''} tax AI assistant`.replace(/\s+/g, ' ').trim()
-                }
+                accessibilityLabel={accessibilityLabel}
             >
                 <View style={[styles.button, compact && styles.buttonCompact]} collapsable={false}>
                     <View style={styles.row} collapsable={false}>
@@ -90,7 +124,7 @@ export function RegionTaxAiButton({
                         {lockedForViewer ? (
                             <View style={styles.proLock} collapsable={false}>
                                 <Crown size={12} color="#FBBF24" fill="#FBBF24" />
-                                <Text style={styles.proLockLabel}>Pro</Text>
+                                <Text style={styles.proLockLabel}>{translateUiString('Pro')}</Text>
                             </View>
                         ) : null}
                     </View>
@@ -99,7 +133,11 @@ export function RegionTaxAiButton({
 
             {!compact ? (
                 <Text style={styles.helper}>
-                    Guidance based on official government documentation — not personalised tax advice.
+                    {/* "official government documentation" over-claimed: the NG/AE/TR/OM
+                        references are PwC/EY/KPMG/law-firm summaries, not government pages. */}
+                    {translateUiString(
+                        'Guidance grounded in published tax sources — not personalised tax advice.',
+                    )}
                 </Text>
             ) : null}
         </View>

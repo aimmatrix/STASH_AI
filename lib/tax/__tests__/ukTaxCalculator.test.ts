@@ -17,7 +17,7 @@ function employed(grossPounds: number) {
   });
 }
 
-describe('ukTaxCalculator 2025/26', () => {
+describe('ukTaxCalculator 2026/27', () => {
   describe('money helpers', () => {
     it('converts and formats pence at the UI boundary', () => {
       expect(poundsToPence(30000.456)).toBe(3_000_046);
@@ -91,9 +91,11 @@ describe('ukTaxCalculator 2025/26', () => {
 
   describe('student loans', () => {
     it.each([
-      { plan: 'plan1' as const, income: 30_000, threshold: 26_065, expected: 354.15 },
-      { plan: 'plan2' as const, income: 30_000, threshold: 28_470, expected: 137.70 },
-      { plan: 'plan4' as const, income: 33_000, threshold: 32_745, expected: 22.95 },
+      // 2026/27 thresholds (gov.uk rates-and-thresholds-for-employers-2026-to-2027).
+      { plan: 'plan1' as const, income: 30_000, threshold: 26_900, expected: 279 },
+      { plan: 'plan2' as const, income: 30_000, threshold: 29_385, expected: 55.35 },
+      // £33,000 now sits BELOW the Plan 4 threshold, so this vector moved up.
+      { plan: 'plan4' as const, income: 35_000, threshold: 33_795, expected: 108.45 },
       { plan: 'plan5' as const, income: 30_000, threshold: 25_000, expected: 450 },
       { plan: 'postgraduate' as const, income: 30_000, threshold: 21_000, expected: 540 },
     ])('calculates $plan repayments', ({ plan, income, threshold, expected }) => {
@@ -118,7 +120,7 @@ describe('ukTaxCalculator 2025/26', () => {
       { gross: 100_000, takeHome: 68_557.40, tax: 27_432, ni: 4_010.60 },
       { gross: 150_000, takeHome: 91_286.40, tax: 53_703, ni: 5_010.60 },
     ])(
-      'calculates official 2025/26 employed take-home for £$gross before pension or loans',
+      'calculates official 2026/27 employed take-home for £$gross before pension or loans',
       ({ gross, takeHome, tax, ni }) => {
         const result = employed(gross);
 
@@ -148,8 +150,8 @@ describe('ukTaxCalculator 2025/26', () => {
         studentLoanPlan: 'plan2',
       });
 
-      expect(result.studentLoan.totalPence).toBe(poundsToPence(1_937.70));
-      expect(result.takeHomePence).toBe(poundsToPence(37_581.90));
+      expect(result.studentLoan.totalPence).toBe(poundsToPence(1_855.35));
+      expect(result.takeHomePence).toBe(poundsToPence(37_664.25));
     });
 
     it('calculates self-employed tax with the trading allowance by default', () => {

@@ -1,4 +1,5 @@
-import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
+import BottomSheet, { BottomSheetScrollView } from '@gorhom/bottom-sheet';
+import { BottomSheetTextInput } from './BottomSheetTextInput';
 import * as Haptics from 'expo-haptics';
 import { forwardRef, useImperativeHandle, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, StyleSheet, View } from 'react-native';
@@ -9,7 +10,6 @@ import { GoalReachedCelebration } from './animations/GoalReachedCelebration';
 import { Goal } from '../hooks/useGoals';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
-import { KeyboardDoneBar } from './KeyboardDoneBar';
 
 interface AddSavingsBottomSheetProps {
     onSavingsAdded: (goalId: string, amount: number) => Promise<boolean>;
@@ -17,8 +17,6 @@ interface AddSavingsBottomSheetProps {
     currencyCode: string;
     walletBalance?: number;
 }
-
-const SAVINGS_INPUT_ACCESSORY_ID = 'savingsBottomSheetInputs';
 
 export interface AddSavingsBottomSheetRef {
     open: (goal: Goal) => void;
@@ -159,7 +157,6 @@ export const AddSavingsBottomSheet = forwardRef<AddSavingsBottomSheetRef, AddSav
                                             keyboardType="decimal-pad"
                                             returnKeyType="done"
                                             onSubmitEditing={() => Keyboard.dismiss()}
-                                            inputAccessoryViewID={SAVINGS_INPUT_ACCESSORY_ID}
                                         />
                                     </View>
                                 </View>
@@ -180,7 +177,6 @@ export const AddSavingsBottomSheet = forwardRef<AddSavingsBottomSheetRef, AddSav
                             </>
                         )}
                     </BottomSheetScrollView>
-                    <KeyboardDoneBar nativeID={SAVINGS_INPUT_ACCESSORY_ID} />
                 </BottomSheet>
 
                 {/* B6 — full Goal Reached celebration (same as the goal detail screen) */}

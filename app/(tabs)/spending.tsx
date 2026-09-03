@@ -21,7 +21,6 @@ import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
 // NOTE (bug-244): no nested GestureHandlerRootView — see app/(tabs)/index.tsx.
 import { HiddenAmount } from '../../components/HiddenAmount';
-import { KeyboardDoneBar } from '../../components/KeyboardDoneBar';
 import { PotBottomSheet } from '../../components/PotBottomSheet';
 import { ProPaywallModal } from '../../components/ProPaywallModal';
 import { WithdrawConfirmSheet } from '../../components/WithdrawConfirmSheet';
@@ -37,8 +36,6 @@ import { supabase } from '../../lib/supabase';
 import { moveMoneyToPot, returnPotFundsToWallet, withdrawFromPot } from '../../lib/wallet';
 import { safeGoBack } from '../../lib/navigation';
 import { useTranslation } from '../../context/LanguageContext';
-
-const INPUT_ACCESSORY_ID = 'spendingInputs';
 
 const MONO_BOLD = 'JetBrainsMono_700Bold';
 const MONO_MEDIUM = 'JetBrainsMono_500Medium';
@@ -149,7 +146,6 @@ const PotCard = memo(function PotCard({
                             returnKeyType="done"
                             autoFocus
                             selectTextOnFocus
-                            inputAccessoryViewID={INPUT_ACCESSORY_ID}
                             accessible={true}
                             accessibilityLabel="New pot name"
                         />
@@ -1000,7 +996,6 @@ export default function SpendingScreen() {
                     onCancel={dismissWithdrawConfirm}
                 />
             </View>
-            <KeyboardDoneBar nativeID={INPUT_ACCESSORY_ID} />
             <ProPaywallModal visible={paywallVisible} onClose={() => setPaywallVisible(false)} />
         </BottomSheetModalProvider>
     );

@@ -22,7 +22,6 @@ import { Pressable } from '../../../components/Pressable';
 import { TextInput } from '../../../components/TextInput';
 import { Text } from '../../../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { KeyboardDoneBar } from '../../../components/KeyboardDoneBar';
 import { ProPaywallModal } from '../../../components/ProPaywallModal';
 import { useAuth } from '../../../context/AuthContext';
 import { useCurrency } from '../../../context/CurrencyContext';
@@ -59,8 +58,6 @@ import {
     templatesForCategory,
     type GoalTemplateCategory,
 } from '../../../lib/goalTemplates';
-
-const INPUT_ACCESSORY_ID = 'newGoalInputs';
 
 /**
  * Quick-pick templates. `custom` is dropped: it exists in EVENT_TEMPLATES as the
@@ -712,7 +709,6 @@ export default function NewGoalScreen() {
                             onChangeText={(text) => { setGoalName(text); if (nameError) setNameError(null); }}
                             onFocus={() => scrollToInput(goalNameRef)}
                             maxLength={50}
-                            inputAccessoryViewID={INPUT_ACCESSORY_ID}
                         />
                         {nameError ? <Text style={styles.errorText}>{nameError}</Text> : null}
                     </View>
@@ -733,7 +729,6 @@ export default function NewGoalScreen() {
                                 keyboardType="decimal-pad"
                                 returnKeyType="done"
                                 onSubmitEditing={() => Keyboard.dismiss()}
-                                inputAccessoryViewID={INPUT_ACCESSORY_ID}
                             />
                         </View>
                         {amountError ? <Text style={styles.errorText}>{amountError}</Text> : null}
@@ -945,7 +940,6 @@ export default function NewGoalScreen() {
                     </Pressable>
                 </View>
             </KeyboardAvoidingView>
-            <KeyboardDoneBar nativeID={INPUT_ACCESSORY_ID} />
             <ProPaywallModal
                 visible={paywallVisible}
                 onClose={() => setPaywallVisible(false)}

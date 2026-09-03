@@ -41,7 +41,6 @@ import { Text } from '../../components/Text';
 import { BadgeGrid } from '../../components/achievements/BadgeGrid';
 import { AddCashModal } from '../../components/AddCashModal';
 import { ExportModal } from '../../components/ExportModal';
-import { KeyboardDoneBar } from '../../components/KeyboardDoneBar';
 import { ProPaywallModal } from '../../components/ProPaywallModal';
 import { ProWaitlistModal, type ProFeature } from '../../components/ProWaitlistModal';
 import { SiriShortcutSetupSheet } from '../../components/SiriShortcutSetupSheet';
@@ -1174,7 +1173,6 @@ export default function Profile() {
 
     const selectedCurrency = CURRENCY_LIST.find(c => c.code === currencyCode);
 
-    const inputAccessoryViewID = 'incomeInputAccessory';
 
     const showDeleteFailure = (message: string, status?: number) => {
         const content = status === 401
@@ -1594,7 +1592,6 @@ export default function Profile() {
                                     keyboardType="decimal-pad"
                                     returnKeyType="done"
                                     onSubmitEditing={() => Keyboard.dismiss()}
-                                    inputAccessoryViewID={Platform.OS === 'ios' ? inputAccessoryViewID : undefined}
                                     accessible={true}
                                     accessibilityLabel={translateUiString('Enter amount')}
                                 />
@@ -1650,7 +1647,6 @@ export default function Profile() {
                                     onChangeText={setAverageWeeklyHours}
                                     keyboardType="decimal-pad"
                                     returnKeyType="done"
-                                    inputAccessoryViewID={Platform.OS === 'ios' ? inputAccessoryViewID : undefined}
                                     accessibilityLabel="Average weekly hours"
                                 />
                             </View>
@@ -1722,7 +1718,6 @@ export default function Profile() {
                                     }}
                                     keyboardType="number-pad"
                                     returnKeyType="done"
-                                    inputAccessoryViewID={Platform.OS === 'ios' ? inputAccessoryViewID : undefined}
                                     accessible={true}
                                     accessibilityLabel={`Stretch horizon in ${stretchHorizonUnit}`}
                                 />
@@ -2474,7 +2469,7 @@ export default function Profile() {
                             <View style={{ flex: 1 }}>
                                 <Text style={styles.siriShortcutTitle}>UK Tax Calculator</Text>
                                 <Text style={styles.siriShortcutHint}>
-                                    Estimate your take-home from gross income — Income Tax, NI, student loan, 2025/26 bands.
+                                    Estimate your take-home from gross income — Income Tax, NI, student loan, 2026/27 bands.
                                 </Text>
                             </View>
                         </Pressable>
@@ -3029,7 +3024,6 @@ export default function Profile() {
 
             <ReferralGrantedHost />
 
-            <KeyboardDoneBar nativeID={inputAccessoryViewID} />
         </KeyboardAvoidingView>
     );
 }

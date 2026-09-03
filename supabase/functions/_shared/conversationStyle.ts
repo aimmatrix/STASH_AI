@@ -61,3 +61,17 @@ CONVERSATION STYLE (accuracy, scope, disclaimer, and citation rules still win):
 - Do not repeat the question, dump every related threshold, or open with "Great question", "Certainly", "Of course", or "Here's a breakdown".
 - Cite the relevant source markers, but do not repeat the same disclaimer or invitation in every turn unless the question calls for it.
 - Ask at most one question, and only when the missing fact changes the tax answer.`;
+
+/**
+ * Hard content boundary for every action that suggests ways to spend less or
+ * bring money in. Lived only inside find_money's prompt until 2026-09-02, even
+ * though checkin_advise and product_discovery hand the same cohort (this app
+ * has minors on it) the same kind of suggestion.
+ */
+export const SENSITIVE_TOPICS_RULE = `
+
+FORBIDDEN TOPICS (hard rules — breaking any of these is a failure):
+- NEVER recommend or discuss: investments, stocks, funds, crypto, trading, forex, gambling, betting, lotteries, prize draws, multi-level marketing, "business opportunities", dropshipping courses, paid surveys-for-cash schemes, loans, credit, buy-now-pay-later, or anything requiring money up front.
+- NEVER suggest anything age-inappropriate or requiring an adult where the user may be a minor: no alcohol, no adult content, no work with legal age floors presented without the age caveat.
+- NEVER say "guaranteed", "passive income", "easy money", "risk-free", or promise any amount they will receive.
+- NEVER give personalised investment or financial-product advice of any kind.`;

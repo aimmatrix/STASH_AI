@@ -1,7 +1,9 @@
 import {
     currentMonthSpendByCategory,
+    currentMonthTxnCountByCategory,
     detectDrift,
     driftPeriodKey,
+    monthDaysRemaining,
     monthElapsedFraction,
     type DriftInput,
 } from '../supabase/functions/_shared/drift';
@@ -85,7 +87,7 @@ describe('detectDrift', () => {
         expect(f).toHaveLength(1);
         expect(f[0].direction).toBe('down');
         expect(f[0].severity).not.toBe('high');
-        expect(f[0].message.toLowerCase()).toContain('eased off');
+        expect(f[0].message.toLowerCase()).toContain('quieter');
     });
 
     it('sorts the most severe drift first', () => {
@@ -97,6 +99,50 @@ describe('detectDrift', () => {
         );
         expect(f[0].category).toBe('Shopping');
         expect(f[0].severity).toBe('high');
+    });
+
+    it('does not flag a category with only one month of baseline', () => {
+        const f = detectDrift(
+            input({
+                baselines: [{ ...baseline('Food', 600, 50), sample_count: 1 }],
+                currentByCategory: { Food: 450 },
+            }),
+        );
+        expect(f).toEqual([]);
+    });
+
+    it('does not flag an UP drift from a single spend event', () => {
+        const f = detectDrift(
+            input({
+                currentByCategory: { Food: 450 },
+                currentCountByCategory: { Food: 1 },
+            }),
+        );
+        expect(f).toEqual([]);
+    });
+
+    it('flags an UP drift once it is a pattern (3+ spends)', () => {
+        const f = detectDrift(
+            input({
+                currentByCategory: { Food: 450 },
+                currentCountByCategory: { Food: 3 },
+                daysRemaining: 8,
+            }),
+        );
+        expect(f).toHaveLength(1);
+        expect(f[0].direction).toBe('up');
+        expect(f[0].message).toContain('8 days left');
+    });
+
+    it('prefers student-relevant categories when severity ties', () => {
+        const f = detectDrift(
+            input({
+                baselines: [baseline('Other', 300, 20), baseline('Food', 300, 20)],
+                currentByCategory: { Other: 225, Food: 225 }, // both +50% watch
+            }),
+        );
+        expect(f[0].category).toBe('Food');
+        expect(f[1].category).toBe('Other');
     });
 });
 
@@ -117,6 +163,13 @@ describe('currentMonthSpendByCategory', () => {
         expect(m['Manual Stash']).toBeUndefined();
         expect(m.Income).toBeUndefined();
     });
+
+    it('counts current-month spend events per category', () => {
+        const counts = currentMonthTxnCountByCategory(txns, NOW);
+        expect(counts.Food).toBe(2);
+        expect(counts.Shopping).toBe(1);
+        expect(counts['Manual Stash']).toBeUndefined();
+    });
 });
 
 describe('helpers', () => {
@@ -126,5 +179,9 @@ describe('helpers', () => {
 
     it('builds a stable per-month key', () => {
         expect(driftPeriodKey(NOW)).toBe('2026-06');
+    });
+
+    it('counts remaining days in the month', () => {
+        expect(monthDaysRemaining(NOW)).toBe(8);
     });
 });

@@ -268,6 +268,7 @@ export default function ForgotPasswordScreen() {
                         textContentType="emailAddress"
                         returnKeyType="go"
                         onSubmitEditing={sendCode}
+                        doneAccessory={false}
                         accessible={true}
                         accessibilityLabel="Email address"
                     />
@@ -406,6 +407,7 @@ export default function ForgotPasswordScreen() {
                             returnKeyType="next"
                             submitBehavior="submit"
                             onSubmitEditing={() => confirmRef.current?.focus()}
+                            doneAccessory={false}
                             accessible={true}
                             accessibilityLabel="New password"
                         />
@@ -437,6 +439,7 @@ export default function ForgotPasswordScreen() {
                             keyboardType={hideConfirm ? 'default' : 'visible-password'}
                             returnKeyType="go"
                             onSubmitEditing={savePassword}
+                            doneAccessory={false}
                             accessible={true}
                             accessibilityLabel="Confirm new password"
                         />

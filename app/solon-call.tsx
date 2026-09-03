@@ -44,15 +44,17 @@ import {
     type CallState,
     type ChatTurn,
     type VoiceTurnResult,
+    type WhisperTranscription,
     brainTurn,
     cancelListening,
     classifyVoiceError,
     endCallTeardown,
     forceSendListening,
     isBlankTranscript,
+    looksLikeSilenceHallucination,
     setSpeakingAudioSession,
     startListening,
-    transcribeTurn,
+    transcribeTurnDetailed,
     THINKING_FILLER_DELAY_MS,
 } from '../lib/solonCall';
 import { resolveLanguage } from '../lib/languageService';
@@ -368,9 +370,16 @@ export default function SolonCall() {
         await setSpeakingAudioSession(speakerRef.current).catch(() => {});
         if (!activeRef.current) return;
         try {
-            await playVoiceTtsChunked(makeSpeakable(msg, ctxRef.current?.currency_code), {
-                keepRecordingMode: true,
-            });
+            await playVoiceTtsChunked(
+                makeSpeakable(msg, {
+                    language: languageRef.current,
+                    currencyCode: ctxRef.current?.currency_code,
+                }),
+                {
+                    keepRecordingMode: true,
+                    persona: 'solon',
+                },
+            );
         } catch {
             // Best-effort — the subtitle still shows the prompt.
         }
@@ -472,6 +481,8 @@ export default function SolonCall() {
         }
         if (!isPrompt) {
             setRevealedText('');
+            // A new reply supersedes any "reply was cut short" notice.
+            setCallPrompt(null);
         }
         // The greeting has no user side; real turns are appended by speakTurn
         // (which also knows what the user said). Fillers/prompts never appear.
@@ -519,7 +530,17 @@ export default function SolonCall() {
                 }),
                 {
                     keepRecordingMode: true,
+                    persona: 'solon',
                     onChunkStart,
+                    // A later chunk failed to synthesize, so Solon stopped
+                    // mid-sentence. This used to resolve as a clean success and
+                    // the call simply went quiet — the user reads that as "it
+                    // broke". Say what happened and invite a retry; the normal
+                    // playback-end → re-listen still runs, so the mic reopens.
+                    onTruncated: () => {
+                        if (!activeRef.current) return;
+                        setCallPrompt(getVoiceString('truncatedReply', languageRef.current));
+                    },
                 },
             );
         } catch (err) {
@@ -611,9 +632,18 @@ export default function SolonCall() {
         }
 
         // ── STT phase ───────────────────────────────────────────────────────
-        let transcript: string;
+        // The user's own subscription merchants are the proper nouns Whisper
+        // mangles most ("Pret" → "pray", "Ocado" → "a cardo"), and they are
+        // already in the finance context we just built — no extra query. Only
+        // merchant names are ever sent; nothing else from the context.
+        let stt: WhisperTranscription;
         try {
-            transcript = await transcribeTurn(uri, durationMs);
+            stt = await transcribeTurnDetailed(uri, durationMs, {
+                language: languageRef.current,
+                vocabularyHints: (ctxRef.current?.subscriptions ?? [])
+                    .map((sub) => sub.merchant)
+                    .filter((m): m is string => typeof m === 'string' && m.trim().length > 0),
+            });
         } catch (err) {
             // STT failed → there is nothing to retry with; re-listen.
             await handleTurnError(err, () => beginListeningRef.current());
@@ -621,7 +651,11 @@ export default function SolonCall() {
         }
         if (!activeRef.current) return;
 
-        if (isBlankTranscript(transcript)) {
+        const transcript = stt.text;
+        // Blank OR hallucinated-from-silence: re-listen either way. Whisper
+        // invents stock sentences ("Thank you for watching.") from near-silence,
+        // and answering one makes Solon reply to something never said.
+        if (isBlankTranscript(transcript) || looksLikeSilenceHallucination(transcript, stt)) {
             beginListeningRef.current();
             return;
         }

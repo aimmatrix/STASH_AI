@@ -1,4 +1,5 @@
-import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
+import BottomSheet, { BottomSheetScrollView } from '@gorhom/bottom-sheet';
+import { BottomSheetTextInput } from '../../../components/BottomSheetTextInput';
 import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useFocusEffect } from '@react-navigation/native';
@@ -16,7 +17,6 @@ import { InviteFriendsToGoalSheet, type InviteFriendsToGoalSheetRef } from '../.
 import GoalDetailSkeleton from '../../../components/skeletons/GoalDetailSkeleton';
 import { ProBadge } from '../../../components/ProBadge';
 import { VerifiedBadge } from '../../../components/VerifiedBadge';
-import { KeyboardDoneBar } from '../../../components/KeyboardDoneBar';
 import { SubGoalList } from '../../../components/SubGoalList';
 import { SubGoalBottomSheet, SubGoalBottomSheetRef } from '../../../components/SubGoalBottomSheet';
 import { SubGoalPicker } from '../../../components/SubGoalPicker';
@@ -50,7 +50,6 @@ import { contributionAmountLabel, sharedWithdrawAvailable } from '../../../lib/s
 import { Analytics } from '../../../lib/analytics';
 import { supabase } from '../../../lib/supabase';
 
-const CONTRIBUTION_INPUT_ID = 'contributionInput';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -1360,7 +1359,6 @@ function SharedGoalDetailScreen() {
                                     onChangeText={setAmount}
                                     keyboardType="decimal-pad"
                                     returnKeyType="next"
-                                    inputAccessoryViewID={CONTRIBUTION_INPUT_ID}
                                 />
                             </View>
 
@@ -1449,7 +1447,6 @@ function SharedGoalDetailScreen() {
                                 onChangeText={setNote}
                                 returnKeyType="done"
                                 onSubmitEditing={() => Keyboard.dismiss()}
-                                inputAccessoryViewID={CONTRIBUTION_INPUT_ID}
                                 maxLength={80}
                             />
                         </View>
@@ -1490,7 +1487,6 @@ function SharedGoalDetailScreen() {
 
                 {/* Done bar lives outside <BottomSheet> so its absolute */}
                 {/* positioning pins to the screen root, not the sheet portal. */}
-                <KeyboardDoneBar nativeID={CONTRIBUTION_INPUT_ID} />
 
                 <GoalReachedCelebration
                     visible={!!goalReachedName}
@@ -2203,7 +2199,6 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                                     keyboardType="decimal-pad"
                                     returnKeyType="done"
                                     onSubmitEditing={() => Keyboard.dismiss()}
-                                    inputAccessoryViewID={CONTRIBUTION_INPUT_ID}
                                 />
                             </View>
                         </View>
@@ -2238,7 +2233,6 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                 {/* Sub-goal create sheet — lifted to root so it overlays the screen. */}
                 <SubGoalBottomSheet ref={subGoalSheetRef} parentGoalId={goalRow.id} currencySymbol={personalGoalCurrencyMeta.symbol} />
 
-                <KeyboardDoneBar nativeID={CONTRIBUTION_INPUT_ID} />
 
                 {/* ── Withdraw modal (free-amount + per-row undo) ── */}
                 <GoalWithdrawModal

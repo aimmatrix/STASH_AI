@@ -17,6 +17,7 @@
 // and reconstituted the Federal Inland Revenue Service (FIRS) under the same reform.
 
 import type { RegionTaxModel } from '../types';
+import { regionCitations } from '../citations';
 
 // Employee Contributory Pension Scheme rate (PRA 2014 s.4(1) minimum: 8% employee).
 const PENSION_RATE = 0.08;
@@ -93,56 +94,7 @@ export const NG_TAX: RegionTaxModel = {
       note: 'Employee minimum 8% of emoluments under the Pension Reform Act 2014 (employer adds ≥10%). No statutory ceiling. Deductible from chargeable income before PIT bands apply.',
     },
   ],
-  citations: [
-    {
-      id: 'nta_2025_act_pdf_citn',
-      title: 'Nigeria Tax Act, 2025 (Act No. 7 of 2025) — full Act text (CITN portal)',
-      url: 'https://portal.citn.org/wp-content/uploads/2026/03/NIGERIA-TAX-ACT-2025.pdf',
-      section: 'Personal Income Tax — rate schedule (Fourth Schedule)',
-      summary:
-        'Consolidating tax law in force from 1 Jan 2026. PIT rate schedule: first ₦800,000 at 0%; next ₦2.2m at 15%; next ₦9m at 18%; next ₦13m at 21%; next ₦25m at 23%; above ₦50m at 25%. Introduces rent relief (lower of ₦500,000 or 20% of annual rent) and abolishes the Consolidated Relief Allowance.',
-    },
-    {
-      id: 'pwc_nigeria_pit_rates',
-      title: 'PwC Worldwide Tax Summaries — Nigeria: Taxes on personal income',
-      url: 'https://taxsummaries.pwc.com/nigeria/individual/taxes-on-personal-income',
-      section: 'Personal income tax rates (2026)',
-      summary:
-        'Authoritative cross-check (reviewed 29 May 2026). Confirms the NTA 2025 PIT table exactly (0%/15%/18%/21%/23%/25%) and notes employees earning no more than the ₦70,000 minimum wage are not liable to PAYE.',
-    },
-    {
-      id: 'kpmg_nigeria_pit_reform',
-      title: 'KPMG GMS Flash Alert 2025-168 — Nigeria: Reforms of the Personal Income Tax Regime',
-      url: 'https://kpmg.com/xx/en/our-insights/gms-flash-alert/flash-alert-2025-168.html',
-      section: 'Personal income tax rate bands and reliefs',
-      summary:
-        'Independent confirmation of the six PIT bands effective 1 January 2026, the ₦800,000 0% threshold, abolition of the Consolidated Relief Allowance, and the new rent relief (20% of annual rent capped at ₦500,000).',
-    },
-    {
-      id: 'ey_nta_2025_highlights',
-      title: 'EY — Nigeria Tax Act 2025 has been signed (highlights)',
-      url: 'https://www.ey.com/en_gl/technical/tax-alerts/nigeria-tax-act-2025-has-been-signed-highlights',
-      section: 'Personal income tax highlights',
-      summary:
-        'Confirms the 0%–25% progressive PIT structure, replacement of the Consolidated Relief Allowance with rent relief (20% of rent, max ₦500,000), and the 1 January 2026 effective date.',
-    },
-    {
-      id: 'pra_2014_pdf',
-      title: 'Pension Reform Act 2014 (full text, PenCom)',
-      url: 'https://www.pencom.gov.ng/wp-content/uploads/2018/01/PRA_2014.pdf',
-      section: 'Section 4(1) — Rate of contribution',
-      summary:
-        'Section 4(1) sets mandatory minimum Contributory Pension Scheme contributions at 10% (employer) and 8% (employee) of emoluments (basic + housing + transport allowances); 20% if employer-borne. Applies to employers with 15+ employees.',
-    },
-    {
-      id: 'pwc_nigeria_other_taxes',
-      title: 'PwC Worldwide Tax Summaries — Nigeria: Other taxes (pension & NHF)',
-      url: 'https://taxsummaries.pwc.com/nigeria/individual/other-taxes',
-      section: 'Pension contributions and National Housing Fund',
-      summary:
-        'Confirms the Contributory Pension Scheme minimum (10% employer / 8% employee, or 20% if employer-borne) and NHF at 2.5% of monthly income — mandatory for public-sector employees and the self-employed, voluntary for private-sector employees since the Business Facilitation Act 2022. Contributions are deductible for PIT purposes.',
-    },
-  ],
+  citations: regionCitations('NG'),
   disclaimers: [
     {
       id: 'not_advice',

@@ -1,4 +1,10 @@
-/** Keep in sync with lib/tax/hmrcKnowledge.ts — used by gemini-proxy uk_tax_chat. */
+/**
+ * Single source of truth for the curated gov.uk / HMRC topics the tax assistant
+ * may cite. Imported by BOTH the Deno edge function (gemini-proxy `tax_chat`)
+ * and the React Native client (lib/tax/regions/data/gb.ts), the same way
+ * lib/authValidation.ts imports _shared/emailValidation.ts. There is no
+ * client-side copy — the former lib/tax/hmrcKnowledge.ts was deleted.
+ */
 
 export interface HmrcReferenceDoc {
     id: string;
@@ -8,6 +14,9 @@ export interface HmrcReferenceDoc {
     summary: string;
 }
 
+/** Legacy alias — the deleted client copy called this type `HmrcReference`. */
+export type HmrcReference = HmrcReferenceDoc;
+
 export const HMRC_REFERENCE_DOCS: HmrcReferenceDoc[] = [
     {
         id: 'income_tax_rates',
@@ -15,7 +24,7 @@ export const HMRC_REFERENCE_DOCS: HmrcReferenceDoc[] = [
         url: 'https://www.gov.uk/income-tax-rates',
         section: 'Income Tax',
         summary:
-            '2025/26 personal allowance £12,570. Basic rate 20% on taxable income up to £37,700 above the allowance; higher 40% up to £125,140; additional 45% above. Allowance tapers by £1 per £2 of income over £100,000.',
+            '2026/27 personal allowance £12,570 (frozen). Basic rate 20% on taxable income up to £37,700 above the allowance (total income £12,571–£50,270); higher 40% to £125,140; additional 45% above. Allowance tapers by £1 per £2 of adjusted net income over £100,000, nil at £125,140. Dividend rates rose from 6 April 2026 to 10.75% basic / 35.75% higher / 39.35% additional, with a £500 dividend allowance. Starting rate for savings 0% on up to £5,000; personal savings allowance £1,000 basic-rate, £500 higher-rate, £0 additional-rate.',
     },
     {
         id: 'personal_allowance',
@@ -39,7 +48,7 @@ export const HMRC_REFERENCE_DOCS: HmrcReferenceDoc[] = [
         url: 'https://www.gov.uk/repaying-your-student-loan/which-repayment-plan-you-are-on',
         section: 'Student loans',
         summary:
-            'Repayment thresholds and rates depend on plan (Plan 1, 2, 4, 5, Postgraduate). Plan choice depends on when and where you studied — check gov.uk if unsure.',
+            '2026/27 annual repayment thresholds: Plan 1 £26,900, Plan 2 £29,385, Plan 4 £33,795 and Plan 5 £25,000, each repaid at 9% of income above the threshold; Postgraduate Loan £21,000 at 6%. Plan 5 statutory deductions began in April 2026. Plan choice depends on when and where you studied — check gov.uk if unsure.',
     },
     {
         id: 'ni_class1',
@@ -47,7 +56,7 @@ export const HMRC_REFERENCE_DOCS: HmrcReferenceDoc[] = [
         url: 'https://www.gov.uk/national-insurance-rates-letters',
         section: 'National Insurance',
         summary:
-            'Class 1 employee NI: 8% between primary threshold and upper earnings limit, 2% above UEL for 2025/26. Thresholds align with personal allowance region rules.',
+            'Class 1 employee NI 2026/27: 8% between the primary threshold (£12,570/yr, £1,048/mo, £242/wk) and the upper earnings limit (£50,270/yr, £4,189/mo, £967/wk), then 2% above the UEL. Both thresholds are frozen at their 2025/26 levels.',
     },
     {
         id: 'ni_class4',
@@ -55,7 +64,7 @@ export const HMRC_REFERENCE_DOCS: HmrcReferenceDoc[] = [
         url: 'https://www.gov.uk/self-employed-national-insurance-rates',
         section: 'National Insurance',
         summary:
-            'Self-employed may pay Class 2 (if profits above small profits threshold) and Class 4 on profits. Class 4 is 6% between lower and upper profits limits, 2% above.',
+            'Self-employed may pay Class 2 (if profits are above the small profits threshold) and Class 4 on profits. For 2026/27 Class 4 is 6% on profits between the lower profits limit (£12,570) and the upper profits limit (£50,270), then 2% above.',
     },
     {
         id: 'trading_allowance',
@@ -63,7 +72,7 @@ export const HMRC_REFERENCE_DOCS: HmrcReferenceDoc[] = [
         url: 'https://www.gov.uk/guidance/tax-free-allowances-on-property-and-trading-income',
         section: 'Self-employment',
         summary:
-            '£1,000 trading allowance for self-employment/property income. If used, you cannot deduct the same £1,000 as expenses — choose allowance OR expenses, whichever is better.',
+            '£1,000 trading allowance for self-employment income and a separate £1,000 property allowance. If the allowance is used you cannot also deduct expenses against that income — choose the allowance OR expenses, whichever is better.',
     },
     {
         id: 'self_employment_expenses',
@@ -79,12 +88,14 @@ export const HMRC_REFERENCE_DOCS: HmrcReferenceDoc[] = [
         url: 'https://www.gov.uk/self-assessment-tax-returns',
         section: 'Self Assessment',
         summary:
-            'Register by 5 October after the tax year you need to declare. Online deadline 31 January after the tax year ends. Payments on account may apply.',
+            'Register by 5 October after the tax year you need to declare; the online filing and payment deadline is 31 January after the tax year ends and the paper deadline is 31 October. For the 2025/26 tax year that means 31 January 2027 online. Payments on account may apply. Confirm exact dates for a future tax year on gov.uk.',
     },
     {
         id: 'pension_tax_relief',
         title: 'Tax relief on pension contributions',
-        url: 'https://www.gov.uk/tax-on-your-private-pension-contributions',
+        // gov.uk retired /tax-on-your-private-pension-contributions (404); the live
+        // guide is /tax-on-your-private-pension. Re-checked 2026-09-02.
+        url: 'https://www.gov.uk/tax-on-your-private-pension',
         section: 'Pensions',
         summary:
             'Workplace schemes may use net pay (deducted before tax) or relief at source (basic rate added by provider). Annual allowance and tapered allowance rules apply for high earners.',
@@ -95,7 +106,7 @@ export const HMRC_REFERENCE_DOCS: HmrcReferenceDoc[] = [
         url: 'https://www.gov.scot/policies/taxes/income-tax/',
         section: 'Scottish taxpayers',
         summary:
-            'Scottish taxpayers use Scottish bands and rates set by Scottish Parliament. Personal allowance is UK-wide but band thresholds differ from England/Wales/NI.',
+            'Scottish taxpayers use Scottish bands and rates set by the Scottish Parliament; the £12,570 personal allowance is UK-wide but the bands differ. 2026/27 Scottish rates: starter 19% £12,571–£16,537; basic 20% £16,538–£29,526; intermediate 21% £29,527–£43,662; higher 42% £43,663–£75,000; advanced 45% £75,001–£125,140; top 48% above £125,140. National Insurance is NOT devolved — the UK-wide Class 1 thresholds and rates still apply.',
     },
     {
         id: 'tax_codes',
@@ -111,9 +122,16 @@ export const HMRC_REFERENCE_DOCS: HmrcReferenceDoc[] = [
         url: 'https://www.gov.uk/government/publications/rates-and-allowances-income-tax/income-tax-rates-and-allowances-current-and-past',
         section: 'Tax year',
         summary:
-            'UK tax year runs 6 April to 5 April. 2025/26 ends 5 April 2026. Rates and thresholds can change each April — always confirm the year you are asking about.',
+            'The UK tax year runs 6 April to 5 April. The current tax year is 2026/27: it started 6 April 2026 and ends 5 April 2027. Rates and thresholds can change each April — always confirm which year the question is about.',
     },
 ];
+
+/** Legacy alias — the deleted client copy called this array `HMRC_REFERENCES`. */
+export const HMRC_REFERENCES: HmrcReference[] = HMRC_REFERENCE_DOCS;
+
+export const HMRC_REF_BY_ID: Record<string, HmrcReferenceDoc> = Object.fromEntries(
+    HMRC_REFERENCE_DOCS.map((ref) => [ref.id, ref]),
+);
 
 export function buildHmrcKnowledgeContext(): string {
     return HMRC_REFERENCE_DOCS.map(

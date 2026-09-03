@@ -45,6 +45,17 @@ export interface PipelineHooks {
   onChunkEnd?(index: number): void;
   /** The WHOLE reply finished naturally. Fires exactly once (not on cancel). */
   onAllEnd?(): void;
+  /**
+   * A NON-FIRST chunk failed to synthesize/preload, so playback stopped after
+   * the last good chunk and the user heard a reply that ends mid-thought.
+   * Fires at most once, BEFORE onAllEnd, and only for a genuine truncation —
+   * never on cancellation (the user cut Solon off on purpose) and never on a
+   * chunk-0 failure (that rejects instead; nothing was spoken).
+   *
+   * Without this the pipeline reported a truncated reply as a clean success and
+   * the call simply went quiet mid-sentence with no explanation.
+   */
+  onTruncated?(spokenChunks: number, totalChunks: number): void;
   /** Chunk 0 has started — used to resolve the caller's "playback started" promise. */
   onFirstPlaying?(): void;
   /** Polled after each await; true aborts the pipeline ASAP. */
@@ -142,9 +153,11 @@ export async function runChunkedPlayback<H>(
       return;
     }
     if (!next) {
-      // budget/synth failure mid-reply → stop after last good chunk
+      // budget/synth failure mid-reply → stop after last good chunk, and TELL
+      // the caller the reply was cut short (i + 1 chunks were actually spoken).
       await player.dispose(finished).catch(() => {});
       await drainFrom(i + 2);
+      hooks.onTruncated?.(i + 1, chunks.length);
       break;
     }
 

@@ -13,7 +13,15 @@ module.exports = {
     // exists for it (unlike TrueLayer/Enable Banking's browser-redirect
     // flow). Needs a dev-client/EAS rebuild before this takes effect; an
     // OTA JS update alone will NOT add the native module to an existing build.
-    '@stripe/stripe-react-native',
+    // MUST be a [name, config] tuple, not a bare string — the plugin
+    // destructures `merchantIdentifier` off the config object unconditionally
+    // (withStripe.js's withStripeIos) and throws
+    // "Cannot read properties of undefined (reading 'merchantIdentifier')"
+    // during prebuild if no config object is passed at all. `{}` is correct
+    // here since we don't use Apple Pay (Financial Connections doesn't need
+    // it) — the plugin handles an undefined merchantIdentifier inside the
+    // object fine, just not a wholly missing object.
+    ['@stripe/stripe-react-native', {}],
     // Generates the StashWidget WidgetKit extension target from /targets/widget
     // at prebuild (App Group mirrored from ios.entitlements in app.json).
     '@bacons/apple-targets',
@@ -51,15 +59,20 @@ module.exports = {
       // native module linked in via a rebuild before this can be true
       // anywhere. See the flag's own comment in lib/featureFlags.ts.
       stripeFc: false,
+      // Plaid "Connect a bank" via Hosted Link (plain https URL opened with
+      // expo-web-browser — no native SDK). Off until plaid-link-token /
+      // plaid-exchange are deployed and Plaid production access is confirmed.
+      // isPlaidEnabled() forces it on in __DEV__, same as enableBanking/saltEdge.
+      plaid: false,
       // Summer Challenge client (docs/SUMMER_CHALLENGE_SPEC.md). OFF until
       // the season launches; flipping this ON is half the launch switch —
       // the server's summer_config.active row is the other half. Dev builds
       // force it on via isSummerChallengeEnabled().
       summerChallenge: false,
-    },
-  },
-};
       // Back-to-school MacBook Neo giveaway (docs/GIVEAWAY_BTS_2026.md). OFF
       // until greenlit; the server's giveaway_config.active row is the other
       // half of the launch switch. Dev builds force it on via isGiveawayEnabled().
       giveaway: false,
+    },
+  },
+};

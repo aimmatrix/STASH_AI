@@ -29,9 +29,21 @@ jest.mock('expo-av', () => ({
   },
 }));
 
-jest.mock('../lib/voice/whisper', () => ({
-  transcribeAudioWithWhisper: jest.fn(async () => 'how much can I spend'),
-}));
+jest.mock('../lib/voice/whisper', () => {
+  // solonCall's transcribeTurn now goes through transcribeAudioDetailed (it needs
+  // Whisper's no_speech_prob / avg_logprob for the silence-hallucination filter).
+  // Delegate so the existing transcribeAudioWithWhisper call-count assertions and
+  // per-test mockResolvedValue overrides keep working unchanged.
+  const transcribeAudioWithWhisper = jest.fn(async () => 'how much can I spend');
+  return {
+    transcribeAudioWithWhisper,
+    transcribeAudioDetailed: jest.fn(async (...args: unknown[]) => ({
+      text: await (transcribeAudioWithWhisper as unknown as (...a: unknown[]) => Promise<string>)(...args),
+      no_speech_prob: null,
+      avg_logprob: null,
+    })),
+  };
+});
 jest.mock('../lib/gemini_v2', () => ({
   getAtlasResponse: jest.fn(async () => ({ text_reply: 'You can spend ninety pounds.' })),
   isAtlasErrorReply: (reply: any) => !!reply && 'kind' in reply && reply.kind === 'error',

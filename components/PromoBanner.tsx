@@ -89,7 +89,7 @@ export const PromoBanner = React.memo(function PromoBanner() {
                 </View>
                 <Text style={styles.body}>
                     {translateUiString(
-                        'Everything is unlocked for everyone until 30 September — unlimited Atlas, Solon calls, bank linking, cashflow and more.',
+                        'Everything is unlocked for everyone until 30 September — unlimited Atlas, Solon calls, cashflow and more.',
                     )}
                 </Text>
             </View>

@@ -1,15 +1,13 @@
-import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
+import BottomSheet, { BottomSheetScrollView } from '@gorhom/bottom-sheet';
+import { BottomSheetTextInput } from './BottomSheetTextInput';
 import * as Haptics from 'expo-haptics';
 import { forwardRef, useImperativeHandle, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Keyboard, Platform, StyleSheet } from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, StyleSheet } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { useSubGoals } from '../hooks/useSubGoals';
-import { KeyboardDoneBar } from './KeyboardDoneBar';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
-
-const SUB_GOAL_INPUT_ACCESSORY_ID = 'subGoalBottomSheetInputs';
 
 interface SubGoalBottomSheetProps {
     parentGoalId: string;
@@ -112,7 +110,6 @@ export const SubGoalBottomSheet = forwardRef<SubGoalBottomSheetRef, SubGoalBotto
                         style={styles.input}
                         maxLength={80}
                         autoCapitalize="sentences"
-                        inputAccessoryViewID={Platform.OS === 'ios' ? SUB_GOAL_INPUT_ACCESSORY_ID : undefined}
                     />
 
                     <Text style={styles.label}>Target ({currencySymbol}) — optional</Text>
@@ -123,7 +120,6 @@ export const SubGoalBottomSheet = forwardRef<SubGoalBottomSheetRef, SubGoalBotto
                         placeholderTextColor="#6B7280"
                         keyboardType="decimal-pad"
                         style={styles.input}
-                        inputAccessoryViewID={Platform.OS === 'ios' ? SUB_GOAL_INPUT_ACCESSORY_ID : undefined}
                     />
 
                     <Pressable
@@ -136,7 +132,6 @@ export const SubGoalBottomSheet = forwardRef<SubGoalBottomSheetRef, SubGoalBotto
                     </Pressable>
                 </BottomSheetScrollView>
 
-                {Platform.OS === 'ios' ? <KeyboardDoneBar nativeID={SUB_GOAL_INPUT_ACCESSORY_ID} /> : null}
             </BottomSheet>
         );
     },

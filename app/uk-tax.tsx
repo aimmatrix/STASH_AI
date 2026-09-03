@@ -7,7 +7,8 @@ import { TextInput } from '../components/TextInput';
 import { Text } from '../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { HMRC_LINKS, UK_TAX_DISCLAIMERS } from '../lib/tax/compliance';
-import { UkTaxAiButton } from '../components/UkTaxAiButton';
+import { RegionTaxAiButton } from '../components/RegionTaxAiButton';
+import { UK_TAX_YEAR_LABEL } from '../lib/tax/brackets';
 import {
   calculateUkTax,
   formatPenceAsPounds,
@@ -22,7 +23,7 @@ const TAX_REGION_OPTIONS: { label: string; value: TaxRegion }[] = [
 ];
 
 // UK tax year runs 6 April → 5 April. Warn the user when we're inside the
-// last ~5 weeks so they know 2025/26 figures won't apply to the new year.
+// last ~5 weeks so they know this year's figures won't apply to the new year.
 function isTaxYearEnding(now: Date = new Date()): boolean {
   const month = now.getMonth(); // 0-indexed: 2 = March, 3 = April
   const date = now.getDate();
@@ -105,7 +106,7 @@ export default function UkTaxScreen() {
     const regionLabel =
       taxRegion === 'scotland' ? 'Scotland' : 'England, Wales or Northern Ireland';
     return [
-      `Tax year 2025/26`,
+      `Tax year ${UK_TAX_YEAR_LABEL}`,
       `Gross income: ${formatPenceAsPounds(result.grossPence)}`,
       `Employment: ${employmentType === 'employed' ? 'Employed' : 'Self-employed'}`,
       `Region: ${regionLabel}`,
@@ -155,7 +156,7 @@ export default function UkTaxScreen() {
                 <ArrowLeft size={20} color="#E5E7EB" />
               </Pressable>
               <View style={styles.headerCopy}>
-                <Text style={styles.eyebrow}>2025/26</Text>
+                <Text style={styles.eyebrow}>{UK_TAX_YEAR_LABEL}</Text>
                 <Text style={styles.title}>UK Tax Helper</Text>
               </View>
               <View style={styles.headerIcon}>
@@ -173,7 +174,7 @@ export default function UkTaxScreen() {
               {UK_TAX_DISCLAIMERS.not_advice.text.split('.').slice(1).join('.').trim()}
             </Text>
             <Text style={styles.disclaimerMeta}>
-              Last reviewed {UK_TAX_DISCLAIMERS.not_advice.lastReviewed} · tax year 2025/26
+              Last reviewed {UK_TAX_DISCLAIMERS.not_advice.lastReviewed} · tax year 2026/27
             </Text>
           </View>
 
@@ -217,7 +218,7 @@ export default function UkTaxScreen() {
             </View>
           </View>
 
-          <UkTaxAiButton calculatorContext={chatContext} />
+          <RegionTaxAiButton calculatorContext={chatContext} regionName="UK" regionCode="GB" />
 
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>Income</Text>
@@ -449,7 +450,7 @@ export default function UkTaxScreen() {
             <Text style={styles.assumptionsTitle}>Assumptions</Text>
             <Text style={styles.assumptionsBody}>
               Calculations apply England, Wales and Northern Ireland bands for the
-              2025/26 tax year unless you select Scotland above.
+              2026/27 tax year unless you select Scotland above.
             </Text>
             <Text style={styles.assumptionsBody}>
               {UK_TAX_DISCLAIMERS.pension_treatment.text}

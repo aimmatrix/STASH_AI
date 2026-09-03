@@ -39,6 +39,14 @@ interface FeatureFlags {
      *  stripe-sync-transactions) has existed since before this flag; the
      *  gap this closes is purely client-side wiring. */
     stripeFc: boolean;
+    /** Plaid "Connect a bank" flow via Hosted Link — a plain https URL opened
+     *  with expo-web-browser, NOT the native react-native-plaid-link-sdk.
+     *  Same pure-JS shape as TrueLayer/Enable Banking, so `isPlaidEnabled()`
+     *  force-enables it in __DEV__ like those two (see that getter's comment
+     *  for why that's safe here but not for isStripeFcEnabled()). Stays false
+     *  in production until the plaid-link-token/plaid-exchange edge functions
+     *  are deployed and Plaid production access is confirmed. */
+    plaid: boolean;
     /** Defer the end-of-onboarding Pro paywall (PMF activation fix 2026-06-29).
      *  When true (default), a brand-new user hands straight off from onboarding
      *  into the seeded affordability AHA instead of hitting a paywall first —
@@ -54,6 +62,11 @@ interface FeatureFlags {
      *  this flag (OTA) and the config row (SQL). `isSummerChallengeEnabled()`
      *  forces it on in __DEV__ so the flow is buildable in the simulator. */
     summerChallenge: boolean;
+    /** Back-to-school MacBook Neo giveaway (docs/GIVEAWAY_BTS_2026.md). Ships
+     *  false until greenlit — the server has its own kill switch
+     *  (giveaway_config.active), so launch takes this flag AND the config row.
+     *  `isGiveawayEnabled()` forces it on in __DEV__ for the simulator. */
+    giveaway: boolean;
 }
 
 const DEFAULT_FLAGS: FeatureFlags = {
@@ -61,13 +74,10 @@ const DEFAULT_FLAGS: FeatureFlags = {
     enableBanking: false,
     saltEdge: false,
     stripeFc: false,
+    plaid: false,
     deferOnboardingPaywall: true,
-    /** Back-to-school MacBook Neo giveaway (docs/GIVEAWAY_BTS_2026.md). Ships
-     *  false until greenlit — the server has its own kill switch
-     *  (giveaway_config.active), so launch takes this flag AND the config row.
-     *  `isGiveawayEnabled()` forces it on in __DEV__ for the simulator. */
-    giveaway: boolean;
     summerChallenge: false,
+    giveaway: false,
 };
 
 function readRaw(): Partial<FeatureFlags> {
@@ -77,18 +87,19 @@ function readRaw(): Partial<FeatureFlags> {
 
 function resolve(): FeatureFlags {
     const raw = readRaw();
-    giveaway: false,
     return {
         bankLinking: typeof raw.bankLinking === 'boolean' ? raw.bankLinking : DEFAULT_FLAGS.bankLinking,
         enableBanking: typeof raw.enableBanking === 'boolean' ? raw.enableBanking : DEFAULT_FLAGS.enableBanking,
         saltEdge: typeof raw.saltEdge === 'boolean' ? raw.saltEdge : DEFAULT_FLAGS.saltEdge,
         stripeFc: typeof raw.stripeFc === 'boolean' ? raw.stripeFc : DEFAULT_FLAGS.stripeFc,
+        plaid: typeof raw.plaid === 'boolean' ? raw.plaid : DEFAULT_FLAGS.plaid,
         deferOnboardingPaywall:
             typeof raw.deferOnboardingPaywall === 'boolean'
                 ? raw.deferOnboardingPaywall
                 : DEFAULT_FLAGS.deferOnboardingPaywall,
         summerChallenge:
             typeof raw.summerChallenge === 'boolean' ? raw.summerChallenge : DEFAULT_FLAGS.summerChallenge,
+        giveaway: typeof raw.giveaway === 'boolean' ? raw.giveaway : DEFAULT_FLAGS.giveaway,
     };
 }
 
@@ -99,7 +110,6 @@ const FLAGS: FeatureFlags = resolve();
 
 export function isBankLinkingEnabled(): boolean {
     return FLAGS.bankLinking;
-        giveaway: typeof raw.giveaway === 'boolean' ? raw.giveaway : DEFAULT_FLAGS.giveaway,
 }
 
 // Forced on in dev so the Enable Banking beta flow is reachable in the
@@ -127,18 +137,28 @@ export function isStripeFcEnabled(): boolean {
     return FLAGS.stripeFc;
 }
 
+// Forced on in dev, same as isEnableBankingEnabled()/isSaltEdgeEnabled() —
+// Plaid Hosted Link is pure JS (expo-web-browser opening a plain https URL),
+// so there's no native-module rebuild gap to worry about. Safe to exercise in
+// any existing dev client/simulator build the moment the edge functions exist,
+// unlike isStripeFcEnabled() above which must NOT force-on because that
+// provider needs a native SDK linked in via a real rebuild first.
+export function isPlaidEnabled(): boolean {
+    return FLAGS.plaid || __DEV__;
+}
+
 // Forced on in dev so the challenge flow is reachable in the simulator without
 // an OTA flag flip; honours the OTA flag in production.
 export function isSummerChallengeEnabled(): boolean {
     return FLAGS.summerChallenge || __DEV__;
 }
 
-export function getAllFlags(): Readonly<FeatureFlags> {
-    return FLAGS;
-}
 // Back-to-school giveaway — same shape: dev builds always see it, production
 // honours the baked flag. The server's giveaway_config.active is the real gate.
 export function isGiveawayEnabled(): boolean {
     return FLAGS.giveaway || __DEV__;
 }
 
+export function getAllFlags(): Readonly<FeatureFlags> {
+    return FLAGS;
+}

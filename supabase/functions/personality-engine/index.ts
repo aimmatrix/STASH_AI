@@ -22,8 +22,10 @@ import { sendPushAndReconcile } from '../_shared/expoPush.ts';
 import { buildPersonality, type RawTxn } from '../_shared/personality.ts';
 import {
     currentMonthSpendByCategory,
+    currentMonthTxnCountByCategory,
     detectDrift,
     driftPeriodKey,
+    monthDaysRemaining,
     monthElapsedFraction,
 } from '../_shared/drift.ts';
 
@@ -120,7 +122,9 @@ async function maybeSendDriftPush(
 
     list.sort((a, b) => severityRank(b.severity) - severityRank(a.severity));
     const top = list[0];
-    const title = list.length > 1 ? '📊 Your spending shifted' : '📊 Heads up on your spending';
+    const title = list.length > 1
+        ? `${list[0].category} and more are up this month`
+        : `${list[0].category} is up this month`;
     const body = top.message ?? `Your ${top.category} spending is running above your usual this month.`;
     const messages: ExpoPushMessage[] = tokens.map((t) => ({
         to: t,
@@ -266,10 +270,13 @@ async function refreshForUser(
 
     // ── Drift detection (Phase 2): diff the current month vs the baselines. ──
     const periodKey = driftPeriodKey(nowIso);
+    const txns = (txRows ?? []) as RawTxn[];
     const findings = detectDrift({
         baselines: result.baselines,
-        currentByCategory: currentMonthSpendByCategory((txRows ?? []) as RawTxn[], nowIso),
+        currentByCategory: currentMonthSpendByCategory(txns, nowIso),
+        currentCountByCategory: currentMonthTxnCountByCategory(txns, nowIso),
         periodFraction: monthElapsedFraction(nowIso),
+        daysRemaining: monthDaysRemaining(nowIso),
         currencySymbol: prof?.currency_symbol ?? '$',
     });
 

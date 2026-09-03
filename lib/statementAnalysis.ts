@@ -45,6 +45,27 @@ interface BudgetSectionLike {
     categories?: Record<string, number>;
 }
 
+/**
+ * Balance reconciliation for a parsed statement — server field, top-level in the
+ * analyze-bank-statement response (not inside `analysis`).
+ *
+ * `ok === null` means the statement carried no usable balance column, or the run
+ * was a PDF/screenshot one with no parsed rows: unknown, NOT fine. `ok === false`
+ * means the rows we read do not add up to the statement's own balance change, so
+ * some are missing or duplicated and the user must see that before importing.
+ */
+export interface StatementReconciliation {
+    ok: boolean | null;
+    /** Sum of the parsed row amounts (signed). */
+    net: number;
+    /** closing - opening, or null when either balance is missing. */
+    expectedNet: number | null;
+    /** net - expectedNet, or null. */
+    delta: number | null;
+    /** |delta| as a percentage of |expectedNet|, or null. */
+    deltaPct: number | null;
+}
+
 export interface StatementAnalysisLike {
     subscriptions?: StatementSubscriptionLike[];
     suggested_budget?: {
@@ -59,6 +80,8 @@ export interface StatementAnalysisLike {
     /** Evidence behind the score — drives the confidence chip, never the maths. */
     transaction_count?: number;
     account_count?: number;
+    /** Present only when a caller nests the top-level response field here. */
+    reconciliation?: StatementReconciliation | null;
 }
 
 /**

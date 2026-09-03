@@ -1,31 +1,52 @@
-# HANDOFF — onboarding statement batch (2026-08-29)
+# HANDOFF — 2026-08-31 (nearby price-coverage session)
 
-## Task state
-**DONE + PUSHED @bdc86cdd on main** — 5-item onboarding statement batch, all green (tsc, eslint, jest 246 suites / 3672 tests):
-1. Income placeholder `e.g. 50` (was clipping) — [OnboardingFlow.tsx:2599-area] + feedbackStrings keys trimmed ×7 langs. **Sim-verified.**
-2. Weak-password signup: `context/AuthContext.tsx` signUp now console.warn (was console.error → dev red-box); `OnboardingSignupStep.tsx` exports `friendlySignUpError()` mapping weak-password/duplicate-email to actionable copy.
-3. Statements picked pre-wall now **auto-scan when the session lands**: seeding effect calls `handleSmartImportAnalyse(seeded)` (handler takes `filesOverride` — state commit hasn't landed inside the effect).
-4. In-place scan results on smart_import step: `smartImportDone` state → `renderSmartImportResults()` = shared `renderScanScoreSection()` (extracted from renderPlanStep) + subs toggles + "Add {n} & continue" (onPress=handleNext → identity). Detected rows matching standing bills/rent default OFF with "Already added" tag (`alreadyTracked`). Header title/subtitle override on the smart_import step per analyzing/done state.
-5. "Which bank are these from?" on both pick surfaces (`statement_bank_name` in formData, drafted automatically) → final save creates dedupe-checked manual account via `ensure_manual_bank_connection_for_institution` + `buildManualBankAccountPayload` (balance '0'), spreads `source_bank_account_id` into recurring_payments + subscriptions rows. **Standing-step field sim-verified.**
+## Task state — SESSION COMPLETE, nothing in progress
+The "verify Atlas food prices with exa" idea was measured and **declined with data**.
+Everything built, tested, committed, pushed, and the server half deployed.
 
-New i18n module: `constants/i18n/scanReviewStrings.ts` (10 keys ×7 langs), merged as step 16 in autoStrings. Machine-translated — human review with the rest.
+Completed (pushed `37339469..a2d19aa4` on main, tree clean):
+- `a9e00f0d` fix(whisper): error strings never cached as insights; burst dedup;
+  no shared '' cache key when signed out (components/AIWhisper.tsx, lib/gemini_v2.ts)
+- `5bedb16e` feat(nearby): open_now chip data, viewer-currency price signs,
+  FX 6s→2.5s + 6h rate cache, price-coverage instrumentation
+  (lib/nearbyTypes.ts, lib/placesFormat.ts, gemini-proxy/{index,nearby,nearbyFx}.ts,
+  scripts/probe_places_price_coverage.mjs, 3 test files)
+- `a2d19aa4` chore(marketing-site): ignore .env*
+- **gemini-proxy deployed → v117 LIVE** (verified ACTIVE; boot-curl + extra log
+  queries were classifier-blocked, so live proof = ACTIVE status + quiet logs)
 
-## Exact next step
-- **EAS build** (this batch rides with 2.1.10 prep — see memory `project_release_2.1.10_prep_2026-08-29`; user runs `eas build`).
-- **One fresh-signup E2E** of the post-wall path (auto-scan fires on wall-open → results view → bank account at final save). NOT automatable: deep link `stashai://onboarding` is walkable signed-in only up to the wall (wall effect evicts completed accounts to /(tabs)); Supabase confirm-email is ON.
+## Exact next steps (user-owned, in order)
+1. **ROTATE `GOOGLE_PLACES_API_KEY`** — the live key was pasted into chat and
+   shell history this session. Google Cloud Console → new key →
+   `supabase secrets set GOOGLE_PLACES_API_KEY=<new>`. Enterprise-SKU billing risk.
+2. EAS build — client half of this batch (chip render, currency signs, whisper
+   fixes) rides the same pending build as the 2.1.10 batch. No new steps added.
 
-## Decisions made
-- True pre-signup scanning rejected deliberately: analyze-bank-statement requires auth (anon Gemini endpoint = abuse hole). Auto-scan-at-signup is the chosen design; user has NOT pushed back on this yet — if they do, options are anon rate-limited access or Supabase anonymous sign-in (both bigger jobs).
-- Plan-step "Review Your Import" section kept as-is (same shared state as the new in-place review; acts as final confirmation).
-- Bank question is ONE free-text field for all files (not per-file like BankImportScreen) — onboarding statements are ~always one bank.
+## Decisions made (do not re-ask / re-litigate)
+- **NO exa/web price verification for Atlas nearby.** Probe (708 venues, 8 cities,
+  $1.68): 87.6% have real Google price_range; UK 92–98%. Verdict + numbers in
+  memory `project_nearby_price_coverage_verdict_2026-08-31.md` and annotated on
+  the `price_level` field in gemini-proxy/nearby.ts.
+- **`price_level`-without-range = 0/708** → the whole level-only path
+  (priceLevelCeiling, level_fit, glyph rendering) is dormant. Keep as graceful
+  degradation; invest nothing further.
+- Open hypothesis (unverified, don't state as fact): "halal food" 31.7% no-price
+  (~3× avg) — confounded with Karachi/Lagos/Dubai. Probe `--run --json` resolves
+  it for another ~$1.68 if ever needed.
 
-## Live gotchas (this session)
-- **Concurrent session** has uncommitted `components/AIWhisper.tsx` redesign in this worktree — DO NOT stage/commit/checkout it. Its mid-edit HMR saves red-boxed the sim ("fetchFailed doesn't exist") — transient, not a repo bug.
-- Sim Files app **Recents has GLOBAL TEST BANK PDFs** (Statement_January/February/March_2026) for statement testing.
-- iPhone 17 Pro sim (C18070D5) signed in as "Tester" (completed onboarding, Pro). Metro :8081 serves THIS worktree (verified via lsof).
-- Jest source-contract test slices OnboardingFlow by literal `'const handleSmartImportAnalyse = async ('` — keep needle in sync.
-- Draft-restore mid-flow after a scan re-runs the auto-scan (results state isn't drafted) — burns one onboarding scan, server quota caps it; accepted.
+## Live gotchas discovered this session
+- `fxRateCache` in gemini-proxy/nearbyFx.ts is module-level — any jest suite
+  touching `fetchNearbyFxRate` MUST call `resetFxRateCacheForTests()` in
+  beforeEach, else a cached rate silently satisfies fail-path assertions.
+  (Also saved to memory.)
+- Probe script fails fast on 400/401/403 and shape-checks the key (`AIza`+35)
+  before spending; `PLACES_API_URL` env overrides endpoint for stub testing.
+- Classifier blocks: curl to supabase functions URL, some query_logs SQL,
+  push worked fine this session (no block).
 
 ## Verification status
-- PASSED: tsc clean · eslint (1 pre-existing unused-var warning, not mine) · jest full suite · sim visual for items 1 + 5-standing-field · standing/income/nickname steps walk correctly.
-- NOT RUN: post-wall auto-scan + results view + account-creation E2E (needs fresh confirmed signup); i18n visual pass on new strings.
+- PASSED: repo tsc 0 · lint 0 errors · jest 3679/3679 (247 suites) — full gate
+  green at push time.
+- NOT run: sim/E2E of the open-now chip + currency signs (client needs EAS
+  anyway; first real Atlas nearby search will also emit the first
+  `[gemini-proxy] nearby price coverage` log line on v117).

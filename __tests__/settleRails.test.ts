@@ -98,6 +98,14 @@ describe('validateBankFields (errors-map shape)', () => {
             account_name: 'Alex', routing_number: '123', account_number: '12345678',
         })).toHaveProperty('routing_number');
     });
+    it('Australia requires a 6-digit BSB and 5-9 digit account number', () => {
+        expect(validateBankFields('AU', {
+            account_name: 'Alex', bsb: '123-456', account_number: '123456789',
+        })).toEqual({});
+        expect(validateBankFields('AU', {
+            account_name: 'Alex', bsb: '123', account_number: '1234',
+        })).toEqual(expect.objectContaining({ bsb: expect.any(String), account_number: expect.any(String) }));
+    });
     it('IBAN-zone requires a checksum-valid IBAN', () => {
         expect(validateBankFields('ES', { account_name: 'Alex', iban: 'ES9121000418450200051332' })).toEqual({});
         expect(validateBankFields('ES', { account_name: 'Alex', iban: 'NOPE' })).toHaveProperty('iban');
