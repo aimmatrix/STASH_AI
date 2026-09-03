@@ -11,7 +11,7 @@
     "growth": "Referral, giveaway, summer challenge",
     "monetisation": "Paywall, Pro, trials, retention offers",
     "inflow": "Get money in, affiliates, product discovery",
-    "help": "Debt help, complaints, tax",
+    "help": "Debt help, credit health, complaints, tax",
     "accounts": "Bank linking, cards, net worth",
     "engagement": "Coach, tours, first wins, nudges, surveys",
     "settings": "Profile, account, preferences",
@@ -45,6 +45,7 @@
     "pro_paywall": "monetisation",
     "get_money": "inflow",
     "debt_help": "help",
+    "credit_health": "help",
     "complaints": "help",
     "tax": "help",
     "bank_linking": "accounts",
@@ -215,6 +216,11 @@
     "merchant_nudge_dismissed": "get_money",
     "debt_advice_shown": "debt_help",
     "debt_advice_opened": "debt_help",
+    "credit_health_opened": "credit_health",
+    "credit_health_action_toggled": "credit_health",
+    "credit_health_score_logged": "credit_health",
+    "credit_health_atlas_opened": "credit_health",
+    "credit_health_resource_tapped": "credit_health",
     "complaint_draft_requested": "complaints",
     "complaint_drafted": "complaints",
     "complaint_saved": "complaints",
@@ -400,6 +406,10 @@
     [
       "/credit-card",
       "bank_linking"
+    ],
+    [
+      "/credit-health",
+      "credit_health"
     ],
     [
       "/customer-center",

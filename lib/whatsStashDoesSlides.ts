@@ -18,7 +18,7 @@
  * Challenges).
  */
 
-import { Flame, PhoneCall, ShoppingBag, Sparkles, Timer, Users } from 'lucide-react-native';
+import { Flame, PhoneCall, Shield, ShoppingBag, Sparkles, Timer, Users } from 'lucide-react-native';
 import { isPromoWindowActive } from './promo';
 import type { WhatsNewSlide } from './whatsNew208Slides';
 
@@ -77,6 +77,16 @@ export function buildWhatsStashDoesSlides(opts?: { includeFreeCall?: boolean }):
             body: 'Tell Stash how much you have and when it needs to last until — you get a daily number to live by, right on your dashboard.',
             route: '/runway',
             ctaLabel: 'Start a stretch',
+        },
+        {
+            id: 'wsd_credit_health',
+            Icon: Shield,
+            tint: '#34D399',
+            kicker: 'Look after the file',
+            title: 'A plain plan for your credit score',
+            body: 'Stash never invents a score. It uses your cards to show what to do first — pay on time, keep utilisation down — and sends you to the official checkers for the real number.',
+            route: '/credit-health',
+            ctaLabel: 'See my plan',
         },
         {
             id: 'wsd_solon',

@@ -49,6 +49,14 @@ describe('buildWhatsStashDoesSlides', () => {
         const nearby = slides.find((s) => s.id === 'wsd_nearby');
         expect(nearby?.pro).toBe(true);
     });
+
+    it('includes a free credit-health slide', () => {
+        const slides = buildWhatsStashDoesSlides();
+        const slide = slides.find((s) => s.id === 'wsd_credit_health');
+        expect(slide?.route).toBe('/credit-health');
+        expect(slide?.ctaLabel).toBe('See my plan');
+        expect(slide?.pro).toBeUndefined();
+    });
 });
 
 describe('buildWhatsStashDoesDeck', () => {

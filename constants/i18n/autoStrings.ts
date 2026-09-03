@@ -43,6 +43,7 @@ import { ONBOARDING_REWARD_TRANSLATIONS } from './onboardingRewardStrings';
 import { ONBOARDING_CLARITY_TRANSLATIONS } from './onboardingClarityStrings';
 import { ONBOARDING_STATEMENT_TRANSLATIONS } from './onboardingStatementStrings';
 import { GIVEAWAY_TRANSLATIONS } from './giveawayStrings';
+import { CREDIT_HEALTH_TRANSLATIONS } from './creditHealthStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -165,6 +166,10 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // same reason as the modules above.
     const giveaway = GIVEAWAY_TRANSLATIONS[code];
     if (giveaway) Object.assign(table, giveaway);
+
+    // 21. Credit Health coach copy (2026-09-03).
+    const creditHealth = CREDIT_HEALTH_TRANSLATIONS[code];
+    if (creditHealth) Object.assign(table, creditHealth);
 
     return table;
 }

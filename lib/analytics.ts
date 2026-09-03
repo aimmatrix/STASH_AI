@@ -825,6 +825,18 @@ export const Analytics = {
     track('debt_advice_shown', p),
   debtAdviceOpened: () => track('debt_advice_opened'),
 
+  // Credit Health coach — added 2026-09-03.
+  // Opened from Profile → Money Tools (and the capability tour). Action toggles
+  // and self-reported score logs are local-only; the event carries no amount.
+  creditHealthOpened: () => track('credit_health_opened'),
+  creditHealthActionToggled: (p: { action_id: string }) =>
+    track('credit_health_action_toggled', p),
+  creditHealthScoreLogged: (p: { scale: 'uk' | 'us' }) =>
+    track('credit_health_score_logged', p),
+  creditHealthAtlasOpened: () => track('credit_health_atlas_opened'),
+  creditHealthResourceTapped: (p: { name: string }) =>
+    track('credit_health_resource_tapped', p),
+
   // Split-bill settle loop (P6) — added 2026-07-01.
   settleSheetOpened: () => track('settle_sheet_opened'),
   settleRailOpened: (p: { rail: string }) => track('settle_rail_opened', p),

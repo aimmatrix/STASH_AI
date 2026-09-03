@@ -2349,7 +2349,7 @@ export default function Profile() {
                     icon={<Landmark size={18} color="#9CA3AF" />}
                     iconBg="#16202E"
                     title="Money tools"
-                    summary="Banks · split bills · rules · tax"
+                    summary="Banks · credit · split bills · tax"
                     expanded={expandedCard === 'moneytools'}
                     onToggle={() => toggleCard('moneytools')}
                 >
@@ -2461,6 +2461,22 @@ export default function Profile() {
                             <Text style={styles.siriShortcutTitle}>{translateUiString('Auto-save & Round-ups')}</Text>
                             <Text style={styles.siriShortcutHint}>
                                 {tm('profile_autosave_hint')}
+                            </Text>
+                        </View>
+                    </Pressable>
+
+                    <Pressable
+                        style={styles.siriShortcutCard}
+                        onPress={() => router.push('/credit-health' as any)}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Credit health — how to look after your credit score"
+                    >
+                        <Text style={styles.siriShortcutEmoji}>📈</Text>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.siriShortcutTitle}>{translateUiString('Credit health')}</Text>
+                            <Text style={styles.siriShortcutHint}>
+                                {translateUiString('A plain plan for the score lenders actually look at')}
                             </Text>
                         </View>
                     </Pressable>
