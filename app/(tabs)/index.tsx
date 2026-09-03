@@ -953,7 +953,7 @@ export default function DashboardScreen() {
       try {
         const seen = await AsyncStorage.getItem('@stashai:uk_tax_card_seen');
         if (cancelled || seen !== '1') return;
-        posthog.capture('uk_tax_card_hidden');
+        Analytics.ukTaxCardHidden();
       } catch {
         /* ignore */
       }

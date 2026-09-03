@@ -60,6 +60,7 @@ import { QuickSubscriptionModal } from '../components/QuickSubscriptionModal';
 import { RoundupToast } from '../components/RoundupToast';
 import { scheduleAppRatingNotification, scheduleWeeklySummaryNotification } from '../lib/notificationService';
 import { runEnvCheck } from '../lib/envCheck';
+import { initAppsFlyer } from '../lib/appsflyer';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { OfflineBanner } from '../components/OfflineBanner';
 import { AuthTimeoutBanner } from '../components/AuthTimeoutBanner';
@@ -81,7 +82,7 @@ import { redeemPendingReferral, captureReferralFromDeepLink } from '../lib/refer
 import { syncProfileTimezone } from '../lib/timezoneSync';
 import { supabase } from '../lib/supabase';
 import { canUseSolonCall, getSubscriptionStatus } from '../lib/subscription';
-import { Analytics } from '../lib/analytics';
+import { Analytics, screen as trackScreen } from '../lib/analytics';
 import { emitHourlyHoursPrompt } from '../lib/hourlyPayPromptEvents';
 import "../global.css";
 
@@ -603,6 +604,19 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
     return subscribeToQuickSubscriptionRequests(openQuickSubscription);
   }, [openQuickSubscription]);
 
+  // AppsFlyer: start the SDK (and, first, the ATT prompt) once the app is
+  // actually interactive. Deliberately NOT at module load — the ATT alert
+  // stacked on the splash screen reads as spam and converts badly. No user
+  // needed: the install is what's being attributed, and sign-in later attaches
+  // the customer user id via identifyUser(). No-ops entirely on Android, in
+  // Expo Go, and in any build without the AppsFlyer keys.
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void initAppsFlyer();
+    }, SPLASH_TOTAL_MS);
+    return () => clearTimeout(timer);
+  }, []);
+
   // Start auto-sync of offline queue when user is authenticated.
   // Banner + dashboard listen to offline events emitted by flushQueue;
   // keep this callback for dev visibility (synced/failed).
@@ -949,9 +963,9 @@ export default function RootLayout() {
   useEffect(() => {
     if (previousPathname.current !== pathname) {
       try {
-        posthog.screen(pathname, {
+        trackScreen(pathname, {
           previous_screen: previousPathname.current ?? null,
-          ...params,
+          params,
         });
       } catch {
         // Analytics must never crash the app.

@@ -25,6 +25,14 @@ const { posthog: mockPosthog } = require('../lib/posthog') as {
 };
 const mockCapture = mockPosthog.capture;
 
+// track() stamps `feature` / `feature_area` from lib/analyticsFeatures.json on
+// every event (covered by analyticsFeatures.test.ts). Strip them here so the
+// exact-shape privacy assertions below stay about the builder's own props.
+function stripFeatureStamp(props: Record<string, unknown>): Record<string, unknown> {
+    const { feature: _f, feature_area: _a, ...rest } = props;
+    return rest;
+}
+
 beforeEach(() => {
     mockCapture.mockClear();
 });
@@ -51,7 +59,8 @@ describe('Analytics event builders never leak amount/merchant/price/email', () =
         Analytics.transactionLogged({ category: 'Food', amount: 12.5, currency: '£' });
 
         expect(mockCapture).toHaveBeenCalledTimes(1);
-        const [event, props] = mockCapture.mock.calls[0];
+        const [event, rawProps] = mockCapture.mock.calls[0];
+        const props = stripFeatureStamp(rawProps);
         expect(event).toBe('transaction_logged');
         expect(props).toEqual({ category: 'Food', amount_band: '10-50', currency: '£' });
         expect(props).not.toHaveProperty('amount');
@@ -63,7 +72,8 @@ describe('Analytics event builders never leak amount/merchant/price/email', () =
     test('potDeposited bands the amount and removes pot_name', () => {
         Analytics.potDeposited({ amount: 250, pot_name: 'Holiday Fund' });
 
-        const [event, props] = mockCapture.mock.calls[0];
+        const [event, rawProps] = mockCapture.mock.calls[0];
+        const props = stripFeatureStamp(rawProps);
         expect(event).toBe('pot_deposited');
         expect(props).toEqual({ amount_band: '100-500' });
         expect(props).not.toHaveProperty('pot_name');
@@ -73,7 +83,8 @@ describe('Analytics event builders never leak amount/merchant/price/email', () =
     test('potWithdrawn bands the amount and removes pot_name', () => {
         Analytics.potWithdrawn({ amount: 5, pot_name: 'Rent', reason: 'emergency' });
 
-        const [, props] = mockCapture.mock.calls[0];
+        const [, rawProps] = mockCapture.mock.calls[0];
+        const props = stripFeatureStamp(rawProps);
         expect(props).toEqual({ amount_band: '<10', reason: 'emergency' });
         expect(props).not.toHaveProperty('pot_name');
         expect(props).not.toHaveProperty('amount');
@@ -82,7 +93,8 @@ describe('Analytics event builders never leak amount/merchant/price/email', () =
     test('goalCreated bands target_amount', () => {
         Analytics.goalCreated({ is_shared: false, has_target_date: true, target_amount: 1000 });
 
-        const [, props] = mockCapture.mock.calls[0];
+        const [, rawProps] = mockCapture.mock.calls[0];
+        const props = stripFeatureStamp(rawProps);
         // `priority` is a high/medium/low label, not user data — it defaults to
         // 'medium' when the caller omits it so the prop is never undefined.
         expect(props).toEqual({
@@ -97,14 +109,16 @@ describe('Analytics event builders never leak amount/merchant/price/email', () =
     test('goalCreated forwards an explicit priority', () => {
         Analytics.goalCreated({ is_shared: false, has_target_date: false, target_amount: 20, priority: 'high' });
 
-        const [, props] = mockCapture.mock.calls[0];
+        const [, rawProps] = mockCapture.mock.calls[0];
+        const props = stripFeatureStamp(rawProps);
         expect(props).toMatchObject({ priority: 'high' });
     });
 
     test('eventCreated bands the amount and never ships the event name or exact date', () => {
         Analytics.eventCreated({ template: 'festival', weeks_out: '3-8', amount: 240, priority: 'high' });
 
-        const [event, props] = mockCapture.mock.calls[0];
+        const [event, rawProps] = mockCapture.mock.calls[0];
+        const props = stripFeatureStamp(rawProps);
         expect(event).toBe('event_created');
         // `weeks_out` is already a band from weeksOutBand(); the template id is a
         // fixed enum, not user text.
@@ -122,7 +136,8 @@ describe('Analytics event builders never leak amount/merchant/price/email', () =
     test('eventCompleted rounds funded_pct and carries no amounts', () => {
         Analytics.eventCompleted({ funded_pct: 83.4, had_leftover: true });
 
-        const [event, props] = mockCapture.mock.calls[0];
+        const [event, rawProps] = mockCapture.mock.calls[0];
+        const props = stripFeatureStamp(rawProps);
         expect(event).toBe('event_completed');
         expect(props).toEqual({ funded_pct: 85, had_leftover: true });
     });
@@ -130,7 +145,8 @@ describe('Analytics event builders never leak amount/merchant/price/email', () =
     test('subscriptionStarted removes price entirely', () => {
         Analytics.subscriptionStarted({ product_id: 'pro_monthly', price: 4.99, arm: 'default', trigger: 'upgrade' });
 
-        const [event, props] = mockCapture.mock.calls[0];
+        const [event, rawProps] = mockCapture.mock.calls[0];
+        const props = stripFeatureStamp(rawProps);
         expect(event).toBe('subscription_started');
         expect(props).toEqual({ product_id: 'pro_monthly', arm: 'default', trigger: 'upgrade', trial_length: null });
         expect(props).not.toHaveProperty('price');
@@ -139,7 +155,8 @@ describe('Analytics event builders never leak amount/merchant/price/email', () =
     test('merchantNudgeShown bands est_saving and carries no merchant name', () => {
         Analytics.merchantNudgeShown({ category: 'Subscriptions', est_saving: 15.5 });
 
-        const [, props] = mockCapture.mock.calls[0];
+        const [, rawProps] = mockCapture.mock.calls[0];
+        const props = stripFeatureStamp(rawProps);
         expect(props).toEqual({ category: 'Subscriptions', est_saving_band: '10-50' });
         expect(props).not.toHaveProperty('merchant');
         expect(props).not.toHaveProperty('est_saving');
@@ -148,7 +165,8 @@ describe('Analytics event builders never leak amount/merchant/price/email', () =
     test('savePlanCreated bands the amount', () => {
         Analytics.savePlanCreated({ amount: 750, weeks: 12 });
 
-        const [, props] = mockCapture.mock.calls[0];
+        const [, rawProps] = mockCapture.mock.calls[0];
+        const props = stripFeatureStamp(rawProps);
         expect(props).toEqual({ amount_band: '500+', weeks: 12 });
         expect(props).not.toHaveProperty('amount');
     });
@@ -156,7 +174,8 @@ describe('Analytics event builders never leak amount/merchant/price/email', () =
     test('roundupSwept bands the amount', () => {
         Analytics.roundupSwept({ amount: 0.25 });
 
-        const [, props] = mockCapture.mock.calls[0];
+        const [, rawProps] = mockCapture.mock.calls[0];
+        const props = stripFeatureStamp(rawProps);
         expect(props).toEqual({ amount_band: '<10' });
         expect(props).not.toHaveProperty('amount');
     });
@@ -164,7 +183,8 @@ describe('Analytics event builders never leak amount/merchant/price/email', () =
     test('splitClaimMade drops the free-text item name', () => {
         Analytics.splitClaimMade({ item: 'Chicken Tikka Masala', even: true });
 
-        const [, props] = mockCapture.mock.calls[0];
+        const [, rawProps] = mockCapture.mock.calls[0];
+        const props = stripFeatureStamp(rawProps);
         expect(props).toEqual({ even: true });
         expect(props).not.toHaveProperty('item');
     });
@@ -172,7 +192,8 @@ describe('Analytics event builders never leak amount/merchant/price/email', () =
     test('moneyFormAtlasDeepDive only carries the section slug — no seeded question text', () => {
         Analytics.moneyFormAtlasDeepDive({ section: 'today' });
 
-        const [event, props] = mockCapture.mock.calls[0];
+        const [event, rawProps] = mockCapture.mock.calls[0];
+        const props = stripFeatureStamp(rawProps);
         expect(event).toBe('money_form_atlas_deep_dive');
         expect(props).toEqual({ section: 'today' });
         expect(props).not.toHaveProperty('seed');

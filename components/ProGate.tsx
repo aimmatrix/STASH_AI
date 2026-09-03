@@ -50,7 +50,7 @@ export function ProGate({ children, featureKey, feature, description, isPro }: P
   useEffect(() => {
     if (pro || entitlementPending || viewedRef.current) return;
     viewedRef.current = true;
-    Analytics.proGateViewed({ feature: analyticsFeature });
+    Analytics.proGateViewed({ gated_feature: analyticsFeature });
   }, [analyticsFeature, pro, entitlementPending]);
 
   if (pro) return <>{children}</>;

@@ -1,0 +1,531 @@
+{
+  "$comment": "Feature registry for PostHog usage monitoring. Every custom event and every screen route (RUNTIME pathname from usePathname — Expo Router strips (tabs)/(auth) group segments, so rules are /goals not /(tabs)/goals) maps to exactly one feature; every feature belongs to one area. lib/analyticsFeatures.ts stamps `feature` + `feature_area` on every event/screen from this file, and scripts/posthog/setup.mjs generates the same mapping as HogQL so dashboards also cover historical events. __tests__/analyticsFeatures.test.ts fails when a new event or route is unmapped. Keep this data-only: node scripts read it without a TS toolchain.",
+  "areas": {
+    "activation": "Onboarding, sign-up, first value moment",
+    "core": "Daily money tracking: dashboard, transactions, scanner, budgets, calendar",
+    "save": "Goals, pots, runways, auto-save rules",
+    "ai": "Atlas chat, Solon voice, Roast, check-ins",
+    "insights": "Money Form, personality, compare, audits",
+    "bills": "Subscriptions, obligations, cashflow, transaction rules",
+    "social": "Split bill, friends and challenges, family",
+    "growth": "Referral, giveaway, summer challenge",
+    "monetisation": "Paywall, Pro, trials, retention offers",
+    "inflow": "Get money in, affiliates, product discovery",
+    "help": "Debt help, complaints, tax",
+    "accounts": "Bank linking, cards, net worth",
+    "engagement": "Coach, tours, first wins, nudges, surveys",
+    "settings": "Profile, account, preferences",
+    "other": "Unmapped (should stay empty)"
+  },
+  "features": {
+    "onboarding": "activation",
+    "auth": "activation",
+    "dashboard": "core",
+    "transactions": "core",
+    "scanner": "core",
+    "budgets": "core",
+    "calendar": "core",
+    "goals": "save",
+    "pots": "save",
+    "runway": "save",
+    "auto_save": "save",
+    "atlas_chat": "ai",
+    "solon_voice": "ai",
+    "roast": "ai",
+    "money_form": "insights",
+    "audit": "insights",
+    "subscriptions": "bills",
+    "split_bill": "social",
+    "friends_challenges": "social",
+    "family": "social",
+    "referral": "growth",
+    "giveaway": "growth",
+    "summer_challenge": "growth",
+    "pro_paywall": "monetisation",
+    "get_money": "inflow",
+    "debt_help": "help",
+    "complaints": "help",
+    "tax": "help",
+    "bank_linking": "accounts",
+    "coach": "engagement",
+    "nudges": "engagement",
+    "surveys": "engagement",
+    "profile": "settings",
+    "other": "other",
+    "checkins": "ai"
+  },
+  "events": {
+    "onboarding_started": "onboarding",
+    "onboarding_completed": "onboarding",
+    "onboarding_step_completed": "onboarding",
+    "onboarding_step_viewed": "onboarding",
+    "onboarding_money_sources_selected": "onboarding",
+    "onboarding_reveal_viewed": "onboarding",
+    "onboarding_login_exit": "onboarding",
+    "onboarding_notif_primer": "onboarding",
+    "onboarding_ask_atlas": "onboarding",
+    "onboarding_atlas_autostart": "onboarding",
+    "onboarding_affordability_autostart": "onboarding",
+    "signup_prompt_viewed": "onboarding",
+    "signup_method_selected": "onboarding",
+    "first_run_hero_shown": "onboarding",
+    "first_run_hero_completed": "onboarding",
+    "activated": "onboarding",
+    "sign_up": "auth",
+    "sign_in": "auth",
+    "sign_out": "auth",
+    "email_change_requested": "auth",
+    "dashboard_viewed": "dashboard",
+    "dashboard_layout_changed": "dashboard",
+    "dashboard_layout_mode_applied": "dashboard",
+    "aha_cta_shown": "dashboard",
+    "aha_cta_tapped": "dashboard",
+    "transaction_logged": "transactions",
+    "logging_streak_milestone": "transactions",
+    "log_sheet_scan_tapped": "transactions",
+    "bnpl_marked": "transactions",
+    "receipt_scanned": "scanner",
+    "smart_import_started": "scanner",
+    "smart_import_completed": "scanner",
+    "statement_exported": "scanner",
+    "scan_subscription_prompt_shown": "scanner",
+    "scan_subscription_added": "scanner",
+    "scan_subscription_declined": "scanner",
+    "scan_subscription_date_fixed": "scanner",
+    "budget_viewed": "budgets",
+    "budget_rebalance_shown": "budgets",
+    "budget_rebalance_reviewed": "budgets",
+    "budget_rebalance_dismissed": "budgets",
+    "affordability_check": "budgets",
+    "income_mode_changed": "budgets",
+    "copy_mode_active": "budgets",
+    "goal_created": "goals",
+    "goal_savings_added": "goals",
+    "goal_withdrawn": "goals",
+    "goal_priority_set": "goals",
+    "goal_priority_changed": "goals",
+    "goal_reserve_notice": "goals",
+    "goal_reserve_atlas_handoff": "goals",
+    "goal_invite_shared": "goals",
+    "save_plan_created": "goals",
+    "event_created": "goals",
+    "event_completed": "goals",
+    "pot_created": "pots",
+    "pot_deposited": "pots",
+    "pot_withdrawn": "pots",
+    "pot_early_withdraw": "pots",
+    "pot_locked": "pots",
+    "pot_unlocked": "pots",
+    "runway_created": "runway",
+    "runway_topup": "runway",
+    "runway_completed": "runway",
+    "runway_abandoned": "runway",
+    "runway_widget_viewed": "runway",
+    "auto_save_opened": "auto_save",
+    "roundup_rule_saved": "auto_save",
+    "roundup_swept": "auto_save",
+    "payday_sweep_rule_saved": "auto_save",
+    "atlas_chat_opened": "atlas_chat",
+    "atlas_message_sent": "atlas_chat",
+    "atlas_reply_received": "atlas_chat",
+    "atlas_limit_reached": "atlas_chat",
+    "atlas_find_money_used": "atlas_chat",
+    "chat_retry_tapped": "atlas_chat",
+    "solon_call_started": "solon_voice",
+    "solon_call_ended": "solon_voice",
+    "solon_call_blocked": "solon_voice",
+    "solon_free_call_offered": "solon_voice",
+    "solon_free_call_taken": "solon_voice",
+    "solon_free_call_started": "solon_voice",
+    "solon_free_call_badge_shown": "solon_voice",
+    "roast_prompt_shown": "roast",
+    "roast_prompt_dismissed": "roast",
+    "roast_opened": "roast",
+    "roast_level_chosen": "roast",
+    "roast_completed": "roast",
+    "roast_too_thin": "roast",
+    "roast_budget_cta_tapped": "roast",
+    "roast_scan_cta_tapped": "roast",
+    "roast_swaps_cta_tapped": "roast",
+    "money_form_score_viewed": "money_form",
+    "money_form_recomputed": "money_form",
+    "money_form_metric_explained": "money_form",
+    "money_form_atlas_deep_dive": "money_form",
+    "money_personality_viewed": "money_form",
+    "compare_viewed": "money_form",
+    "compare_invite_tapped": "money_form",
+    "audit_viewed": "audit",
+    "sub_audit_action_tapped": "audit",
+    "insight_action_tapped": "audit",
+    "insight_streak_milestone": "audit",
+    "subscription_detected": "subscriptions",
+    "split_bill_created": "split_bill",
+    "split_items_created": "split_bill",
+    "split_claim_made": "split_bill",
+    "split_finalized": "split_bill",
+    "settle_rail_opened": "split_bill",
+    "settle_sheet_opened": "split_bill",
+    "settle_submitted": "split_bill",
+    "settle_confirmed": "split_bill",
+    "settle_rejected": "split_bill",
+    "challenge_created": "friends_challenges",
+    "challenge_joined": "friends_challenges",
+    "challenge_left": "friends_challenges",
+    "challenge_completed": "friends_challenges",
+    "challenge_day_result": "friends_challenges",
+    "challenge_invite_shared": "friends_challenges",
+    "referral_code_entered": "referral",
+    "referral_link_opened": "referral",
+    "referral_link_shared": "referral",
+    "referral_redeemed": "referral",
+    "referral_redeem_failed": "referral",
+    "giveaway_entry_shown": "giveaway",
+    "giveaway_entry_dismissed": "giveaway",
+    "giveaway_entered": "giveaway",
+    "giveaway_hub_opened": "giveaway",
+    "giveaway_invite_tapped": "giveaway",
+    "giveaway_leaderboard_viewed": "giveaway",
+    "giveaway_quest_tapped": "giveaway",
+    "paywall_viewed": "pro_paywall",
+    "pro_gate_viewed": "pro_paywall",
+    "free_trial_started": "pro_paywall",
+    "subscription_started": "pro_paywall",
+    "subscription_cancel_intent": "pro_paywall",
+    "subscription_cancelled": "pro_paywall",
+    "subscription_cancelled_survey": "pro_paywall",
+    "pro_welcome_shown": "pro_paywall",
+    "pro_welcome_dismissed": "pro_paywall",
+    "retention_save_shown": "pro_paywall",
+    "retention_save_action": "pro_paywall",
+    "retention_grant_result": "pro_paywall",
+    "complaint_paywall_hit": "pro_paywall",
+    "get_money_opened": "get_money",
+    "get_money_idea_tapped": "get_money",
+    "affiliate_link_click": "get_money",
+    "product_discovery_view": "get_money",
+    "product_card_tap": "get_money",
+    "merchant_nudge_shown": "get_money",
+    "merchant_nudge_clicked": "get_money",
+    "merchant_nudge_dismissed": "get_money",
+    "debt_advice_shown": "debt_help",
+    "debt_advice_opened": "debt_help",
+    "complaint_draft_requested": "complaints",
+    "complaint_drafted": "complaints",
+    "complaint_saved": "complaints",
+    "complaint_copied": "complaints",
+    "complaint_emailed": "complaints",
+    "complaint_status_changed": "complaints",
+    "coach_walkthrough_shown": "coach",
+    "coach_walkthrough_completed": "coach",
+    "coach_walkthrough_skipped": "coach",
+    "coach_message_tapped": "coach",
+    "coach_finale_chip_tapped": "coach",
+    "coach_empty_prompt_tapped": "coach",
+    "coach_call_tapped": "coach",
+    "feature_tour_shown": "nudges",
+    "feature_tour_closed": "nudges",
+    "whats_new_shown": "nudges",
+    "whats_new_closed": "nudges",
+    "first_wins_card_shown": "nudges",
+    "first_wins_row_tapped": "nudges",
+    "first_wins_row_completed": "nudges",
+    "first_wins_completed": "nudges",
+    "habit_change_shown": "nudges",
+    "habit_change_explored": "nudges",
+    "habit_change_dismissed": "nudges",
+    "lifecycle_push_tapped": "nudges",
+    "pmf_survey_shown": "surveys",
+    "pmf_survey_dismissed": "surveys",
+    "pmf_survey_answered": "surveys",
+    "account_deletion_survey": "surveys",
+    "uk_tax_card_hidden": "tax",
+    "checkin_advised": "checkins",
+    "checkin_answered": "checkins",
+    "checkin_card_opened": "checkins",
+    "checkin_dismissed": "checkins",
+    "checkin_error": "checkins",
+    "checkin_gate_converted": "checkins",
+    "checkin_gate_shown": "checkins",
+    "checkin_opened": "checkins",
+    "debt_resource_tapped": "debt_help",
+    "halal_pref_changed": "atlas_chat",
+    "halal_search_shown": "atlas_chat",
+    "iou_created": "split_bill",
+    "selfclaim_bill_created": "split_bill",
+    "selfclaim_finalized": "split_bill",
+    "selfclaim_item_claimed": "split_bill",
+    "selfclaim_self_added": "split_bill",
+    "push_token_register_failed": "profile",
+    "review_prompt_requested": "nudges",
+    "review_prompt_skipped": "nudges",
+    "share_profile_card_shared": "friends_challenges",
+    "statement_backfill_accepted": "scanner",
+    "statement_scan_completed": "scanner",
+    "statement_scan_failed": "scanner",
+    "statement_scan_started": "scanner",
+    "statement_screenshots_added": "scanner",
+    "summer_photocard_shared": "summer_challenge"
+  },
+  "screens": [
+    [
+      "/onboarding",
+      "onboarding"
+    ],
+    [
+      "/login",
+      "auth"
+    ],
+    [
+      "/signup",
+      "auth"
+    ],
+    [
+      "/confirm-email",
+      "auth"
+    ],
+    [
+      "/forgot-password",
+      "auth"
+    ],
+    [
+      "/reset-password",
+      "auth"
+    ],
+    [
+      "/verify-email",
+      "auth"
+    ],
+    [
+      "/audit",
+      "audit"
+    ],
+    [
+      "/billing",
+      "subscriptions"
+    ],
+    [
+      "/calendar",
+      "calendar"
+    ],
+    [
+      "/chat",
+      "atlas_chat"
+    ],
+    [
+      "/friends",
+      "friends_challenges"
+    ],
+    [
+      "/goals",
+      "goals"
+    ],
+    [
+      "/import",
+      "scanner"
+    ],
+    [
+      "/profile",
+      "profile"
+    ],
+    [
+      "/spending",
+      "budgets"
+    ],
+    [
+      "/two",
+      "budgets"
+    ],
+    [
+      "/",
+      "dashboard"
+    ],
+    [
+      "/add-friend",
+      "friends_challenges"
+    ],
+    [
+      "/assistant",
+      "atlas_chat"
+    ],
+    [
+      "/auto-save",
+      "auto_save"
+    ],
+    [
+      "/bank-account",
+      "bank_linking"
+    ],
+    [
+      "/cashflow",
+      "subscriptions"
+    ],
+    [
+      "/challenge-chat",
+      "friends_challenges"
+    ],
+    [
+      "/challenges",
+      "friends_challenges"
+    ],
+    [
+      "/compare",
+      "money_form"
+    ],
+    [
+      "/complaints",
+      "complaints"
+    ],
+    [
+      "/connected-accounts",
+      "bank_linking"
+    ],
+    [
+      "/credit-card",
+      "bank_linking"
+    ],
+    [
+      "/customer-center",
+      "pro_paywall"
+    ],
+    [
+      "/debit-card",
+      "bank_linking"
+    ],
+    [
+      "/debt-help",
+      "debt_help"
+    ],
+    [
+      "/enablebanking-",
+      "bank_linking"
+    ],
+    [
+      "/family",
+      "family"
+    ],
+    [
+      "/get-money",
+      "get_money"
+    ],
+    [
+      "/giveaway",
+      "giveaway"
+    ],
+    [
+      "/goal-chat",
+      "goals"
+    ],
+    [
+      "/goal-journal",
+      "goals"
+    ],
+    [
+      "/join-challenge",
+      "friends_challenges"
+    ],
+    [
+      "/join-goal",
+      "goals"
+    ],
+    [
+      "/join-split",
+      "split_bill"
+    ],
+    [
+      "/join",
+      "referral"
+    ],
+    [
+      "/manual-bank",
+      "bank_linking"
+    ],
+    [
+      "/money-personality",
+      "money_form"
+    ],
+    [
+      "/net-worth",
+      "bank_linking"
+    ],
+    [
+      "/obligations",
+      "subscriptions"
+    ],
+    [
+      "/payment-methods",
+      "bank_linking"
+    ],
+    [
+      "/personal-details",
+      "profile"
+    ],
+    [
+      "/plaid-",
+      "bank_linking"
+    ],
+    [
+      "/quick-expense",
+      "transactions"
+    ],
+    [
+      "/quick-subscription",
+      "subscriptions"
+    ],
+    [
+      "/region-tax",
+      "tax"
+    ],
+    [
+      "/region-tax-chat",
+      "tax"
+    ],
+    [
+      "/runway",
+      "runway"
+    ],
+    [
+      "/scan-expenses",
+      "scanner"
+    ],
+    [
+      "/simulator",
+      "budgets"
+    ],
+    [
+      "/solon-",
+      "solon_voice"
+    ],
+    [
+      "/split-bill",
+      "split_bill"
+    ],
+    [
+      "/stripefc-connect",
+      "bank_linking"
+    ],
+    [
+      "/summer",
+      "summer_challenge"
+    ],
+    [
+      "/transaction-rules",
+      "subscriptions"
+    ],
+    [
+      "/truelayer-callback",
+      "bank_linking"
+    ],
+    [
+      "/uk-tax",
+      "tax"
+    ],
+    [
+      "/upgrade",
+      "pro_paywall"
+    ]
+  ],
+  "screensIgnored": [
+    "/+html",
+    "/+not-found"
+  ]
+}

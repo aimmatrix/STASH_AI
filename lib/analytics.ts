@@ -7,6 +7,9 @@
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ACTIVATED_FLAG_KEY } from './activationFlag';
+import { featureProps, screenFeatureProps } from './analyticsFeatures';
+import { logAppsFlyerEvent, setAppsFlyerCustomerUserId } from './appsflyer';
+import { appsFlyerEventFor } from './appsflyerEvents';
 import { posthog } from './posthog';
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
@@ -46,6 +49,8 @@ export function identifyUser(
     $set: properties ?? {},
     $set_once: { first_seen_at: new Date().toISOString() },
   });
+  // Same id on the AppsFlyer side, so attribution reports join to our users.
+  setAppsFlyerCustomerUserId(userId);
 }
 
 /**
@@ -75,7 +80,47 @@ export function track(
   properties?: JsonProps
 ): void {
   try {
-    posthog.capture(event, properties);
+    posthog.capture(event, { ...properties, ...featureProps(event) });
+  } catch {
+    // Analytics must never crash the app
+  }
+  mirrorToAppsFlyer(event, properties);
+}
+
+/**
+ * Forward the handful of acquisition-channel events to AppsFlyer (see
+ * lib/appsflyerEvents.ts). Kept as one funnel rather than calls at each
+ * conversion site, and separately callable for the few events that reach
+ * PostHog without going through track().
+ */
+export function mirrorToAppsFlyer(event: string, properties?: JsonProps): void {
+  try {
+    const mapped = appsFlyerEventFor(event, properties);
+    if (mapped) logAppsFlyerEvent(mapped.eventName, mapped.eventValues);
+  } catch {
+    // Attribution must never crash the app
+  }
+}
+
+/**
+ * Track a screen view (Expo Router pathname), stamped with the feature it
+ * belongs to so screen reach and event reach roll up to the same registry.
+ *
+ * Route params are NEVER forwarded as values: they carry ids, emails
+ * (`/verify-email?email=`), merchant names and invite codes. Only the sorted
+ * list of param KEYS ships, which is enough to see which entry points are used.
+ */
+export function screen(
+  pathname: string,
+  options?: { previous_screen?: string | null; params?: Record<string, unknown> },
+): void {
+  try {
+    const keys = options?.params ? Object.keys(options.params).sort() : [];
+    posthog.screen(pathname, {
+      previous_screen: options?.previous_screen ?? null,
+      param_keys: keys,
+      ...screenFeatureProps(pathname),
+    });
   } catch {
     // Analytics must never crash the app
   }
@@ -431,19 +476,34 @@ export const Analytics = {
   // 2026-06-15.
   paywallViewed: (props?: { trigger?: string; arm?: string }) =>
     track('paywall_viewed', props),
-  proGateViewed: (props: { feature: string }) =>
+  // `gated_feature` (not `feature`) — every event's `feature` prop is reserved
+  // for the registry stamp (lib/analyticsFeatures.json) and would clobber it.
+  proGateViewed: (props: { gated_feature: string }) =>
     track('pro_gate_viewed', props),
+  /** Dashboard hid the UK-tax card for a non-UK user who had already seen it. */
+  ukTaxCardHidden: () => track('uk_tax_card_hidden'),
   // RevenueCat is the revenue source of truth — never send price to PostHog.
   // `trial_length` (days) is captured alongside `arm` so the 3-vs-7-day trial
   // A/B (RevenueCat-side) is sliceable directly in PostHog by realised trial
   // length, not just by offering id. Added 2026-06-29.
-  subscriptionStarted: (props: { product_id: string; price: number; arm?: string; trigger?: string; trial_length?: number }) =>
+  subscriptionStarted: (props: { product_id: string; price: number; currency?: string; arm?: string; trigger?: string; trial_length?: number }) => {
     track('subscription_started', {
       product_id: props.product_id,
       arm: props.arm ?? null,
       trigger: props.trigger ?? null,
       trial_length: props.trial_length ?? null,
-    }),
+    });
+    // AppsFlyer is the one destination that DOES get the price: ROAS is the
+    // whole point of attribution, and af_revenue has nowhere else to come
+    // from. It stays out of PostHog (see the comment above) — RevenueCat
+    // remains the revenue source of truth for reporting either way.
+    logAppsFlyerEvent('af_subscribe', {
+      af_revenue: props.price,
+      af_currency: props.currency ?? null,
+      af_content_id: props.product_id,
+      af_quantity: 1,
+    });
+  },
   subscriptionCancelled: () => track('subscription_cancelled'),
   freeTrialStarted: (props?: { arm?: string; trigger?: string; trial_length?: number }) =>
     track('free_trial_started', props),
@@ -827,6 +887,7 @@ export async function markActivatedOnce(firstAction: string): Promise<void> {
           activated_at: new Date().toISOString(),
           activation_action: firstAction,
         },
+        ...featureProps('activated'),
       });
     } catch {
       // analytics must never crash the app
@@ -857,7 +918,11 @@ export async function markSignUpOnce(method: string): Promise<void> {
       posthog.capture('sign_up', {
         method,
         $set_once: { signed_up_at: new Date().toISOString(), signup_method: method },
+        ...featureProps('sign_up'),
       });
+      // This path captures directly rather than via track(), so the AppsFlyer
+      // mirror has to be explicit — sign_up is the primary install conversion.
+      mirrorToAppsFlyer('sign_up', { method });
     } catch {
       // analytics must never crash the app
     }

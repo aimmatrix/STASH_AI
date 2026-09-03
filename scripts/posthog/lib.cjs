@@ -1,0 +1,219 @@
+/**
+ * Pure helpers for scripts/posthog/setup.mjs.
+ *
+ * CommonJS on purpose: jest (babel-jest, CJS output) can `require()` this
+ * directly from __tests__/posthogSetupLib.test.ts, and setup.mjs pulls it in
+ * with createRequire. No dependencies, no side effects, no I/O except the
+ * explicit registry loader at the bottom.
+ */
+
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+
+/** Internal / test accounts to exclude everywhere. Kept in one place. */
+const INTERNAL_EMAIL_REGEX =
+  '(ammadatu|matrixm\\.u123|greenlanter|ammad04|ammadmt|^testing@|@example\\.com)';
+
+// ─── SQL literals ────────────────────────────────────────────────────────────
+
+/** Quote a JS string as a ClickHouse/HogQL string literal. */
+function sqlStr(value) {
+  return `'${String(value).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+}
+
+/** `['a', 'b']` as a HogQL array literal. */
+function sqlArray(values) {
+  return `[${values.map(sqlStr).join(', ')}]`;
+}
+
+// ─── Feature registry → HogQL ────────────────────────────────────────────────
+
+/** Every feature id in the registry, in registry order. */
+function featureIds(registry) {
+  return Object.keys(registry.features);
+}
+
+/** Every area id in the registry, in registry order. */
+function areaIds(registry) {
+  return Object.keys(registry.areas);
+}
+
+/**
+ * Literal array of every feature id — used to LEFT JOIN so features with zero
+ * usage still show up as a row.
+ */
+function featureListArray(registry) {
+  return sqlArray(featureIds(registry));
+}
+
+/**
+ * Screen rules sorted longest-prefix-first, mirroring SCREEN_RULES in
+ * lib/analyticsFeatures.ts (longest wins, so `/join-goal` beats `/join`).
+ */
+function sortedScreenRules(registry) {
+  return [...registry.screens].sort((a, b) => b[0].length - a[0].length);
+}
+
+/**
+ * One HogQL condition per screen rule, reproducing featureForScreen():
+ *  - `/`            → exact match only
+ *  - ends in `-`/`/` → open prefix (startsWith)
+ *  - anything else  → whole path, or followed by `/`
+ */
+function screenRuleCondition(prefix, snExpr) {
+  if (prefix === '/') return `${snExpr} = ${sqlStr('/')}`;
+  const open = prefix.endsWith('-') || prefix.endsWith('/');
+  if (open) return `startsWith(${snExpr}, ${sqlStr(prefix)})`;
+  return `(${snExpr} = ${sqlStr(prefix)} or startsWith(${snExpr}, ${sqlStr(prefix + '/')}))`;
+}
+
+/**
+ * multiIf over $screen_name → feature, longest prefix first. Returns '' when
+ * nothing matches so the caller can coalesce past it.
+ */
+function screenExpr(registry, snExpr = "coalesce(toString(properties.$screen_name), '')") {
+  const parts = [];
+  for (const [prefix, feature] of sortedScreenRules(registry)) {
+    parts.push(`${screenRuleCondition(prefix, snExpr)}, ${sqlStr(feature)}`);
+  }
+  parts.push(sqlStr(''));
+  return `multiIf(\n    ${parts.join(',\n    ')}\n  )`;
+}
+
+/** transform(event, [names], [features], '') — compact event-name → feature map. */
+function eventExpr(registry) {
+  const names = Object.keys(registry.events);
+  const features = names.map((n) => registry.events[n]);
+  return `transform(event, ${sqlArray(names)}, ${sqlArray(features)}, ${sqlStr('')})`;
+}
+
+/**
+ * `properties.feature` gated through the registry.
+ *
+ * Historical rows carry free text there (e.g. `pro_gate_viewed` sent
+ * 'Solon call'), so the value is only trusted when it is an id the registry
+ * knows: transform maps each known feature id to itself and everything else to
+ * '', which nullIf turns into NULL so the caller's coalesce falls through to
+ * the event-name / screen maps.
+ */
+function propertyFeatureExpr(registry) {
+  const ids = featureIds(registry);
+  const list = sqlArray(ids);
+  return `nullIf(transform(coalesce(toString(properties.feature), ''), ${list}, ${list}, ${sqlStr('')}), ${sqlStr('')})`;
+}
+
+/**
+ * Every query works off custom events plus `$screen` only. PostHog's other
+ * autocapture/system events ($app_opened, $identify, $feature_flag_called, …)
+ * would otherwise inflate reach and pollute the unmapped-events table.
+ */
+function baseEventFilterSql() {
+  return "(not startsWith(event, '$') or event = '$screen')";
+}
+
+/** JS mirror of baseEventFilterSql(), so the SQL semantics stay testable. */
+function matchesBaseEventFilter(event) {
+  const name = String(event ?? '');
+  return !name.startsWith('$') || name === '$screen';
+}
+
+/**
+ * The feature of an event row.
+ *
+ * Post-build events carry `feature` as a property, so prefer it. Historical
+ * events don't, hence the event-name map, then the $screen_name prefix map,
+ * then 'other'.
+ */
+function featureExpr(registry) {
+  return [
+    'coalesce(',
+    `  ${propertyFeatureExpr(registry)},`,
+    `  nullIf(${eventExpr(registry)}, ''),`,
+    `  nullIf(if(event = '$screen', ${screenExpr(registry)}, ''), ''),`,
+    `  ${sqlStr('other')}`,
+    ')',
+  ].join('\n');
+}
+
+/** feature → area, given a HogQL expression that yields a feature id. */
+function areaExpr(registry, featureExpression) {
+  const ids = featureIds(registry);
+  const areas = ids.map((id) => registry.features[id]);
+  return `transform(${featureExpression}, ${sqlArray(ids)}, ${sqlArray(areas)}, ${sqlStr('other')})`;
+}
+
+/** HogQL predicate that drops internal/test accounts. */
+function notInternalSql(regex = INTERNAL_EMAIL_REGEX) {
+  return `not match(coalesce(person.properties.email, ''), ${sqlStr(regex)})`;
+}
+
+// ─── .env parsing ────────────────────────────────────────────────────────────
+
+/**
+ * Minimal KEY=VALUE .env parser: skips blanks and `#` comments, tolerates
+ * `export `, strips matching single/double quotes, strips trailing comments on
+ * unquoted values.
+ */
+function parseEnvFile(text) {
+  const out = {};
+  for (const rawLine of String(text).split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eq = line.indexOf('=');
+    if (eq === -1) continue;
+    let key = line.slice(0, eq).trim();
+    if (key.startsWith('export ')) key = key.slice(7).trim();
+    if (!key) continue;
+    let value = line.slice(eq + 1).trim();
+    const quote = value.charAt(0);
+    if (quote === '"' || quote === "'") {
+      const close = value.indexOf(quote, 1);
+      value = close === -1 ? value.slice(1) : value.slice(1, close);
+    } else {
+      const hash = value.indexOf(' #');
+      if (hash !== -1) value = value.slice(0, hash).trim();
+    }
+    out[key] = value;
+  }
+  return out;
+}
+
+/** process.env first, then .env at repoRoot. Never logs the value. */
+function readEnvValue(name, repoRoot) {
+  if (process.env[name]) return process.env[name];
+  try {
+    const text = fs.readFileSync(path.join(repoRoot, '.env'), 'utf8');
+    return parseEnvFile(text)[name] || '';
+  } catch {
+    return '';
+  }
+}
+
+function loadRegistry(repoRoot) {
+  const file = path.join(repoRoot, 'lib', 'analyticsFeatures.json');
+  return JSON.parse(fs.readFileSync(file, 'utf8'));
+}
+
+module.exports = {
+  INTERNAL_EMAIL_REGEX,
+  sqlStr,
+  sqlArray,
+  featureIds,
+  areaIds,
+  featureListArray,
+  sortedScreenRules,
+  screenRuleCondition,
+  screenExpr,
+  eventExpr,
+  propertyFeatureExpr,
+  featureExpr,
+  areaExpr,
+  baseEventFilterSql,
+  matchesBaseEventFilter,
+  notInternalSql,
+  parseEnvFile,
+  readEnvValue,
+  loadRegistry,
+};
