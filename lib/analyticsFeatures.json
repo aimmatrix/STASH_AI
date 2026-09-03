@@ -15,7 +15,8 @@
     "accounts": "Bank linking, cards, net worth",
     "engagement": "Coach, tours, first wins, nudges, surveys",
     "settings": "Profile, account, preferences",
-    "other": "Unmapped (should stay empty)"
+    "other": "Unmapped (should stay empty)",
+    "platform": "SDK lifecycle events (app opened/backgrounded/installed) — not a feature, tracked separately so it does not inflate reach numbers"
   },
   "features": {
     "onboarding": "activation",
@@ -52,7 +53,8 @@
     "surveys": "engagement",
     "profile": "settings",
     "other": "other",
-    "checkins": "ai"
+    "checkins": "ai",
+    "platform": "platform"
   },
   "events": {
     "onboarding_started": "onboarding",
@@ -264,7 +266,14 @@
     "statement_scan_failed": "scanner",
     "statement_scan_started": "scanner",
     "statement_screenshots_added": "scanner",
-    "summer_photocard_shared": "summer_challenge"
+    "summer_photocard_shared": "summer_challenge",
+    "Application Became Active": "platform",
+    "Application Backgrounded": "platform",
+    "Application Opened": "platform",
+    "Application Installed": "platform",
+    "Application Updated": "platform",
+    "atlas_persona_coachmark_shown": "atlas_chat",
+    "atlas_persona_coachmark_completed": "atlas_chat"
   },
   "screens": [
     [

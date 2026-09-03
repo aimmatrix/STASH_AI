@@ -111,9 +111,27 @@ describe('feature registry integrity', () => {
         expect(unmapped).toEqual([]);
     });
 
+    // Emitted by the posthog-react-native SDK itself (app lifecycle autocapture),
+    // never by a literal track()/capture() call in our source — so the source
+    // scan below can never find them. Registered anyway so they get their own
+    // `platform` bucket instead of polluting `other`/"unmapped events".
+    const SDK_EMITTED_EVENTS = new Set([
+        'Application Became Active',
+        'Application Backgrounded',
+        'Application Opened',
+        'Application Installed',
+        'Application Updated',
+    ]);
+
+    // Built from a suffix appended to a dynamic `analyticsEvent` base prop
+    // (app/assistant/[id].tsx), so the literal names never appear in source.
+    const DYNAMIC_EVENTS = new Set(['atlas_persona_coachmark_shown', 'atlas_persona_coachmark_completed']);
+
     it('every registered event is still captured somewhere (no stale mappings)', () => {
         const live = new Set(eventNamesInSource().names);
-        const stale = Object.keys(registry.events).filter((e) => !live.has(e));
+        const stale = Object.keys(registry.events).filter(
+            (e) => !live.has(e) && !SDK_EMITTED_EVENTS.has(e) && !DYNAMIC_EVENTS.has(e),
+        );
         expect(stale).toEqual([]);
     });
 
