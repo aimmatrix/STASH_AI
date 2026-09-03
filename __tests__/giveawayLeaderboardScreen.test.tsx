@@ -104,7 +104,7 @@ function statusFixture(over: Partial<GiveawayStatus> = {}): GiveawayStatus {
         entered: true,
         colour: 'blush',
         entered_at: '2026-09-15T00:00:00Z',
-        points: { total: 19, entry: 2, daily: 14, referral: 3 },
+        points: { total: 19, entry: 2, daily: 14, referral: 3, quests: 0, streak: 0 },
         day_key: '2026-09-20',
         today_logged: true,
         rank: 12,
@@ -114,6 +114,10 @@ function statusFixture(over: Partial<GiveawayStatus> = {}): GiveawayStatus {
         min_age: 16,
         entry_points: 2,
         daily_points: 1,
+        phase: 'main',
+        quests: [],
+        streak: { current: 0, bonuses: {}, earned: [] },
+        retention: { ends_at: null, prize: null, points: 0 },
         ...over,
     };
 }

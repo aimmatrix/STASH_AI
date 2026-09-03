@@ -7,6 +7,7 @@
 
 import React from 'react';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { Linking } from 'react-native';
 
 const mockPush = jest.fn();
 const mockNavigate = jest.fn();
@@ -15,6 +16,10 @@ const mockSearchParams: { source?: string } = {};
 jest.mock('expo-router', () => ({
     useRouter: () => ({ push: mockPush, navigate: mockNavigate }),
     useLocalSearchParams: () => mockSearchParams,
+    // The hub only re-loads on a RETURN to the screen (it skips the first
+    // focus); a no-op is fine here since none of these tests exercise a
+    // second focus pass.
+    useFocusEffect: jest.fn(),
 }));
 
 jest.mock('react-native-safe-area-context', () => {
@@ -85,13 +90,31 @@ jest.mock('../lib/supabase', () => ({ supabase: { functions: { invoke: jest.fn()
 
 jest.mock('../lib/featureFlags', () => ({ isGiveawayEnabled: () => true }));
 jest.mock('../lib/referral', () => ({ shareGiveawayInvite: jest.fn() }));
+const mockGiveawayQuestTapped = jest.fn();
 jest.mock('../lib/analytics', () => ({
     Analytics: {
         giveawayHubOpened: jest.fn(),
         giveawayInviteTapped: jest.fn(),
         giveawayLeaderboardViewed: jest.fn(),
+        giveawayQuestTapped: (...args: unknown[]) => mockGiveawayQuestTapped(...args),
     },
     track: jest.fn(),
+}));
+
+// The real hook pulls in expo-notifications/expo-auth-session/etc — the
+// screen only reads `user.id`, so that's the only shape it needs.
+jest.mock('../context/AuthContext', () => ({
+    useAuth: () => ({ user: { id: 'u1' } }),
+}));
+const mockRequestBudgetModalOpen = jest.fn();
+jest.mock('../lib/dashboardEvents', () => ({ requestBudgetModalOpen: () => mockRequestBudgetModalOpen() }));
+const mockRequestPermissionsInteractively = jest.fn<Promise<'granted' | 'denied' | 'undetermined'>, []>(
+    async () => 'granted',
+);
+const mockRegisterPushToken = jest.fn(async (_userId: string) => true);
+jest.mock('../lib/notificationService', () => ({
+    requestPermissionsInteractively: () => mockRequestPermissionsInteractively(),
+    registerPushToken: (userId: string) => mockRegisterPushToken(userId),
 }));
 
 const mockFetchGiveawayStatus = jest.fn();
@@ -117,7 +140,7 @@ function statusFixture(over: Partial<GiveawayStatus> = {}): GiveawayStatus {
         entered: true,
         colour: 'indigo',
         entered_at: '2026-09-15T00:00:00Z',
-        points: { total: 143, entry: 21, daily: 88, referral: 34 },
+        points: { total: 143, entry: 21, daily: 88, referral: 34, quests: 0, streak: 0 },
         day_key: '2026-09-20',
         today_logged: true,
         rank: 5,
@@ -127,6 +150,14 @@ function statusFixture(over: Partial<GiveawayStatus> = {}): GiveawayStatus {
         min_age: 16,
         entry_points: 2,
         daily_points: 1,
+        // No quests/streak by default so the existing "entered" fixtures keep
+        // rendering exactly as before (QuestsBlock returns null on an empty
+        // list, and a streak under 2 stays hidden) — tests that care about
+        // quests/streak/retention build their own status via overrides below.
+        phase: 'main',
+        quests: [],
+        streak: { current: 0, bonuses: {}, earned: [] },
+        retention: { ends_at: null, prize: null, points: 0 },
         ...over,
     };
 }
@@ -152,6 +183,11 @@ beforeEach(() => {
     mockFetchGiveawayLeaderboard.mockReset();
     mockEnterGiveaway.mockReset();
     mockPush.mockReset();
+    mockNavigate.mockReset();
+    mockRequestBudgetModalOpen.mockReset();
+    mockRequestPermissionsInteractively.mockReset().mockResolvedValue('granted');
+    mockRegisterPushToken.mockReset().mockResolvedValue(true);
+    mockGiveawayQuestTapped.mockReset();
     mockSearchParams.source = undefined;
     mockFetchGiveawayLeaderboard.mockResolvedValue(boardFixture());
 });
@@ -172,7 +208,7 @@ describe('hub — not entered', () => {
             entered: false,
             colour: null,
             rank: null,
-            points: { total: 0, entry: 0, daily: 0, referral: 0 },
+            points: { total: 0, entry: 0, daily: 0, referral: 0, quests: 0, streak: 0 },
             today_logged: false,
         }));
         const screen = render(<GiveawayHubScreen />);
@@ -197,7 +233,7 @@ describe('hub — not entered', () => {
             entered: false,
             colour: null,
             rank: null,
-            points: { total: 0, entry: 0, daily: 0, referral: 0 },
+            points: { total: 0, entry: 0, daily: 0, referral: 0, quests: 0, streak: 0 },
             today_logged: false,
         }));
         const screen = render(<GiveawayHubScreen />);
@@ -241,6 +277,232 @@ describe('hub — entered', () => {
         await waitFor(() => expect(screen.getByText("Today's ticket is waiting")).toBeTruthy());
         expect(screen.getByText('Log one spend for +1')).toBeTruthy();
         expect(screen.queryByText("Today's ticket earned ✓")).toBeNull();
+    });
+});
+
+describe('hub — quests', () => {
+    beforeEach(() => {
+        jest.useFakeTimers().setSystemTime(new Date('2026-09-20T12:00:00Z'));
+    });
+    afterEach(() => {
+        jest.useRealTimers();
+    });
+
+    it('renders the 4 quest rows, ticks done ones, and routes taps to the right destination', async () => {
+        mockFetchGiveawayStatus.mockResolvedValue(statusFixture({
+            phase: 'main',
+            quests: [
+                { code: 'connect', points: 5, done: false, ready: false },
+                { code: 'budget', points: 3, done: false, ready: false },
+                { code: 'goal', points: 4, done: false, ready: false },
+                { code: 'notifications', points: 6, done: true, ready: false },
+            ],
+        }));
+        const screen = render(<GiveawayHubScreen />);
+
+        await waitFor(() => expect(screen.getByText('Setup quests')).toBeTruthy());
+        expect(screen.getByText('Import a statement or link a bank')).toBeTruthy();
+        expect(screen.getByText('+5')).toBeTruthy();
+        expect(screen.getByText('Set a monthly budget')).toBeTruthy();
+        expect(screen.getByText('+3')).toBeTruthy();
+        expect(screen.getByText('Create a goal with a target date')).toBeTruthy();
+        expect(screen.getByText('+4')).toBeTruthy();
+        expect(screen.getByText('Turn on notifications')).toBeTruthy();
+        expect(screen.getByText('+6')).toBeTruthy();
+        expect(screen.getByText('1 of 4 done')).toBeTruthy();
+
+        // A done quest is a tick, not a tappable row.
+        expect(screen.queryByRole('button', { name: 'Turn on notifications' })).toBeNull();
+
+        fireEvent.press(screen.getByText('Import a statement or link a bank'));
+        expect(mockPush).toHaveBeenCalledWith('/(tabs)/import');
+
+        fireEvent.press(screen.getByText('Set a monthly budget'));
+        expect(mockRequestBudgetModalOpen).toHaveBeenCalled();
+        expect(mockNavigate).toHaveBeenCalledWith('/(tabs)');
+
+        fireEvent.press(screen.getByText('Create a goal with a target date'));
+        expect(mockPush).toHaveBeenCalledWith('/(tabs)/goals/new');
+    });
+
+    it('drops an unknown quest code instead of rendering it blind', async () => {
+        mockFetchGiveawayStatus.mockResolvedValue(statusFixture({
+            phase: 'main',
+            quests: [
+                { code: 'connect', points: 5, done: false, ready: false },
+                { code: 'mystery', points: 9, done: false, ready: false },
+            ],
+        }));
+        const screen = render(<GiveawayHubScreen />);
+
+        await waitFor(() => expect(screen.getByText('Import a statement or link a bank')).toBeTruthy());
+        expect(screen.queryByText('+9')).toBeNull();
+        expect(screen.getByText('0 of 1 done')).toBeTruthy();
+    });
+
+    it('does not tick, does not count, and is not pressable for a ready-but-unpaid quest before the window opens', async () => {
+        mockFetchGiveawayStatus.mockResolvedValue(statusFixture({
+            phase: null,
+            quests: [
+                { code: 'connect', points: 5, done: false, ready: false },
+                { code: 'budget', points: 3, done: false, ready: false },
+                { code: 'goal', points: 4, done: false, ready: false },
+                // Satisfied server-side but pre-window: not ticked, not tappable,
+                // and excluded from the footer count (questTicked requires phase 'main').
+                { code: 'notifications', points: 6, done: false, ready: true },
+            ],
+        }));
+        const screen = render(<GiveawayHubScreen />);
+
+        await waitFor(() => expect(screen.getByText('Setup quests')).toBeTruthy());
+        expect(screen.getByText('0 of 4 done')).toBeTruthy();
+        // Not ticked (phase isn't 'main' yet) AND not a tappable row — same
+        // "no button role" proof the done-quest case above uses. QuestRow
+        // renders a satisfied quest as a plain View with no onPress wired to
+        // any native responder, so it can never navigate or fire analytics.
+        expect(screen.queryByRole('button', { name: 'Turn on notifications' })).toBeNull();
+        expect(mockPush).not.toHaveBeenCalled();
+        expect(mockNavigate).not.toHaveBeenCalled();
+        expect(mockGiveawayQuestTapped).not.toHaveBeenCalled();
+    });
+});
+
+describe('hub — notification pre-prompt', () => {
+    function questsFixture() {
+        return [
+            { code: 'connect' as const, points: 5, done: false, ready: false },
+            { code: 'budget' as const, points: 3, done: false, ready: false },
+            { code: 'goal' as const, points: 4, done: false, ready: false },
+            { code: 'notifications' as const, points: 6, done: false, ready: false },
+        ];
+    }
+
+    it('shows the in-tree pre-prompt instead of calling the OS dialog directly', async () => {
+        mockFetchGiveawayStatus.mockResolvedValue(statusFixture({ phase: 'main', quests: questsFixture() }));
+        const screen = render(<GiveawayHubScreen />);
+
+        await waitFor(() => expect(screen.getByText('Setup quests')).toBeTruthy());
+        // Before the tap, only the quest row carries this label.
+        expect(screen.queryByText('Stay on top of your money')).toBeNull();
+
+        fireEvent.press(screen.getByText('Turn on notifications'));
+
+        await waitFor(() => expect(screen.getByText('Stay on top of your money')).toBeTruthy());
+        // requestPermissionsInteractively is only ever called from onEnable, never on the row tap itself.
+        expect(mockRequestPermissionsInteractively).not.toHaveBeenCalled();
+    });
+
+    it('granted: Enable requests permission, registers the push token, and refetches status', async () => {
+        mockFetchGiveawayStatus.mockResolvedValue(statusFixture({ phase: 'main', quests: questsFixture() }));
+        mockRequestPermissionsInteractively.mockResolvedValue('granted');
+        const screen = render(<GiveawayHubScreen />);
+
+        await waitFor(() => expect(screen.getByText('Setup quests')).toBeTruthy());
+        fireEvent.press(screen.getByText('Turn on notifications'));
+        await waitFor(() => expect(screen.getByText('Stay on top of your money')).toBeTruthy());
+
+        // The row label and the pre-prompt's own CTA share the same string,
+        // but the overlay sets accessibilityViewIsModal — RNTL excludes the
+        // now-inert background row from text queries, so this resolves to
+        // the prompt's own "Turn on notifications" button unambiguously.
+        fireEvent.press(screen.getByText('Turn on notifications'));
+
+        await waitFor(() => expect(mockRequestPermissionsInteractively).toHaveBeenCalled());
+        await waitFor(() => expect(mockRegisterPushToken).toHaveBeenCalledWith('u1'));
+        // fetchGiveawayStatus: once on mount, once from the post-grant reload.
+        await waitFor(() => expect(mockFetchGiveawayStatus.mock.calls.length).toBeGreaterThanOrEqual(2));
+        expect(screen.queryByText('Stay on top of your money')).toBeNull();
+    });
+
+    it('denied: opens Settings and never registers a push token', async () => {
+        mockFetchGiveawayStatus.mockResolvedValue(statusFixture({ phase: 'main', quests: questsFixture() }));
+        mockRequestPermissionsInteractively.mockResolvedValue('denied');
+        const openSettingsSpy = jest.spyOn(Linking, 'openSettings').mockImplementation(async () => {});
+        const screen = render(<GiveawayHubScreen />);
+
+        await waitFor(() => expect(screen.getByText('Setup quests')).toBeTruthy());
+        fireEvent.press(screen.getByText('Turn on notifications'));
+        await waitFor(() => expect(screen.getByText('Stay on top of your money')).toBeTruthy());
+
+        fireEvent.press(screen.getByText('Turn on notifications'));
+
+        await waitFor(() => expect(mockRequestPermissionsInteractively).toHaveBeenCalled());
+        await waitFor(() => expect(openSettingsSpy).toHaveBeenCalled());
+        expect(mockRegisterPushToken).not.toHaveBeenCalled();
+
+        openSettingsSpy.mockRestore();
+    });
+
+    it('dismiss: hides the prompt without requesting permission, registering a token, or opening Settings', async () => {
+        mockFetchGiveawayStatus.mockResolvedValue(statusFixture({ phase: 'main', quests: questsFixture() }));
+        const openSettingsSpy = jest.spyOn(Linking, 'openSettings').mockImplementation(async () => {});
+        const screen = render(<GiveawayHubScreen />);
+
+        await waitFor(() => expect(screen.getByText('Setup quests')).toBeTruthy());
+        fireEvent.press(screen.getByText('Turn on notifications'));
+        await waitFor(() => expect(screen.getByText('Stay on top of your money')).toBeTruthy());
+
+        fireEvent.press(screen.getByText('Not now'));
+
+        await waitFor(() => expect(screen.queryByText('Stay on top of your money')).toBeNull());
+        expect(mockRequestPermissionsInteractively).not.toHaveBeenCalled();
+        expect(mockRegisterPushToken).not.toHaveBeenCalled();
+        expect(openSettingsSpy).not.toHaveBeenCalled();
+
+        openSettingsSpy.mockRestore();
+    });
+});
+
+describe('hub — streak', () => {
+    beforeEach(() => {
+        jest.useFakeTimers().setSystemTime(new Date('2026-09-20T12:00:00Z'));
+    });
+    afterEach(() => {
+        jest.useRealTimers();
+    });
+
+    it('shows the current run and the next milestone copy', async () => {
+        mockFetchGiveawayStatus.mockResolvedValue(statusFixture({
+            phase: 'main',
+            streak: { current: 7, bonuses: { '7': 3, '14': 5, '30': 8 }, earned: [7] },
+        }));
+        const screen = render(<GiveawayHubScreen />);
+
+        await waitFor(() => expect(screen.getByText('7-day streak')).toBeTruthy());
+        expect(screen.getByText('+5 bonus at day 14')).toBeTruthy();
+    });
+});
+
+describe('hub — retention phase', () => {
+    it('hides the quests and invite blocks and shows the round-two copy', async () => {
+        mockFetchGiveawayStatus.mockResolvedValue(statusFixture({
+            phase: 'retention',
+            quests: [
+                { code: 'connect', points: 5, done: false, ready: false },
+                { code: 'budget', points: 3, done: false, ready: false },
+                { code: 'goal', points: 4, done: false, ready: false },
+                { code: 'notifications', points: 2, done: false, ready: false },
+            ],
+            retention: { ends_at: '2026-10-20T00:00:00Z', prize: 'Beats headphones', points: 4 },
+        }));
+        const screen = render(<GiveawayHubScreen />);
+
+        await waitFor(() => expect(screen.getByText('Round two: Beats headphones')).toBeTruthy());
+        expect(screen.getByText('4 tickets so far')).toBeTruthy();
+        expect(screen.queryByText('Setup quests')).toBeNull();
+        expect(screen.queryByText('Invite a friend')).toBeNull();
+    });
+
+    it('hides the "Change" colour link and never offers the colour picker for an entered user', async () => {
+        mockFetchGiveawayStatus.mockResolvedValue(statusFixture({
+            phase: 'retention',
+            retention: { ends_at: '2026-10-20T00:00:00Z', prize: 'Beats headphones', points: 4 },
+        }));
+        const screen = render(<GiveawayHubScreen />);
+
+        await waitFor(() => expect(screen.getByText('Your pick: Indigo')).toBeTruthy());
+        expect(screen.queryByText('Change')).toBeNull();
+        expect(screen.queryByText('Pick your colour')).toBeNull();
     });
 });
 

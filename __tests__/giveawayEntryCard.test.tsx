@@ -82,7 +82,7 @@ function status(over: Partial<GiveawayStatus> = {}): GiveawayStatus {
         entered: false,
         colour: null,
         entered_at: null,
-        points: { total: 0, entry: 0, daily: 0, referral: 0 },
+        points: { total: 0, entry: 0, daily: 0, referral: 0, quests: 0, streak: 0 },
         day_key: '2026-09-15',
         today_logged: false,
         rank: null,
@@ -92,6 +92,10 @@ function status(over: Partial<GiveawayStatus> = {}): GiveawayStatus {
         min_age: 16,
         entry_points: 2,
         daily_points: 1,
+        phase: 'main',
+        quests: [],
+        streak: { current: 0, bonuses: {}, earned: [] },
+        retention: { ends_at: null, prize: null, points: 0 },
         ...over,
     };
 }
@@ -124,7 +128,7 @@ describe('GiveawayEntryCard', () => {
     });
 
     it('enters with the picked colour and hands the new status back', async () => {
-        const next = status({ entered: true, colour: 'blush', points: { total: 2, entry: 2, daily: 0, referral: 0 } });
+        const next = status({ entered: true, colour: 'blush', points: { total: 2, entry: 2, daily: 0, referral: 0, quests: 0, streak: 0 } });
         mockEnter.mockResolvedValue(next);
         const onEntered = jest.fn();
         const { getByTestId } = render(

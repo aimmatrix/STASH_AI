@@ -19,8 +19,10 @@ import {
     __resetGiveawayMemo,
     collectDeviceSignals,
     giveawayDaysLeft,
+    giveawayNextStreakMilestone,
     giveawayRankLabel,
     giveawayWindowOpen,
+    type GiveawayStreak,
 } from '../lib/giveaway';
 
 /** The mocked module object — mutated per test so detectPhysical() sees the
@@ -61,6 +63,47 @@ describe('giveawayRankLabel', () => {
         expect(giveawayRankLabel(3)).toBe('#3');
         expect(giveawayRankLabel(0)).toBe('—');
         expect(giveawayRankLabel(null)).toBe('—');
+    });
+});
+
+describe('giveawayNextStreakMilestone', () => {
+    const bonuses = { '7': 3, '14': 5, '30': 8 };
+
+    it('offers day 7 when nothing has been earned yet', () => {
+        const streak: GiveawayStreak = { current: 0, bonuses, earned: [] };
+        expect(giveawayNextStreakMilestone(streak)).toEqual({ day: 7, bonus: 3 });
+    });
+
+    it('keeps offering day 7 while the run sits at 7 but it has not landed', () => {
+        const streak: GiveawayStreak = { current: 7, bonuses, earned: [] };
+        expect(giveawayNextStreakMilestone(streak)).toEqual({ day: 7, bonus: 3 });
+    });
+
+    it('moves on to day 14 once day 7 is earned', () => {
+        const streak: GiveawayStreak = { current: 7, bonuses, earned: [7] };
+        expect(giveawayNextStreakMilestone(streak)).toEqual({ day: 14, bonus: 5 });
+    });
+
+    it('returns null once every milestone is behind the user', () => {
+        const streak: GiveawayStreak = { current: 30, bonuses, earned: [7, 14, 30] };
+        expect(giveawayNextStreakMilestone(streak)).toBeNull();
+    });
+
+    it('never throws on garbage bonuses or missing fields', () => {
+        expect(() => giveawayNextStreakMilestone(null as unknown as GiveawayStreak)).not.toThrow();
+        expect(giveawayNextStreakMilestone(null as unknown as GiveawayStreak)).toBeNull();
+
+        const garbageBonuses = { foo: 'bar', '7': 'not-a-number' } as unknown as Record<string, number>;
+        expect(() =>
+            giveawayNextStreakMilestone({ current: 5, bonuses: garbageBonuses, earned: [7] }),
+        ).not.toThrow();
+        expect(
+            giveawayNextStreakMilestone({ current: 5, bonuses: garbageBonuses, earned: [7] }),
+        ).toBeNull();
+
+        const missingFields = { current: NaN } as unknown as GiveawayStreak;
+        expect(() => giveawayNextStreakMilestone(missingFields)).not.toThrow();
+        expect(giveawayNextStreakMilestone(missingFields)).toBeNull();
     });
 });
 

@@ -48,7 +48,7 @@ function status(over: Partial<GiveawayStatus> = {}): GiveawayStatus {
         entered: false,
         colour: null,
         entered_at: null,
-        points: { total: 0, entry: 0, daily: 0, referral: 0 },
+        points: { total: 0, entry: 0, daily: 0, referral: 0, quests: 0, streak: 0 },
         day_key: '2026-09-15',
         today_logged: false,
         rank: null,
@@ -58,6 +58,10 @@ function status(over: Partial<GiveawayStatus> = {}): GiveawayStatus {
         min_age: 16,
         entry_points: 2,
         daily_points: 1,
+        phase: 'main',
+        quests: [],
+        streak: { current: 0, bonuses: {}, earned: [] },
+        retention: { ends_at: null, prize: null, points: 0 },
         ...over,
     };
 }
@@ -66,7 +70,7 @@ const entered = (over: Partial<GiveawayStatus> = {}) => status({
     entered: true,
     colour: 'indigo',
     entered_at: '2026-09-15T09:00:00Z',
-    points: { total: 9, entry: 2, daily: 5, referral: 2 },
+    points: { total: 9, entry: 2, daily: 5, referral: 2, quests: 0, streak: 0 },
     rank: 37,
     ...over,
 });
