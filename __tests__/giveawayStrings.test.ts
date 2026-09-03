@@ -94,10 +94,28 @@ const ENGLISH_KEYS = [
     "{n} points behind {rank}",
     "Keep logging to climb.",
     "MacBook Neo",
+    "Setup quests",
+    "One-time boosts. Done ones stay done.",
+    "Import a statement or link a bank",
+    "Set a monthly budget",
+    "Create a goal with a target date",
+    "Turn on notifications",
+    "{k} of {n} done",
+    "{n}-day streak",
+    "+{b} bonus at day {m}",
+    "Quests",
+    "MacBook draw closed",
+    "Round two: {prize}",
+    "a second prize",
+    "Every day you log until {date} is a ticket in the second draw.",
+    "Every day you log is a ticket in the second draw.",
+    "{n} tickets so far",
+    "for each setup quest",
+    "Bonus points at 7, 14 and 30-day streaks",
 ];
 
 // Exact count so a silently dropped/duplicated key fails loudly.
-const EXPECTED_KEY_COUNT = 80;
+const EXPECTED_KEY_COUNT = 98;
 
 // Tokens that must survive verbatim into every translation whenever the
 // English source string contains them.

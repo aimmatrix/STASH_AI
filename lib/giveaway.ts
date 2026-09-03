@@ -47,7 +47,42 @@ export interface GiveawayPoints {
     entry: number;
     daily: number;
     referral: number;
+    /** One-time setup quests (connect / budget / goal / notifications). */
+    quests: number;
+    /** Consecutive-day milestone bonuses (7 / 14 / 30). */
+    streak: number;
 }
+
+export type GiveawayQuestCode = 'connect' | 'budget' | 'goal' | 'notifications';
+
+export interface GiveawayQuest {
+    /** Server-defined; unknown codes are dropped by the client, never rendered blind. */
+    code: string;
+    points: number;
+    /** Points landed in the ledger. */
+    done: boolean;
+    /** The condition holds right now (awarded on the next sync inside the window). */
+    ready: boolean;
+}
+
+export interface GiveawayStreak {
+    /** Run of consecutive logged days ending today, or yesterday if today is not logged yet. */
+    current: number;
+    /** { "7": 3, "14": 5, "30": 8 } — milestone day → bonus points. */
+    bonuses: Record<string, number>;
+    /** Milestones already paid. */
+    earned: number[];
+}
+
+export interface GiveawayRetention {
+    /** Close of the second draw's window; null = no retention draw. */
+    ends_at: string | null;
+    prize: string | null;
+    /** Days logged after the main window closed — tickets for the second draw. */
+    points: number;
+}
+
+export type GiveawayPhase = 'main' | 'retention' | null;
 
 export interface GiveawayStatus {
     active: boolean;
@@ -77,6 +112,12 @@ export interface GiveawayStatus {
     min_age: number;
     entry_points: number;
     daily_points: number;
+    /** 'main' while the MacBook window is open, 'retention' after it closes
+     *  until retention.ends_at, null otherwise. Server-computed. */
+    phase: GiveawayPhase;
+    quests: GiveawayQuest[];
+    streak: GiveawayStreak;
+    retention: GiveawayRetention;
 }
 
 export interface GiveawayLeaderboardRow {
@@ -321,4 +362,24 @@ export function giveawayRankLabel(rank: number | null): string {
 export function __resetGiveawayMemo(): void {
     signalsMemo = null;
     installIdMemo = null;
+}
+
+/** Next streak milestone still to be paid: the smallest bonus day above the
+ *  current run, or equal to it when that day has not landed in `earned` yet.
+ *  null once every milestone is behind the user. Pure — the numbers themselves
+ *  are the server's (status.streak), never derived here. */
+export function giveawayNextStreakMilestone(
+    streak: GiveawayStreak,
+): { day: number; bonus: number } | null {
+    if (!streak) return null;
+    const current = Number.isFinite(streak.current) ? streak.current : 0;
+    const earned = new Set(Array.isArray(streak.earned) ? streak.earned : []);
+    const milestones = Object.entries(streak.bonuses ?? {})
+        .map(([day, bonus]) => ({ day: Number(day), bonus: Number(bonus) }))
+        .filter((m) => Number.isFinite(m.day) && m.day > 0 && Number.isFinite(m.bonus))
+        .sort((a, b) => a.day - b.day);
+    for (const m of milestones) {
+        if (m.day > current || (m.day === current && !earned.has(m.day))) return m;
+    }
+    return null;
 }

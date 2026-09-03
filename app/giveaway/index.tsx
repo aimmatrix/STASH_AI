@@ -14,36 +14,43 @@
 // Nothing score-shaped is computed here — status.points, .rank and the board
 // rows all come straight from the giveaway edge function.
 
-import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Image, LayoutChangeEvent, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { Image, LayoutChangeEvent, Linking, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 
 import { ColourPicker, colourLabel } from '../../components/giveaway/ColourPicker';
 import { Glow } from '../../components/giveaway/Glow';
 import { LID_ASPECT, LID_GLOW, LidPhoto } from '../../components/giveaway/LidPhoto';
+import { NotificationPrePrompt } from '../../components/NotificationPrePrompt';
 import { Pressable } from '../../components/Pressable';
 import { Skeleton } from '../../components/Skeleton';
 import { Text } from '../../components/Text';
 import { accent, border, danger, moneyFont, radius, surface, text } from '../../constants/designTokens';
+import { useAuth } from '../../context/AuthContext';
 import { Analytics } from '../../lib/analytics';
+import { requestBudgetModalOpen } from '../../lib/dashboardEvents';
 import { isGiveawayEnabled } from '../../lib/featureFlags';
-import { translateUiString } from '../../lib/i18n/translationStore';
+import { getActiveTranslationLanguage, translateUiString } from '../../lib/i18n/translationStore';
 import {
     enterGiveaway,
     fetchGiveawayLeaderboard,
     fetchGiveawayStatus,
     giveawayDaysLeft,
+    giveawayNextStreakMilestone,
     giveawayRankLabel,
     GIVEAWAY_COLOURS,
     GIVEAWAY_COLOUR_META,
     type GiveawayColour,
     type GiveawayLeaderboard,
     type GiveawayLeaderboardRow,
+    type GiveawayPhase,
+    type GiveawayQuest,
     type GiveawayStatus,
 } from '../../lib/giveaway';
 import { safeGoBack } from '../../lib/navigation';
+import { registerPushToken, requestPermissionsInteractively } from '../../lib/notificationService';
 import { shareGiveawayInvite } from '../../lib/referral';
 
 const t = translateUiString;
@@ -63,9 +70,51 @@ function colourMeta(colour: GiveawayColour) {
     return GIVEAWAY_COLOUR_META[colour] ?? GIVEAWAY_COLOUR_META.silver;
 }
 
+// The quests the client knows how to route. The server owns the list and its
+// order; anything it adds later is dropped here rather than rendered blind
+// with no label and no destination.
+const QUEST_CODES = ['connect', 'budget', 'goal', 'notifications'] as const;
+type KnownQuestCode = (typeof QUEST_CODES)[number];
+type KnownQuest = GiveawayQuest & { code: KnownQuestCode };
+
+function isKnownQuest(q: GiveawayQuest): q is KnownQuest {
+    return (QUEST_CODES as readonly string[]).includes(q.code);
+}
+
+/** Source-keyed i18n: one literal per branch, never a lookup table keyed by a
+ *  server string (a template/variable inside t() never translates). */
+function questLabel(code: KnownQuestCode): string {
+    switch (code) {
+        case 'connect':
+            return t('Import a statement or link a bank');
+        case 'budget':
+            return t('Set a monthly budget');
+        case 'goal':
+            return t('Create a goal with a target date');
+        case 'notifications':
+            return t('Turn on notifications');
+    }
+}
+
+/** Day + short month in the device locale; null when the server sent nothing
+ *  parseable (can't happen in the retention phase, must not crash if it does). */
+function shortDate(iso: string | null): string | null {
+    if (!iso) return null;
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return null;
+    try {
+        // The app language, not the device locale: a French UI on an English
+        // phone must not print "20 Oct" inside a French sentence.
+        return d.toLocaleDateString(getActiveTranslationLanguage(), { day: 'numeric', month: 'short' });
+    } catch {
+        return null;
+    }
+}
+
 export default function GiveawayHubScreen() {
     const router = useRouter();
     const params = useLocalSearchParams<{ source?: string }>();
+    const { user } = useAuth();
 
     const [status, setStatus] = useState<GiveawayStatus | null>(null);
     const [board, setBoard] = useState<GiveawayLeaderboard | null>(null);
@@ -74,6 +123,9 @@ export default function GiveawayHubScreen() {
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
     const [pickingColour, setPickingColour] = useState(false);
+    // In-tree pre-prompt before the OS notification dialog (a denial there is
+    // permanent), same component the dashboard uses — never a native Modal.
+    const [notifPromptVisible, setNotifPromptVisible] = useState(false);
     const [selectedColour, setSelectedColour] = useState<GiveawayColour | null>(null);
     const [entering, setEntering] = useState(false);
 
@@ -81,8 +133,17 @@ export default function GiveawayHubScreen() {
     // already logged the open.
     const hubOpenedFired = useRef(false);
     const boardViewedFired = useRef(false);
+    // The mount already loads; only a RETURN to the hub needs a re-read (a quest
+    // tap sends the user away and its tick only flips once the server re-syncs).
+    const firstFocusSkipped = useRef(false);
 
+    // Single-flight: a focus refresh racing a pull-to-refresh (or a quest
+    // callback) must not run two status syncs — each one is a writing call
+    // server-side. Last-resolver-wins would be harmless; two writes are waste.
+    const inFlight = useRef(false);
     const load = useCallback(async (asRefresh = false) => {
+        if (inFlight.current) return;
+        inFlight.current = true;
         if (asRefresh) setRefreshing(true);
         setErrorMsg(null);
         try {
@@ -92,6 +153,7 @@ export default function GiveawayHubScreen() {
         } catch (e) {
             setErrorMsg(e instanceof Error ? e.message : String(e));
         } finally {
+            inFlight.current = false;
             setLoading(false);
             setRefreshing(false);
         }
@@ -100,6 +162,16 @@ export default function GiveawayHubScreen() {
     useEffect(() => {
         if (isGiveawayEnabled()) void load();
     }, [load]);
+
+    useFocusEffect(
+        useCallback(() => {
+            if (!firstFocusSkipped.current) {
+                firstFocusSkipped.current = true;
+                return;
+            }
+            if (isGiveawayEnabled()) void load(true);
+        }, [load]),
+    );
 
     useEffect(() => {
         if (hubOpenedFired.current) return;
@@ -142,6 +214,47 @@ export default function GiveawayHubScreen() {
         void shareGiveawayInvite();
     }, []);
 
+    // Quests are awarded server-side on the next status sync — the client only
+    // takes the user to the place where the condition can become true.
+    const onQuestPress = useCallback((code: KnownQuestCode) => {
+        Analytics.giveawayQuestTapped({ code });
+        switch (code) {
+            case 'connect':
+                router.push('/(tabs)/import' as Href);
+                return;
+            case 'budget':
+                // The dashboard consumes this from its focus effect and presents
+                // EditBudgetModal once the transition has settled.
+                requestBudgetModalOpen();
+                router.navigate('/(tabs)' as Href);
+                return;
+            case 'goal':
+                router.push('/(tabs)/goals/new' as Href);
+                return;
+            case 'notifications':
+                setNotifPromptVisible(true);
+                return;
+        }
+    }, [router]);
+
+    // Runs after the user accepts the in-app pre-prompt.
+    const enableNotifications = useCallback(async () => {
+        setNotifPromptVisible(false);
+        try {
+            const permission = await requestPermissionsInteractively();
+            if (permission === 'granted') {
+                if (user?.id) await registerPushToken(user.id);
+                await load(true);
+            } else if (permission === 'denied') {
+                // Already refused at the OS level — the prompt never shows
+                // again, so Settings is the only way through.
+                Linking.openSettings();
+            }
+        } catch {
+            // Permission plumbing is best-effort; the tick simply stays unticked.
+        }
+    }, [user?.id, load]);
+
     // Flag off → deep-linkable shell only.
     if (!isGiveawayEnabled()) {
         return (
@@ -159,7 +272,10 @@ export default function GiveawayHubScreen() {
 
     // The age rule is the one exclusion ever surfaced (docs/GIVEAWAY_BTS_2026.md).
     const ageEligible = status?.age_eligible !== false;
-    const showPicker = !!status?.active && ageEligible && (!status.entered || pickingColour);
+    // No picker in round two: entry (and colour changes, which go through the
+    // same RPC) are closed after ends_at, so the CTA could only fail.
+    const showPicker = !!status?.active && ageEligible && status.phase !== 'retention'
+        && (!status.entered || pickingColour);
     const showAgeGate = !!status?.active && !ageEligible && !status.entered;
     const showEntered = !!status?.active && status.entered && !pickingColour;
     // Never index GIVEAWAY_COLOUR_META with an unguarded server value, and offer
@@ -210,11 +326,21 @@ export default function GiveawayHubScreen() {
                             {showEntered ? (
                                 <>
                                     <HeroCard status={status} onChangeColour={onChangeColour} />
-                                    <TodayBlock
-                                        status={status}
-                                        onLogSpend={() => router.navigate('/(tabs)' as Href)}
-                                    />
-                                    <InviteBlock status={status} onShare={onShareInvite} />
+                                    {status.phase === 'retention' ? (
+                                        <RetentionBlock
+                                            status={status}
+                                            onLogSpend={() => router.navigate('/(tabs)' as Href)}
+                                        />
+                                    ) : (
+                                        <>
+                                            <TodayBlock
+                                                status={status}
+                                                onLogSpend={() => router.navigate('/(tabs)' as Href)}
+                                            />
+                                            <QuestsBlock quests={status.quests} phase={status.phase} onPress={onQuestPress} />
+                                            <InviteBlock status={status} onShare={onShareInvite} />
+                                        </>
+                                    )}
                                     {board ? (
                                         <LeaderboardPreview
                                             board={board}
@@ -237,6 +363,11 @@ export default function GiveawayHubScreen() {
                     </View>
                 ) : null}
             </ScrollView>
+            <NotificationPrePrompt
+                visible={notifPromptVisible}
+                onEnable={() => void enableNotifications()}
+                onDismiss={() => setNotifPromptVisible(false)}
+            />
         </SafeAreaView>
     );
 }
@@ -374,7 +505,10 @@ function AgeGateBlock({ minAge }: { minAge: number }) {
 
 function HeroCard({ status, onChangeColour }: { status: GiveawayStatus; onChangeColour: () => void }) {
     const meta = status.colour ? colourMeta(status.colour) : null;
-    const daysLeft = giveawayDaysLeft(status.ends_at);
+    // Past the main window the countdown belongs to the second draw, not to a
+    // window that has already closed.
+    const isRetention = status.phase === 'retention';
+    const daysLeft = giveawayDaysLeft(isRetention ? status.retention?.ends_at ?? null : status.ends_at);
     const [size, setSize] = useState({ w: 0, h: 0 });
     const onLayout = (e: LayoutChangeEvent) => {
         const { width, height } = e.nativeEvent.layout;
@@ -398,7 +532,9 @@ function HeroCard({ status, onChangeColour }: { status: GiveawayStatus; onChange
 
             <View style={styles.heroTopRow}>
                 <View style={styles.heroTopText}>
-                    <Text style={styles.eyebrow}>{t('Your tickets')}</Text>
+                    <Text style={styles.eyebrow}>
+                        {isRetention ? t('MacBook draw closed') : t('Your tickets')}
+                    </Text>
                     <View style={styles.heroPointsRow}>
                         <Text style={styles.heroPoints}>{fmt(status.points.total)}</Text>
                         <Text style={styles.heroPointsLabel}>{t('points')}</Text>
@@ -429,7 +565,10 @@ function HeroCard({ status, onChangeColour }: { status: GiveawayStatus; onChange
 
             <View style={styles.breakdownRow}>
                 <BreakdownItem label={t('Entry')} value={status.points.entry} rule />
-                <BreakdownItem label={t('Daily')} value={status.points.daily} rule />
+                {/* Streak bonuses are daily-logging money — they belong to the
+                    Daily column rather than a fifth one nobody can read. */}
+                <BreakdownItem label={t('Daily')} value={status.points.daily + (status.points.streak ?? 0)} rule />
+                <BreakdownItem label={t('Quests')} value={status.points.quests ?? 0} rule />
                 <BreakdownItem label={t('Friends')} value={status.points.referral} />
             </View>
 
@@ -442,9 +581,11 @@ function HeroCard({ status, onChangeColour }: { status: GiveawayStatus; onChange
                     <Text style={styles.pickText} numberOfLines={1}>
                         {t('Your pick:')} {colourLabel(status.colour)}
                     </Text>
-                    <Pressable onPress={onChangeColour} hitSlop={16} accessibilityRole="button">
-                        <Text style={styles.linkText}>{t('Change')}</Text>
-                    </Pressable>
+                    {isRetention ? null : (
+                        <Pressable onPress={onChangeColour} hitSlop={16} accessibilityRole="button">
+                            <Text style={styles.linkText}>{t('Change')}</Text>
+                        </Pressable>
+                    )}
                 </View>
             ) : null}
         </View>
@@ -462,37 +603,198 @@ function BreakdownItem({ label, value, rule }: { label: string; value: number; r
 
 // ── Today block ──────────────────────────────────────────────────────────────
 
+/** The tick / "Log a spend" pair, shared by TodayBlock and RetentionBlock so
+ *  the daily action reads identically in both phases. */
+function TodayTick({ done }: { done: boolean }) {
+    return (
+        <View style={styles.todayIcon}>
+            <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
+                <Path
+                    d={done ? 'M5 12.5l4.5 4.5L19 7.5' : 'M12 5v14M5 12h14'}
+                    stroke={accent.light}
+                    strokeWidth={2}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                />
+            </Svg>
+        </View>
+    );
+}
+
 function TodayBlock({ status, onLogSpend }: { status: GiveawayStatus; onLogSpend: () => void }) {
     const done = status.today_logged;
+    // Both figures are the server's: the run length and the milestone table.
+    const current = status.streak?.current ?? 0;
+    const next = status.streak ? giveawayNextStreakMilestone(status.streak) : null;
+    const showStreak = current >= 2;
+
     return (
         <View style={[styles.card, styles.todayCard]}>
-            <View style={styles.todayIcon}>
-                <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
-                    <Path
-                        d={done ? 'M5 12.5l4.5 4.5L19 7.5' : 'M12 5v14M5 12h14'}
-                        stroke={accent.light}
-                        strokeWidth={2}
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                    />
-                </Svg>
-            </View>
-            {done ? (
-                <View style={styles.todayText}>
+            <TodayTick done={done} />
+            <View style={styles.todayText}>
+                {done ? (
                     <Text style={styles.todayTitleOn}>{t("Today's ticket earned ✓")}</Text>
-                </View>
-            ) : (
-                <>
-                    <View style={styles.todayText}>
+                ) : (
+                    <>
                         <Text style={styles.todayTitle}>{t("Today's ticket is waiting")}</Text>
                         <Text style={styles.todaySub}>{t('Log one spend for +1')}</Text>
+                    </>
+                )}
+                {showStreak ? (
+                    <View style={styles.streakRow}>
+                        <Text style={styles.streakText}>
+                            {t('{n}-day streak').replace('{n}', fmt(current))}
+                        </Text>
+                        {next ? (
+                            <>
+                                <View style={styles.metaDot} />
+                                <Text style={styles.streakBonus}>
+                                    {t('+{b} bonus at day {m}')
+                                        .replace('{b}', fmt(next.bonus))
+                                        .replace('{m}', fmt(next.day))}
+                                </Text>
+                            </>
+                        ) : null}
                     </View>
+                ) : null}
+            </View>
+            {done ? null : (
+                <Pressable onPress={onLogSpend} style={styles.smallBtn} hitSlop={8} accessibilityRole="button">
+                    <Text style={styles.smallBtnLabel}>{t('Log a spend')}</Text>
+                </Pressable>
+            )}
+        </View>
+    );
+}
+
+// ── Retention block (second draw, after the MacBook window closes) ───────────
+
+function RetentionBlock({ status, onLogSpend }: { status: GiveawayStatus; onLogSpend: () => void }) {
+    const done = status.today_logged;
+    const prize = status.retention?.prize ?? null;
+    const tickets = status.retention?.points ?? 0;
+    const until = shortDate(status.retention?.ends_at ?? null);
+
+    return (
+        <View style={styles.card}>
+            <Text style={styles.retentionTitle}>
+                {t('Round two: {prize}').replace('{prize}', prize ?? t('a second prize'))}
+            </Text>
+            <Text style={styles.retentionBody}>
+                {until
+                    ? t('Every day you log until {date} is a ticket in the second draw.').replace('{date}', until)
+                    : t('Every day you log is a ticket in the second draw.')}
+            </Text>
+            <Text style={styles.retentionTickets}>
+                {t('{n} tickets so far').replace('{n}', fmt(tickets))}
+            </Text>
+
+            <View style={styles.retentionActionRow}>
+                <TodayTick done={done} />
+                <View style={styles.todayText}>
+                    {done ? (
+                        <Text style={styles.todayTitleOn}>{t("Today's ticket earned ✓")}</Text>
+                    ) : (
+                        <>
+                            <Text style={styles.todayTitle}>{t("Today's ticket is waiting")}</Text>
+                            <Text style={styles.todaySub}>{t('Log one spend for +1')}</Text>
+                        </>
+                    )}
+                </View>
+                {done ? null : (
                     <Pressable onPress={onLogSpend} style={styles.smallBtn} hitSlop={8} accessibilityRole="button">
                         <Text style={styles.smallBtnLabel}>{t('Log a spend')}</Text>
                     </Pressable>
-                </>
-            )}
+                )}
+            </View>
         </View>
+    );
+}
+
+// ── Setup quests (one-time boosts) ───────────────────────────────────────────
+
+/** A quest is TICKED only when the points are (or, inside the open window, are
+ *  about to be) in the ledger. Before starts_at the server reports `ready` but
+ *  refuses to award, and a tick next to a Quests column reading 0 would be the
+ *  screen contradicting itself — so pre-window a satisfied quest is merely
+ *  not-pressable, and the footer counts ticks. */
+function questTicked(q: GiveawayQuest, phase: GiveawayPhase): boolean {
+    return q.done || (q.ready && phase === 'main');
+}
+
+function QuestsBlock({ quests, phase, onPress }: {
+    quests: GiveawayQuest[];
+    phase: GiveawayPhase;
+    onPress: (code: KnownQuestCode) => void;
+}) {
+    const rows = (quests ?? []).filter(isKnownQuest);
+    if (rows.length === 0) return null;
+    const doneCount = rows.filter((q) => questTicked(q, phase)).length;
+
+    return (
+        <View style={styles.card}>
+            <Text style={styles.questsTitle}>{t('Setup quests')}</Text>
+            <Text style={styles.questsSub}>{t('One-time boosts. Done ones stay done.')}</Text>
+            <View style={styles.questList}>
+                {rows.map((q, i) => (
+                    <QuestRow
+                        key={q.code}
+                        quest={q}
+                        ticked={questTicked(q, phase)}
+                        last={i === rows.length - 1}
+                        onPress={() => onPress(q.code)}
+                    />
+                ))}
+            </View>
+            <Text style={styles.questFoot}>
+                {t('{k} of {n} done')
+                    .replace('{k}', fmt(doneCount))
+                    .replace('{n}', fmt(rows.length))}
+            </Text>
+        </View>
+    );
+}
+
+function QuestRow({ quest, ticked, last, onPress }: {
+    quest: KnownQuest;
+    ticked: boolean;
+    last: boolean;
+    onPress: () => void;
+}) {
+    // A satisfied-but-unpaid quest (pre-window) is not a to-do either: sending
+    // the user off to redo it would earn nothing.
+    const satisfied = quest.done || quest.ready;
+    const label = questLabel(quest.code);
+    const body = (
+        <>
+            <Text style={[styles.questLabel, satisfied && styles.questLabelDone]} numberOfLines={2}>
+                {label}
+            </Text>
+            <Text style={styles.questPoints}>{t('+{n}').replace('{n}', fmt(quest.points))}</Text>
+            <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
+                <Path
+                    d={ticked ? 'M5 12.5l4.5 4.5L19 7.5' : 'M9 5l7 7-7 7'}
+                    stroke={ticked ? accent.light : text.weekday}
+                    strokeWidth={2}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                />
+            </Svg>
+        </>
+    );
+
+    if (satisfied) {
+        return <View style={[styles.questRow, !last && styles.questRowRule]}>{body}</View>;
+    }
+    return (
+        <Pressable
+            onPress={onPress}
+            style={[styles.questRow, !last && styles.questRowRule]}
+            accessibilityRole="button"
+            accessibilityLabel={label}
+        >
+            {body}
+        </Pressable>
     );
 }
 
@@ -544,7 +846,9 @@ function HowItWorks() {
             <View style={styles.howList}>
                 <HowRow points="+2" label={t('the moment you enter')} rule />
                 <HowRow points="+1" label={t('every day you log a spend')} rule />
-                <HowRow points="+1" label={t("for each of a friend's first 5 days")} />
+                <HowRow points="+1" label={t("for each of a friend's first 5 days")} rule />
+                <HowRow points="+3–5" label={t('for each setup quest')} rule />
+                <HowRow points="" label={t('Bonus points at 7, 14 and 30-day streaks')} />
             </View>
             <Text style={styles.howFoot}>
                 {t('Every point is a ticket. The winner is drawn at random when it closes.')}
@@ -722,12 +1026,14 @@ const styles = StyleSheet.create({
         borderTopWidth: 1, borderTopColor: border.divider,
         borderBottomWidth: 1, borderBottomColor: border.divider,
     },
-    breakdownItem: { flex: 1, alignItems: 'center' },
+    // Four columns, not three (Entry | Daily | Quests | Friends) — the value and
+    // label both step down a size so "Friends" still fits on a 375pt screen.
+    breakdownItem: { flex: 1, alignItems: 'center', paddingHorizontal: 2 },
     breakdownItemRule: { borderEndWidth: 1, borderEndColor: border.divider },
-    breakdownValue: { color: text.primary, fontFamily: moneyFont, fontSize: 17 },
+    breakdownValue: { color: text.primary, fontFamily: moneyFont, fontSize: 15 },
     breakdownLabel: {
-        color: text.weekday, fontSize: 10, marginTop: 3,
-        letterSpacing: 0.4, textTransform: 'uppercase',
+        color: text.weekday, fontSize: 9, marginTop: 3,
+        letterSpacing: 0.3, textTransform: 'uppercase',
     },
 
     pickRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 12 },
@@ -751,6 +1057,29 @@ const styles = StyleSheet.create({
         alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14,
     },
     smallBtnLabel: { color: accent.onAccent, fontSize: 12.5, fontWeight: '600' },
+    streakRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginTop: 4 },
+    streakText: { color: accent.light, fontSize: 11.5, fontWeight: '600' },
+    streakBonus: { color: text.muted, fontSize: 11.5 },
+
+    // Retention block (second draw).
+    retentionTitle: { color: text.primary, fontSize: 15, fontWeight: '700' },
+    retentionBody: { color: text.secondary, fontSize: 12.5, lineHeight: 18, marginTop: 6 },
+    retentionTickets: { color: accent.light, fontFamily: moneyFont, fontSize: 13, marginTop: 10 },
+    retentionActionRow: {
+        flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 14, paddingTop: 14,
+        borderTopWidth: 1, borderTopColor: border.divider,
+    },
+
+    // Setup quests.
+    questsTitle: { color: text.primary, fontSize: 14, fontWeight: '700' },
+    questsSub: { color: text.secondary, fontSize: 12, lineHeight: 17, marginTop: 4 },
+    questList: { marginTop: 6 },
+    questRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 48, paddingVertical: 10 },
+    questRowRule: { borderBottomWidth: 1, borderBottomColor: border.divider },
+    questLabel: { flex: 1, minWidth: 0, color: text.primary, fontSize: 13 },
+    questLabelDone: { color: text.secondary },
+    questPoints: { color: accent.light, fontFamily: moneyFont, fontSize: 12.5 },
+    questFoot: { color: text.weekday, fontSize: 11, marginTop: 8 },
 
     // Invite block.
     inviteHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },

@@ -295,6 +295,8 @@ export const Analytics = {
     responseType: 'chat' | 'simulation' | 'cascade' | 'affordability' | 'complaint';
     wordCount: number;
     sentenceCount: number;
+    /** Solon's go / wait / skip tag; null when the turn wasn't a verdict. */
+    verdict?: 'go' | 'wait' | 'skip' | null;
   }) => track('atlas_reply_received', props),
   atlasLimitReached: () => track('atlas_limit_reached'),
 
@@ -397,8 +399,11 @@ export const Analytics = {
   // chips live on the coach's empty thread (the long-run habit). Added 2026-06-17.
   coachFinaleChipTapped: (props: { chip: string; position: number }) =>
     track('coach_finale_chip_tapped', props),
-  coachEmptyPromptTapped: (props: { chip: string; position: number }) =>
+  coachEmptyPromptTapped: (props: { chip: string; position: number; persona?: 'atlas' | 'solon' }) =>
     track('coach_empty_prompt_tapped', props),
+  // Tap-to-retry on a failed Atlas/Solon turn (timeout, offline, 5xx). A high
+  // rate here is the responsiveness alarm for the chat surface.
+  chatRetryTapped: (props: { persona: 'atlas' | 'solon' }) => track('chat_retry_tapped', props),
   // The persistent "Scan instead" CTA in the log-transaction sheet — surfaces
   // the screenshot scanner at the moment a user is about to type. Added 2026-06-17.
   logSheetScanTapped: () => track('log_sheet_scan_tapped'),
@@ -591,6 +596,7 @@ export const Analytics = {
   giveawayInviteTapped: (props: { source: string }) => track('giveaway_invite_tapped', props),
   giveawayLeaderboardViewed: (props: { rank: number | null; participants: number }) =>
     track('giveaway_leaderboard_viewed', props),
+  giveawayQuestTapped: (props: { code: string }) => track('giveaway_quest_tapped', props),
   referralLinkShared: (props: { context: string; has_code: boolean }) =>
     track('referral_link_shared', props),
   referralLinkOpened: (props: { via: 'deeplink' | 'add_friend_screen' }) =>
