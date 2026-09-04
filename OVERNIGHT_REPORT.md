@@ -71,6 +71,17 @@ already listed as the next step if that ever shows up.
   only (no pre-window quest points — correct), device row with install_id, 1 IP row, status rate-limit
   bucket populated.
 
+- **Referral + points, dry-run on live (BEGIN/ROLLBACK, window forced open inside the txn):** a real
+  <25-day-old account redeemed the demo account's code through `redeem_referral` as itself → `granted`;
+  entered; logged two spends from its own session → exactly one `daily_log` row (second spend deduped);
+  referrer got exactly one `referral_day` row keyed `ref:<friend>:<day>`; `giveaway_scores` showed the
+  referrer +1 referral / 1 friend credited and the friend at 3 points (entry 2 + daily 1); excluding the
+  friend voided the referrer's credit at read time (`referral_points` 0, `voided_referral_points` 1) and made
+  the friend ineligible; a forged self-referral on a fresh day key minted the daily point but **zero**
+  referral rows. Rolled back: entries 1, ledger 1, no dry-run transactions, `starts_at` restored.
+- Sim: "Share invite" opens the iOS share sheet with the stashai.co.uk invite link (message carries the
+  referral code; username present on the demo account).
+
 ## ⛔ Blocked / ⏸ needs you (in order of urgency)
 
 1. **`git push`** — 15 commits ahead of origin/main. Doctrine says the push is yours.
