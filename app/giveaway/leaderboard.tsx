@@ -137,8 +137,9 @@ export default function GiveawayLeaderboardScreen() {
                                 {t('{n} in the draw').replace('{n}', fmt(participants))}
                             </Text>
                             <View style={styles.metaDot} />
-                            <Text style={styles.metaText}>
-                                {status ? giveawayScheduleLine(status) : t('Ends 1st October at 12am UK time')}
+                            {/* Compact: the full line overflowed this single centred row on device. */}
+                            <Text style={styles.metaText} numberOfLines={1}>
+                                {status ? giveawayScheduleLine(status, new Date(), { compact: true }) : t('Starts 5th September')}
                             </Text>
                         </View>
 

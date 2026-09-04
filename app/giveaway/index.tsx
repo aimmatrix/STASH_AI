@@ -1032,7 +1032,9 @@ const styles = StyleSheet.create({
     },
     pitchFootRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 14, alignSelf: 'center' },
     pitchDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: accent.light },
-    pitchFoot: { color: text.secondary, fontSize: 12 },
+    // flexShrink so the full schedule line wraps inside the card instead of
+    // pushing past its padding (it is ~330pt at this size).
+    pitchFoot: { color: text.secondary, fontSize: 12, flexShrink: 1, textAlign: 'center' },
 
     btnFill: {
         height: 52, borderRadius: radius.control, backgroundColor: accent.base,
