@@ -1011,18 +1011,14 @@ const styles = StyleSheet.create({
         borderWidth: 1,
         borderColor: C.hairline,
     },
+    // Focus highlight is colour-only ON PURPOSE. Adding iOS shadow* props here
+    // on focus makes Fabric rebuild this row's native view while the TextInput
+    // inside it is first responder, which drops the keyboard ~100ms after every
+    // tap (the "keyboard comes up and goes down" bug, build 118). Guarded by
+    // __tests__/textInputAncestorShadowToggle.test.ts.
     rowFocused: {
         backgroundColor: C.panel,
         borderColor: 'rgba(16,185,129,0.55)',
-        ...Platform.select({
-            ios: {
-                shadowColor: C.emerald,
-                shadowOpacity: 0.35,
-                shadowRadius: 12,
-                shadowOffset: { width: 0, height: 6 },
-            },
-            android: { elevation: 3 },
-        }),
     },
     rowTop: {
         flexDirection: 'row',
