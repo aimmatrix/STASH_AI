@@ -12,6 +12,7 @@ import {
     GIVEAWAY_COLOUR_META,
     GIVEAWAY_COLOURS,
     giveawayRankLabel,
+    giveawayScheduleState,
     type GiveawayStatus,
 } from '../../lib/giveaway';
 import { translateUiString } from '../../lib/i18n/translationStore';
@@ -32,6 +33,8 @@ export interface GiveawayHomeCardProps {
 export function GiveawayHomeCard({ status, onPress, onPickColour, onInvite }: GiveawayHomeCardProps) {
     // One line for every surface (components/giveaway/scheduleLine.ts).
     const scheduleLine = giveawayScheduleLine(status);
+    // Before starts_at a log earns nothing, so the daily line must not ask for one.
+    const upcoming = giveawayScheduleState(status).kind === 'upcoming';
 
     if (!status.entered) {
         return (
@@ -96,9 +99,11 @@ export function GiveawayHomeCard({ status, onPress, onPickColour, onInvite }: Gi
             </View>
 
             <Text style={[styles.today, status.today_logged && styles.todayOn]}>
-                {status.today_logged
-                    ? t("Today's ticket earned ✓")
-                    : t('Log a spend today for +1')}
+                {upcoming
+                    ? t('Daily tickets start 5th September')
+                    : status.today_logged
+                        ? t("Today's ticket earned ✓")
+                        : t('Log a spend today for +1')}
             </Text>
 
             <View style={styles.footRow}>

@@ -567,7 +567,10 @@ function HeroCard({ status, onChangeColour, locked }: {
                                 .replace('{n}', fmt(status.participants))}
                         </Text>
                         <View style={styles.metaDot} />
-                        <Text style={styles.heroMeta}>{giveawayScheduleLine(status)}</Text>
+                        {/* Compact: the full line runs under the lid photo on the
+                            right; the close date is on the pitch card, the entry
+                            card, the leaderboard and the terms. */}
+                        <Text style={styles.heroMeta}>{giveawayScheduleLine(status, new Date(), { compact: true })}</Text>
                     </View>
                 </View>
                 {status.colour ? (

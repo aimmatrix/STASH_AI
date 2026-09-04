@@ -272,8 +272,8 @@ describe('hub — entered', () => {
         expect(screen.getByText('88')).toBeTruthy(); // Daily
         expect(screen.getByText('34')).toBeTruthy(); // Friends
         expect(screen.getByText('#5 of 240')).toBeTruthy();
-        // 20 Sep 12:00Z → 30 Sep 23:00Z rounds up to 11 days; inside the window the start date drops.
-        expect(screen.getByText('11 days left · Ends 1st October at 12am UK time')).toBeTruthy();
+        // 20 Sep 12:00Z → 30 Sep 23:00Z rounds up to 11 days; the hero uses the compact form.
+        expect(screen.getByText('11 days left')).toBeTruthy();
         expect(screen.getByText("Today's ticket earned ✓")).toBeTruthy();
         expect(screen.getByText('Your pick: Indigo')).toBeTruthy();
         expect(screen.getByText('Your tickets')).toBeTruthy();

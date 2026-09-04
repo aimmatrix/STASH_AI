@@ -118,6 +118,7 @@ describe('GiveawayHomeCard — entered', () => {
     });
 
     it('switches today\'s line once the day is logged', () => {
+        jest.useFakeTimers().setSystemTime(new Date('2026-09-20T12:00:00Z'));
         const open = render(
             <GiveawayHomeCard status={entered()} onPress={jest.fn()} onPickColour={jest.fn()} onInvite={jest.fn()} />,
         );
@@ -134,5 +135,17 @@ describe('GiveawayHomeCard — entered', () => {
         );
         expect(done.getByText("Today's ticket earned ✓")).toBeTruthy();
         expect(done.queryByText('Log a spend today for +1')).toBeNull();
+        jest.useRealTimers();
+    });
+
+    it('does not ask for a log before the window opens', () => {
+        jest.useFakeTimers().setSystemTime(new Date('2026-09-01T12:00:00Z'));
+        const { getByText, queryByText } = render(
+            <GiveawayHomeCard status={entered()} onPress={jest.fn()} onPickColour={jest.fn()} onInvite={jest.fn()} />,
+        );
+        expect(getByText('Daily tickets start 5th September')).toBeTruthy();
+        expect(queryByText('Log a spend today for +1')).toBeNull();
+        expect(getByText('Starts 5th September')).toBeTruthy();
+        jest.useRealTimers();
     });
 });
