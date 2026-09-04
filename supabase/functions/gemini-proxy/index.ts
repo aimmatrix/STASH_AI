@@ -309,11 +309,27 @@ export function sanitizeActionProposal(raw: unknown): Record<string, unknown> | 
 }
 
 /**
- * Normalise the atlas_chat envelope's action_proposal in place. Solon and roast
- * turns always get null. A malformed envelope is returned untouched — the
- * client's existing salvage path already handles that.
+ * Solon's machine-readable decision. The client renders it as a coloured tag
+ * on the reply, so anything that isn't one of these three words must become
+ * null (no tag) rather than reach the UI. Mirrored by
+ * lib/solon/verdictSignal.ts on the client.
  */
-function withValidatedProposal(raw: string, allowed: boolean): string {
+const SOLON_VERDICTS = ['go', 'wait', 'skip'] as const;
+type SolonVerdictSignal = typeof SOLON_VERDICTS[number];
+
+function sanitizeSolonVerdict(raw: unknown): SolonVerdictSignal | null {
+    if (typeof raw !== 'string') return null;
+    const v = raw.trim().toLowerCase();
+    return (SOLON_VERDICTS as readonly string[]).includes(v) ? (v as SolonVerdictSignal) : null;
+}
+
+/**
+ * Normalise the atlas_chat envelope in place: action_proposal (Solon and roast
+ * turns always get null) and Solon's verdict (Atlas turns never carry one). A
+ * malformed envelope is returned untouched — the client's existing salvage
+ * path already handles that.
+ */
+function withValidatedProposal(raw: string, allowed: boolean, persona: 'atlas' | 'solon' = 'atlas'): string {
     let parsed: unknown;
     try {
         parsed = JSON.parse(raw);
@@ -321,9 +337,13 @@ function withValidatedProposal(raw: string, allowed: boolean): string {
         return raw;
     }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return raw;
-    (parsed as Record<string, unknown>).action_proposal = allowed
-        ? sanitizeActionProposal((parsed as Record<string, unknown>).action_proposal)
-        : null;
+    const env = parsed as Record<string, unknown>;
+    env.action_proposal = allowed ? sanitizeActionProposal(env.action_proposal) : null;
+    if (persona === 'solon') {
+        env.verdict = sanitizeSolonVerdict(env.verdict);
+    } else {
+        delete env.verdict;
+    }
     return JSON.stringify(parsed);
 }
 
@@ -589,6 +609,9 @@ Deno.serve(async (req: Request) => {
         // Only Atlas, and only outside roast mode, may propose an action.
         // Solon and roast turns are forced to action_proposal: null server-side.
         let atlasAllowProposal = false;
+        // Which persona answered an atlas_chat turn — decides whether the
+        // envelope may carry Solon's verdict tag.
+        let atlasPersona: 'atlas' | 'solon' = 'atlas';
         let regionCodePromise: Promise<string | null> | null = null;
         let systemPromptDebug: { persona?: string; length: number; includedUkTaxHelper: boolean } | null = null;
         const shouldDebugPrompt = Deno.env.get('NODE_ENV') === 'test' || Deno.env.get('GEMINI_DEBUG_PROMPT') === '1';
@@ -672,29 +695,6 @@ Deno.serve(async (req: Request) => {
             return currencyPromise;
         };
 
-        /** Resolve a payload-supplied currency, falling back to the profile. */
-        const resolveCurrency = async (
-            payloadSymbol?: unknown,
-            payloadCode?: unknown,
-        ): Promise<{ symbol: string; code: string | null; known: boolean }> => {
-            const symbol = typeof payloadSymbol === 'string' && payloadSymbol.trim() ? payloadSymbol.trim() : '';
-            const code = typeof payloadCode === 'string' && payloadCode.trim().length === 3
-                ? payloadCode.trim().toUpperCase()
-                : '';
-            if (symbol && code) return { symbol, code, known: true };
-            const profile = await getProfileCurrency();
-            const finalSymbol = symbol || profile.symbol;
-            const finalCode = code || profile.code;
-            return { symbol: finalSymbol, code: finalCode, known: !!(finalSymbol || finalCode) };
-        };
-
-        /** One prompt line, only when we genuinely do not know the currency. */
-        const UNKNOWN_CURRENCY_LINE = "Currency: unknown — use the amounts' own symbols and never invent one.";
-        const currencyNote = (known: boolean) => (known ? '' : `\n${UNKNOWN_CURRENCY_LINE}`);
-
-        /** Wrap one model call (or one tool loop) with fallback + telemetry. */
-        const runModel = (
-            modelId: string,
         // Lazy one-time fetch of the user's coaching style
         // (profiles.coach_intensity). NEVER read from the payload — the client
         // only writes this column; the tone a caller gets is the tone their own
@@ -726,6 +726,29 @@ Deno.serve(async (req: Request) => {
             return coachIntensityPromise;
         };
 
+        /** Resolve a payload-supplied currency, falling back to the profile. */
+        const resolveCurrency = async (
+            payloadSymbol?: unknown,
+            payloadCode?: unknown,
+        ): Promise<{ symbol: string; code: string | null; known: boolean }> => {
+            const symbol = typeof payloadSymbol === 'string' && payloadSymbol.trim() ? payloadSymbol.trim() : '';
+            const code = typeof payloadCode === 'string' && payloadCode.trim().length === 3
+                ? payloadCode.trim().toUpperCase()
+                : '';
+            if (symbol && code) return { symbol, code, known: true };
+            const profile = await getProfileCurrency();
+            const finalSymbol = symbol || profile.symbol;
+            const finalCode = code || profile.code;
+            return { symbol: finalSymbol, code: finalCode, known: !!(finalSymbol || finalCode) };
+        };
+
+        /** One prompt line, only when we genuinely do not know the currency. */
+        const UNKNOWN_CURRENCY_LINE = "Currency: unknown — use the amounts' own symbols and never invent one.";
+        const currencyNote = (known: boolean) => (known ? '' : `\n${UNKNOWN_CURRENCY_LINE}`);
+
+        /** Wrap one model call (or one tool loop) with fallback + telemetry. */
+        const runModel = (
+            modelId: string,
             modelOpts: Record<string, unknown>,
             run: (model: any) => Promise<GeminiCallResult>,
             opts: { promptChars?: number; timeout?: boolean } = {},
@@ -749,6 +772,7 @@ Deno.serve(async (req: Request) => {
                 const { history, userContext, userMessage } = payload;
                 const chatRegion = await getProfileRegionCode();
                 const chatCurrency = await getProfileCurrency();
+                const chatCoachIntensity = await getProfileCoachIntensity();
                 const chatSystemInstruction = `${personaIdentity('atlas')}
 
 You have COMPLETE ACCESS to the user's financial data provided below. Use this data directly when answering - never ask the user for information you already have.
@@ -772,7 +796,6 @@ RULES:
 4. If asked "how long to reach a goal", calculate using their data - don't ask them for it
 5. Follow the response-style contract below; do not expand just because more data is available
 6. Never say "I don't have access to" or ask for data you already have${AI_WHISPER_RESPONSE_STYLE}${coachIntensityBlock(chatCoachIntensity, 'whisper')}${await languageDirectiveForUser()}`;
-                const chatCoachIntensity = await getProfileCoachIntensity();
 
                 const chatRes = await runModel(
                     DEFAULT_GEMINI_MODEL,
@@ -999,6 +1022,7 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
             case 'atlas_chat': {
                 const { history, contextJSON, userMessage, currencySymbol, exchangeRateNote, persona: rawPersona, affordability: affordabilityEnabled, nearby: rawNearby, nearby_supported: nearbySupported, currency_code: rawAtlasCurrencyCode, halal_only: rawAtlasHalalOnly, roast_mode: rawRoastMode, roast_level: rawRoastLevel } = payload;
                 const persona = rawPersona === 'solon' ? 'solon' : 'atlas';
+                atlasPersona = persona;
                 // Symbol for prompt examples, ISO code for the find_nearby_food
                 // destination conversion. Old clients send neither and now
                 // inherit the PROFILE currency rather than a hardcoded '£'.
@@ -1232,6 +1256,10 @@ If the user describes a problem with a company/charge they want to dispute or co
     "...": "include ONLY the fields listed for the chosen kind"
   }`;
 
+                // One lookup for this turn; roast mode deliberately opts out
+                // (roast heat is its own dial and must not be stacked).
+                const coachIntensity = await getProfileCoachIntensity();
+
                 const atlasSystemPrompt = `${personaIdentity('atlas')}
 
 LIVE FINANCIAL CONTEXT:
@@ -1256,10 +1284,6 @@ APP KNOWLEDGE (Stash AI features — use this for "how do I", "where is", "why i
 - BANK IMPORT (Pro): Dashboard → "Import History" pill (NOT Profile — the pill is on the Recent Activity row). Upload a PDF or CSV bank statement. Auto-detects recurring subscriptions with their real billing dates, generates a 50/30/20 budget, and previews changes before applying. The "Import History" pill modal also contains the free Backfill card at the top, so even free users can use it for manual backdated entries.
 - ATLAS QUOTA: Free users get 5 Atlas chat messages per rolling 24h window (resets 24h after the first message of the window). Pro users have unlimited chat. The countdown in the chat banner tells the user when their next free messages unlock.
 - STASH PRO: Monthly or yearly. Unlocks Audit tab, Subscription Audit, Monthly Recap, AI Whisper refresh, unlimited Atlas chat, unlimited goals, Pro shake-to-quick-expense, advanced simulations. Manage / cancel: iOS Settings → Apple ID → Subscriptions, OR in-app Profile → Manage Subscription.
-                // One lookup for this turn; roast mode deliberately opts out
-                // (roast heat is its own dial and must not be stacked).
-                const coachIntensity = await getProfileCoachIntensity();
-
 - BIOMETRIC LOCK: Profile → Privacy → Face ID / Touch ID lock. Toggle off if you don't want it. Lock fires on cold-start and when app returns from background.
 - SHAKE-TO-LOG: Profile → Shake to log expense. Sensitivity is tuned (3 spikes ≥ 1.7G in 700ms). Free users get a notification only on shake; Pro users get the in-app modal.
 - NOTIFICATIONS: Bill reminders fire 48h and 24h before due. Trial-end reminders fire 3 days + 1 day before. Toggle in Profile → Notifications, or iOS Settings → Stash AI → Notifications.
@@ -1448,6 +1472,18 @@ YOUR ROLE:
 TONE & DEPTH:
 - A spending verdict still needs a real reason, but use only the one or two figures that change the decision. Never recite the whole context.
 - If they haven't told you what the item is or what it costs, ask for the missing piece first — one short question — instead of guessing. If a follow-up answer arrives ("it's £80"), give the verdict then.
+- READ THE THREAD FIRST. If the item, price, or reason was given in an earlier turn of this conversation, you already have it — never ask again. A bare number ("80", "it's about 80") after you asked the price IS the price. "Yes" / "go on" / "and if it's 60?" after a verdict is a follow-up on the SAME item, not a new question.
+- If the price is missing but merchant_averages or spending_history has a real figure for that merchant or category, use it as the working price ("you usually spend about ${cs}X there") and give the verdict on that instead of asking.
+
+DECISION PLAYBOOK (pick the branch that fits, then answer in the conversation style):
+- GO (verdict "go"): fits today's room, doesn't threaten a goal, isn't a flagged pattern. Say yes plainly and stop — one line about what it leaves is plenty. Don't manufacture a caveat.
+- YES-WITH-A-CAP (verdict "go"): the want is fine but the price is too much of today's room. Name the exact cap ("fine up to ${cs}20") and what the cap protects.
+- WAIT (verdict "wait"): a genuine want they can afford soon but not comfortably now, or an impulse with no urgency. Give a concrete condition that turns it into a yes — a date ("if you still want it after payday on the 28th") or a number ("once safe-to-spend is back above ${cs}40"). Never a vague "maybe later".
+- SKIP (verdict "skip"): pushes true_safe_to_spend negative, breaks a hard rule, hits a known trigger with nothing to show for it, or the same regret pattern they've told you about. Say so in one honest sentence, then give ONE cheaper route or the smallest version that scratches the itch.
+- ALREADY BOUGHT: if they tell you they've already spent it, the verdict is moot — never scold, never say what they should have done. Give the recovery in one or two lines: what it means for the rest of today or the week and the one adjustment that absorbs it. Set verdict to null.
+- RECURRING: for a subscription, membership, or anything monthly, judge the yearly cost (12x) against monthly_income and the existing subscriptions list, not the sticker price. Say the yearly number out loud.
+- NO DAILY NUMBER: if safe_to_spend_today is 0 or missing (no income set up, irregular income, stretch mode), don't pretend they have no money. Judge against true_safe_to_spend and wallet_balance instead, say in a few words that you're working from their balance because a daily figure isn't set up, and be more conservative than usual.
+- NOT A PURCHASE: for "how am I doing", "where does my money go", greetings, thanks, or general money questions, there is no verdict — answer in your own voice from the live numbers and set verdict to null.
 
 RULES — NEVER VIOLATE:
 - Never approve a discretionary spend that would push true_safe_to_spend below zero.
@@ -1480,10 +1516,13 @@ ${SOLON_RESPONSE_STYLE}${coachIntensityBlock(coachIntensity, 'solon')}
 
 OUTPUT FORMAT: Respond with ONLY a valid JSON object. No markdown, no code fences. Solon never returns simulations or cascades — those are Atlas-only.
 
+VERDICT FIELD: "verdict" is the machine-readable version of your decision and the app shows it as a coloured tag on your reply, so it MUST agree with the first sentence of text_reply. "go" = buy it (including yes-with-a-cap), "wait" = not now, here's when, "skip" = don't. null whenever this turn isn't a decision about a specific spend (missing info, already bought, general question, greeting, follow-up chat).
+
 OUTPUT (always this exact shape):
 {
   "type": "chat",
   "text_reply": "<brief spoken answer following the conversation style above>",
+  "verdict": "go" | "wait" | "skip" | null,
   "simulation_data": null,
   "cascade_data": null,
   "action_proposal": null
@@ -1493,7 +1532,7 @@ OUTPUT (always this exact shape):
                 // and the two need different behaviour (see Solon's SCOPE rules).
                 const modeLine = isSolonVoiceCall
                     ? '\n\nMODE: You are on a live VOICE CALL right now (not text chat).'
-                    : '\n\nMODE: This is TEXT chat.';
+                    : `\n\nMODE: This is TEXT chat. Plain sentences only — no markdown, bullets, or headings (the bubble renders none of them). Digits are fine here ("${cs}20", "40%").`;
                 const systemPrompt = (persona === 'solon' ? solonSystemPrompt + modeLine : atlasSystemPrompt)
                     + await languageDirectiveForUser();
 
@@ -1693,6 +1732,7 @@ OUTPUT (always this exact shape):
 
             // ── Monthly Audit (slides JSON — used by MonthlyReviewCard) ──────
             case 'monthly_audit': {
+                const auditCoachIntensity = await getProfileCoachIntensity();
                 const {
                     categorySpending,
                     weeklySurplus,
@@ -1732,7 +1772,6 @@ ${personaIdentity('atlas')} Right now you are running the user's monthly audit; 
 
 ${personaCore({
                     persona: 'atlas',
-                const auditCoachIntensity = await getProfileCoachIntensity();
                     regionCode: auditRegionCode,
                     currencySymbol: auditCurrency.symbol || null,
                     dataBlockName: 'ACTUAL DATA',
@@ -1814,6 +1853,8 @@ ${personaCore({
                         .join('\n');
                 }
 
+                const reportCoachIntensity = await getProfileCoachIntensity();
+
                 const prompt = `${await languageDirectiveForUser()}${currencyNote(reportCurrency.known)}
         You are the Stash AI Auditor. I have TransactionData and CalendarEvents. Provide a 3-bullet point summary of my month using my currency symbol. Call out any major "leaks" where I overspent my category limits.
 
@@ -1846,6 +1887,7 @@ ${personaCore({
 
             // ── AI Insights → Strategic Audit (scored audit + insight cards) ──
             case 'ai_insights': {
+                const insightsCoachIntensity = await getProfileCoachIntensity();
                 const { transactions, currentBalance, currencyCode: rawInsightsCurrency } = payload;
                 const insightsCurrency = await resolveCurrency(undefined, rawInsightsCurrency);
                 const aiCurrency = insightsCurrency.code;
@@ -1853,8 +1895,6 @@ ${personaCore({
 
                 const auditCurrencySymbol = aiCurrency
                     ? (formatAuditMoney(0, aiCurrency).replace(/[\d.,\s]/g, '') || insightsCurrency.symbol || aiCurrency)
-                const reportCoachIntensity = await getProfileCoachIntensity();
-
                     : insightsCurrency.symbol;
 
                 const prompt = `${await languageDirectiveForUser()}
@@ -1887,7 +1927,6 @@ OUTPUT — respond with ONLY this JSON object (no markdown fences):
       "severity": "<good | watch | risk>",
       "title": "<≤4 words, punchy>",
       "metric": "<the headline figure${aiCurrency ? `, formatted in ${aiCurrency} like ${formatAuditMoney(420, aiCurrency)}` : ''}, or a % / count — short>",
-                const insightsCoachIntensity = await getProfileCoachIntensity();
       "summary": "<1-2 sentences: what the number means, grounded in their actual data>",
       "action": "<one concrete next step, imperative, ≤10 words>"
     }
@@ -1924,11 +1963,29 @@ RULES
                 const subsCurrency = await resolveCurrency(rawSubsSymbol, undefined);
                 const currencySymbol = subsCurrency.symbol;
 
+                const monthlyOf = (s: any): number => {
+                    const amt = Number(s?.amount) || 0;
+                    const cycle = String(s?.cycle ?? 'monthly').toLowerCase();
+                    if (cycle === 'weekly') return amt * 4.33;
+                    if (cycle === 'biweekly') return amt * 2.17;
+                    if (cycle === 'yearly') return amt / 12;
+                    return amt;
+                };
+                const billedCadence = (cycle: string): string => {
+                    if (cycle === 'yearly') return 'year';
+                    if (cycle === 'weekly') return 'week';
+                    if (cycle === 'biweekly') return '2 weeks';
+                    return 'month';
+                };
                 const subsBreakdown = (subscriptions as any[])
-                    .map((s: any) => `- ${s.merchant}: ${currencySymbol}${s.amount.toFixed(2)}/month (Category: ${s.category || 'General'})`)
+                    .map((s: any) => {
+                        const cycle = String(s?.cycle ?? 'monthly').toLowerCase();
+                        const billed = Number(s?.amount) || 0;
+                        return `- ${s.merchant}: ${currencySymbol}${billed.toFixed(2)} per ${billedCadence(cycle)} ≈ ${currencySymbol}${monthlyOf(s).toFixed(2)}/month (Category: ${s.category || 'General'}; billed ${cycle})`;
+                    })
                     .join('\n');
 
-                const totalMonthlyCost = (subscriptions as any[]).reduce((sum: number, s: any) => sum + s.amount, 0);
+                const totalMonthlyCost = (subscriptions as any[]).reduce((sum: number, s: any) => sum + monthlyOf(s), 0);
 
                 const goalsBreakdown = (goals as any[])
                     .map((g: any) => {
@@ -2006,12 +2063,26 @@ RULES
            - If everything is "keep" and burden is LOW: say something genuinely positive ("Your subs are well-managed at ${incomeRatio.toFixed(1)}% of income — no changes needed.")
            - If burden is HIGH but you still marked everything keep: reconsider — you probably missed a cut. Re-evaluate.
 
-        6. potentialSavings = sum of monthly savings from cut verdicts (full amount) + renegotiate verdicts (estimate 25% of amount). Integer.
+        6. potentialSavings = sum of monthly savings from cut verdicts (full amount) + renegotiate verdicts (estimate 25% of amount). Integer. Use the MONTHLY equivalents above, never the raw yearly billed amount.
+
+        7. CHEAPER OPTIONS (mandatory for cut and renegotiate; optional for keep):
+           - "alternatives": 1-3 named substitutes the user can actually switch to. Prefer a cheaper plan of the SAME product, then a close competitor, then a free/ad-supported tier if it still covers the job.
+           - typicalMonthly is a realistic typical monthly price in the user's currency as a number, not a string. saving is estimated monthly saving vs the user's current monthly cost. why is one short clause (trade-off, not marketing).
+           - NEVER invent a fake product. If you are not confident, return an empty alternatives array rather than guessing a brand.
+           - "nextStep" is ONE concrete action the user can take this week (where to tap, what to say, or what to cancel first). Empty string if nothing specific.
 
         RESPOND IN VALID JSON ONLY. No markdown, no code fences:
         {
             "items": [
-                { "merchant": "...", "amount": N, "category": "...", "verdict": "keep|cut|renegotiate", "reason": "..." }
+                {
+                    "merchant": "...",
+                    "amount": N,
+                    "category": "...",
+                    "verdict": "keep|cut|renegotiate",
+                    "reason": "...",
+                    "alternatives": [{ "name": "...", "typicalMonthly": N, "saving": N, "why": "..." }],
+                    "nextStep": "..."
+                }
             ],
             "goalAccelerator": "...",
             "potentialSavings": N
@@ -2056,12 +2127,31 @@ RULES
                         if (!merchant || merchant.length > 80) return null;
                         if (!Number.isFinite(amount) || amount < 0) return null;
                         if (!SUBS_VERDICTS.has(verdict)) return null;
+                        const alternatives = (Array.isArray(it?.alternatives) ? it.alternatives : [])
+                            .map((alt: any) => {
+                                const name = typeof alt?.name === 'string' ? alt.name.trim() : '';
+                                if (!name || name.length > 80) return null;
+                                const typicalMonthly = Number(alt?.typicalMonthly);
+                                const saving = Number(alt?.saving);
+                                const why = typeof alt?.why === 'string' ? alt.why.trim().slice(0, 160) : '';
+                                return {
+                                    name,
+                                    typicalMonthly: Number.isFinite(typicalMonthly) && typicalMonthly >= 0 ? typicalMonthly : null,
+                                    saving: Number.isFinite(saving) ? saving : null,
+                                    why,
+                                };
+                            })
+                            .filter(Boolean)
+                            .slice(0, 3);
+                        const nextStep = typeof it?.nextStep === 'string' ? it.nextStep.trim().slice(0, 180) : '';
                         return {
                             merchant,
                             amount,
                             category: typeof it?.category === 'string' ? it.category.trim() : '',
                             verdict,
                             reason: typeof it?.reason === 'string' ? it.reason.trim() : '',
+                            alternatives,
+                            nextStep,
                         };
                     })
                     .filter(Boolean);
@@ -2610,6 +2700,7 @@ Return ONLY a JSON object — no markdown fences, no commentary before or after:
             // boilerplate — it is the reason this action is separate from
             // atlas_chat rather than a prompt chip on it.
             case 'find_money': {
+                const fmCoachIntensity = await getProfileCoachIntensity();
                 const {
                     currencySymbol: rawFmSymbol,
                     currencyCode: rawFmCode,
@@ -2700,7 +2791,6 @@ ${goalsBlock}
 
 IDEAS YOU MAY POINT AT (pick ONLY from this list — these are the cards in the app)
 ${catalogueBlock}
-                const fmCoachIntensity = await getProfileCoachIntensity();
 
 WHAT TO RETURN
 1. leaks: at most 2, and ONLY where the numbers above actually support them. Each needs a concrete ${currencySymbol} per month figure derived from the data — never invented, never a round guess dressed up as a finding. If the data does not support a real leak, return an empty array. Do not manufacture one.
@@ -2810,6 +2900,8 @@ Return ONLY valid JSON — no markdown fences, no extra text:
                     Number.isFinite(ciSafe) && ciSafe > 0 ? `Daily safe-to-spend right now: ${Math.round(ciSafe)} ${ciCurrency}` : '',
                 ].filter(Boolean).join('\n');
 
+                const ciCoachIntensity = await getProfileCoachIntensity();
+
                 const ciPrompt = `${personaIdentity('atlas')} Right now you are reviewing one repeating shopping habit. Give a FAIR verdict first, then only real savings. Use Google Search to check real current prices.
 
 ${personaCore({
@@ -2900,8 +2992,6 @@ Return ONLY a JSON object — no markdown fences, no commentary before or after:
 
                 // Parse failure → graceful empty envelope at HTTP 200, same
                 // error-tolerance as find_money's fallback.
-                const ciCoachIntensity = await getProfileCoachIntensity();
-
                 if (!ciParsed || typeof ciParsed !== 'object') {
                     result = JSON.stringify({
                         verdict: 'savings',
@@ -3122,7 +3212,45 @@ Rules:
                     : 'not specified';
 
                 const complaintLanguageDirective = await languageDirectiveForUser();
-                const complaintPrompt = `You are a consumer-rights complaint-letter writer for a personal finance app. Draft a firm, polite, FORMAL complaint on the user's behalf. CONTEXT: issue type=${issueLabel}; merchant/firm=${merchant || 'not specified'}; amount=${amountStr}; date=${dateOfIssue || 'not specified'}; user's account name=${userName || 'not specified'}; region=${region || 'not specified'}. WHAT HAPPENED (user's words): ${description}. DESIRED OUTCOME: ${desiredOutcome || 'not specified'}. AUTHORITATIVE RIGHTS (use VERBATIM, do not alter or invent others): ${rightsSummary}. ESCALATION PATH (state verbatim if provided): ${escalation}. RULES: professional business-letter tone; reference the facts given; do NOT fabricate account numbers, dates, regulators, or statutory deadlines beyond those provided; if a detail is missing use a clearly-bracketed placeholder like [account number]; keep under ~350 words; end by stating the desired outcome and a reasonable response timeframe. Return ONLY JSON: {"subject":string,"body":string,"rights_summary":string,"key_points":string[]}.${complaintLanguageDirective}`;
+                const complaintPrompt = `${complaintLanguageDirective}You are a consumer-rights complaint-letter writer for a personal finance app.
+
+TASK
+Draft a firm, polite, FORMAL complaint letter the user can paste into email and send themselves. Stash does not send the email.
+
+CONTEXT
+- Issue type: ${issueLabel || 'not specified'}
+- Merchant / firm: ${merchant || 'not specified'}
+- Amount: ${amountStr}
+- Date of issue: ${dateOfIssue || 'not specified'}
+- User's name: ${userName || 'not specified'}
+- Region: ${region || 'not specified'}
+WHAT HAPPENED (user's words): ${description}
+DESIRED OUTCOME: ${desiredOutcome || 'not specified'}
+AUTHORITATIVE RIGHTS (use VERBATIM — do not alter, shorten, or invent others): ${rightsSummary}
+ESCALATION PATH (state verbatim if provided; otherwise omit): ${escalation || 'none provided'}
+
+LETTER STRUCTURE — follow this order in "body":
+1. Opening: who is writing and what the letter is about, in one sentence.
+2. Facts: what happened, in date order. Only use facts given. Missing details become clearly-bracketed placeholders like [account number] or [order reference].
+3. Rights: weave the AUTHORITATIVE RIGHTS text in. Do not invent statutes, regulators, or deadlines.
+4. Ask: state the desired outcome clearly (refund amount, cancellation confirmation, fee reversal, written reply).
+5. Deadline: ask for a written response within a reasonable timeframe. If an escalation path was provided, mention it as the next step IF they do not resolve this — never threaten.
+6. Close: sign with the user's name if given, otherwise [Your name].
+
+SUBJECT
+Action-first and specific, e.g. "Request for refund of ${amountStr} — ${issueLabel || 'complaint'}".
+
+KEY POINTS
+"key_points" is a 3-5 item CHECKLIST the user should do BEFORE sending — not a summary of the letter. Cover evidence to attach, the right contact route, and keeping a copy. Be concrete to THIS complaint.
+
+RIGHTS_SUMMARY
+Copy the AUTHORITATIVE RIGHTS text. You may add the escalation path as a second sentence. Do not invent extra rights.
+
+RULES
+- Professional business-letter tone.
+- Do NOT fabricate account numbers, dates, regulators, or statutory deadlines beyond those provided.
+- Keep the letter under ~350 words.
+- Return ONLY JSON: {"subject":string,"body":string,"rights_summary":string,"key_points":string[]}`;
 
                 const refundFreeDraft = async () => {
                     if (grant.is_free_draft !== true) return;
@@ -3180,6 +3308,15 @@ Rules:
                         throw new Error('Complaint draft returned an incomplete letter');
                     }
 
+                    const keyPoints = (Array.isArray(parsed.key_points) ? parsed.key_points : [])
+                        .filter((p): p is string => typeof p === 'string')
+                        .map((p) => p.trim())
+                        .filter((p) => p.length > 0 && p.length <= 220)
+                        .slice(0, 5);
+                    parsed.key_points = keyPoints;
+                    const rightsOut = typeof parsed.rights_summary === 'string' ? parsed.rights_summary.trim() : '';
+                    parsed.rights_summary = rightsOut || rightsSummary;
+
                     return json({ result: JSON.stringify(parsed), is_free_draft: grant.is_free_draft }, 200, req);
                 } catch (generationError) {
                     await refundFreeDraft();
@@ -3192,9 +3329,11 @@ Rules:
         }
 
         // Nothing the model wrote reaches the client's action buttons unchecked.
-        // Solon and roast turns are forced to null (they have no proposal UI).
+        // Solon and roast turns are forced to null (they have no proposal UI);
+        // Solon's verdict tag is clamped to go/wait/skip/null and stripped from
+        // Atlas turns entirely.
         if (action === 'atlas_chat') {
-            result = withValidatedProposal(result, atlasAllowProposal);
+            result = withValidatedProposal(result, atlasAllowProposal, atlasPersona);
         }
 
         // A counted free-tier turn that produced nothing usable is refunded. For

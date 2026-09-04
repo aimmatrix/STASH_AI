@@ -60,6 +60,7 @@ export default function UpgradeScreen() {
       Analytics.subscriptionStarted({
         product_id: productId,
         price: pkg?.product.price ?? 0,
+        currency: pkg?.product.currencyCode,
         arm,
         trigger: 'upgrade',
         trial_length: trialLen,

@@ -17,6 +17,11 @@ const assistantSource = fs.readFileSync(
     path.join(process.cwd(), 'app/assistant/[id].tsx'),
     'utf8',
 );
+// Persona intro + thinking-ticker copy lives in its own pure module.
+const personaMetaSource = fs.readFileSync(
+    path.join(process.cwd(), 'constants/personaMeta.ts'),
+    'utf8',
+);
 // The AI Whisper prompts moved out of the component into lib/aiWhisperPrompt.ts.
 const whisperSource = fs.readFileSync(
     path.join(process.cwd(), 'lib/aiWhisperPrompt.ts'),
@@ -56,6 +61,52 @@ describe('conversational AI response style', () => {
         expect(SOLON_RESPONSE_STYLE).toContain('80 words or fewer');
         expect(SOLON_RESPONSE_STYLE).toContain('Do not force a closing question');
         expect(SOLON_RESPONSE_STYLE).toContain('complex or sensitive money question');
+    });
+
+    it('opens every Solon verdict with the decision and never re-asks a known fact', () => {
+        expect(SOLON_RESPONSE_STYLE).toContain('The first sentence of a verdict is the decision in plain words');
+        expect(SOLON_RESPONSE_STYLE).toContain('never ask for something the user already told you earlier in this conversation');
+        expect(SOLON_RESPONSE_STYLE).toContain('A "no" always comes with a way through');
+    });
+
+    it('gives Solon a decision playbook and a machine-readable verdict', () => {
+        const solonBlock = proxySource.slice(
+            proxySource.indexOf('const solonSystemPrompt = `'),
+            proxySource.indexOf('const modeLine = isSolonVoiceCall'),
+        );
+
+        expect(solonBlock).toContain('READ THE THREAD FIRST');
+        expect(solonBlock).toContain('DECISION PLAYBOOK');
+        for (const branch of ['GO (verdict "go")', 'YES-WITH-A-CAP', 'WAIT (verdict "wait")', 'SKIP (verdict "skip")', 'ALREADY BOUGHT', 'RECURRING', 'NO DAILY NUMBER', 'NOT A PURCHASE']) {
+            expect(solonBlock).toContain(branch);
+        }
+        // Post-purchase: recovery, never a scolding.
+        expect(solonBlock).toContain('never scold');
+        // Subscriptions are judged on the yearly figure.
+        expect(solonBlock).toContain('judge the yearly cost (12x)');
+        // Stretch / no-income profiles are not told they have no money.
+        expect(solonBlock).toContain("don't pretend they have no money");
+        // Envelope carries the tag and the tag must agree with the prose.
+        expect(solonBlock).toContain('"verdict": "go" | "wait" | "skip" | null');
+        expect(solonBlock).toContain('MUST agree with the first sentence of text_reply');
+    });
+
+    it('clamps the verdict server-side and strips it from Atlas turns', () => {
+        expect(proxySource).toContain("const SOLON_VERDICTS = ['go', 'wait', 'skip'] as const;");
+        expect(proxySource).toContain('function sanitizeSolonVerdict(raw: unknown)');
+        expect(proxySource).toContain('result = withValidatedProposal(result, atlasAllowProposal, atlasPersona);');
+        const validator = proxySource.slice(
+            proxySource.indexOf('function withValidatedProposal('),
+            proxySource.indexOf('function stripMarkdownForCard('),
+        );
+        expect(validator).toContain("if (persona === 'solon') {");
+        expect(validator).toContain('env.verdict = sanitizeSolonVerdict(env.verdict);');
+        expect(validator).toContain('delete env.verdict;');
+    });
+
+    it('tells Solon which surface it is on so text and voice format differently', () => {
+        expect(proxySource).toContain('MODE: You are on a live VOICE CALL right now (not text chat).');
+        expect(proxySource).toContain('MODE: This is TEXT chat. Plain sentences only');
     });
 
     it('uses compact variants for every other conversational surface', () => {
@@ -131,11 +182,45 @@ describe('conversational AI response style', () => {
         expect(regionTaxChatSource).toContain("I'll keep it plain and cite the official");
     });
 
+    it('gives a fresh Solon thread one-tap ways to run a spend past him', () => {
+        expect(assistantSource).toContain("persona === 'solon' && messages.length <= 1 && !sending && !inputText.trim()");
+        expect(assistantSource).toContain("translateUiString('Run a spend past Solon')");
+        // Starters hand over the keyboard mid-sentence; questions auto-send.
+        expect(assistantSource).toContain("{ label: 'Should I buy…', text: 'Should I buy ', starter: true }");
+        expect(assistantSource).toContain("{ label: 'I just spent…', text: 'I just spent ', starter: true }");
+        expect(assistantSource).toContain("{ label: 'How am I doing this month?', text: 'How am I doing this month?', starter: false }");
+        expect(assistantSource).toContain('requestAnimationFrame(() => composerRef.current?.focus());');
+    });
+
+    it('renders the Solon verdict tag from the validated envelope field only', () => {
+        expect(assistantSource).toContain("persona === 'solon' && parsed?.verdict ? (");
+        expect(assistantSource).toContain('<SolonVerdictBadge verdict={parsed.verdict} />');
+    });
+
+    it('lets a failed turn be retried without duplicating the question', () => {
+        expect(assistantSource).toContain('const handleRetryTurn = useCallback(');
+        expect(assistantSource).toContain("supabase.from('chat_history').delete().eq('id', retry.userMessageId)");
+        expect(assistantSource).toContain('retry: { userMessageId: savedUserMsg.id, text: userMessage }');
+        // Non-transient failures (Pro gate, dead session) are NOT retryable.
+        expect(assistantSource).toContain("atlasResponse.code === 'RATE_LIMIT'");
+        expect(assistantSource).not.toContain("atlasResponse.code === 'PRO_REQUIRED'\n                    ||");
+    });
+
+    it('brands failure copy by the persona that failed', () => {
+        expect(assistantSource).toContain("'Solon is taking too long to respond. Please check your connection and try again.'");
+        expect(assistantSource).toContain("'Solon couldn\\'t process that right now. Please try again in a moment.'");
+        expect(assistantSource).toContain("persona === 'solon' ? 'Type a message to Solon' : 'Type a message to Atlas'");
+    });
+
     it('uses calm waiting copy instead of turning every pause into a gimmick', () => {
-        expect(assistantSource).toContain('Atlas is checking your numbers…');
-        expect(assistantSource).toContain('Solon is weighing it up…');
-        expect(assistantSource).not.toContain('discombobulating your data');
-        expect(assistantSource).not.toContain('loading the lecture');
-        expect(assistantSource).not.toContain('summoning the regret oracle');
+        expect(personaMetaSource).toContain('Atlas is checking your numbers…');
+        expect(personaMetaSource).toContain('Solon is weighing it up…');
+        for (const src of [assistantSource, personaMetaSource]) {
+            expect(src).not.toContain('discombobulating your data');
+            expect(src).not.toContain('loading the lecture');
+            expect(src).not.toContain('summoning the regret oracle');
+        }
+        // The ticker phrase is an English source key; it must go through i18n.
+        expect(assistantSource).toContain("translateUiString(stalled ? 'Still working…' : phrase)");
     });
 });

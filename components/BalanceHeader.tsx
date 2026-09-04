@@ -637,7 +637,8 @@ const BalanceHeaderImpl = ({
 
             {isStretchMode && (
                 <Text style={styles.stretchSubtitle}>
-                    Available ÷ {stretchHorizonDays} days
+                    {translateUiString('Spend this much today so the rest lasts {days} days.')
+                        .replace('{days}', String(stretchHorizonDays))}
                 </Text>
             )}
 

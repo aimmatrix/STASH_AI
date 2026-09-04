@@ -1,3 +1,5 @@
+import { parseSolonVerdict, type SolonVerdictSignal } from '../solon/verdictSignal';
+
 /**
  * A single, concrete money action the model is PROPOSING the user take. The
  * server validates the shape before it ever reaches us (see gemini-proxy's
@@ -122,6 +124,8 @@ interface AtlasResponse {
     } | null;
     /** A concrete money action the user can confirm. null when nothing was proposed. */
     action_proposal?: ActionProposal | null;
+    /** Solon's go / wait / skip tag. null (or absent) on Atlas and non-verdict turns. */
+    verdict?: SolonVerdictSignal | null;
 }
 
 /**
@@ -271,6 +275,7 @@ export interface StructuredEnvelope {
     complaint_data?: unknown;
     places_data?: unknown;
     action_proposal?: unknown;
+    verdict?: unknown;
 }
 
 /**
@@ -279,6 +284,9 @@ export interface StructuredEnvelope {
  * uses it to decide what to persist, and the chat screen uses it to decide
  * whether an envelope is worth holding in its client-only meta map. Two copies
  * of this rule would eventually disagree about which replies survive a reload.
+ *
+ * Solon's verdict tag counts: a "Skip it" reply that reloads as an untagged
+ * bubble has lost the one thing that made it scannable.
  */
 export function envelopeHasStructure(envelope: StructuredEnvelope | null | undefined): boolean {
     if (!envelope) return false;
@@ -287,7 +295,8 @@ export function envelopeHasStructure(envelope: StructuredEnvelope | null | undef
         || envelope.affordability_data != null
         || envelope.complaint_data != null
         || envelope.places_data != null
-        || envelope.action_proposal != null;
+        || envelope.action_proposal != null
+        || parseSolonVerdict(envelope.verdict) != null;
 }
 
 export function chatHistoryContentFor(envelope: StructuredEnvelope): string {
@@ -334,6 +343,7 @@ const computeSafeParse = (rawResponse: string): AtlasResponse => {
                 text_reply: stripJsonEnvelope(String(parsed.text_reply || parsed.text || rawResponse)),
                 simulation_data: null,
                 action_proposal: parseActionProposal(parsed.action_proposal),
+                verdict: parseSolonVerdict(parsed.verdict),
             };
         }
 
@@ -345,6 +355,8 @@ const computeSafeParse = (rawResponse: string): AtlasResponse => {
             // Re-validated rather than spread through: a malformed proposal must
             // degrade to "no card", never reach a write path half-formed.
             action_proposal: parseActionProposal(parsed.action_proposal),
+            // Same rule for the verdict tag: unknown word → no tag.
+            verdict: parseSolonVerdict(parsed.verdict),
         };
     } catch (error) {
         if (__DEV__) console.warn("Atlas failed to parse JSON, falling back to plain text:", error);

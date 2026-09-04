@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CheckCircle, ChevronRight, RefreshCw, Scissors, ShieldAlert, Sparkles, Tag } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { detectDuplicateSubscriptions } from '../lib/duplicateSubscriptions';
+import { detectDuplicateSubscriptions, normalizeService } from '../lib/duplicateSubscriptions';
 import { Alert, Animated, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
@@ -17,12 +17,12 @@ import { getSubscriptionStatus } from '../lib/subscription';
 import { Analytics } from '../lib/analytics';
 import { useInsightAction } from '../hooks/useInsightAction';
 import { translateUiString } from '../lib/i18n/translationStore';
-import type { InsightAction } from '../lib/insightActions';
+import { buildSubscriptionAlternativeAskSeed, type InsightAction } from '../lib/insightActions';
 import { isForeignCurrencyRow, monthlyAmountOf, monthlyTotalInDisplayCurrency } from '../lib/subscriptionMath';
 import { supabase } from '../lib/supabase';
 
-// v3 = cycle/currency-normalized totalMonthlyCost (don't resurrect raw-sum totals)
-const AUDIT_CACHE_KEY = 'sub_audit_cache_v3';
+// v4 = cycle-normalized totals plus named cheaper-option rows
+const AUDIT_CACHE_KEY = 'sub_audit_cache_v4';
 
 interface SubscriptionAuditCardProps {
     currencySymbol: string;
@@ -45,23 +45,38 @@ export function SubscriptionAuditCard({ currencySymbol, currencyCode, refreshKey
 
     const handleItemAction = useCallback(
         (item: SubscriptionAuditItem) => {
+            const sub = subscriptions.find(s => s.merchant === item.merchant);
+            const monthlyAmount = sub ? monthlyAmountOf(sub) : item.amount;
+            const hasDuplicate = detectDuplicateSubscriptions(
+                subscriptions.map((s) => ({ merchant: s.merchant, amount: Number(s.amount), frequency: s.cycle })),
+            ).some((d) => normalizeService(d.service) === normalizeService(item.merchant));
             // Map verdict → action semantics.
             // 'cut'           → cancel + refund check
             // 'keep' | 'renegotiate' → cheaper alternative / worth-it check
             const isCut = item.verdict === 'cut';
-            const askSeed = isCut
-                ? `Help me cancel my ${item.merchant} subscription and check if I'm owed a refund.`
-                : `Find me a cheaper alternative to ${item.merchant} and tell me if it's still worth it.`;
+            const askSeed = buildSubscriptionAlternativeAskSeed({
+                merchant: item.merchant,
+                amount: monthlyAmount,
+                currencySymbol,
+                category: item.category,
+                verdict: item.verdict,
+                reason: item.reason,
+                hasDuplicate,
+                alternatives: item.alternatives,
+                nextStep: item.nextStep,
+            });
             const label = isCut
                 ? translateUiString('Help me cancel this')
-                : translateUiString('Find a cheaper option');
+                : item.verdict === 'renegotiate'
+                    ? translateUiString('Lower this cost')
+                    : translateUiString('Check cheaper options');
             const action: InsightAction = { type: 'ask_atlas', label, askSeed };
             // Analytics: both the generic insight_action_tapped (via dispatchInsightAction)
             // and the sub-audit-specific sub_audit_action_tapped.
             Analytics.subAuditActionTapped({ suggestion: item.verdict });
             dispatchInsightAction(action, 'subscription_audit');
         },
-        [dispatchInsightAction],
+        [dispatchInsightAction, subscriptions, currencySymbol],
     );
 
     useEffect(() => {
@@ -412,6 +427,36 @@ export function SubscriptionAuditCard({ currencySymbol, currencyCode, refreshKey
                                 </View>
                             </View>
                             <Text style={styles.subReason}>{item.reason}</Text>
+                            {(item.alternatives ?? []).length > 0 ? (
+                                <View style={styles.altWrap}>
+                                    <Text style={styles.altHeader}>{translateUiString('Cheaper options')}</Text>
+                                    {(item.alternatives ?? []).map((alt, altIdx) => {
+                                        const price = alt.typicalMonthly != null
+                                            ? formatMoney(alt.typicalMonthly, currencyCode as CurrencyCode)
+                                            : null;
+                                        const save = alt.saving != null && alt.saving > 0
+                                            ? formatMoney(alt.saving, currencyCode as CurrencyCode)
+                                            : null;
+                                        return (
+                                            <Text key={`${alt.name}-${altIdx}`} style={styles.altLine}>
+                                                {`\u2022 ${alt.name}${price ? ` · ${price}/mo` : ''}${save ? ` · save ~${save}` : ''}${alt.why ? ` — ${alt.why}` : ''}`}
+                                            </Text>
+                                        );
+                                    })}
+                                </View>
+                            ) : null}
+                            {item.nextStep ? (
+                                <Text style={styles.nextStep}>
+                                    {`${translateUiString('Next step')}: ${item.nextStep}`}
+                                </Text>
+                            ) : null}
+                            <Text style={styles.subHint}>
+                                {item.verdict === 'cut'
+                                    ? translateUiString('Atlas can draft the cancellation path, refund angle, and what proof to keep.')
+                                    : item.verdict === 'renegotiate'
+                                        ? translateUiString('Atlas can compare downgrades, bundles, annual plans, and competitors.')
+                                        : translateUiString('Atlas can sanity-check this subscription against cheaper ways to get the same value.')}
+                            </Text>
                             <Pressable
                                 style={styles.actionRow}
                                 onPress={() => handleItemAction(item)}
@@ -419,13 +464,17 @@ export function SubscriptionAuditCard({ currencySymbol, currencyCode, refreshKey
                                 accessibilityLabel={
                                     item.verdict === 'cut'
                                         ? `Help me cancel ${item.merchant}`
-                                        : `Find a cheaper option for ${item.merchant}`
+                                        : item.verdict === 'renegotiate'
+                                            ? `Lower the cost of ${item.merchant}`
+                                            : `Check cheaper options for ${item.merchant}`
                                 }
                             >
                                 <Text style={styles.actionRowText}>
                                     {item.verdict === 'cut'
                                         ? translateUiString('Help me cancel this')
-                                        : translateUiString('Find a cheaper option')}
+                                        : item.verdict === 'renegotiate'
+                                            ? translateUiString('Lower this cost')
+                                            : translateUiString('Check cheaper options')}
                                 </Text>
                                 <ChevronRight size={13} color="#10B981" />
                             </Pressable>
@@ -621,6 +670,35 @@ const styles = StyleSheet.create({
         color: '#888',
         lineHeight: 18,
         fontFamily: 'Inter_400Regular',
+    },
+    subHint: {
+        fontSize: 12,
+        color: '#6B7280',
+        lineHeight: 17,
+        fontFamily: 'Inter_400Regular',
+    },
+    altWrap: {
+        gap: 4,
+        paddingTop: 2,
+    },
+    altHeader: {
+        fontSize: 11,
+        color: '#10B981',
+        letterSpacing: 0.4,
+        textTransform: 'uppercase',
+        fontFamily: 'Inter_700Bold',
+    },
+    altLine: {
+        fontSize: 12,
+        color: '#D1D5DB',
+        lineHeight: 17,
+        fontFamily: 'Inter_400Regular',
+    },
+    nextStep: {
+        fontSize: 12,
+        color: '#E5E7EB',
+        lineHeight: 17,
+        fontFamily: 'Inter_500Medium',
     },
     actionRow: {
         flexDirection: 'row',

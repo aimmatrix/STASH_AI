@@ -618,15 +618,18 @@ export function createSpeechGate(opts: {
  * false positives; if gemini_v2's copy drifts we simply stop detecting (Solon
  * speaks the line) — strictly safer than a false hang-up.
  *
- * Sentences are VERBATIM from gemini_v2.ts:928-944 (the dash is U+2014). Keep in
- * sync if that catch block changes.
+ * Sentences are VERBATIM from gemini_v2.ts::buildAtlasErrorReply (the dash is
+ * U+2014). Both persona variants are listed — a Solon turn gets Solon-branded
+ * copy. Keep in sync if that builder changes.
  */
 const BRAIN_FALLBACKS: readonly { sentence: string; sentinel: string }[] = [
     { sentence: "I've hit a temporary limit. Give me a minute, then try again.", sentinel: 'RATE_LIMIT' },
     { sentence: "You've used your 5 free Atlas messages. Your count resets 24 hours after your first message — or upgrade to Pro for unlimited chat.", sentinel: 'PRO_REQUIRED' },
+    { sentence: "You've used your 5 free messages for today (Atlas and Solon share them). They come back 24 hours after your first one — or upgrade to Pro for unlimited chat.", sentinel: 'PRO_REQUIRED' },
     { sentence: 'Your session has expired. Please sign out and sign back in.', sentinel: 'AUTH_ERROR' },
     { sentence: 'AI service is not configured on the server. Please contact support.', sentinel: 'SERVER_CONFIG' },
     { sentence: "Can't reach Atlas right now — check your connection and try again.", sentinel: 'TRANSIENT' },
+    { sentence: "Can't reach Solon right now — check your connection and try again.", sentinel: 'TRANSIENT' },
     { sentence: 'Something went wrong on my end. Try asking again!', sentinel: 'TRANSIENT' },
 ];
 

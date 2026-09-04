@@ -3,7 +3,7 @@ import BottomSheet from '@gorhom/bottom-sheet';
 import { useFocusEffect } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
-import { Check, ChevronDown, ChevronLeft, Flame, Lock, MapPin, Menu, Phone, Plus, ScanLine, Send, Sparkles, Target, X } from 'lucide-react-native';
+import { Check, ChevronDown, ChevronLeft, Flame, Lock, MapPin, Menu, Phone, Plus, RefreshCw, ScanLine, Send, Sparkles, Target, X } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -30,6 +30,7 @@ import { useAuth } from '../../context/AuthContext';
 import { chatHistoryContentFor, envelopeHasStructure, safeParseGeminiResponse, scrubAtlasReply, type ActionProposal } from '../../lib/api/geminiWrapper';
 import { ActionProposalCard, type ProposalGoalRef } from '../../components/chat/ActionProposalCard';
 import { ReplyFeedback } from '../../components/chat/ReplyFeedback';
+import { SolonVerdictBadge } from '../../components/chat/SolonVerdictBadge';
 import { NEW_CONVERSATION_INACTIVITY_MS, shouldResumeConversation } from '../../lib/chatSession';
 import { AtlasResponse, getAtlasResponse, isAtlasErrorReply } from '../../lib/gemini_v2';
 import { canCreateGoal, canCreatePot, canUseAtlas, canUseSolonCall, getSubscriptionStatus, ensureStashProSync, canCreateNewConversation, formatTimeUntilReset } from '../../lib/subscription';
@@ -93,6 +94,7 @@ import {
 import { RoastHeatSheet } from '../../components/RoastHeatSheet';
 import type { CashflowSummary } from '../../hooks/useCashflowSummary';
 import type { NetWorthResponse } from '../../hooks/useNetWorth';
+import { PERSONA_META, type Persona } from '../../constants/personaMeta';
 
 const ATLAS_INTRO_KEY = 'atlas_intro_shown';
 /** Where a roast was invited from. Only 'chat_chip' is already on a fresh thread. */
@@ -122,47 +124,6 @@ const ERROR_TEXT = '#FCA5A5';
 const CHECKIN_MAX_ADVICE_FAILURES = 2;
 /** Hard ceiling on opener re-seeds, so no state can produce a seeding loop. */
 const CHECKIN_MAX_SEED_ATTEMPTS = 3;
-
-type Persona = 'atlas' | 'solon';
-
-interface PersonaMeta {
-    name: string;
-    introTitle: string;
-    introEmoji: string;
-    introSubtitle: string;
-    thinkingLabels: readonly string[];
-}
-
-const PERSONA_META: Record<Persona, PersonaMeta> = {
-    atlas: {
-        name: 'Atlas',
-        introTitle: 'Atlas',
-        introEmoji: '👋',
-        introSubtitle: "Ask about your money. I'll keep it simple.",
-        thinkingLabels: [
-            'Atlas is thinking…',
-            'Atlas is checking your numbers…',
-            'Atlas is looking at the trade-offs…',
-            'Atlas is checking your goals…',
-            'Atlas is doing the maths…',
-            'Atlas is reading the recent pattern…',
-        ],
-    },
-    solon: {
-        name: 'Solon',
-        introTitle: 'Solon',
-        introEmoji: '🦉',
-        introSubtitle: "Run a spend past me. I'll tell you straight.",
-        thinkingLabels: [
-            'Solon is thinking…',
-            'Solon is checking the numbers…',
-            'Solon is weighing it up…',
-            'Solon is looking at the trade-off…',
-            'Solon is checking what this leaves you…',
-            'Solon is comparing it with your goals…',
-        ],
-    },
-};
 
 function resolvePersona(raw: string | string[] | undefined): Persona {
     const v = Array.isArray(raw) ? raw[0] : raw;
@@ -237,6 +198,13 @@ interface Message {
     sendFailed?: boolean;
     /** Ephemeral assistant bubble — never persisted to chat_history. */
     localOnly?: boolean;
+    /**
+     * A transient AI failure bubble the user can tap to resend. Carries the
+     * persisted user row it belongs to: the retry deletes that orphaned row
+     * and re-sends the text, so the thread never shows the same question twice
+     * with nothing between them.
+     */
+    retry?: { userMessageId: string; text: string };
     /**
      * "Find me money" answer. Rendered as a structured card below the bubble
      * (same pattern as places_data) — the deep links come from validated
@@ -588,7 +556,7 @@ const ThinkingLabel = memo(function ThinkingLabel({ labels }: { labels: readonly
 
     return (
         <Text style={styles.typingText}>
-            {stalled ? translateUiString('Still working…') : phrase}
+            {translateUiString(stalled ? 'Still working…' : phrase)}
         </Text>
     );
 });
@@ -634,6 +602,8 @@ export default function Chat() {
     const [inputText, setInputText] = useState('');
     // Holds a pending ?ask= deep-link question until it's auto-sent exactly once.
     const autoAskRef = useRef<string | null>(null);
+    // The composer, so a Solon starter chip can hand the user the keyboard.
+    const composerRef = useRef<TextInput | null>(null);
     const [loading, setLoading] = useState(true);
     const [sending, setSending] = useState(false);
     const [context, setContext] = useState<FinancialContext | null>(null);
@@ -2294,6 +2264,13 @@ export default function Chat() {
             // Don't persist transient error fallbacks — they clutter conversation history
             // and appear as stale messages on next reload.
             if (isAtlasErrorReply(atlasResponse)) {
+                // Transient failures get a tap-to-retry; a Pro gate, a dead
+                // session or a misconfigured server would fail identically
+                // again, so those stay plain.
+                const retryable = atlasResponse.code === 'RATE_LIMIT'
+                    || atlasResponse.code === 'SERVICE_UNAVAILABLE'
+                    || atlasResponse.code === 'NETWORK'
+                    || atlasResponse.code === 'UNKNOWN';
                 const localErrMsg: Message = {
                     id: `err-${Date.now()}`,
                     role: 'assistant',
@@ -2301,6 +2278,7 @@ export default function Chat() {
                     created_at: new Date().toISOString(),
                     conversation_id: convId ?? undefined,
                     localOnly: true,
+                    ...(retryable ? { retry: { userMessageId: savedUserMsg.id, text: userMessage } } : {}),
                 };
                 if (stillCurrent()) setMessages(prev => [localErrMsg, ...prev]);
                 await reconcileAtlasCounter();
@@ -2325,6 +2303,7 @@ export default function Chat() {
                 responseType: atlasResponse.type,
                 wordCount: replyWordCount,
                 sentenceCount: replyForMetrics ? Math.max(1, terminalPunctuationCount) : 0,
+                ...(persona === 'solon' ? { verdict: atlasResponse.verdict ?? null } : {}),
             });
 
             // Plain text for a plain reply; the full envelope whenever the turn
@@ -2627,11 +2606,15 @@ export default function Chat() {
             const isNetworkError = error?.message?.includes('network') || error?.message?.includes('fetch') || error?.message?.includes('Failed to fetch');
             let errContent: string;
             if (isTimeout) {
-                errContent = translateUiString('Atlas is taking too long to respond. Please check your connection and try again.');
+                errContent = translateUiString(persona === 'solon'
+                    ? 'Solon is taking too long to respond. Please check your connection and try again.'
+                    : 'Atlas is taking too long to respond. Please check your connection and try again.');
             } else if (isNetworkError) {
                 errContent = translateUiString('No internet connection. Please check your network and try again.');
             } else {
-                errContent = translateUiString('Atlas couldn\'t process that right now. Please try again in a moment.');
+                errContent = translateUiString(persona === 'solon'
+                    ? 'Solon couldn\'t process that right now. Please try again in a moment.'
+                    : 'Atlas couldn\'t process that right now. Please try again in a moment.');
             }
             const localErrMsg: Message = {
                 id: `err-${Date.now()}`,
@@ -2640,6 +2623,9 @@ export default function Chat() {
                 created_at: new Date().toISOString(),
                 conversation_id: convId ?? undefined,
                 localOnly: true,
+                // Everything that lands here (timeout, offline, unexpected
+                // throw) is worth one more try.
+                retry: { userMessageId: savedUserMsg.id, text: userMessage },
             };
             if (stillCurrent()) setMessages(prev => [localErrMsg, ...prev]);
             await reconcileAtlasCounter();
@@ -3195,7 +3181,55 @@ export default function Chat() {
     ], []);
     const handlePromptChip = useCallback((chipEn: string, index: number) => {
         const text = translateUiString(chipEn);
-        try { Analytics.coachEmptyPromptTapped({ chip: chipEn, position: index + 1 }); } catch { /* best-effort */ }
+        try { Analytics.coachEmptyPromptTapped({ chip: chipEn, position: index + 1, persona: 'atlas' }); } catch { /* best-effort */ }
+        autoAskRef.current = text;
+        setInputText(text);
+    }, []);
+
+    // Tap-to-retry on a failed AI turn. The user's question was already saved
+    // before the model call failed, so a naive "put it back in the composer"
+    // would leave the thread reading question / error / question / answer.
+    // Instead: drop the orphaned row (best-effort — RLS lets a user delete
+    // their own chat_history), remove both bubbles from the list, then arm the
+    // same one-shot auto-send the deep link and chips use, so the retry still
+    // goes through every gate in sendMessage.
+    const handleRetryTurn = useCallback((retry: { userMessageId: string; text: string }, errorId: string) => {
+        if (sending) return;
+        try { Analytics.chatRetryTapped({ persona }); } catch { /* best-effort */ }
+        setMessages(prev => prev.filter(m => m.id !== errorId && m.id !== retry.userMessageId));
+        void supabase.from('chat_history').delete().eq('id', retry.userMessageId).then(({ error }) => {
+            if (error && __DEV__) console.warn('[chat] could not delete orphaned user message', error.message);
+        });
+        autoAskRef.current = retry.text;
+        setInputText(retry.text);
+    }, [sending, persona]);
+
+    // Solon's version of the strip. The persona's whole premise is "run a
+    // spend past me", yet a fresh Solon thread used to offer no way to do that
+    // in one tap. Two kinds of chip: a STARTER drops a half-sentence into the
+    // composer and hands the user the keyboard (Solon needs the item and the
+    // price, and a chip can't know them); a QUESTION is complete and auto-sends
+    // through the same gated path as the Atlas chips.
+    const solonPromptChips = useMemo<readonly { label: string; text: string; starter: boolean }[]>(() => [
+        { label: 'Should I buy…', text: 'Should I buy ', starter: true },
+        { label: 'Talk me out of…', text: 'Talk me out of spending ', starter: true },
+        { label: 'I just spent…', text: 'I just spent ', starter: true },
+        { label: 'Is a night out tonight a bad idea?', text: 'Is a night out tonight a bad idea?', starter: false },
+        { label: "What's my biggest money leak right now?", text: "What's my biggest money leak right now?", starter: false },
+        { label: 'How am I doing this month?', text: 'How am I doing this month?', starter: false },
+    ], []);
+    const handleSolonChip = useCallback((chip: { label: string; text: string; starter: boolean }, index: number) => {
+        try {
+            Analytics.coachEmptyPromptTapped({ chip: chip.label, position: index + 1, persona: 'solon' });
+        } catch { /* best-effort */ }
+        const text = translateUiString(chip.text);
+        if (chip.starter) {
+            setInputText(text);
+            // Next frame: the composer may still be disabled by `sending` or
+            // an unmounted keyboard; focusing synchronously can be a no-op.
+            requestAnimationFrame(() => composerRef.current?.focus());
+            return;
+        }
         autoAskRef.current = text;
         setInputText(text);
     }, []);
@@ -3747,6 +3781,27 @@ export default function Chat() {
         }
 
         if (item.localOnly) {
+            if (item.retry) {
+                const retry = item.retry;
+                return (
+                    <View style={[styles.bubbleWrapper, styles.atlasWrapper]}>
+                        <Pressable
+                            style={[styles.bubble, styles.atlasBubble, styles.retryBubble]}
+                            onPress={() => handleRetryTurn(retry, item.id)}
+                            disabled={sending}
+                            accessibilityRole="button"
+                            accessibilityLabel={translateUiString('Retry sending your message')}
+                            testID="chat-retry-bubble"
+                        >
+                            <Text style={styles.atlasText}>{item.content}</Text>
+                            <View style={styles.retryRow}>
+                                <RefreshCw size={12} color={ERROR_TEXT} strokeWidth={2.5} />
+                                <Text style={styles.retryText}>{translateUiString('Tap to retry')}</Text>
+                            </View>
+                        </Pressable>
+                    </View>
+                );
+            }
             return (
                 <View style={[styles.bubbleWrapper, styles.atlasWrapper]}>
                     <View style={[styles.bubble, styles.atlasBubble]}>
@@ -3931,6 +3986,11 @@ export default function Chat() {
                         animate={revealIdsRef.current.has(item.id)}
                     >
                         <View style={[styles.bubble, styles.atlasBubble, tail]}>
+                            {/* Solon's go / wait / skip tag — from the validated
+                                envelope field only, never sniffed from prose. */}
+                            {persona === 'solon' && parsed?.verdict ? (
+                                <SolonVerdictBadge verdict={parsed.verdict} />
+                            ) : null}
                             <RevealText
                                 text={scrubAtlasReply(parsed?.text_reply || item.content)}
                                 style={styles.atlasText}
@@ -4325,7 +4385,7 @@ export default function Chat() {
                             <Text style={styles.emptyEmoji}>{personaMeta.introEmoji}</Text>
                             <Text style={styles.emptyTitle}>{personaMeta.introTitle}</Text>
                             <Text style={styles.emptySubtitle}>
-                                {personaMeta.introSubtitle}
+                                {translateUiString(personaMeta.introSubtitle)}
                             </Text>
                         </View>
                     ) : null
@@ -4419,6 +4479,39 @@ export default function Chat() {
                                 accessibilityLabel={translateUiString(chip)}
                             >
                                 <Text style={styles.promptChipText} numberOfLines={1}>{translateUiString(chip)}</Text>
+                            </Pressable>
+                        ))}
+                    </ScrollView>
+                </View>
+            )}
+
+            {/* Solon's strip — same slot, same visibility rule as Atlas's.
+                Starter chips (ellipsis) hand over the keyboard mid-sentence;
+                the rest auto-send. Hidden the moment the user starts typing. */}
+            {persona === 'solon' && messages.length <= 1 && !sending && !inputText.trim() && (
+                <View style={styles.promptStrip} testID="solon-prompt-strip">
+                    <Text style={styles.promptHeading}>{translateUiString('Run a spend past Solon')}</Text>
+                    <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        keyboardShouldPersistTaps="handled"
+                        contentContainerStyle={styles.promptRow}
+                    >
+                        {solonPromptChips.map((chip, i) => (
+                            <Pressable
+                                key={chip.label}
+                                style={[styles.promptChip, chip.starter && styles.solonStarterChip]}
+                                onPress={() => handleSolonChip(chip, i)}
+                                accessibilityRole="button"
+                                accessibilityLabel={translateUiString(chip.label)}
+                                testID={`solon-chip-${i}`}
+                            >
+                                <Text
+                                    style={[styles.promptChipText, chip.starter && styles.solonStarterChipText]}
+                                    numberOfLines={1}
+                                >
+                                    {translateUiString(chip.label)}
+                                </Text>
                             </Pressable>
                         ))}
                     </ScrollView>
@@ -4536,6 +4629,7 @@ export default function Chat() {
                     </Pressable>
                 )}
                 <TextInput
+                    ref={composerRef}
                     style={[styles.input, quotaLocked && styles.inputLocked]}
                     placeholder={translateUiString(quotaLocked ? "Upgrade to Pro to keep chatting →" : persona === 'solon' ? "Ask Solon..." : "Ask Atlas...")}
                     placeholderTextColor={quotaLocked ? "#EF4444" : "#6B7280"}
@@ -4546,7 +4640,7 @@ export default function Chat() {
                     textAlignVertical="center"
                     editable={!sending && !!context && !quotaLocked}
                     accessible={true}
-                    accessibilityLabel="Type a message to Atlas"
+                    accessibilityLabel={translateUiString(persona === 'solon' ? 'Type a message to Solon' : 'Type a message to Atlas')}
                     onFocus={async () => {
                         // Live Pro check on input focus
                         const { isPro: liveIsPro } = await getSubscriptionStatus({ forceSync: true });
@@ -5126,6 +5220,33 @@ const styles = StyleSheet.create({
     },
     roastChipText: {
         color: '#EF4444',
+        fontFamily: 'Inter_700Bold',
+    },
+    // A failed AI turn: the same bubble with a thin error border and a retry
+    // row — the whole bubble is the tap target.
+    retryBubble: {
+        borderColor: ERROR_BORDER,
+        borderWidth: 1,
+    },
+    retryRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 5,
+        marginTop: 6,
+    },
+    retryText: {
+        color: ERROR_TEXT,
+        fontSize: 11,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    // Solon's starter chips — amber, the persona's colour, so they read as
+    // "Solon's" against the green question chips they sit beside.
+    solonStarterChip: {
+        backgroundColor: 'rgba(251,191,36,0.12)',
+        borderColor: 'rgba(251,191,36,0.42)',
+    },
+    solonStarterChipText: {
+        color: '#FBBF24',
         fontFamily: 'Inter_700Bold',
     },
     // ── Atlas check-ins ───────────────────────────────────────────────────────

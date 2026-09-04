@@ -9,6 +9,7 @@ import { SUPPORTED_CURRENCIES, currencyFractionDigits, currencyMinorUnitFactor }
 import { formatBalance } from './banking/trueLayer';
 import { invokeAuthedFunction } from './functionAuth';
 import { monthlyAmountOf } from './subscriptionMath';
+import { sanitizeNextStep, sanitizeSubscriptionAlternatives, type SubscriptionAlternative } from './subscriptionAuditParse';
 import { overdraftMonthlyCostMinor } from './overdraftCost';
 import { coerceGoalPriority, compareGoalsByPriority } from './goalPriority';
 import { computeEventPace } from './goalDeadlines';
@@ -19,6 +20,7 @@ import type { CategorySpendingHistory } from './categorySpendingHistory';
 import { normalizeNearbyPlacesData, type NearbyPlacesData } from './nearbyTypes';
 import type { MerchantAverage } from './merchantAverages';
 import type { RoastLevel } from './roastMode';
+import { parseSolonVerdict, type SolonVerdictSignal } from './solon/verdictSignal';
 import {
     parseActionProposal,
     sanitizeReplyText,
@@ -656,6 +658,45 @@ export function isAtlasErrorReply(reply: AtlasReply): reply is AtlasErrorReply {
 }
 
 /**
+ * The friendly sentence a failed chat turn renders as a bubble.
+ *
+ * Persona-aware: a Solon thread used to say "Can't reach Atlas right now" and
+ * "You've used your 5 free Atlas messages", which reads as a bug when the
+ * header says Solon. The free cap is one pool shared by both personas, so the
+ * quota line says so instead of naming either. Exported (pure) so the copy can
+ * be tested, and because lib/voiceTurnLogic.ts mirrors these sentences for its
+ * legacy exact-match sentinel — keep BRAIN_FALLBACKS there in sync.
+ */
+export function buildAtlasErrorReply(msg: string, persona: AssistantPersona = 'atlas'): AtlasErrorReply {
+    const who = persona === 'solon' ? 'Solon' : 'Atlas';
+    if (msg === 'RATE_LIMIT' || msg.includes('429')) {
+        return { kind: 'error', code: 'RATE_LIMIT', text: "I've hit a temporary limit. Give me a minute, then try again." };
+    }
+    if (msg === 'PRO_REQUIRED') {
+        return {
+            kind: 'error',
+            code: 'PRO_REQUIRED',
+            text: persona === 'solon'
+                ? "You've used your 5 free messages for today (Atlas and Solon share them). They come back 24 hours after your first one \u2014 or upgrade to Pro for unlimited chat."
+                : "You've used your 5 free Atlas messages. Your count resets 24 hours after your first message \u2014 or upgrade to Pro for unlimited chat.",
+        };
+    }
+    if (msg === 'AUTH_ERROR') {
+        return { kind: 'error', code: 'AUTH_ERROR', text: 'Your session has expired. Please sign out and sign back in.' };
+    }
+    if (msg === 'SERVER_CONFIG') {
+        return { kind: 'error', code: 'SERVER_CONFIG', text: 'AI service is not configured on the server. Please contact support.' };
+    }
+    if (msg === 'SERVICE_UNAVAILABLE') {
+        return { kind: 'error', code: 'SERVICE_UNAVAILABLE', text: "I'm temporarily unavailable. Please try again in a moment." };
+    }
+    if (/network|fetch|Network/.test(msg)) {
+        return { kind: 'error', code: 'NETWORK', text: `Can't reach ${who} right now \u2014 check your connection and try again.` };
+    }
+    return { kind: 'error', code: 'UNKNOWN', text: 'Something went wrong on my end. Try asking again!' };
+}
+
+/**
  * How a voice turn's brain call failed.
  *
  * TEXT chat swaps a failure for a friendly sentence and renders it as a bubble.
@@ -754,6 +795,13 @@ export interface AtlasResponse {
      * explicit user tap.
      */
     action_proposal?: ActionProposal | null;
+    /**
+     * Solon only. The machine-readable decision on a spend ("go" | "wait" |
+     * "skip"), rendered as a coloured tag on the reply. null on Atlas turns and
+     * on every Solon turn that isn't a verdict (missing info, general question,
+     * already bought). Validated by lib/solon/verdictSignal.ts.
+     */
+    verdict?: SolonVerdictSignal | null;
 }
 
 export interface AtlasFinancialContext {
@@ -1715,35 +1763,17 @@ export const getAtlasResponse = async (
             // Re-validated from the raw envelope — a malformed proposal becomes
             // null (no card) rather than a half-formed write.
             action_proposal: parseActionProposal(parsed.action_proposal),
+            // Solon's decision tag. Atlas never carries one (the server strips
+            // it), and a malformed value renders no tag rather than a wrong one.
+            verdict: persona === 'solon' ? parseSolonVerdict(parsed.verdict) : null,
         };
     } catch (error: any) {
-        if (__DEV__) console.warn(`[Atlas] Error: ${error.message}`);
+        if (__DEV__) console.warn(`[${persona === 'solon' ? 'Solon' : 'Atlas'}] Error: ${error.message}`);
         const msg = error.message ?? '';
         // Quota is a control-flow signal the caller unwinds on, not a failure.
         if (msg === 'ATLAS_QUOTA') throw error;
 
-        const errorReply: AtlasErrorReply =
-            msg === 'RATE_LIMIT' || msg.includes('429')
-                ? { kind: 'error', code: 'RATE_LIMIT', text: "I've hit a temporary limit. Give me a minute, then try again." }
-            : msg === 'PRO_REQUIRED'
-                ? {
-                    kind: 'error',
-                    code: 'PRO_REQUIRED',
-                    text: "You've used your 5 free Atlas messages. Your count resets 24 hours after your first message \u2014 or upgrade to Pro for unlimited chat.",
-                }
-            : msg === 'AUTH_ERROR'
-                ? { kind: 'error', code: 'AUTH_ERROR', text: 'Your session has expired. Please sign out and sign back in.' }
-            : msg === 'SERVER_CONFIG'
-                ? { kind: 'error', code: 'SERVER_CONFIG', text: 'AI service is not configured on the server. Please contact support.' }
-            : msg === 'SERVICE_UNAVAILABLE'
-                ? {
-                    kind: 'error',
-                    code: 'SERVICE_UNAVAILABLE',
-                    text: "I'm temporarily unavailable. Please try again in a moment.",
-                }
-            : /network|fetch|Network/.test(msg)
-                ? { kind: 'error', code: 'NETWORK', text: "Can't reach Atlas right now \u2014 check your connection and try again." }
-            : { kind: 'error', code: 'UNKNOWN', text: 'Something went wrong on my end. Try asking again!' };
+        const errorReply = buildAtlasErrorReply(msg, persona);
 
         // Report the UNDERLYING error before it is swapped for friendly copy —
         // expected states (rate limit / Pro gate / offline) are filtered inside.
@@ -1771,6 +1801,8 @@ export interface SubscriptionAuditItem {
     category: string;
     verdict: 'keep' | 'cut' | 'renegotiate';
     reason: string;
+    alternatives: SubscriptionAlternative[];
+    nextStep: string;
 }
 
 export interface SubscriptionAuditResult {
@@ -1801,7 +1833,15 @@ export const generateSubscriptionAudit = async (
         const parsed = JSON.parse(jsonStr);
 
         return {
-            items: parsed.items || [],
+            items: (Array.isArray(parsed.items) ? parsed.items : []).map((it: any) => ({
+                merchant: typeof it?.merchant === 'string' ? it.merchant : '',
+                amount: Number(it?.amount) || 0,
+                category: typeof it?.category === 'string' ? it.category : '',
+                verdict: it?.verdict === 'cut' || it?.verdict === 'renegotiate' ? it.verdict : 'keep',
+                reason: typeof it?.reason === 'string' ? it.reason : '',
+                alternatives: sanitizeSubscriptionAlternatives(it?.alternatives),
+                nextStep: sanitizeNextStep(it?.nextStep),
+            })),
             goalAccelerator: parsed.goalAccelerator || '',
             totalMonthlyCost,
             potentialSavings: parsed.potentialSavings || 0,

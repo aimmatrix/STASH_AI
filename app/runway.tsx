@@ -84,6 +84,46 @@ export default function RunwayScreen() {
         [state, runway.transactions],
     );
 
+    const coachCard = useMemo(() => {
+        if (!state) return null;
+        if (state.isBust) {
+            return {
+                tone: 'danger' as const,
+                title: t('runway_coach_bust_title'),
+                body: t('runway_coach_bust_body'),
+            };
+        }
+        if (!state.hasLoggedToday && state.spentToday === 0) {
+            return {
+                tone: 'muted' as const,
+                title: t('runway_coach_unlogged_title'),
+                body: t('runway_coach_unlogged_body'),
+            };
+        }
+        if (state.pace === 'ahead') {
+            return {
+                tone: 'good' as const,
+                title: fillTemplate(t('runway_coach_ahead_title'), { amount: money(state.paceDelta) }),
+                body: fillTemplate(t('runway_coach_ahead_body'), { today: money(state.todaySafeToSpend) }),
+            };
+        }
+        if (state.pace === 'behind') {
+            return {
+                tone: 'warn' as const,
+                title: fillTemplate(t('runway_coach_behind_title'), { amount: money(Math.abs(state.paceDelta)) }),
+                body: fillTemplate(
+                    t(state.todaySafeToSpend > 0 ? 'runway_coach_behind_body_room' : 'runway_coach_behind_body_full'),
+                    { today: money(state.todaySafeToSpend), tomorrow: money(state.tomorrowAllowance) },
+                ),
+            };
+        }
+        return {
+            tone: 'good' as const,
+            title: t('runway_coach_on_track_title'),
+            body: fillTemplate(t('runway_coach_on_track_body'), { tomorrow: money(state.tomorrowAllowance) }),
+        };
+    }, [state, money, t]);
+
     const handleAbandon = useCallback(() => {
         Alert.alert(
             t('runway_detail_abandon_confirm_title'),
@@ -191,6 +231,20 @@ export default function RunwayScreen() {
                                 {`${fillTemplate(t('runway_detail_started'), { date: formatDay(state.runway.start_date) })} · ${fillTemplate(t('runway_detail_ends'), { date: formatDay(state.runway.end_date) })}`}
                             </Text>
                         </View>
+
+                        {coachCard ? (
+                            <View
+                                style={[
+                                    styles.coachCard,
+                                    coachCard.tone === 'good' && styles.coachCardGood,
+                                    coachCard.tone === 'warn' && styles.coachCardWarn,
+                                    coachCard.tone === 'danger' && styles.coachCardDanger,
+                                ]}
+                            >
+                                <Text style={styles.coachTitle}>{coachCard.title}</Text>
+                                <Text style={styles.coachBody}>{coachCard.body}</Text>
+                            </View>
+                        ) : null}
 
                         {/* ── Day-by-day strip ─────────────────────────────── */}
                         <View style={styles.card}>
@@ -423,6 +477,37 @@ const styles = StyleSheet.create({
         fontSize: 12,
         fontFamily: 'Inter_400Regular',
         marginTop: 12,
+    },
+    coachCard: {
+        padding: 14,
+        borderRadius: 16,
+        backgroundColor: '#0F172A',
+        borderWidth: 1,
+        borderColor: 'rgba(148,163,184,0.2)',
+        gap: 6,
+    },
+    coachCardGood: {
+        borderColor: 'rgba(16,185,129,0.3)',
+        backgroundColor: 'rgba(16,185,129,0.08)',
+    },
+    coachCardWarn: {
+        borderColor: 'rgba(245,158,11,0.3)',
+        backgroundColor: 'rgba(245,158,11,0.08)',
+    },
+    coachCardDanger: {
+        borderColor: 'rgba(239,68,68,0.3)',
+        backgroundColor: 'rgba(239,68,68,0.08)',
+    },
+    coachTitle: {
+        color: COLORS.text,
+        fontSize: 14,
+        fontFamily: 'Inter_700Bold',
+    },
+    coachBody: {
+        color: COLORS.textMuted,
+        fontSize: 13,
+        lineHeight: 19,
+        fontFamily: 'Inter_400Regular',
     },
     strip: {
         flexDirection: 'row',

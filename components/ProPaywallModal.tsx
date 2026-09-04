@@ -231,6 +231,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                 Analytics.subscriptionStarted({
                     product_id: activePkg.product.identifier,
                     price: activePkg.product.price,
+                    currency: activePkg.product.currencyCode,
                     arm,
                     trigger,
                     trial_length: trialDays ?? undefined,

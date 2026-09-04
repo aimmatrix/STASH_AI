@@ -39,6 +39,45 @@ export interface InsightAction {
   askSeed?: string;
 }
 
+export function buildSubscriptionAlternativeAskSeed(opts: {
+  merchant: string;
+  amount?: number | null;
+  currencySymbol?: string | null;
+  category?: string | null;
+  verdict: 'keep' | 'cut' | 'renegotiate';
+  reason?: string | null;
+  hasDuplicate?: boolean;
+  alternatives?: { name: string; typicalMonthly?: number | null; saving?: number | null }[] | null;
+  nextStep?: string | null;
+}): string {
+  const merchant = opts.merchant.trim() || 'this subscription';
+  const amount =
+    Number.isFinite(Number(opts.amount)) && Number(opts.amount) > 0
+      ? `${opts.currencySymbol ?? ''}${Number(opts.amount).toFixed(2)}/mo`
+      : 'an unknown monthly amount';
+  const category = opts.category?.trim() ? ` in ${opts.category.trim()}` : '';
+  const reason = opts.reason?.trim() ? ` The audit reason was: "${opts.reason.trim()}".` : '';
+  const duplicate = opts.hasDuplicate ? ' I may be paying for overlapping or duplicate access too.' : '';
+  const named = (opts.alternatives ?? [])
+    .map((a) => a.name?.trim())
+    .filter(Boolean)
+    .slice(0, 3);
+  const optionLine = named.length > 0
+    ? ` Start with these options and confirm current prices: ${named.join(', ')}.`
+    : '';
+  const next = opts.nextStep?.trim() ? ` Suggested next step: ${opts.nextStep.trim()}` : '';
+
+  if (opts.verdict === 'cut') {
+    return `I pay ${amount} for ${merchant}${category}.${reason}${duplicate}${optionLine} Help me cancel it cleanly, check whether I'm owed a refund, tell me what evidence to keep, and suggest a cheaper substitute only if I still need the same benefit.${next}`;
+  }
+
+  if (opts.verdict === 'renegotiate') {
+    return `I pay ${amount} for ${merchant}${category}.${reason}${duplicate}${optionLine} Help me lower this cost. Compare downgrade, annual, student, bundle, family, ad-supported, and competitor options. Tell me the likely monthly savings, trade-offs, and the exact next step I should take.${next}`;
+  }
+
+  return `I pay ${amount} for ${merchant}${category}.${reason}${duplicate}${optionLine} Sanity-check whether it's worth keeping, then suggest any meaningfully cheaper alternatives, bundles, or plan changes with estimated monthly savings and the biggest trade-offs.${next}`;
+}
+
 // ── Default labels (English — translateUiString applied at render) ─────────────
 
 export const DEFAULT_ACTION_LABEL: Record<InsightActionType, string> = {

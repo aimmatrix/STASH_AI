@@ -22,12 +22,26 @@ describe('gemini proxy boundary guards', () => {
     });
 
     it('refunds a reserved free complaint draft when generation is unusable', () => {
-        const complaintCase = source.slice(
-            source.indexOf("case 'complaint_draft':"),
-            source.indexOf("case 'parse_statement':"),
-        );
+        const start = source.lastIndexOf("case 'complaint_draft':");
+        expect(start).toBeGreaterThan(-1);
+        const complaintCase = source.slice(start, start + 12_000);
         expect(complaintCase).toContain('refundFreeDraft');
         expect(complaintCase).toContain("typeof parsed.subject !== 'string'");
         expect(complaintCase).toContain('await refundFreeDraft()');
+        expect(complaintCase).toContain('LETTER STRUCTURE');
+        expect(complaintCase).toContain('KEY POINTS');
+        expect(complaintCase).toContain('parsed.key_points = keyPoints');
+        expect(complaintCase).toContain('rightsOut || rightsSummary');
+    });
+
+    it('asks the subscription auditor for named cheaper options and cycle-normalises yearly bills', () => {
+        const start = source.indexOf("case 'subscription_audit':");
+        expect(start).toBeGreaterThan(-1);
+        const auditCase = source.slice(start, start + 16_000);
+        expect(auditCase).toContain('CHEAPER OPTIONS');
+        expect(auditCase).toContain('typicalMonthly');
+        expect(auditCase).toContain('nextStep');
+        expect(auditCase).toContain("cycle === 'yearly'");
+        expect(auditCase).toContain('alternatives');
     });
 });

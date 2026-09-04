@@ -106,6 +106,7 @@ export default function NewComplaintScreen() {
   const [draftSubject, setDraftSubject] = useState('');
   const [draftBody, setDraftBody] = useState('');
   const [draftRights, setDraftRights] = useState('');
+  const [draftKeyPoints, setDraftKeyPoints] = useState<string[]>([]);
   const [draftIsFreeDraft, setDraftIsFreeDraft] = useState(false);
   const [savingComplaint, setSavingComplaint] = useState(false);
 
@@ -157,6 +158,7 @@ export default function NewComplaintScreen() {
       setDraftSubject(drafted.subject);
       setDraftBody(drafted.body);
       setDraftRights(drafted.rightsSummary);
+      setDraftKeyPoints(drafted.keyPoints ?? []);
       setDraftIsFreeDraft(isFreeDraft);
 
       try {
@@ -230,6 +232,14 @@ export default function NewComplaintScreen() {
     issueType, merchant, amountRaw, currencyCode, region, dateOfIssue,
     description, desiredOutcome, draftSubject, draftBody, draftRights, router,
   ]);
+
+  const reviewChecklist = draftKeyPoints.length > 0
+    ? draftKeyPoints
+    : [
+        merchant.trim() ? `Double-check the company name and contact route for ${merchant.trim()}.` : 'Double-check the company name and contact route.',
+        amountRaw.trim() || dateOfIssue ? 'Attach screenshots, receipts, or statements that back up the amount and date.' : 'Attach screenshots, receipts, or statements that support what happened.',
+        desiredOutcome.trim() ? `Make sure the ask is clear: ${desiredOutcome.trim()}.` : 'Make sure the outcome you want is stated clearly.',
+      ];
 
   // ── Render ─────────────────────────────────────────────────────────────────
 
@@ -484,6 +494,22 @@ export default function NewComplaintScreen() {
             </View>
           ) : null}
 
+          <View style={styles.rightsPanel}>
+            <Text style={styles.rightsPanelHeader}>
+              {translateUiString('Before you send')}
+            </Text>
+            <View style={styles.checklistWrap}>
+              {reviewChecklist.map((point, index) => (
+                <Text key={`${index}-${point}`} style={styles.checklistItem}>
+                  {`\u2022 ${point}`}
+                </Text>
+              ))}
+            </View>
+            <Text style={styles.reviewHelpText}>
+              {translateUiString('We will open your email app so you can make any final edits before sending.')}
+            </Text>
+          </View>
+
           {/* Action buttons */}
           <View style={styles.actionRow}>
             <CopyButton
@@ -720,6 +746,20 @@ const styles = StyleSheet.create({
     color: '#C7CFDB',
     fontSize: 13,
     lineHeight: 20,
+  },
+  checklistWrap: {
+    gap: 8,
+  },
+  checklistItem: {
+    color: '#E5E7EB',
+    fontSize: 13,
+    lineHeight: 20,
+  },
+  reviewHelpText: {
+    color: '#9CA3AF',
+    fontSize: 12,
+    lineHeight: 18,
+    marginTop: 10,
   },
   actionRow: {
     flexDirection: 'row',

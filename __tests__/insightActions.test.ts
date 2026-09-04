@@ -8,6 +8,7 @@
 import {
   resolveInsightAction,
   buildAtlasSeed,
+  buildSubscriptionAlternativeAskSeed,
   DEFAULT_ACTION_LABEL,
   type InsightActionType,
 } from '../lib/insightActions';
@@ -262,5 +263,57 @@ describe('buildAtlasSeed', () => {
     const seed = buildAtlasSeed('X'.repeat(150), 'Y'.repeat(150));
     expect(seed.length).toBeLessThanOrEqual(220);
     expect(seed.endsWith('...')).toBe(true);
+  });
+});
+
+describe('buildSubscriptionAlternativeAskSeed', () => {
+  it('builds a richer cancel/refund seed for cut verdicts', () => {
+    const seed = buildSubscriptionAlternativeAskSeed({
+      merchant: 'Spotify',
+      amount: 10.99,
+      currencySymbol: '£',
+      category: 'Entertainment',
+      verdict: 'cut',
+      reason: 'You rarely use it.',
+    });
+    expect(seed).toContain('£10.99/mo');
+    expect(seed).toContain('cancel it cleanly');
+    expect(seed).toContain("owed a refund");
+  });
+
+  it('mentions downgrade and competitor options for renegotiate verdicts', () => {
+    const seed = buildSubscriptionAlternativeAskSeed({
+      merchant: 'Canva',
+      amount: 12.99,
+      currencySymbol: '$',
+      category: 'Software',
+      verdict: 'renegotiate',
+      reason: 'A cheaper plan may be enough.',
+    });
+    expect(seed).toContain('lower this cost');
+    expect(seed).toContain('downgrade');
+    expect(seed).toContain('competitor');
+  });
+
+  it('mentions overlap when duplicate access is suspected', () => {
+    const seed = buildSubscriptionAlternativeAskSeed({
+      merchant: 'Netflix',
+      verdict: 'keep',
+      hasDuplicate: true,
+    });
+    expect(seed).toContain('overlapping or duplicate access');
+  });
+
+  it('feeds named cheaper options into the Atlas seed', () => {
+    const seed = buildSubscriptionAlternativeAskSeed({
+      merchant: 'Spotify',
+      amount: 10.99,
+      currencySymbol: '£',
+      verdict: 'renegotiate',
+      alternatives: [{ name: 'YouTube Music', typicalMonthly: 10.99, saving: 1 }],
+      nextStep: 'Switch to annual before the 12th.',
+    });
+    expect(seed).toContain('YouTube Music');
+    expect(seed).toContain('Switch to annual before the 12th.');
   });
 });
