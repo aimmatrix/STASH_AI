@@ -82,6 +82,17 @@ const OPTIONAL_NAMES = new Set([
   'POSTHOG_PROJECT_TOKEN',
   'EXPO_PUBLIC_AMAZON_ASSOC_TAG',
   'EXPO_PUBLIC_SKIMLINKS_ID',
+
+  // TODO(2026-09-04): TEMPORARY — AppsFlyer install attribution (lib/appsflyer.ts).
+  // Absent keys make initAppsFlyer() return before it touches the SDK or the
+  // ATT prompt, so the app ships with attribution INERT rather than broken.
+  // Exempted so the giveaway launch build (2.1.10) could go out overnight
+  // without a human at the keyboard to create the EAS values. Set them and
+  // delete these two lines:
+  //   eas env:create --environment production --name APPSFLYER_APP_ID --value "6760971684" --visibility plaintext --non-interactive
+  //   eas env:create --environment production --name APPSFLYER_DEV_KEY --value "<dev key>" --visibility plaintext --non-interactive
+  'APPSFLYER_APP_ID',
+  'APPSFLYER_DEV_KEY',
 ]);
 
 const colour = process.stdout.isTTY;

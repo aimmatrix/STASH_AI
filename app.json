@@ -25,17 +25,21 @@
           "instagram-stories",
           "snapchat"
         ],
+        "NSUserTrackingUsageDescription": "Stash AI uses this only to measure which ad or referral link brought you here, so we can spend less on ads and more on the app. It is never used to build a profile of you or to sell your data.",
         "NSCameraUsageDescription": "Stash AI uses your camera to take a profile picture, snap documents, and capture Summer Challenge photo proofs. Challenge proofs must be shot live — gallery uploads are not part of challenges."
       },
       "bundleIdentifier": "com.ammadd04.stashai",
-      "buildNumber": "113",
+      "buildNumber": "114",
       "associatedDomains": [
         "applinks:stash.astraai.co.uk",
         "applinks:stashai.co.uk"
       ],
       "privacyManifests": {
-        "NSPrivacyTracking": false,
-        "NSPrivacyTrackingDomains": [],
+        "NSPrivacyTracking": true,
+        "NSPrivacyTrackingDomains": [
+          "appsflyer.com",
+          "appsflyersdk.com"
+        ],
         "NSPrivacyCollectedDataTypes": [
           {
             "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeEmailAddress",
@@ -101,9 +105,11 @@
           {
             "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeDeviceID",
             "NSPrivacyCollectedDataTypeLinked": true,
-            "NSPrivacyCollectedDataTypeTracking": false,
+            "NSPrivacyCollectedDataTypeTracking": true,
             "NSPrivacyCollectedDataTypePurposes": [
-              "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+              "NSPrivacyCollectedDataTypePurposeAppFunctionality",
+              "NSPrivacyCollectedDataTypePurposeThirdPartyAdvertising",
+              "NSPrivacyCollectedDataTypePurposeAnalytics"
             ]
           },
           {
