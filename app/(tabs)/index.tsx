@@ -3616,6 +3616,9 @@ export default function DashboardScreen() {
               status={giveawayStatus}
               onEntered={handleGiveawayEntered}
               onDismiss={handleGiveawayDismiss}
+              // In-tree overlay, so a push mounts ABOVE it and the card is
+              // still there when the reader comes back.
+              onTerms={() => router.push('/giveaway/terms' as Href)}
             />
           </ScreenOverlay>
 

@@ -23,6 +23,7 @@ import Svg, { Path } from 'react-native-svg';
 import { ColourPicker, colourLabel } from '../../components/giveaway/ColourPicker';
 import { Glow } from '../../components/giveaway/Glow';
 import { LID_ASPECT, LID_GLOW, LidPhoto } from '../../components/giveaway/LidPhoto';
+import { giveawayScheduleLine } from '../../components/giveaway/scheduleLine';
 import { NotificationPrePrompt } from '../../components/NotificationPrePrompt';
 import { Pressable } from '../../components/Pressable';
 import { Skeleton } from '../../components/Skeleton';
@@ -37,9 +38,9 @@ import {
     enterGiveaway,
     fetchGiveawayLeaderboard,
     fetchGiveawayStatus,
-    giveawayDaysLeft,
     giveawayNextStreakMilestone,
     giveawayRankLabel,
+    giveawayScheduleState,
     GIVEAWAY_COLOURS,
     GIVEAWAY_COLOUR_META,
     type GiveawayColour,
@@ -274,10 +275,18 @@ export default function GiveawayHubScreen() {
     const ageEligible = status?.age_eligible !== false;
     // No picker in round two: entry (and colour changes, which go through the
     // same RPC) are closed after ends_at, so the CTA could only fail.
-    const showPicker = !!status?.active && ageEligible && status.phase !== 'retention'
+    // Calendar position from the server's own bounds. Past ends_at (with no
+    // second draw running) nothing can be entered, changed or earned, so the
+    // screen says so instead of offering a picker whose RPC can only answer
+    // 'closed'; before starts_at the daily block says when tickets begin.
+    const schedule = status ? giveawayScheduleState(status) : null;
+    const closed = schedule?.kind === 'closed';
+    const upcoming = schedule?.kind === 'upcoming';
+    const showPicker = !!status?.active && ageEligible && status.phase !== 'retention' && !closed
         && (!status.entered || pickingColour);
     const showAgeGate = !!status?.active && !ageEligible && !status.entered;
     const showEntered = !!status?.active && status.entered && !pickingColour;
+    const showClosedUnentered = !!status?.active && closed && !status.entered;
     // Never index GIVEAWAY_COLOUR_META with an unguarded server value, and offer
     // exactly the same list the entry card does.
     const offeredColours = (status?.colours ?? GIVEAWAY_COLOURS).filter((c) => c in GIVEAWAY_COLOUR_META);
@@ -306,9 +315,11 @@ export default function GiveawayHubScreen() {
                                 <AgeGateBlock minAge={status.min_age} />
                             ) : null}
 
+                            {showClosedUnentered ? <ClosedBlock /> : null}
+
                             {showPicker ? (
                                 <>
-                                    <PitchCard colour={selectedColour ?? pickableColours[0]} />
+                                    <PitchCard colour={selectedColour ?? pickableColours[0]} scheduleLine={giveawayScheduleLine(status)} />
                                     <ColourPickBlock
                                         colours={pickableColours}
                                         selected={selectedColour}
@@ -318,6 +329,7 @@ export default function GiveawayHubScreen() {
                                         isChange={status.entered}
                                         onCancel={status.entered ? () => setPickingColour(false) : undefined}
                                         minAge={status.min_age}
+                                        onTerms={() => router.push('/giveaway/terms' as Href)}
                                     />
                                     <HowItWorks />
                                 </>
@@ -325,16 +337,19 @@ export default function GiveawayHubScreen() {
 
                             {showEntered ? (
                                 <>
-                                    <HeroCard status={status} onChangeColour={onChangeColour} />
+                                    <HeroCard status={status} onChangeColour={onChangeColour} locked={closed} />
                                     {status.phase === 'retention' ? (
                                         <RetentionBlock
                                             status={status}
                                             onLogSpend={() => router.navigate('/(tabs)' as Href)}
                                         />
+                                    ) : closed ? (
+                                        <ClosedBlock />
                                     ) : (
                                         <>
                                             <TodayBlock
                                                 status={status}
+                                                upcoming={upcoming}
                                                 onLogSpend={() => router.navigate('/(tabs)' as Href)}
                                             />
                                             <QuestsBlock quests={status.quests} phase={status.phase} onPress={onQuestPress} />
@@ -392,7 +407,7 @@ function Header({ onBack, title }: { onBack: () => void; title: string }) {
 
 /** The prize itself, in the colour the caller is currently considering, with a
  *  soft bloom in that colour behind it (Skia — see components/giveaway/Glow). */
-function PitchCard({ colour }: { colour: GiveawayColour }) {
+function PitchCard({ colour, scheduleLine }: { colour: GiveawayColour; scheduleLine: string }) {
     const [size, setSize] = useState({ w: 0, h: 0 });
     const onLayout = (e: LayoutChangeEvent) => {
         const { width, height } = e.nativeEvent.layout;
@@ -419,7 +434,7 @@ function PitchCard({ colour }: { colour: GiveawayColour }) {
                 ) : null}
                 <View style={styles.pitchFootRow}>
                     <View style={styles.pitchDot} />
-                    <Text style={styles.pitchFoot}>{t('One winner. Drawn when it closes.')}</Text>
+                    <Text style={styles.pitchFoot}>{scheduleLine}</Text>
                 </View>
             </View>
         </View>
@@ -429,7 +444,7 @@ function PitchCard({ colour }: { colour: GiveawayColour }) {
 // ── Colour picker ────────────────────────────────────────────────────────────
 
 function ColourPickBlock({
-    colours, selected, onSelect, onEnter, busy, isChange, onCancel, minAge,
+    colours, selected, onSelect, onEnter, busy, isChange, onCancel, minAge, onTerms,
 }: {
     colours: GiveawayColour[];
     selected: GiveawayColour | null;
@@ -439,6 +454,7 @@ function ColourPickBlock({
     isChange: boolean;
     onCancel?: () => void;
     minAge: number;
+    onTerms: () => void;
 }) {
     const disabled = busy || !selected;
     const label = busy
@@ -482,6 +498,9 @@ function ColourPickBlock({
             <Text style={styles.consent}>
                 {t('{n}+. By entering you accept the giveaway terms.').replace('{n}', String(minAge))}
             </Text>
+            <Pressable onPress={onTerms} hitSlop={8} accessibilityRole="link" style={styles.termsLinkBtn} testID="giveaway-terms-link">
+                <Text style={styles.termsLink}>{t('Giveaway terms')}</Text>
+            </Pressable>
         </View>
     );
 }
@@ -503,12 +522,14 @@ function AgeGateBlock({ minAge }: { minAge: number }) {
 
 // ── Hero card (entered) ──────────────────────────────────────────────────────
 
-function HeroCard({ status, onChangeColour }: { status: GiveawayStatus; onChangeColour: () => void }) {
+function HeroCard({ status, onChangeColour, locked }: {
+    status: GiveawayStatus;
+    onChangeColour: () => void;
+    /** Past ends_at: the colour can no longer be changed (giveaway_enter → 'closed'). */
+    locked?: boolean;
+}) {
     const meta = status.colour ? colourMeta(status.colour) : null;
-    // Past the main window the countdown belongs to the second draw, not to a
-    // window that has already closed.
     const isRetention = status.phase === 'retention';
-    const daysLeft = giveawayDaysLeft(isRetention ? status.retention?.ends_at ?? null : status.ends_at);
     const [size, setSize] = useState({ w: 0, h: 0 });
     const onLayout = (e: LayoutChangeEvent) => {
         const { width, height } = e.nativeEvent.layout;
@@ -546,9 +567,7 @@ function HeroCard({ status, onChangeColour }: { status: GiveawayStatus; onChange
                                 .replace('{n}', fmt(status.participants))}
                         </Text>
                         <View style={styles.metaDot} />
-                        <Text style={styles.heroMeta}>
-                            {t('{n} days left').replace('{n}', String(daysLeft))}
-                        </Text>
+                        <Text style={styles.heroMeta}>{giveawayScheduleLine(status)}</Text>
                     </View>
                 </View>
                 {status.colour ? (
@@ -581,7 +600,7 @@ function HeroCard({ status, onChangeColour }: { status: GiveawayStatus; onChange
                     <Text style={styles.pickText} numberOfLines={1}>
                         {t('Your pick:')} {colourLabel(status.colour)}
                     </Text>
-                    {isRetention ? null : (
+                    {isRetention || locked ? null : (
                         <Pressable onPress={onChangeColour} hitSlop={16} accessibilityRole="button">
                             <Text style={styles.linkText}>{t('Change')}</Text>
                         </Pressable>
@@ -621,7 +640,12 @@ function TodayTick({ done }: { done: boolean }) {
     );
 }
 
-function TodayBlock({ status, onLogSpend }: { status: GiveawayStatus; onLogSpend: () => void }) {
+function TodayBlock({ status, upcoming, onLogSpend }: {
+    status: GiveawayStatus;
+    /** Before starts_at: logging earns nothing yet, so say when it will. */
+    upcoming?: boolean;
+    onLogSpend: () => void;
+}) {
     const done = status.today_logged;
     // Both figures are the server's: the run length and the milestone table.
     const current = status.streak?.current ?? 0;
@@ -632,7 +656,12 @@ function TodayBlock({ status, onLogSpend }: { status: GiveawayStatus; onLogSpend
         <View style={[styles.card, styles.todayCard]}>
             <TodayTick done={done} />
             <View style={styles.todayText}>
-                {done ? (
+                {upcoming ? (
+                    <>
+                        <Text style={styles.todayTitle}>{t('Daily tickets start 5th September')}</Text>
+                        <Text style={styles.todaySub}>{t('+1 every day you log a spend')}</Text>
+                    </>
+                ) : done ? (
                     <Text style={styles.todayTitleOn}>{t("Today's ticket earned ✓")}</Text>
                 ) : (
                     <>
@@ -658,7 +687,7 @@ function TodayBlock({ status, onLogSpend }: { status: GiveawayStatus; onLogSpend
                     </View>
                 ) : null}
             </View>
-            {done ? null : (
+            {done || upcoming ? null : (
                 <Pressable onPress={onLogSpend} style={styles.smallBtn} hitSlop={8} accessibilityRole="button">
                     <Text style={styles.smallBtnLabel}>{t('Log a spend')}</Text>
                 </Pressable>
@@ -707,6 +736,17 @@ function RetentionBlock({ status, onLogSpend }: { status: GiveawayStatus; onLogS
                     </Pressable>
                 )}
             </View>
+        </View>
+    );
+}
+
+// ── Closed (past ends_at, no second draw running) ───────────────────────────
+
+function ClosedBlock() {
+    return (
+        <View style={styles.card} testID="giveaway-closed">
+            <Text style={styles.questsTitle}>{t('Entries closed')}</Text>
+            <Text style={styles.questsSub}>{t("The draw happens soon. We'll message the winner in the app.")}</Text>
         </View>
     );
 }
@@ -1000,6 +1040,8 @@ const styles = StyleSheet.create({
     btnDisabled: { opacity: 0.5 },
     btnFillLabel: { color: accent.onAccent, fontSize: 16, fontWeight: '600' },
     consent: { color: text.muted, fontSize: 11, lineHeight: 16, textAlign: 'center', marginTop: 10 },
+    termsLinkBtn: { alignSelf: 'center', marginTop: 2, paddingVertical: 4, paddingHorizontal: 8 },
+    termsLink: { color: accent.light, fontSize: 11, lineHeight: 16, textDecorationLine: 'underline' },
 
     // Hero card (entered).
     hero: {

@@ -11,12 +11,12 @@ import { accent, border, moneyFont, radius, surface, text, type } from '../../co
 import {
     GIVEAWAY_COLOUR_META,
     GIVEAWAY_COLOURS,
-    giveawayDaysLeft,
     giveawayRankLabel,
     type GiveawayStatus,
 } from '../../lib/giveaway';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { LidPhoto } from './LidPhoto';
+import { giveawayScheduleLine } from './scheduleLine';
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
 
@@ -30,8 +30,8 @@ export interface GiveawayHomeCardProps {
 }
 
 export function GiveawayHomeCard({ status, onPress, onPickColour, onInvite }: GiveawayHomeCardProps) {
-    const daysLeft = giveawayDaysLeft(status.ends_at);
-    const daysLine = t('{n} days left').replace('{n}', String(daysLeft));
+    // One line for every surface (components/giveaway/scheduleLine.ts).
+    const scheduleLine = giveawayScheduleLine(status);
 
     if (!status.entered) {
         return (
@@ -61,7 +61,7 @@ export function GiveawayHomeCard({ status, onPress, onPickColour, onInvite }: Gi
                 >
                     <Text style={styles.ctaLabel}>{t('Pick colour')}</Text>
                 </Pressable>
-                <Text style={styles.meta}>{daysLine}</Text>
+                <Text style={styles.meta}>{scheduleLine}</Text>
             </Pressable>
         );
     }
@@ -113,7 +113,7 @@ export function GiveawayHomeCard({ status, onPress, onPickColour, onInvite }: Gi
                         {t('Invite friends · +{n} each').replace('{n}', String(status.referral.points_per_friend))}
                     </Text>
                 </Pressable>
-                <Text style={styles.metaInline}>{daysLine}</Text>
+                <Text style={styles.metaInline} numberOfLines={1}>{giveawayScheduleLine(status, new Date(), { compact: true })}</Text>
             </View>
         </Pressable>
     );

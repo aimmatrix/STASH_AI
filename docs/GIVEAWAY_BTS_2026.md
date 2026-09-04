@@ -1,7 +1,22 @@
 # Back-to-school MacBook Neo giveaway — spec + runbook
 
-Status: **BUILT, NOT LIVE.** Client flag `giveaway` is `false` in `app.config.js`; server kill
-switch `giveaway_config.active` ships `'false'`. Nothing is visible to users until both flip.
+Status: **LAUNCHED 2026-09-04.** Client flag `giveaway` is `true` in `app.config.js` (build 2.1.10
+onwards); server `giveaway_config.active` is `true`. Window: **00:00 UK 5 Sept 2026 → 00:00 UK
+1 Oct 2026** (`starts_at` 2026-09-04T23:00Z, `ends_at` 2026-09-30T23:00Z, migration
+20260904110000). Retention draw still disabled (`retention_ends_at` null).
+
+Pre-launch hardening (2026-09-04 audit, migration 20260904120000 + fn v5):
+- `profiles` BEFORE INSERT guard — `authenticated` can DELETE + re-INSERT its own row, which let
+  it set `referred_by` / `referral_reward_granted_at` (self-referral) and every entitlement column.
+- Transaction trigger refuses referral credit when referee = referrer.
+- "Import a statement" quest also counts scanner rows (`source='statement_scan'`, tagged by
+  `lib/scanTransactions.ts`); live had zero `statement_import` rows so the quest was unreachable.
+- `status` action rate-limited per user (240/h); `cf-connecting-ip` preferred (probed: unforgeable,
+  gateway rewrites x-forwarded-for).
+- In-app terms screen `app/giveaway/terms.tsx`, linked from every consent line.
+- Schedule copy follows the calendar (`components/giveaway/scheduleLine.ts`): "Starts 5th
+  September · Ends…" before the window, "{n} days left · Ends…" inside it, "Entries closed" after;
+  the hub hides the picker/Change after close and says when daily tickets begin before the start.
 
 ## Mechanics
 
@@ -110,8 +125,8 @@ video call before shipping, one prize per household in the T&Cs, SMS verificatio
 3. Deploy `giveaway` (`supabase functions deploy giveaway`).
 4. Set dates: `UPDATE giveaway_config SET value='"2026-09-14T00:00:00Z"' WHERE key='starts_at'`
    (and `ends_at`). Entry is allowed as soon as `active` is true; points accrue inside the window.
-5. T&Cs page (16+, UK, one prize per household, winner audit, guardian consent 16–17) — link it
-   from the entry card's consent line.
+5. T&Cs: in-app `app/giveaway/terms.tsx` (done 2026-09-04); the "Full terms" link points at
+   `LEGAL_URLS.terms` on the marketing site — add a giveaway section there when convenient.
 6. Flip `giveaway: true` in `app.config.js` → EAS build → store. Then
    `UPDATE giveaway_config SET value='true' WHERE key='active'`. Old builds that lack the flag simply
    never show the card; the trigger still awards them nothing because they are not entered.

@@ -133,8 +133,8 @@ import type { GiveawayLeaderboard, GiveawayStatus } from '../lib/giveaway';
 function statusFixture(over: Partial<GiveawayStatus> = {}): GiveawayStatus {
     return {
         active: true,
-        starts_at: '2026-09-14T00:00:00Z',
-        ends_at: '2026-10-12T00:00:00Z',
+        starts_at: '2026-09-04T23:00:00Z',
+        ends_at: '2026-09-30T23:00:00Z',
         prize: 'MacBook Neo',
         colours: ['silver', 'blush', 'indigo', 'citrus'],
         entered: true,
@@ -203,6 +203,15 @@ describe('hub — inactive', () => {
 });
 
 describe('hub — not entered', () => {
+    // Pinned BEFORE starts_at so the schedule line reads "Starts …" (the copy
+    // switches to a countdown once the window opens — see scheduleLine.ts).
+    beforeEach(() => {
+        jest.useFakeTimers().setSystemTime(new Date('2026-09-01T12:00:00Z'));
+    });
+    afterEach(() => {
+        jest.useRealTimers();
+    });
+
     it('shows all four colour swatches and a disabled entry button', async () => {
         mockFetchGiveawayStatus.mockResolvedValue(statusFixture({
             entered: false,
@@ -220,7 +229,7 @@ describe('hub — not entered', () => {
         expect(screen.getByText('Citrus')).toBeTruthy();
         // The pitch card sits above the picker before entry.
         expect(screen.getByText('Win a MacBook Neo.')).toBeTruthy();
-        expect(screen.getByText('One winner. Drawn when it closes.')).toBeTruthy();
+        expect(screen.getByText('Starts 5th September · Ends 1st October at 12am UK time')).toBeTruthy();
         // Nothing picked yet → the button says so and stays disabled.
         expect(screen.getByText('Pick a colour to enter')).toBeTruthy();
         expect(screen.getByText('16+. By entering you accept the giveaway terms.')).toBeTruthy();
@@ -253,7 +262,7 @@ describe('hub — entered', () => {
         jest.useRealTimers();
     });
 
-    it('shows the points total, breakdown, rank, days left and today copy', async () => {
+    it('shows the points total, breakdown, rank, deadline and today copy', async () => {
         mockFetchGiveawayStatus.mockResolvedValue(statusFixture());
         const screen = render(<GiveawayHubScreen />);
 
@@ -263,8 +272,8 @@ describe('hub — entered', () => {
         expect(screen.getByText('88')).toBeTruthy(); // Daily
         expect(screen.getByText('34')).toBeTruthy(); // Friends
         expect(screen.getByText('#5 of 240')).toBeTruthy();
-        // 20 Sep 12:00 → 12 Oct 00:00 rounds up to 22 days.
-        expect(screen.getByText('22 days left')).toBeTruthy();
+        // 20 Sep 12:00Z → 30 Sep 23:00Z rounds up to 11 days; inside the window the start date drops.
+        expect(screen.getByText('11 days left · Ends 1st October at 12am UK time')).toBeTruthy();
         expect(screen.getByText("Today's ticket earned ✓")).toBeTruthy();
         expect(screen.getByText('Your pick: Indigo')).toBeTruthy();
         expect(screen.getByText('Your tickets')).toBeTruthy();

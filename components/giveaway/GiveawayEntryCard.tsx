@@ -36,6 +36,7 @@ import { SPRING } from '../../lib/motion';
 import { ColourPicker, colourLabel } from './ColourPicker';
 import { Glow } from './Glow';
 import { LID_GLOW } from './LidPhoto';
+import { giveawayScheduleLine } from './scheduleLine';
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
 
@@ -57,9 +58,11 @@ export interface GiveawayEntryCardProps {
     status: GiveawayStatus | null;
     onEntered: (status: GiveawayStatus) => void;
     onDismiss: () => void;
+    /** Opens the giveaway terms (app/giveaway/terms.tsx); the link is omitted when absent. */
+    onTerms?: () => void;
 }
 
-export function GiveawayEntryCard({ visible, status, onEntered, onDismiss }: GiveawayEntryCardProps) {
+export function GiveawayEntryCard({ visible, status, onEntered, onDismiss, onTerms }: GiveawayEntryCardProps) {
     const [picked, setPicked] = useState<GiveawayColour | null>(status?.colour ?? null);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -191,6 +194,9 @@ export function GiveawayEntryCard({ visible, status, onEntered, onDismiss }: Giv
                             <Text style={styles.body}>
                                 {t("Pick the colour you'd want. Every day you log a spend is a ticket.")}
                             </Text>
+                            {status ? (
+                                <Text style={styles.deadline}>{giveawayScheduleLine(status)}</Text>
+                            ) : null}
 
                             <View style={styles.grid}>
                                 <ColourPicker
@@ -204,6 +210,11 @@ export function GiveawayEntryCard({ visible, status, onEntered, onDismiss }: Giv
                             </View>
 
                             <Text style={styles.consent}>{t('{n}+. By entering you accept the giveaway terms.').replace('{n}', String(status?.min_age ?? 16))}</Text>
+                            {onTerms ? (
+                                <Pressable onPress={onTerms} hitSlop={8} accessibilityRole="link" testID="giveaway-terms-link">
+                                    <Text style={styles.termsLink}>{t('Giveaway terms')}</Text>
+                                </Pressable>
+                            ) : null}
 
                             <Pressable
                                 style={[styles.primary, (!picked || busy) && styles.primaryOff]}
@@ -308,6 +319,13 @@ const styles = StyleSheet.create({
         color: text.secondary,
         marginTop: 6,
     },
+    deadline: {
+        fontSize: 12,
+        lineHeight: 17,
+        fontWeight: '600',
+        color: accent.light,
+        marginTop: 7,
+    },
     grid: {
         marginTop: 16,
     },
@@ -317,6 +335,14 @@ const styles = StyleSheet.create({
         color: text.muted,
         textAlign: 'center',
         marginTop: 14,
+    },
+    termsLink: {
+        fontSize: 11,
+        lineHeight: 16,
+        color: accent.light,
+        textAlign: 'center',
+        marginTop: 4,
+        textDecorationLine: 'underline',
     },
     primary: {
         height: 52,

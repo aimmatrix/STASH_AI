@@ -97,8 +97,8 @@ import type { GiveawayLeaderboard, GiveawayLeaderboardRow, GiveawayStatus } from
 function statusFixture(over: Partial<GiveawayStatus> = {}): GiveawayStatus {
     return {
         active: true,
-        starts_at: '2026-09-14T00:00:00Z',
-        ends_at: '2026-10-12T00:00:00Z',
+        starts_at: '2026-09-04T23:00:00Z',
+        ends_at: '2026-09-30T23:00:00Z',
         prize: 'MacBook Neo',
         colours: ['silver', 'blush', 'indigo', 'citrus'],
         entered: true,
@@ -181,8 +181,8 @@ describe('giveaway leaderboard — loaded', () => {
 
         await waitFor(() => expect(screen.getByText('Maya')).toBeTruthy());
         expect(screen.getByText('132 in the draw')).toBeTruthy();
-        // 20 Sep 12:00 → 12 Oct 00:00 rounds up to 22 days.
-        expect(screen.getByText('22 days left')).toBeTruthy();
+        // 20 Sep 12:00Z → 30 Sep 23:00Z rounds up to 11 days; inside the window the start date drops.
+        expect(screen.getByText('11 days left · Ends 1st October at 12am UK time')).toBeTruthy();
         // Podium (1–3) and the rows beneath it (4+).
         expect(screen.getByText('Tomasz')).toBeTruthy();
         expect(screen.getByText('Aisha')).toBeTruthy();

@@ -36,6 +36,21 @@ const ENGLISH_KEYS = [
     "Log a spend today for +1",
     "Invite friends · +{n} each",
     "{n} days left",
+    "Starts 5th September",
+    "Ends 1st October at 12am UK time",
+    "Entries closed",
+    "The draw happens soon. We'll message the winner in the app.",
+    "Daily tickets start 5th September",
+    "Giveaway terms",
+    "Full terms and privacy policy",
+    "Open to Stash AI users in the UK aged 16 or over. Entrants aged 16–17 need a parent or guardian's consent to claim the prize.",
+    "Runs from 5 September 2026 until 12am UK time on 1 October 2026. Entry and points close when the window closes.",
+    "Prize: one MacBook Neo in the colour you picked, subject to availability. No cash alternative.",
+    "Winner: a random draw where every point is one ticket. The draw seed is published so the result can be checked by anyone.",
+    "Points: +2 for entering, +1 per day you log a spend, one-time setup quests, streak bonuses, and +1 for each of a referred friend's first 5 logged days, capped at 50.",
+    "One entry per person and one prize per household. Duplicate, automated or fake accounts and their referral points are removed from the draw without notice.",
+    "The winner is contacted in the app and by email, must confirm identity and age, and has 14 days to respond before a new winner is drawn.",
+    "Promoter: STASH AI LTD, company 17428170. Not sponsored, endorsed or administered by Apple.",
     "+1 every day you log a spend",
     "+2 for entering",
     "+1 for each of a friend's first 5 days",
@@ -115,7 +130,7 @@ const ENGLISH_KEYS = [
 ];
 
 // Exact count so a silently dropped/duplicated key fails loudly.
-const EXPECTED_KEY_COUNT = 98;
+const EXPECTED_KEY_COUNT = 113;
 
 // Tokens that must survive verbatim into every translation whenever the
 // English source string contains them.

@@ -225,6 +225,11 @@ export async function applyScannedTransactions(
                 category: row.category,
                 type: row.direction,
                 created_at: createdAt,
+                // Tags the row as a scanned statement line. Balance and points
+                // triggers treat it exactly like a manual row (only
+                // 'statement_import' is skipped); the giveaway "import a
+                // statement" quest counts it (giveaway_quests_sync).
+                source: 'statement_scan',
                 ...(accountId ? { bank_account_id: accountId } : {}),
             })
             .select('id')

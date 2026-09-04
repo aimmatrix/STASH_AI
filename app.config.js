@@ -34,11 +34,25 @@ module.exports = {
     // anyway; sub-16.4 devices keep the shipped build, they just can't take
     // future updates.
     ['expo-build-properties', { ios: { deploymentTarget: '16.4' } }],
+    // AppsFlyer install attribution (iOS). The plugin adds the SDK pod and the
+    // AppsFlyer keys to Info.plist; the dev key itself is passed at runtime
+    // from `extra` below, not baked in here. Needs a rebuild — an OTA update
+    // alone cannot add the native module.
+    'react-native-appsflyer',
+    // ATT prompt. AppsFlyer can attribute without the IDFA (SKAdNetwork +
+    // probabilistic), but paid-ad attribution is materially better with it.
+    // Copy lives in ios.infoPlist.NSUserTrackingUsageDescription (app.json).
+    'expo-tracking-transparency',
   ],
   extra: {
     ...appJson.expo.extra,
     posthogProjectToken: process.env.POSTHOG_PROJECT_TOKEN,
     posthogHost: process.env.POSTHOG_HOST,
+    // AppsFlyer (iOS). Both must be set on the EAS `production` environment or
+    // attribution silently no-ops in store builds — scripts/check-env.js scans
+    // this file and will fail the build if either is missing.
+    appsflyerDevKey: process.env.APPSFLYER_DEV_KEY,
+    appsflyerAppId: process.env.APPSFLYER_APP_ID,
     // Feature flags. Each entry can be flipped here and pushed via `eas update`
     // — no App Store resubmit required. Read via lib/featureFlags.ts.
     featureFlags: {
@@ -72,7 +86,7 @@ module.exports = {
       // Back-to-school MacBook Neo giveaway (docs/GIVEAWAY_BTS_2026.md). OFF
       // until greenlit; the server's giveaway_config.active row is the other
       // half of the launch switch. Dev builds force it on via isGiveawayEnabled().
-      giveaway: false,
+      giveaway: true,
     },
   },
 };

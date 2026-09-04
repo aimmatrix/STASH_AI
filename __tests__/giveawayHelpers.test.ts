@@ -21,6 +21,7 @@ import {
     giveawayDaysLeft,
     giveawayNextStreakMilestone,
     giveawayRankLabel,
+    giveawayScheduleState,
     giveawayWindowOpen,
     type GiveawayStreak,
 } from '../lib/giveaway';
@@ -35,7 +36,7 @@ describe('giveawayDaysLeft', () => {
     const now = new Date('2026-09-20T12:00:00Z');
     it('rounds up partial days and never goes negative', () => {
         expect(giveawayDaysLeft('2026-09-21T00:00:00Z', now)).toBe(1);
-        expect(giveawayDaysLeft('2026-10-12T00:00:00Z', now)).toBe(22);
+        expect(giveawayDaysLeft('2026-09-30T23:00:00Z', now)).toBe(11);
         expect(giveawayDaysLeft('2026-09-01T00:00:00Z', now)).toBe(0);
     });
     it('is 0 for a missing or garbage end', () => {
@@ -45,12 +46,12 @@ describe('giveawayDaysLeft', () => {
 });
 
 describe('giveawayWindowOpen', () => {
-    const w = { starts_at: '2026-09-14T00:00:00Z', ends_at: '2026-10-12T00:00:00Z' };
+    const w = { starts_at: '2026-09-04T23:00:00Z', ends_at: '2026-09-30T23:00:00Z' };
     it('is inclusive of the start and exclusive of the end', () => {
-        expect(giveawayWindowOpen(w, new Date('2026-09-13T23:59:59Z'))).toBe(false);
-        expect(giveawayWindowOpen(w, new Date('2026-09-14T00:00:00Z'))).toBe(true);
-        expect(giveawayWindowOpen(w, new Date('2026-10-11T23:59:59Z'))).toBe(true);
-        expect(giveawayWindowOpen(w, new Date('2026-10-12T00:00:00Z'))).toBe(false);
+        expect(giveawayWindowOpen(w, new Date('2026-09-04T22:59:59Z'))).toBe(false);
+        expect(giveawayWindowOpen(w, new Date('2026-09-04T23:00:00Z'))).toBe(true);
+        expect(giveawayWindowOpen(w, new Date('2026-09-30T22:59:59Z'))).toBe(true);
+        expect(giveawayWindowOpen(w, new Date('2026-09-30T23:00:00Z'))).toBe(false);
     });
     it('is closed when either bound is missing', () => {
         expect(giveawayWindowOpen({ starts_at: null, ends_at: w.ends_at })).toBe(false);
@@ -196,5 +197,27 @@ describe('getInstallId (through collectDeviceSignals)', () => {
         const second = await collectDeviceSignals();
         expect(second.install_id).toBe(first.install_id);
         expect(SecureStore.setItemAsync).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('giveawayScheduleState', () => {
+    const w = { starts_at: '2026-09-04T23:00:00Z', ends_at: '2026-09-30T23:00:00Z', phase: 'main' as const, retention: { ends_at: null } };
+    it('is upcoming before the window opens, with days counted to the close', () => {
+        expect(giveawayScheduleState(w, new Date('2026-09-04T12:00:00Z'))).toEqual({ kind: 'upcoming', daysLeft: 27 });
+    });
+    it('is open from the first instant of the window', () => {
+        expect(giveawayScheduleState(w, new Date('2026-09-04T23:00:00Z'))).toEqual({ kind: 'open', daysLeft: 26 });
+        expect(giveawayScheduleState(w, new Date('2026-09-20T12:00:00Z'))).toEqual({ kind: 'open', daysLeft: 11 });
+    });
+    it('is closed from the first instant after ends_at', () => {
+        expect(giveawayScheduleState(w, new Date('2026-09-30T22:59:59Z')).kind).toBe('open');
+        expect(giveawayScheduleState(w, new Date('2026-09-30T23:00:00Z'))).toEqual({ kind: 'closed', daysLeft: 0 });
+    });
+    it('follows the server into the retention phase and counts to the second close', () => {
+        const r = { ...w, phase: 'retention' as const, retention: { ends_at: '2026-10-31T00:00:00Z' } };
+        expect(giveawayScheduleState(r, new Date('2026-10-20T00:00:00Z'))).toEqual({ kind: 'retention', daysLeft: 11 });
+    });
+    it('treats missing bounds as open rather than crashing', () => {
+        expect(giveawayScheduleState({ starts_at: null, ends_at: null, phase: 'main' }, new Date()).kind).toBe('open');
     });
 });

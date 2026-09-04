@@ -353,6 +353,35 @@ export function giveawayWindowOpen(status: Pick<GiveawayStatus, 'starts_at' | 'e
     return t >= new Date(status.starts_at).getTime() && t < new Date(status.ends_at).getTime();
 }
 
+/**
+ * Where the giveaway sits on the calendar right now, from the server's own
+ * bounds. Drives every schedule line and the hub's pre-window / closed states.
+ *
+ *   upcoming   before starts_at — entry is open, nothing earns yet
+ *   open       inside the main window
+ *   closed     past ends_at with no second draw running
+ *   retention  the second draw (server-computed phase)
+ *
+ * `daysLeft` is to the bound that matters for that state (retention → the
+ * second draw's close, otherwise ends_at). Pure and jest-covered.
+ */
+export type GiveawayScheduleKind = 'upcoming' | 'open' | 'closed' | 'retention';
+
+export function giveawayScheduleState(
+    status: Pick<GiveawayStatus, 'starts_at' | 'ends_at' | 'phase'> & { retention?: Pick<GiveawayRetention, 'ends_at'> | null },
+    now: Date = new Date(),
+): { kind: GiveawayScheduleKind; daysLeft: number } {
+    if (status.phase === 'retention') {
+        return { kind: 'retention', daysLeft: giveawayDaysLeft(status.retention?.ends_at ?? null, now) };
+    }
+    const t = now.getTime();
+    const start = status.starts_at ? new Date(status.starts_at).getTime() : NaN;
+    const end = status.ends_at ? new Date(status.ends_at).getTime() : NaN;
+    if (Number.isFinite(start) && t < start) return { kind: 'upcoming', daysLeft: giveawayDaysLeft(status.ends_at, now) };
+    if (Number.isFinite(end) && t >= end) return { kind: 'closed', daysLeft: 0 };
+    return { kind: 'open', daysLeft: giveawayDaysLeft(status.ends_at, now) };
+}
+
 /** Rank label — "#3" or "—" when unranked. */
 export function giveawayRankLabel(rank: number | null): string {
     return rank && rank > 0 ? `#${rank}` : '—';

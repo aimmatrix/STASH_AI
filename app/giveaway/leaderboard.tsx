@@ -26,13 +26,13 @@ import { translateUiString } from '../../lib/i18n/translationStore';
 import {
     fetchGiveawayLeaderboard,
     fetchGiveawayStatus,
-    giveawayDaysLeft,
     GIVEAWAY_COLOUR_META,
     type GiveawayColour,
     type GiveawayLeaderboard,
     type GiveawayLeaderboardRow,
     type GiveawayStatus,
 } from '../../lib/giveaway';
+import { giveawayScheduleLine } from '../../components/giveaway/scheduleLine';
 import { safeGoBack } from '../../lib/navigation';
 
 const t = translateUiString;
@@ -109,7 +109,6 @@ export default function GiveawayLeaderboardScreen() {
     const visible = board ? board.top.slice(0, 20) : [];
     const you = board?.you ?? null;
     const showPinned = !!you && !visible.some((r) => r.is_you);
-    const daysLeft = giveawayDaysLeft(status?.ends_at ?? null);
     const participants = board?.participants ?? status?.participants ?? 0;
 
     // "2 points behind #6" — only when the rank above is on the board we hold.
@@ -139,7 +138,7 @@ export default function GiveawayLeaderboardScreen() {
                             </Text>
                             <View style={styles.metaDot} />
                             <Text style={styles.metaText}>
-                                {t('{n} days left').replace('{n}', String(daysLeft))}
+                                {status ? giveawayScheduleLine(status) : t('Ends 1st October at 12am UK time')}
                             </Text>
                         </View>
 

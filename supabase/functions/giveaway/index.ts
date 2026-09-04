@@ -36,6 +36,10 @@ const TOP_N = 20;
 // risk recompute each). Ten writes an hour is far above any real indecision.
 const ENTER_LIMIT_PER_HOUR = 10;
 const ENTER_LIMIT_WINDOW_SECS = 3600;
+// `status` is a WRITING call (device/IP observation, quest sync, a risk
+// refresh every 15 min) plus ~10 reads. An honest session makes a handful; a
+// script hammering it is the cheapest way to load the DB from one account.
+const STATUS_LIMIT_PER_HOUR = 240;
 
 function getCorsHeaders(req?: Request) {
     const origin = req?.headers.get('Origin') ?? '';
@@ -111,8 +115,10 @@ interface GiveawayConfig {
 /** Mirrors the INSERTs in migrations 20260903100000 + 20260904100000. */
 const CONFIG_DEFAULTS: GiveawayConfig = {
     active: false,
-    starts_at: '2026-09-14T00:00:00Z',
-    ends_at: '2026-10-12T00:00:00Z',
+    // 5 September 2026 at 00:00 Europe/London (BST, UTC+1).
+    starts_at: '2026-09-04T23:00:00Z',
+    // 1 October 2026 at 00:00 Europe/London (BST, UTC+1).
+    ends_at: '2026-09-30T23:00:00Z',
     prize: 'MacBook Neo',
     colours: ['silver', 'blush', 'indigo', 'citrus'],
     entry_points: 2,
@@ -199,7 +205,16 @@ async function ipSalt(): Promise<string> {
     return saltMemo;
 }
 
+/**
+ * Probed live 2026-09-04: Cloudflare sets `cf-connecting-ip` to the real
+ * client and rejects any client-supplied value outright (error 1000), and the
+ * gateway REWRITES x-forwarded-for rather than appending — a spoofed XFF never
+ * reaches the function. Prefer the header that cannot be forged, keep XFF as
+ * the fallback for any path that skips Cloudflare.
+ */
 function clientIp(req: Request): string {
+    const cf = req.headers.get('cf-connecting-ip');
+    if (cf) return cf.trim();
     const xff = req.headers.get('x-forwarded-for');
     if (xff) return xff.split(',')[0].trim();
     return req.headers.get('x-real-ip') ?? 'unknown';
@@ -754,6 +769,16 @@ Deno.serve(async (req: Request) => {
                 // that has been switched off is data we have no basis to keep,
                 // and it would keep accruing silently after a mid-promo abort.
                 if (!cfg.active) return json(inactiveStatus(cfg), 200, req);
+                // Per user (see `enter`); a limiter hiccup (null) never blocks.
+                const { data: statusAllowed } = await db.rpc('rate_limit_hit', {
+                    p_bucket: 'giveaway_status',
+                    p_ip: user.id,
+                    p_limit: STATUS_LIMIT_PER_HOUR,
+                    p_window_secs: ENTER_LIMIT_WINDOW_SECS,
+                });
+                if (statusAllowed === false) {
+                    return json({ error: 'Too many requests — try again later' }, 429, req);
+                }
                 await recordObservation(db, user.id, body.device, req);
                 const status = await buildStatus(db, user.id, cfg);
                 await refreshRisk(db, user.id, cfg, false);

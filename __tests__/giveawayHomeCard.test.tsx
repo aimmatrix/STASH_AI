@@ -40,8 +40,7 @@ import type { GiveawayStatus } from '../lib/giveaway';
 function status(over: Partial<GiveawayStatus> = {}): GiveawayStatus {
     return {
         active: true,
-        starts_at: '2026-09-14T00:00:00Z',
-        // 2.2 days out → 3 whole days left (giveawayDaysLeft ceils).
+        starts_at: '2026-09-04T23:00:00Z',
         ends_at: new Date(Date.now() + 2.2 * 86_400_000).toISOString(),
         prize: 'MacBook Neo',
         colours: ['silver', 'blush', 'indigo', 'citrus'],
@@ -76,6 +75,13 @@ const entered = (over: Partial<GiveawayStatus> = {}) => status({
 });
 
 describe('GiveawayHomeCard — not entered', () => {
+    beforeEach(() => {
+        jest.useFakeTimers().setSystemTime(new Date('2026-09-01T12:00:00Z'));
+    });
+    afterEach(() => {
+        jest.useRealTimers();
+    });
+
     it('sells the entry instead of showing a zero score', () => {
         const onPickColour = jest.fn();
         const { getByText, getByTestId, queryByText } = render(
@@ -84,7 +90,7 @@ describe('GiveawayHomeCard — not entered', () => {
         expect(getByText('MacBook Neo giveaway')).toBeTruthy();
         expect(getByText('Pick your colour to enter')).toBeTruthy();
         expect(queryByText('points')).toBeNull();
-        expect(getByText('3 days left')).toBeTruthy();
+        expect(getByText('Starts 5th September · Ends 1st October at 12am UK time')).toBeTruthy();
 
         fireEvent.press(getByTestId('giveaway-home-pick'));
         expect(onPickColour).toHaveBeenCalled();

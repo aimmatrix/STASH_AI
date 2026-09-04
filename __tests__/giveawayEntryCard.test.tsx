@@ -75,7 +75,7 @@ import type { GiveawayStatus } from '../lib/giveaway';
 function status(over: Partial<GiveawayStatus> = {}): GiveawayStatus {
     return {
         active: true,
-        starts_at: '2026-09-14T00:00:00Z',
+        starts_at: '2026-09-04T23:00:00Z',
         ends_at: new Date(Date.now() + 2.2 * 86_400_000).toISOString(),
         prize: 'MacBook Neo',
         colours: ['silver', 'blush', 'indigo', 'citrus'],
