@@ -14,21 +14,36 @@ Built 2026-09-05. Companion docs: `docs/PROMO_EXPIRY_RUNBOOK_2026-09.md` (the co
 | Atlas 5 messages/day free, paywall on the cap | `app/assistant/[id].tsx` trigger `atlas_limit` | already live |
 | Cashflow forecast, voice, Solon, screenshot scan, net worth, simulator | ProGates | already live |
 | Paywall: annual default, student annual plan, catalog from `getProFeatures()` | `components/ProPaywallModal.tsx` | built — student package appears when the RevenueCat offering contains a package whose identifier includes `student` |
-| Trial/intro price | read from RevenueCat `introPrice` | code ready; products are yours (below) |
+| Trial | 7-day free trial on monthly + yearly | **LIVE in App Store Connect** (changed from 3 days, 2026-09-05, all 175 territories, effective 5 Sept) |
+| Student annual product | `stash_ai_pro_student_annual` | **CREATED** in ASC (Apple ID 6809007124, £29.99/yr, all territories) and wired in RevenueCat; status *Prepare for Submission* — needs a review screenshot + Add for Review |
 | Monitoring | PostHog project 156279, four dashboards | live |
+
+## Real prices (verified in App Store Connect 2026-09-05)
+
+| Plan | UK | US | Trial |
+|---|---|---|---|
+| Monthly `stash_ai_pro_monthly` | £6.99 | $6.99 | 7 days free |
+| Yearly `stash_ai_pro_yearly` | £49.99 | $49.99 | 7 days free |
+| Student yearly `stash_ai_pro_student_annual` | £29.99 | $29.99 | none yet |
+
+Earlier drafts of this doc said the annual was £69.99. It is **£49.99** — 40% below monthly annualised (£83.88). The student plan is 40% below the annual.
+
+**A free trial and a paid introductory price are mutually exclusive on the same product** (App Store Connect offers one introductory offer per product: pay-as-you-go, pay-up-front, or free). We chose the 7-day free trial, so the promo-expiry banner's "Keep Pro from £X" intro-price line will not appear — it falls back to plain "Keep Pro". That is expected, not a bug.
+
+**The student plan is deliberately not the paywall default.** Nothing verifies student status, so defaulting everyone into it would simply reprice the annual to £29.99. The £49.99 annual stays preselected; the student plan is visible and selectable.
+
+**Unused products in the group** (never submitted): `stash_ai_pro_yearly_3999` ($39.99/yr) and `stash_ai_family_monthly`. Leave or delete.
 
 The free tier after 1 October: runway (start + daily number), manual logging, budgets, dashboard, 3 pots / 3 goals, 5 Atlas messages a day, headline statement score, one breakdown insight, the tax calculator. Everything else is Pro.
 
 ## Your pre-launch checklist (in order)
 
-1. **App Store Connect — products.** In the Stash AI Pro subscription group:
-   - Add **Student annual** (suggested £29.99/yr, ~£2.50/mo). Product id containing `student` (e.g. `stash_ai_pro_student_annual`).
-   - Set the **free trial** on the individual monthly (and annual) to **7 days** (RevenueCat's 2026 data: trials under 4 days convert far worse in finance).
-   - Optionally add an **introductory price** on monthly (e.g. £2.99 first month). The promo-expiry banner advertises it automatically.
-2. **RevenueCat — offering.** Add the student product to the current offering as a package whose package identifier includes `student` (custom identifier is fine). Attach it to the `stash_ai_pro` entitlement. The paywall will default to it when present, else annual.
-3. **EAS build + release** containing the commits from 2026-09-05 (catalog, score gate, paywall, promo-expiry). Everything above is client code.
-4. **Deploy `promo-expiry`** and follow the runbook for the 28 / 30 September pushes.
-5. **Sanity pass on a non-Pro test account** (not the comped demo account): score breakdown locks after a statement scan, runway history locks, Atlas stops at 5, paywall lists 14 features with runway history first, student card shows when the offering has it.
+1. ~~**App Store Connect — products.**~~ **DONE 2026-09-05:** 7-day trial live on monthly + yearly; `stash_ai_pro_student_annual` created at £29.99/yr, all territories, display name "Stash Pro Student Yearly".
+2. ~~**RevenueCat — offering.**~~ **DONE 2026-09-05:** product `stash_ai_pro_student_annual` created, `stash_ai_pro` entitlement attached, package `student_annual` ("Student Yearly") added to the `default` offering alongside `$rc_monthly` and `$rc_annual`.
+3. **Submit the student product for review (yours).** It sits at *Prepare for Submission* and is therefore **not purchasable yet**. Apple requires a review screenshot before submission: open the product, upload a screenshot under Review Information, then press **Add for Review**. Until Apple approves it, StoreKit will not return it and the paywall simply will not show a student card.
+4. **EAS build + release** containing the commits from 2026-09-05 (catalog, score gate, paywall, promo-expiry). Everything above is client code.
+5. **Deploy `promo-expiry`** and follow the runbook for the 28 / 30 September pushes.
+6. **Sanity pass on a non-Pro test account** (not the comped demo account): score breakdown locks after a statement scan, runway history locks, Atlas stops at 5, paywall lists 14 features with runway history first, student card shows when the offering has it.
 
 ## What to read, and when
 

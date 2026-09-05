@@ -118,18 +118,21 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
             armRef.current = offering.identifier;
             const pkgs = offering.availablePackages;
             setPackages(pkgs);
-            // Default to monthly, fall back to first available.
             // The Family plan is never the default — it must be chosen
             // deliberately — so the default is picked from the INDIVIDUAL
             // packages only. With no Family product configured this filter is a
             // no-op and the selection is byte-for-byte the previous behaviour.
             const individual = pkgs.filter(p => !isFamilyPackage(p));
-            // Annual-first: RevenueCat's 2026 benchmarks put yearly renewal at
-            // roughly 2x monthly, so preselect the best-value plan.
+            // The student plan is never the default either (decision
+            // 2026-09-05): it is a real discount for students to pick, not a
+            // 40% cut handed to every buyer, and nothing verifies eligibility.
+            // Among the rest, annual-first — RevenueCat's 2026 benchmarks put
+            // yearly renewal at roughly 2x monthly, so preselect best value.
+            const regular = individual.filter(p => !isStudentPackage(p));
             const defaultPkg =
-                individual.find(isStudentPackage)
-                ?? individual.find(p => p.packageType === PACKAGE_TYPE.ANNUAL)
-                ?? individual.find(p => p.packageType === PACKAGE_TYPE.MONTHLY)
+                regular.find(isAnnualPeriod)
+                ?? regular.find(p => p.packageType === PACKAGE_TYPE.MONTHLY)
+                ?? regular[0]
                 ?? individual[0]
                 ?? pkgs[0]
                 ?? null;
@@ -138,7 +141,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                 ? 'other'
                 : isStudentPackage(defaultPkg)
                     ? 'student'
-                    : defaultPkg.packageType === PACKAGE_TYPE.ANNUAL
+                    : isAnnualPeriod(defaultPkg)
                         ? 'annual'
                         : defaultPkg.packageType === PACKAGE_TYPE.MONTHLY
                             ? 'monthly'
