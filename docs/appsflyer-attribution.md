@@ -79,7 +79,45 @@ converts badly. Events fired before `start()` are queued (bounded at 50) and flu
 
 ## Dashboard side (not in this repo)
 
-1. App Store id `6760971684` set on the AppsFlyer app.
-2. Map the `af_*` events above to each ad network's optimisation events.
-3. OneLink is **not** wired — deep links still run through `lib/inviteLinks.ts`. If paid
-   campaigns ever need deferred deep linking, that is a separate piece of work.
+State as of 2026-09-05, checked in the AppsFlyer console:
+
+- App registered as `id6760971684`, iOS, active. Dev key matches the one the build ships.
+- Localization correct for reporting: timezone Britain (UK) — London, currency GBP,
+  store country United Kingdom.
+- Aggregated Advanced Privacy **on** (iOS 14.5+ non-consenting users).
+- SKAN 4.0 is the active measurement mode, configured 2026-09-03. AppsFlyer's own
+  advice on that screen is to leave a new configuration alone for a month
+  (until 2026-10-03) for data consistency — so it has been left alone.
+- **Integrated partners: none.** This is the blocker for event mapping (below).
+
+### Event → ad-network mapping: blocked, and why
+
+In-app event mapping is **per integrated partner** — the UI lives inside each
+partner's own configuration (Collaborate → Partner Integrations → *partner* →
+In-app events), where you map an `af_*` event to that network's optimisation event.
+With zero partners connected, that screen does not exist and there is nothing to map.
+
+Connecting a network is not the same task: it links an ad account, shares data with a
+third party, and only makes sense for networks actually being advertised on. That is a
+deliberate decision, not a setup step.
+
+**When a network is connected, map these:**
+
+| AppsFlyer event | Typical network counterpart |
+| --- | --- |
+| `af_complete_registration` | Complete Registration / Sign Up |
+| `af_tutorial_completion` | Tutorial Completion / Onboarding |
+| `af_achievement_unlocked` | Achievement / custom activation event |
+| `af_content_view` | View Content |
+| `af_start_trial` | Start Trial |
+| `af_subscribe` | Subscribe / Purchase (carries `af_revenue` + `af_currency`) |
+
+Optimise against `af_achievement_unlocked` (first real money action) rather than
+installs — installs are the cheapest thing to buy and the least predictive here.
+
+Note that no `af_*` event has reached AppsFlyer yet: build 120 is the first binary
+carrying the SDK and it is not installed anywhere. Events appear in the dashboard on
+their own once a build runs; they do not need pre-registering.
+
+OneLink is **not** wired — deep links still run through `lib/inviteLinks.ts`. If paid
+campaigns ever need deferred deep linking, that is a separate piece of work.
