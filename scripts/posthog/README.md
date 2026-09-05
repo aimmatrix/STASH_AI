@@ -64,6 +64,17 @@ all `$`-prefixed events, so an empty table there means the registry is complete.
 14. Events per active user per day — HogQL, daily.
 15. Unmapped events (feature = other) — any row means `lib/analyticsFeatures.json` is stale.
 
+**Dashboard: What sells — gates → paywall → paid** (pinned) — which features push people to
+the paywall and which of those actually convert. Read weekly after the free-Pro promo ends
+on 1 Oct 2026.
+
+16. Pro gate hits by feature (30d) — unique users who hit a Pro gate, broken down by `gated_feature`, bar chart.
+17. Paywall views by trigger (30d) — unique users who viewed the paywall, broken down by `trigger`, bar chart.
+18. Paywall → trial → paid, by trigger (30d) — funnel `paywall_viewed → free_trial_started → subscription_started`, broken down by `trigger`.
+19. Paid conversions by product (90d) — weekly `subscription_started` count, broken down by `product_id`.
+20. Feature → gate → paywall → paid table (30d) — HogQL table, one row per `gated_feature` seen in `pro_gate_viewed`: gate_users, paywall_users, trial_users, paid_users (the latter three matched back by the paywall's `trigger` property, not by person), and paid_rate = paid_users / gate_users.
+21. Promo-expiry banner → Keep Pro → paid (30d) — funnel `promo_expiry_banner_shown → promo_expiry_keep_pro_tapped → paywall_viewed → subscription_started`.
+
 ## How the feature mapping works
 
 `lib/analyticsFeatures.json` is the single source of truth. The client stamps `feature` and

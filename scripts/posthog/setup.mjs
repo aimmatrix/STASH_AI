@@ -309,6 +309,8 @@ WHERE feature = 'other'
 GROUP BY event
 ORDER BY events DESC
 LIMIT 100`.trim(),
+
+  sellFunnel: () => H.sellFunnelSql(NOT_INTERNAL),
 };
 
 // ─── Insight query nodes ─────────────────────────────────────────────────────
@@ -326,13 +328,14 @@ const table = (query) => ({
 
 const trends = (source) => ({ kind: 'InsightVizNode', source: { kind: 'TrendsQuery', ...source } });
 
-const funnel = (events, dateFrom = '-30d') => ({
+const funnel = (events, dateFrom = '-30d', breakdown = null) => ({
   kind: 'InsightVizNode',
   source: {
     kind: 'FunnelsQuery',
     series: events.map((event) => ({ kind: 'EventsNode', event, name: event })),
     dateRange: { date_from: dateFrom },
     filterTestAccounts: true,
+    ...(breakdown ? { breakdownFilter: breakdown } : {}),
   },
 });
 
@@ -490,6 +493,76 @@ const DASHBOARDS = [
           'Events that resolve to feature "other" — i.e. missing from lib/analyticsFeatures.json. Any row here means the registry is stale; add the event and re-run scripts/posthog/setup.mjs.',
         hogql: Q.unmappedEvents(),
         query: table(Q.unmappedEvents()),
+      },
+    ],
+  },
+  {
+    key: 'sell',
+    name: 'What sells — gates → paywall → paid',
+    description:
+      'Which features push people to the paywall and which of those actually convert. Read weekly after the free-Pro promo ends on 1 Oct 2026.',
+    pinned: true,
+    insights: [
+      {
+        name: 'Pro gate hits by feature (30d)',
+        description: 'Unique users who hit a Pro gate, broken down by the gated feature, last 30 days.',
+        query: trends({
+          series: [{ kind: 'EventsNode', event: 'pro_gate_viewed', name: 'pro_gate_viewed', math: 'dau' }],
+          breakdownFilter: { breakdown: 'gated_feature', breakdown_type: 'event' },
+          dateRange: { date_from: '-30d' },
+          filterTestAccounts: true,
+          trendsFilter: { display: 'ActionsBarValue' },
+        }),
+      },
+      {
+        name: 'Paywall views by trigger (30d)',
+        description: 'Unique users who viewed the paywall, broken down by what triggered it, last 30 days.',
+        query: trends({
+          series: [{ kind: 'EventsNode', event: 'paywall_viewed', name: 'paywall_viewed', math: 'dau' }],
+          breakdownFilter: { breakdown: 'trigger', breakdown_type: 'event' },
+          dateRange: { date_from: '-30d' },
+          filterTestAccounts: true,
+          trendsFilter: { display: 'ActionsBarValue' },
+        }),
+      },
+      {
+        name: 'Paywall → trial → paid, by trigger (30d)',
+        description: 'paywall_viewed → free_trial_started → subscription_started, broken down by trigger.',
+        query: funnel(
+          ['paywall_viewed', 'free_trial_started', 'subscription_started'],
+          '-30d',
+          { breakdown: 'trigger', breakdown_type: 'event' },
+        ),
+      },
+      {
+        name: 'Paid conversions by product (90d)',
+        description: 'subscription_started count by week, broken down by product_id, last 90 days.',
+        query: trends({
+          series: [{ kind: 'EventsNode', event: 'subscription_started', name: 'subscription_started', math: 'total' }],
+          breakdownFilter: { breakdown: 'product_id', breakdown_type: 'event' },
+          dateRange: { date_from: '-90d' },
+          interval: 'week',
+          filterTestAccounts: true,
+          trendsFilter: { display: 'ActionsLineGraph' },
+        }),
+      },
+      {
+        name: 'Feature → gate → paywall → paid table (30d)',
+        description:
+          'One row per gated_feature seen in pro_gate_viewed (30d): gate_users, paywall_users and trial_users/paid_users matched back by the paywall trigger property, plus paid_rate = paid_users / gate_users.',
+        hogql: Q.sellFunnel(),
+        query: table(Q.sellFunnel()),
+      },
+      {
+        name: 'Promo-expiry banner → Keep Pro → paid (30d)',
+        description:
+          'promo_expiry_banner_shown → promo_expiry_keep_pro_tapped → paywall_viewed → subscription_started.',
+        query: funnel([
+          'promo_expiry_banner_shown',
+          'promo_expiry_keep_pro_tapped',
+          'paywall_viewed',
+          'subscription_started',
+        ]),
       },
     ],
   },

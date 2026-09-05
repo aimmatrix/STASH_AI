@@ -149,6 +149,71 @@ function notInternalSql(regex = INTERNAL_EMAIL_REGEX) {
   return `not match(coalesce(person.properties.email, ''), ${sqlStr(regex)})`;
 }
 
+/**
+ * Feature → gate → paywall → paid, one row per `gated_feature` value seen on
+ * `pro_gate_viewed` in the last 30 days. `paywall_viewed` / `free_trial_started`
+ * / `subscription_started` are matched back to that feature via their
+ * `trigger` property (set to the gated feature id at the point the paywall
+ * was shown) rather than via person, since one person can hit multiple gates.
+ */
+function sellFunnelSql(notInternal = notInternalSql()) {
+  return `
+WITH
+gates AS (
+  SELECT
+    coalesce(toString(properties.gated_feature), '') AS feature,
+    person_id AS pid
+  FROM events
+  WHERE event = 'pro_gate_viewed'
+    AND timestamp >= now() - INTERVAL 30 DAY
+    AND ${notInternal}
+),
+feature_list AS (
+  SELECT DISTINCT feature FROM gates WHERE feature != ''
+),
+paywall AS (
+  SELECT
+    coalesce(toString(properties.trigger), '') AS feature,
+    person_id AS pid
+  FROM events
+  WHERE event = 'paywall_viewed'
+    AND timestamp >= now() - INTERVAL 30 DAY
+    AND ${notInternal}
+),
+trial AS (
+  SELECT
+    coalesce(toString(properties.trigger), '') AS feature,
+    person_id AS pid
+  FROM events
+  WHERE event = 'free_trial_started'
+    AND timestamp >= now() - INTERVAL 30 DAY
+    AND ${notInternal}
+),
+paid AS (
+  SELECT
+    coalesce(toString(properties.trigger), '') AS feature,
+    person_id AS pid
+  FROM events
+  WHERE event = 'subscription_started'
+    AND timestamp >= now() - INTERVAL 30 DAY
+    AND ${notInternal}
+)
+SELECT
+  f.feature AS feature,
+  uniq(g.pid) AS gate_users,
+  uniq(w.pid) AS paywall_users,
+  uniq(t.pid) AS trial_users,
+  uniq(s.pid) AS paid_users,
+  round(uniq(s.pid) / nullif(uniq(g.pid), 0), 3) AS paid_rate
+FROM feature_list AS f
+LEFT JOIN gates AS g ON g.feature = f.feature
+LEFT JOIN paywall AS w ON w.feature = f.feature
+LEFT JOIN trial AS t ON t.feature = f.feature
+LEFT JOIN paid AS s ON s.feature = f.feature
+GROUP BY f.feature
+ORDER BY gate_users DESC`.trim();
+}
+
 // ─── .env parsing ────────────────────────────────────────────────────────────
 
 /**
@@ -213,6 +278,7 @@ module.exports = {
   baseEventFilterSql,
   matchesBaseEventFilter,
   notInternalSql,
+  sellFunnelSql,
   parseEnvFile,
   readEnvValue,
   loadRegistry,
