@@ -48,7 +48,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
 import { translateUiString } from '../../lib/i18n/translationStore';
-import { PRO_FEATURES } from '../../lib/proFeatures';
+import { getProFeatures } from '../../lib/proFeatures';
 
 /* ---------------------------------------------------------------- palette */
 
@@ -115,8 +115,9 @@ function eIn(p: number) { 'worklet'; return p * p * p; }
 // The source export shipped four invented features; per product direction the
 // sheet is populated from the real Pro catalogue instead, which is explicitly
 // ordered by perceived value.
-const SHEET_FEATURES = PRO_FEATURES.slice(0, 4);
-const MORE_COUNT = PRO_FEATURES.length - SHEET_FEATURES.length;
+const VISIBLE_FEATURES = getProFeatures();
+const SHEET_FEATURES = VISIBLE_FEATURES.slice(0, 4);
+const MORE_COUNT = VISIBLE_FEATURES.length - SHEET_FEATURES.length;
 
 // Only the icons the top slice can currently use; anything else degrades to
 // Sparkles rather than crashing on a missing export.

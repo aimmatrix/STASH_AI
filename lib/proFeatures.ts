@@ -20,7 +20,58 @@
  */
 export const STASH_PRO_NAME = 'Stash AI Pro';
 
+
 export type ProCategory = 'ai' | 'banking' | 'planning' | 'social' | 'core';
+
+/**
+ * Why a catalog entry can be hidden from the paywall. The paywall must never
+ * advertise something the user cannot reach after tapping Subscribe:
+ * - 'bankLinking'  — no UK bank provider is live in production; shown only
+ *                    once the bankLinking flag is on.
+ * - 'offThesis'    — hidden by the cut-to-the-spine pass (tax, debt planner,
+ *                    family) while offThesisFeatures is false.
+ * - 'unprovenNav'  — nav-hidden second tier (receipt splits, money profile)
+ *                    while unprovenNav is false.
+ */
+export type ProVisibility = 'bankLinking' | 'offThesis' | 'unprovenNav';
+
+export function isProVisibilitySatisfied(v: ProVisibility | undefined, flags: ProVisibilityFlags = readVisibilityFlags()): boolean {
+  if (!v) return true;
+  if (v === 'bankLinking') return flags.bankLinking;
+  if (v === 'offThesis') return flags.offThesis;
+  return flags.unprovenNav;
+}
+
+export interface ProVisibilityFlags {
+  bankLinking: boolean;
+  offThesis: boolean;
+  unprovenNav: boolean;
+}
+
+/**
+ * Reads the live flags. Required lazily so this module stays importable in
+ * plain unit tests: lib/featureFlags pulls expo-constants → expo-modules-core,
+ * which crashes at load in suites that don't mock it (a known jest gotcha).
+ * A resolution failure counts as "everything hidden" — the safe direction for
+ * a paywall.
+ */
+export function readVisibilityFlags(): ProVisibilityFlags {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const flags = require('./featureFlags') as {
+      isBankLinkingEnabled: () => boolean;
+      areOffThesisFeaturesEnabled: () => boolean;
+      isUnprovenNavEnabled: () => boolean;
+    };
+    return {
+      bankLinking: flags.isBankLinkingEnabled(),
+      offThesis: flags.areOffThesisFeaturesEnabled(),
+      unprovenNav: flags.isUnprovenNavEnabled(),
+    };
+  } catch {
+    return { bankLinking: false, offThesis: false, unprovenNav: false };
+  }
+}
 
 export interface ProFeature {
   /** Stable key, also used as a ProGate featureKey. */
@@ -32,6 +83,8 @@ export interface ProFeature {
   /** lucide-react-native icon name. */
   icon: string;
   category: ProCategory;
+  /** When set, the entry is listed only while the matching flag is on. */
+  visibleWhen?: ProVisibility;
 }
 
 /**
@@ -39,54 +92,73 @@ export interface ProFeature {
  * perceived value. Consumed by ProPaywallModal + the profile upsell card.
  */
 export const PRO_FEATURES: ProFeature[] = [
+  // Student thesis first: the things a free user actually hits in week one.
+  { key: 'runwayHistory', title: 'Runway history & leak analysis', blurb: 'Every stretch you have made it through, and what kept eating the money. Starting a runway stays free.', icon: 'Timer', category: 'planning' },
+  { key: 'scoreBreakdown', title: 'Statement score breakdown', blurb: 'The full pillar-by-pillar read on your bank statement — what is dragging the score and the fix for each.', icon: 'ClipboardList', category: 'planning' },
   { key: 'atlasUnlimited', title: 'Unlimited Atlas AI', blurb: 'Unlimited AI money chat — no daily cap (free: 5/day).', icon: 'Sparkles', category: 'ai' },
+  { key: 'scanReceipts', title: 'Screenshot scan', blurb: 'Snap your bank app — AI logs every transaction for you.', icon: 'Camera', category: 'ai' },
+  { key: 'cashflow', title: 'Cashflow forecast', blurb: 'See your pay-cycle future before it happens.', icon: 'Activity', category: 'planning' },
   { key: 'voice', title: 'Voice mode', blurb: 'Talk to your AI — voice in and voice out (speech-to-text + text-to-speech).', icon: 'Mic', category: 'ai' },
   { key: 'solonCall', title: 'Solon voice calls', blurb: 'Call Solon, your proactive AI money advisor.', icon: 'PhoneCall', category: 'ai' },
-  { key: 'banking', title: 'Bank sync & multiple accounts', blurb: 'Auto-import transactions and link multiple bank accounts.', icon: 'Landmark', category: 'banking' },
-  { key: 'tax', title: 'AI tax assistant', blurb: 'Multi-region + UK tax chat, follow-ups and scenarios (the calculator stays free).', icon: 'Receipt', category: 'planning' },
-  { key: 'netWorth', title: 'Net worth dashboard', blurb: 'Track your total wealth across every account.', icon: 'TrendingUp', category: 'planning' },
-  { key: 'cashflow', title: 'Cashflow forecast', blurb: 'See your pay-cycle future before it happens.', icon: 'Activity', category: 'planning' },
   { key: 'simulator', title: 'Time-travel simulator', blurb: 'Model any "what if?" on your money.', icon: 'Wand2', category: 'planning' },
-  { key: 'debtPlanner', title: 'AI debt planner', blurb: 'Snowball / avalanche payoff strategy and projected debt-free date.', icon: 'TrendingDown', category: 'planning' },
-  // 'obligations' intentionally removed — adding bills is now FREE (Feature I).
-  // The AI subscription audit (audit tab) stays Pro.
-  { key: 'splitBills', title: 'Split bills', blurb: 'Split and settle expenses with friends.', icon: 'Users', category: 'social' },
-  { key: 'scanReceipt', title: 'Receipt scan for splits', blurb: 'Snap the receipt — AI itemises it and splits who-had-what for you.', icon: 'ReceiptText', category: 'ai' },
-  { key: 'sharedGoals', title: 'Shared goals + sub-goals', blurb: 'Save together, with group chat and milestone sub-goals.', icon: 'Target', category: 'social' },
-  { key: 'familyChores', title: 'Family chores', blurb: 'Set paid chores for the family, approve them when done, and send the reward straight away.', icon: 'HandCoins', category: 'social' },
-  { key: 'familyMonitoring', title: 'Family monitoring', blurb: 'With their consent, see a linked family member’s spending totals and categories, and set spending limits.', icon: 'ShieldCheck', category: 'social' },
-  { key: 'scanReceipts', title: 'Screenshot scan', blurb: 'Snap your bank app — AI logs every transaction for you.', icon: 'Camera', category: 'ai' },
+  { key: 'netWorth', title: 'Net worth dashboard', blurb: 'Track your total wealth across every account.', icon: 'TrendingUp', category: 'planning' },
   { key: 'insights', title: 'Live AI insights & audits', blurb: 'Monthly audits, reports and subscription audits, on demand.', icon: 'ScanLine', category: 'ai' },
-  { key: 'moneyPersonality', title: 'Money Profile', blurb: 'Stash learns how you really spend, notices when your habits shift, and coaches you on it.', icon: 'Brain', category: 'ai' },
   { key: 'nearbyRecommendations', title: 'Nearby spots in your budget', blurb: 'Ask Atlas for real places to eat near you, with accurate prices matched to your budget.', icon: 'MapPin', category: 'ai' },
   { key: 'atlas_checkin', title: 'Atlas check-ins', blurb: 'Atlas spots the shop you keep going back to, asks what you buy, and finds cheaper swaps for it.', icon: 'ShoppingBasket', category: 'ai' },
+  { key: 'sharedGoals', title: 'Shared goals + sub-goals', blurb: 'Save together, with group chat and milestone sub-goals.', icon: 'Target', category: 'social' },
   { key: 'unlimited', title: 'Unlimited pots & goals', blurb: 'No 3-pot / 3-goal limit, plus CSV/PDF export.', icon: 'Infinity', category: 'core' },
+  // Not reachable today — listed only when their flag is on (see ProVisibility).
+  { key: 'banking', title: 'Bank sync & multiple accounts', blurb: 'Auto-import transactions and link multiple bank accounts.', icon: 'Landmark', category: 'banking', visibleWhen: 'bankLinking' },
+  { key: 'tax', title: 'AI tax assistant', blurb: 'Multi-region + UK tax chat, follow-ups and scenarios (the calculator stays free).', icon: 'Receipt', category: 'planning', visibleWhen: 'offThesis' },
+  { key: 'debtPlanner', title: 'AI debt planner', blurb: 'Snowball / avalanche payoff strategy and projected debt-free date.', icon: 'TrendingDown', category: 'planning', visibleWhen: 'offThesis' },
+  // 'obligations' intentionally removed — adding bills is now FREE (Feature I).
+  // The AI subscription audit (audit tab) stays Pro.
+  { key: 'scanReceipt', title: 'Receipt scan for splits', blurb: 'Snap the receipt — AI itemises it and splits who-had-what for you.', icon: 'ReceiptText', category: 'ai', visibleWhen: 'unprovenNav' },
+  { key: 'familyChores', title: 'Family chores', blurb: 'Set paid chores for the family, approve them when done, and send the reward straight away.', icon: 'HandCoins', category: 'social', visibleWhen: 'offThesis' },
+  { key: 'familyMonitoring', title: 'Family monitoring', blurb: 'With their consent, see a linked family member’s spending totals and categories, and set spending limits.', icon: 'ShieldCheck', category: 'social', visibleWhen: 'offThesis' },
+  { key: 'moneyPersonality', title: 'Money Profile', blurb: 'Stash learns how you really spend, notices when your habits shift, and coaches you on it.', icon: 'Brain', category: 'ai', visibleWhen: 'unprovenNav' },
 ];
 
+/**
+ * The catalog the paywall, the profile upsell card and the welcome sheet
+ * should render: PRO_FEATURES minus anything the current flags make
+ * unreachable. Pass explicit flags in tests.
+ */
+export function getProFeatures(flags: ProVisibilityFlags = readVisibilityFlags()): ProFeature[] {
+  return PRO_FEATURES.filter(f => isProVisibilitySatisfied(f.visibleWhen, flags));
+}
+
 /** Side-by-side comparison rows (free vs pro) for a comparison surface. */
-export const FREE_VS_PRO: { label: string; free: string; pro: string }[] = [
+export const FREE_VS_PRO: { label: string; free: string; pro: string; visibleWhen?: ProVisibility }[] = [
+  { label: 'Start a runway', free: '✓', pro: '✓' },
+  { label: 'Runway history & leak analysis', free: '—', pro: '✓' },
+  { label: 'Statement score', free: 'Headline score', pro: 'Full breakdown' },
   { label: 'Atlas AI chat', free: '5 / day', pro: 'Unlimited' },
   { label: 'Pots & goals', free: '3 each', pro: 'Unlimited' },
   { label: 'Voice (speech ↔ text)', free: '—', pro: '✓' },
   { label: 'Solon voice calls', free: '1 free call', pro: 'Unlimited' },
-  { label: 'Bank sync & multiple accounts', free: '—', pro: '✓' },
-  { label: 'Tax calculator', free: '✓', pro: '✓' },
-  { label: 'AI tax assistant + scenarios', free: '—', pro: '✓' },
+  { label: 'Bank sync & multiple accounts', free: '—', pro: '✓', visibleWhen: 'bankLinking' },
+  { label: 'Tax calculator', free: '✓', pro: '✓', visibleWhen: 'offThesis' },
+  { label: 'AI tax assistant + scenarios', free: '—', pro: '✓', visibleWhen: 'offThesis' },
   { label: 'Net worth & cashflow', free: '—', pro: '✓' },
-  { label: 'Money Profile engine', free: '—', pro: '✓' },
+  { label: 'Money Profile engine', free: '—', pro: '✓', visibleWhen: 'unprovenNav' },
   { label: 'Time-travel simulator', free: '—', pro: '✓' },
-  { label: 'AI debt planner', free: 'Basic tracking', pro: 'AI strategy' },
+  { label: 'AI debt planner', free: 'Basic tracking', pro: 'AI strategy', visibleWhen: 'offThesis' },
   { label: 'Bills & obligations', free: '✓', pro: '✓' },
-  { label: 'Split bills (create + settle)', free: '✓', pro: '✓' },
-  { label: 'Scan receipt → AI splits it', free: '—', pro: '✓' },
+  { label: 'Split bills (create + settle)', free: '✓', pro: '✓', visibleWhen: 'unprovenNav' },
+  { label: 'Scan receipt → AI splits it', free: '—', pro: '✓', visibleWhen: 'unprovenNav' },
   { label: 'Shared goals + sub-goals', free: '—', pro: '✓' },
   { label: 'Group chat history', free: 'Last 50', pro: 'Unlimited' },
   { label: 'CSV / PDF export', free: '—', pro: '✓' },
   { label: 'Screenshot transaction scan', free: '—', pro: '✓' },
   { label: 'Nearby food finder (real prices)', free: '—', pro: '✓' },
   { label: 'Group challenges', free: 'Join any · run 1', pro: 'Run unlimited' },
-  { label: 'Family chores & rewards', free: 'Join a family', pro: 'Create chores, approve & send money' },
+  { label: 'Family chores & rewards', free: 'Join a family', pro: 'Create chores, approve & send money', visibleWhen: 'offThesis' },
 ];
+
+export function getFreeVsPro(flags: ProVisibilityFlags = readVisibilityFlags()): typeof FREE_VS_PRO {
+  return FREE_VS_PRO.filter(r => isProVisibilitySatisfied(r.visibleWhen, flags));
+}
 
 /** Per-feature copy for ProGate lock screens. */
 export const GATE_COPY: Record<string, { title: string; description: string }> = {
@@ -106,6 +178,7 @@ export const GATE_COPY: Record<string, { title: string; description: string }> =
   // CREATING runways is free forever — it is the acquisition hook for users
   // with no income, and gating it would lock out exactly the cohort the feature
   // exists for. Only the history + leak analysis is Pro.
+  scoreBreakdown: { title: 'Your full score breakdown', description: 'See every pillar behind your statement score — what is dragging it down and the fix for each — with Stash Pro. The headline score stays free.' },
   runwayHistory: { title: 'Your runway history', description: 'Every stretch you have made it through, plus leak analysis — what keeps eating the money, and by how much. With Stash Pro. Creating runways stays free.' },
   nearbyRecommendations: { title: 'Nearby spots in your budget', description: 'Share your location and Atlas finds real places to eat near you — with accurate prices from Google, matched to what you want to spend. With Stash Pro.' },
   // Atlas check-ins. Noticing the repeat shop and ASKING about it is free —

@@ -56,7 +56,7 @@ import { resetAllNudges } from '../../lib/featureNudges';
 import { resetWhatsNew } from '../../lib/whatsNew';
 import { FeatureTourModal } from '../../components/FeatureTourModal';
 import { buildWhatsStashDoesDeck } from '../../lib/whatsStashDoesSlides';
-import { PRO_FEATURES } from '../../lib/proFeatures';
+import { getProFeatures } from '../../lib/proFeatures';
 import { isFeatureAvailable, isFeatureInNav } from '../../lib/featureGates';
 import { ACCOUNT_DELETE_REASONS } from '../../lib/exitSurveyReasons';
 import { recordExitSurvey } from '../../lib/exitSurvey';
@@ -1385,7 +1385,7 @@ export default function Profile() {
                     </Text>
 
                     <View style={styles.proFeatureList}>
-                        {PRO_FEATURES.slice(0, 5).map((feature) => (
+                        {getProFeatures().slice(0, 5).map((feature) => (
                             <View key={feature.key} style={styles.proFeatureItem}>
                                 <View style={styles.proCheckCircle}>
                                     <Check size={14} color="#10B981" strokeWidth={3} />
