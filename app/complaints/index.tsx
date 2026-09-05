@@ -36,6 +36,8 @@ import {
 import type { ComplaintRow } from '../../lib/complaintService';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { useCurrency } from '../../context/CurrencyContext';
+import FeatureUnavailable from '../../components/FeatureUnavailable';
+import { isFeatureAvailable } from '../../lib/featureGates';
 
 const ACCENT = '#7C3AED';
 
@@ -69,7 +71,7 @@ function formatDate(iso: string): string {
   }
 }
 
-export default function ComplaintsIndexScreen() {
+function ComplaintsIndexScreenInner() {
   const router = useRouter();
   const { currencySymbol } = useCurrency();
 
@@ -450,3 +452,9 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
 });
+
+
+export default function ComplaintsIndexScreen() {
+    if (!isFeatureAvailable('complaints')) return <FeatureUnavailable />;
+    return <ComplaintsIndexScreenInner />;
+}

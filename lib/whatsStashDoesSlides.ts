@@ -19,6 +19,7 @@
  */
 
 import { Flame, PhoneCall, Shield, ShoppingBag, Sparkles, Timer, Users } from 'lucide-react-native';
+import { isFeatureAvailable, isFeatureInNav } from './featureGates';
 import { isPromoWindowActive } from './promo';
 import type { WhatsNewSlide } from './whatsNew208Slides';
 
@@ -105,7 +106,12 @@ export function buildWhatsStashDoesSlides(opts?: { includeFreeCall?: boolean }):
         },
     ];
 
-    return slides;
+    // Cut-to-the-spine gates: never advertise a feature the CTA can't reach.
+    return slides.filter((s) => {
+        if (s.id === 'wsd_family_chores') return isFeatureInNav('family');
+        if (s.id === 'wsd_credit_health') return isFeatureAvailable('creditHealth');
+        return true;
+    });
 }
 
 export function buildWhatsStashDoesDeck(opts?: { includeFreeCall?: boolean }): WhatsNewSlide[] {

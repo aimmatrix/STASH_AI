@@ -9,6 +9,10 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    "Banks · bills · payments · rules": "البنوك · الفواتير · المدفوعات · القواعد",
+    "This part of Stash is taking a break": "هذا الجزء من Stash في استراحة",
+    "We're focusing on the tools people use most. Nothing you saved has been deleted.": "نركّز على الأدوات التي يستخدمها الناس أكثر. لم يُحذف أي شيء حفظته.",
+    "Back to your money": "العودة إلى أموالك",
     // Coaching style (gentle / balanced / direct) — 2026-09-03
     "Gentle": "لطيف",
     "Balanced": "متوازن",
@@ -2688,6 +2692,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Ask the tax AI assistant — unlock with Stash Pro": "اسأل مساعد الذكاء الاصطناعي الضريبي — افتحه مع Stash Pro",
   },
   "de": {
+    "Banks · bills · payments · rules": "Banken · Rechnungen · Zahlungen · Regeln",
+    "This part of Stash is taking a break": "Dieser Teil von Stash macht gerade Pause",
+    "We're focusing on the tools people use most. Nothing you saved has been deleted.": "Wir konzentrieren uns auf die Tools, die am meisten genutzt werden. Nichts, was du gespeichert hast, wurde gelöscht.",
+    "Back to your money": "Zurück zu deinem Geld",
     // Coaching style (gentle / balanced / direct) — 2026-09-03
     "Gentle": "Sanft",
     "Balanced": "Ausgewogen",
@@ -5372,6 +5380,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Ask the tax AI assistant — unlock with Stash Pro": "Den Steuer-KI-Assistenten fragen — mit Stash Pro freischalten",
   },
   "fr": {
+    "Banks · bills · payments · rules": "Banques · factures · paiements · règles",
+    "This part of Stash is taking a break": "Cette partie de Stash fait une pause",
+    "We're focusing on the tools people use most. Nothing you saved has been deleted.": "On se concentre sur les outils les plus utilisés. Rien de ce que tu as enregistré n'a été supprimé.",
+    "Back to your money": "Retour à ton argent",
     // Coaching style (gentle / balanced / direct) — 2026-09-03
     "Gentle": "Doux",
     "Balanced": "Équilibré",
@@ -8057,6 +8069,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Ask the tax AI assistant — unlock with Stash Pro": "Demander à l’assistant IA fiscal — débloquer avec Stash Pro",
   },
   "es": {
+    "Banks · bills · payments · rules": "Bancos · facturas · pagos · reglas",
+    "This part of Stash is taking a break": "Esta parte de Stash está en pausa",
+    "We're focusing on the tools people use most. Nothing you saved has been deleted.": "Nos centramos en las herramientas que más se usan. No se ha borrado nada de lo que guardaste.",
+    "Back to your money": "Volver a tu dinero",
     // Coaching style (gentle / balanced / direct) — 2026-09-03
     "Gentle": "Suave",
     "Balanced": "Equilibrado",
@@ -10742,6 +10758,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Ask the tax AI assistant — unlock with Stash Pro": "Pregunta al asistente de IA fiscal — desbloquéalo con Stash Pro",
   },
   "it": {
+    "Banks · bills · payments · rules": "Banche · bollette · pagamenti · regole",
+    "This part of Stash is taking a break": "Questa parte di Stash è in pausa",
+    "We're focusing on the tools people use most. Nothing you saved has been deleted.": "Ci concentriamo sugli strumenti più usati. Nulla di ciò che hai salvato è stato cancellato.",
+    "Back to your money": "Torna ai tuoi soldi",
     // Coaching style (gentle / balanced / direct) — 2026-09-03
     "Gentle": "Gentile",
     "Balanced": "Equilibrato",
@@ -13426,6 +13446,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Ask the tax AI assistant — unlock with Stash Pro": "Chiedi all’assistente IA fiscale — sbloccalo con Stash Pro",
   },
   "nl": {
+    "Banks · bills · payments · rules": "Banken · rekeningen · betalingen · regels",
+    "This part of Stash is taking a break": "Dit deel van Stash neemt even pauze",
+    "We're focusing on the tools people use most. Nothing you saved has been deleted.": "We richten ons op de tools die het meest gebruikt worden. Niets wat je hebt opgeslagen is verwijderd.",
+    "Back to your money": "Terug naar je geld",
     // Coaching style (gentle / balanced / direct) — 2026-09-03
     "Gentle": "Zacht",
     "Balanced": "Gebalanceerd",
@@ -16111,6 +16135,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Ask the tax AI assistant — unlock with Stash Pro": "Vraag de belasting-AI-assistent — ontgrendel met Stash Pro",
   },
   "tr": {
+    "Banks · bills · payments · rules": "Bankalar · faturalar · ödemeler · kurallar",
+    "This part of Stash is taking a break": "Stash'in bu bölümü şu an molada",
+    "We're focusing on the tools people use most. Nothing you saved has been deleted.": "En çok kullanılan araçlara odaklanıyoruz. Kaydettiğin hiçbir şey silinmedi.",
+    "Back to your money": "Paranıza geri dön",
     // Coaching style (gentle / balanced / direct) — 2026-09-03
     "Gentle": "Yumuşak",
     "Balanced": "Dengeli",

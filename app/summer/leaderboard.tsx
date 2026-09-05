@@ -25,6 +25,8 @@ import { accent, border, mark, moneyFont, radius, surface, text } from '../../co
 import { isSummerChallengeEnabled } from '../../lib/featureFlags';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { safeGoBack } from '../../lib/navigation';
+import FeatureUnavailable from '../../components/FeatureUnavailable';
+import { isFeatureAvailable } from '../../lib/featureGates';
 import {
     fetchLeaderboard,
     formatShortDate,
@@ -41,7 +43,7 @@ const t = translateUiString;
 const BRONZE = '#d99760';
 const SILVER = '#cbd5e1';
 
-export default function SummerLeaderboardScreen() {
+function SummerLeaderboardScreenInner() {
     const router = useRouter();
     const [board, setBoard] = useState<'solo' | 'squads'>('solo');
     const [scope, setScope] = useState<'week' | 'season'>('week');
@@ -715,3 +717,9 @@ const styles = StyleSheet.create({
     },
     emptyBtnLabel: { color: accent.onAccent, fontSize: 14, fontWeight: '600' },
 });
+
+
+export default function SummerLeaderboardScreen() {
+    if (!isFeatureAvailable('summerChallenge')) return <FeatureUnavailable />;
+    return <SummerLeaderboardScreenInner />;
+}

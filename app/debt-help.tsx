@@ -19,8 +19,10 @@ import { DebtAdviceCard } from '../components/DebtAdviceCard';
 import { useUserRegion } from '../hooks/useUserRegion';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { HOME_ROUTE, safeGoBack } from '../lib/navigation';
+import FeatureUnavailable from '../components/FeatureUnavailable';
+import { isFeatureAvailable } from '../lib/featureGates';
 
-export default function DebtHelpScreen() {
+function DebtHelpScreenInner() {
   const { region } = useUserRegion();
 
   return (
@@ -78,3 +80,9 @@ const styles = StyleSheet.create({
     padding: 20,
   },
 });
+
+
+export default function DebtHelpScreen() {
+    if (!isFeatureAvailable('debtHelp')) return <FeatureUnavailable />;
+    return <DebtHelpScreenInner />;
+}

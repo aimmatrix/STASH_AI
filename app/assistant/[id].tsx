@@ -1,3 +1,4 @@
+import { isFeatureAvailable } from '../../lib/featureGates';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import BottomSheet from '@gorhom/bottom-sheet';
 import { useFocusEffect } from '@react-navigation/native';
@@ -3922,7 +3923,7 @@ export default function Chat() {
                             </Text>
                         </View>
                     ) : null}
-                    {cdata ? (
+                    {cdata && isFeatureAvailable('complaints') ? (
                         <ComplaintCard
                             data={cdata}
                             currencySymbol={context?.currencySymbol ?? '£'}

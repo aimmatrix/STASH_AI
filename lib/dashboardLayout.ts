@@ -34,10 +34,20 @@ function legacyV1StorageKey(userId: string | null): string {
 }
 
 /**
- * The set of all currently registered widget ids — the ordered stack PLUS the
- * pinned widgets. sanitizeHidden validates against this (a pinned widget can be
+ * The set of all currently LIVE widget ids — the ordered stack PLUS the pinned
+ * widgets. sanitizeHidden validates against this (a pinned widget can be
  * hidden), while resolveOrder only ever grows the order from
  * DEFAULT_WIDGET_ORDER, which excludes pinned ids by construction.
+ *
+ * "Cut to the spine" (2026-09-05): ALL_WIDGET_IDS and DEFAULT_WIDGET_ORDER now
+ * exclude retired and fixedHero widgets (see lib/dashboardWidgets.ts), so both
+ * sanitizeHidden and resolveOrder DROP those ids from an already-saved layout —
+ * local AND the remote profiles.dashboard_layout copy, which is run through the
+ * same two functions on read. That is deliberately how existing customised
+ * users inherit the collapse, and it is why DASHBOARD_LAYOUT_VERSION does NOT
+ * need bumping: the saved payload stays valid, it just loses ids that no longer
+ * render. Un-retiring a widget puts it back into both sets, and resolveOrder
+ * splices it into its canonical slot on the next load.
  */
 const REGISTRY_IDS = new Set<DashboardWidgetId>(ALL_WIDGET_IDS);
 

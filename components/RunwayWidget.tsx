@@ -141,7 +141,13 @@ export default function RunwayWidget({ userId }: Props) {
                 <View style={styles.card} testID="runway-widget-empty">
                     <View style={styles.header}>
                         <Timer size={18} color={COLORS.emerald} />
-                        <Text style={styles.title}>{t('runway_empty_title')}</Text>
+                        {/* Students live on termly instalments: the runway's
+                            end date IS the next instalment, so name that
+                            instead of the generic "money that has to last".
+                            Every other income mode keeps the generic line. */}
+                        <Text style={styles.title}>
+                            {incomeMode === 'student' ? t('runway_empty_title_student') : t('runway_empty_title')}
+                        </Text>
                     </View>
                     <Text style={styles.body}>{t('runway_empty_body')}</Text>
                     <Pressable style={styles.cta} onPress={openSetup} testID="runway-empty-cta">
@@ -189,12 +195,16 @@ export default function RunwayWidget({ userId }: Props) {
                 style={styles.card}
                 onPress={openDetail}
                 accessibilityRole="button"
-                accessibilityLabel={`${t('runway_widget_title')}. ${money(state.todaySafeToSpend)} ${t('runway_today_label')}. ${state.daysLeft} ${daysLabel}.`}
+                accessibilityLabel={`${t('runway_hero_title')}. ${money(state.todaySafeToSpend)} ${t('runway_today_label')}. ${state.daysLeft} ${daysLabel}.`}
                 testID="runway-widget-active"
             >
                 <View style={styles.header}>
                     <Timer size={18} color={COLORS.emerald} />
-                    <Text style={styles.title}>{t('runway_widget_title')}</Text>
+                    {/* Flagship hero copy: the card is the dashboard's one
+                        number now, so it says what the number IS. The pill,
+                        the /runway screen and the setup sheet keep the
+                        action-shaped runway_widget_title. */}
+                    <Text style={styles.title}>{t('runway_hero_title')}</Text>
                     {state.runway.reason ? (
                         <Text style={styles.reason} numberOfLines={1} translate={false}>
                             {state.runway.reason}

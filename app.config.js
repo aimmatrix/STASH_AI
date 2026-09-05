@@ -83,6 +83,13 @@ module.exports = {
       // the server's summer_config.active row is the other half. Dev builds
       // force it on via isSummerChallengeEnabled().
       summerChallenge: false,
+      // Cut-to-the-spine pass (2026-09-05). Off-thesis set (tax, complaints,
+      // credit health, family, summer challenge, debt help) hidden everywhere
+      // while false — NOT forced on in dev. See lib/featureGates.ts.
+      offThesisFeatures: false,
+      // Second tier: split bill, pots, money personality, auto-save, get money
+      // drop out of navigation only; deep links still work.
+      unprovenNav: false,
       // Back-to-school MacBook Neo giveaway (docs/GIVEAWAY_BTS_2026.md). OFF
       // until greenlit; the server's giveaway_config.active row is the other
       // half of the launch switch. Dev builds force it on via isGiveawayEnabled().

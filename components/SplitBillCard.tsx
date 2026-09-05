@@ -12,6 +12,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
+import { isFeatureInNav } from '../lib/featureGates';
 import { Text } from './Text';
 import { useRouter } from 'expo-router';
 import { ChevronRight, HandCoins, Receipt } from 'lucide-react-native';
@@ -138,6 +139,10 @@ function SplitBillCardBase({ userId, currencyCode }: Props) {
             },
         );
     }, [people, rates, currencyCode, showAmounts]);
+
+    // Out of nav (lib/featureGates) ⇒ only show when there is live exposure —
+    // never hide money a user can see nowhere else (mirrors the pots rule).
+    if (!isFeatureInNav('splitBill') && bills.length === 0) return null;
 
     return (
         <Pressable

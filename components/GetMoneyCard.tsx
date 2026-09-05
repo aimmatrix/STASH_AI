@@ -9,6 +9,7 @@ import { useTranslation } from '../context/LanguageContext';
 import { useIncomeMode } from '../hooks/useIncomeMode';
 import { effectiveIncomeMode } from '../lib/incomeMode';
 import { NUDGE_KEYS, hasSeenNudge, markNudgeSeen } from '../lib/featureNudges';
+import { isFeatureInNav } from '../lib/featureGates';
 
 const COLORS = {
     surface: '#111827',
@@ -69,7 +70,9 @@ export default function GetMoneyCard({ userId }: Props) {
         router.push('/get-money?source=dashboard');
     }, [userId]);
 
-    if (loading || !eligible || dismissed !== false) return null;
+    // Cut-to-the-spine: unproven, so no nudge in navigation. The route and
+    // the deep link still work for anyone who already uses it.
+    if (!isFeatureInNav('getMoney') || loading || !eligible || dismissed !== false) return null;
 
     return (
         <View style={styles.card} testID="get-money-card">

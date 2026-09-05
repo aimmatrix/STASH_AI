@@ -23,6 +23,8 @@ import * as Sharing from 'expo-sharing';
 import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
 import { ScanOverlay } from '../../components/summer/ScanOverlay';
+import FeatureUnavailable from '../../components/FeatureUnavailable';
+import { isFeatureAvailable } from '../../lib/featureGates';
 import {
     CARD_EXPORT_HEIGHT,
     CARD_EXPORT_WIDTH,
@@ -63,7 +65,7 @@ type Phase =
     | { name: 'share'; verdict: SummerSubmitResponse }
     | { name: 'error'; message: string };
 
-export default function SummerResultScreen() {
+function SummerResultScreenInner() {
     const router = useRouter();
     const params = useLocalSearchParams<ResultParams>();
     const [phase, setPhase] = useState<Phase>({ name: 'checking' });
@@ -527,3 +529,9 @@ const styles = StyleSheet.create({
     },
     errorText: { color: '#ef4444', fontSize: 12, lineHeight: 17 },
 });
+
+
+export default function SummerResultScreen() {
+    if (!isFeatureAvailable('summerChallenge')) return <FeatureUnavailable />;
+    return <SummerResultScreenInner />;
+}

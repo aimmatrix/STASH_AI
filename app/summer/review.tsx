@@ -20,6 +20,8 @@ import { accent, border, moneyFont, radius, surface, text } from '../../constant
 import { isSummerChallengeEnabled } from '../../lib/featureFlags';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { safeGoBack } from '../../lib/navigation';
+import FeatureUnavailable from '../../components/FeatureUnavailable';
+import { isFeatureAvailable } from '../../lib/featureGates';
 import {
     fetchReviewQueue,
     resolveReview,
@@ -28,7 +30,7 @@ import {
 
 const t = translateUiString;
 
-export default function SummerReviewScreen() {
+function SummerReviewScreenInner() {
     const [items, setItems] = useState<ReviewItem[]>([]);
     const [flaggedTotal, setFlaggedTotal] = useState(0);
     const [loading, setLoading] = useState(true);
@@ -257,3 +259,9 @@ const styles = StyleSheet.create({
     },
     errorText: { color: '#ef4444', fontSize: 12 },
 });
+
+
+export default function SummerReviewScreen() {
+    if (!isFeatureAvailable('summerChallenge')) return <FeatureUnavailable />;
+    return <SummerReviewScreenInner />;
+}

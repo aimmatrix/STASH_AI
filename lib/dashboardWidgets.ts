@@ -84,6 +84,32 @@ export interface DashboardWidgetMeta {
    * show/hide group.
    */
   pinnedSection?: boolean;
+  /**
+   * "Cut to the spine" (2026-09-05). true => this widget is RETIRED: it stays
+   * in the registry and in the DashboardWidgetId union (so nothing else in the
+   * codebase breaks, and a saved layout referencing it is merely cleaned up
+   * rather than treated as corrupt), but it is excluded from EVERY derived
+   * list — the default order, the full id set, the pinned group, the
+   * income-centric list, and the default-hidden set. resolveOrder() and
+   * sanitizeHidden() therefore DROP it out of saved local AND remote layouts,
+   * which is how an already-customised user gets the collapse without a
+   * DASHBOARD_LAYOUT_VERSION bump.
+   *
+   * Retired is HIDDEN, not deleted. Nothing here has been proven unused — it
+   * has been judged off-thesis for the dashboard's one flagship number
+   * (runway). Bring any of these back by deleting the flag once PostHog shows
+   * real usage over a fair sample: >=300 MAU and >=8 weeks of feature-stamped
+   * events. Do not delete the code before that evidence exists.
+   */
+  retired?: true;
+  /**
+   * true => the widget renders at a FIXED spot outside the customisable stack
+   * and cannot be hidden or reordered (today: runway, the flagship hero card
+   * directly under the balance header). Like `retired` it is excluded from
+   * every derived list, so a stale saved layout naming it is cleaned up; it
+   * differs only in intent — fixed is promoted, retired is demoted.
+   */
+  fixedHero?: true;
 }
 
 /**
@@ -101,6 +127,7 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
   },
   {
     id: 'runway',
+    fixedHero: true,
     title: 'Make your money last',
     description: 'A daily number for a fixed pot of money that has to last until a date.',
     icon: Timer,
@@ -164,6 +191,7 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
   },
   {
     id: 'getMoney',
+    retired: true,
     title: 'Get money in',
     description: 'Ideas for bringing money in — selling, student support, and side hustles.',
     icon: HandCoins,
@@ -173,6 +201,7 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
   },
   {
     id: 'creditCard',
+    retired: true,
     title: 'Credit cards',
     description: 'Overview of your credit card balances, limits, and utilisation.',
     icon: CreditCard,
@@ -194,6 +223,7 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
   },
   {
     id: 'solonFlags',
+    retired: true,
     title: 'Spending guard',
     description: 'Solon-detected unusual charges and spending anomalies to review.',
     icon: ShieldAlert,
@@ -201,6 +231,7 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
   },
   {
     id: 'atlasCheckins',
+    retired: true,
     title: 'Atlas check-ins',
     description: 'Recurring merchant patterns Atlas spotted and wants to check in on.',
     icon: Repeat,
@@ -208,6 +239,7 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
   },
   {
     id: 'taxCard',
+    retired: true,
     title: 'Tax estimate',
     description: 'Real-time estimate of your self-assessment tax based on income and expenses.',
     icon: Landmark,
@@ -222,6 +254,7 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
   },
   {
     id: 'monthlyReview',
+    retired: true,
     title: 'Monthly review',
     description: 'End-of-month money in, spend, and net savings summary.',
     icon: CalendarDays,
@@ -232,6 +265,7 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
   },
   {
     id: 'cashflow',
+    retired: true,
     title: 'Cashflow',
     description: 'Pay-cycle cashflow forecast so you can see what\'s coming before it hits.',
     icon: TrendingUp,
@@ -240,6 +274,7 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
   },
   {
     id: 'netWorth',
+    retired: true,
     title: 'What you have',
     description: 'Accounts minus cards, in one number.',
     icon: Gem,
@@ -248,6 +283,7 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
   },
   {
     id: 'family',
+    retired: true,
     title: 'Family',
     description: 'Chores, money requests, and spending monitoring for linked family members.',
     icon: Users,
@@ -260,9 +296,26 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
   },
 ];
 
+/**
+ * "Cut to the spine" (2026-09-05) — the single predicate every derived list
+ * below filters on.
+ *
+ * A widget is LIVE unless it is retired (demoted, hidden pending PostHog
+ * evidence — see DashboardWidgetMeta.retired) or fixedHero (promoted out of
+ * the customisable stack — see DashboardWidgetMeta.fixedHero). Both stay in
+ * DASHBOARD_WIDGETS and in the DashboardWidgetId union; they simply never
+ * appear in an order, a hidden set, the pinned group, or the customize modal.
+ * Because ALL_WIDGET_IDS and DEFAULT_WIDGET_ORDER are what lib/dashboardLayout
+ * validates against, sanitizeHidden()/resolveOrder() drop these ids out of
+ * already-saved local AND remote layouts with no storage-version bump.
+ */
+export function isLiveWidget(w: DashboardWidgetMeta): boolean {
+  return w.retired !== true && w.fixedHero !== true;
+}
+
 /** Widgets rendered at a fixed spot on the dashboard — hideable, never ordered. */
 export const PINNED_WIDGET_IDS: DashboardWidgetId[] = DASHBOARD_WIDGETS
-  .filter((w) => w.pinnedSection === true)
+  .filter((w) => isLiveWidget(w) && w.pinnedSection === true)
   .map((w) => w.id);
 
 /**
@@ -273,25 +326,33 @@ export const PINNED_WIDGET_IDS: DashboardWidgetId[] = DASHBOARD_WIDGETS
  * Pinned widgets are deliberately absent: they have no position to order.
  */
 export const DEFAULT_WIDGET_ORDER: DashboardWidgetId[] = DASHBOARD_WIDGETS
-  .filter((w) => w.pinnedSection !== true)
+  .filter((w) => isLiveWidget(w) && w.pinnedSection !== true)
   .map((w) => w.id);
 
 /** Every registered id — ordered stack + pinned. Used to validate stored ids. */
-export const ALL_WIDGET_IDS: DashboardWidgetId[] = DASHBOARD_WIDGETS.map((w) => w.id);
+export const ALL_WIDGET_IDS: DashboardWidgetId[] = DASHBOARD_WIDGETS
+  .filter(isLiveWidget)
+  .map((w) => w.id);
 
 /**
  * Widgets that lead the dashboard for a non-salary user, in this order.
  *
- * The fixed hero above the widget stack already shows balance + safe-to-spend,
- * and the "Your money" grid below it ends on the money-score tile and the
- * spending cards — so the mode-aware job here is to put the two income-agnostic
- * answers ("what can I spend out of this pot today" and "what am I saving for")
- * directly under the balance, ahead of everything paycheck-shaped.
+ * The fixed hero above the widget stack shows balance + safe-to-spend and, as
+ * of the 2026-09-05 spine pass, the runway card ("days of money left") pinned
+ * directly beneath it for EVERY income mode. Runway is therefore no longer
+ * listed here — it is always first, for everyone, and is not orderable at all
+ * (fixedHero). What is left for the mode-aware pass is the second
+ * income-agnostic answer, "what am I saving for".
  *
  * Net visible sequence for a non-salary user:
- *   balance (hero) → runway → top goal → … → money score tile → spending grid.
+ *   balance (hero) → runway (fixed) → top goal → … → spending grid.
+ *
+ * Filtered against DEFAULT_WIDGET_ORDER so a retired/fixed id can never
+ * reappear here by accident.
  */
-export const NON_SALARY_LEAD_WIDGETS: DashboardWidgetId[] = ['runway', 'topGoal'];
+export const NON_SALARY_LEAD_WIDGETS: DashboardWidgetId[] = (
+  ['topGoal'] as DashboardWidgetId[]
+).filter((id) => DEFAULT_WIDGET_ORDER.includes(id));
 
 /**
  * Widgets whose whole premise is a recurring paycheck. Audited against the
@@ -311,12 +372,15 @@ export const NON_SALARY_LEAD_WIDGETS: DashboardWidgetId[] = ['runway', 'topGoal'
  * For non-salary modes these sink to the bottom of the order; for mode `none`
  * — where there is no income at all to summarise or tax — they are also hidden
  * by default.
+ *
+ * As of the 2026-09-05 spine pass all three are RETIRED, so this list filters
+ * down to empty and the sink/hide passes are no-ops. It is kept (rather than
+ * deleted) so that un-retiring any of them restores the mode-aware handling
+ * automatically, and so a future income-shaped widget has a home.
  */
-export const INCOME_CENTRIC_WIDGETS: DashboardWidgetId[] = [
-  'cashflow',
-  'taxCard',
-  'monthlyReview',
-];
+export const INCOME_CENTRIC_WIDGETS: DashboardWidgetId[] = (
+  ['cashflow', 'taxCard', 'monthlyReview'] as DashboardWidgetId[]
+).filter((id) => DEFAULT_WIDGET_ORDER.includes(id));
 
 /**
  * The default order for a given income mode.
@@ -359,7 +423,9 @@ export function defaultWidgetOrderForIncomeMode(
 export function defaultHiddenWidgetsForIncomeMode(
   mode: IncomeMode | null | undefined,
 ): DashboardWidgetId[] {
-  const base = DASHBOARD_WIDGETS.filter((w) => w.defaultHidden === true).map((w) => w.id);
+  const base = DASHBOARD_WIDGETS
+    .filter((w) => isLiveWidget(w) && w.defaultHidden === true)
+    .map((w) => w.id);
   if (effectiveIncomeMode(mode) !== 'none') return base;
   const seen = new Set(base);
   for (const id of INCOME_CENTRIC_WIDGETS) seen.add(id);

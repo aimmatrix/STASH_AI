@@ -64,7 +64,11 @@ jest.mock('react-native-svg', () => {
     return { __esModule: true, default: View, Circle: View, Defs: View, RadialGradient: View, Stop: View };
 });
 
-jest.mock('../lib/featureFlags', () => ({ isSummerChallengeEnabled: () => true }));
+jest.mock('../lib/featureFlags', () => ({
+    isSummerChallengeEnabled: () => true,
+    areOffThesisFeaturesEnabled: () => true,
+    isUnprovenNavEnabled: () => true,
+}));
 jest.mock('../lib/referral', () => ({ shareSummerInvite: jest.fn() }));
 jest.mock('expo-file-system/legacy', () => ({
     readAsStringAsync: jest.fn(),

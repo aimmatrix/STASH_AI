@@ -67,6 +67,19 @@ interface FeatureFlags {
      *  (giveaway_config.active), so launch takes this flag AND the config row.
      *  `isGiveawayEnabled()` forces it on in __DEV__ for the simulator. */
     giveaway: boolean;
+    /** "Cut to the spine" (2026-09-05, memory project_focus_cut_to_spine).
+     *  Off-thesis surfaces — tax, complaints, credit health, family,
+     *  summer challenge, debt help — are HIDDEN everywhere (nav, dashboard,
+     *  profile, and their own routes render FeatureUnavailable) while this is
+     *  false. Deliberately NOT forced on in __DEV__: the simulator must show
+     *  what users see. Flip here to bring the set back. See lib/featureGates.ts. */
+    offThesisFeatures: boolean;
+    /** Same pass, second tier: on-thesis but unproven at current volume —
+     *  split bill, pots, money personality, auto-save, get money. Hidden from
+     *  navigation only; routes stay reachable by deep link so existing users
+     *  keep what they set up. Deletion waits for ≥300 MAU / 8 weeks of
+     *  feature-stamped events. */
+    unprovenNav: boolean;
 }
 
 const DEFAULT_FLAGS: FeatureFlags = {
@@ -78,6 +91,8 @@ const DEFAULT_FLAGS: FeatureFlags = {
     deferOnboardingPaywall: true,
     summerChallenge: false,
     giveaway: false,
+    offThesisFeatures: false,
+    unprovenNav: false,
 };
 
 function readRaw(): Partial<FeatureFlags> {
@@ -100,6 +115,9 @@ function resolve(): FeatureFlags {
         summerChallenge:
             typeof raw.summerChallenge === 'boolean' ? raw.summerChallenge : DEFAULT_FLAGS.summerChallenge,
         giveaway: typeof raw.giveaway === 'boolean' ? raw.giveaway : DEFAULT_FLAGS.giveaway,
+        offThesisFeatures:
+            typeof raw.offThesisFeatures === 'boolean' ? raw.offThesisFeatures : DEFAULT_FLAGS.offThesisFeatures,
+        unprovenNav: typeof raw.unprovenNav === 'boolean' ? raw.unprovenNav : DEFAULT_FLAGS.unprovenNav,
     };
 }
 
@@ -150,6 +168,8 @@ export function isPlaidEnabled(): boolean {
 // Forced on in dev so the challenge flow is reachable in the simulator without
 // an OTA flag flip; honours the OTA flag in production.
 export function isSummerChallengeEnabled(): boolean {
+    // Off-thesis gate wins even in dev (cut-to-the-spine pass, 2026-09-05).
+    if (!FLAGS.offThesisFeatures) return false;
     return FLAGS.summerChallenge || __DEV__;
 }
 
@@ -161,4 +181,14 @@ export function isGiveawayEnabled(): boolean {
 
 export function getAllFlags(): Readonly<FeatureFlags> {
     return FLAGS;
+}
+
+// ── Cut to the spine (2026-09-05) ─────────────────────────────────────────────
+// Raw readers for lib/featureGates.ts. Prefer isFeatureAvailable()/isFeatureInNav()
+// there over calling these directly.
+export function areOffThesisFeaturesEnabled(): boolean {
+    return FLAGS.offThesisFeatures;
+}
+export function isUnprovenNavEnabled(): boolean {
+    return FLAGS.unprovenNav;
 }

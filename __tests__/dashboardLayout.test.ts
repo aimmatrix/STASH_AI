@@ -9,7 +9,7 @@
 jest.mock('../lib/supabase', () => ({ supabase: {} }));
 
 import { defaultLayout, resolveOrder, sanitizeHidden } from '../lib/dashboardLayout';
-import { DEFAULT_WIDGET_ORDER } from '../lib/dashboardWidgets';
+import { DASHBOARD_WIDGETS, DEFAULT_WIDGET_ORDER } from '../lib/dashboardWidgets';
 import type { DashboardWidgetId } from '../lib/dashboardWidgets';
 
 // ── resolveOrder ──────────────────────────────────────────────────────────────
@@ -44,7 +44,7 @@ describe('resolveOrder', () => {
 
   it('appends missing registry ids that are absent from saved order', () => {
     // Give only 3 ids from the beginning of the canon list
-    const partial: DashboardWidgetId[] = ['aiWhisper', 'firstWins', 'creditCard'];
+    const partial: DashboardWidgetId[] = ['aiWhisper', 'firstWins', 'categoryBudgets'];
     const result = resolveOrder(partial);
     // Must contain every known id exactly once
     expect(result.length).toBe(DEFAULT_WIDGET_ORDER.length);
@@ -55,7 +55,7 @@ describe('resolveOrder', () => {
     // widgets may be inserted between them at their canonical position).
     expect(result[0]).toBe('aiWhisper');
     expect(result.indexOf('aiWhisper')).toBeLessThan(result.indexOf('firstWins'));
-    expect(result.indexOf('firstWins')).toBeLessThan(result.indexOf('creditCard'));
+    expect(result.indexOf('firstWins')).toBeLessThan(result.indexOf('categoryBudgets'));
   });
 
   it('appends a single missing id in its canonical relative position', () => {
@@ -73,18 +73,18 @@ describe('resolveOrder', () => {
 
   it('removes duplicates, keeping the first occurrence', () => {
     const withDupes = [
-      'cashflow',
+      'categoryBudgets',
       'aiWhisper',
       'aiWhisper', // duplicate
       'topGoal',
-      'cashflow',  // duplicate
+      'categoryBudgets',  // duplicate
     ] as DashboardWidgetId[];
     const result = resolveOrder(withDupes);
     // No duplicates
     const unique = new Set(result);
     expect(unique.size).toBe(result.length);
-    // cashflow appears first, then aiWhisper, then topGoal (in first-occurrence order)
-    expect(result.indexOf('cashflow')).toBeLessThan(result.indexOf('aiWhisper'));
+    // categoryBudgets appears first, then aiWhisper, then topGoal (first-occurrence order)
+    expect(result.indexOf('categoryBudgets')).toBeLessThan(result.indexOf('aiWhisper'));
     expect(result.indexOf('aiWhisper')).toBeLessThan(result.indexOf('topGoal'));
   });
 
@@ -93,18 +93,29 @@ describe('resolveOrder', () => {
     expect(result).toEqual(DEFAULT_WIDGET_ORDER);
   });
 
-  // Canonical head of the default order (as of 2026-08-11): aiWhisper →
-  // runway → solonCall. Runway leads because it's the student/no-income hook
-  // and 'unset' income mode resolves to salary; resolveOrder must produce this
-  // for fresh users (empty saved order), and legacy users whose saved order
-  // predates a widget must get it spliced into its canonical slot, not
-  // appended to the bottom of their dashboard.
-  it('leads with aiWhisper → runway → solonCall for an empty saved order', () => {
+  // Canonical head of the default order after the 2026-09-05 spine pass:
+  // aiWhisper → solonCall. Runway used to sit between them; it is now the
+  // FIXED hero card rendered directly under the balance header for every
+  // income mode (fixedHero in lib/dashboardWidgets), so it is not orderable
+  // and must never appear in a resolved order.
+  it('leads with aiWhisper → solonCall for an empty saved order, with no runway', () => {
     const result = resolveOrder([]);
     const aiIdx = result.indexOf('aiWhisper');
     expect(aiIdx).toBeGreaterThanOrEqual(0);
-    expect(result.indexOf('runway')).toBe(aiIdx + 1);
-    expect(result.indexOf('solonCall')).toBe(aiIdx + 2);
+    expect(result.indexOf('solonCall')).toBe(aiIdx + 1);
+    expect(result).not.toContain('runway');
+  });
+
+  // The whole point of the spine pass: an ALREADY-CUSTOMISED user gets the
+  // collapse with no DASHBOARD_LAYOUT_VERSION bump, because resolveOrder
+  // treats a retired id exactly like an unknown one.
+  it('drops retired ids from a saved order', () => {
+    const retired = DASHBOARD_WIDGETS.filter((w) => w.retired === true).map((w) => w.id);
+    expect(retired.length).toBeGreaterThan(0);
+    const saved = [...retired, ...DEFAULT_WIDGET_ORDER] as DashboardWidgetId[];
+    const result = resolveOrder(saved);
+    for (const id of retired) expect(result).not.toContain(id);
+    expect(result).toEqual(DEFAULT_WIDGET_ORDER);
   });
 
   it('inserts solonCall into its canonical slot for a legacy saved order missing it', () => {
@@ -116,10 +127,10 @@ describe('resolveOrder', () => {
     expect(legacy).not.toContain('solonCall');
 
     const result = resolveOrder(legacy);
-    const runwayIdx = result.indexOf('runway');
+    const aiIdx = result.indexOf('aiWhisper');
     const solonIdx = result.indexOf('solonCall');
-    // Reappears in its canonical slot directly after runway, not appended.
-    expect(solonIdx).toBe(runwayIdx + 1);
+    // Reappears in its canonical slot directly after aiWhisper, not appended.
+    expect(solonIdx).toBe(aiIdx + 1);
     expect(result.length).toBe(DEFAULT_WIDGET_ORDER.length);
   });
 });
@@ -128,25 +139,25 @@ describe('resolveOrder', () => {
 
 describe('sanitizeHidden', () => {
   it('passes through valid hidden ids unchanged', () => {
-    const input: DashboardWidgetId[] = ['cashflow', 'netWorth', 'categoryBudgets'];
+    const input: DashboardWidgetId[] = ['categoryBudgets', 'topGoal', 'firstWins'];
     const result = sanitizeHidden(input);
     expect(result).toEqual(input);
   });
 
   it('drops ids not in the registry', () => {
     const input = [
-      'cashflow',
+      'categoryBudgets',
       'ghostWidget' as DashboardWidgetId,
-      'netWorth',
+      'topGoal',
     ] as DashboardWidgetId[];
     const result = sanitizeHidden(input);
-    expect(result).toEqual(['cashflow', 'netWorth']);
+    expect(result).toEqual(['categoryBudgets', 'topGoal']);
   });
 
   it('deduplicates ids', () => {
-    const input: DashboardWidgetId[] = ['cashflow', 'cashflow', 'netWorth'];
+    const input: DashboardWidgetId[] = ['categoryBudgets', 'categoryBudgets', 'topGoal'];
     const result = sanitizeHidden(input);
-    expect(result).toEqual(['cashflow', 'netWorth']);
+    expect(result).toEqual(['categoryBudgets', 'topGoal']);
   });
 
   it('returns an empty array for empty input', () => {
@@ -156,6 +167,17 @@ describe('sanitizeHidden', () => {
   it('returns an empty array when all ids are unknown', () => {
     const input = ['oldWidget1', 'oldWidget2'] as unknown as DashboardWidgetId[];
     expect(sanitizeHidden(input)).toEqual([]);
+  });
+
+  it('drops retired ids from a saved hidden set', () => {
+    const retired = DASHBOARD_WIDGETS.filter((w) => w.retired === true).map((w) => w.id);
+    expect(retired.length).toBeGreaterThan(0);
+    expect(sanitizeHidden([...retired, 'categoryBudgets'] as DashboardWidgetId[]))
+      .toEqual(['categoryBudgets']);
+  });
+
+  it('drops the fixed-hero runway id — it can never be hidden', () => {
+    expect(sanitizeHidden(['runway'] as DashboardWidgetId[])).toEqual([]);
   });
 });
 
@@ -167,15 +189,19 @@ describe('defaultLayout', () => {
     expect(layout.order).toEqual(DEFAULT_WIDGET_ORDER);
   });
 
+  // Runway is the fixed hero card now, rendered unconditionally under the
+  // balance header — it must not be in the orderable stack at all.
+  it('never puts runway in the default order', () => {
+    expect(DEFAULT_WIDGET_ORDER).not.toContain('runway');
+    expect(defaultLayout().order).not.toContain('runway');
+  });
+
   it('hides exactly the widgets that have defaultHidden === true', () => {
     const layout = defaultLayout();
-    const expectedHidden: DashboardWidgetId[] = [
-      'taxCard',
-      'categoryBudgets',
-      'monthlyReview',
-      'cashflow',
-      'netWorth',
-    ];
+    // taxCard / monthlyReview / cashflow / netWorth were all RETIRED by the
+    // 2026-09-05 spine pass, so they are out of every derived list including
+    // this one. categoryBudgets is the only defaultHidden widget left.
+    const expectedHidden: DashboardWidgetId[] = ['categoryBudgets'];
     // Sort both for stable comparison
     expect([...layout.hidden].sort()).toEqual([...expectedHidden].sort());
   });
@@ -185,10 +211,9 @@ describe('defaultLayout', () => {
     const shouldBeVisible: DashboardWidgetId[] = [
       'aiWhisper',
       'firstWins',
-      'creditCard',
       'reviewTransactions',
       'topGoal',
-      'solonFlags',
+      'solonCall',
     ];
     for (const id of shouldBeVisible) {
       expect(layout.hidden).not.toContain(id);

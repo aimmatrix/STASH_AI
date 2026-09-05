@@ -20,6 +20,8 @@ import { isSummerChallengeEnabled } from '../../lib/featureFlags';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { safeGoBack } from '../../lib/navigation';
 import { useFriends } from '../../hooks/useFriends';
+import FeatureUnavailable from '../../components/FeatureUnavailable';
+import { isFeatureAvailable } from '../../lib/featureGates';
 import {
     acceptSquadInvite,
     createSquad,
@@ -32,7 +34,7 @@ import {
 
 const t = translateUiString;
 
-export default function SummerSquadScreen() {
+function SummerSquadScreenInner() {
     const { data: friendsOverview } = useFriends();
     const [state, setState] = useState<SquadState | null>(null);
     const [loading, setLoading] = useState(true);
@@ -338,3 +340,9 @@ const styles = StyleSheet.create({
     leaveLabel: { color: '#ef4444', fontSize: 12.5, fontWeight: '600' },
     note: { color: mark.subscription, fontSize: 12, textAlign: 'center', marginTop: 10 },
 });
+
+
+export default function SummerSquadScreen() {
+    if (!isFeatureAvailable('summerChallenge')) return <FeatureUnavailable />;
+    return <SummerSquadScreenInner />;
+}

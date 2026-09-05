@@ -29,6 +29,8 @@ import { isSummerChallengeEnabled } from '../../lib/featureFlags';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { shareSummerInvite } from '../../lib/referral';
 import { safeGoBack } from '../../lib/navigation';
+import FeatureUnavailable from '../../components/FeatureUnavailable';
+import { isFeatureAvailable } from '../../lib/featureGates';
 import {
     claimSummerTask,
     fetchLeaderboard,
@@ -48,7 +50,7 @@ interface RankInfo {
     total: number | null;
 }
 
-export default function SummerHubScreen() {
+function SummerHubScreenInner() {
     const router = useRouter();
     const [state, setState] = useState<SummerDayResponse | null>(null);
     const [ranks, setRanks] = useState<{ week: RankInfo | null; season: RankInfo | null }>({
@@ -764,3 +766,9 @@ const styles = StyleSheet.create({
     },
     errorText: { color: '#ef4444', fontSize: 12 },
 });
+
+
+export default function SummerHubScreen() {
+    if (!isFeatureAvailable('summerChallenge')) return <FeatureUnavailable />;
+    return <SummerHubScreenInner />;
+}

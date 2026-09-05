@@ -45,8 +45,9 @@ export const FriendActionSheet = forwardRef<
     {
         copy: FriendActionCopy;
         onShareGoal: (friend: FriendRowData) => void;
-        onSplitBill: (friend: FriendRowData) => void;
-        onAddFamily: (friend: FriendRowData) => void;
+        // Null when the feature is gated out of navigation (see lib/featureGates).
+        onSplitBill: ((friend: FriendRowData) => void) | null;
+        onAddFamily: ((friend: FriendRowData) => void) | null;
         onRemove: (friend: FriendRowData) => void;
     }
 >(function FriendActionSheet({ copy, onShareGoal, onSplitBill, onAddFamily, onRemove }, ref) {
@@ -124,16 +125,20 @@ export const FriendActionSheet = forwardRef<
                     icon={<Target size={21} color={F.textSecondary} strokeWidth={1.8} />}
                     onPress={() => run(onShareGoal)}
                 />
-                <ActionItem
-                    label={copy.splitBill}
-                    icon={<DollarSign size={21} color={F.textSecondary} strokeWidth={1.8} />}
-                    onPress={() => run(onSplitBill)}
-                />
-                <ActionItem
-                    label={copy.addFamily}
-                    icon={<Users size={21} color={F.textSecondary} strokeWidth={1.8} />}
-                    onPress={() => run(onAddFamily)}
-                />
+                {onSplitBill ? (
+                    <ActionItem
+                        label={copy.splitBill}
+                        icon={<DollarSign size={21} color={F.textSecondary} strokeWidth={1.8} />}
+                        onPress={() => run(onSplitBill)}
+                    />
+                ) : null}
+                {onAddFamily ? (
+                    <ActionItem
+                        label={copy.addFamily}
+                        icon={<Users size={21} color={F.textSecondary} strokeWidth={1.8} />}
+                        onPress={() => run(onAddFamily)}
+                    />
+                ) : null}
 
                 <View style={styles.divider} />
 

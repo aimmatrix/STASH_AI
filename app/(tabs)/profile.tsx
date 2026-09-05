@@ -57,6 +57,7 @@ import { resetWhatsNew } from '../../lib/whatsNew';
 import { FeatureTourModal } from '../../components/FeatureTourModal';
 import { buildWhatsStashDoesDeck } from '../../lib/whatsStashDoesSlides';
 import { PRO_FEATURES } from '../../lib/proFeatures';
+import { isFeatureAvailable, isFeatureInNav } from '../../lib/featureGates';
 import { ACCOUNT_DELETE_REASONS } from '../../lib/exitSurveyReasons';
 import { recordExitSurvey } from '../../lib/exitSurvey';
 import { useAuth } from '../../context/AuthContext';
@@ -1503,20 +1504,22 @@ export default function Profile() {
                     {/* "Get money in" hub — the inflow side. The dashboard card
                         only appears for non-salary modes and is dismissible, so
                         this is the permanent entry point for everyone. */}
-                    <View style={styles.inputGroup}>
-                        <Text style={styles.label}>{t('get_money_profile_row')}</Text>
-                        <Pressable
-                            style={styles.dropdown}
-                            onPress={() => router.push('/get-money?source=profile')}
-                            accessible={true}
-                            accessibilityRole="button"
-                            accessibilityLabel={t('get_money_profile_row')}
-                            testID="get-money-row"
-                        >
-                            <Text style={styles.dropdownText}>{t('get_money_profile_desc')}</Text>
-                            <ChevronDown size={20} color="#9CA3AF" />
-                        </Pressable>
-                    </View>
+                    {isFeatureInNav('getMoney') && (
+                        <View style={styles.inputGroup}>
+                            <Text style={styles.label}>{t('get_money_profile_row')}</Text>
+                            <Pressable
+                                style={styles.dropdown}
+                                onPress={() => router.push('/get-money?source=profile')}
+                                accessible={true}
+                                accessibilityRole="button"
+                                accessibilityLabel={t('get_money_profile_row')}
+                                testID="get-money-row"
+                            >
+                                <Text style={styles.dropdownText}>{t('get_money_profile_desc')}</Text>
+                                <ChevronDown size={20} color="#9CA3AF" />
+                            </Pressable>
+                        </View>
+                    )}
 
                     {/* Fixed pay may be auto-recorded. Hourly pay always waits
                         for the worker to confirm the real hours for that period. */}
@@ -2349,7 +2352,7 @@ export default function Profile() {
                     icon={<Landmark size={18} color="#9CA3AF" />}
                     iconBg="#16202E"
                     title="Money tools"
-                    summary="Banks · credit · split bills · tax"
+                    summary={isFeatureAvailable('tax') ? 'Banks · credit · split bills · tax' : 'Banks · bills · payments · rules'}
                     expanded={expandedCard === 'moneytools'}
                     onToggle={() => toggleCard('moneytools')}
                 >
@@ -2369,21 +2372,23 @@ export default function Profile() {
                         </View>
                     </Pressable>
 
-                    <Pressable
-                        style={styles.siriShortcutCard}
-                        onPress={() => router.push('/split-bill')}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel="Open split bills"
-                    >
-                        <Text style={styles.siriShortcutEmoji}>🧾</Text>
-                        <View style={{ flex: 1 }}>
-                            <Text style={styles.siriShortcutTitle}>Split Bills</Text>
-                            <Text style={styles.siriShortcutHint}>
-                                Split a dinner, rent, or trip across friends. Pay via bank transfer or mark cash.
-                            </Text>
-                        </View>
-                    </Pressable>
+                    {isFeatureInNav('splitBill') && (
+                        <Pressable
+                            style={styles.siriShortcutCard}
+                            onPress={() => router.push('/split-bill')}
+                            accessible={true}
+                            accessibilityRole="button"
+                            accessibilityLabel="Open split bills"
+                        >
+                            <Text style={styles.siriShortcutEmoji}>🧾</Text>
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.siriShortcutTitle}>Split Bills</Text>
+                                <Text style={styles.siriShortcutHint}>
+                                    Split a dinner, rent, or trip across friends. Pay via bank transfer or mark cash.
+                                </Text>
+                            </View>
+                        </Pressable>
+                    )}
 
                     <Pressable
                         style={styles.siriShortcutCard}
@@ -2433,90 +2438,84 @@ export default function Profile() {
                         </View>
                     </Pressable>
 
-                    <Pressable
-                        style={styles.siriShortcutCard}
-                        onPress={() => router.push('/complaints' as any)}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel="Open Complaint Assistant"
-                    >
-                        <Text style={styles.siriShortcutEmoji}>⚖️</Text>
-                        <View style={{ flex: 1 }}>
-                            <Text style={styles.siriShortcutTitle}>{translateUiString('Complaint Assistant')}</Text>
-                            <Text style={styles.siriShortcutHint}>
-                                {translateUiString("Describe what went wrong — we'll draft a formal complaint letter with your rights and escalation options.")}
-                            </Text>
-                        </View>
-                    </Pressable>
+                    {isFeatureAvailable('complaints') && (
+                        <Pressable
+                            style={styles.siriShortcutCard}
+                            onPress={() => router.push('/complaints' as any)}
+                            accessible={true}
+                            accessibilityRole="button"
+                            accessibilityLabel="Open Complaint Assistant"
+                        >
+                            <Text style={styles.siriShortcutEmoji}>⚖️</Text>
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.siriShortcutTitle}>{translateUiString('Complaint Assistant')}</Text>
+                                <Text style={styles.siriShortcutHint}>
+                                    {translateUiString("Describe what went wrong — we'll draft a formal complaint letter with your rights and escalation options.")}
+                                </Text>
+                            </View>
+                        </Pressable>
+                    )}
 
-                    <Pressable
-                        style={styles.siriShortcutCard}
-                        onPress={() => router.push('/auto-save' as any)}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel="Open Auto-save & Round-ups"
-                    >
-                        <Text style={styles.siriShortcutEmoji}>🪙</Text>
-                        <View style={{ flex: 1 }}>
-                            <Text style={styles.siriShortcutTitle}>{translateUiString('Auto-save & Round-ups')}</Text>
-                            <Text style={styles.siriShortcutHint}>
-                                {tm('profile_autosave_hint')}
-                            </Text>
-                        </View>
-                    </Pressable>
+                    {isFeatureInNav('autoSave') && (
+                        <Pressable
+                            style={styles.siriShortcutCard}
+                            onPress={() => router.push('/auto-save' as any)}
+                            accessible={true}
+                            accessibilityRole="button"
+                            accessibilityLabel="Open Auto-save & Round-ups"
+                        >
+                            <Text style={styles.siriShortcutEmoji}>🪙</Text>
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.siriShortcutTitle}>{translateUiString('Auto-save & Round-ups')}</Text>
+                                <Text style={styles.siriShortcutHint}>
+                                    {tm('profile_autosave_hint')}
+                                </Text>
+                            </View>
+                        </Pressable>
+                    )}
 
-                    <Pressable
-                        style={styles.siriShortcutCard}
-                        onPress={() => router.push('/credit-health' as any)}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel="Credit health — how to look after your credit score"
-                    >
-                        <Text style={styles.siriShortcutEmoji}>📈</Text>
-                        <View style={{ flex: 1 }}>
-                            <Text style={styles.siriShortcutTitle}>{translateUiString('Credit health')}</Text>
-                            <Text style={styles.siriShortcutHint}>
-                                {translateUiString('A plain plan for the score lenders actually look at')}
-                            </Text>
-                        </View>
-                    </Pressable>
+                    {isFeatureAvailable('creditHealth') && (
+                        <Pressable
+                            style={styles.siriShortcutCard}
+                            onPress={() => router.push('/credit-health' as any)}
+                            accessible={true}
+                            accessibilityRole="button"
+                            accessibilityLabel="Credit health — how to look after your credit score"
+                        >
+                            <Text style={styles.siriShortcutEmoji}>📈</Text>
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.siriShortcutTitle}>{translateUiString('Credit health')}</Text>
+                                <Text style={styles.siriShortcutHint}>
+                                    {translateUiString('A plain plan for the score lenders actually look at')}
+                                </Text>
+                            </View>
+                        </Pressable>
+                    )}
 
-                    <Pressable
-                        style={styles.siriShortcutCard}
-                        onPress={() => {
-                            Analytics.debtAdviceOpened();
-                            router.push('/debt-help' as any);
-                        }}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel="Free money support — free debt advice services"
-                    >
-                        <Text style={styles.siriShortcutEmoji}>🤝</Text>
-                        <View style={{ flex: 1 }}>
-                            <Text style={styles.siriShortcutTitle}>{translateUiString('Free money support')}</Text>
-                            <Text style={styles.siriShortcutHint}>
-                                Free, independent services if money feels tight. Not financial advice.
-                            </Text>
-                        </View>
-                    </Pressable>
+                    {isFeatureAvailable('debtHelp') && (
+                        <Pressable
+                            style={styles.siriShortcutCard}
+                            onPress={() => {
+                                Analytics.debtAdviceOpened();
+                                router.push('/debt-help' as any);
+                            }}
+                            accessible={true}
+                            accessibilityRole="button"
+                            accessibilityLabel="Free money support — free debt advice services"
+                        >
+                            <Text style={styles.siriShortcutEmoji}>🤝</Text>
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.siriShortcutTitle}>{translateUiString('Free money support')}</Text>
+                                <Text style={styles.siriShortcutHint}>
+                                    Free, independent services if money feels tight. Not financial advice.
+                                </Text>
+                            </View>
+                        </Pressable>
+                    )}
 
-                    <Pressable
-                        style={styles.siriShortcutCard}
-                        onPress={() => router.push('/compare' as any)}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel="Why STASH — see how we compare to competitors"
-                    >
-                        <Text style={styles.siriShortcutEmoji}>🏆</Text>
-                        <View style={{ flex: 1 }}>
-                            <Text style={styles.siriShortcutTitle}>{translateUiString('Why STASH')}</Text>
-                            <Text style={styles.siriShortcutHint}>
-                                {translateUiString('How STASH compares')} — AI voice · Complaint help · Affordability engine.
-                            </Text>
-                        </View>
-                    </Pressable>
+                    {/* "Why STASH" (/compare) row removed in the cut-to-the-spine pass — route kept, no measured reach. */}
 
-                    {regionResolved && isUk && (
+                    {isFeatureAvailable('tax') && regionResolved && isUk && (
                         <Pressable
                             style={styles.siriShortcutCard}
                             onPress={() => router.push('/uk-tax')}
@@ -2534,7 +2533,7 @@ export default function Profile() {
                         </Pressable>
                     )}
 
-                    {regionResolved && !isUk && (taxJurisdiction.kind === 'single' || taxJurisdiction.kind === 'europe') && (
+                    {isFeatureAvailable('tax') && regionResolved && !isUk && (taxJurisdiction.kind === 'single' || taxJurisdiction.kind === 'europe') && (
                         <Pressable
                             style={styles.siriShortcutCard}
                             onPress={() => router.push('/region-tax')}

@@ -15,7 +15,7 @@ import {
   saveRemoteLayout,
   shouldSuggestModeLayout,
 } from '../lib/dashboardLayout';
-import type { DashboardWidgetId } from '../lib/dashboardWidgets';
+import { ALL_WIDGET_IDS, type DashboardWidgetId } from '../lib/dashboardWidgets';
 import { effectiveIncomeMode, type IncomeMode } from '../lib/incomeMode';
 import { Analytics } from '../lib/analytics';
 
@@ -318,7 +318,9 @@ export function useDashboardLayout(
           LEGACY_FAMILY_MONITOR_HIDDEN_KEY,
         ]).catch(() => {});
         if (cancelled) return;
-        if (legacy === '1') setHidden('family', true);
+        // 'family' is retired from the registry (cut-to-the-spine); writing it
+        // would be sanitised away AND would flip `customized`. Only apply if live.
+        if (legacy === '1' && (ALL_WIDGET_IDS as readonly string[]).includes('family')) setHidden('family', true);
       } catch {
         // Best-effort: a storage failure just means the card stays visible.
       }

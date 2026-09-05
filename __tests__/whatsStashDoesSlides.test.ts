@@ -4,6 +4,11 @@
 
 jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }));
 
+jest.mock('../lib/featureGates', () => ({
+    isFeatureAvailable: () => true,
+    isFeatureInNav: () => true,
+    shouldShowEntryPoint: () => true,
+}));
 import { buildWhatsStashDoesDeck, buildWhatsStashDoesSlides } from '../lib/whatsStashDoesSlides';
 
 describe('buildWhatsStashDoesSlides', () => {

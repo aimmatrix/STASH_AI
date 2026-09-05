@@ -23,6 +23,8 @@ import { accent, border, surface, text } from '../../constants/designTokens';
 import { isSummerChallengeEnabled } from '../../lib/featureFlags';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { safeGoBack } from '../../lib/navigation';
+import FeatureUnavailable from '../../components/FeatureUnavailable';
+import { isFeatureAvailable } from '../../lib/featureGates';
 
 const t = translateUiString;
 
@@ -46,7 +48,7 @@ interface CamParams {
     [key: string]: string;
 }
 
-export default function SummerCameraScreen() {
+function SummerCameraScreenInner() {
     const params = useLocalSearchParams<CamParams>();
     const cameraModule = loadCamera();
 
@@ -293,3 +295,9 @@ const styles = StyleSheet.create({
     shutterInner: { width: 44, height: 44, borderRadius: 22, backgroundColor: text.primary },
     galleryMeta: { color: text.weekday, fontSize: 10, textAlign: 'center', marginTop: 10, marginBottom: 6 },
 });
+
+
+export default function SummerCameraScreen() {
+    if (!isFeatureAvailable('summerChallenge')) return <FeatureUnavailable />;
+    return <SummerCameraScreenInner />;
+}

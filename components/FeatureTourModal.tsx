@@ -20,6 +20,7 @@ import { FlatList, StyleSheet, useWindowDimensions, View, type NativeScrollEvent
 import { Pressable } from './Pressable';
 import { ScreenOverlay } from './ScreenOverlay';
 import type { FeatureTourMode } from '../lib/featureTour';
+import { isFeatureAvailable } from '../lib/featureGates';
 import { Text } from './Text';
 
 export type FeatureTourCloseReason = 'completed' | 'skipped' | 'cta' | 'interrupted';
@@ -124,7 +125,9 @@ export function buildTourSlides(mode: FeatureTourMode, taxRoute: string): TourSl
             route: '/(tabs)/goals',
             ctaLabel: 'Go to Goals',
         },
-        {
+        // Cut-to-the-spine: the tax step disappears from the deck entirely
+        // when the tax feature is gated off, so the CTA can't land nowhere.
+        ...(isFeatureAvailable('tax') ? [{
             id: 'tax',
             Icon: Landmark,
             tint: '#FBBF24',
@@ -133,7 +136,7 @@ export function buildTourSlides(mode: FeatureTourMode, taxRoute: string): TourSl
             body: 'See what tax and contributions really cost you in your country, then ask the tax assistant — every answer cites an official source.',
             route: taxRoute,
             ctaLabel: 'Open the Tax Helper',
-        },
+        }] : []),
         {
             id: 'solon',
             Icon: PhoneCall,

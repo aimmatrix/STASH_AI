@@ -7,6 +7,14 @@ import { BackHandler, View } from 'react-native';
 const mockPush = jest.fn();
 let mockIsFocused = true;
 
+// Feature gates read expo-constants; mock the gate module so this suite keeps
+// exercising the full deck / full action list regardless of the OTA flags.
+jest.mock('../lib/featureGates', () => ({
+    isFeatureAvailable: () => true,
+    isFeatureInNav: () => true,
+    shouldShowEntryPoint: () => true,
+}));
+
 jest.mock('@react-navigation/native', () => ({
     useIsFocused: () => mockIsFocused,
 }));

@@ -1,3 +1,4 @@
+import { withDeadline } from '../../lib/withDeadline';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import BottomSheet, { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { useFocusEffect, useIsFocused } from '@react-navigation/native';
@@ -71,6 +72,7 @@ import { FirstRunTutorial } from '../../components/FirstRunTutorial';
 import GetMoneyCard from '../../components/GetMoneyCard';
 import IncomeModeCatchUpCard from '../../components/IncomeModeCatchUpCard';
 import RunwayWidget from '../../components/RunwayWidget';
+import { isFeatureInNav } from '../../lib/featureGates';
 import { FirstWinsCard } from '../../components/FirstWinsCard';
 import { SolonCallCard } from '../../components/SolonCallCard';
 import { PmfSurveyModal, type PmfSurveyResult } from '../../components/PmfSurveyModal';
@@ -826,17 +828,30 @@ export default function DashboardScreen() {
     // the current order); the map self-updates as rows move during a drag.
   }, []);
 
-  // Safety net: if edit mode exits while a drag/settle is mid-flight (e.g. the
-  // GestureDetector unmounts before onFinalize fires), reset all drag state so
-  // the main ScrollView's scrollEnabled can't get stuck false.
+  // A tab blur or OS interruption can end a gesture without delivering its
+  // settle callback. Always release the scroll lock at those boundaries.
+  const resetDashboardDrag = useCallback(() => {
+    draggingId.value = null;
+    dragY.value = 0;
+    dragOrderRef.current = null;
+    setDraggingIdJS(null);
+    setDragOrder(null);
+  }, [draggingId, dragY]);
+
   useEffect(() => {
-    if (!editMode) {
-      setDraggingIdJS(null);
-      setDragOrder(null);
-      dragOrderRef.current = null;
-      draggingId.value = null;
-    }
-  }, [editMode, draggingId]);
+    if (!editMode) resetDashboardDrag();
+  }, [editMode, resetDashboardDrag]);
+
+  useFocusEffect(useCallback(() => {
+    return resetDashboardDrag;
+  }, [resetDashboardDrag]));
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', state => {
+      if (state !== 'active') resetDashboardDrag();
+    });
+    return () => subscription.remove();
+  }, [resetDashboardDrag]);
   // "Did you know you can edit your dashboard?" one-shot hint (U1). CTA
   // enters editMode directly; dismiss retires it for good.
   const dashboardEditNudge = useFeatureNudge(NUDGE_KEYS.dashboardEditHint, {
@@ -1800,13 +1815,13 @@ export default function DashboardScreen() {
       return;
     }
 
-    const { data: summary, error } = await supabase.functions.invoke<CashflowSummary>(
+    const { data: summary, error } = await withDeadline(supabase.functions.invoke<CashflowSummary>(
       'cashflow-summary',
-      { body: {} },
-    );
+      { body: {}, timeout: 20_000 },
+    ));
 
     if (error) {
-      const { status, code } = await getFunctionsErrorInfo(error);
+      const { status, code } = await withDeadline(getFunctionsErrorInfo(error), 2_000);
       if (status === 402 || code === 'pro_required') {
         cashflowSummaryCache.delete(user.id);
         setCashflowSummary(null);
@@ -1832,7 +1847,10 @@ export default function DashboardScreen() {
 
   const fetchCashflowSummary = useCallback((force = false): Promise<void> => {
     if (cashflowInFlightRef.current) return cashflowInFlightRef.current;
-    const p = runCashflowSummary(force).finally(() => { cashflowInFlightRef.current = null; });
+    const p = runCashflowSummary(force).catch(() => {
+      setCashflowFetchResolved(true);
+      setCashflowFetchFailed(true);
+    }).finally(() => { cashflowInFlightRef.current = null; });
     cashflowInFlightRef.current = p;
     return p;
   }, [runCashflowSummary]);
@@ -1860,13 +1878,13 @@ export default function DashboardScreen() {
       return;
     }
 
-    const { data: response, error } = await supabase.functions.invoke<NetWorthResponse>(
+    const { data: response, error } = await withDeadline(supabase.functions.invoke<NetWorthResponse>(
       'net-worth',
-      { body: { window: '30d' } },
-    );
+      { body: { window: '30d' }, timeout: 20_000 },
+    ));
 
     if (error) {
-      const { status, code } = await getFunctionsErrorInfo(error);
+      const { status, code } = await withDeadline(getFunctionsErrorInfo(error), 2_000);
       if (status === 402 || code === 'pro_required') {
         // Net worth is Pro-gated server-side — for free accounts this is the
         // expected response, not a failure. Hide the tile quietly.
@@ -1894,7 +1912,10 @@ export default function DashboardScreen() {
 
   const fetchNetWorth = useCallback((force = false): Promise<void> => {
     if (netWorthInFlightRef.current) return netWorthInFlightRef.current;
-    const p = runNetWorth(force).finally(() => { netWorthInFlightRef.current = null; });
+    const p = runNetWorth(force).catch(() => {
+      setNetWorthFetchResolved(true);
+      setNetWorthFetchFailed(true);
+    }).finally(() => { netWorthInFlightRef.current = null; });
     netWorthInFlightRef.current = p;
     return p;
   }, [runNetWorth]);
@@ -2123,8 +2144,20 @@ export default function DashboardScreen() {
 
   const handleEditWallet = useCallback(() => setWalletModalVisible(true), []);
   const handleOpenBudgetModal = useCallback(() => setBudgetModalVisible(true), []);
-  const handleOpenMoneyProfile = useCallback(() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/money-personality' as Href); }, [router]);
-  const handleOpenHabitDetail = useCallback(() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/money-personality' as Href); }, [router]);
+  // Money personality is an UNPROVEN feature (lib/featureGates): its route
+  // still works for anyone who has one, but nothing on the dashboard pushes to
+  // it while it is out of nav. Guarding the callbacks (not just the tiles)
+  // covers every caller, including the habit-change widget's detail tap.
+  const handleOpenMoneyProfile = useCallback(() => {
+    if (!isFeatureInNav('moneyPersonality')) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    router.push('/money-personality' as Href);
+  }, [router]);
+  const handleOpenHabitDetail = useCallback(() => {
+    if (!isFeatureInNav('moneyPersonality')) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    router.push('/money-personality' as Href);
+  }, [router]);
   const handleReviewTransactionsPress = useCallback(() => setShowSwipeQueue(true), []);
   const handleWhisperWeeklyRecap = useCallback(() => openWeeklyRecap(), [openWeeklyRecap]);
   const handleRecalibrateEditBudget = useCallback(() => {
@@ -2971,6 +3004,16 @@ export default function DashboardScreen() {
               )}
             </View>
 
+            {/* FLAGSHIP: runway — "days of money left". Fixed directly under the
+                balance hero for EVERY income mode, above the customisable
+                stack, and deliberately unconditional: it is the one number the
+                dashboard is built around, so it is not orderable, not hideable,
+                and not mode-gated. (It is `fixedHero` in lib/dashboardWidgets,
+                which is what keeps it out of the order/hidden sets and drops it
+                from already-saved layouts.) The widget self-gates its own body:
+                no runway yet => the empty-state card that starts one. */}
+            {user ? <RunwayWidget userId={user.id} /> : null}
+
             {/* "Did you know?" one-shot hint (U1) — points at the edit-mode
                 flow below. Hidden while already editing so it never overlaps
                 the edit-mode chrome it's advertising. */}
@@ -3146,7 +3189,11 @@ export default function DashboardScreen() {
                 stack above, minus the grip (pinned means nothing to drag) —
                 so a hidden Family card is added back from the same surface as
                 every other widget, at the spot where it actually lives. */}
-            {editMode ? (() => {
+            {/* Family is UNPROVEN (nav-hidden, routes live — lib/featureGates) and retired from the
+                widget registry, so neither the live card nor its edit-mode
+                pinned slot renders while the flag is off. Nothing is deleted:
+                flip areOffThesisFeaturesEnabled() and both come back. */}
+            {!isFeatureInNav('family') ? null : editMode ? (() => {
               const familyMeta = getWidgetMeta('family')!;
               const familyHidden = dashboardLayout.isHidden('family');
               const FamilyIcon = familyMeta.icon;
@@ -3250,17 +3297,22 @@ export default function DashboardScreen() {
                 <Text style={styles.cardTapHint}>Tap to edit</Text>
               </Pressable>
 
-              {/* Locked in Pots Card — tappable to navigate to Pots */}
-              <Pressable style={[styles.card, styles.cardHalf]} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/spending'); }} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Locked in pots:')} ${formatMoney(data.totalLocked, currencyCode)}${translateUiString('. Tap to view pots')}`}>
-                <View style={styles.cardHeader}>
-                  <Lock color="#10B981" size={24} strokeWidth={1.5} />
-                  <Text style={styles.cardTitle}>In Pots</Text>
-                  <ChevronRight size={12} color="#4B5563" style={{ marginLeft: 'auto' }} />
-                </View>
-                <Text style={styles.cardAmount} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>{formatMoney(data.totalLocked, currencyCode)}</Text>
-                <Text style={styles.cardLabel}>Locked Away</Text>
-                <Text style={styles.cardTapHint}>Tap to view</Text>
-              </Pressable>
+              {/* Locked in Pots Card — tappable to navigate to Pots. Pots is
+                  UNPROVEN (lib/featureGates), so the tile only appears when
+                  pots are back in nav OR the user already has money locked in
+                  one — never hide money a user can see nowhere else. */}
+              {(isFeatureInNav('pots') || data.totalLocked > 0) ? (
+                <Pressable style={[styles.card, styles.cardHalf]} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/spending'); }} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Locked in pots:')} ${formatMoney(data.totalLocked, currencyCode)}${translateUiString('. Tap to view pots')}`}>
+                  <View style={styles.cardHeader}>
+                    <Lock color="#10B981" size={24} strokeWidth={1.5} />
+                    <Text style={styles.cardTitle}>In Pots</Text>
+                    <ChevronRight size={12} color="#4B5563" style={{ marginLeft: 'auto' }} />
+                  </View>
+                  <Text style={styles.cardAmount} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>{formatMoney(data.totalLocked, currencyCode)}</Text>
+                  <Text style={styles.cardLabel}>Locked Away</Text>
+                  <Text style={styles.cardTapHint}>Tap to view</Text>
+                </Pressable>
+              ) : null}
 
               {/* Goals Card — tappable to navigate to Goals */}
               <Pressable style={[styles.card, styles.cardHalf]} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/goals'); }} accessible={true} accessibilityRole="button" accessibilityLabel={goals.length > 0 ? `Goals: ${goals[0].name} at ${goals[0].percentage.toFixed(0)}%` : 'Goals: No goals yet. Tap to create one'}>
@@ -3358,12 +3410,18 @@ export default function DashboardScreen() {
               </View>
 
               {/* Split Bills Card — taps through to /split-bill where the user
-                  can create new bills or open one to mark paid. */}
+                  can create new bills or open one to mark paid. Hidden while
+                  splitBill is out of nav (lib/featureGates); existing bills
+                  stay reachable at the route. */}
               <SplitBillCard userId={user?.id} currencyCode={currencyCode} />
 
               {/* Money Profile — compact entry to the full archetype / baselines
-                  / drift screen (replaces the old full-width card). */}
-              <MoneyProfileTile onPress={handleOpenMoneyProfile} />
+                  / drift screen (replaces the old full-width card). Hidden
+                  while moneyPersonality is out of nav (lib/featureGates); the
+                  screen itself still works for anyone who reaches it. */}
+              {isFeatureInNav('moneyPersonality') ? (
+                <MoneyProfileTile onPress={handleOpenMoneyProfile} />
+              ) : null}
             </View>
 
 

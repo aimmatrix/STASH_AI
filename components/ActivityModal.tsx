@@ -12,6 +12,7 @@ import { TidyUpSheet } from './TidyUpSheet';
 import { EditTransactionSheet, type EditableTransaction } from './EditTransactionSheet';
 import { filterActivitiesByCategory, categoryOutflowTotal } from '../lib/activityFilter';
 import { translateUiString } from '../lib/i18n/translationStore';
+import { isFeatureInNav } from '../lib/featureGates';
 
 interface ActivityModalProps {
     visible: boolean;
@@ -252,7 +253,7 @@ export function ActivityModal({
                 onPress: () => handleEdit(item),
             });
         }
-        if (isOutflow) {
+        if (isOutflow && isFeatureInNav('splitBill')) {
             actions.push({
                 text: translateUiString('Split expense'),
                 onPress: () => handleSplit(item),

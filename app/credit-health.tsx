@@ -56,6 +56,8 @@ import {
 } from '../lib/creditHealthStore';
 import { HOME_ROUTE, safeGoBack } from '../lib/navigation';
 import { supabase } from '../lib/supabase';
+import FeatureUnavailable from '../components/FeatureUnavailable';
+import { isFeatureAvailable } from '../lib/featureGates';
 
 const COLORS = {
   bg: '#111827',
@@ -89,7 +91,7 @@ function priorityLabel(priority: CreditAction['priority']): string {
   return 'Habit';
 }
 
-export default function CreditHealthScreen() {
+function CreditHealthScreenInner() {
   const router = useRouter();
   const { user } = useAuth();
   const { currencyCode } = useCurrency();
@@ -706,3 +708,9 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
 });
+
+
+export default function CreditHealthScreen() {
+    if (!isFeatureAvailable('creditHealth')) return <FeatureUnavailable />;
+    return <CreditHealthScreenInner />;
+}

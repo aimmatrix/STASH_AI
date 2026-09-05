@@ -19,6 +19,8 @@ import {
     type RegionTaxChatTurn,
 } from '../lib/tax/regions/chat';
 import type { RegionTaxModel } from '../lib/tax/regions/types';
+import FeatureUnavailable from '../components/FeatureUnavailable';
+import { isFeatureAvailable } from '../lib/featureGates';
 
 type ChatMessage = {
     id: string;
@@ -32,7 +34,7 @@ function openCitation(url: string) {
     Linking.openURL(url).catch(() => undefined);
 }
 
-export default function RegionTaxChatScreen() {
+function RegionTaxChatScreenInner() {
     const router = useRouter();
     const { viewerIsPro, proStatusLoading } = useProStatus();
     const { jurisdiction, regionResolved } = useRegionTax();
@@ -723,3 +725,9 @@ const styles = StyleSheet.create({
         opacity: 0.85,
     },
 });
+
+
+export default function RegionTaxChatScreen() {
+    if (!isFeatureAvailable('tax')) return <FeatureUnavailable />;
+    return <RegionTaxChatScreenInner />;
+}

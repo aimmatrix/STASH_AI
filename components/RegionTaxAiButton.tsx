@@ -6,6 +6,7 @@ import { Text } from './Text';
 import { useProStatus } from '../context/ProStatusContext';
 import { persistRegionTaxChatContext } from '../lib/tax/regions/chatContext';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
+import { isFeatureAvailable } from '../lib/featureGates';
 
 type RegionTaxAiButtonProps = {
     onPress?: () => void;
@@ -91,6 +92,9 @@ export function RegionTaxAiButton({
                 );
             });
     };
+
+    // Cut-to-the-spine: tax is off-thesis — self-hide wherever embedded.
+    if (!isFeatureAvailable('tax')) return null;
 
     return (
         <View style={[styles.wrap, compact && styles.wrapCompact]} testID="region-tax-ai-button">

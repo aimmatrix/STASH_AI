@@ -49,12 +49,14 @@ import { useProStatus } from '../../context/ProStatusContext';
 import { useCurrency } from '../../context/CurrencyContext';
 import { supabase } from '../../lib/supabase';
 import { toDateString } from '../../utils/paydayLogic';
+import FeatureUnavailable from '../../components/FeatureUnavailable';
+import { isFeatureAvailable } from '../../lib/featureGates';
 
 type Step = 'describe' | 'drafting' | 'review';
 
 const ACCENT = '#7C3AED';
 
-export default function NewComplaintScreen() {
+function NewComplaintScreenInner() {
   const router = useRouter();
   const params = useLocalSearchParams<{
     issueType?: string;
@@ -801,3 +803,9 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
 });
+
+
+export default function NewComplaintScreen() {
+    if (!isFeatureAvailable('complaints')) return <FeatureUnavailable />;
+    return <NewComplaintScreenInner />;
+}

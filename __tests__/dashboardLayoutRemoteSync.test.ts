@@ -81,7 +81,7 @@ function layoutA() {
 function layoutB() {
   return {
     order: [...DEFAULT_WIDGET_ORDER].reverse() as DashboardWidgetId[],
-    hidden: ['netWorth'] as DashboardWidgetId[],
+    hidden: ['categoryBudgets'] as DashboardWidgetId[],
   };
 }
 

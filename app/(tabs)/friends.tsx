@@ -63,6 +63,7 @@ import {
 } from '../../components/friends/FriendActionSheet';
 import { ShareGoalSheet, type ShareGoalSheetRef } from '../../components/friends/ShareGoalSheet';
 import { AddFamilySheet, type AddFamilySheetRef } from '../../components/friends/AddFamilySheet';
+import { isFeatureInNav } from '../../lib/featureGates';
 import { friendsRemoveDialogCopy, useFriendsCopy } from '../../components/friends/friendsCopy';
 import { F, MOTION, SPACING } from '../../components/friends/friendsTokens';
 import { Pressable } from '../../components/Pressable';
@@ -488,8 +489,8 @@ export default function FriendsScreen() {
                 ref={actionSheet}
                 copy={c.actions}
                 onShareGoal={(friend) => shareGoalSheet.current?.open(friend)}
-                onSplitBill={handleSplitBill}
-                onAddFamily={(friend) => addFamilySheet.current?.open(friend)}
+                onSplitBill={isFeatureInNav('splitBill') ? handleSplitBill : null}
+                onAddFamily={isFeatureInNav('family') ? (friend) => addFamilySheet.current?.open(friend) : null}
                 onRemove={setPendingRemoval}
             />
 

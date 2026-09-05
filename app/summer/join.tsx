@@ -15,6 +15,8 @@ import { isSummerChallengeEnabled } from '../../lib/featureFlags';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { safeGoBack } from '../../lib/navigation';
 import { joinSummerSolo } from '../../lib/summerChallenge';
+import FeatureUnavailable from '../../components/FeatureUnavailable';
+import { isFeatureAvailable } from '../../lib/featureGates';
 
 const t = translateUiString;
 
@@ -46,7 +48,7 @@ const RULES: { icon: string; title: string; body: string }[] = [
     },
 ];
 
-export default function SummerJoinScreen() {
+function SummerJoinScreenInner() {
     const [joining, setJoining] = useState(false);
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -148,3 +150,9 @@ const styles = StyleSheet.create({
     legalMeta: { color: text.weekday, fontSize: 10, textAlign: 'center', marginTop: 12, lineHeight: 15 },
     errorText: { color: '#ef4444', fontSize: 12, textAlign: 'center', marginBottom: 8 },
 });
+
+
+export default function SummerJoinScreen() {
+    if (!isFeatureAvailable('summerChallenge')) return <FeatureUnavailable />;
+    return <SummerJoinScreenInner />;
+}

@@ -16,6 +16,8 @@ import {
 } from '../lib/tax/regions/engine';
 import type { RegionTaxModel } from '../lib/tax/regions/types';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
+import FeatureUnavailable from '../components/FeatureUnavailable';
+import { isFeatureAvailable } from '../lib/featureGates';
 
 function openSource(url: string) {
   Linking.openURL(url).catch(() => {
@@ -40,7 +42,7 @@ function symbolForCurrency(currency: RegionTaxModel['currency']): string {
   return SUPPORTED_CURRENCIES[currency]?.symbol ?? '';
 }
 
-export default function RegionTaxScreen() {
+function RegionTaxScreenInner() {
   const router = useRouter();
   const { jurisdiction } = useRegionTax();
 
@@ -866,3 +868,9 @@ const styles = StyleSheet.create({
     fontFamily: 'Inter_700Bold',
   },
 });
+
+
+export default function RegionTaxScreen() {
+    if (!isFeatureAvailable('tax')) return <FeatureUnavailable />;
+    return <RegionTaxScreenInner />;
+}

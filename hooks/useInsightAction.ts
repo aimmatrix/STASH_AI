@@ -20,6 +20,7 @@
  *  ask_atlas               → /assistant/atlas?ask= (app/(tabs)/index.tsx + onboarding.tsx)
  */
 
+import { isFeatureAvailable } from '../lib/featureGates';
 import { useCallback } from 'react';
 import { useRouter } from 'expo-router';
 import { Analytics } from '../lib/analytics';
@@ -42,7 +43,8 @@ export function useInsightAction(): (action: InsightAction, source?: string) => 
 
       switch (action.type) {
         case 'draft_complaint':
-          router.push('/complaints/new' as any);
+          // Off-thesis gate (lib/featureGates): never route into the placeholder.
+          if (isFeatureAvailable('complaints')) router.push('/complaints/new' as any);
           break;
 
         case 'open_auto_save':

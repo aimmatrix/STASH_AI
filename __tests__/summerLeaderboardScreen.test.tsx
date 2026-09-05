@@ -51,7 +51,11 @@ jest.mock('expo-linear-gradient', () => {
     return { LinearGradient: View };
 });
 
-jest.mock('../lib/featureFlags', () => ({ isSummerChallengeEnabled: () => true }));
+jest.mock('../lib/featureFlags', () => ({
+    isSummerChallengeEnabled: () => true,
+    areOffThesisFeaturesEnabled: () => true,
+    isUnprovenNavEnabled: () => true,
+}));
 jest.mock('expo-file-system/legacy', () => ({
     readAsStringAsync: jest.fn(),
     EncodingType: { Base64: 'base64' },

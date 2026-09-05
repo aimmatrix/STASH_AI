@@ -16,6 +16,8 @@ import {
 } from '../lib/tax/ukTaxCalculator';
 import type { EmploymentType, StudentLoanPlan, TaxRegion } from '../lib/tax/types';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
+import FeatureUnavailable from '../components/FeatureUnavailable';
+import { isFeatureAvailable } from '../lib/featureGates';
 
 const TAX_REGION_OPTIONS: { label: string; value: TaxRegion }[] = [
   { label: 'England, Wales or NI', value: 'england_wales_ni' },
@@ -59,7 +61,7 @@ function percentLabel(value: number | null): string {
   return `${(value * 100).toFixed(1)}%`;
 }
 
-export default function UkTaxScreen() {
+function UkTaxScreenInner() {
   const router = useRouter();
   const [grossInput, setGrossInput] = useState('50000');
   const [employmentType, setEmploymentType] = useState<EmploymentType>('employed');
@@ -921,3 +923,9 @@ const styles = StyleSheet.create({
     fontFamily: 'Inter_400Regular',
   },
 });
+
+
+export default function UkTaxScreen() {
+    if (!isFeatureAvailable('tax')) return <FeatureUnavailable />;
+    return <UkTaxScreenInner />;
+}

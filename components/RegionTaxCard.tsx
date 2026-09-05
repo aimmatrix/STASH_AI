@@ -8,6 +8,7 @@ import { RegionTaxAiButton } from './RegionTaxAiButton';
 import { useRegionTax } from '../hooks/useRegionTax';
 import { calculateRegionTax, formatRegionMoney } from '../lib/tax/regions/engine';
 import { SUPPORTED_CURRENCIES } from '../constants/Currencies';
+import { isFeatureAvailable } from '../lib/featureGates';
 
 type RegionTaxCardProps = {
   /** Gross ANNUAL income in major currency units. */
@@ -52,7 +53,9 @@ export function RegionTaxCard({ gross }: RegionTaxCardProps) {
     return lines.join('\n');
   }, [model, result, fmt]);
 
-  if (!model || !result) return null;
+  // Cut-to-the-spine: tax is off-thesis — this card is embedded in other
+  // screens, so it self-hides rather than every host screen knowing.
+  if (!isFeatureAvailable('tax') || !model || !result) return null;
 
   const subtitle = `${model.taxYearLabel} ESTIMATE`;
 

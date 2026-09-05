@@ -37,13 +37,21 @@ describe('defaultWidgetOrderForIncomeMode', () => {
         expect(defaultWidgetOrderForIncomeMode(undefined)).toEqual(DEFAULT_WIDGET_ORDER);
     });
 
-    it.each(NON_SALARY_MODES)('leads with runway then top goal for %s', (mode) => {
+    it.each(NON_SALARY_MODES)('leads with the non-salary lead widgets for %s', (mode) => {
         const order = defaultWidgetOrderForIncomeMode(mode);
         expect(order.slice(0, NON_SALARY_LEAD_WIDGETS.length)).toEqual(NON_SALARY_LEAD_WIDGETS);
     });
 
+    // Every income-centric widget (cashflow / taxCard / monthlyReview) was
+    // retired by the 2026-09-05 spine pass, so the list is empty and the sink
+    // is a no-op today. The assertion is written to hold either way, so
+    // un-retiring one restores real cover without a test rewrite.
     it.each(NON_SALARY_MODES)('sinks income-centric widgets to the bottom for %s', (mode) => {
         const order = defaultWidgetOrderForIncomeMode(mode);
+        if (INCOME_CENTRIC_WIDGETS.length === 0) {
+            expect(order.some((id) => INCOME_CENTRIC_WIDGETS.includes(id))).toBe(false);
+            return;
+        }
         const tail = order.slice(-INCOME_CENTRIC_WIDGETS.length);
         expect(new Set(tail)).toEqual(new Set(INCOME_CENTRIC_WIDGETS));
     });
@@ -68,7 +76,7 @@ describe('defaultWidgetOrderForIncomeMode', () => {
     it('returns a fresh array — callers cannot mutate the canonical constant', () => {
         const before = DEFAULT_WIDGET_ORDER.length;
         const a = defaultWidgetOrderForIncomeMode('salary');
-        a.push('runway');
+        a.push('topGoal');
         expect(DEFAULT_WIDGET_ORDER.length).toBe(before);
         expect(defaultWidgetOrderForIncomeMode('salary').length).toBe(before);
     });
@@ -89,9 +97,13 @@ describe('defaultHiddenWidgetsForIncomeMode', () => {
         }
     });
 
-    it('never hides the runway widget — it is the hero for these users', () => {
-        for (const mode of NON_SALARY_MODES) {
+    // Runway is now the FIXED hero card under the balance header for every
+    // mode (fixedHero), so it is out of the order and the hidden set entirely —
+    // there is no state in which a user can hide it.
+    it('never hides the runway widget — it is the hero for every user', () => {
+        for (const mode of [...NON_SALARY_MODES, 'salary', 'unset'] as IncomeMode[]) {
             expect(defaultHiddenWidgetsForIncomeMode(mode)).not.toContain('runway');
+            expect(defaultWidgetOrderForIncomeMode(mode)).not.toContain('runway');
         }
     });
 });
@@ -111,8 +123,8 @@ describe('defaultLayout', () => {
 describe('a saved layout is never reordered', () => {
     it('resolveOrder preserves a customised order verbatim', () => {
         const custom: DashboardWidgetId[] = [
-            'netWorth',
-            ...DEFAULT_WIDGET_ORDER.filter((id) => id !== 'netWorth'),
+            'categoryBudgets',
+            ...DEFAULT_WIDGET_ORDER.filter((id) => id !== 'categoryBudgets'),
         ];
         expect(resolveOrder(custom)).toEqual(custom);
     });
@@ -120,8 +132,8 @@ describe('a saved layout is never reordered', () => {
 
 describe('shouldSuggestModeLayout', () => {
     const custom: DashboardWidgetId[] = [
-        'netWorth',
-        ...DEFAULT_WIDGET_ORDER.filter((id) => id !== 'netWorth'),
+        'categoryBudgets',
+        ...DEFAULT_WIDGET_ORDER.filter((id) => id !== 'categoryBudgets'),
     ];
 
     it('offers the mode default to a non-salary user with a divergent saved layout', () => {
