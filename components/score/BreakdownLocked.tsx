@@ -40,6 +40,8 @@ import { Pressable } from '../Pressable';
 import { Text } from '../Text';
 import { ProBadge } from '../ProBadge';
 import { translateUiString } from '../../lib/i18n/translationStore';
+import { useProStatus } from '../../context/ProStatusContext';
+import { Analytics } from '../../lib/analytics';
 import {
     SCORE_AMBER_FILL,
     SCORE_AMBER_MARK,
@@ -329,15 +331,70 @@ export const BreakdownLocked = memo(function BreakdownLocked({
  * Shares every token with the locked card so unlocking reads as the veil
  * lifting off the same list rather than as a different screen.
  */
+function fill(translated: string, vars: Record<string, string>): string {
+    return Object.entries(vars).reduce((acc, [token, value]) => acc.split(token).join(value), translated);
+}
+
 export const BreakdownUnlocked = memo(function BreakdownUnlocked({
     title,
     groups,
+    horizontalInset,
 }: {
     title?: string;
     groups: BreakdownGroup[];
+    /** Forwarded to the locked card (page gutters); see BreakdownLockedProps. */
+    horizontalInset?: number;
 }) {
+    // Pro gate (2026-09-05). The headline score is free; the pillar-by-pillar
+    // breakdown is the paywall's aha moment for the statement-first flow, so a
+    // RESOLVED non-Pro viewer gets the locked card here — one genuinely
+    // personalised row free, the rest veiled, Keep-Pro CTA into the paywall
+    // (trigger 'scoreBreakdown', copy in lib/proFeatures.ts GATE_COPY). Gating
+    // inside the component means every caller (onboarding, bank import) is
+    // covered without each screen wiring its own lock. While Pro status is
+    // still loading, or for Pro/promo users, this renders exactly as before.
+    const { viewerIsPro, proStatusLoading, openPaywall } = useProStatus();
+    const locked = viewerIsPro === false && !proStatusLoading;
     const filled = groups.filter((group) => group.rows.length > 0);
+
+    React.useEffect(() => {
+        if (locked && filled.length > 0) {
+            Analytics.proGateViewed({ gated_feature: 'scoreBreakdown' });
+        }
+        // Fire once per lock, not per re-render of the same locked state.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [locked]);
+
     if (filled.length === 0) return null;
+
+    if (locked) {
+        // Give away the strongest single row: the first "watch out" finding,
+        // else the first "doing well" one. The rest stay grouped but veiled.
+        const giveKey: 'watch' | 'well' = filled.some((g) => g.key === 'watch') ? 'watch' : 'well';
+        const giveGroup = filled.find((g) => g.key === giveKey);
+        const freeText = giveGroup?.rows[0] ?? filled[0].rows[0];
+        const withheld = filled
+            .map((g) => (g === giveGroup ? { ...g, rows: g.rows.slice(1) } : g))
+            .filter((g) => g.rows.length > 0);
+        const withheldCount = withheld.reduce((n, g) => n + g.rows.length, 0);
+        const total = withheldCount + 1;
+        return (
+            <BreakdownLocked
+                title={title}
+                countLabel={fill(translateUiString('{total} insights · 1 free'), { '{total}': String(total) })}
+                freeKind={giveKey}
+                freeLabel={translateUiString(giveKey === 'watch' ? 'Your first insight' : "Something you're already getting right")}
+                freeText={freeText}
+                freeFootnote={translateUiString('Counted from your statement, not estimated.')}
+                boundaryCaption={fill(translateUiString('{count} more insights, in these three groups'), { '{count}': String(withheldCount) })}
+                groups={withheld}
+                ctaLabel={translateUiString('See the full breakdown')}
+                ctaFootnote={translateUiString('The headline score stays free.')}
+                onUnlock={() => openPaywall('scoreBreakdown')}
+                horizontalInset={horizontalInset}
+            />
+        );
+    }
 
     return (
         <View style={styles.wrap}>
