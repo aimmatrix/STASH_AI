@@ -206,6 +206,8 @@
     "retention_save_action": "pro_paywall",
     "retention_grant_result": "pro_paywall",
     "complaint_paywall_hit": "pro_paywall",
+    "promo_expiry_banner_shown": "pro_paywall",
+    "promo_expiry_keep_pro_tapped": "pro_paywall",
     "get_money_opened": "get_money",
     "get_money_idea_tapped": "get_money",
     "affiliate_link_click": "get_money",

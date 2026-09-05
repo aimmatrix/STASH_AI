@@ -157,6 +157,7 @@ type NotificationData =
   | { type: 'obligation_due'; obligationId: string; leadDays: number }
   | { type: 'solon_flag'; transactionId: string }
   | { type: 'lifecycle'; touch: string; target: string }
+  | { type: 'promo_expiry'; phase: 't3' | 't1' }
   | { type: 'personality_drift'; drift_id: string; aspect: string }
   | { type: 'atlas_checkin'; checkin_id: string; target?: string }
   // Family Monitoring: consent events from notify-chore (which also carry
@@ -330,6 +331,23 @@ function handleTypedNotificationTap(data: unknown): void {
     const target = typeof d.target === 'string' ? d.target : 'dashboard';
     try { Analytics.lifecyclePushTapped({ touch }); } catch { /* analytics never throws */ }
     void routeLifecycleTarget(target);
+    return;
+  }
+  if (data.type === 'promo_expiry') {
+    // Free-Pro promo ending (supabase/functions/promo-expiry, T-3 / T-1).
+    // Land on the dashboard, where the countdown banner lives, then open the
+    // paywall directly — the push promised "keep Pro in one tap".
+    // On a cold start the ProStatusProvider may not have registered yet, so
+    // retry once, then fall back to the standalone upgrade route — the same
+    // fallback app/plaid-connect.tsx uses. Never leave the tap doing nothing.
+    void routeLifecycleTarget('dashboard');
+    setTimeout(() => {
+      if (openGlobalPaywall('promo_expiry')) return;
+      setTimeout(() => {
+        if (openGlobalPaywall('promo_expiry')) return;
+        try { router.push('/upgrade' as Href); } catch { /* route unavailable — dashboard already shown */ }
+      }, 1500);
+    }, 600);
     return;
   }
   if (data.type === 'personality_drift') {

@@ -201,6 +201,11 @@ enabled = true
 verify_jwt = false
 entrypoint = "./functions/promo-announce/index.ts"
 
+[functions.promo-expiry]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/promo-expiry/index.ts"
+
 [functions.promo-announce-email]
 enabled = true
 verify_jwt = false

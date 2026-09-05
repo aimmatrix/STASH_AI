@@ -1,31 +1,65 @@
 /**
- * PromoBanner — announces the "all Pro features free until 30 September" promo
- * on the dashboard. The promo itself is granted entirely server-side (every
- * profile gets a Pro window — see lib/subscription.ts / lib/serverGrant.ts);
- * this banner just tells people about it, so it needs to:
- *   - stay hidden for real RevenueCat subscribers (they're not gaining
- *     anything the promo would give them)
- *   - disappear on its own once the promo window ends (lib/promo.ts)
- *   - respect a one-time dismissal, persisted locally
+ * PromoBanner — the dashboard banner for the "all Pro features free" promo,
+ * which ends 2026-10-01 00:00 UTC (lib/promo.ts). The grant itself is
+ * server-side (every profile gets a Pro window — lib/subscription.ts /
+ * lib/serverGrant.ts); this component only announces it and, as the end
+ * approaches, converts it. Three phases, decided by lib/promo.ts:
+ *
+ *   quiet     — more than 7 days left: the original announcement (green).
+ *   countdown — 7 days or fewer: "Your free Pro ends in N days", the user's
+ *               own numbers for what switches off, and a one-tap Keep Pro
+ *               that opens the paywall (amber).
+ *   expired   — up to 14 days after the end, accounts that had the promo:
+ *               "Your free Pro has ended", data-is-still-here reassurance,
+ *               same Keep Pro (amber).
+ *
+ * Hidden for real RevenueCat subscribers in every phase — they are not losing
+ * anything. Each phase has its own one-time dismissal so someone who waved
+ * away the announcement still sees the countdown, and someone who waved away
+ * the early countdown still sees the final day and the expiry.
  *
  * Mirrors the mint-accent banner language used by the map-mode banner in
- * app/assistant/[id].tsx (styles.mapModeBanner): rounded card, translucent
- * green fill + border, row layout with an icon, title/body column, and a
- * dismiss control using the shared Pressable (components/Pressable.tsx) —
- * NOT react-native's, per the repo-wide iOS Fabric workaround.
+ * app/assistant/[id].tsx (styles.mapModeBanner) and uses the shared Pressable
+ * (components/Pressable.tsx) — NOT react-native's, per the repo-wide iOS
+ * Fabric workaround.
  */
 
-import { Sparkles, X } from 'lucide-react-native';
-import React, { useEffect, useState } from 'react';
+import { Crown, Sparkles, X } from 'lucide-react-native';
+import React, { useCallback, useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Pressable } from '../components/Pressable';
 import { Text } from '../components/Text';
+import { useProStatus } from '../context/ProStatusContext';
+import { track } from '../lib/analytics';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { getSubscriptionStatus } from '../lib/subscription';
-import { isPromoWindowActive, promoDaysLeft, shouldShowPromoBanner } from '../lib/promo';
+import {
+    promoCountdownTitle,
+    promoDaysLeft,
+    promoLossLines,
+    promoPhase,
+    shouldShowPromoExpiryBanner,
+    type PromoPhase,
+} from '../lib/promo';
+import { loadPromoExpiryData, type PromoExpiryData } from '../lib/promoExpiryData';
 
-const DISMISSED_KEY = '@stashai:promo_aug2026_banner_dismissed';
+const DISMISS_KEYS = {
+    quiet: '@stashai:promo_aug2026_banner_dismissed',
+    countdown: '@stashai:promo_expiry_countdown_dismissed',
+    final: '@stashai:promo_expiry_final_dismissed',
+    expired: '@stashai:promo_expiry_expired_dismissed',
+} as const;
+
+type DismissKey = keyof typeof DISMISS_KEYS;
+
+/** The countdown's last day gets its own dismissal so an early dismiss can't hide it. */
+function dismissKeyFor(phase: PromoPhase, now: Date): DismissKey | null {
+    if (phase === 'quiet') return 'quiet';
+    if (phase === 'countdown') return promoDaysLeft(now) <= 1 ? 'final' : 'countdown';
+    if (phase === 'expired') return 'expired';
+    return null;
+}
 
 function fillTemplate(template: string, vars: Record<string, string>): string {
     return Object.entries(vars).reduce(
@@ -34,30 +68,93 @@ function fillTemplate(template: string, vars: Record<string, string>): string {
     );
 }
 
+const GREEN = '#10B981';
+const AMBER = '#F59E0B';
+
+interface Shown {
+    phase: Exclude<PromoPhase, 'over'>;
+    dismissKey: DismissKey;
+    daysLeft: number;
+    title: string;
+    lines: string[];
+    introPriceString: string | null;
+}
+
 export const PromoBanner = React.memo(function PromoBanner() {
-    const [visible, setVisible] = useState(false);
-    const [daysLeft, setDaysLeft] = useState(0);
+    const { openPaywall } = useProStatus();
+    const [shown, setShown] = useState<Shown | null>(null);
 
     useEffect(() => {
         let cancelled = false;
 
         (async () => {
             try {
-                if (!isPromoWindowActive()) return;
+                const now = new Date();
+                const phase = promoPhase(now);
+                const dismissKey = dismissKeyFor(phase, now);
+                if (phase === 'over' || !dismissKey) return;
 
-                const dismissed = await AsyncStorage.getItem(DISMISSED_KEY);
+                const dismissed = await AsyncStorage.getItem(DISMISS_KEYS[dismissKey]);
                 if (cancelled || dismissed === '1') return;
 
                 const status = await getSubscriptionStatus();
                 if (cancelled) return;
 
-                if (shouldShowPromoBanner({ customerInfo: status.customerInfo })) {
-                    setDaysLeft(promoDaysLeft());
-                    setVisible(true);
+                // The quiet phase needs nothing personal; the conversion phases
+                // fetch the user's own numbers and the intro price in one go.
+                let data: PromoExpiryData | null = null;
+                if (phase !== 'quiet') {
+                    data = await loadPromoExpiryData();
+                    if (cancelled) return;
+                }
+
+                const visible = shouldShowPromoExpiryBanner({
+                    now,
+                    customerInfo: status.customerInfo,
+                    accountCreatedAt: data?.accountCreatedAt ?? null,
+                    openEndedPro: data?.openEndedPro ?? false,
+                });
+                if (!visible) return;
+
+                let title: string;
+                let lines: string[] = [];
+                if (phase === 'quiet') {
+                    title = translateUiString('All Pro features are free 🎉');
+                    lines = [
+                        translateUiString(
+                            'Everything is unlocked for everyone until 30 September — unlimited Atlas, Solon calls, cashflow and more.',
+                        ),
+                    ];
+                } else if (phase === 'countdown') {
+                    const t = promoCountdownTitle(now);
+                    title = fillTemplate(t.template, t.vars);
+                    const personal = promoLossLines(data?.signals ?? { atlasChatsThisMonth: 0, importedTransactions: 0 });
+                    lines = personal.length
+                        ? personal.map(l => fillTemplate(l.template, l.vars))
+                        : [translateUiString('Keep unlimited Atlas, screenshot scan, Solon calls and the cashflow forecast.')];
+                } else {
+                    title = translateUiString('Your free Pro has ended');
+                    lines = [
+                        translateUiString(
+                            'Your data is all still here. Atlas is back to 5 messages a day and the forecast is locked until you keep Pro.',
+                        ),
+                    ];
+                }
+
+                setShown({
+                    phase,
+                    dismissKey,
+                    daysLeft: promoDaysLeft(now),
+                    title,
+                    lines,
+                    introPriceString: data?.introPriceString ?? null,
+                });
+                if (phase !== 'quiet') {
+                    track('promo_expiry_banner_shown', { phase, has_intro_price: !!data?.introPriceString });
                 }
             } catch {
-                // Any failure (AsyncStorage, RevenueCat) — stay hidden. This is an
-                // announcement banner, never worth surfacing an error state for.
+                // Any failure (AsyncStorage, RevenueCat, Supabase) — stay hidden.
+                // This is a banner, never worth surfacing an error state for.
             }
         })();
 
@@ -66,41 +163,73 @@ export const PromoBanner = React.memo(function PromoBanner() {
         };
     }, []);
 
-    const handleDismiss = React.useCallback(() => {
-        setVisible(false);
-        AsyncStorage.setItem(DISMISSED_KEY, '1').catch(() => {});
-    }, []);
+    const handleDismiss = useCallback(() => {
+        if (!shown) return;
+        AsyncStorage.setItem(DISMISS_KEYS[shown.dismissKey], '1').catch(() => {});
+        setShown(null);
+    }, [shown]);
 
-    if (!visible) return null;
+    const handleKeepPro = useCallback(() => {
+        if (!shown) return;
+        track('promo_expiry_keep_pro_tapped', { phase: shown.phase, has_intro_price: !!shown.introPriceString });
+        openPaywall('promo_expiry');
+    }, [shown, openPaywall]);
 
-    const daysLeftLabel = fillTemplate('{days} days left', { '{days}': String(daysLeft) });
+    if (!shown) return null;
+
+    const converting = shown.phase !== 'quiet';
+    const accent = converting ? AMBER : GREEN;
+    const tone = converting ? styles.amber : styles.green;
+    const ctaLabel = shown.introPriceString
+        ? fillTemplate('Keep Pro from {price}', { '{price}': shown.introPriceString })
+        : translateUiString('Keep Pro');
 
     return (
-        <View style={styles.banner} testID="promo-banner">
-            <Sparkles size={18} color="#10B981" />
+        <View style={[styles.banner, tone]} testID="promo-banner" accessibilityRole="summary">
+            {converting ? <Crown size={18} color={accent} /> : <Sparkles size={18} color={accent} />}
             <View style={styles.textWrap}>
                 <View style={styles.titleRow}>
-                    <Text style={styles.title}>
-                        {translateUiString('All Pro features are free 🎉')}
-                    </Text>
-                    <View style={styles.chip}>
-                        <Text style={styles.chipText}>{daysLeftLabel}</Text>
-                    </View>
+                    <Text style={[styles.title, { color: accent }]}>{shown.title}</Text>
+                    {shown.phase === 'quiet' ? (
+                        <View style={[styles.chip, styles.chipGreen]}>
+                            <Text style={[styles.chipText, { color: accent }]}>
+                                {fillTemplate('{days} days left', { '{days}': String(shown.daysLeft) })}
+                            </Text>
+                        </View>
+                    ) : null}
                 </View>
-                <Text style={styles.body}>
-                    {translateUiString(
-                        'Everything is unlocked for everyone until 30 September — unlimited Atlas, Solon calls, cashflow and more.',
-                    )}
-                </Text>
+                {shown.lines.map(line => (
+                    <Text key={line} style={[styles.body, { color: accent }]}>
+                        {line}
+                    </Text>
+                ))}
+                {converting ? (
+                    <View style={styles.ctaRow}>
+                        <Pressable
+                            onPress={handleKeepPro}
+                            accessibilityRole="button"
+                            accessibilityLabel={ctaLabel}
+                            style={[styles.cta, { backgroundColor: accent }]}
+                            testID="promo-banner-keep-pro"
+                        >
+                            <Text style={styles.ctaText}>{ctaLabel}</Text>
+                        </Pressable>
+                        {shown.introPriceString ? (
+                            <Text style={[styles.offer, { color: accent }]}>
+                                {fillTemplate('Intro offer: {price} to start', { '{price}': shown.introPriceString })}
+                            </Text>
+                        ) : null}
+                    </View>
+                ) : null}
             </View>
             <Pressable
                 onPress={handleDismiss}
                 hitSlop={10}
                 accessibilityRole="button"
-                accessibilityLabel={translateUiString('Dismiss promo banner')}
+                accessibilityLabel={translateUiString(converting ? 'Dismiss Pro reminder' : 'Dismiss promo banner')}
                 testID="promo-banner-dismiss"
             >
-                <X size={16} color="#10B981" />
+                <X size={16} color={accent} />
             </Pressable>
         </View>
     );
@@ -111,14 +240,20 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'flex-start',
         gap: 10,
-        backgroundColor: 'rgba(16, 185, 129, 0.12)',
         borderWidth: 1,
-        borderColor: 'rgba(16, 185, 129, 0.25)',
         borderRadius: 14,
         paddingHorizontal: 14,
         paddingVertical: 12,
         marginHorizontal: 16,
         marginBottom: 12,
+    },
+    green: {
+        backgroundColor: 'rgba(16, 185, 129, 0.12)',
+        borderColor: 'rgba(16, 185, 129, 0.25)',
+    },
+    amber: {
+        backgroundColor: 'rgba(245, 158, 11, 0.12)',
+        borderColor: 'rgba(245, 158, 11, 0.3)',
     },
     textWrap: {
         flex: 1,
@@ -132,26 +267,47 @@ const styles = StyleSheet.create({
     },
     title: {
         fontSize: 14,
-        color: '#10B981',
         fontFamily: 'Inter_700Bold',
     },
     body: {
         fontSize: 12,
-        color: '#10B981',
         opacity: 0.85,
         lineHeight: 16,
         fontFamily: 'Inter_400Regular',
     },
     chip: {
-        backgroundColor: 'rgba(16, 185, 129, 0.2)',
         borderRadius: 8,
         paddingHorizontal: 6,
         paddingVertical: 2,
     },
+    chipGreen: {
+        backgroundColor: 'rgba(16, 185, 129, 0.2)',
+    },
     chipText: {
         fontSize: 10,
-        color: '#10B981',
         fontFamily: 'Inter_700Bold',
+    },
+    ctaRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        flexWrap: 'wrap',
+        gap: 10,
+        marginTop: 6,
+    },
+    cta: {
+        borderRadius: 10,
+        paddingHorizontal: 14,
+        paddingVertical: 8,
+    },
+    ctaText: {
+        fontSize: 13,
+        color: '#0B0F14',
+        fontFamily: 'Inter_700Bold',
+    },
+    offer: {
+        fontSize: 11,
+        fontFamily: 'Inter_400Regular',
+        opacity: 0.9,
     },
 });
 
