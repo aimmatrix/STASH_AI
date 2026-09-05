@@ -447,6 +447,17 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Keep Pro": "احتفظ بـ Pro",
     "Keep Pro from {price}": "احتفظ بـ Pro بدءًا من {price}",
     "Dismiss Pro reminder": "إغلاق تذكير Pro",
+    // Paywall student plan + annual default (2026-09-05)
+    "Student": "طالب",
+    "≈ {price} / month": "≈ {price} / شهر",
+    "Student plan: for anyone currently in education. We trust you — no ID check.": "خطة الطالب: لأي شخص يدرس حاليًا. نثق بك — بدون التحقق من الهوية.",
+    "Get the Student Plan": "احصل على خطة الطالب",
+    // Statement score breakdown gate (2026-09-05)
+    "{total} insights · 1 free": "{total} رؤى · 1 مجانية",
+    "{count} more insights, in these three groups": "{count} رؤى إضافية، ضمن هذه المجموعات الثلاث",
+    "{count} more insights": "{count} رؤى إضافية",
+    "See the full breakdown": "عرض التفصيل الكامل",
+    "The headline score stays free.": "النتيجة الرئيسية تبقى مجانية.",
     // What-Stash-does deck promo intro (2026-08-11)
     "Limited time": "لفترة محدودة",
     "Everything is free until the end of September!": "كل شيء مجاني حتى نهاية سبتمبر!",
@@ -3142,6 +3153,17 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Keep Pro": "Pro behalten",
     "Keep Pro from {price}": "Pro behalten ab {price}",
     "Dismiss Pro reminder": "Pro-Erinnerung schließen",
+    // Paywall student plan + annual default (2026-09-05)
+    "Student": "Student",
+    "≈ {price} / month": "≈ {price} / Monat",
+    "Student plan: for anyone currently in education. We trust you — no ID check.": "Studenten-Tarif: für alle, die gerade in Ausbildung sind. Wir vertrauen dir — kein Nachweis nötig.",
+    "Get the Student Plan": "Studenten-Tarif holen",
+    // Statement score breakdown gate (2026-09-05)
+    "{total} insights · 1 free": "{total} Erkenntnisse · 1 kostenlos",
+    "{count} more insights, in these three groups": "{count} weitere Erkenntnisse in diesen drei Gruppen",
+    "{count} more insights": "{count} weitere Erkenntnisse",
+    "See the full breakdown": "Vollständige Aufschlüsselung ansehen",
+    "The headline score stays free.": "Der Gesamtscore bleibt kostenlos.",
     // What-Stash-does deck promo intro (2026-08-11)
     "Limited time": "Nur für kurze Zeit",
     "Everything is free until the end of September!": "Alles ist bis Ende September kostenlos!",
@@ -5842,6 +5864,17 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Keep Pro": "Garder Pro",
     "Keep Pro from {price}": "Garder Pro à partir de {price}",
     "Dismiss Pro reminder": "Fermer le rappel Pro",
+    // Paywall student plan + annual default (2026-09-05)
+    "Student": "Étudiant",
+    "≈ {price} / month": "≈ {price} / mois",
+    "Student plan: for anyone currently in education. We trust you — no ID check.": "Offre étudiante : pour toute personne qui étudie actuellement. On vous fait confiance — aucun justificatif.",
+    "Get the Student Plan": "Choisir l'offre étudiante",
+    // Statement score breakdown gate (2026-09-05)
+    "{total} insights · 1 free": "{total} analyses · 1 gratuite",
+    "{count} more insights, in these three groups": "{count} analyses supplémentaires, réparties en trois groupes",
+    "{count} more insights": "{count} analyses supplémentaires",
+    "See the full breakdown": "Voir le détail complet",
+    "The headline score stays free.": "Le score global reste gratuit.",
     // What-Stash-does deck promo intro (2026-08-11)
     "Limited time": "Offre limitée",
     "Everything is free until the end of September!": "Tout est gratuit jusqu'à fin septembre !",
@@ -8543,6 +8576,17 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Keep Pro": "Conservar Pro",
     "Keep Pro from {price}": "Conservar Pro desde {price}",
     "Dismiss Pro reminder": "Cerrar recordatorio de Pro",
+    // Paywall student plan + annual default (2026-09-05)
+    "Student": "Estudiante",
+    "≈ {price} / month": "≈ {price} / mes",
+    "Student plan: for anyone currently in education. We trust you — no ID check.": "Plan de estudiante: para cualquier persona que esté estudiando. Confiamos en ti — sin verificación.",
+    "Get the Student Plan": "Obtener el plan de estudiante",
+    // Statement score breakdown gate (2026-09-05)
+    "{total} insights · 1 free": "{total} análisis · 1 gratis",
+    "{count} more insights, in these three groups": "{count} análisis más, en estos tres grupos",
+    "{count} more insights": "{count} análisis más",
+    "See the full breakdown": "Ver el desglose completo",
+    "The headline score stays free.": "La puntuación general sigue siendo gratuita.",
     // What-Stash-does deck promo intro (2026-08-11)
     "Limited time": "Por tiempo limitado",
     "Everything is free until the end of September!": "¡Todo es gratis hasta finales de septiembre!",
@@ -11244,6 +11288,17 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Keep Pro": "Mantieni Pro",
     "Keep Pro from {price}": "Mantieni Pro da {price}",
     "Dismiss Pro reminder": "Chiudi promemoria Pro",
+    // Paywall student plan + annual default (2026-09-05)
+    "Student": "Studente",
+    "≈ {price} / month": "≈ {price} / mese",
+    "Student plan: for anyone currently in education. We trust you — no ID check.": "Piano Studenti: per chiunque stia studiando. Ci fidiamo di te — nessuna verifica.",
+    "Get the Student Plan": "Attiva il piano Studenti",
+    // Statement score breakdown gate (2026-09-05)
+    "{total} insights · 1 free": "{total} approfondimenti · 1 gratuito",
+    "{count} more insights, in these three groups": "Altri {count} approfondimenti, in questi tre gruppi",
+    "{count} more insights": "Altri {count} approfondimenti",
+    "See the full breakdown": "Vedi il dettaglio completo",
+    "The headline score stays free.": "Il punteggio complessivo resta gratuito.",
     // What-Stash-does deck promo intro (2026-08-11)
     "Limited time": "Per un periodo limitato",
     "Everything is free until the end of September!": "Tutto è gratis fino a fine settembre!",
@@ -13944,6 +13999,17 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Keep Pro": "Pro behouden",
     "Keep Pro from {price}": "Pro behouden vanaf {price}",
     "Dismiss Pro reminder": "Pro-herinnering sluiten",
+    // Paywall student plan + annual default (2026-09-05)
+    "Student": "Student",
+    "≈ {price} / month": "≈ {price} / maand",
+    "Student plan: for anyone currently in education. We trust you — no ID check.": "Studentenplan: voor iedereen die nu studeert. We vertrouwen je — geen controle.",
+    "Get the Student Plan": "Kies het studentenplan",
+    // Statement score breakdown gate (2026-09-05)
+    "{total} insights · 1 free": "{total} inzichten · 1 gratis",
+    "{count} more insights, in these three groups": "Nog {count} inzichten, verdeeld over deze drie groepen",
+    "{count} more insights": "Nog {count} inzichten",
+    "See the full breakdown": "Bekijk de volledige uitsplitsing",
+    "The headline score stays free.": "De totaalscore blijft gratis.",
     // What-Stash-does deck promo intro (2026-08-11)
     "Limited time": "Tijdelijk",
     "Everything is free until the end of September!": "Alles is gratis tot eind september!",
@@ -16645,6 +16711,17 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Keep Pro": "Pro'yu koru",
     "Keep Pro from {price}": "{price} başlangıç fiyatından Pro'yu koru",
     "Dismiss Pro reminder": "Pro hatırlatıcısını kapat",
+    // Paywall student plan + annual default (2026-09-05)
+    "Student": "Öğrenci",
+    "≈ {price} / month": "≈ {price} / ay",
+    "Student plan: for anyone currently in education. We trust you — no ID check.": "Öğrenci planı: şu anda eğitim gören herkes için. Sana güveniyoruz — kimlik kontrolü yok.",
+    "Get the Student Plan": "Öğrenci planını al",
+    // Statement score breakdown gate (2026-09-05)
+    "{total} insights · 1 free": "{total} içgörü · 1 ücretsiz",
+    "{count} more insights, in these three groups": "Bu üç grupta {count} içgörü daha",
+    "{count} more insights": "{count} içgörü daha",
+    "See the full breakdown": "Tüm dökümü gör",
+    "The headline score stays free.": "Genel puan ücretsiz kalır.",
     // What-Stash-does deck promo intro (2026-08-11)
     "Limited time": "Sınırlı süre",
     "Everything is free until the end of September!": "Eylül sonuna kadar her şey ücretsiz!",

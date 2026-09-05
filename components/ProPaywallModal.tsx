@@ -10,9 +10,42 @@ import { getCurrentOffering, hasEverSubscribed, isExpoGo, isFamilyPackage, purch
 import { Analytics } from '../lib/analytics';
 import { scheduleTrialEndingReminder } from '../lib/notificationService';
 import { LEGAL_URLS } from '../constants/Legal';
-import { PRO_FEATURES } from '../lib/proFeatures';
+import { getProFeatures } from '../lib/proFeatures';
+import { translateUiString } from '../lib/i18n/translationStore';
 import { CompareCard } from './CompareCard';
 import { emitProWelcome } from '../lib/proWelcome';
+
+// ─── Student plan detection ──────────────────────────────────────────────────
+// The student annual is an OPTIONAL extra product on the same offering, added
+// in App Store Connect / RevenueCat. Mirrors the FAMILY_PRODUCT_MARKER pattern
+// in lib/subscription.ts: substring-based, null-safe, and a complete no-op when
+// no such product is configured.
+
+/** Substring that marks a Student product/package id (e.g. `stash_ai_student_annual`). */
+const STUDENT_PRODUCT_MARKER = 'student';
+
+/** True when a RevenueCat package is the Student plan. Never throws. */
+/**
+ * Yearly-period check that also covers RevenueCat CUSTOM packages (the
+ * normal way an extra product such as the student annual is added to an
+ * existing offering): `packageType` is 'CUSTOM' there, so fall back to the
+ * store product's ISO-8601 subscription period ("P1Y").
+ */
+function isAnnualPeriod(pkg: PurchasesPackage | null | undefined): boolean {
+    if (!pkg) return false;
+    if (pkg.packageType === PACKAGE_TYPE.ANNUAL) return true;
+    const period = (pkg.product as { subscriptionPeriod?: string | null }).subscriptionPeriod ?? '';
+    return /^P\d+Y$/i.test(period);
+}
+
+function isStudentPackage(pkg: PurchasesPackage | null | undefined): boolean {
+    if (!pkg) return false;
+    const ids = [pkg.product?.identifier, pkg.identifier];
+    return ids.some(v => typeof v === 'string' && v.toLowerCase().includes(STUDENT_PRODUCT_MARKER));
+}
+
+/** Which plan the paywall preselected — analytics only. */
+type DefaultPackageKind = 'student' | 'annual' | 'monthly' | 'other';
 
 // ─── Component ───────────────────────────────────────────────────────────────
 
@@ -58,10 +91,19 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
     // the arm is attached). Reset whenever the modal reopens.
     const viewedRef = useRef(false);
 
-    const fireViewedOnce = (arm: string | null) => {
+    const fireViewedOnce = (
+        arm: string | null,
+        hasStudentPackage = false,
+        defaultPackage: DefaultPackageKind = 'other',
+    ) => {
         if (viewedRef.current) return;
         viewedRef.current = true;
-        Analytics.paywallViewed({ trigger, arm: arm ?? undefined });
+        Analytics.paywallViewed({
+            trigger,
+            arm: arm ?? undefined,
+            has_student_package: hasStudentPackage,
+            default_package: defaultPackage,
+        });
     };
 
     const fetchOfferings = () => {
@@ -82,13 +124,26 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
             // packages only. With no Family product configured this filter is a
             // no-op and the selection is byte-for-byte the previous behaviour.
             const individual = pkgs.filter(p => !isFamilyPackage(p));
-            const monthly =
-                individual.find(p => p.packageType === PACKAGE_TYPE.MONTHLY)
+            // Annual-first: RevenueCat's 2026 benchmarks put yearly renewal at
+            // roughly 2x monthly, so preselect the best-value plan.
+            const defaultPkg =
+                individual.find(isStudentPackage)
+                ?? individual.find(p => p.packageType === PACKAGE_TYPE.ANNUAL)
+                ?? individual.find(p => p.packageType === PACKAGE_TYPE.MONTHLY)
                 ?? individual[0]
                 ?? pkgs[0]
                 ?? null;
-            setSelectedPkg(monthly);
-            fireViewedOnce(offering.identifier);
+            setSelectedPkg(defaultPkg);
+            const defaultKind: DefaultPackageKind = !defaultPkg
+                ? 'other'
+                : isStudentPackage(defaultPkg)
+                    ? 'student'
+                    : defaultPkg.packageType === PACKAGE_TYPE.ANNUAL
+                        ? 'annual'
+                        : defaultPkg.packageType === PACKAGE_TYPE.MONTHLY
+                            ? 'monthly'
+                            : 'other';
+            fireViewedOnce(offering.identifier, individual.some(isStudentPackage), defaultKind);
         }).catch(() => {
             setOfferingsError(true);
             fireViewedOnce(null);
@@ -166,10 +221,35 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
     const familyPkg = familyPackages[0] ?? null;
     const isFamilySelected = !!selectedPkg && isFamilyPackage(selectedPkg);
 
+    // ── Student plan partition ───────────────────────────────────────────────
+    // The student annual IS an individual package (it renders in the same row
+    // and purchases identically), but it must never enter the regular
+    // monthly-vs-annual maths — a £29.99 student year against a £6.99 month
+    // would fake a "save 64%" badge on the wrong card. With no student product
+    // configured `regularIndividual === individualPackages` and every path
+    // below behaves exactly as it did before.
+    const regularIndividual = individualPackages.filter(p => !isStudentPackage(p));
+    const studentPkg = individualPackages.find(isStudentPackage) ?? null;
+    const isStudentSelected = !!selectedPkg && isStudentPackage(selectedPkg);
+    /** "≈ £2.50" — the student annual broken down per month. */
+    const studentPerMonth = (() => {
+        const product = studentPkg?.product;
+        if (!product || !(product.price > 0)) return null;
+        // Currency symbol = the non-numeric prefix of the store's own
+        // priceString ("£29.99" → "£"). No prefix (e.g. "29,99 €") → skip the
+        // sub-line rather than render a wrong-looking amount.
+        const priceString = product.priceString ?? '';
+        const symbol = priceString.match(/^[^\d]+/)?.[0] ?? '';
+        if (!symbol) return null;
+        const amount = (product.price / 12).toFixed(2);
+        // Mirror the store's decimal separator ("2,50" in comma locales).
+        return symbol + (/\d,\d\d(?!\d)/.test(priceString) ? amount.replace('.', ',') : amount);
+    })();
+
     // Compute yearly savings % vs monthly
     const savingsPercent = (() => {
-        const monthly = individualPackages.find(p => p.packageType === PACKAGE_TYPE.MONTHLY);
-        const annual = individualPackages.find(p => p.packageType === PACKAGE_TYPE.ANNUAL);
+        const monthly = regularIndividual.find(p => p.packageType === PACKAGE_TYPE.MONTHLY);
+        const annual = regularIndividual.find(p => p.packageType === PACKAGE_TYPE.ANNUAL);
         if (!monthly || !annual) return null;
         const monthlyAnnualised = monthly.product.price * 12;
         const annualPrice = annual.product.price;
@@ -184,14 +264,16 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
     //   2. otherwise the annual saving vs monthly → "save % with yearly"
     // Shown only to never-subscribed users (firstTimeBuyer === true).
     const firstPurchaseOffer = (() => {
-        for (const p of individualPackages) {
+        for (const p of regularIndividual) {
             const ip = p.product.introPrice;
             if (ip && ip.price > 0 && p.product.price > 0) {
                 const pct = Math.round((1 - ip.price / p.product.price) * 100);
                 if (pct > 0) return { kind: 'discount' as const, pct, pkg: p };
             }
         }
-        const annual = individualPackages.find(p => p.packageType === PACKAGE_TYPE.ANNUAL);
+        const annual = regularIndividual.find(p => p.packageType === PACKAGE_TYPE.ANNUAL)
+            // A student annual qualifies only when it is the ONLY annual on offer.
+            ?? individualPackages.find(p => p.packageType === PACKAGE_TYPE.ANNUAL);
         if (annual && savingsPercent && savingsPercent > 0) {
             return { kind: 'annual' as const, pct: savingsPercent, pkg: annual };
         }
@@ -279,7 +361,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
         }
     };
 
-    const isMonthly = selectedPkg?.packageType === PACKAGE_TYPE.MONTHLY;
+    const isMonthly = !!selectedPkg && !isAnnualPeriod(selectedPkg);
     // Convert periodNumberOfUnits to days based on periodUnit
     // periodUnit: 'DAY' | 'WEEK' | 'MONTH' | 'YEAR'
     const introPrice = selectedPkg?.product.introPrice;
@@ -294,6 +376,8 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
     })();
     const ctaLabel = isFamilySelected
         ? (trialDays ? `Start ${trialDays}-Day Free Trial` : 'Get the Family Plan')
+        : isStudentSelected
+        ? (trialDays ? `Start ${trialDays}-Day Free Trial` : translateUiString('Get the Student Plan'))
         : isMonthly
             ? (trialDays ? `Start ${trialDays}-Day Free Trial` : 'Subscribe Monthly')
             : 'Get Annual — Best Value';
@@ -356,7 +440,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
 
                         {/* ── Feature list ───────────────────────────────── */}
                         <View style={styles.featureList}>
-                            {PRO_FEATURES.map((feature) => (
+                            {getProFeatures().map((feature) => (
                                 <View key={feature.key} style={styles.featureRow}>
                                     <View style={styles.checkCircle}>
                                         <Crown color="#FBBF24" size={15} fill="#FBBF24" />
@@ -383,7 +467,8 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                         ) : packages.length > 0 ? (
                             <View style={styles.planRow}>
                                 {individualPackages.map((p) => {
-                                    const isAnnual = p.packageType === PACKAGE_TYPE.ANNUAL;
+                                    const isAnnual = isAnnualPeriod(p);
+                                    const isStudent = isStudentPackage(p);
                                     const isSelected = selectedPkg?.product.identifier === p.product.identifier;
                                     const pkgIntro = p.product.introPrice;
                                     const pkgTrialDays = (() => {
@@ -401,11 +486,15 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                                             style={[styles.planCard, isSelected && styles.planCardSelected]}
                                             onPress={() => setSelectedPkg(p)}
                                         >
-                                            {isAnnual && savingsPercent && savingsPercent > 0 && (
+                                            {isStudent ? (
+                                                <View style={styles.savingsBadge}>
+                                                    <Text style={styles.savingsBadgeText}>{translateUiString('Student')}</Text>
+                                                </View>
+                                            ) : isAnnual && savingsPercent && savingsPercent > 0 ? (
                                                 <View style={styles.savingsBadge}>
                                                     <Text style={styles.savingsBadgeText}>Save {savingsPercent}%</Text>
                                                 </View>
-                                            )}
+                                            ) : null}
                                             <Text style={[styles.planLabel, isSelected && styles.planLabelSelected]}>
                                                 {isAnnual ? 'Yearly' : 'Monthly'}
                                             </Text>
@@ -415,6 +504,11 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                                             <Text style={styles.planPeriod}>
                                                 {isAnnual ? '/ year' : '/ month'}
                                             </Text>
+                                            {isStudent && studentPerMonth && (
+                                                <Text style={styles.planTrial}>
+                                                    {translateUiString('≈ {price} / month').replace('{price}', studentPerMonth)}
+                                                </Text>
+                                            )}
                                             {!isAnnual && pkgTrialDays && (
                                                 <Text style={styles.planTrial}>{pkgTrialDays}-day free trial</Text>
                                             )}
@@ -427,6 +521,15 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                                 <View style={[styles.planCard, styles.planCardSelected, { flex: 1 }]}>
                                     <Text style={styles.planLabel}>Loading plans...</Text>
                                 </View>
+                            </View>
+                        )}
+
+                        {/* ── Student eligibility note (only when a student product exists) ── */}
+                        {!offeringsError && studentPkg && (
+                            <View style={styles.cancelRow}>
+                                <Text style={styles.cancelText}>
+                                    {translateUiString('Student plan: for anyone currently in education. We trust you — no ID check.')}
+                                </Text>
                             </View>
                         )}
 

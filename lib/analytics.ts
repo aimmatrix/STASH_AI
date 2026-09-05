@@ -474,7 +474,15 @@ export const Analytics = {
   // AND conversion makes the RC paywall A/B (experiment prexp01673ed922)
   // evaluable in PostHog, not just inside RevenueCat (growth plan #9). Added
   // 2026-06-15.
-  paywallViewed: (props?: { trigger?: string; arm?: string }) =>
+  // `has_student_package` / `default_package` (2026-09-05): the student annual
+  // is an optional RevenueCat product, and the paywall now defaults annual-first
+  // — these say which plan the user was actually shown preselected.
+  paywallViewed: (props?: {
+    trigger?: string;
+    arm?: string;
+    has_student_package?: boolean;
+    default_package?: 'student' | 'annual' | 'monthly' | 'other';
+  }) =>
     track('paywall_viewed', props),
   // `gated_feature` (not `feature`) — every event's `feature` prop is reserved
   // for the registry stamp (lib/analyticsFeatures.json) and would clobber it.
