@@ -5,6 +5,7 @@
 jest.mock('../lib/featureFlags', () => ({
     areOffThesisFeaturesEnabled: () => false,
     isBankLinkingEnabled: () => false,
+    isStripeFcEnabled: () => false,
     isUnprovenNavEnabled: () => false,
 }));
 
@@ -23,7 +24,7 @@ const ALL_OFF = { bankLinking: false, offThesis: false, unprovenNav: false };
 describe('getProFeatures', () => {
     it('hides bank sync, off-thesis and unproven features while their flags are off', () => {
         const keys = getProFeatures(ALL_OFF).map(f => f.key);
-        for (const hidden of ['banking', 'tax', 'debtPlanner', 'familyChores', 'familyMonitoring', 'scanReceipt', 'moneyPersonality']) {
+        for (const hidden of ['banking', 'tax', 'debtPlanner', 'familyChores', 'familyMonitoring', 'moneyPersonality']) {
             expect(keys).not.toContain(hidden);
         }
     });
@@ -34,6 +35,13 @@ describe('getProFeatures', () => {
         expect(keys).toContain('atlasUnlimited');
         expect(keys).toContain('scanReceipts');
         expect(keys).toContain('cashflow');
+        // Split bills are force-live in lib/featureGates.ts, so the receipt-split gate stays advertised.
+        expect(keys).toContain('scanReceipt');
+    });
+
+    it('family follows the unprovenNav flag (nav-hidden tier), not offThesis', () => {
+        expect(getProFeatures({ ...ALL_OFF, offThesis: true }).map(f => f.key)).not.toContain('familyChores');
+        expect(getProFeatures({ ...ALL_OFF, unprovenNav: true }).map(f => f.key)).toContain('familyChores');
     });
 
     it('shows everything when every flag is on', () => {

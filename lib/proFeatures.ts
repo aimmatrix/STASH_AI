@@ -28,10 +28,11 @@ export type ProCategory = 'ai' | 'banking' | 'planning' | 'social' | 'core';
  * advertise something the user cannot reach after tapping Subscribe:
  * - 'bankLinking'  — no UK bank provider is live in production; shown only
  *                    once the bankLinking flag is on.
- * - 'offThesis'    — hidden by the cut-to-the-spine pass (tax, debt planner,
- *                    family) while offThesisFeatures is false.
- * - 'unprovenNav'  — nav-hidden second tier (receipt splits, money profile)
- *                    while unprovenNav is false.
+ * - 'offThesis'    — hidden by the cut-to-the-spine pass (tax, debt planner)
+ *                    while offThesisFeatures is false.
+ * - 'unprovenNav'  — nav-hidden second tier (family, money profile) while
+ *                    unprovenNav is false. Split bills are force-live in
+ *                    lib/featureGates.ts, so receipt splits stay listed.
  */
 export type ProVisibility = 'bankLinking' | 'offThesis' | 'unprovenNav';
 
@@ -60,11 +61,14 @@ export function readVisibilityFlags(): ProVisibilityFlags {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const flags = require('./featureFlags') as {
       isBankLinkingEnabled: () => boolean;
+      isStripeFcEnabled: () => boolean;
       areOffThesisFeaturesEnabled: () => boolean;
       isUnprovenNavEnabled: () => boolean;
     };
     return {
-      bankLinking: flags.isBankLinkingEnabled(),
+      // Any production bank provider (TrueLayer or Stripe FC). Salt Edge /
+      // Plaid helpers are dev-forced, so they are deliberately not consulted.
+      bankLinking: flags.isBankLinkingEnabled() || flags.isStripeFcEnabled(),
       offThesis: flags.areOffThesisFeaturesEnabled(),
       unprovenNav: flags.isUnprovenNavEnabled(),
     };
@@ -113,9 +117,9 @@ export const PRO_FEATURES: ProFeature[] = [
   { key: 'debtPlanner', title: 'AI debt planner', blurb: 'Snowball / avalanche payoff strategy and projected debt-free date.', icon: 'TrendingDown', category: 'planning', visibleWhen: 'offThesis' },
   // 'obligations' intentionally removed — adding bills is now FREE (Feature I).
   // The AI subscription audit (audit tab) stays Pro.
-  { key: 'scanReceipt', title: 'Receipt scan for splits', blurb: 'Snap the receipt — AI itemises it and splits who-had-what for you.', icon: 'ReceiptText', category: 'ai', visibleWhen: 'unprovenNav' },
-  { key: 'familyChores', title: 'Family chores', blurb: 'Set paid chores for the family, approve them when done, and send the reward straight away.', icon: 'HandCoins', category: 'social', visibleWhen: 'offThesis' },
-  { key: 'familyMonitoring', title: 'Family monitoring', blurb: 'With their consent, see a linked family member’s spending totals and categories, and set spending limits.', icon: 'ShieldCheck', category: 'social', visibleWhen: 'offThesis' },
+  { key: 'scanReceipt', title: 'Receipt scan for splits', blurb: 'Snap the receipt — AI itemises it and splits who-had-what for you.', icon: 'ReceiptText', category: 'ai' },
+  { key: 'familyChores', title: 'Family chores', blurb: 'Set paid chores for the family, approve them when done, and send the reward straight away.', icon: 'HandCoins', category: 'social', visibleWhen: 'unprovenNav' },
+  { key: 'familyMonitoring', title: 'Family monitoring', blurb: 'With their consent, see a linked family member’s spending totals and categories, and set spending limits.', icon: 'ShieldCheck', category: 'social', visibleWhen: 'unprovenNav' },
   { key: 'moneyPersonality', title: 'Money Profile', blurb: 'Stash learns how you really spend, notices when your habits shift, and coaches you on it.', icon: 'Brain', category: 'ai', visibleWhen: 'unprovenNav' },
 ];
 
@@ -145,15 +149,15 @@ export const FREE_VS_PRO: { label: string; free: string; pro: string; visibleWhe
   { label: 'Time-travel simulator', free: '—', pro: '✓' },
   { label: 'AI debt planner', free: 'Basic tracking', pro: 'AI strategy', visibleWhen: 'offThesis' },
   { label: 'Bills & obligations', free: '✓', pro: '✓' },
-  { label: 'Split bills (create + settle)', free: '✓', pro: '✓', visibleWhen: 'unprovenNav' },
-  { label: 'Scan receipt → AI splits it', free: '—', pro: '✓', visibleWhen: 'unprovenNav' },
+  { label: 'Split bills (create + settle)', free: '✓', pro: '✓' },
+  { label: 'Scan receipt → AI splits it', free: '—', pro: '✓' },
   { label: 'Shared goals + sub-goals', free: '—', pro: '✓' },
   { label: 'Group chat history', free: 'Last 50', pro: 'Unlimited' },
   { label: 'CSV / PDF export', free: '—', pro: '✓' },
   { label: 'Screenshot transaction scan', free: '—', pro: '✓' },
   { label: 'Nearby food finder (real prices)', free: '—', pro: '✓' },
   { label: 'Group challenges', free: 'Join any · run 1', pro: 'Run unlimited' },
-  { label: 'Family chores & rewards', free: 'Join a family', pro: 'Create chores, approve & send money', visibleWhen: 'offThesis' },
+  { label: 'Family chores & rewards', free: 'Join a family', pro: 'Create chores, approve & send money', visibleWhen: 'unprovenNav' },
 ];
 
 export function getFreeVsPro(flags: ProVisibilityFlags = readVisibilityFlags()): typeof FREE_VS_PRO {

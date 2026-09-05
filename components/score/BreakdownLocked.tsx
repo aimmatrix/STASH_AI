@@ -354,15 +354,17 @@ export const BreakdownUnlocked = memo(function BreakdownUnlocked({
     // covered without each screen wiring its own lock. While Pro status is
     // still loading, or for Pro/promo users, this renders exactly as before.
     const { viewerIsPro, proStatusLoading, openPaywall } = useProStatus();
-    const locked = viewerIsPro === false && !proStatusLoading;
     const filled = groups.filter((group) => group.rows.length > 0);
+    const rowCount = filled.reduce((n, g) => n + g.rows.length, 0);
+    // A single finding has nothing to withhold — the one row is the free one.
+    const locked = viewerIsPro === false && !proStatusLoading && rowCount >= 2;
 
+    const gateFiredRef = React.useRef(false);
     React.useEffect(() => {
-        if (locked && filled.length > 0) {
+        if (locked && !gateFiredRef.current) {
+            gateFiredRef.current = true;
             Analytics.proGateViewed({ gated_feature: 'scoreBreakdown' });
         }
-        // Fire once per lock, not per re-render of the same locked state.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [locked]);
 
     if (filled.length === 0) return null;
@@ -386,7 +388,10 @@ export const BreakdownUnlocked = memo(function BreakdownUnlocked({
                 freeLabel={translateUiString(giveKey === 'watch' ? 'Your first insight' : "Something you're already getting right")}
                 freeText={freeText}
                 freeFootnote={translateUiString('Counted from your statement, not estimated.')}
-                boundaryCaption={fill(translateUiString('{count} more insights, in these three groups'), { '{count}': String(withheldCount) })}
+                boundaryCaption={fill(
+                    translateUiString(withheld.length === 3 ? '{count} more insights, in these three groups' : '{count} more insights'),
+                    { '{count}': String(withheldCount) },
+                )}
                 groups={withheld}
                 ctaLabel={translateUiString('See the full breakdown')}
                 ctaFootnote={translateUiString('The headline score stays free.')}

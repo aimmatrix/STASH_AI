@@ -60,6 +60,22 @@ it('gives away the first "doing well" row when there is nothing to watch', () =>
     expect(screen.queryByText('Savings every month.')).toBeNull();
 });
 
+it('does not lock a single finding — there is nothing to withhold', () => {
+    const screen = render(<BreakdownUnlocked groups={[{ key: 'watch', label: 'Watch out', rows: ['£212 on takeaways last month.'] }]} />);
+    expect(screen.getByText('£212 on takeaways last month.')).toBeTruthy();
+    expect(screen.queryByText('See the full breakdown')).toBeNull();
+    expect(mockProGateViewed).not.toHaveBeenCalled();
+});
+
+it('drops the "three groups" clause when fewer groups are withheld', () => {
+    const groups: BreakdownGroup[] = [
+        { key: 'watch', label: 'Watch out', rows: ['£212 on takeaways last month.', 'Three subscriptions overlap.'] },
+    ];
+    const screen = render(<BreakdownUnlocked groups={groups} />);
+    expect(screen.getByText('1 more insights')).toBeTruthy();
+    expect(screen.getByText('2 insights · 1 free')).toBeTruthy();
+});
+
 it('renders the full breakdown while Pro status is still loading', () => {
     mockPro = { viewerIsPro: false, proStatusLoading: true };
     const screen = render(<BreakdownUnlocked groups={GROUPS} />);
