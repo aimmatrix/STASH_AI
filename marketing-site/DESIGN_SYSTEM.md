@@ -53,7 +53,9 @@ Headlines: `letter-spacing -0.02em`, `line-height 1.04–1.15`, `text-wrap: bala
 
 ## Index page structure
 
-Nav (floating glass pill, sentinel-driven scrolled state, hamburger → full-screen staggered overlay) → Hero (editorial split + phone + floating verdict chips) → marquee band ("moments Stash catches") → **interactive affordability demo** (3 canned scenarios, RAG verdicts, `?demo=0|1|2` deep-linkable, `aria-live`) → How it works (3 numbered steps + tilted phone collage) → Solon (call card: orb, waveform, timestamped transcript + weekly-overview phone) → Manifesto (numbered hairline rows) → Bento (12-col: Atlas 7 + Receipt 5 / Split 4 + Subs 4 + Goals 4) → Pricing (Free + Pro w/ emerald ring glow) → Trust (incl. the $17M FTC contrast line) → Early days (honest "reserved for real stories" slot) → About/final CTA → footer with ghost outlined "STASH" wordmark.
+> Repositioned 2026-09-05 ("cut to the spine"): student beachhead, runway ("days of money left") as the flagship number, Solon as the anti-impulse call. Split bills and every hidden app feature are gone from the page.
+
+Nav (floating glass pill, sentinel-driven scrolled state, hamburger → full-screen staggered overlay) → Hero ("Your loan just landed. Make it last." + CSS-built runway phone mock `.rw-*`, labelled Illustrative, + floating chips) → marquee band (student "moments Stash catches") → **interactive runway calculator** (`#demo`, `.rc-*`: what landed / rent & bills / next drop date → days left ring, £/day, RAG pill; impulse chips show what a purchase costs in days; `?demo=0|1|2` pre-selects an impulse; all maths local) → How it works (3 steps: tell Stash what landed → one number a day → call Solon before you splurge; tilted phone collage) → Solon (call card with runway-aware transcript + weekly-overview phone) → Manifesto ("built around one number" / honest / UK) → Bento "Only what you'll use" (Atlas 7 + Receipt 5 / Weekly budgets 4 + Subs 4 + Goals 4) → Pricing → Trust → Early days → About/final CTA ("Next drop, don't wing it. Make it last.") → footer.
 
 ## Funnel pages (join / invite-goal / invite-friend)
 

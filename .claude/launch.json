@@ -4,62 +4,103 @@
     {
       "name": "Expo (React Native)",
       "runtimeExecutable": "npx",
-      "runtimeArgs": ["expo", "start", "--clear"],
+      "runtimeArgs": [
+        "expo",
+        "start",
+        "--clear"
+      ],
       "port": 8081
     },
     {
       "name": "Expo Web",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "web"],
+      "runtimeArgs": [
+        "run",
+        "web"
+      ],
       "port": 8081
     },
     {
       "name": "Friends Redesign Preview",
       "runtimeExecutable": "sh",
-      "runtimeArgs": ["-c", "cd /Users/ammad/Downloads/Projects/STASH_AI-main/.claude/worktrees/friends-redesign && npx expo start --port 8090"],
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/ammad/Downloads/Projects/STASH_AI-main/.claude/worktrees/friends-redesign && npx expo start --port 8090"
+      ],
       "port": 8090
     },
     {
       "name": "Supabase (Local)",
       "runtimeExecutable": "supabase",
-      "runtimeArgs": ["start"],
+      "runtimeArgs": [
+        "start"
+      ],
       "port": 54321
     },
     {
       "name": "funding-tracker",
       "runtimeExecutable": "node",
-      "runtimeArgs": ["-e", "require('http').createServer((q,r)=>{const fs=require('fs'),p=require('path');let u=decodeURIComponent(q.url.split('?')[0]);if(u==='/')u='/index.html';const f=p.join(process.cwd(),'funding-tracker',u);fs.readFile(f,(e,d)=>{if(e){r.writeHead(404);return r.end('404')}const m={'.html':'text/html','.js':'text/javascript','.css':'text/css'}[p.extname(f)]||'text/plain';r.writeHead(200,{'Content-Type':m});r.end(d)})}).listen(8765,()=>console.log('up 8765'))"],
+      "runtimeArgs": [
+        "-e",
+        "require('http').createServer((q,r)=>{const fs=require('fs'),p=require('path');let u=decodeURIComponent(q.url.split('?')[0]);if(u==='/')u='/index.html';const f=p.join(process.cwd(),'funding-tracker',u);fs.readFile(f,(e,d)=>{if(e){r.writeHead(404);return r.end('404')}const m={'.html':'text/html','.js':'text/javascript','.css':'text/css'}[p.extname(f)]||'text/plain';r.writeHead(200,{'Content-Type':m});r.end(d)})}).listen(8765,()=>console.log('up 8765'))"
+      ],
       "port": 8765
     },
     {
       "name": "batcraft",
       "runtimeExecutable": "node",
-      "runtimeArgs": ["-e", "require('http').createServer((q,r)=>{const fs=require('fs'),p=require('path');let u=decodeURIComponent(q.url.split('?')[0]);if(u==='/')u='/index.html';const f=p.join('/Users/ammad/Downloads/Projects/batcraft',u);fs.readFile(f,(e,d)=>{if(e){r.writeHead(404);return r.end('404')}const m={'.html':'text/html','.js':'text/javascript','.css':'text/css'}[p.extname(f)]||'text/plain';r.writeHead(200,{'Content-Type':m});r.end(d)})}).listen(8901,()=>console.log('batcraft up 8901'))"],
+      "runtimeArgs": [
+        "-e",
+        "require('http').createServer((q,r)=>{const fs=require('fs'),p=require('path');let u=decodeURIComponent(q.url.split('?')[0]);if(u==='/')u='/index.html';const f=p.join('/Users/ammad/Downloads/Projects/batcraft',u);fs.readFile(f,(e,d)=>{if(e){r.writeHead(404);return r.end('404')}const m={'.html':'text/html','.js':'text/javascript','.css':'text/css'}[p.extname(f)]||'text/plain';r.writeHead(200,{'Content-Type':m});r.end(d)})}).listen(8901,()=>console.log('batcraft up 8901'))"
+      ],
       "port": 8901
     },
     {
       "name": "hero-rumble",
       "runtimeExecutable": "node",
-      "runtimeArgs": ["/Users/ammad/Downloads/Projects/games/hero-rumble/server.js"],
+      "runtimeArgs": [
+        "/Users/ammad/Downloads/Projects/games/hero-rumble/server.js"
+      ],
       "port": 8902
     },
     {
       "name": "hero-rumble-client",
       "runtimeExecutable": "node",
-      "runtimeArgs": ["-e", "require('http').createServer((q,r)=>{const fs=require('fs'),p=require('path');let u=decodeURIComponent(q.url.split('?')[0]);if(u==='/')u='/index.html';const f=p.join('/Users/ammad/Downloads/Projects/games/hero-rumble/client',u);fs.readFile(f,(e,d)=>{if(e){r.writeHead(404);return r.end('404')}const m={'.html':'text/html','.js':'text/javascript','.css':'text/css'}[p.extname(f)]||'text/plain';r.writeHead(200,{'Content-Type':m});r.end(d)})}).listen(8903,()=>console.log('hero-rumble client up 8903'))"],
+      "runtimeArgs": [
+        "-e",
+        "require('http').createServer((q,r)=>{const fs=require('fs'),p=require('path');let u=decodeURIComponent(q.url.split('?')[0]);if(u==='/')u='/index.html';const f=p.join('/Users/ammad/Downloads/Projects/games/hero-rumble/client',u);fs.readFile(f,(e,d)=>{if(e){r.writeHead(404);return r.end('404')}const m={'.html':'text/html','.js':'text/javascript','.css':'text/css'}[p.extname(f)]||'text/plain';r.writeHead(200,{'Content-Type':m});r.end(d)})}).listen(8903,()=>console.log('hero-rumble client up 8903'))"
+      ],
       "port": 8903
     },
     {
       "name": "bounce",
       "runtimeExecutable": "node",
-      "runtimeArgs": ["-e", "require('http').createServer((q,r)=>{const fs=require('fs'),p=require('path');let u=decodeURIComponent(q.url.split('?')[0]);if(u==='/')u='/index.html';const f=p.join('/Users/ammad/Downloads/Projects/games/bounce',u);fs.readFile(f,(e,d)=>{if(e){r.writeHead(404);return r.end('404')}const m={'.html':'text/html','.js':'text/javascript','.css':'text/css'}[p.extname(f)]||'text/plain';r.writeHead(200,{'Content-Type':m});r.end(d)})}).listen(8904,()=>console.log('bounce up 8904'))"],
+      "runtimeArgs": [
+        "-e",
+        "require('http').createServer((q,r)=>{const fs=require('fs'),p=require('path');let u=decodeURIComponent(q.url.split('?')[0]);if(u==='/')u='/index.html';const f=p.join('/Users/ammad/Downloads/Projects/games/bounce',u);fs.readFile(f,(e,d)=>{if(e){r.writeHead(404);return r.end('404')}const m={'.html':'text/html','.js':'text/javascript','.css':'text/css'}[p.extname(f)]||'text/plain';r.writeHead(200,{'Content-Type':m});r.end(d)})}).listen(8904,()=>console.log('bounce up 8904'))"
+      ],
       "port": 8904
     },
     {
       "name": "marketing-site",
       "runtimeExecutable": "node",
-      "runtimeArgs": ["-e", "require('http').createServer((q,r)=>{const fs=require('fs'),p=require('path');const qs=q.url.split('?')[1]||'';let u=decodeURIComponent(q.url.split('?')[0]);if(u==='/no-job')u='/no-job.html';else if(/^\\/(add-friend|friend)(\\/|$)/.test(u))u='/invite-friend.html';else if(/^\\/join(\\/|$)/.test(u))u=/(^|&)k=goal(&|$)/.test(qs)?'/invite-goal.html':'/join.html';else if(u==='/')u='/index.html';const f=p.join(process.cwd(),'marketing-site',u);fs.readFile(f,(e,d)=>{if(e){r.writeHead(404);return r.end('404')}const m={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp'}[p.extname(f)]||'text/plain';r.writeHead(200,{'Content-Type':m});r.end(d)})}).listen(8766,()=>console.log('up 8766'))"],
+      "runtimeArgs": [
+        "-e",
+        "require('http').createServer((q,r)=>{const fs=require('fs'),p=require('path');const qs=q.url.split('?')[1]||'';let u=decodeURIComponent(q.url.split('?')[0]);if(u==='/no-job')u='/no-job.html';else if(/^\\/(add-friend|friend)(\\/|$)/.test(u))u='/invite-friend.html';else if(/^\\/join(\\/|$)/.test(u))u=/(^|&)k=goal(&|$)/.test(qs)?'/invite-goal.html':'/join.html';else if(u==='/')u='/index.html';const f=p.join(process.cwd(),'marketing-site',u);fs.readFile(f,(e,d)=>{if(e){r.writeHead(404);return r.end('404')}const m={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp'}[p.extname(f)]||'text/plain';r.writeHead(200,{'Content-Type':m});r.end(d)})}).listen(8766,()=>console.log('up 8766'))"
+      ],
       "port": 8766
+    },
+    {
+      "name": "Marketing site",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8093",
+        "--directory",
+        "marketing-site"
+      ],
+      "port": 8093
     }
   ]
 }
