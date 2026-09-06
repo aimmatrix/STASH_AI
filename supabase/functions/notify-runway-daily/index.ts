@@ -104,7 +104,7 @@ Deno.serve(async (req: Request) => {
         return new Response('ok', { headers: getCorsHeaders(req) });
     }
 
-    const authFailure = assertCronAuth(req, 'NOTIFY_RUNWAY_DAILY_CRON_SECRET');
+    const authFailure = await assertCronAuth(req, 'NOTIFY_RUNWAY_DAILY_CRON_SECRET', 'notify-runway-daily');
     if (authFailure) return authFailure;
 
     // Switch 1 — see the file header. Checked AFTER auth so an unauthorized

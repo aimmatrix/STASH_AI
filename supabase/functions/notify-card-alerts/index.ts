@@ -580,7 +580,7 @@ Deno.serve(async (req: Request) => {
     }
 
     try {
-        const unauthorized = assertCronAuth(req, 'NOTIFY_CARD_ALERTS_CRON_SECRET');
+        const unauthorized = await assertCronAuth(req, 'NOTIFY_CARD_ALERTS_CRON_SECRET', 'notify-card-alerts');
         if (unauthorized) return unauthorized;
 
         const serviceClient = createServiceClient();

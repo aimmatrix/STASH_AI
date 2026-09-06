@@ -429,7 +429,7 @@ Deno.serve(async (req: Request) => {
     if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405, req);
 
     try {
-        const unauthorized = assertCronAuth(req, 'NOTIFY_MERCHANT_NUDGE_CRON_SECRET');
+        const unauthorized = await assertCronAuth(req, 'NOTIFY_MERCHANT_NUDGE_CRON_SECRET', 'notify-merchant-nudge');
         if (unauthorized) return unauthorized;
 
         const serviceClient = createServiceClient();

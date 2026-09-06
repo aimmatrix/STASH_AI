@@ -443,7 +443,7 @@ Deno.serve(async (req: Request) => {
     }
 
     try {
-        const unauthorized = assertCronAuth(req, 'FAMILY_LIMITS_CRON_SECRET');
+        const unauthorized = await assertCronAuth(req, 'FAMILY_LIMITS_CRON_SECRET', 'notify-family-limits');
         if (unauthorized) return unauthorized;
 
         const serviceClient = createServiceClient();

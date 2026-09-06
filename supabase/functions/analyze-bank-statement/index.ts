@@ -6,6 +6,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { GoogleGenerativeAI } from 'npm:@google/generative-ai';
 import { reconcileProEntitlement } from '../_shared/auth.ts';
+import { assertUserRateLimit } from '../_shared/userRateLimit.ts';
 import {
     classifyRecurringMerchant,
     shouldKeepAiSubscription,
@@ -1319,6 +1320,21 @@ Deno.serve(async (req: Request) => {
                 );
             }
             userId = user.id;
+
+            // Burst limit before any Gemini call. Pro removes the scan quota
+            // entirely, so without this one subscriber can loop the
+            // server-held provider key. Statement scans are large multi-page
+            // vision calls, so the ceiling is deliberately low.
+            const rateLimited = await assertUserRateLimit(
+                serviceClient,
+                userId,
+                [
+                    { bucket: 'ai:statement:min', limit: 6, windowSecs: 60 },
+                    { bucket: 'ai:statement:hour', limit: 60, windowSecs: 3600 },
+                ],
+                getCorsHeaders(req),
+            );
+            if (rateLimited) return rateLimited;
         } else {
             return errorResponse(
                 req,

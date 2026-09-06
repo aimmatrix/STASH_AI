@@ -47,7 +47,7 @@ const json = (body: unknown, status = 200) =>
 
 Deno.serve(async (req: Request) => {
     if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
-    const authFailure = assertCronAuth(req, 'LIFECYCLE_CRON_SECRET');
+    const authFailure = await assertCronAuth(req, 'LIFECYCLE_CRON_SECRET', 'summer-week-close');
     if (authFailure) return authFailure;
 
     try {

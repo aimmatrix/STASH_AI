@@ -505,7 +505,7 @@ Deno.serve(async (req: Request) => {
     }
 
     try {
-        const unauthorized = assertCronAuth(req, 'NOTIFY_CARD_PAYMENTS_CRON_SECRET');
+        const unauthorized = await assertCronAuth(req, 'NOTIFY_CARD_PAYMENTS_CRON_SECRET', 'notify-card-payments');
         if (unauthorized) return unauthorized;
 
         const serviceClient = createServiceClient();

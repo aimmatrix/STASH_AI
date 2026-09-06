@@ -384,7 +384,7 @@ Deno.serve(async (req: Request) => {
     if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405, req);
 
     try {
-        const unauthorized = assertCronAuth(req, 'PAYDAY_CRON_SECRET');
+        const unauthorized = await assertCronAuth(req, 'PAYDAY_CRON_SECRET', 'payday-autosave');
         if (unauthorized) return unauthorized;
 
         const serviceClient = createServiceClient();

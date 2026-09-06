@@ -760,7 +760,7 @@ Deno.serve(async (req: Request) => {
     if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405, req);
 
     try {
-        const unauthorized = assertCronAuth(req, 'ATLAS_CHECKIN_CRON_SECRET');
+        const unauthorized = await assertCronAuth(req, 'ATLAS_CHECKIN_CRON_SECRET', 'atlas-checkin');
         if (unauthorized) return unauthorized;
 
         if (!isCheckinEnabled()) {

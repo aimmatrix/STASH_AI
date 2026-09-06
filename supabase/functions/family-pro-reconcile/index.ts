@@ -326,7 +326,7 @@ async function processBatch(
 }
 
 Deno.serve(async (req) => {
-    const authFail = assertCronAuth(req, 'LIFECYCLE_CRON_SECRET');
+    const authFail = await assertCronAuth(req, 'LIFECYCLE_CRON_SECRET', 'family-pro-reconcile');
     if (authFail) return authFail;
 
     // Read the RC key ONCE, before any work. Without it every probe returns

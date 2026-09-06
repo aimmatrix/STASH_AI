@@ -474,7 +474,7 @@ Deno.serve(async (req: Request) => {
     }
 
     try {
-        const unauthorized = assertCronAuth(req, 'TRUELAYER_CRON_SECRET');
+        const unauthorized = await assertCronAuth(req, 'TRUELAYER_CRON_SECRET', 'truelayer-cron-sync');
         if (unauthorized) return unauthorized;
 
         const serviceClient = createServiceClient();

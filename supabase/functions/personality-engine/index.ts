@@ -152,8 +152,8 @@ async function maybeSendDriftPush(
 }
 
 /** Cron requests authenticate with the dedicated cron secret, not a user JWT. */
-function isCronRequest(req: Request): boolean {
-    return assertCronAuth(req, 'PERSONALITY_CRON_SECRET') === null;
+async function isCronRequest(req: Request): Promise<boolean> {
+    return await assertCronAuth(req, 'PERSONALITY_CRON_SECRET', 'personality-engine') === null;
 }
 
 interface ProfileRow {
@@ -354,7 +354,7 @@ Deno.serve(async (req: Request) => {
     if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405, req);
 
     try {
-        if (isCronRequest(req)) {
+        if (await isCronRequest(req)) {
             const service = createServiceClient();
             const summary = await runNightlyBatch(service);
             return json({ ok: true, ...summary }, 200, req);

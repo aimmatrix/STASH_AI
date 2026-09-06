@@ -132,7 +132,7 @@ async function restoreProfile(
 }
 
 Deno.serve(async (req) => {
-    const authFail = assertCronAuth(req, 'LIFECYCLE_CRON_SECRET');
+    const authFail = await assertCronAuth(req, 'LIFECYCLE_CRON_SECRET', 'promo-end-reconcile');
     if (authFail) return authFail;
 
     let payload: { dry_run?: boolean; limit?: number } = {};

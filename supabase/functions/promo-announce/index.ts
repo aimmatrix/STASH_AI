@@ -83,7 +83,7 @@ function normaliseLang(language: string | null | undefined): string {
 }
 
 Deno.serve(async (req) => {
-    const authFail = assertCronAuth(req, 'LIFECYCLE_CRON_SECRET');
+    const authFail = await assertCronAuth(req, 'LIFECYCLE_CRON_SECRET', 'promo-announce');
     if (authFail) return authFail;
 
     let payload: { dry_run?: boolean; only_user_id?: string; force?: boolean } = {};

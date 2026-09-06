@@ -61,7 +61,7 @@ function buildCopy() {
 type Body = { dry_run?: boolean; only_user_id?: string; force?: boolean };
 
 Deno.serve(async (req) => {
-    const authFail = assertCronAuth(req, 'LIFECYCLE_CRON_SECRET');
+    const authFail = await assertCronAuth(req, 'LIFECYCLE_CRON_SECRET', 'promo-announce-email');
     if (authFail) return authFail;
 
     let payload: Body = {};

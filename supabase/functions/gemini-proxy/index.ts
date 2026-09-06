@@ -4,6 +4,7 @@
 
 import { GoogleGenerativeAI } from "npm:@google/generative-ai";
 import { AuthError, authErrorResponse, reconcileProEntitlement, requireAuthenticatedUser } from '../_shared/auth.ts';
+import { assertUserRateLimit } from '../_shared/userRateLimit.ts';
 import { executeNearbyFoodSearch, NEARBY_FOOD_TOOL, type NearbyPlacesData } from './nearby.ts';
 import { isNearbyFoodRequest, NEARBY_LOCATION_RULES } from '../_shared/nearbyIntent.ts';
 import { resolveNearbyHalal } from '../_shared/nearbyHalal.ts';
@@ -424,6 +425,25 @@ Deno.serve(async (req: Request) => {
         if (!action || !payload) return json({ error: 'Missing action or payload' }, 400, req);
         if (typeof action !== 'string') return json({ error: 'action must be a string' }, 400, req);
         assertPayloadBounds(action, payload);
+
+        // Burst limit BEFORE any provider call. Entitlement says who may call,
+        // not how fast: Pro's Atlas quota is int4-max, so without this one
+        // subscriber can loop the server-held Gemini key (denial-of-wallet).
+        // Vision actions cost multiples of a text turn, so they get their own
+        // tighter bucket on top of the shared one.
+        const rateLimited = await assertUserRateLimit(
+            authContext.serviceClient,
+            authContext.user.id,
+            [
+                { bucket: 'ai:gemini:min', limit: 30, windowSecs: 60 },
+                { bucket: 'ai:gemini:hour', limit: 400, windowSecs: 3600 },
+                ...(action === 'scan_transactions' || action === 'scan_receipt_items'
+                    ? [{ bucket: 'ai:gemini:vision:min', limit: 10, windowSecs: 60 }]
+                    : []),
+            ],
+            getCorsHeaders(req),
+        );
+        if (rateLimited) return rateLimited;
 
         // Server-side gate: every action must be explicitly allow-listed.
         // Pro actions require an active entitlement (the client gate is UX

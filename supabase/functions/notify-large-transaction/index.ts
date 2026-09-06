@@ -311,7 +311,7 @@ Deno.serve(async (req: Request) => {
     }
 
     try {
-        const unauthorized = assertCronAuth(req, 'NOTIFY_LARGE_TXN_CRON_SECRET');
+        const unauthorized = await assertCronAuth(req, 'NOTIFY_LARGE_TXN_CRON_SECRET', 'notify-large-transaction');
         if (unauthorized) return unauthorized;
 
         const serviceClient = createServiceClient();

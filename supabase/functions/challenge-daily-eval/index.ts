@@ -149,7 +149,7 @@ Deno.serve(async (req: Request) => {
         return new Response('ok', { headers: getCorsHeaders(req) });
     }
 
-    const authFailure = assertCronAuth(req, 'CHALLENGE_DAILY_EVAL_CRON_SECRET');
+    const authFailure = await assertCronAuth(req, 'CHALLENGE_DAILY_EVAL_CRON_SECRET', 'challenge-daily-eval');
     if (authFailure) return authFailure;
 
     // Checked AFTER auth so an unauthorized caller cannot probe whether the
