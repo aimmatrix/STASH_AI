@@ -2941,6 +2941,7 @@ export default function DashboardScreen() {
                 dailyBudget={dailyBudget}
                 currencyCode={currencyCode}
                 onEditWallet={handleEditWallet}
+                lockedInPots={data.totalLocked}
                 yesterdaySafeToSpend={data.yesterdaySafeToSpend}
                 isStretchMode={data.isStretchMode}
                 stretchHorizonDays={data.stretchHorizonDays}
@@ -2983,13 +2984,6 @@ export default function DashboardScreen() {
                   </Pressable>
                 }
               />
-
-              {/* Pots sub-metric */}
-              {data.totalLocked > 0 && (
-                <Text style={styles.heroPotsText}>
-                  {formatMoney(data.totalLocked, currencyCode)} locked in Pots
-                </Text>
-              )}
 
               {/* The ring's "of £X/day" caption now covers the daily-budget
                   line, so only the windfall / stretch hints remain here. */}
@@ -4424,12 +4418,6 @@ const styles = StyleSheet.create({
     color: '#E5E7EB',
     fontSize: 13,
     fontFamily: 'Inter_600SemiBold',
-  },
-  heroPotsText: {
-    fontSize: 13,
-    color: '#9CA3AF',
-    marginBottom: 16,
-    fontFamily: 'Inter_400Regular',
   },
   grid: {
     flexDirection: 'row',
