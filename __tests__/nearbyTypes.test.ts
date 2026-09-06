@@ -146,3 +146,12 @@ describe('normalizeNearbyPlacesData — halal_filter', () => {
         expect(normalizeNearbyPlacesData({ ...OLD_SERVER_PAYLOAD, halal_filter: 1 })!.halal_filter).toBe(false);
     });
 });
+
+it('preserves valid opening transitions and never invents a timestamp for old cards', () => {
+    const result = normalizeNearbyPlacesData({
+        ...OLD_SERVER_PAYLOAD, fetched_at: undefined,
+        venues: [{ ...VENUE, open_now: true, next_close_at: '2026-09-06T12:00:00Z', next_open_at: 'invalid' }],
+    });
+    expect(result?.fetched_at).toBe('');
+    expect(result?.venues[0]).toMatchObject({ open_now: true, next_close_at: '2026-09-06T12:00:00Z', next_open_at: null });
+});

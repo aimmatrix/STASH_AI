@@ -10,8 +10,7 @@
 //
 // Two entry points set it:
 //  - a one-time offer (Alert) the first time the user lights the nearby map pin
-//    in either the Atlas chat or a group chat — shown once EVER per device
-//    (AsyncStorage flag), whatever they answer;
+//    in either chat — shown once per account on the device;
 //  - a Switch in Profile → Region & currency preferences, to change it anytime.
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -26,83 +25,93 @@ import { supabase } from './supabase';
  */
 export const halalPromptSeenKey = (userId: string): string => `halalPromptSeen:${userId}`;
 
-/**
- * Read the stored preference. Fail-soft on any error (including a server the
- * migration hasn't reached yet): the feature degrades to "no filter", never to
- * a crash or a blocked send.
- */
-export async function fetchHalalPreference(userId: string): Promise<boolean> {
+const cachedPreferences = new Map<string, boolean>();
+const revisions = new Map<string, number>();
+const pendingWrites = new Map<string, Promise<boolean>>();
+const pendingOffers = new Set<string>();
+
+/** Unknown stays null; a failed read must never silently switch halal off. */
+export async function fetchHalalPreference(userId: string): Promise<boolean | null> {
+    await pendingWrites.get(userId);
+    const revision = revisions.get(userId) ?? 0;
     try {
-        const { data, error } = await supabase
-            .from('profiles')
-            .select('dietary_halal')
-            .eq('id', userId)
-            .maybeSingle();
-        if (error) return false;
-        return (data as { dietary_halal?: boolean | null } | null)?.dietary_halal === true;
-    } catch {
-        return false;
-    }
+        const { data, error } = await supabase.from('profiles').select('dietary_halal').eq('id', userId).maybeSingle();
+        if ((revisions.get(userId) ?? 0) === revision && !error && typeof data?.dietary_halal === 'boolean') {
+            cachedPreferences.set(userId, data.dietary_halal);
+            return data.dietary_halal;
+        }
+    } catch { /* Keep the last confirmed value for this account. */ }
+    if ((revisions.get(userId) ?? 0) !== revision) await pendingWrites.get(userId);
+    return cachedPreferences.get(userId) ?? null;
 }
 
-/**
- * Persist the preference. Returns whether the write landed, so callers can
- * roll back optimistic UI. `source` distinguishes the one-time pin offer from
- * the settings toggle in analytics.
- */
-export async function updateHalalPreference(
+/** Serialize saves and require the database to return the updated row. */
+export function updateHalalPreference(
     userId: string,
     value: boolean,
     source: 'popup' | 'settings',
 ): Promise<boolean> {
-    try {
-        const { error } = await supabase
-            .from('profiles')
-            .update({ dietary_halal: value })
-            .eq('id', userId);
-        if (error) return false;
-        track('halal_pref_changed', { enabled: value, source });
-        return true;
-    } catch {
-        return false;
-    }
+    revisions.set(userId, (revisions.get(userId) ?? 0) + 1);
+    const previous = pendingWrites.get(userId);
+    const operation = (async () => {
+        await previous;
+        try {
+            const { data, error } = await supabase.from('profiles')
+                .update({ dietary_halal: value }).eq('id', userId)
+                .select('dietary_halal').maybeSingle();
+            if (error || data?.dietary_halal !== value) return false;
+            cachedPreferences.set(userId, value);
+            try { track('halal_pref_changed', { enabled: value, source }); } catch { /* Save already succeeded. */ }
+            return true;
+        } catch { return false; }
+    })();
+    pendingWrites.set(userId, operation);
+    void operation.finally(() => { if (pendingWrites.get(userId) === operation) pendingWrites.delete(userId); });
+    return operation;
 }
 
 /**
  * One-time halal opt-in offer, fired right after the user successfully enables
  * the nearby map pin for the first time. Marks itself seen immediately —
  * before the user answers — so a re-render or double-tap can never queue a
- * second alert. `onEnabled` lets the host screen update its own local state
- * without refetching.
+ * second alert. `onChange` immediately constrains a search while the opt-in saves,
+ * and restores the previous setting if the save fails.
  */
 export async function maybeOfferHalalPreference(
     userId: string,
-    onEnabled?: () => void,
+    onChange?: (enabled: boolean) => void,
 ): Promise<void> {
+    if (pendingOffers.has(userId)) return;
+    pendingOffers.add(userId);
     const seenKey = halalPromptSeenKey(userId);
+    let previous: boolean | null = null;
     try {
         const seen = await AsyncStorage.getItem(seenKey);
         if (seen != null) return;
-        // Marked seen BEFORE showing so a re-render/double-tap can't queue two
-        // alerts; re-armed below if a "yes" fails to persist.
+        previous = await fetchHalalPreference(userId);
+        // Don't ask someone who already opted in, or guess after a failed read.
+        if (previous == null) return;
         await AsyncStorage.setItem(seenKey, 'true');
+        if (previous) { onChange?.(true); return; }
     } catch {
-        // If the flag can't be read/written, skip rather than risk nagging.
         return;
+    } finally {
+        pendingOffers.delete(userId);
     }
     Alert.alert(
         translateUiString('Halal only?'),
-        translateUiString('Want food suggestions to only show halal spots? You can change this anytime in your Profile settings.'),
+        translateUiString('Use a halal filter for all food searches, including cafes and bakeries? Search matches are not halal certification. You can change this in Profile settings.'),
         [
             { text: translateUiString('Not now'), style: 'cancel' },
             {
                 text: translateUiString('Halal only'),
                 onPress: () => {
+                    onChange?.(true);
                     void updateHalalPreference(userId, true, 'popup').then((ok) => {
                         if (ok) {
-                            onEnabled?.();
                             return;
                         }
+                        onChange?.(false);
                         // The write failed (e.g. the migration hasn't reached
                         // this server yet). Don't burn the one-time offer on a
                         // failure the user said yes to — re-arm it and say so.

@@ -1,10 +1,10 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Linking, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { translateUiString } from '../lib/i18n/translationStore';
-import { formatDistance, formatVenuePrice } from '../lib/placesFormat';
+import { formatDistance, formatVenuePrice, venueOpeningStatus } from '../lib/placesFormat';
 import { describeGroupBudget } from '../lib/groupNearbyBudget';
 import { describeNearbyFx, nearbyFxUnavailableNote } from '../lib/nearbyFx';
 import type { NearbyPlacesData, NearbyVenue } from '../lib/nearbyTypes';
@@ -25,6 +25,12 @@ interface PlacesCardProps {
 }
 
 export const PlacesCard = ({ data, currencySymbol, containerStyle, testID }: PlacesCardProps) => {
+    const [now, setNow] = useState(Date.now);
+    useEffect(() => {
+        setNow(Date.now());
+        const timer = setInterval(() => setNow(Date.now()), 30_000);
+        return () => clearInterval(timer);
+    }, [data.fetched_at]);
     const venues = data.venues.slice(0, MAX_VENUES);
     // The chip reads the server's own figures — in a group search that includes
     // the per-head split it already filtered venues by, so the card can never
@@ -48,7 +54,7 @@ export const PlacesCard = ({ data, currencySymbol, containerStyle, testID }: Pla
                 {data.halal_filter ? (
                     <View style={styles.halalChip}>
                         <Text style={styles.halalChipText} numberOfLines={1} testID="places-card-halal">
-                            {translateUiString('Halal')}
+                            {translateUiString('Halal search')}
                         </Text>
                     </View>
                 ) : null}
@@ -73,22 +79,26 @@ export const PlacesCard = ({ data, currencySymbol, containerStyle, testID }: Pla
             ) : null}
 
             {venues.map((venue, idx) => (
-                <VenueRow key={venue.id} venue={venue} index={idx} />
+                <VenueRow key={venue.id} venue={venue} index={idx} fetchedAt={data.fetched_at} now={now} />
             ))}
 
             {data.halal_filter ? (
                 <Text style={styles.disclosure} testID="places-card-halal-note">
-                    {translateUiString('Halal per Google listings — check certification with the venue')}
+                    {translateUiString('Halal search matches · confirm menu and certification with the venue')}
                 </Text>
             ) : null}
             <Text style={styles.disclosure}>
                 {translateUiString('Prices via Google · typical ranges, not guaranteed')}
             </Text>
+            <Text style={styles.disclosure}>
+                {translateUiString('Hours via Google · tap a place to check before you go')}
+            </Text>
         </Animated.View>
     );
 };
 
-const VenueRow = ({ venue, index }: { venue: NearbyVenue; index: number }) => {
+const VenueRow = ({ venue, index, fetchedAt, now }: { venue: NearbyVenue; index: number; fetchedAt: string; now: number }) => {
+    const opening = venueOpeningStatus(venue, fetchedAt, now);
     const priceText = formatVenuePrice(venue);
     const distanceText = formatDistance(venue.distance_m);
     const ratingText = venue.rating != null
@@ -102,11 +112,13 @@ const VenueRow = ({ venue, index }: { venue: NearbyVenue; index: number }) => {
             <View style={styles.venueMain}>
                 <Text style={styles.venueName} numberOfLines={1}>{venue.name}</Text>
                 <View style={styles.venueMetaRow}>
-                    {venue.open_now === true ? <Text style={styles.venueOpen}>{translateUiString('Open')}</Text> : null}
-                    {venue.open_now === false ? <Text style={styles.venueClosed}>{translateUiString('Closed')}</Text> : null}
+                    <Text style={opening.tone === 'open' ? styles.venueOpen : opening.tone === 'closed' ? styles.venueClosed : styles.venueMeta}>
+                        {translateUiString(opening.label)}
+                    </Text>
                     {distanceText ? <Text style={styles.venueMeta}>{distanceText}</Text> : null}
                     {ratingText ? <Text style={styles.venueMeta}>{ratingText}</Text> : null}
                 </View>
+                {venue.address ? <Text style={styles.venueMeta} numberOfLines={2}>{venue.address}</Text> : null}
             </View>
             <Text style={styles.venuePrice}>{priceText}</Text>
         </View>
@@ -125,7 +137,7 @@ const VenueRow = ({ venue, index }: { venue: NearbyVenue; index: number }) => {
             <Pressable
                 onPress={() => { void Linking.openURL(venue.maps_uri!); }}
                 accessibilityRole="button"
-                accessibilityLabel={venue.name}
+                accessibilityLabel={`${venue.name}, ${translateUiString(opening.label)}`}
             >
                 {content}
             </Pressable>

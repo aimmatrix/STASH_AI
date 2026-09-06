@@ -9,6 +9,7 @@
 // `places_data`. The client renders the card exclusively from places_data — the
 // model's prose never carries the numbers, so the model cannot corrupt them.
 
+import { halalSearchQuery } from '../_shared/nearbyHalal.ts';
 import {
     buildNearbyFx,
     currencyForDestination,
@@ -52,6 +53,8 @@ export interface NearbyVenue {
      * "Open now"/"Closed" meta chip.
      */
     open_now: boolean | null;
+    next_open_at?: string | null;
+    next_close_at?: string | null;
     maps_uri: string | null;
 }
 
@@ -102,8 +105,8 @@ export interface NearbyPlacesData {
     /**
      * true when the venue search was halal-constrained — either the asker's
      * stored halal-only preference or a typed "halal" in the query. Drives the
-     * card's Halal chip. This is Google's halal signal (menus/reviews/business
-     * description), NOT certification — the card's microcopy says so.
+     * card's Halal search chip. This records a query constraint, not verified
+     * venue status or certification — the card's microcopy says so.
      */
     halal_filter: boolean;
     venues: NearbyVenue[];
@@ -170,7 +173,7 @@ export const NEARBY_FOOD_TOOL = {
             },
             open_now: {
                 type: 'BOOLEAN',
-                description: 'true only if the user wants somewhere open right now.',
+                description: 'Set true when the user explicitly asks for open now. Otherwise omit: results still show hours and rank open venues first. Do not set true for a future visit.',
             },
         },
         required: ['query'],
@@ -197,40 +200,29 @@ const PLACES_CACHE_TTL_MS = 5 * 60 * 1000;
 const PLACES_CACHE_MAX = 50;
 const placesCache = new Map<string, { at: number; venues: NearbyVenue[] }>();
 
-/**
- * Category inferred from the model's query. Two jobs:
- * - `includedType` steers Google's type bias so "coffee shop" surfaces cafes and
- *   bakeries instead of the restaurants a hardcoded includedType used to force.
- * - `halalExempt` marks drinks/pastry-led categories where the stored halal-only
- *   preference must NOT prefix "halal" onto the text query: cafes and dessert
- *   shops rarely carry the word in menus/reviews, so the prefix used to empty
- *   the results for exactly the venues whose offering (drinks, pastries,
- *   desserts) is halal-suitable by default. A typed "halal" always wins over
- *   the exemption — if the user asked, they get the filter.
- */
+/** Category only steers Google's place type; it never relaxes dietary preferences. */
 interface SearchCategory {
     includedType: string;
-    halalExempt: boolean;
 }
 
 export function inferSearchCategory(rawQuery: string): SearchCategory {
     const q = rawQuery.toLowerCase();
     if (/\b(ice ?cream|gelato|froyo|frozen ?yog(?:h?)urt|sorbet)/.test(q)) {
-        return { includedType: 'ice_cream_shop', halalExempt: true };
+        return { includedType: 'ice_cream_shop' };
     }
     if (/\b(bakery|bakeries|pastry|pastries|patisserie|croissant|bagel|donut|doughnut|bread)/.test(q)) {
-        return { includedType: 'bakery', halalExempt: true };
+        return { includedType: 'bakery' };
     }
     if (/\b(dessert|cakes?\b|waffle|crepe|cr(?:ê|e)pe|milkshake|cookie|brownie)/.test(q)) {
-        return { includedType: 'dessert_shop', halalExempt: true };
+        return { includedType: 'dessert_shop' };
     }
     if (/\b(coffee|caf(?:e|é)|espresso|latte|cappuccino|matcha|boba|bubble ?tea|tea\b)/.test(q)) {
-        return { includedType: 'cafe', halalExempt: true };
+        return { includedType: 'cafe' };
     }
     if (/\b(juice|smoothie)/.test(q)) {
-        return { includedType: 'juice_shop', halalExempt: true };
+        return { includedType: 'juice_shop' };
     }
-    return { includedType: 'restaurant', halalExempt: false };
+    return { includedType: 'restaurant' };
 }
 
 export interface ResolvedNearbyBudget {
@@ -446,18 +438,9 @@ export async function executeNearbyFoodSearch(
 ): Promise<NearbySearchResult> {
     const rawQuery = typeof args.query === 'string' && args.query.trim() ? args.query.trim().slice(0, 80) : 'food';
     const category = inferSearchCategory(rawQuery);
-    // Halal filter: a typed "halal" always applies; the stored preference applies
-    // only to meat-led categories. Drinks/pastry categories (cafe, bakery,
-    // dessert, ice cream, juice) are exempt — see inferSearchCategory. The
-    // prefix is skipped when the word is already in the query.
-    const queryHasHalal = /halal/i.test(rawQuery);
-    const halalFilter = queryHasHalal || (group.halalOnly === true && !category.halalExempt);
-    const query = halalFilter && !queryHasHalal ? `halal ${rawQuery}` : rawQuery;
+    const { query, filtered: halalFilter } = halalSearchQuery(rawQuery, group.halalOnly === true);
     const cheapIntent = queryImpliesCheap(rawQuery);
     const treatIntent = queryImpliesTreat(rawQuery) && !cheapIntent;
-    // The stored preference existed but this category was exempt — the model
-    // gets told so its prose can stay halal-aware without a filtered search.
-    const halalPrefExempted = group.halalOnly === true && !halalFilter;
     const { maxPrice, partySize, totalBudget } = resolveNearbyBudget(args, group.defaultPartySize ?? null);
     const openNow = args.open_now === true;
     // A destination flips the search from "biased around the user's GPS" to
@@ -473,7 +456,7 @@ export async function executeNearbyFoodSearch(
     // "search unavailable" reply.
     const runSearch = async (
         opts: { radiusM: number | null; includedType: string | null },
-    ): Promise<{ venues: NearbyVenue[] } | { error: true }> => {
+    ): Promise<{ venues: NearbyVenue[]; fetchedAt: number } | { error: true }> => {
         // See PLACES_CACHE_TTL_MS — identical fetches within a conversation
         // (a budget refinement, a second tool round) reuse the billed response.
         const cacheKey = [
@@ -481,8 +464,12 @@ export async function executeNearbyFoodSearch(
             opts.radiusM ?? 'dest', opts.includedType ?? 'any', openNow ? 1 : 0,
         ].join('|');
         const cachedEntry = placesCache.get(cacheKey);
-        if (cachedEntry && Date.now() - cachedEntry.at <= PLACES_CACHE_TTL_MS) {
-            return { venues: cachedEntry.venues.map((v) => ({ ...v })) };
+        if (cachedEntry && Date.now() - cachedEntry.at < PLACES_CACHE_TTL_MS
+            && !cachedEntry.venues.some((v) => {
+                const transition = Date.parse((v.open_now ? v.next_close_at : v.next_open_at) ?? '');
+                return Number.isFinite(transition) && transition <= Date.now();
+            })) {
+            return { venues: cachedEntry.venues.map((v) => ({ ...v })), fetchedAt: cachedEntry.at };
         }
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
@@ -505,6 +492,9 @@ export async function executeNearbyFoodSearch(
                         'places.priceLevel',
                         'places.priceRange',
                         'places.currentOpeningHours.openNow',
+                        'places.currentOpeningHours.nextOpenTime',
+                        'places.currentOpeningHours.nextCloseTime',
+                        'places.businessStatus',
                         'places.googleMapsUri',
                     ].join(','),
                 },
@@ -545,7 +535,10 @@ export async function executeNearbyFoodSearch(
         const rawPlaces: any[] = Array.isArray(data?.places) ? data.places : [];
 
         const venues: NearbyVenue[] = rawPlaces
-            .filter((p) => p?.id && p?.displayName?.text && p?.location)
+            .filter((p) => p?.id && p?.displayName?.text && p?.location
+                && p.businessStatus !== 'CLOSED_PERMANENTLY'
+                && p.businessStatus !== 'CLOSED_TEMPORARILY'
+                && p.businessStatus !== 'FUTURE_OPENING')
             .map((p) => {
                 const start = moneyToNumber(p.priceRange?.startPrice);
                 const end = moneyToNumber(p.priceRange?.endPrice);
@@ -569,6 +562,8 @@ export async function executeNearbyFoodSearch(
                     open_now: typeof p.currentOpeningHours?.openNow === 'boolean'
                         ? p.currentOpeningHours.openNow
                         : null,
+                    next_open_at: typeof p.currentOpeningHours?.nextOpenTime === 'string' ? p.currentOpeningHours.nextOpenTime : null,
+                    next_close_at: typeof p.currentOpeningHours?.nextCloseTime === 'string' ? p.currentOpeningHours.nextCloseTime : null,
                     maps_uri: p.googleMapsUri ? String(p.googleMapsUri) : null,
                 };
             })
@@ -576,14 +571,16 @@ export async function executeNearbyFoodSearch(
             // area can return venues far outside the circle. Cut at 2× whatever
             // radius THIS attempt used. Skipped for a destination search, where
             // every result is legitimately thousands of km away.
+            .filter((v) => !openNow || v.open_now === true)
             .filter((v) => opts.radiusM == null || (v.distance_m ?? 0) <= opts.radiusM * 2);
 
         if (placesCache.size >= PLACES_CACHE_MAX) {
             const oldest = placesCache.keys().next().value;
             if (oldest !== undefined) placesCache.delete(oldest);
         }
-        placesCache.set(cacheKey, { at: Date.now(), venues: venues.map((v) => ({ ...v })) });
-        return { venues };
+        const fetchedAt = Date.now();
+        placesCache.set(cacheKey, { at: fetchedAt, venues: venues.map((v) => ({ ...v })) });
+        return { venues, fetchedAt };
     };
 
     // First attempt: category-typed, tight radius. Relax ONCE — drop the type
@@ -596,6 +593,7 @@ export async function executeNearbyFoodSearch(
         includedType: category.includedType,
     });
     let venues: NearbyVenue[] | null = 'error' in first ? null : first.venues;
+    let fetchedAt = 'error' in first ? Date.now() : first.fetchedAt;
     let radiusUsedM = SEARCH_RADIUS_M;
     if (venues == null || venues.length === 0) {
         const relaxed = await runSearch({
@@ -604,6 +602,7 @@ export async function executeNearbyFoodSearch(
         });
         if (!('error' in relaxed) && (relaxed.venues.length > 0 || venues == null)) {
             venues = relaxed.venues;
+            fetchedAt = relaxed.fetchedAt;
             radiusUsedM = RELAXED_RADIUS_M;
         }
     }
@@ -710,7 +709,11 @@ export async function executeNearbyFoodSearch(
         ...demoteLowRated(groups.range_fit.sort(sortInBudgetBand)),
         ...demoteLowRated(groups.level_fit.sort(secondarySort)),
         ...demoteLowRated(groups.unknown.sort(secondarySort)),
-    ].slice(0, MAX_VENUES);
+    ].sort((a, b) => {
+        // Stable sort preserves price/relevance within each opening-status band.
+        const rank = (v: NearbyVenue) => v.open_now === true ? 0 : v.open_now == null ? 1 : 2;
+        return rank(a) - rank(b);
+    }).slice(0, MAX_VENUES);
 
     // ── Price-coverage instrumentation (diagnostic; no behaviour) ────────────
     // One line per search so the real fallback rate is measurable from function
@@ -793,7 +796,7 @@ export async function executeNearbyFoodSearch(
                 ...(budgetPayload ? { budget: budgetPayload } : {}),
                 ...(destinationPayload ? { search_location: destinationPayload } : {}),
                 ...(nearMeFxPayload ?? {}),
-                note: (maxPrice != null
+                note: (openNow ? 'No confirmed open venues matched the request and budget. The open-now filter was kept on. ' : '') + (maxPrice != null
                     ? `No venues matched "${query}" within the budget ${where}`
                         + (partySize != null ? ` (${maxPrice} per person for ${partySize})` : '')
                         + '. Say so honestly; you may suggest raising the budget. Do NOT invent venues.'
@@ -824,15 +827,19 @@ export async function executeNearbyFoodSearch(
         halal_filter: halalFilter,
         venues: picked,
         source: 'google_places',
-        fetched_at: new Date().toISOString(),
+        fetched_at: new Date(fetchedAt).toISOString(),
     };
 
     return {
         model_payload: {
+            fetched_at: placesData.fetched_at,
             venues: picked.map((v) => ({
                 name: v.name,
                 ...(v.distance_m != null ? { distance_m: v.distance_m } : {}),
                 rating: v.rating,
+                open_now: v.open_now,
+                next_open_at: v.next_open_at,
+                next_close_at: v.next_close_at,
                 price: priceText(v, priceSign),
             })),
             ...(budgetPayload ? { budget: budgetPayload } : {}),
@@ -841,7 +848,7 @@ export async function executeNearbyFoodSearch(
             note:
                 'The app already shows these venues to the user as a card with exact prices. ' +
                 'Your text_reply is short framing only (you may name at most one venue). ' +
-                'Never state a price that is not listed here.'
+                'Never state a price that is not listed here. Opening status is at search time: true means open, false means closed, null means unknown. Never present closed or unknown venues as open. Mention if none are confirmed open, and warn if a venue closes within 30 minutes. For future visits, current hours do not confirm availability then.'
                 + (partySize != null
                     ? ` This is a group search: the budget above is already worked out for ${partySize} people`
                         + (totalBudget != null
@@ -853,14 +860,9 @@ export async function executeNearbyFoodSearch(
                     ? ` These venues are in ${destination}, not near the user, so do NOT mention distance or "nearby".`
                     : '')
                 + (halalFilter
-                    ? ' The search was halal-filtered. These are venues Google lists as halal (menus/reviews/'
-                        + 'business description), not certified by the app — if asked about certification, say to '
-                        + 'check with the venue. Never present a venue as certified.'
-                    : '')
-                + (halalPrefExempted
-                    ? ' The user prefers halal food, but this was a drinks/pastry search (cafe, bakery, dessert or'
-                        + ' similar) so no halal filter was applied — the offering is typically fine by default.'
-                        + ' If they ask about meat dishes at these venues, suggest checking with the venue.'
+                    ? ' These are matches from a halal-constrained Google search, not verified halal venues. '
+                        + 'Do not claim certification or that every dish is halal. Ask the user to confirm the menu, '
+                        + 'certification and preparation with the venue. Never broaden to non-halal options on a retry.'
                     : ''),
         },
         places_data: placesData,

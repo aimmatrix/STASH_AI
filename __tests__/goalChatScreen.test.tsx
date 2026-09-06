@@ -664,6 +664,41 @@ describe('GoalChatScreen — Nearby venue card', () => {
         expect(visibleTextOf(await findByTestId('places-card-budget'))).toBe('£50 for 3 · £16.67 each');
     });
 
+    it.each([
+        [true, 'Open now'], [false, 'Closed now'], [null, 'Hours unavailable'],
+    ])('shows opening status %s on a fresh card', async (open, label) => {
+        mockGoalChat.messages = [{
+            id: 'm1', goal_id: 'goal-1', sender_id: 'me', body: 'Places to eat.',
+            created_at: new Date().toISOString(), ai_persona: 'atlas',
+            places_data: { ...NEARBY_PLACES, fetched_at: new Date().toISOString(), venues: [{ ...NEARBY_PLACES.venues[0], open_now: open }] },
+        }];
+        const screen = render(<GoalChatScreen />);
+        await screen.findByText(label as string);
+        await screen.findByText('1 High St');
+    });
+
+    it('does not label a saved old card as open now', async () => {
+        mockGoalChat.messages = [{
+            id: 'm1', goal_id: 'goal-1', sender_id: 'me', body: 'Places to eat.',
+            created_at: '2020-01-01T12:00:00Z', ai_persona: 'atlas',
+            places_data: { ...NEARBY_PLACES, fetched_at: '2020-01-01T12:00:00Z', venues: [{ ...NEARBY_PLACES.venues[0], open_now: true }] },
+        }];
+        const screen = render(<GoalChatScreen />);
+        await screen.findByText('Check current hours');
+        expect(screen.queryByText('Open now')).toBeNull();
+    });
+
+    it('labels halal results as search matches rather than certified venues', async () => {
+        mockGoalChat.messages = [{
+            id: 'm1', goal_id: 'goal-1', sender_id: 'me', body: 'Search matches.',
+            created_at: new Date().toISOString(), ai_persona: 'atlas',
+            places_data: { ...NEARBY_PLACES, halal_filter: true },
+        }];
+        const screen = render(<GoalChatScreen />);
+        await screen.findByText('Halal search');
+        await screen.findByText('Halal search matches · confirm menu and certification with the venue');
+    });
+
     // Destination search: the conversion line is echoed from the server's fx
     // block, never recomputed here.
     it('renders the conversion line for a destination search', async () => {
@@ -824,6 +859,52 @@ describe('GoalChatScreen — map mode routing', () => {
         const [persona, , , , opts] = (getGroupChatAdvice as jest.Mock).mock.calls[0];
         expect(persona).toBe('atlas');
         expect(opts.nearby).toEqual({ lat: 51.5, lng: -0.1 });
+    });
+
+    it('sends the new halal opt-in on the first message after enabling the pin', async () => {
+        mockProStatus.viewerIsPro = true;
+        const { maybeOfferHalalPreference } = require('../lib/halalPreference');
+        const { getGroupChatAdvice } = require('../lib/gemini_v2');
+        (maybeOfferHalalPreference as jest.Mock).mockImplementationOnce(async (_id, onChange) => { onChange(true); });
+        (getGroupChatAdvice as jest.Mock).mockResolvedValue({ text: 'Halal search matches.', places_data: null });
+        const screen = render(<GoalChatScreen />);
+        const { input, sendBtn } = await renderWithMapMode(screen);
+        await sendText(input, sendBtn, 'Where can we get fast food now');
+        await waitFor(() => expect(getGroupChatAdvice).toHaveBeenCalled());
+        expect((getGroupChatAdvice as jest.Mock).mock.calls[0][4].halalOnly).toBe(true);
+    });
+
+    it('keeps the pin-on signal when a later GPS lookup fails, without reusing old coordinates', async () => {
+        mockProStatus.viewerIsPro = true;
+        const { getNearbyCoords } = require('../lib/locationService');
+        const { getGroupChatAdvice } = require('../lib/gemini_v2');
+        (getGroupChatAdvice as jest.Mock).mockResolvedValue({ text: 'Location unavailable. Please try again.', places_data: null });
+        const screen = render(<GoalChatScreen />);
+        const { input, sendBtn } = await renderWithMapMode(screen);
+        (getNearbyCoords as jest.Mock).mockResolvedValue(null);
+        await sendText(input, sendBtn, 'somewhere to eat');
+        await waitFor(() => expect(getGroupChatAdvice).toHaveBeenCalled());
+        expect((getGroupChatAdvice as jest.Mock).mock.calls[0][4]).toMatchObject({ nearby: null, nearbyEnabled: true });
+    });
+
+    it('holds the draft while the pin is acquiring location, then sends it with the fix', async () => {
+        mockProStatus.viewerIsPro = true;
+        const { getNearbyCoords } = require('../lib/locationService');
+        const { getGroupChatAdvice } = require('../lib/gemini_v2');
+        (getGroupChatAdvice as jest.Mock).mockResolvedValue({ text: 'Here are some spots.', places_data: null });
+        let resolveFix!: (coords: { lat: number; lng: number }) => void;
+        (getNearbyCoords as jest.Mock).mockReturnValue(new Promise(resolve => { resolveFix = resolve; }));
+        const screen = render(<GoalChatScreen />);
+        const input = await screen.findByTestId('chat-composer-input');
+        await act(async () => { fireEvent.changeText(input, 'places where I cna go and eat'); });
+        act(() => { fireEvent.press(screen.getByTestId('chat-nearby-button')); });
+        await act(async () => { fireEvent.press(screen.getByTestId('chat-send-button')); });
+        expect(mockGoalChat.send).not.toHaveBeenCalled();
+        expect(screen.getByTestId('chat-composer-input').props.value).toBe('places where I cna go and eat');
+        await act(async () => { resolveFix({ lat: 51.5, lng: -0.1 }); });
+        await act(async () => { fireEvent.press(screen.getByTestId('chat-send-button')); });
+        await waitFor(() => expect(getGroupChatAdvice).toHaveBeenCalled());
+        expect((getGroupChatAdvice as jest.Mock).mock.calls[0][4].nearby).toEqual({ lat: 51.5, lng: -0.1 });
     });
 
     it('does not summon the AI for a plain message when the pin is off', async () => {

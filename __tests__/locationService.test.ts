@@ -16,7 +16,7 @@ import { getNearbyCoords, hasLocationPermission } from '../lib/locationService';
 
 describe('getNearbyCoords', () => {
     beforeEach(() => {
-        jest.clearAllMocks();
+        jest.resetAllMocks();
     });
 
     it('resolves to coords when permission is already granted', async () => {
@@ -65,6 +65,46 @@ describe('getNearbyCoords', () => {
 
         const result = await getNearbyCoords();
         expect(result).toBeNull();
+    });
+
+    it('uses the cached fix when GPS rejects instead of claiming no location', async () => {
+        mockGetForegroundPermissionsAsync.mockResolvedValue({ status: 'granted' });
+        mockGetCurrentPositionAsync.mockRejectedValue(new Error('GPS unavailable'));
+        mockGetLastKnownPositionAsync.mockResolvedValue({ coords: { latitude: 51.5, longitude: -0.12 } });
+        expect(await getNearbyCoords()).toEqual({ lat: 51.5, lng: -0.12 });
+        expect(mockGetLastKnownPositionAsync).toHaveBeenCalledWith({ maxAge: 600000 });
+    });
+
+    it('shares an in-flight permission/fix request between a pin tap and send', async () => {
+        mockGetForegroundPermissionsAsync.mockResolvedValue({ status: 'undetermined' });
+        mockRequestForegroundPermissionsAsync.mockResolvedValue({ status: 'granted' });
+        mockGetCurrentPositionAsync.mockResolvedValue({ coords: { latitude: 51.5, longitude: -0.12 } });
+        const tap = getNearbyCoords();
+        const send = getNearbyCoords();
+        expect(tap).toBe(send);
+        await expect(send).resolves.toEqual({ lat: 51.5, lng: -0.12 });
+        expect(mockRequestForegroundPermissionsAsync).toHaveBeenCalledTimes(1);
+        expect(mockGetCurrentPositionAsync).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([[NaN, 0], [91, 0], [0, Infinity], [0, 181]])('rejects invalid coords %s,%s', async (latitude, longitude) => {
+        mockGetForegroundPermissionsAsync.mockResolvedValue({ status: 'granted' });
+        mockGetCurrentPositionAsync.mockResolvedValue({ coords: { latitude, longitude } });
+        mockGetLastKnownPositionAsync.mockResolvedValue(null);
+        expect(await getNearbyCoords()).toBeNull();
+    });
+
+    it('bounds a hung cache lookup and clears completed timers', async () => {
+        jest.useFakeTimers();
+        try {
+            mockGetForegroundPermissionsAsync.mockResolvedValue({ status: 'granted' });
+            mockGetCurrentPositionAsync.mockRejectedValue(new Error('GPS unavailable'));
+            mockGetLastKnownPositionAsync.mockImplementation(() => new Promise(() => {}));
+            const request = getNearbyCoords();
+            await jest.advanceTimersByTimeAsync(1000);
+            expect(await request).toBeNull();
+            expect(jest.getTimerCount()).toBe(0);
+        } finally { jest.useRealTimers(); }
     });
 
     it('resolves to null when getForegroundPermissionsAsync itself throws', async () => {
@@ -123,7 +163,7 @@ describe('getNearbyCoords', () => {
 
 describe('hasLocationPermission', () => {
     beforeEach(() => {
-        jest.clearAllMocks();
+        jest.resetAllMocks();
     });
 
     it('returns true when permission is granted', async () => {

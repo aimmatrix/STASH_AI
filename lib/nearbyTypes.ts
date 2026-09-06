@@ -29,6 +29,8 @@ export interface NearbyVenue {
      * "Open now"/"Closed" meta chip.
      */
     open_now: boolean | null;
+    next_open_at?: string | null;
+    next_close_at?: string | null;
     maps_uri: string | null;
 }
 
@@ -87,8 +89,8 @@ export interface NearbyPlacesData {
     /**
      * true when the venue search was halal-constrained (the asker's stored
      * halal-only preference, or a typed "halal" in the query). Drives the
-     * PlacesCard Halal chip and its honesty microcopy — this is Google's halal
-     * signal, not certification. Absent on a pre-halal server → false.
+     * PlacesCard Halal search chip. This is a query constraint, not verified
+     * venue status or certification. Absent on a pre-halal server → false.
      */
     halal_filter: boolean;
     venues: NearbyVenue[];
@@ -151,8 +153,10 @@ export function normalizeNearbyPlacesData(raw: any): NearbyPlacesData | null {
             rating: typeof v.rating === 'number' ? v.rating : null,
             rating_count: typeof v.rating_count === 'number' ? v.rating_count : null,
             price_level: typeof v.price_level === 'number' ? v.price_level : null,
-            // Absent on a pre-open-now server → null, and the card shows no chip.
+            // Missing hours stay unknown; never infer open from absence.
             open_now: typeof v.open_now === 'boolean' ? v.open_now : null,
+            next_open_at: typeof v.next_open_at === 'string' && Number.isFinite(Date.parse(v.next_open_at)) ? v.next_open_at : null,
+            next_close_at: typeof v.next_close_at === 'string' && Number.isFinite(Date.parse(v.next_close_at)) ? v.next_close_at : null,
             // A range without a real currency code can't be rendered honestly
             // ("? 6–9") — drop to null so the card shows the price-level/unknown
             // fallback instead.
@@ -198,6 +202,6 @@ export function normalizeNearbyPlacesData(raw: any): NearbyPlacesData | null {
         halal_filter: raw.halal_filter === true,
         venues,
         source: 'google_places',
-        fetched_at: typeof raw.fetched_at === 'string' ? raw.fetched_at : new Date().toISOString(),
+        fetched_at: typeof raw.fetched_at === 'string' ? raw.fetched_at : '',
     };
 }

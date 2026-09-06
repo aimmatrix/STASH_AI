@@ -329,7 +329,11 @@ export default function Profile() {
     const [anchorPayday, setAnchorPayday] = useState<Date | null>(null);
     const [anchorPickerVisible, setAnchorPickerVisible] = useState(false);
     const [workingDaysOnly, setWorkingDaysOnly] = useState(false);
-    const [halalOnly, setHalalOnly] = useState(false);
+    const [halalOnly, setHalalOnly] = useState<boolean | null>(null);
+    const [halalLoading, setHalalLoading] = useState(true);
+    const [halalSaving, setHalalSaving] = useState(false);
+    const halalSavingRef = useRef(false);
+    const reloadHalalRef = useRef<(() => void) | null>(null);
     const [stretchHorizonDays, setStretchHorizonDays] = useState(30);
     const [stretchHorizonUnit, setStretchHorizonUnit] = useState<StretchHorizonUnit>('days');
     const [holidays, setHolidays] = useState<Date[]>([]);
@@ -534,16 +538,26 @@ export default function Profile() {
         fetchProfile();
     }, [user]);
 
-    // Load the halal-only food search preference (profiles.dietary_halal).
-    useEffect(() => {
-        if (!user) return;
+    // Refresh on return from a chat's opt-in offer; unknown is never shown as off.
+    useFocusEffect(useCallback(() => {
         let cancelled = false;
-        (async () => {
-            const value = await fetchHalalPreference(user.id);
-            if (!cancelled) setHalalOnly(value);
-        })();
-        return () => { cancelled = true; };
-    }, [user]);
+        let attempt = 0;
+        const reload = () => {
+            const current = ++attempt;
+            setHalalOnly(null);
+            setHalalLoading(true);
+            if (!user?.id) { setHalalLoading(false); return; }
+            void fetchHalalPreference(user.id).then((value) => {
+                if (!cancelled && current === attempt) {
+                    setHalalOnly(value);
+                    setHalalLoading(false);
+                }
+            });
+        };
+        reloadHalalRef.current = reload;
+        reload();
+        return () => { cancelled = true; reloadHalalRef.current = null; };
+    }, [user?.id]));
 
     // A currency conversion re-denominates profiles.income_amount (the RAW
     // per-paycheck figure this screen's income input edits), but `incomeAmount`
@@ -1976,26 +1990,48 @@ export default function Profile() {
                         of the country/currency/language "Save" button above. */}
                     <View style={styles.toggleRow}>
                         <View style={{ flex: 1 }}>
-                            <Text style={styles.toggleLabel}>Halal only food</Text>
-                            <Text style={styles.toggleHint}>Only show halal spots in Atlas and group chat food searches.</Text>
+                            <Text style={styles.toggleLabel}>{translateUiString('Halal food filter')}</Text>
+                            <Text style={styles.toggleHint}>{translateUiString(
+                                halalLoading ? 'Loading preference…' : halalOnly == null ? 'Could not load your preference.'
+                                    : halalSaving ? 'Saving preference…'
+                                    : 'Apply a halal filter to all food searches, including cafes and bakeries. Confirm menu and certification with the venue.',
+                            )}</Text>
+                            {!halalLoading && halalOnly == null ? (
+                                <Pressable onPress={() => reloadHalalRef.current?.()} accessibilityRole="button">
+                                    <Text style={styles.toggleLabel}>{translateUiString('Try again')}</Text>
+                                </Pressable>
+                            ) : null}
                         </View>
-                        <Switch
-                            value={halalOnly}
-                            onValueChange={async (v) => {
-                                if (!user) return;
-                                setHalalOnly(v);
-                                const ok = await updateHalalPreference(user.id, v, 'settings');
-                                if (!ok) {
-                                    setHalalOnly(!v);
-                                    Alert.alert(translateUiString("We couldn't save that. Please try again."));
-                                }
-                            }}
-                            trackColor={{ false: '#333333', true: '#10B981' }}
-                            thumbColor={halalOnly ? '#FFFFFF' : '#666666'}
-                            accessible={true}
-                            accessibilityRole="switch"
-                            accessibilityLabel="Halal only food"
-                        />
+                        {halalOnly == null ? (
+                            halalLoading ? <ActivityIndicator size="small" color="#10B981" /> : null
+                        ) : (
+                            <Switch
+                                value={halalOnly === true}
+                                disabled={halalLoading || halalOnly == null || halalSaving}
+                                onValueChange={async (v) => {
+                                    if (!user || halalOnly == null || halalSavingRef.current) return;
+                                    halalSavingRef.current = true;
+                                    setHalalSaving(true);
+                                    const previous = halalOnly;
+                                    setHalalOnly(v);
+                                    try {
+                                        const ok = await updateHalalPreference(user.id, v, 'settings');
+                                        if (!ok) {
+                                            setHalalOnly(previous);
+                                            Alert.alert(translateUiString("We couldn't save that. Please try again."));
+                                        }
+                                    } finally {
+                                        halalSavingRef.current = false;
+                                        setHalalSaving(false);
+                                    }
+                                }}
+                                trackColor={{ false: '#333333', true: '#10B981' }}
+                                thumbColor={halalOnly ? '#FFFFFF' : '#666666'}
+                                accessible={true}
+                                accessibilityRole="switch"
+                                accessibilityLabel={translateUiString('Halal food filter')}
+                            />
+                        )}
                     </View>
                 </CollapsibleCard>
                 {/* /SECTION:REGION */}

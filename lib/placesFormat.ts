@@ -10,6 +10,27 @@ import { formatIsolatedAmount } from './currencyBidi';
 import { translateUiString } from './i18n/translationStore';
 import type { NearbyVenue } from './nearbyTypes';
 
+/** Persisted chat cards must not present yesterday's hours as live. */
+export function venueOpeningStatus(
+    venue: Pick<NearbyVenue, 'open_now' | 'next_open_at' | 'next_close_at'>,
+    fetchedAt: string,
+    now = Date.now(),
+): { label: string; tone: 'open' | 'closed' | 'unknown' } {
+    if (venue.open_now == null) return { label: 'Hours unavailable', tone: 'unknown' };
+    const checked = Date.parse(fetchedAt);
+    const transition = Date.parse((venue.open_now ? venue.next_close_at : venue.next_open_at) ?? '');
+    if (!Number.isFinite(checked) || checked > now || now - checked >= 5 * 60 * 1000
+        || (Number.isFinite(transition) && transition <= now)) {
+        return { label: 'Check current hours', tone: 'unknown' };
+    }
+    if (venue.open_now && Number.isFinite(transition) && transition - now <= 30 * 60 * 1000) {
+        return { label: 'Closing soon', tone: 'closed' };
+    }
+    return venue.open_now
+        ? { label: 'Open now', tone: 'open' }
+        : { label: 'Closed now', tone: 'closed' };
+}
+
 /**
  * "300 m" under 1000m, else "1.2 km" (one decimal place). null — a destination
  * search, where distance from the user is meaningless — renders as nothing, and

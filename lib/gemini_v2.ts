@@ -254,6 +254,7 @@ export const getGroupChatAdvice = async (
          * entitlement before spending a Places call.
          */
         nearby?: { lat: number; lng: number } | null;
+        nearbyEnabled?: boolean;
         /** Chat member count — the default party size for a group venue search. */
         memberCount?: number | null;
         /** The asker's display currency symbol, used only for prompt examples. */
@@ -281,6 +282,7 @@ export const getGroupChatAdvice = async (
             userMessage,
             transcript,
             nearby_supported: true,
+            nearby_enabled: opts?.nearbyEnabled === true,
             ...(opts?.nearby ? { nearby: opts.nearby } : {}),
             ...(opts?.memberCount ? { member_count: opts.memberCount } : {}),
             ...(opts?.currencySymbol ? { currency_symbol: opts.currencySymbol } : {}),
@@ -1085,6 +1087,7 @@ export const getAtlasResponse = async (
         // caller passing this for solon/voice is a no-op by design, not an
         // error, so call sites don't need their own persona guard.
         nearby?: { lat: number; lng: number } | null;
+        nearbyEnabled?: boolean;
         /**
          * The user's stored halal-only preference (profiles.dietary_halal).
          * Rides along on atlas text turns; the server prefixes "halal" onto
@@ -1637,7 +1640,7 @@ export const getAtlasResponse = async (
             // ("sushi for £20 in Paris") converts FROM it, and "£" isn't a
             // currency. Old servers ignore the extra field.
             ...(context.currency_code ? { currency_code: context.currency_code } : {}),
-            ...(isAtlasTextTurn ? { nearby_supported: true } : {}),
+            ...(isAtlasTextTurn ? { nearby_supported: true, nearby_enabled: opts?.nearbyEnabled === true } : {}),
             ...(isAtlasTextTurn && opts?.nearby ? { nearby: opts.nearby } : {}),
             ...(isAtlasTextTurn && opts?.halalOnly === true ? { halal_only: true } : {}),
             // Roast Me — additive and strictly opt-in. Omitted (not `false`) on

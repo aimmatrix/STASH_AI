@@ -5,6 +5,10 @@
 import { GoogleGenerativeAI } from "npm:@google/generative-ai";
 import { AuthError, authErrorResponse, reconcileProEntitlement, requireAuthenticatedUser } from '../_shared/auth.ts';
 import { executeNearbyFoodSearch, NEARBY_FOOD_TOOL, type NearbyPlacesData } from './nearby.ts';
+import { isNearbyFoodRequest, NEARBY_LOCATION_RULES } from '../_shared/nearbyIntent.ts';
+import { resolveNearbyHalal } from '../_shared/nearbyHalal.ts';
+import { guardNearbyReply, type NearbyReplyState } from '../_shared/nearbyReplyGuard.ts';
+import { startNearbyToolTurn } from '../_shared/nearbyToolTurn.ts';
 import { BUDGET_MEALS_TOOL, executeBudgetMeals } from './budgetMeals.ts';
 import { buildRegionTaxKnowledgeContext, REGION_TAX_KNOWLEDGE } from '../_shared/regionTaxKnowledge.ts';
 import {
@@ -606,6 +610,7 @@ Deno.serve(async (req: Request) => {
         // the client renders the venues card from this verbatim payload, never
         // from the model's prose (anti-hallucination contract, see nearby.ts).
         let atlasPlacesData: NearbyPlacesData | null = null;
+        let nearbyReplyState: NearbyReplyState | null = null;
         // Only Atlas, and only outside roast mode, may propose an action.
         // Solon and roast turns are forced to action_proposal: null server-side.
         let atlasAllowProposal = false;
@@ -823,7 +828,7 @@ RULES:
             case 'group_chat': {
                 const {
                     persona: rawPersona, userContext, userMessage, transcript,
-                    nearby: rawGroupNearby, nearby_supported: groupNearbySupported,
+                    nearby: rawGroupNearby, nearby_supported: groupNearbySupported, nearby_enabled: groupNearbyEnabled,
                     member_count: rawMemberCount, currency_symbol: rawGroupCurrency,
                     currency_code: rawGroupCurrencyCode, halal_only: rawGroupHalalOnly,
                 } = payload;
@@ -864,12 +869,13 @@ RULES:
                 );
                 const groupCs = groupCurrency.symbol;
                 const groupCurrencyCode = groupCurrency.code;
-                let groupNearbyMode: 'off' | 'upsell' | 'on' | 'no_location' = 'off';
+                let groupNearbyMode: 'off' | 'upsell' | 'on' | 'no_location' | 'unavailable' = 'off';
                 if (!groupNearbyReq && groupNearbySupported === true) {
-                    groupNearbyMode = 'no_location';
+                    groupNearbyMode = groupNearbyEnabled === true ? 'unavailable' : 'no_location';
                 }
                 if (groupNearbyReq) {
                     if (!groupPlacesApiKey) {
+                        groupNearbyMode = 'unavailable';
                         console.warn('[gemini-proxy] group nearby requested but GOOGLE_PLACES_API_KEY not set — tool disabled');
                     } else {
                         // Server-side entitlement check — the client flag is UX only.
@@ -879,12 +885,23 @@ RULES:
                     }
                 }
 
+                const groupHalalOnly = groupNearbyMode === 'on'
+                    ? await resolveNearbyHalal(authContext.serviceClient, authContext.user.id, rawGroupHalalOnly, userMessage)
+                    : rawGroupHalalOnly === true;
+                if (groupHalalOnly == null) groupNearbyMode = 'unavailable';
+
+                if (isNearbyFoodRequest(userMessage) && (groupNearbyEnabled === true || groupNearbyReq)
+                    && (groupNearbyMode === 'on' || groupNearbyMode === 'unavailable' || groupNearbyMode === 'upsell')) {
+                    nearbyReplyState = { mode: groupNearbyMode, hasLocation: !!groupNearbyReq, attempted: false, failed: false, preferenceUnavailable: groupHalalOnly == null };
+                }
+
                 const partyLine = groupMemberCount != null
                     ? `This chat has ${groupMemberCount} members.`
                     : 'You do not know how many members this chat has.';
                 const groupNearbyRules = groupNearbyMode === 'on'
                     ? `\n\nNEARBY PLACES (tool: find_nearby_food):
 A member has shared their live location with this chat. ${partyLine}
+${NEARBY_LOCATION_RULES}
 When the group asks where to eat or drink nearby — especially cheap eats, meal deals, or within a budget — CALL find_nearby_food. Do not invent a max_price if they did not name a number; the server ranks inexpensive spots first. Budget arguments, pick exactly ONE:
 • Stated PER PERSON ("${groupCs}15 each", "${groupCs}15pp", "under ${groupCs}15 a head") → max_price: 15
 • Stated as ONE POT for everyone ("somewhere we can all eat for ${groupCs}50", "${groupCs}50 between us") → total_budget: 50
@@ -893,10 +910,12 @@ Also set party_size: default to ${groupMemberCount ?? 'the number of members you
 The tool result's \`budget\` object already contains the worked-out per-person figure — quote it, never recompute it.
 SOMEWHERE ELSE: if the message names a place they are not in ("in Paris", "when we're in Japan", "in Tokyo next month"), set destination to that place ("Paris, France", "Japan") and keep the budget in the currency they typed — the server searches there and converts for you. Leave destination out for "near me" / "around here".
 CONVERSION: when the tool result has \`search_location.conversion\`, OPEN your reply with it in those exact figures ("${groupCs}20 is roughly €23 — here's what fits in Paris"). Never work out a rate yourself, and never restate their budget with a different currency symbol on it. If \`conversion_unavailable\` is set instead, say the budget is in their own currency and local prices are in the local one.
-The app renders the venues as a card, so your reply is short framing only (name at most one venue) and must never state a price or venue that is not in the tool result. Don't call a destination result "nearby" or mention distance to it. The tool covers food and drink only; for other nearby activities, say that's all you can search right now.${rawGroupHalalOnly === true ? `
-HALAL: the member who shared their location prefers halal food. Never recommend or praise non-halal dishes or venues in prose. The server already halal-filters restaurant searches automatically; cafe/bakery/dessert searches run unfiltered because their offering (drinks, pastries) is typically fine by default — do not present those results as halal-verified.` : ''}`
+The app renders the venues as a card, so your reply is short framing only (name at most one venue) and must never state a price or venue that is not in the tool result. Don't call a destination result "nearby" or mention distance to it. The tool covers food and drink only; for other nearby activities, say that's all you can search right now.${groupHalalOnly === true ? `
+HALAL: the member who shared their location prefers halal food. Never recommend or praise non-halal dishes or venues in prose. The server applies a halal constraint to every venue search, including cafes, bakeries and desserts. Results are search matches, not verified halal venues; ask them to confirm menu and certification with the venue.` : ''}`
                     : groupNearbyMode === 'upsell'
                     ? `\n\nNEARBY PLACES (not available on this plan): If the group asks for nearby food or venue recommendations, say in one friendly sentence that live nearby search with real prices is part of Stash Pro. You have NO live venue data: never name specific nearby venues or state their prices.`
+                    : groupNearbyMode === 'unavailable'
+                    ? `\n\nNEARBY PLACES: The location pin is already on, but ${groupHalalOnly == null ? 'their dietary preference could not be checked, so no search ran; do not silently remove the halal constraint' : groupNearbyReq ? 'live places search is temporarily unavailable' : 'a current location could not be obtained'}. If asked for venues, explain this briefly and suggest trying again. Do not ask them to turn on the pin, repeat their food request, or invent venue data.`
                     : groupNearbyMode === 'no_location'
                     ? `\n\nNEARBY PLACES (location not shared): This app CAN search real nearby venues, but this message arrived WITHOUT a location, so NO search ran and you have NO venue data whatsoever this turn.
 Any ask for somewhere to eat, drink or go — "near me", "around here", "cheap coffee", or a named place — gets exactly one answer: you need their location, so tell them to tap the location pin next to the chat box (Stash Pro feature).
@@ -939,8 +958,13 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                         // rather than replaying against a dead handle.
                         async (toolModel) => {
                             atlasPlacesData = null;
-                            const chat = toolModel.startChat();
-                            let res: any = await withTimeout(chat.sendMessage(prompt), GEMINI_CALL_TIMEOUT_MS, `${action}:tool`);
+                            if (nearbyReplyState) { nearbyReplyState.attempted = false; nearbyReplyState.failed = false; }
+                            const turn = await withTimeout(
+                                startNearbyToolTurn(toolModel, [], prompt, isNearbyFoodRequest(userMessage)),
+                                GEMINI_CALL_TIMEOUT_MS, `${action}:tool`,
+                            );
+                            const chat = turn.chat;
+                            let res: any = turn.res;
                             // Cap tool rounds at 2 — one search plus one refinement.
                             for (let round = 0; round < 2; round++) {
                                 const calls = typeof res.response.functionCalls === 'function' ? (res.response.functionCalls() ?? []) : [];
@@ -957,9 +981,13 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                                         askerCurrencyCode: groupCurrencyCode,
                                         // The ASKER's stored preference drives the filter,
                                         // exactly like the asker's currency does above.
-                                        halalOnly: rawGroupHalalOnly === true,
+                                        halalOnly: groupHalalOnly === true,
                                     },
                                 );
+                                if (nearbyReplyState) {
+                                    nearbyReplyState.attempted = true;
+                                    nearbyReplyState.failed = !!exec.model_payload.error;
+                                }
                                 // Last successful search wins the card.
                                 if (exec.places_data) {
                                     // A second search just replaced the first one's
@@ -1020,7 +1048,7 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
 
             // ── Atlas Unified Chat (structured JSON — used by chat tab) ──────
             case 'atlas_chat': {
-                const { history, contextJSON, userMessage, currencySymbol, exchangeRateNote, persona: rawPersona, affordability: affordabilityEnabled, nearby: rawNearby, nearby_supported: nearbySupported, currency_code: rawAtlasCurrencyCode, halal_only: rawAtlasHalalOnly, roast_mode: rawRoastMode, roast_level: rawRoastLevel } = payload;
+                const { history, contextJSON, userMessage, currencySymbol, exchangeRateNote, persona: rawPersona, affordability: affordabilityEnabled, nearby: rawNearby, nearby_supported: nearbySupported, nearby_enabled: nearbyEnabled, currency_code: rawAtlasCurrencyCode, halal_only: rawAtlasHalalOnly, roast_mode: rawRoastMode, roast_level: rawRoastLevel } = payload;
                 const persona = rawPersona === 'solon' ? 'solon' : 'atlas';
                 atlasPersona = persona;
                 // Symbol for prompt examples, ISO code for the find_nearby_food
@@ -1049,12 +1077,13 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                 // venues and should point at the location toggle / Pro;
                 // 'off' = old client / solon persona / key missing (prompt
                 // unchanged, exactly today's behavior).
-                let nearbyMode: 'off' | 'upsell' | 'on' | 'no_location' = 'off';
+                let nearbyMode: 'off' | 'upsell' | 'on' | 'no_location' | 'unavailable' = 'off';
                 if (!nearbyReq && nearbySupported === true && persona === 'atlas') {
-                    nearbyMode = 'no_location';
+                    nearbyMode = nearbyEnabled === true ? 'unavailable' : 'no_location';
                 }
                 if (nearbyReq && persona === 'atlas') {
                     if (!placesApiKey) {
+                        nearbyMode = 'unavailable';
                         console.warn('[gemini-proxy] nearby requested but GOOGLE_PLACES_API_KEY not set — tool disabled');
                     } else {
                         // Server-side entitlement check — the client flag is UX only.
@@ -1064,6 +1093,16 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                         const nearbyIsPro = await reconcileProEntitlement(authContext.serviceClient, authContext.user.id);
                         nearbyMode = nearbyIsPro ? 'on' : 'upsell';
                     }
+                }
+                const atlasHalalOnly = nearbyMode === 'on'
+                    ? await resolveNearbyHalal(authContext.serviceClient, authContext.user.id, rawAtlasHalalOnly, userMessage)
+                    : rawAtlasHalalOnly === true;
+                if (atlasHalalOnly == null) nearbyMode = 'unavailable';
+
+                if (isNearbyFoodRequest(userMessage) && (nearbyEnabled === true || nearbyReq)
+                    && !rawRoastMode && persona === 'atlas'
+                    && (nearbyMode === 'on' || nearbyMode === 'unavailable' || nearbyMode === 'upsell')) {
+                    nearbyReplyState = { mode: nearbyMode, hasLocation: !!nearbyReq, attempted: false, failed: false, preferenceUnavailable: atlasHalalOnly == null };
                 }
                 // Inject live exchange rate into the context if available
                 let enrichedContextJSON = contextJSON as string;
@@ -1127,6 +1166,7 @@ Use this when the user asks whether they can afford a specific one-off purchase 
   }` : '';
 
                 const nearbyRuleBlock = nearbyMode === 'on' ? `Rule ${nearbyRuleNo} — NEARBY PLACES (tool: find_nearby_food):
+${NEARBY_LOCATION_RULES}
 The user has shared their live location for this conversation. When they ask for food, coffee, lunch, dinner, cheap eats, meal deals or restaurant suggestions nearby — especially within a budget ("where can I eat for under ${cs}10", "cheap lunch near me", "good coffee around here", "I'm skint, where can I eat") — CALL the find_nearby_food tool. Set query to a short venue search ("burger restaurant", "coffee shop", "cheap lunch"). Set max_price ONLY when they named a number; never invent one — the server already ranks inexpensive spots first for student/cheap questions.
 → After the tool returns, respond with the normal JSON envelope, type "chat", all other *_data fields null.
 → The app displays the returned venues as a card with exact prices and distances taken directly from the tool result. Your text_reply is FRAMING ONLY: 1-2 sentences. You may name at most ONE venue from the result. NEVER state a price, distance, or rating that is not in the tool result, and never enumerate multiple venues' details in text_reply — the card does that.
@@ -1136,11 +1176,11 @@ The user has shared their live location for this conversation. When they ask for
 → A destination result is NOT nearby: never call it "near you" and never mention distance to it (the tool omits distance for those on purpose).
 → If the tool returns an error or no venues, say so honestly and stop. NEVER invent venue names, prices, or distances under any circumstances.
 → The tool only covers food and drink venues. If the user asks for nearby events or activities, say that right now you can only search food spots.
-${rawAtlasHalalOnly === true ? `→ HALAL: this user's profile prefers halal food. Never recommend or praise non-halal dishes or venues in prose. The server already halal-filters restaurant searches automatically; cafe/bakery/dessert searches run unfiltered because their offering (drinks, pastries) is typically fine by default — do not tell the user those results were halal-verified.
+${atlasHalalOnly === true ? `→ HALAL: this user's profile prefers halal food. Never recommend or praise non-halal dishes or venues in prose. The server applies a halal constraint to every venue search, including cafes, bakeries and desserts. Results are search matches, not verified halal venues; ask them to confirm menu and certification with the venue.
 ` : ''}
 ` : nearbyMode === 'upsell' ? `NEARBY PLACES (not available on this plan): If the user asks for nearby food/venue recommendations, explain in one friendly sentence that live nearby search with real prices is part of Stash Pro (per the Pro-mention style above — inform, don't push). You have NO live venue data: never name specific nearby venues or state their prices.
 
-` : nearbyMode === 'no_location' ? `NEARBY PLACES (location not shared): The app supports nearby recommendations but this message came without a location, so NO search ran and you have NO venue data whatsoever this turn. If the user asks for nearby food/venue suggestions, tell them to tap the location pin next to the chat box to share their location (part of Stash Pro if their context shows is_pro: false — mention per the Pro-mention style, don't push).
+` : nearbyMode === 'unavailable' ? `NEARBY PLACES: The location pin is already on, but ${atlasHalalOnly == null ? 'their dietary preference could not be checked, so no search ran; do not silently remove the halal constraint' : nearbyReq ? 'live places search is temporarily unavailable' : 'a current location could not be obtained'}. If asked for venues, explain this briefly and suggest trying again. Do not ask them to turn on the pin, repeat their food request, or invent venue data.\n` : nearbyMode === 'no_location' ? `NEARBY PLACES (location not shared): The app supports nearby recommendations but this message came without a location, so NO search ran and you have NO venue data whatsoever this turn. If the user asks for nearby food/venue suggestions, tell them to tap the location pin next to the chat box to share their location (part of Stash Pro if their context shows is_pro: false — mention per the Pro-mention style, don't push).
 NEVER claim their location or location services are "off" — you cannot know that; the location simply didn't reach you this message. If they say the pin is already lit or their location is on, believe them: say the location didn't come through this time, ask them to re-tap the pin and resend, and suggest checking the app's location permission in system Settings if it keeps happening.
 FORBIDDEN this turn, because they are all false: "here are some spots", "I found", "these fit your budget", or ANY claim that the app will show them venues, details, prices or a card. There is no card. Naming a venue or stating a price is also forbidden. Say you can't search yet — do not soften it into a promise.
 
@@ -1587,12 +1627,17 @@ OUTPUT (always this exact shape):
                         // on the fallback rather than replaying a dead handle.
                         async (model) => {
                             atlasPlacesData = null;
+                            if (nearbyReplyState) { nearbyReplyState.attempted = false; nearbyReplyState.failed = false; }
                             budgetMealsRan = false;
-                            const chat = model.startChat({ history });
+                            const turn = await withTimeout(
+                                startNearbyToolTurn(model, history ?? [], userMessage, nearbyToolOk && isNearbyFoodRequest(userMessage)),
+                                GEMINI_CALL_TIMEOUT_MS, `${action}:tool`,
+                            );
+                            const chat = turn.chat;
                             // Billed-call cap: at most 2 Places searches per request,
                             // however many find_nearby_food calls the model emits.
                             let nearbySearchCount = 0;
-                            let res: any = await withTimeout(chat.sendMessage(userMessage), GEMINI_CALL_TIMEOUT_MS, `${action}:tool`);
+                            let res: any = turn.res;
                             // Cap tool rounds at 2 — one search + one refinement is plenty;
                             // anything more is the model looping.
                             for (let round = 0; round < 2; round++) {
@@ -1649,8 +1694,12 @@ OUTPUT (always this exact shape):
                                         nearbyReq.lat,
                                         nearbyReq.lng,
                                         placesApiKey,
-                                        { askerCurrencyCode: atlasCurrencyCode, halalOnly: rawAtlasHalalOnly === true },
+                                        { askerCurrencyCode: atlasCurrencyCode, halalOnly: atlasHalalOnly === true },
                                     );
+                                    if (nearbyReplyState) {
+                                        nearbyReplyState.attempted = true;
+                                        nearbyReplyState.failed = !!exec.model_payload.error;
+                                    }
                                     // Last successful search wins the card.
                                     if (exec.places_data) atlasPlacesData = exec.places_data;
                                     toolResponses.push({
@@ -3332,6 +3381,8 @@ RULES
         // Solon and roast turns are forced to null (they have no proposal UI);
         // Solon's verdict tag is clamped to go/wait/skip/null and stripped from
         // Atlas turns entirely.
+        result = guardNearbyReply(result, action === 'atlas_chat', nearbyReplyState, atlasPlacesData);
+
         if (action === 'atlas_chat') {
             result = withValidatedProposal(result, atlasAllowProposal, atlasPersona);
         }

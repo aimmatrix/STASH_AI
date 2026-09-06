@@ -183,8 +183,10 @@ describe('conversational AI response style', () => {
     });
 
     it('gives a fresh Solon thread one-tap ways to run a spend past him', () => {
-        expect(assistantSource).toContain("persona === 'solon' && messages.length <= 1 && !sending && !inputText.trim()");
-        expect(assistantSource).toContain("translateUiString('Run a spend past Solon')");
+        // The starters are a quiet list in the thread body (same slot for both
+        // personas), shown only on a fresh thread with nothing in flight or typed.
+        expect(assistantSource).toContain("const showStarters = messages.length <= 1 && !sending && !inputText.trim();");
+        expect(assistantSource).toContain("testID={persona === 'solon' ? 'solon-prompt-strip' : 'atlas-prompt-strip'}");
         // Starters hand over the keyboard mid-sentence; questions auto-send.
         expect(assistantSource).toContain("{ label: 'Should I buy…', text: 'Should I buy ', starter: true }");
         expect(assistantSource).toContain("{ label: 'I just spent…', text: 'I just spent ', starter: true }");

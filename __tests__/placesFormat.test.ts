@@ -96,3 +96,27 @@ describe('formatVenuePrice', () => {
         })).toBe('£5–8 typical');
     });
 });
+
+import { venueOpeningStatus } from '../lib/placesFormat';
+
+describe('venue hours freshness', () => {
+    const now = Date.parse('2026-09-06T12:00:00Z');
+    const checked = new Date(now - 60_000).toISOString();
+    it('distinguishes open, closed and missing hours', () => {
+        expect(venueOpeningStatus({ open_now: true }, checked, now).label).toBe('Open now');
+        expect(venueOpeningStatus({ open_now: false }, checked, now).label).toBe('Closed now');
+        expect(venueOpeningStatus({ open_now: null }, checked, now).label).toBe('Hours unavailable');
+    });
+    it('warns about closing soon without needing a destination timezone', () => {
+        expect(venueOpeningStatus({ open_now: true, next_close_at: '2026-09-06T12:20:00Z' }, checked, now).label).toBe('Closing soon');
+    });
+    it.each(['', 'bad date', '2026-09-05T12:00:00Z', '2026-09-06T12:10:00Z'])(
+        'does not display stale or invalid hours as live: %s', (date) => {
+            expect(venueOpeningStatus({ open_now: true }, date, now).label).toBe('Check current hours');
+        },
+    );
+    it('expires at a known transition even within the freshness window', () => {
+        expect(venueOpeningStatus({ open_now: true, next_close_at: '2026-09-06T12:00:00Z' }, checked, now).label).toBe('Check current hours');
+        expect(venueOpeningStatus({ open_now: false, next_open_at: '2026-09-06T12:00:00Z' }, checked, now).label).toBe('Check current hours');
+    });
+});

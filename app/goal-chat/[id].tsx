@@ -28,7 +28,7 @@ import {
     type MentionPersona,
 } from '../../lib/groupChatMentions';
 import { getGroupChatAdvice, type AssistantPersona } from '../../lib/gemini_v2';
-import { getNearbyCoords, type NearbyCoords } from '../../lib/locationService';
+import { getNearbyCoords, hasLocationPermission, type NearbyCoords } from '../../lib/locationService';
 import { normalizeNearbyPlacesData } from '../../lib/nearbyTypes';
 import { fetchHalalPreference, maybeOfferHalalPreference } from '../../lib/halalPreference';
 import { track } from '../../lib/analytics';
@@ -225,14 +225,12 @@ export default function GoalChatScreen() {
     // Group Nearby — device-persisted toggle, mirroring the Atlas chat's pin
     // (app/assistant/[id].tsx). Pro-gated: a free member sees a locked pin that
     // opens the paywall, and their coordinates never leave the device.
-    // lastNearbyCoordsRef caches the most recent fix so a turn whose fresh
-    // lookup times out still searches instead of silently losing the location.
     const [nearbyEnabled, setNearbyEnabled] = useState(false);
+    const nearbyEnabledRef = useRef(false);
     const [nearbyRequesting, setNearbyRequesting] = useState(false);
-    const lastNearbyCoordsRef = useRef<NearbyCoords | null>(null);
     // Halal-only food search preference (profiles.dietary_halal). Loaded once
     // per user; changed via the one-time nearby-pin offer or Profile settings.
-    const [halalOnly, setHalalOnly] = useState(false);
+    const halalOnlyRef = useRef(false);
     // Attachments staged in the composer but not yet sent. Uploaded eagerly on
     // pick (so send is instant), rendered as a thumbnail tray above the input.
     const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
@@ -488,18 +486,9 @@ export default function GoalChatScreen() {
             .then((saved) => {
                 if (cancelled || saved !== 'true') return;
                 setNearbyEnabled(true);
-                // Warm a fix in the background. Restoring the toggle from
-                // storage skips the tap that normally seeds
-                // lastNearbyCoordsRef, so without this the FIRST send after a
-                // cold start has no fallback — and if getNearbyCoords() hits
-                // its 8s cap there, the turn goes out with no coords at all and
-                // the server answers "tap the location pin" while the pin is
-                // already lit.
-                getNearbyCoords()
-                    .then((coords) => {
-                        if (!cancelled && coords) lastNearbyCoordsRef.current = coords;
-                    })
-                    .catch(() => { /* best-effort warm-up — the send path retries */ });
+                nearbyEnabledRef.current = true;
+                // Warm the OS cache without prompting from a mount.
+                void hasLocationPermission().then((granted) => !cancelled && granted ? getNearbyCoords() : null);
             })
             .catch(() => { /* storage unavailable — pin just starts off */ });
         return () => { cancelled = true; };
@@ -512,7 +501,7 @@ export default function GoalChatScreen() {
             if (!user?.id) return;
             let cancelled = false;
             void fetchHalalPreference(user.id).then((value) => {
-                if (!cancelled) setHalalOnly(value);
+                if (!cancelled && value != null) halalOnlyRef.current = value;
             });
             return () => { cancelled = true; };
         }, [user?.id]),
@@ -530,30 +519,34 @@ export default function GoalChatScreen() {
             openPaywall('nearbyRecommendations');
             return;
         }
-        if (nearbyEnabled) {
+        if (nearbyEnabledRef.current) {
             setNearbyEnabled(false);
+            nearbyEnabledRef.current = false;
             void AsyncStorage.setItem(GROUP_NEARBY_ENABLED_KEY, 'false').catch(() => { /* best-effort */ });
             return;
         }
         if (nearbyRequesting) return;
         setNearbyRequesting(true);
+        nearbyEnabledRef.current = true;
         try {
             const coords = await getNearbyCoords();
             if (!coords) {
+                nearbyEnabledRef.current = false;
+                const permitted = await hasLocationPermission();
                 Alert.alert(
-                    translateUiString('Location access needed'),
-                    translateUiString('Turn on location for Stash in Settings so your group can get nearby recommendations.'),
+                    translateUiString(permitted ? 'Location unavailable' : 'Location access needed'),
+                    translateUiString(permitted ? 'Could not get your location. Please try again.' : 'Turn on location for Stash in Settings so your group can get nearby recommendations.'),
                 );
                 return;
             }
-            lastNearbyCoordsRef.current = coords;
             setNearbyEnabled(true);
+            nearbyEnabledRef.current = true;
             void AsyncStorage.setItem(GROUP_NEARBY_ENABLED_KEY, 'true').catch(() => { /* best-effort */ });
-            if (user?.id) void maybeOfferHalalPreference(user.id, () => setHalalOnly(true));
+            if (user?.id) void maybeOfferHalalPreference(user.id, (enabled) => { halalOnlyRef.current = enabled; });
         } finally {
             setNearbyRequesting(false);
         }
-    }, [nearbyEnabled, nearbyRequesting, openPaywall, proStatusLoading, viewerIsPro, user?.id]);
+    }, [nearbyRequesting, openPaywall, proStatusLoading, viewerIsPro, user?.id]);
 
     // "Map mode" — the pin is lit AND the viewer is actually entitled to it.
     // Drives the composer banner and the auto-route-to-Atlas in handleSend, so
@@ -669,12 +662,12 @@ export default function GoalChatScreen() {
                 })();
                 const promptForAi = `${callerName || 'A group member'} asked: ${stripped}`;
 
-                // Group Nearby — a fresh fix for this turn, falling back to the
-                // last-known coords from this session when the lookup times out.
+                // Group Nearby — the service checks permission and uses only
+                // a fresh fix or a recent OS-cached position.
                 // Guarded on Pro: a free member's coordinates must never leave
                 // the device (the server would only refuse to search anyway).
                 let nearbyForSend: NearbyCoords | null = null;
-                if (nearbyEnabled) {
+                if (nearbyEnabledRef.current) {
                     // viewerIsPro reads `false` while entitlement loads, which
                     // would silently strip coords off a real Pro member's first
                     // turn (and the server then answers "tap the location pin"
@@ -684,8 +677,6 @@ export default function GoalChatScreen() {
                         : viewerIsPro;
                     if (proForNearby) {
                         nearbyForSend = await getNearbyCoords();
-                        if (!nearbyForSend) nearbyForSend = lastNearbyCoordsRef.current;
-                        else lastNearbyCoordsRef.current = nearbyForSend;
                     }
                 }
 
@@ -701,6 +692,7 @@ export default function GoalChatScreen() {
                     transcript,
                     {
                         nearby: nearbyForSend,
+                        nearbyEnabled: nearbyEnabledRef.current,
                         memberCount,
                         // The asker's own symbol — it's the currency they typed
                         // their budget in, and it gets frozen into the card so
@@ -711,7 +703,7 @@ export default function GoalChatScreen() {
                         currencyCode: groupCtx.profile?.currency_code
                             ?? goalMeta?.currency_code
                             ?? null,
-                        halalOnly,
+                        halalOnly: halalOnlyRef.current,
                     },
                 );
                 const replyText = reply.text?.trim() ?? '';
@@ -770,8 +762,8 @@ export default function GoalChatScreen() {
             }
         },
         [
-            contributors.length, fetchGroupContext, goalMeta?.currency_code, goalName, halalOnly, messages,
-            nearbyEnabled, proStatusLoading, profiles, sendAiReply, senderIds, user?.id, viewerIsPro,
+            contributors.length, fetchGroupContext, goalMeta?.currency_code, goalName, messages,
+            proStatusLoading, profiles, sendAiReply, senderIds, user?.id, viewerIsPro,
         ],
     );
 
@@ -915,7 +907,7 @@ export default function GoalChatScreen() {
             // Attachment-only sends stay silent; there's nothing to ask about.
             const mention = detectMention(v)
                 ?? replyContext?.persona
-                ?? (nearbyMapMode && v ? 'atlas' : null);
+                ?? (nearbyEnabledRef.current && viewerIsPro && v ? 'atlas' : null);
             if (mention) {
                 // AI's reply quotes the user's just-sent message — we don't yet
                 // know the row id (it's assigned by the DB), so reply against
@@ -942,7 +934,7 @@ export default function GoalChatScreen() {
             if (replyContext) setReplyTo(replyContext);
             if (atts.length) setPendingAttachments(atts);
         }
-    }, [input, pendingAttachments, send, sending, handleAiMention, nearbyMapMode, replyTo, profiles, user?.id]);
+    }, [input, pendingAttachments, send, sending, handleAiMention, viewerIsPro, replyTo, profiles, user?.id]);
 
     // D5 — remembers a jump target that wasn't in the loaded page yet, so the
     // effect below can retry once loadOlder() brings more history in. Capped
@@ -1813,7 +1805,7 @@ export default function GoalChatScreen() {
                         accessibilityRole="button"
                         accessibilityLabel="Send message"
                         onPress={handleSend}
-                        disabled={sending || !canSend}
+                        disabled={sending || nearbyRequesting || !canSend}
                         style={[styles.sendBtn, canSend ? styles.sendBtnActive : styles.sendBtnIdle]}
                         testID="chat-send-button"
                     >
