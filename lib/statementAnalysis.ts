@@ -178,6 +178,7 @@ export function observedSpendingFromAnalysis(
 }
 
 export interface StatementScoreOptions {
+    studentContext?: boolean;
     /** The user's own figure wins; 0/undefined falls back to the statement estimate. */
     income?: number;
     currencySymbol: string;
@@ -228,6 +229,7 @@ export function statementScoreFromAnalysis(
     // worse than no score.
     if (audit.totalMonthlySpend <= 0 && audit.income <= 0) return null;
     return computeStatementScore({
+        studentContext: opts.studentContext,
         audit,
         subscriptionsMonthly: subscriptionsMonthlyTotal(subs),
         subscriptionCount: subs.length,

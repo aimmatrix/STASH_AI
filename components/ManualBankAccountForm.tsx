@@ -32,7 +32,7 @@ const COLORS = {
     rose: '#EF4444',
 };
 
-const ACCOUNT_TYPES: Array<{ value: ManualBankAccountType; label: string }> = [
+const ACCOUNT_TYPES: { value: ManualBankAccountType; label: string }[] = [
     { value: 'TRANSACTION', label: 'Current / checking' },
     { value: 'SAVINGS', label: 'Savings' },
 ];
@@ -98,7 +98,7 @@ export function ManualBankAccountForm({ mode }: ManualBankAccountFormProps) {
         setCurrency(validCurrency(profile?.currency_code));
 
         setLoading(false);
-    }, [router]);
+    }, [goBack]);
 
     useEffect(() => {
         void loadInitial();
@@ -129,7 +129,7 @@ export function ManualBankAccountForm({ mode }: ManualBankAccountFormProps) {
             const payload = buildManualBankAccountPayload({
                 userId,
                 connectionId: String(connId),
-                accountLabel: accountName,
+                accountLabel: accountName.trim() || (accountType === 'SAVINGS' ? 'Savings' : 'Current account'),
                 institutionDisplayName,
                 accountType,
                 balance,
@@ -174,13 +174,12 @@ export function ManualBankAccountForm({ mode }: ManualBankAccountFormProps) {
 
     const canSubmit = useMemo(() => {
         const balMinor = parseMajorToMinor(balance, currency);
-        const nameOk = accountName.trim().length > 0;
         const bankOk = bankName.trim().length > 0;
         return (
-            nameOk && bankOk && balMinor != null && balMinor >= 0
+            bankOk && balMinor != null && balMinor >= 0
             && overdraftLimitOk && overdraftEarOk && !saving
         );
-    }, [accountName, balance, bankName, currency, overdraftEarOk, overdraftLimitOk, saving]);
+    }, [balance, bankName, currency, overdraftEarOk, overdraftLimitOk, saving]);
 
     const currencyMeta = SUPPORTED_CURRENCIES[currency];
 
@@ -202,7 +201,7 @@ export function ManualBankAccountForm({ mode }: ManualBankAccountFormProps) {
                 <Pressable onPress={() => goBack()} hitSlop={12} accessibilityRole="button" accessibilityLabel="Go back">
                     <ArrowLeft size={24} color={COLORS.text} />
                 </Pressable>
-                <Text style={styles.headerTitle}>Track bank manually</Text>
+                <Text style={styles.headerTitle}>Add another account</Text>
                 <View style={{ width: 24 }} />
             </View>
 
@@ -211,6 +210,7 @@ export function ManualBankAccountForm({ mode }: ManualBankAccountFormProps) {
                 style={styles.keyboardAvoider}
             >
                 <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+                    <Text style={styles.heroText}>Track a separate balance alongside your main account.</Text>
                     <View style={styles.previewWrap}>
                         <BankCardArt
                             variant="debit"
@@ -230,7 +230,7 @@ export function ManualBankAccountForm({ mode }: ManualBankAccountFormProps) {
                     />
 
                     <Field
-                        label="Account label"
+                        label="Account label (optional)"
                         value={accountName}
                         onChangeText={setAccountName}
                         placeholder='e.g. "Joint Current"'

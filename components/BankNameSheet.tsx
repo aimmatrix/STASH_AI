@@ -1,6 +1,6 @@
 // components/BankNameSheet.tsx
 //
-// One-time "Where does this money live?" bottom sheet. The manual balance was
+// One-time "Name your main account" bottom sheet. The manual balance was
 // a hardcoded "Wallet"; this lets the user name the bank it actually tracks
 // (quick-pick chips or free text) and the name replaces "Wallet" across the
 // UI via lib/walletName.ts + useWalletDisplayName().
@@ -21,7 +21,7 @@ import { Text } from './Text';
 import { TextInput } from './TextInput';
 import { useAuth } from '../context/AuthContext';
 import { translateUiString } from '../lib/i18n/translationStore';
-import { normalizeWalletName, saveWalletName, WALLET_NAME_MAX_LENGTH } from '../lib/walletName';
+import { normalizeWalletName, saveWalletName, useWalletDisplayName, WALLET_NAME_MAX_LENGTH } from '../lib/walletName';
 
 // Quick-pick banks — proper nouns, never translated.
 const BANK_OPTIONS = ['Monzo', 'Barclays', 'Revolut', 'Lloyds', 'GTBank', 'Starling'] as const;
@@ -49,6 +49,7 @@ interface BankNameSheetProps {
 
 export function BankNameSheet({ visible, onClose, onSaved }: BankNameSheetProps) {
     const { user } = useAuth();
+    const savedName = useWalletDisplayName(user?.id);
     const [selectedBank, setSelectedBank] = useState<string | null>(null);
     const [customName, setCustomName] = useState('');
     const [saving, setSaving] = useState(false);
@@ -57,9 +58,11 @@ export function BankNameSheet({ visible, onClose, onSaved }: BankNameSheetProps)
     useEffect(() => {
         if (visible) {
             setSelectedBank(null);
-            setCustomName('');
+            setCustomName(savedName ?? '');
             setSaving(false);
         }
+    // Only seed when opening, so a late name fetch cannot overwrite typing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [visible]);
 
     // Free text wins over a chip; typing clears the chip so the active choice
@@ -93,9 +96,9 @@ export function BankNameSheet({ visible, onClose, onSaved }: BankNameSheetProps)
                 <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
                     {/* Swallow taps inside the sheet so they don't dismiss it. */}
                     <Pressable style={styles.sheet} onPress={() => { }}>
-                        <Text style={styles.title}>Where does this money live?</Text>
+                        <Text style={styles.title}>Name your main account</Text>
                         <Text style={styles.hint}>
-                            Pick the bank you track by hand — its name replaces “Wallet” across the app.
+                            Choose your bank or enter a name. Your balance and spending stay together in this account.
                         </Text>
 
                         <View style={styles.chipGrid}>
@@ -136,11 +139,11 @@ export function BankNameSheet({ visible, onClose, onSaved }: BankNameSheetProps)
                             disabled={!canSave}
                             style={[styles.saveBtn, !canSave && styles.saveBtnDisabled]}
                             accessibilityRole="button"
-                            accessibilityLabel={translateUiString('Save')}
+                            accessibilityLabel={translateUiString('Save account name')}
                         >
                             {saving
                                 ? <ActivityIndicator color="#000000" />
-                                : <Text style={styles.saveText}>Save</Text>}
+                                : <Text style={styles.saveText}>Save account name</Text>}
                         </Pressable>
 
                         <Pressable onPress={onClose} style={styles.dismissBtn} accessibilityRole="button">
@@ -148,7 +151,7 @@ export function BankNameSheet({ visible, onClose, onSaved }: BankNameSheetProps)
                         </Pressable>
 
                         <Text style={styles.footerNote}>
-                            Cash you track by hand stays a separate Cash pot.
+                            You update this balance yourself. Add another account only when you need one.
                         </Text>
                     </Pressable>
                 </KeyboardAvoidingView>

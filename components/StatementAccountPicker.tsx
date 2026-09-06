@@ -22,6 +22,9 @@ import {
     type ManualBankAccountType,
 } from '../lib/manualBankAccounts';
 import type { CurrencyCode } from '../constants/Currencies';
+import { MAIN_ACCOUNT_ID } from '../lib/statementAccountSelection';
+import { useWalletDisplayName } from '../lib/walletName';
+import { BankNameSheet } from './BankNameSheet';
 
 export interface ImportableBankAccount {
     id: string;
@@ -51,6 +54,7 @@ const ACCOUNT_TYPE_OPTIONS: { value: ManualBankAccountType | 'CREDIT_CARD'; labe
 
 function accountDisplayName(a: ImportableBankAccount): string {
     const primary = a.account_name?.trim() || a.card_name?.trim() || 'Account';
+    if (a.id === MAIN_ACCOUNT_ID) return `${primary} · main account`;
     if (a.account_type === 'CREDIT_CARD') return `${primary} · card`;
     if (a.account_type === 'SAVINGS') return `${primary} · savings`;
     return primary;
@@ -66,6 +70,8 @@ export function StatementAccountPicker({
     label,
 }: Props) {
     const [dropdownOpen, setDropdownOpen] = useState(false);
+    const [namingMain, setNamingMain] = useState(false);
+    const mainAccountName = useWalletDisplayName(userId);
     const [createOpen, setCreateOpen] = useState(false);
     const [saving, setSaving] = useState(false);
 
@@ -198,6 +204,14 @@ export function StatementAccountPicker({
                 <ChevronDown size={16} color={selected ? '#10B981' : '#9CA3AF'} />
             </Pressable>
 
+            {!mainAccountName && accounts.some(a => a.id === MAIN_ACCOUNT_ID) ? (
+                <Pressable onPress={() => setNamingMain(true)} accessibilityRole="button" style={{ paddingVertical: 12 }}>
+                    <Text style={styles.createBtnText}>Name your main account</Text>
+                </Pressable>
+            ) : null}
+            <BankNameSheet visible={namingMain} onClose={() => setNamingMain(false)}
+                onSaved={() => onSelect(MAIN_ACCOUNT_ID)} />
+
             {/* Picker modal — options + create-new */}
             <Modal
                 visible={dropdownOpen}
@@ -257,10 +271,10 @@ export function StatementAccountPicker({
                             style={styles.createBtn}
                             onPress={handleOpenCreate}
                             accessibilityRole="button"
-                            accessibilityLabel="Create a new account"
+                            accessibilityLabel="Add another account"
                         >
                             <Plus size={18} color="#10B981" />
-                            <Text style={styles.createBtnText}>Create new account</Text>
+                            <Text style={styles.createBtnText}>Add another account</Text>
                         </Pressable>
                     </View>
                 </View>
@@ -286,7 +300,7 @@ export function StatementAccountPicker({
                         />
                         <View style={styles.modalCard}>
                             <View style={styles.modalHeader}>
-                                <Text style={styles.modalTitle}>New account</Text>
+                                <Text style={styles.modalTitle}>Add another account</Text>
                                 <Pressable
                                     onPress={() => setCreateOpen(false)}
                                     hitSlop={10}
@@ -297,6 +311,7 @@ export function StatementAccountPicker({
                                 </Pressable>
                             </View>
 
+                            <Text style={styles.cardHint}>This adds a separate balance. Choose your main account for money you already track in Stash.</Text>
                             <Text style={styles.fieldLabel}>Account name</Text>
                             <TextInput
                                 style={styles.input}

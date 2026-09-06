@@ -19,6 +19,8 @@ import { emitProWelcome } from '../lib/proWelcome';
 import { notifySubscriptionsChanged } from '../lib/subscriptionEvents';
 import { scheduleAllSubscriptionReminders } from '../lib/subscriptionNotifications';
 import { shortAccountName } from '../lib/accountOptions';
+import { getWalletDisplayName, useWalletDisplayName } from '../lib/walletName';
+import { MAIN_ACCOUNT_ID, statementAccountSourcePatch, uniformImportAccountId } from '../lib/statementAccountSelection';
 import { supabase } from '../lib/supabase';
 import { uint8ArrayToBase64 } from '../lib/base64';
 import { MAX_SCAN_SCREENSHOTS, pickTransactionScreenshots, type PickedScreenshot } from '../lib/scanTransactions';
@@ -87,6 +89,8 @@ interface ItemizedLine {
 }
 
 /** Below this many readable lines we say so honestly instead of offering. */
+export { uniformImportAccountId } from '../lib/statementAccountSelection';
+
 const BACKFILL_MIN_LINES = 5;
 /** Supabase rejects very large single inserts — chunk defensively. */
 const BACKFILL_CHUNK_SIZE = 50;
@@ -211,22 +215,6 @@ function stashBudgetToBuckets(b: StashBudgetResponse, currencyCode: string): Bud
     return { needs: section(b.needs), wants: section(b.wants), savings: section(b.savings) };
 }
 
-/**
- * The one account every uploaded statement maps to, or null. The analysis
- * response carries no per-file attribution, so unassigned subscription rows
- * may only default to an account when the whole import is from that account —
- * a file with no pick, or two files on different accounts, returns null.
- */
-export function uniformImportAccountId(
-    uploadedFiles: { name: string }[],
-    fileAccountMap: Record<string, string>,
-): string | null {
-    if (uploadedFiles.length === 0) return null;
-    const ids = uploadedFiles.map((f) => fileAccountMap[f.name]);
-    if (ids.some((id) => !id)) return null;
-    return new Set(ids).size === 1 ? ids[0] : null;
-}
-
 const ANALYSIS_ERROR_MESSAGES = {
     401: 'Your session has expired. Please sign out and sign back in.',
     402: 'You\'ve used your free scans. Upgrade to Stash Pro to keep analysing statements.',
@@ -264,7 +252,12 @@ export function BankImportScreen() {
     // Account picker state — one account per uploaded statement. We use file
     // name as the map key (uploadedFiles dedupes on name) so we don't have to
     // track separate file ids. NULL means "not yet picked".
-    const [accounts, setAccounts] = useState<ImportableBankAccount[]>([]);
+    const [bankAccounts, setAccounts] = useState<ImportableBankAccount[]>([]);
+    const mainAccountName = useWalletDisplayName(user?.id);
+    const accounts: ImportableBankAccount[] = [
+        { id: MAIN_ACCOUNT_ID, account_name: getWalletDisplayName(mainAccountName), account_type: 'TRANSACTION', is_manual: true },
+        ...bankAccounts,
+    ];
     const [fileAccountMap, setFileAccountMap] = useState<Record<string, string>>({});
     const [accountsLoading, setAccountsLoading] = useState(false);
 
@@ -736,7 +729,7 @@ export function BankImportScreen() {
                 // Fetch user's set monthly income from profile
                 const { data: profile } = await supabase
                     .from('profiles')
-                    .select('monthly_income')
+                    .select('monthly_income, income_sources, living_situation')
                     .eq('id', user!.id)
                     .single();
 
@@ -780,6 +773,7 @@ export function BankImportScreen() {
                 // than 0, so the savings pillar goes dashed instead of scoring
                 // against a number we don't have.
                 const score = statementScoreFromAnalysis(rawAnalysis, {
+                    studentContext: profile?.income_sources?.includes('student_loan') || profile?.living_situation === 'Student Housing',
                     income: effectiveIncome > 0 ? effectiveIncome : undefined,
                     currencySymbol,
                     currencyCode,
@@ -1181,9 +1175,7 @@ export function BankImportScreen() {
                         frequency: sub.frequency || 'monthly',
                         next_due_date: nextBillingDate,
                         source: 'ai_detected',
-                        ...((sub.sourceAccountId || fallbackAccountId)
-                            ? { source_bank_account_id: sub.sourceAccountId || fallbackAccountId }
-                            : {}),
+                        ...statementAccountSourcePatch(sub.sourceAccountId, fallbackAccountId),
                     };
                 });
 
@@ -1219,9 +1211,7 @@ export function BankImportScreen() {
                         billing_day: resolved.billingDay,
                         next_billing_date: resolved.nextBillingDate,
                         is_active: true,
-                        ...((sub.sourceAccountId || fallbackAccountId)
-                            ? { source_bank_account_id: sub.sourceAccountId || fallbackAccountId }
-                            : {}),
+                        ...statementAccountSourcePatch(sub.sourceAccountId, fallbackAccountId),
                     };
                 });
 

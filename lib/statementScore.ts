@@ -12,6 +12,7 @@ import { translateUiString } from './i18n/translationStore';
 // savings-rate target as the Money Form score (personality engine).
 
 export interface StatementScoreInput {
+    studentContext?: boolean;
     audit: SpendingAudit;
     /** Sum of detected subscriptions, monthly equivalents. */
     subscriptionsMonthly: number;
@@ -28,6 +29,7 @@ export interface ScoreItem {
 }
 
 export interface StatementScore {
+    studentContext?: boolean;
     /** 5–98; never a crushing 0 or a complacent 100. */
     score: number;
     band: ScoreBand;
@@ -52,7 +54,7 @@ export interface StatementScore {
             keptPct: number | null;
             targetPct: number;
         };
-        balance: { score: number; wantsSharePct: number };
+        balance: { score: number; wantsSharePct: number; basis?: 'income' | 'spend' };
         subscriptions: { score: number; count: number; duplicateGroups: number; monthly: number };
     };
     /**
@@ -106,7 +108,7 @@ export function computeStatementScore(input: StatementScoreInput): StatementScor
 
     // --- Pillar 1: savings rate vs the 20% target (null when income unknown)
     const savingsComponent =
-        income > 0 ? Math.round(clamp01(audit.savingsRate / 0.2) * 100) : null;
+        income > 0 && !input.studentContext ? Math.round(clamp01(audit.savingsRate / 0.2) * 100) : null;
 
     // --- Pillar 2: spending balance — wants share vs guideline
     // vs income: 30% guideline. vs spend (income unknown): 40% guideline.
@@ -143,13 +145,13 @@ export function computeStatementScore(input: StatementScoreInput): StatementScor
     const doingWell: ScoreItem[] = [];
     const watchOut: ScoreItem[] = [];
 
-    if (income > 0 && audit.savingsRate >= 0.15) {
+    if (!input.studentContext && income > 0 && audit.savingsRate >= 0.15) {
         doingWell.push({
             text: tpl('You keep {n}% of your income — genuinely strong.', {
                 n: Math.round(audit.savingsRate * 100),
             }),
         });
-    } else if (income > 0 && audit.savingsRate < 0.05) {
+    } else if (!input.studentContext && income > 0 && audit.savingsRate < 0.05) {
         watchOut.push({
             text:
                 audit.savingsRate <= 0
@@ -197,7 +199,7 @@ export function computeStatementScore(input: StatementScoreInput): StatementScor
     // Category-level signals against guidelines.
     const overs: { category: string; monthlyAvg: number; excess: number }[] = [];
     for (const cat of audit.byCategory) {
-        if (cat.category === 'Savings' || cat.monthlyAvg <= 0 || denominator <= 0) continue;
+        if (input.studentContext || cat.category === 'Savings' || cat.monthlyAvg <= 0 || denominator <= 0) continue;
         const guideline = CATEGORY_GUIDELINE_PCT[cat.category];
         if (!guideline) continue;
         const share = cat.monthlyAvg / denominator;
@@ -237,6 +239,7 @@ export function computeStatementScore(input: StatementScoreInput): StatementScor
     // onboarding renders the plan BELOW the score, the Money Scan sheet renders
     // it ABOVE, so "below" would point the wrong way on one of them.
     const steps: string[] = [];
+    if (input.studentContext) steps.push(translateUiString('Check your funding dates and reserve rent and bills before setting your weekly spending amount.'));
     if (input.duplicateGroupCount > 0) {
         steps.push(translateUiString('Cancel the duplicate subscriptions — instant monthly saving.'));
     }
@@ -248,7 +251,7 @@ export function computeStatementScore(input: StatementScoreInput): StatementScor
             }),
         );
     }
-    if (income > 0 && audit.savingsRate < 0.1) {
+    if (!input.studentContext && income > 0 && audit.savingsRate < 0.1) {
         steps.push(translateUiString('Automate a small transfer to savings right after payday, before spending starts.'));
     }
     steps.push(translateUiString('Apply the custom Stash Plan — it protects essentials and builds in savings headroom.'));
@@ -256,6 +259,7 @@ export function computeStatementScore(input: StatementScoreInput): StatementScor
     return {
         score,
         band,
+        studentContext: input.studentContext,
         components: {
             savings: savingsComponent,
             balance: balanceComponent,
@@ -264,10 +268,10 @@ export function computeStatementScore(input: StatementScoreInput): StatementScor
         pillars: {
             savings: {
                 score: savingsComponent,
-                keptPct: income > 0 ? Math.round(audit.savingsRate * 100) : null,
+                keptPct: income > 0 && !input.studentContext ? Math.round(audit.savingsRate * 100) : null,
                 targetPct: 20,
             },
-            balance: { score: balanceComponent, wantsSharePct: Math.round(wantsShare * 100) },
+            balance: { score: balanceComponent, wantsSharePct: Math.round(wantsShare * 100), basis: income > 0 ? 'income' : 'spend' },
             subscriptions: {
                 score: subsComponent,
                 count: input.subscriptionCount,

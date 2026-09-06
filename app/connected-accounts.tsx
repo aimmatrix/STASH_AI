@@ -20,6 +20,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, Image, RefreshControl, StyleSheet, View } from 'react-native';
 import { Pressable } from '../components/Pressable';
 import { Text } from '../components/Text';
+import { MainAccountCard } from '../components/MainAccountCard';
 import { DeleteButton } from '../components/ui/ActionButtons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CATEGORY_COLORS, CATEGORY_EMOJIS } from '../constants/Categories';
@@ -563,7 +564,7 @@ export default function ConnectedAccountsScreen() {
                     )}
                     <View style={{ flex: 1 }}>
                         <Text style={styles.bankName}>
-                            {isManualConnection ? 'Manual cards' : conn.institution_name ?? 'Connected Bank'}
+                            {conn.institution_name || (isManualConnection ? 'Added accounts' : 'Connected bank')}
                         </Text>
                         <View style={styles.summaryChipRow}>
                             {cashAccounts.length > 0 ? (
@@ -695,7 +696,7 @@ export default function ConnectedAccountsScreen() {
                 <Pressable onPress={() => safeGoBack(HOME_ROUTE)} hitSlop={12} accessibilityRole="button" accessibilityLabel="Go back">
                     <ArrowLeft size={24} color={COLORS.text} />
                 </Pressable>
-                <Text style={styles.headerTitle}>Connected Accounts</Text>
+                <Text style={styles.headerTitle}>Your accounts</Text>
                 <View style={{ width: 24 }} />
             </View>
 
@@ -729,26 +730,33 @@ export default function ConnectedAccountsScreen() {
                         />
                     }
                     ListHeaderComponent={
-                        connections.some(c => c.provider === 'truelayer' && c.status === 'active') ? (
+                        <>
+                        <MainAccountCard refreshing={refreshing} />
+                        {connections.length > 0 ? <Text style={styles.sectionHeading}>Other accounts</Text> : null}
+                        {connections.some(c => c.provider === 'truelayer' && c.status === 'active') ? (
                             <View style={styles.syncCadenceBanner}>
                                 <Info size={14} color={COLORS.textMuted} />
                                 <Text style={styles.syncCadenceText}>
                                     New transactions from your bank usually appear within 10–60 min. Open Banking refreshes on a polling cadence — pulling to refresh here doesn't force your bank to push fresh data.
                                 </Text>
                             </View>
-                        ) : null
-                    }
-                    ListEmptyComponent={
-                        <View style={styles.emptyState}>
-                            <Building2 size={48} color={COLORS.textMuted} />
-                            <Text style={styles.emptyTitle}>No banks connected</Text>
-                            <Text style={styles.emptyBody}>
-                                Link your bank to auto-import balances and transactions in real time.
-                            </Text>
-                        </View>
+                        ) : null}
+                        </>
                     }
                     ListFooterComponent={
                         <View style={styles.footerActions}>
+                            <Text style={styles.sectionHeading}>Need a separate balance?</Text>
+                            <Text style={styles.addAccountHint}>Add savings, a joint account or another bank here.</Text>
+                            <Pressable
+                                onPress={() => router.push('/manual-bank/new' as Href)}
+                                style={styles.manualCardBtn}
+                                accessibilityRole="button"
+                                accessibilityLabel="Add another account"
+                            >
+                                <Building2 size={18} color={COLORS.emerald} />
+                                <Text style={styles.manualCardBtnText}>Add another account</Text>
+                            </Pressable>
+
                             {isBankLinkingEnabled() ? (
                                 <>
                                     <Text style={styles.countryLabel}>Bank's country</Text>
@@ -783,19 +791,7 @@ export default function ConnectedAccountsScreen() {
                                         </Text>
                                     </Pressable>
                                 </>
-                            ) : (
-                                <View style={styles.connectBtnDisabled} accessibilityRole="text">
-                                    <LinkIcon size={18} color={COLORS.textMuted} />
-                                    <View style={{ flex: 1 }}>
-                                        <Text style={styles.connectBtnDisabledTitle}>
-                                            Bank linking — coming soon
-                                        </Text>
-                                        <Text style={styles.connectBtnDisabledBody}>
-                                            We're finalising our Open Banking approval with TrueLayer. In the meantime, you can track cards + accounts manually below.
-                                        </Text>
-                                    </View>
-                                </View>
-                            )}
+                            ) : null}
                             {isEnableBankingEnabled() ? (
                                 <Pressable
                                     onPress={() => router.push('/enablebanking-connect' as Href)}
@@ -847,20 +843,11 @@ export default function ConnectedAccountsScreen() {
                                 <CreditCard size={18} color={COLORS.emerald} />
                                 <Text style={styles.manualCardBtnText}>Track a debit card manually</Text>
                             </Pressable>
-                            <Pressable
-                                onPress={() => router.push('/manual-bank/new' as Href)}
-                                style={styles.manualCardBtn}
-                                accessibilityRole="button"
-                                accessibilityLabel="Add a bank account manually"
-                            >
-                                <Building2 size={18} color={COLORS.emerald} />
-                                <Text style={styles.manualCardBtnText}>Add bank account manually</Text>
-                            </Pressable>
-                            <View style={styles.securityFooter}>
+                            {isBankLinkingEnabled() ? <View style={styles.securityFooter}>
                                 <Text style={styles.securityFooterText}>
-                                    🔒 Bank linking goes through TrueLayer (FCA-authorised). Tokens are AES-256 encrypted at rest. We never see your bank password.
+                                    Bank linking uses TrueLayer. We never see your bank password.
                                 </Text>
-                            </View>
+                            </View> : null}
                         </View>
                     }
                 />
@@ -1095,6 +1082,8 @@ function timeAgo(d: Date): string {
 }
 
 const styles = StyleSheet.create({
+    sectionHeading: { color: '#F9FAFB', fontSize: 16, fontFamily: 'Inter_600SemiBold', marginBottom: 8 },
+    addAccountHint: { color: '#9CA3AF', fontSize: 13, lineHeight: 19, marginBottom: 6 },
     container: { flex: 1, backgroundColor: COLORS.bg },
     header: {
         flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
