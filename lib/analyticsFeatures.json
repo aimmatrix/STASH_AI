@@ -295,6 +295,8 @@
     "feature_nudge_shown": "nudges"
   },
   "screens": [
+    ["/money-plan", "calendar"],
+    ["/student-support", "get_money"],
     [
       "/onboarding",
       "onboarding"

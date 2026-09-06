@@ -199,15 +199,16 @@ describe('buildForecastCardModel — payday income', () => {
 });
 
 describe('buildForecastCardModel — student framing', () => {
+    const buildStudent = (overrides: Partial<ForecastCardInputs>) => build({ plannedCashflows: [{ id: 'funding', label: 'Maintenance', direction: 'income', source: 'student_finance', amount: null, currency_code: 'GBP', due_date: '2026-09-25', status: 'planned' }], ...overrides });
     it('frames loan-funded students around the next instalment', () => {
-        const model = build({
+        const model = buildStudent({
             profile: { income_mode: 'student', monthly_budget: 300 },
             liquidCash: 640,
             includePaydayIncome: true, // student mode must override this
         });
         expect(model?.student).not.toBeNull();
         expect(model?.student?.instalmentDate).toEqual(new Date(2026, 8, 25));
-        expect(model?.student?.term).toBe('autumn');
+        expect(model?.student?.term).toBe('custom');
         // 24 Aug → 25 Sep = 32 days, padded horizon.
         expect(model?.horizonDays).toBe(46);
         expect(model?.student?.days).toBe(32);
@@ -216,7 +217,7 @@ describe('buildForecastCardModel — student framing', () => {
     });
 
     it('deducts committed bills before the instalment from the weekly figure', () => {
-        const model = build({
+        const model = buildStudent({
             profile: { income_mode: 'student' },
             liquidCash: 640,
             subscriptions: [
@@ -232,7 +233,7 @@ describe('buildForecastCardModel — student framing', () => {
     });
 
     it('non-students get no student framing', () => {
-        expect(build({ profile: { income_mode: 'salary' } })?.student).toBeNull();
+        expect(buildStudent({ profile: { income_mode: 'salary' } })?.student).toBeNull();
     });
 
     // deriveIncomeMode gives `job` precedence over `student_loan`, so a student
@@ -240,7 +241,7 @@ describe('buildForecastCardModel — student framing', () => {
     // the framing must key off the raw tag too — the calendar's Runway and
     // rent-retiming strips already do, and this keeps the card consistent.
     it('frames a working student (mode salary + student_loan tag)', () => {
-        const model = build({
+        const model = buildStudent({
             profile: { income_mode: 'salary', income_sources: ['job', 'student_loan'] },
             liquidCash: 640,
         });
@@ -250,25 +251,26 @@ describe('buildForecastCardModel — student framing', () => {
 
     it('still frames a student whose tag is present but mode is unset', () => {
         expect(
-            build({ profile: { income_mode: 'unset', income_sources: ['student_loan'] } })?.student,
+            buildStudent({ profile: { income_mode: 'unset', income_sources: ['student_loan'] } })?.student,
         ).not.toBeNull();
     });
 
     it('a salaried user with no loan tag is untouched', () => {
         expect(
-            build({ profile: { income_mode: 'salary', income_sources: ['job', 'side_hustle'] } })?.student,
+            buildStudent({ profile: { income_mode: 'salary', income_sources: ['job', 'side_hustle'] } })?.student,
         ).toBeNull();
     });
 
     it('ignores junk income_sources shapes', () => {
-        expect(build({ profile: { income_mode: 'salary', income_sources: 'student_loan' } })?.student).toBeNull();
-        expect(build({ profile: { income_mode: 'salary', income_sources: null } })?.student).toBeNull();
+        expect(buildStudent({ profile: { income_mode: 'salary', income_sources: 'student_loan' } })?.student).toBeNull();
+        expect(buildStudent({ profile: { income_mode: 'salary', income_sources: null } })?.student).toBeNull();
     });
 
     it('covers the full span to a far instalment — committed bills beyond 120 days still count', () => {
-        // 1 May → autumn instalment 25 Sep = 147 days; horizon 161.
+        // Explicit 25 Sep instalment is 147 days away; horizon 161.
         const model = buildForecastCardModel({
             profile: { income_mode: 'student' },
+            plannedCashflows: [{ id: 'autumn', label: 'Funding', direction: 'income', source: 'student_finance', amount: null, currency_code: 'GBP', due_date: '2026-09-25', status: 'planned' }],
             liquidCash: 3640,
             subscriptions: null,
             obligations: [

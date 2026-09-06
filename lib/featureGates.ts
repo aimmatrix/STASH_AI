@@ -48,7 +48,8 @@ export function isFeatureAvailable(id: OffThesisFeature): boolean {
 
 /** Unproven: shown in navigation / dashboard defaults or not. */
 export function isFeatureInNav(id: UnprovenFeature): boolean {
-    void id;
+    // Everyday student needs remain discoverable independently of experimental features.
+    if (id === 'splitBill' || id === 'getMoney') return true;
     return isUnprovenNavEnabled();
 }
 

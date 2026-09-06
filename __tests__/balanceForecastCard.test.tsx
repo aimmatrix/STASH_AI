@@ -80,9 +80,9 @@ describe('BalanceForecastCard', () => {
                 currencyCode="GBP"
             />,
         );
-        getByText('until your loan lands');
+        getByText('until your next money arrives');
         getByText(/£70/);
-        getByText(/until your next instalment \(around /);
+        getByText(/from current cash after bills, until /);
     });
 
     it('lists upcoming hits with signed, labelled amounts', () => {

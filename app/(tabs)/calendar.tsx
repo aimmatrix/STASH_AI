@@ -1,3 +1,5 @@
+import { fetchPlannedCashflows } from '../../lib/plannedCashflowStore';
+import { nextFundingDate, plannedObligations, type PlannedCashflow } from '../../lib/plannedCashflows';
 import { useFocusEffect } from '@react-navigation/native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter, type Href } from 'expo-router';
@@ -34,7 +36,6 @@ import { translateUiString } from '../../lib/i18n/translationStore';
 import {
     findRecentLoanStyleDeposit,
     isStudentLoanFunded,
-    nextInstalmentEstimate,
     rentTimingCrunch,
     type LoanDepositMatch,
 } from '../../lib/loanCadence';
@@ -108,6 +109,8 @@ export default function PaydayCalendar() {
             wallet_balance?: number | string | null;
         }) | null
     >(null);
+    const [plannedCashflows, setPlannedCashflows] = useState<PlannedCashflow[]>([]);
+    const [forecastError, setForecastError] = useState(false);
     const [obligations, setObligations] = useState<ForecastObligation[]>([]);
     const [cashAccounts, setCashAccounts] = useState<
         { account_type?: string | null; balance_minor?: number | string | null; currency?: string | null }[]
@@ -120,14 +123,15 @@ export default function PaydayCalendar() {
     const loadProfile = useCallback(async () => {
         try {
             const { data: { user } } = await supabase.auth.getUser();
-            if (!user) return;
+            if (!user) { setForecastProfile(null); setPlannedCashflows([]); setCashAccounts([]); return; }
 
-            const { data: profile } = await supabase
+            const { data: profile, error: profileError } = await supabase
                 .from('profiles')
                 .select('pay_day, working_days_only, monthly_income, region, pay_frequency, monthly_budget, income_amount, income_mode, income_sources, next_payday, manual_wallet_balance, wallet_balance')
                 .eq('id', user.id)
                 .single();
 
+            if (profileError || !profile) throw profileError ?? new Error('Profile unavailable');
             if (profile) {
                 if (profile.pay_day) setPayDay(profile.pay_day);
                 if (profile.working_days_only !== null) setWorkingDaysOnly(profile.working_days_only);
@@ -170,7 +174,7 @@ export default function PaydayCalendar() {
                 return goalsData;
             };
 
-            const [obligationsRes, accountsRes, incomeRes, activeRunway, goalsData, subsRes] = await Promise.all([
+            const [obligationsRes, accountsRes, incomeRes, activeRunway, goalsData, subsRes, planned] = await Promise.all([
                 supabase
                     .from('obligations')
                     .select('name, total_amount, currency_code, frequency, next_due_date, is_active')
@@ -198,7 +202,14 @@ export default function PaydayCalendar() {
                     .eq('user_id', user.id)
                     .eq('is_active', true)
                     .order('next_billing_date', { ascending: true, nullsFirst: false }),
+                fetchPlannedCashflows(user.id),
             ]);
+            if (obligationsRes.error || accountsRes.error || subsRes.error) {
+                setForecastError(true);
+                throw obligationsRes.error || accountsRes.error || subsRes.error;
+            }
+            setPlannedCashflows(planned);
+            setForecastError(false);
             setObligations((obligationsRes.data as ForecastObligation[] | null) ?? []);
             const accounts = (accountsRes.data as {
                 account_type?: string | null;
@@ -230,6 +241,8 @@ export default function PaydayCalendar() {
             if (subsRes.data) {
                 setSubscriptions((subsRes.data as Record<string, unknown>[]).map(hydrateSubscriptionSource));
             }
+        } catch {
+            setForecastError(true);
         } finally {
             setProfileLoading(false);
         }
@@ -334,13 +347,16 @@ export default function PaydayCalendar() {
             }
         }
 
+        for (const payment of plannedCashflows) {
+            if (payment.status === 'planned' && payment.currency_code === currencyCode) add(payment.due_date, payment.direction === 'income' ? 'payday' : 'subscription');
+        }
         return { nextPayday: next, remaining: rem, cycleDays: cycle, marks: m };
-    }, [payDay, workingDaysOnly, holidays, goals, subscriptions, isIrregular, viewMonth]);
+    }, [payDay, workingDaysOnly, holidays, goals, subscriptions, isIrregular, viewMonth, plannedCashflows, currencyCode]);
 
     // Forward balance line + student nudges. Pure math in lib/forecastCard.ts /
     // lib/loanCadence.ts; this memo only assembles inputs.
     const { forecastModel, rentCrunch, isStudent } = useMemo(() => {
-        if (!forecastProfile) {
+        if (!forecastProfile || forecastError) {
             return { forecastModel: null, rentCrunch: null, isStudent: false };
         }
         const liquidCash = deriveLiquidCash({
@@ -360,17 +376,19 @@ export default function PaydayCalendar() {
             hasLinkedAccounts,
             includePaydayIncome: !isIrregular,
             homeCurrency: currencyCode,
+            plannedCashflows,
         });
+        const nextFunding = nextFundingDate(plannedCashflows, currencyCode);
         const crunch =
-            student && liquidCash !== null
+            student && liquidCash !== null && nextFunding
                 ? rentTimingCrunch({
-                      obligations,
+                      obligations: [...obligations, ...plannedObligations(plannedCashflows, currencyCode)],
                       balance: liquidCash,
-                      nextInstalment: nextInstalmentEstimate().date,
+                      nextInstalment: nextFunding,
                   })
                 : null;
         return { forecastModel: model, rentCrunch: crunch, isStudent: student };
-    }, [forecastProfile, cashAccounts, subscriptions, obligations, hasLinkedAccounts, isIrregular, currencyCode]);
+    }, [forecastProfile, cashAccounts, subscriptions, obligations, hasLinkedAccounts, isIrregular, currencyCode, plannedCashflows, forecastError]);
 
     const runwayNudge = useFeatureNudge(NUDGE_KEYS.studentLoanRunwayV1, {
         enabled: isStudent && !hasActiveRunway && !!loanDeposit,
@@ -464,6 +482,10 @@ export default function PaydayCalendar() {
                             <BalanceForecastCard model={forecastModel} currencyCode={currencyCode} />
                         )}
 
+                        <Pressable onPress={() => router.push('/money-plan' as Href)} accessibilityRole="button" style={{ padding: 16 }}>
+                            <Text style={{ color: '#10b981' }}>Edit funding dates and rent instalments</Text>
+                        </Pressable>
+                        {forecastError && <Pressable accessibilityRole="button" onPress={() => void loadProfile()}><Text style={{ color: '#f59e0b', padding: 16 }}>Could not load all your bills and balances. Tap to retry.</Text></Pressable>}
                         {/* Student discovery strips. Runway IS the maintenance-
                             loan tool — students just don't know it's for them. */}
                         {runwayNudge.shouldShow && loanDeposit && (
@@ -475,7 +497,7 @@ export default function PaydayCalendar() {
                                 ctaLabel="Try Runway"
                                 onPressCta={() => {
                                     runwayNudge.markActed();
-                                    router.push('/runway' as Href);
+                                    router.push({ pathname: '/runway', params: { amount: String(loanDeposit.amount), endDate: nextFundingDate(plannedCashflows, currencyCode)?.toLocaleDateString('en-CA') ?? '' } } as Href);
                                 }}
                                 onDismiss={runwayNudge.dismiss}
                             />
@@ -486,10 +508,10 @@ export default function PaydayCalendar() {
                                 emoji="🏠"
                                 body={translateUiString('{name} lands before your next loan instalment. Accommodation offices will often re-time payments if you ask before the due date.')
                                     .replace('{name}', rentCrunch.obligationName)}
-                                ctaLabel="See the bill"
+                                ctaLabel="Ask about payment dates"
                                 onPressCta={() => {
                                     retimeNudge.markActed();
-                                    router.push('/obligations' as Href);
+                                    router.push('/student-support' as Href);
                                 }}
                                 onDismiss={retimeNudge.dismiss}
                             />

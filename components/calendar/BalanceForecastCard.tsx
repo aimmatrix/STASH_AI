@@ -127,7 +127,7 @@ export function BalanceForecastCard({ model, currencyCode }: Props) {
                 <Text style={styles.title}>Cash forecast</Text>
                 <Text style={styles.horizon}>
                     {model.student
-                        ? translateUiString('until your loan lands')
+                        ? translateUiString('until your next money arrives')
                         : translateUiString('next {weeks} weeks').replace('{weeks}', String(Math.round(model.horizonDays / 7)))}
                 </Text>
             </View>
@@ -139,7 +139,7 @@ export function BalanceForecastCard({ model, currencyCode }: Props) {
                         <Text style={styles.studentPerWeek}>{'/week'}</Text>
                     </Text>
                     <Text style={styles.studentCaption}>
-                        {translateUiString('to spend until your next instalment (around {date})')
+                        {translateUiString('from current cash after bills, until {date}')
                             .replace('{date}', shortDate(model.student.instalmentDate))}
                     </Text>
                 </View>

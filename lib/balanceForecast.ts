@@ -288,6 +288,7 @@ function obligationOccurrences(
                 },
             });
         }
+        if (obligation.frequency === 'once') break;
         cursor = advanceObligation(cursor, obligation.frequency, anchorDay);
         guard += 1;
     }
@@ -317,6 +318,13 @@ function incomeOccurrences(
         });
     }
     return occurrences;
+}
+
+/** Shared bill reservations, without the chart's horizon/display limits. */
+export function scheduledOutflowTotal(subscriptions: ForecastSubscription[], obligations: ForecastObligation[], currency: string, from: Date, through: Date): number {
+    return [...subscriptions.flatMap(s => subscriptionOccurrences(s, from, through, currency)),
+        ...obligations.flatMap(o => obligationOccurrences(o, from, through, currency))]
+        .reduce((sum, o) => sum + Math.max(0, -o.event.amount), 0);
 }
 
 export function deriveBalanceForecast(inputs: BalanceForecastInputs): BalanceForecast {

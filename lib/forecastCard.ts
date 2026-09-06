@@ -1,3 +1,5 @@
+import { reserveBills } from './billReserves';
+import { nextFundingDate, plannedIncomeEvents, plannedObligations, type PlannedCashflow } from './plannedCashflows';
 // lib/forecastCard.ts
 //
 // Pure view-model builder for the calendar's cash-forecast card — no
@@ -9,15 +11,14 @@
 
 import {
     deriveBalanceForecast,
+    parseForecastDate,
     type ForecastIncomeEvent,
     type ForecastObligation,
     type ForecastSubscription,
 } from './balanceForecast';
 import {
     isStudentLoanFunded,
-    nextInstalmentEstimate,
     termAllowance,
-    type InstalmentTerm,
 } from './loanCadence';
 import { amountPerPeriod } from './incomeCadence';
 import { cycleBudgetFromMonthly, getPayCycle, type PayCadence, type PaydayProfile } from '../utils/payCycle';
@@ -49,6 +50,7 @@ export interface ForecastCardInputs {
     includePaydayIncome: boolean;
     homeCurrency?: string | null;
     now?: Date;
+    plannedCashflows?: PlannedCashflow[];
 }
 
 export type ForecastCardStatus = 'ok' | 'runs_out' | 'zone' | 'below_zero';
@@ -67,7 +69,7 @@ export interface StudentFraming {
     days: number;
     spendable: number;
     instalmentDate: Date;
-    term: InstalmentTerm;
+    term: 'autumn' | 'spring' | 'summer' | 'custom';
 }
 
 export interface ForecastCardModel {
@@ -217,7 +219,14 @@ export function buildForecastCardModel(inputs: ForecastCardInputs): ForecastCard
         incomeMode: profile.income_mode,
         incomeSources: profile.income_sources,
     });
-    const instalment = isStudent ? nextInstalmentEstimate(now) : null;
+    const planned = inputs.plannedCashflows ?? [];
+    const explicitDate = nextFundingDate(planned, inputs.homeCurrency ?? 'GBP', now);
+    const hasJob = Array.isArray(profile.income_sources) && profile.income_sources.includes('job');
+    const scheduledPayday = inputs.includePaydayIncome && (!isStudent || hasJob || (profile.pay_frequency === 'monthly' && !!profile.next_payday))
+        ? getPayCycle(profile, now).nextPayday : null;
+    const nextDate = [explicitDate, scheduledPayday].filter((d): d is Date => d !== null && d > today)
+        .sort((a, b) => a.getTime() - b.getTime())[0];
+    const instalment = isStudent && nextDate ? { date: nextDate, term: 'custom' as const } : null;
 
     const msPerDay = 24 * 60 * 60 * 1000;
     const horizonDays = instalment
@@ -229,11 +238,15 @@ export function buildForecastCardModel(inputs: ForecastCardInputs): ForecastCard
     // steady daily rate is the DISCRETIONARY remainder, never the full budget.
     const monthlyBudget = toNumber(profile.monthly_budget);
     const discretionaryBudget = Math.max(0, monthlyBudget - monthlySubscriptionTotal(inputs.subscriptions, inputs.homeCurrency));
-    const dailySpendRate = discretionaryBudget > 0 ? discretionaryBudget / DAYS_PER_MONTH : 0;
+    const beforeFunding = instalment ? addDays(instalment.date, -1) : null;
+    const committedBeforeFunding = beforeFunding ? reserveBills({ subscriptions: inputs.subscriptions ?? [], obligations: inputs.obligations ?? [], planned }, inputs.homeCurrency ?? 'GBP', beforeFunding, now).reserved : 0;
+    const dailySpendRate = instalment
+        ? Math.max(0, inputs.liquidCash - committedBeforeFunding) / Math.max(1, Math.round((instalment.date.getTime() - today.getTime()) / MS_PER_DAY))
+        : discretionaryBudget > 0 ? discretionaryBudget / DAYS_PER_MONTH : 0;
 
     const horizonEnd = addDays(today, horizonDays);
     const incomeEvents =
-        !isStudent && inputs.includePaydayIncome
+        scheduledPayday !== null
             ? paydayIncomeEvents({
                   profile,
                   horizonEnd,
@@ -247,8 +260,13 @@ export function buildForecastCardModel(inputs: ForecastCardInputs): ForecastCard
         startingBalance: inputs.liquidCash,
         dailySpendRate,
         subscriptions: inputs.subscriptions,
-        obligations: inputs.obligations,
-        incomeEvents,
+        obligations: [...(inputs.obligations ?? []), ...plannedObligations(planned, inputs.homeCurrency ?? 'GBP').map(row => {
+            // Pending one-offs are not yet reflected in today's cash snapshot.
+            // Put due/overdue payments on the first projected day, never omit them.
+            const due = parseForecastDate(row.next_due_date);
+            return due && due <= today ? { ...row, name: `${row.name} (due now)`, next_due_date: addDays(today, 1) } : row;
+        })],
+        incomeEvents: [...incomeEvents, ...plannedIncomeEvents(planned, inputs.homeCurrency ?? 'GBP')],
         horizonDays,
         homeCurrency: inputs.homeCurrency,
         now,
@@ -276,13 +294,7 @@ export function buildForecastCardModel(inputs: ForecastCardInputs): ForecastCard
     let student: StudentFraming | null = null;
     if (instalment) {
         // Committed = everything already scheduled to leave before the loan lands.
-        let committedBeforeNext = 0;
-        for (const point of forecast.points) {
-            if (point.date.getTime() >= instalment.date.getTime()) break;
-            for (const event of point.events) {
-                if (event.amount < 0) committedBeforeNext += -event.amount;
-            }
-        }
+        const committedBeforeNext = committedBeforeFunding;
         const allowance = termAllowance({
             balance: inputs.liquidCash,
             committedBeforeNext,
