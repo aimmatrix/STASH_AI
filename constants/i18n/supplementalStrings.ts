@@ -9,6 +9,16 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    // Home Screen widget nudge (dashboard) — 2026-09-06
+    "Add the Stash widget and see it without opening the app.": "أضف أداة Stash وشاهده دون فتح التطبيق.",
+    "Put today's number on your Home Screen": "ضع رقم اليوم على شاشتك الرئيسية",
+    "Add the Stash widget and see today's number without opening the app.": "أضف أداة Stash وشاهد رقم اليوم دون فتح التطبيق.",
+    "Add a Home Screen widget": "أضف أداة إلى الشاشة الرئيسية",
+    "Touch and hold an empty spot on your Home Screen until the apps wiggle.": "المس مكانًا فارغًا في الشاشة الرئيسية مطوّلًا حتى تهتز التطبيقات.",
+    "Tap the + (or Edit → Add Widget), then search for Stash.": "اضغط على + (أو تحرير ← إضافة أداة)، ثم ابحث عن Stash.",
+    "Choose what it shows: today's safe to spend, your score, your streak or the next bill.": "اختر ما تعرضه: المتاح للإنفاق اليوم، أو درجتك، أو سلسلتك، أو الفاتورة التالية.",
+    "It works on your Lock Screen too.": "تعمل على شاشة القفل أيضًا.",
+    "Dismiss widget tip": "إغلاق نصيحة الأداة",
     "Banks · bills · payments · rules": "البنوك · الفواتير · المدفوعات · القواعد",
     "This part of Stash is taking a break": "هذا الجزء من Stash في استراحة",
     "We're focusing on the tools people use most. Nothing you saved has been deleted.": "نركّز على الأدوات التي يستخدمها الناس أكثر. لم يُحذف أي شيء حفظته.",
@@ -2715,6 +2725,16 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Ask the tax AI assistant — unlock with Stash Pro": "اسأل مساعد الذكاء الاصطناعي الضريبي — افتحه مع Stash Pro",
   },
   "de": {
+    // Home Screen widget nudge (dashboard) — 2026-09-06
+    "Add the Stash widget and see it without opening the app.": "Füge das Stash-Widget hinzu und sieh sie, ohne die App zu öffnen.",
+    "Put today's number on your Home Screen": "Hol dir die Zahl von heute auf deinen Home-Bildschirm",
+    "Add the Stash widget and see today's number without opening the app.": "Füge das Stash-Widget hinzu und sieh die Zahl von heute, ohne die App zu öffnen.",
+    "Add a Home Screen widget": "Widget zum Home-Bildschirm hinzufügen",
+    "Touch and hold an empty spot on your Home Screen until the apps wiggle.": "Halte eine freie Stelle auf dem Home-Bildschirm gedrückt, bis die Apps wackeln.",
+    "Tap the + (or Edit → Add Widget), then search for Stash.": "Tippe auf + (oder Bearbeiten → Widget hinzufügen) und suche nach Stash.",
+    "Choose what it shows: today's safe to spend, your score, your streak or the next bill.": "Wähle, was es zeigt: was du heute sicher ausgeben kannst, dein Score, deine Serie oder die nächste Rechnung.",
+    "It works on your Lock Screen too.": "Funktioniert auch auf dem Sperrbildschirm.",
+    "Dismiss widget tip": "Widget-Tipp ausblenden",
     "Banks · bills · payments · rules": "Banken · Rechnungen · Zahlungen · Regeln",
     "This part of Stash is taking a break": "Dieser Teil von Stash macht gerade Pause",
     "We're focusing on the tools people use most. Nothing you saved has been deleted.": "Wir konzentrieren uns auf die Tools, die am meisten genutzt werden. Nichts, was du gespeichert hast, wurde gelöscht.",
@@ -5426,6 +5446,16 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Ask the tax AI assistant — unlock with Stash Pro": "Den Steuer-KI-Assistenten fragen — mit Stash Pro freischalten",
   },
   "fr": {
+    // Home Screen widget nudge (dashboard) — 2026-09-06
+    "Add the Stash widget and see it without opening the app.": "Ajoute le widget Stash et vois-le sans ouvrir l’app.",
+    "Put today's number on your Home Screen": "Mets le chiffre du jour sur ton écran d’accueil",
+    "Add the Stash widget and see today's number without opening the app.": "Ajoute le widget Stash et vois le chiffre du jour sans ouvrir l’app.",
+    "Add a Home Screen widget": "Ajouter un widget à l’écran d’accueil",
+    "Touch and hold an empty spot on your Home Screen until the apps wiggle.": "Appuie longuement sur un espace vide de l’écran d’accueil jusqu’à ce que les apps bougent.",
+    "Tap the + (or Edit → Add Widget), then search for Stash.": "Touche + (ou Modifier → Ajouter un widget), puis cherche Stash.",
+    "Choose what it shows: today's safe to spend, your score, your streak or the next bill.": "Choisis ce qu’il affiche : dépense sûre du jour, ton score, ta série ou la prochaine facture.",
+    "It works on your Lock Screen too.": "Ça marche aussi sur l'écran verrouillé.",
+    "Dismiss widget tip": "Fermer l’astuce widget",
     "Banks · bills · payments · rules": "Banques · factures · paiements · règles",
     "This part of Stash is taking a break": "Cette partie de Stash fait une pause",
     "We're focusing on the tools people use most. Nothing you saved has been deleted.": "On se concentre sur les outils les plus utilisés. Rien de ce que tu as enregistré n'a été supprimé.",
@@ -8138,6 +8168,16 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Ask the tax AI assistant — unlock with Stash Pro": "Demander à l’assistant IA fiscal — débloquer avec Stash Pro",
   },
   "es": {
+    // Home Screen widget nudge (dashboard) — 2026-09-06
+    "Add the Stash widget and see it without opening the app.": "Añade el widget de Stash y velo sin abrir la app.",
+    "Put today's number on your Home Screen": "Pon el número de hoy en tu pantalla de inicio",
+    "Add the Stash widget and see today's number without opening the app.": "Añade el widget de Stash y ve el número de hoy sin abrir la app.",
+    "Add a Home Screen widget": "Añadir un widget a la pantalla de inicio",
+    "Touch and hold an empty spot on your Home Screen until the apps wiggle.": "Mantén pulsado un espacio vacío de la pantalla de inicio hasta que las apps se muevan.",
+    "Tap the + (or Edit → Add Widget), then search for Stash.": "Toca + (o Editar → Añadir widget) y busca Stash.",
+    "Choose what it shows: today's safe to spend, your score, your streak or the next bill.": "Elige qué muestra: lo que puedes gastar hoy, tu puntuación, tu racha o la próxima factura.",
+    "It works on your Lock Screen too.": "También funciona en la pantalla de bloqueo.",
+    "Dismiss widget tip": "Cerrar consejo del widget",
     "Banks · bills · payments · rules": "Bancos · facturas · pagos · reglas",
     "This part of Stash is taking a break": "Esta parte de Stash está en pausa",
     "We're focusing on the tools people use most. Nothing you saved has been deleted.": "Nos centramos en las herramientas que más se usan. No se ha borrado nada de lo que guardaste.",
@@ -10850,6 +10890,16 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Ask the tax AI assistant — unlock with Stash Pro": "Pregunta al asistente de IA fiscal — desbloquéalo con Stash Pro",
   },
   "it": {
+    // Home Screen widget nudge (dashboard) — 2026-09-06
+    "Add the Stash widget and see it without opening the app.": "Aggiungi il widget di Stash e vedilo senza aprire l'app.",
+    "Put today's number on your Home Screen": "Metti il numero di oggi sulla schermata Home",
+    "Add the Stash widget and see today's number without opening the app.": "Aggiungi il widget di Stash e vedi il numero di oggi senza aprire l'app.",
+    "Add a Home Screen widget": "Aggiungi un widget alla schermata Home",
+    "Touch and hold an empty spot on your Home Screen until the apps wiggle.": "Tieni premuto uno spazio vuoto della schermata Home finché le app non tremano.",
+    "Tap the + (or Edit → Add Widget), then search for Stash.": "Tocca + (o Modifica → Aggiungi widget), poi cerca Stash.",
+    "Choose what it shows: today's safe to spend, your score, your streak or the next bill.": "Scegli cosa mostra: quanto puoi spendere oggi, il tuo punteggio, la tua serie o la prossima bolletta.",
+    "It works on your Lock Screen too.": "Funziona anche sulla schermata di blocco.",
+    "Dismiss widget tip": "Chiudi il suggerimento widget",
     "Banks · bills · payments · rules": "Banche · bollette · pagamenti · regole",
     "This part of Stash is taking a break": "Questa parte di Stash è in pausa",
     "We're focusing on the tools people use most. Nothing you saved has been deleted.": "Ci concentriamo sugli strumenti più usati. Nulla di ciò che hai salvato è stato cancellato.",
@@ -13561,6 +13611,16 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Ask the tax AI assistant — unlock with Stash Pro": "Chiedi all’assistente IA fiscale — sbloccalo con Stash Pro",
   },
   "nl": {
+    // Home Screen widget nudge (dashboard) — 2026-09-06
+    "Add the Stash widget and see it without opening the app.": "Voeg de Stash-widget toe en zie het zonder de app te openen.",
+    "Put today's number on your Home Screen": "Zet het getal van vandaag op je beginscherm",
+    "Add the Stash widget and see today's number without opening the app.": "Voeg de Stash-widget toe en zie het getal van vandaag zonder de app te openen.",
+    "Add a Home Screen widget": "Een widget aan je beginscherm toevoegen",
+    "Touch and hold an empty spot on your Home Screen until the apps wiggle.": "Houd een lege plek op je beginscherm ingedrukt tot de apps gaan wiebelen.",
+    "Tap the + (or Edit → Add Widget), then search for Stash.": "Tik op + (of Bewerken → Widget toevoegen) en zoek naar Stash.",
+    "Choose what it shows: today's safe to spend, your score, your streak or the next bill.": "Kies wat hij toont: wat je vandaag kunt uitgeven, je score, je reeks of de volgende rekening.",
+    "It works on your Lock Screen too.": "Werkt ook op je toegangsscherm.",
+    "Dismiss widget tip": "Widgettip sluiten",
     "Banks · bills · payments · rules": "Banken · rekeningen · betalingen · regels",
     "This part of Stash is taking a break": "Dit deel van Stash neemt even pauze",
     "We're focusing on the tools people use most. Nothing you saved has been deleted.": "We richten ons op de tools die het meest gebruikt worden. Niets wat je hebt opgeslagen is verwijderd.",
@@ -16273,6 +16333,16 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Ask the tax AI assistant — unlock with Stash Pro": "Vraag de belasting-AI-assistent — ontgrendel met Stash Pro",
   },
   "tr": {
+    // Home Screen widget nudge (dashboard) — 2026-09-06
+    "Add the Stash widget and see it without opening the app.": "Stash widget'ını ekle, uygulamayı açmadan gör.",
+    "Put today's number on your Home Screen": "Bugünün rakamını Ana Ekranına koy",
+    "Add the Stash widget and see today's number without opening the app.": "Stash widget'ını ekle, bugünün rakamını uygulamayı açmadan gör.",
+    "Add a Home Screen widget": "Ana Ekrana widget ekle",
+    "Touch and hold an empty spot on your Home Screen until the apps wiggle.": "Ana Ekranda boş bir yere basılı tut, uygulamalar sallanmaya başlasın.",
+    "Tap the + (or Edit → Add Widget), then search for Stash.": "+ simgesine (veya Düzenle → Widget Ekle) dokun, sonra Stash'i ara.",
+    "Choose what it shows: today's safe to spend, your score, your streak or the next bill.": "Ne göstereceğini seç: bugün güvenle harcanabilir, puanın, serin veya sıradaki fatura.",
+    "It works on your Lock Screen too.": "Kilit Ekranında da çalışır.",
+    "Dismiss widget tip": "Widget ipucunu kapat",
     "Banks · bills · payments · rules": "Bankalar · faturalar · ödemeler · kurallar",
     "This part of Stash is taking a break": "Stash'in bu bölümü şu an molada",
     "We're focusing on the tools people use most. Nothing you saved has been deleted.": "En çok kullanılan araçlara odaklanıyoruz. Kaydettiğin hiçbir şey silinmedi.",

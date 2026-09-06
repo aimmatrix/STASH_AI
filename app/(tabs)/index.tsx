@@ -72,6 +72,7 @@ import { FirstRunTutorial } from '../../components/FirstRunTutorial';
 import GetMoneyCard from '../../components/GetMoneyCard';
 import IncomeModeCatchUpCard from '../../components/IncomeModeCatchUpCard';
 import RunwayWidget from '../../components/RunwayWidget';
+import HomeWidgetNudge from '../../components/HomeWidgetNudge';
 import { isFeatureInNav } from '../../lib/featureGates';
 import { FirstWinsCard } from '../../components/FirstWinsCard';
 import { SolonCallCard } from '../../components/SolonCallCard';
@@ -3013,6 +3014,10 @@ export default function DashboardScreen() {
                 from already-saved layouts.) The widget self-gates its own body:
                 no runway yet => the empty-state card that starts one. */}
             {user ? <RunwayWidget userId={user.id} /> : null}
+
+            {/* Retention: the same number, on the Home Screen. Dismissable,
+                iOS 17+ only (the widget extension's floor), self-gating. */}
+            <HomeWidgetNudge />
 
             {/* "Did you know?" one-shot hint (U1) — points at the edit-mode
                 flow below. Hidden while already editing so it never overlaps

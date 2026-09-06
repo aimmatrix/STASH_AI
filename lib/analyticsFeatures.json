@@ -128,6 +128,8 @@
     "runway_completed": "runway",
     "runway_abandoned": "runway",
     "runway_widget_viewed": "runway",
+    "home_widget_nudge_opened": "nudges",
+    "home_widget_nudge_dismissed": "nudges",
     "auto_save_opened": "auto_save",
     "roundup_rule_saved": "auto_save",
     "roundup_swept": "auto_save",

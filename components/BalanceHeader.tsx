@@ -74,10 +74,10 @@ function ringToneFor(progress: number, negative: boolean): RingTone {
 // Text colour for a Total (budget) figure, computed PER PAGE — never from the
 // live ring tone, so an off-screen Total page keeps its correct colour while an
 // account page is the active one (all pager pages render simultaneously).
-function totalTextColor(amount: number, dailyBudget: number, isStretch: boolean): string {
+function totalTextColor(amount: number, dailyBudget: number): string {
     if (amount < 0) return '#EF4444';
     if (amount === 0) return '#FBBF24';
-    const p = isStretch ? 1 : (dailyBudget > 0 ? amount / dailyBudget : 1);
+    const p = dailyBudget > 0 ? amount / dailyBudget : 1;
     if (p < RING_LOW_BELOW) return '#EF4444';
     if (p < RING_WARN_BELOW) return '#FBBF24';
     return '#10B981';
@@ -305,11 +305,13 @@ const BalanceHeaderImpl = ({
             : (ACCOUNT_RING_COLORS[current.accountType ?? ''] ?? ACCOUNT_RING_FALLBACK);
     } else {
         // Total budget gauge (also the no-linked-accounts single view).
+        // Stretch mode drains too: lib/safeToSpend derives the stretch
+        // per-day allowance (cash ÷ horizon) and hands it down as dailyBudget,
+        // so the gauge reads "what's left of today" in every mode. (A full,
+        // static ring here was the pre-allowance stretch behaviour and left
+        // the hero looking empty.)
         const amt = current?.amount ?? safeToSpend;
-        if (isStretchMode) {
-            ringProgress = 1;
-            ringTone = 'ok';
-        } else if (amt < 0) {
+        if (amt < 0) {
             ringProgress = 0;
             ringTone = 'low';
         } else if (amt === 0) {
@@ -328,7 +330,7 @@ const BalanceHeaderImpl = ({
             if (p.isNegativeBalance) return RING_OVERDRAWN;
             return p.amount === 0 ? '#9CA3AF' : '#E8EDF4';
         }
-        return totalTextColor(p.amount, dailyBudget ?? 0, !!isStretchMode);
+        return totalTextColor(p.amount, dailyBudget ?? 0);
     };
 
     // Full spoken description of a page (audit F14): VoiceOver/TalkBack users
@@ -350,7 +352,7 @@ const BalanceHeaderImpl = ({
                 : `${p.label}, ${amountSpoken} per day, balance spread over ${p.spreadDays ?? 1} remaining day${(p.spreadDays ?? 1) === 1 ? '' : 's'}${position}`;
         }
         const amountSpoken = formatMoney(p.amount, currencyCode as CurrencyCode);
-        const ofAllowance = !isStretchMode && (dailyBudget ?? 0) > 0
+        const ofAllowance = (dailyBudget ?? 0) > 0
             ? ` of ${formatMoney(dailyBudget as number, currencyCode as CurrencyCode)} daily limit`
             : '';
         return `${isStretchMode ? 'Stretch per day' : 'Daily safe to spend'}, ${amountSpoken}${ofAllowance}${position}`;
@@ -544,7 +546,7 @@ const BalanceHeaderImpl = ({
                                             </Animated.Text>
                                         )}
                                         {isTot ? (
-                                            (!isStretchMode && (dailyBudget ?? 0) > 0 && !isBalanceHidden) ? (
+                                            ((dailyBudget ?? 0) > 0 && !isBalanceHidden) ? (
                                                 <Text style={styles.ringCaption} numberOfLines={1}>
                                                     {'of '}{formatMoney(dailyBudget as number, currencyCode as CurrencyCode)}{'/day'}
                                                 </Text>
@@ -597,6 +599,19 @@ const BalanceHeaderImpl = ({
                 </>
             ) : (
                 <SafeToSpendRing progress={ringProgress} tone={ringTone} solidColor={ringSolid} ringRef={ringRef}>
+                    {/* Stretch mode has no pager label above the amount, so
+                        name what the number is — the pager's total page gets
+                        the same three-line stack from its own caption. */}
+                    {isStretchMode && !isBalanceHidden ? (
+                        <Text
+                            style={styles.ringTopCaption}
+                            numberOfLines={1}
+                            accessibilityElementsHidden
+                            importantForAccessibility="no-hide-descendants"
+                        >
+                            Left today
+                        </Text>
+                    ) : null}
                     {isBalanceHidden ? (
                         <View style={styles.hiddenInRing}>
                             <HiddenAmount currencyCode={currencyCode} variant="hero" />
@@ -605,7 +620,7 @@ const BalanceHeaderImpl = ({
                         <Animated.Text
                             style={[
                                 styles.safeToSpendAmount,
-                                { color: totalTextColor(displayedAmount, dailyBudget ?? 0, !!isStretchMode) },
+                                { color: totalTextColor(displayedAmount, dailyBudget ?? 0) },
                             ]}
                             numberOfLines={1}
                             adjustsFontSizeToFit
@@ -618,8 +633,16 @@ const BalanceHeaderImpl = ({
                             {formatMoney(displayedAmount, currencyCode as CurrencyCode)}
                         </Animated.Text>
                     )}
-                    {!isStretchMode && (dailyBudget ?? 0) > 0 && !isBalanceHidden ? (
-                        <Text style={styles.ringCaption} numberOfLines={1}>
+                    {/* The amount above already speaks "… of £X daily limit"
+                        (pageA11yLabel), so the visual caption is hidden from
+                        VoiceOver rather than read a second time. */}
+                    {(dailyBudget ?? 0) > 0 && !isBalanceHidden ? (
+                        <Text
+                            style={styles.ringCaption}
+                            numberOfLines={1}
+                            accessibilityElementsHidden
+                            importantForAccessibility="no-hide-descendants"
+                        >
                             {'of '}{formatMoney(dailyBudget as number, currencyCode as CurrencyCode)}{'/day'}
                         </Text>
                     ) : null}
@@ -925,6 +948,14 @@ const styles = StyleSheet.create({
         ...StyleSheet.absoluteFillObject,
         alignItems: 'center',
         justifyContent: 'center',
+    },
+    ringTopCaption: {
+        fontSize: 11,
+        color: '#E5E7EB',
+        fontFamily: 'Inter_500Medium',
+        marginBottom: 2,
+        maxWidth: RING_INNER_WIDTH - 16,
+        textAlign: 'center',
     },
     ringCaption: {
         fontSize: 11.5,
