@@ -110,6 +110,20 @@ Deno.serve(async (req: Request) => {
             .maybeSingle();
         if (!membership) return json({ error: 'Forbidden', code: 'forbidden' }, 403, req);
 
+        // Invites only go to the caller's accepted friends (that is the only
+        // picker the client offers). Without this, a member of any challenge
+        // could push a self-named notification to 20 arbitrary user ids per call.
+        const { data: friendRows } = await serviceClient
+            .from('friend_requests')
+            .select('sender_id, recipient_id')
+            .eq('status', 'accepted')
+            .or(`sender_id.eq.${user.id},recipient_id.eq.${user.id}`);
+        const friendIds = new Set(
+            (friendRows ?? []).map(r => (r.sender_id === user.id ? r.recipient_id : r.sender_id)),
+        );
+        const friendTargets = targets.filter(id => friendIds.has(id));
+        if (friendTargets.length === 0) return json({ sent: 0 }, 200, req);
+
         const { data: senderProfile } = await serviceClient
             .from('profiles')
             .select('username, full_name, nickname')
@@ -124,13 +138,13 @@ Deno.serve(async (req: Request) => {
         const { data: tokenRows } = await serviceClient
             .from('push_tokens')
             .select('user_id, token')
-            .in('user_id', targets);
+            .in('user_id', friendTargets);
         if (!tokenRows?.length) return json({ sent: 0 }, 200, req);
 
         const { data: profileRows } = await serviceClient
             .from('profiles')
             .select('id, language')
-            .in('id', targets);
+            .in('id', friendTargets);
         const langByUser = new Map<string, string>();
         for (const row of (profileRows ?? []) as { id: string; language: string | null }[]) {
             langByUser.set(row.id, row.language ?? 'en');

@@ -64,7 +64,7 @@ Deno.serve(async (req: Request) => {
     } catch (sigErr: any) {
         console.error('Webhook signature verification failed:', sigErr.message);
         return new Response(
-            JSON.stringify({ error: `Signature verification failed: ${sigErr.message}` }),
+            JSON.stringify({ error: 'Signature verification failed' }),
             { status: 400, headers: { 'Content-Type': 'application/json' } },
         );
     }
