@@ -103,8 +103,14 @@ export function buildScoreBreakdown(
         freeWell = well.slice(1);
     }
 
-    const lockedGroups = [group('well', freeWell), group('watch', freeWatch), group('steps', steps)];
-    const lockedCount = freeWell.length + freeWatch.length + steps.length;
+    // A usable next step is part of the free result, not a paid prescription.
+    if (steps.length > 0) {
+        free = { kind: 'well', label: translateUiString('Your next step'), text: steps[0],
+            footnote: translateUiString('A practical action you can take now.') };
+        freeWell = [...well]; freeWatch = [...watch];
+    }
+    const lockedGroups = [group('well', freeWell), group('watch', freeWatch), group('steps', steps.length > 0 ? steps.slice(1) : steps)];
+    const lockedCount = lockedGroups.reduce((n, g) => n + g.rows.length, 0);
 
     return { allGroups, free, lockedGroups, total, lockedCount };
 }

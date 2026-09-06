@@ -56,7 +56,7 @@ export interface OnboardingPreviewInput {
     /** "Make it last N days" — the no-schedule horizon. */
     stretchHorizonDays: number;
     livingSituation: string;
-    rent: { amount: number; dueDay: number | null; frequency: 'weekly' | 'monthly' | 'termly' | 'yearly' } | null;
+    rent: { amount: number; dueDate?: Date | null; dueDay: number | null; frequency: 'weekly' | 'monthly' | 'termly' | 'yearly' } | null;
     bills: OnboardingPreviewBill[];
     primaryGoal: string;
     now?: Date;
@@ -138,7 +138,7 @@ function toObligation(name: string, amount: number, dueDay: number | null, frequ
     // advanceObligation treats UNKNOWN frequencies as monthly, so map both to
     // 'yearly' — the next recurrence lands 12 months out, i.e. exactly once
     // inside any onboarding horizon (≤70 days).
-    const freq = frequency === 'weekly' ? 'weekly' : frequency === 'monthly' ? 'monthly' : 'yearly';
+    const freq = frequency === 'weekly' ? 'weekly' : frequency === 'monthly' ? 'monthly' : 'once';
     return {
         name,
         total_amount: amount,
@@ -187,7 +187,9 @@ export function buildOnboardingPreview(input: OnboardingPreviewInput): Onboardin
     // ── Committed outgoings before the target ──────────────────────────────
     const obligations: ForecastObligation[] = [];
     if (input.rent && input.rent.amount > 0) {
-        obligations.push(toObligation('Rent', input.rent.amount, input.rent.dueDay, input.rent.frequency, now));
+        const rent = toObligation('Rent', input.rent.amount, input.rent.dueDay, input.rent.frequency, now);
+        if (input.rent.dueDate) rent.next_due_date = input.rent.dueDate;
+        obligations.push(rent);
     }
     for (const bill of input.bills) {
         if (bill.amount > 0) {

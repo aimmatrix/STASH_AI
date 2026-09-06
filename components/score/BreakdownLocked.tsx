@@ -370,9 +370,8 @@ export const BreakdownUnlocked = memo(function BreakdownUnlocked({
     if (filled.length === 0) return null;
 
     if (locked) {
-        // Give away the strongest single row: the first "watch out" finding,
-        // else the first "doing well" one. The rest stay grouped but veiled.
-        const giveKey: 'watch' | 'well' = filled.some((g) => g.key === 'watch') ? 'watch' : 'well';
+        // Always offer a practical next step before the paid detail.
+        const giveKey = filled.some(g => g.key === 'steps') ? 'steps' : filled.some(g => g.key === 'watch') ? 'watch' : 'well';
         const giveGroup = filled.find((g) => g.key === giveKey);
         const freeText = giveGroup?.rows[0] ?? filled[0].rows[0];
         const withheld = filled
@@ -384,10 +383,10 @@ export const BreakdownUnlocked = memo(function BreakdownUnlocked({
             <BreakdownLocked
                 title={title}
                 countLabel={fill(translateUiString('{total} insights · 1 free'), { '{total}': String(total) })}
-                freeKind={giveKey}
-                freeLabel={translateUiString(giveKey === 'watch' ? 'Your first insight' : "Something you're already getting right")}
+                freeKind={giveKey === 'watch' ? 'watch' : 'well'}
+                freeLabel={translateUiString(giveKey === 'steps' ? 'Your next step' : giveKey === 'watch' ? 'Your first insight' : "Something you're already getting right")}
                 freeText={freeText}
-                freeFootnote={translateUiString('Counted from your statement, not estimated.')}
+                freeFootnote={translateUiString(giveKey === 'steps' ? 'A practical action you can take now.' : 'Counted from your statement, not estimated.')}
                 boundaryCaption={fill(
                     translateUiString(withheld.length === 3 ? '{count} more insights, in these three groups' : '{count} more insights'),
                     { '{count}': String(withheldCount) },

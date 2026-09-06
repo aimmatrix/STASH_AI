@@ -37,11 +37,11 @@ beforeEach(() => {
     mockPro = { viewerIsPro: false, proStatusLoading: false };
 });
 
-it('locks the breakdown for a resolved non-Pro viewer: one free watch row, the rest veiled, CTA opens the paywall', () => {
+it('locks the breakdown for a resolved non-Pro viewer: one free action, the rest veiled, CTA opens the paywall', () => {
     const screen = render(<BreakdownUnlocked groups={GROUPS} />);
-    expect(screen.getByText('£212 on takeaways last month.')).toBeTruthy();
+    expect(screen.queryByText('£212 on takeaways last month.')).toBeNull();
     expect(screen.queryByText('Three subscriptions overlap.')).toBeNull();
-    expect(screen.queryByText('Cap takeaways at £120.')).toBeNull();
+    expect(screen.getByText('Cap takeaways at £120.')).toBeTruthy();
     expect(screen.getByText('5 insights · 1 free')).toBeTruthy();
     expect(screen.getByText('4 more insights, in these three groups')).toBeTruthy();
     expect(mockProGateViewed).toHaveBeenCalledWith({ gated_feature: 'scoreBreakdown' });
@@ -49,14 +49,14 @@ it('locks the breakdown for a resolved non-Pro viewer: one free watch row, the r
     expect(mockOpenPaywall).toHaveBeenCalledWith('scoreBreakdown');
 });
 
-it('gives away the first "doing well" row when there is nothing to watch', () => {
+it('gives away an action even when there is nothing to watch', () => {
     const groups: BreakdownGroup[] = [
         { key: 'well', label: 'Doing well', rows: ['No overdraft use.', 'Savings every month.'] },
         { key: 'steps', label: 'Next steps', rows: ['Automate the savings.'] },
     ];
     const screen = render(<BreakdownUnlocked groups={groups} />);
-    expect(screen.getByText('No overdraft use.')).toBeTruthy();
-    expect(screen.getByText("Something you're already getting right")).toBeTruthy();
+    expect(screen.getByText('Automate the savings.')).toBeTruthy();
+    expect(screen.getByText('Your next step')).toBeTruthy();
     expect(screen.queryByText('Savings every month.')).toBeNull();
 });
 

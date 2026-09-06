@@ -29,6 +29,8 @@ jest.mock('expo-linear-gradient', () => {
 });
 // ProBadge reaches ProStatusContext → RevenueCat, which cannot load under jest.
 jest.mock('../components/ProBadge', () => ({ ProBadge: () => null }));
+jest.mock('../context/ProStatusContext', () => ({ useProStatus: () => ({ viewerIsPro: false, proStatusLoading: false, openPaywall: jest.fn() }) }));
+jest.mock('../lib/analytics', () => ({ Analytics: { proGateViewed: jest.fn() } }));
 
 import React from 'react';
 import { render } from '@testing-library/react-native';
@@ -238,9 +240,9 @@ describe('buildScoreBreakdown — grouping and the give-away', () => {
         expect(view.total).toBeGreaterThan(0);
     });
 
-    it('gives away a "watch out" row — and prefers the duplicate finding', () => {
+    it('gives away an actionable next step', () => {
         const view = buildScoreBreakdown(scoreFor(3000, 600));
-        expect(view.free?.kind).toBe('watch');
+        expect(view.free?.label).toBe('Your next step');
         expect(view.free?.text).toMatch(/duplicate/i);
         // The free row is no longer among the locked ones, and counts stay honest.
         const locked = view.lockedGroups.flatMap((g) => g.rows);
@@ -248,7 +250,7 @@ describe('buildScoreBreakdown — grouping and the give-away', () => {
         expect(view.lockedCount).toBe(view.total - 1);
     });
 
-    it('gives away a compliment at the bottom band', () => {
+    it('keeps a practical action free at the bottom band', () => {
         // Built directly: this is a rule about the BAND, not about the scoring
         // arithmetic that happens to produce it.
         const low = {
@@ -258,10 +260,9 @@ describe('buildScoreBreakdown — grouping and the give-away', () => {
             watchOut: [{ text: '2 duplicate subscriptions detected.' }],
         };
         const view = buildScoreBreakdown(low);
-        // One true kind thing before we list the problems — the only band where
-        // the compliment beats the diagnosis.
+        // The action remains available regardless of score band.
         expect(view.free?.kind).toBe('well');
-        expect(view.free?.text).toMatch(/Transport/);
+        expect(view.free?.text).toBe(low.steps[0]);
     });
 });
 

@@ -14,7 +14,7 @@ export function pillarsFromScore(score: StatementScore): Pillar[] {
 
     const savingsDetail =
         pillars.savings.keptPct == null
-            ? translateUiString('needs income')
+            ? translateUiString(score.studentContext ? 'Not scored for student funding' : 'needs income')
             : translateUiString('{n}% kept · target {t}%')
                   .replace('{n}', String(pillars.savings.keptPct))
                   .replace('{t}', String(pillars.savings.targetPct));
@@ -42,7 +42,7 @@ export function pillarsFromScore(score: StatementScore): Pillar[] {
             // denominator) — the label must say which, or a stretched month
             // reads as an impossible ">100% of spend".
             detail: translateUiString(
-                pillars.savings.keptPct != null ? 'wants {n}% of income' : 'wants {n}% of spend',
+                (pillars.balance.basis ? pillars.balance.basis === 'income' : pillars.savings.keptPct != null) ? 'wants {n}% of income' : 'wants {n}% of spend',
             ).replace('{n}', String(pillars.balance.wantsSharePct)),
             score: pillars.balance.score,
             weightPct: weights.balance,

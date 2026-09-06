@@ -1,3 +1,5 @@
+import { planDate } from '../../lib/plannedCashflows';
+import { saveOnboardingMoneyDates } from '../../lib/onboardingMoneyPlan';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import * as DocumentPicker from 'expo-document-picker';
@@ -37,7 +39,7 @@ import { foldBudgetLinesToCanonical } from '../../lib/budgetCategories';
 import { CURRENCY_LIST, regionCodeForCurrency, roundMoney } from '../../constants/Currencies';
 import { detectDefaultCurrency } from '../../lib/regionDetector';
 import { resolveBillingSchedule } from '../../lib/importBillingSchedule';
-import { buildManualBankAccountPayload } from '../../lib/manualBankAccounts';
+import { saveWalletName, WALLET_NAME_MAX_LENGTH } from '../../lib/walletName';
 import { resolveImportBudgetBasis } from '../../lib/onboardingImportBudget';
 import { uint8ArrayToBase64 } from '../../lib/base64';
 import { getSubscriptionStatus } from '../../lib/subscription';
@@ -207,6 +209,7 @@ function SmartImportStep({ files, maxFiles, bankName, onBankNameChange, onAddFil
                     <TextInput
                         style={siStyles.bankInput}
                         value={bankName}
+                        maxLength={WALLET_NAME_MAX_LENGTH}
                         onChangeText={onBankNameChange}
                         placeholder="e.g. Monzo"
                         placeholderTextColor="#666"
@@ -215,6 +218,9 @@ function SmartImportStep({ files, maxFiles, bankName, onBankNameChange, onAddFil
                         returnKeyType="done"
                         accessibilityLabel="Bank these statements are from"
                     />
+                    <Text style={siStyles.bankLabel}>
+                        This names your main account. You can add another account later.
+                    </Text>
                 </View>
             )}
 
@@ -380,6 +386,9 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         // monthly covers SAAS/BAföG, termly covers SLC/semester systems,
         // varies covers family transfers. Never a funding body.
         lump_cadence: null as LumpCadence | null,
+        funding_date: '',
+        funding_amount: '',
+        rent_due_date: '',
         // Arranged overdraft — a cushion, NEVER added to the balance.
         has_overdraft: false,
         overdraft_limit: '',
@@ -393,8 +402,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         // silently drops entries whose file no longer exists.
         pending_statement_files: [] as { name: string; uri: string }[],
         // Which bank the statements are from (free text, optional). Persists
-        // in the draft; at final save it becomes a manual bank account so the
-        // detected payments carry source_bank_account_id like the in-app import.
+        // in the draft; at final save it names the existing main balance.
         statement_bank_name: '',
         // Signup-step fields.
         signup_email: '',
@@ -410,6 +418,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     const incomeSources = normalizeIncomeSources(formData.income_sources);
     const derivedIncomeMode = deriveIncomeMode(incomeSources);
     const isNonSalarySetup = derivedIncomeMode !== 'salary' && derivedIncomeMode !== 'unset';
+    const loanOnlySetup = incomeSources.includes('student_loan') && !incomeSources.includes('job');
     const tSetup = (key: StringKey) => {
         if (isNonSalarySetup) {
             const variant = `${key}__nosalary`;
@@ -429,12 +438,12 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     const setupAverageWeeklyHours = parseFloat(formData.average_weekly_hours) || 0;
     const isHourlySetup = !isNonSalarySetup && formData.income_pay_type === 'hourly';
     const appPayFrequency = toAppPayFrequency(formData.pay_frequency);
-    const setupMonthlyIncome = isHourlySetup
+    const setupMonthlyIncome = loanOnlySetup ? 0 : isHourlySetup
         ? estimateHourlyMonthlyIncome(rawIncomeAmount, setupAverageWeeklyHours)
         : isIrregularFrequency(formData.pay_frequency)
             ? rawIncomeAmount
             : getNormalizedMonthly(rawIncomeAmount, appPayFrequency);
-    const setupPaycheckAmount = isHourlySetup
+    const setupPaycheckAmount = loanOnlySetup ? 0 : isHourlySetup
         ? estimateHourlyPaycheck(rawIncomeAmount, setupAverageWeeklyHours, appPayFrequency)
         : rawIncomeAmount;
 
@@ -1105,6 +1114,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             const scanSnapshot: StatementAnalysisLike = JSON.parse(JSON.stringify(analysis));
             const scanUserIncome = parseFloat(formData.monthly_income) || 0;
             const computedScanScore = statementScoreFromAnalysis(scanSnapshot, {
+                studentContext: incomeSources.includes('student_loan') || formData.living_situation === 'Student Housing',
                 income: scanUserIncome > 0 ? scanUserIncome : undefined,
                 currencySymbol: currencySymbol || '£',
                 currencyCode: formData.currency_code,
@@ -1507,8 +1517,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             // carry "make it last until the next lump".
             const lumpOnly = incomeSources.includes('student_loan')
                 && !incomeSources.includes('job')
-                && formData.lump_cadence !== null
-                && formData.lump_cadence !== 'monthly';
+                ;
             const effectivePayFrequency = lumpOnly ? 'Irregular' : formData.pay_frequency;
             const pay_frequency = toDbPayFrequency(effectivePayFrequency);
             const isIrregular = isIrregularFrequency(effectivePayFrequency);
@@ -1528,10 +1537,10 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             // Lump-funded with a known future date: the stretch horizon spans
             // to that date, so safe-to-spend divides by the real runway.
             let effectiveStretchDays = formData.stretch_horizon_days;
-            if (lumpOnly && formData.lump_cadence !== 'varies' && formData.next_payday instanceof Date) {
+            if (lumpOnly && planDate(formData.funding_date)) {
                 const todayLocal = new Date();
                 todayLocal.setHours(0, 0, 0, 0);
-                const lumpDay = new Date(formData.next_payday);
+                const lumpDay = planDate(formData.funding_date)!;
                 lumpDay.setHours(0, 0, 0, 0);
                 const daysToLump = Math.round((lumpDay.getTime() - todayLocal.getTime()) / 86400000);
                 if (daysToLump >= 7 && daysToLump <= 200) effectiveStretchDays = daysToLump;
@@ -1578,6 +1587,8 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     console.warn('[onboarding] set_username rejected', uRes);
                 }
             }
+
+            await saveOnboardingMoneyDates(activeUser.id, formData, incomeSources.includes('student_loan'));
 
             // ── Step 1: Insert starting balance transaction ───────────────────
             // Runs BEFORE the profile update so trg_on_transaction_insert sets
@@ -1741,105 +1752,11 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 }
             }
 
-            // ── Step 3b: rent + committed bills from the standing step ─────────
-            // Same recurring_payments shape as the AI-detected subs below, so
-            // the calendar's obligations feed and the balance forecaster see
-            // them on day one — this is the fuel the reveal ran on. Termly and
-            // yearly rent map to 'yearly' (nothing monthly-cycles a termly
-            // lump); the due day rolls to the next occurrence.
-            {
-                const standingRows: { user_id: string; name: string; amount: number; frequency: string; next_due_date: string; source: string; currency_code: string }[] = [];
-                const nextDueIso = (dueDay: number | null): string => {
-                    const base = new Date();
-                    base.setHours(0, 0, 0, 0);
-                    if (!dueDay || dueDay < 1 || dueDay > 31) {
-                        const d = new Date(base); d.setDate(d.getDate() + 14);
-                        return toDateString(d);
-                    }
-                    const clampDay = (y: number, m: number, day: number) =>
-                        new Date(y, m, Math.min(day, new Date(y, m + 1, 0).getDate()));
-                    let cand = clampDay(base.getFullYear(), base.getMonth(), dueDay);
-                    if (cand.getTime() <= base.getTime()) cand = clampDay(base.getFullYear(), base.getMonth() + 1, dueDay);
-                    return toDateString(cand);
-                };
-                const rentAmountNum = parseFloat(formData.rent_amount) || 0;
-                if (rentAmountNum > 0) {
-                    standingRows.push({
-                        user_id: activeUser!.id,
-                        name: 'Rent',
-                        amount: rentAmountNum,
-                        frequency: formData.rent_frequency === 'weekly' ? 'weekly'
-                            : formData.rent_frequency === 'monthly' ? 'monthly'
-                            : 'yearly',
-                        next_due_date: nextDueIso(parseInt(formData.rent_due_day, 10) || null),
-                        source: 'onboarding',
-                        currency_code: formData.currency_code,
-                    });
-                }
-                for (const bill of (formData.bills as { name: string; amount: string; due_day: string }[])) {
-                    const amountNum = parseFloat(bill.amount) || 0;
-                    if (amountNum > 0 && bill.name.trim()) {
-                        standingRows.push({
-                            user_id: activeUser!.id,
-                            name: bill.name.trim(),
-                            amount: amountNum,
-                            frequency: 'monthly',
-                            next_due_date: nextDueIso(parseInt(bill.due_day, 10) || null),
-                            source: 'onboarding',
-                            currency_code: formData.currency_code,
-                        });
-                    }
-                }
-                if (standingRows.length > 0) {
-                    await supabase
-                        .from('recurring_payments')
-                        .upsert(standingRows, { onConflict: 'user_id,name', ignoreDuplicates: true });
-                }
-            }
-
             // ── Step 4: Save AI-detected subscriptions from smart import ────────
-            // Which bank the statements came from (asked at pick time). Becomes
-            // a manual bank account — the same shape the in-app import screen's
-            // account picker creates — so detected payments carry
-            // source_bank_account_id. Best-effort: never blocks onboarding.
-            let importAccountId: string | null = null;
+            // The opening balance already lives in the main wallet. Naming its
+            // bank must not create a second, empty balance or divert bills there.
             const statementBank = String(formData.statement_bank_name ?? '').trim();
-            if (statementBank && scanAnalysis) {
-                try {
-                    const { data: existingAcct } = await supabase
-                        .from('bank_accounts')
-                        .select('id')
-                        .eq('user_id', activeUser!.id)
-                        .eq('account_name', statementBank)
-                        .eq('is_manual', true)
-                        .limit(1);
-                    if (existingAcct?.[0]?.id) {
-                        importAccountId = existingAcct[0].id;
-                    } else {
-                        const { data: connectionId } = await supabase.rpc(
-                            'ensure_manual_bank_connection_for_institution',
-                            { p_user_id: activeUser!.id, p_institution_name: statementBank },
-                        );
-                        if (connectionId) {
-                            const { data: acctRow } = await supabase
-                                .from('bank_accounts')
-                                .insert(buildManualBankAccountPayload({
-                                    userId: activeUser!.id,
-                                    connectionId,
-                                    accountLabel: statementBank,
-                                    institutionDisplayName: statementBank,
-                                    accountType: 'TRANSACTION',
-                                    balance: '0',
-                                    currency: formData.currency_code,
-                                    cardColor: null,
-                                }))
-                                .select('id')
-                                .single();
-                            importAccountId = acctRow?.id ?? null;
-                        }
-                    }
-                } catch { /* attribution is best-effort */ }
-            }
+            if (statementBank) await saveWalletName(activeUser!.id, statementBank);
 
             const selectedImportedSubscriptions = importedSubscriptions.filter(sub => sub.keep !== false);
             if (selectedImportedSubscriptions.length > 0) {
@@ -1859,7 +1776,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     frequency: sub.frequency || 'monthly',
                     next_due_date: schedule.nextBillingDate,
                     source: sub.manual ? 'manual' : 'ai_detected',
-                    ...(importAccountId ? { source_bank_account_id: importAccountId } : {}),
+                    source_bank_account_id: null,
                 }));
 
                 await supabase
@@ -1887,7 +1804,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             billing_day: schedule.billingDay,
                             next_billing_date: schedule.nextBillingDate,
                             is_active: true,
-                            ...(importAccountId ? { source_bank_account_id: importAccountId } : {}),
+                            source_bank_account_id: null,
                         });
                     }
                 }
@@ -2009,6 +1926,10 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
 
         if (currentStep.type === 'standing') {
             if (!formData.living_situation) return false;
+            if (Number(formData.rent_amount) > 0 && formData.living_situation !== 'Living with Family') {
+                if (formData.rent_frequency === 'monthly' ? !(Number(formData.rent_due_day) >= 1 && Number(formData.rent_due_day) <= 31) : !planDate(formData.rent_due_date)) return false;
+            }
+            if (formData.bills.some((b: { amount: string; name: string; due_day: string }) => Number(b.amount) > 0 && (!b.name.trim() || !(Number(b.due_day) >= 1 && Number(b.due_day) <= 31)))) return false;
             // Overdraft amount only required once the toggle is on.
             if (formData.has_overdraft && !(parseFloat(formData.overdraft_limit) > 0)) return false;
             return true;
@@ -2043,7 +1964,8 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             // funding-body question — an answer is required so the reveal
             // knows whether a countdown is honest.
             const cadenceOK = !incomeSources.includes('student_loan') || formData.lump_cadence !== null;
-            return incomeOK && parseFloat(formData.current_balance) >= 0 && paydayOK && cadenceOK;
+            const fundingOK = (!formData.funding_date || !!planDate(formData.funding_date)) && (!formData.funding_amount || (Number(formData.funding_amount) > 0 && !!planDate(formData.funding_date)));
+            return incomeOK && parseFloat(formData.current_balance) >= 0 && paydayOK && cadenceOK && fundingOK;
         }
 
         if (currentStep.type === 'card_selection' || currentStep.type === 'list_selection') {
@@ -2086,7 +2008,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 return { text: 'Pick at least one to continue' };
             case 'standing':
                 if (!formData.living_situation) return { text: 'Choose where you live to continue' };
-                return { text: 'Add your overdraft limit, or untick it' };
+                return { text: 'Check rent and bill dates, and your overdraft limit if selected' };
             case 'custom_income': {
                 const isIrregular = isIrregularFrequency(formData.pay_frequency);
                 if (incomeSources.includes('student_loan') && formData.lump_cadence === null) {
@@ -2221,7 +2143,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 monthlyIncome: setupMonthlyIncome,
                 perPeriodIncome: setupPaycheckAmount,
                 lumpCadence: incomeSources.includes('student_loan') ? formData.lump_cadence : null,
-                nextLumpDate: formData.next_payday instanceof Date ? formData.next_payday : null,
+                nextLumpDate: planDate(formData.funding_date),
                 stretchHorizonDays: formData.stretch_horizon_days || 30,
                 livingSituation: formData.living_situation || '',
                 rent: parseFloat(formData.rent_amount) > 0
@@ -2229,6 +2151,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         amount: parseFloat(formData.rent_amount),
                         dueDay: parseInt(formData.rent_due_day, 10) || null,
                         frequency: formData.rent_frequency,
+                        dueDate: planDate(formData.rent_due_date),
                     }
                     : null,
                 bills: (formData.bills as { name: string; amount: string; due_day: string }[])
@@ -2561,6 +2484,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         livingSituation={formData.living_situation}
                         rentAmount={formData.rent_amount}
                         rentDueDay={formData.rent_due_day}
+                        rentDueDate={formData.rent_due_date}
                         rentFrequency={formData.rent_frequency}
                         bills={formData.bills}
                         statementAttached={hasPendingStatement}
@@ -2733,6 +2657,13 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             </View>
                         )}
 
+                        {incomeSources.includes('student_loan') && <View style={{ gap: 12 }}>
+                            <Text style={styles.fieldLabel}>Next student funding payment</Text>
+                            <Text style={styles.fieldSubLabel}>Use the date in your funding account. Leave blank if it is not confirmed yet. This is separate from wages.</Text>
+                            <TextInput style={styles.underlinedInput} accessibilityLabel="Next funding date YYYY-MM-DD" placeholder="YYYY-MM-DD" placeholderTextColor="#94a3b8" value={formData.funding_date} onChangeText={v => updateField('funding_date', v)} maxLength={10} />
+                            <TextInput style={styles.underlinedInput} accessibilityLabel="Next funding amount optional" placeholder="Amount (optional)" placeholderTextColor="#94a3b8" value={formData.funding_amount} onChangeText={v => updateField('funding_amount', cleanDecimalInput(v))} keyboardType="decimal-pad" />
+                            <Text style={styles.fieldSubLabel}>You can add the remaining instalments and change dates in Money dates after setup.</Text>
+                        </View>}
                         {!isNonSalarySetup && (
                             <View>
                                 <Text style={styles.fieldLabel}>How are you paid?</Text>
@@ -2774,6 +2705,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             </View>
                         )}
 
+                        {!loanOnlySetup && <>
                         {/* How often — asked of everyone. Pocket money is often
                             weekly even though it isn't a paycheck. */}
                         <View>
@@ -2927,6 +2859,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             </View>
                         )}
 
+                        </>}
                         <View>
                             <Text style={styles.fieldLabel}>Current Balance</Text>
                             <Text style={styles.fieldSubLabel}>How much is in your main account right now?</Text>

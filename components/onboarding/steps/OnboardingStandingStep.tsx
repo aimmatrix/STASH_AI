@@ -41,6 +41,7 @@ interface Props {
     livingSituation: string;
     rentAmount: string;
     rentDueDay: string;
+    rentDueDate?: string;
     rentFrequency: 'weekly' | 'monthly' | 'termly' | 'yearly';
     bills: StandingBill[];
     /**
@@ -61,6 +62,7 @@ export function OnboardingStandingStep({
     livingSituation,
     rentAmount,
     rentDueDay,
+    rentDueDate = '',
     rentFrequency,
     bills,
     statementAttached = false,
@@ -110,7 +112,7 @@ export function OnboardingStandingStep({
                                 accessibilityLabel="Rent amount"
                             />
                         </View>
-                        <View style={[styles.inputBox, { width: 120 }]}>
+                        {rentFrequency === 'monthly' && <View style={[styles.inputBox, { width: 120 }]}>
                             <TextInput
                                 style={styles.inputText}
                                 value={rentDueDay}
@@ -120,7 +122,7 @@ export function OnboardingStandingStep({
                                 placeholderTextColor={textToken.muted}
                                 accessibilityLabel="Rent due day of month"
                             />
-                        </View>
+                        </View>}
                     </View>
                     <View style={styles.freqRow}>
                         {RENT_FREQUENCIES.map((f) => {
@@ -138,7 +140,12 @@ export function OnboardingStandingStep({
                             );
                         })}
                     </View>
-                    <Text style={styles.helper}>Optional — but rent is the number that decides everything.</Text>
+                    {rentFrequency !== 'monthly' && <View style={{ gap: 8 }}>
+                        <Text style={styles.helper}>Next rent payment date (YYYY-MM-DD)</Text>
+                        <TextInput style={[styles.inputBox, { color: textToken.primary }]} value={rentDueDate} onChangeText={v => onChange('rent_due_date', v)} placeholder="YYYY-MM-DD" placeholderTextColor={textToken.muted} accessibilityLabel="Rent payment date YYYY-MM-DD" maxLength={10} />
+                        <Text style={styles.helper}>For termly or yearly rent, add each later instalment in Money dates. Amounts can differ.</Text>
+                    </View>}
+                    <Text style={styles.helper}>Optional — enter a date if you add rent so we can reserve it.</Text>
                 </View>
             ) : null}
 
