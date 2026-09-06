@@ -5,10 +5,11 @@ import { Alert, Animated, Keyboard, KeyboardAvoidingView, Modal, StyleSheet, Vie
 import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
-import { formatMoney, type CurrencyCode } from '../constants/Currencies';
+import { currencyFractionDigits, formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
+import { getWalletDisplayName, useWalletDisplayName } from '../lib/walletName';
 
 interface EditWalletModalProps {
     visible: boolean;
@@ -28,6 +29,7 @@ export function EditWalletModal({
     onBalanceUpdated,
 }: EditWalletModalProps) {
     const { user } = useAuth();
+    const walletName = getWalletDisplayName(useWalletDisplayName(user?.id));
     const [newBalance, setNewBalance] = useState('');
     const [reason, setReason] = useState('');
     const [saving, setSaving] = useState(false);
@@ -37,11 +39,11 @@ export function EditWalletModal({
     // Reset form when modal opens
     useEffect(() => {
         if (visible) {
-            setNewBalance(currentBalance.toFixed(2));
+            setNewBalance(currentBalance.toFixed(currencyFractionDigits(currencyCode as CurrencyCode)));
             setReason('');
             setSaving(false);
         }
-    }, [visible, currentBalance]);
+    }, [visible, currentBalance, currencyCode]);
 
     // Toast animation
     useEffect(() => {
@@ -63,10 +65,10 @@ export function EditWalletModal({
     }, [showToast, toastOpacity]);
 
     const handleSave = async () => {
-        if (!user) return;
+        if (!user || saving) return;
 
         const parsed = parseMoneyInput(newBalance);
-        if (isNaN(parsed) || parsed < 0) {
+        if (!Number.isFinite(parsed) || parsed < 0) {
             return;
         }
 
@@ -117,8 +119,8 @@ export function EditWalletModal({
     };
 
     const parsed = parseMoneyInput(newBalance);
-    const difference = !isNaN(parsed) ? parsed - currentBalance : 0;
-    const isValid = !isNaN(parsed) && parsed >= 0;
+    const difference = Number.isFinite(parsed) ? parsed - currentBalance : 0;
+    const isValid = Number.isFinite(parsed) && parsed >= 0;
 
     return (
         <>
@@ -137,11 +139,14 @@ export function EditWalletModal({
                     <View style={styles.card}>
                         {/* Header */}
                         <View style={styles.header}>
-                            <Text style={styles.title}>Edit Wallet Balance</Text>
-                            <Pressable onPress={onClose} hitSlop={12}>
+                            <Text style={styles.title}>Update balance</Text>
+                            <Pressable onPress={onClose} hitSlop={12} accessibilityRole="button" accessibilityLabel="Close balance editor">
                                 <X color="#666" size={22} />
                             </Pressable>
                         </View>
+
+                        <Text translate={false} style={styles.accountName}>{walletName}</Text>
+                        <Text style={styles.accountHint}>Enter the balance you see in your bank app today.</Text>
 
                         {/* Current Balance */}
                         <View style={styles.currentRow}>
@@ -158,6 +163,7 @@ export function EditWalletModal({
                                 <Text style={styles.prefix}>{currencySymbol}</Text>
                                 <TextInput
                                     style={styles.input}
+                                    accessibilityLabel="New balance"
                                     value={newBalance}
                                     onChangeText={setNewBalance}
                                     keyboardType="decimal-pad"
@@ -257,6 +263,8 @@ const styles = StyleSheet.create({
         color: '#FFFFFF',
         fontFamily: 'Inter_700Bold',
     },
+    accountName: { color: '#FFFFFF', fontSize: 16, fontFamily: 'Inter_600SemiBold', marginBottom: 6 },
+    accountHint: { color: '#9CA3AF', fontSize: 13, lineHeight: 19, marginBottom: 20 },
     currentRow: {
         flexDirection: 'row',
         justifyContent: 'space-between',

@@ -1,3 +1,4 @@
+import type { RunwayState } from '../../lib/runway';
 import { withDeadline } from '../../lib/withDeadline';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import BottomSheet, { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
@@ -153,7 +154,7 @@ import {
   type OverDaysState,
 } from '../../lib/overDays';
 import { markTourSeen, resolvePendingTour, type FeatureTourMode } from '../../lib/featureTour';
-import { markWalletNamePromptSeen, shouldPromptForWalletName } from '../../lib/walletName';
+import { getWalletDisplayName, useWalletDisplayName, markWalletNamePromptSeen, shouldPromptForWalletName } from '../../lib/walletName';
 import { isGiveawayEnabled } from '../../lib/featureFlags';
 import { fetchGiveawayStatus, type GiveawayStatus } from '../../lib/giveaway';
 import { shareGiveawayInvite } from '../../lib/referral';
@@ -404,6 +405,7 @@ export default function DashboardScreen() {
   const { isOnline } = useNetwork();
   const bottomSheetRef = useRef<BottomSheet>(null);
   const debtSheetRef = useRef<BottomSheet>(null);
+  const [runwaySnapshot, setRunwaySnapshot] = useState<{ userId: string; state: RunwayState | null; error: string | null } | null>(null);
   const [solonImpulseVisible, setSolonImpulseVisible] = useState(false);
   const aiWhisperRef = useRef<AIWhisperRef>(null);
   const router = useRouter();
@@ -696,6 +698,7 @@ export default function DashboardScreen() {
   // that flow resets the over-day chain (the plan changed; the slate is clean).
   const recalibrateOpenedBudget = useRef(false);
   const [walletModalVisible, setWalletModalVisible] = useState(false);
+  const walletDisplayName = getWalletDisplayName(useWalletDisplayName(user?.id));
   // Debt-paid celebration — hoisted to the dashboard so the modal isn't
   // unmounted when the paid-off debt is removed from DebtSummaryCard.
   const [debtPaidName, setDebtPaidName] = useState<string | null>(null);
@@ -2180,18 +2183,22 @@ export default function DashboardScreen() {
     router.push(`/assistant/atlas?solonFlag=${encodeURIComponent(JSON.stringify(payload))}` as Href);
   }, [router]);
 
-  const safeToSpendPages = useMemo(() => data?.safeToSpendPages, [data?.safeToSpendPages]);
+  const activeRunwayState = runwaySnapshot?.userId === user?.id ? runwaySnapshot?.state : null;
+  const runwayUnavailable = runwaySnapshot?.userId === user?.id && !!runwaySnapshot?.error;
+  const safeToSpendPages = useMemo(() => activeRunwayState || runwayUnavailable ? undefined : data?.safeToSpendPages, [activeRunwayState, runwayUnavailable, data?.safeToSpendPages]);
   const heroSafeToSpend = useMemo(
-    () => (safeToSpendPages?.length ? data?.safeToSpendDisplayTotal ?? 0 : data?.safeToSpend ?? 0),
-    [safeToSpendPages, data?.safeToSpendDisplayTotal, data?.safeToSpend],
+    () => (activeRunwayState ? activeRunwayState.todaySafeToSpend : runwayUnavailable ? 0 : safeToSpendPages?.length ? data?.safeToSpendDisplayTotal ?? 0 : data?.safeToSpend ?? 0),
+    [activeRunwayState, runwayUnavailable, safeToSpendPages, data?.safeToSpendDisplayTotal, data?.safeToSpend],
   );
 
   const dailyBudget = useMemo(() => {
+    if (activeRunwayState) return activeRunwayState.dailyAllowance;
+    if (runwayUnavailable) return 0;
     if (!data) return 0;
     const fallbackMonthDays = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate();
     return data.dailyAllowance
       ?? data.monthlyBudget / Math.max(1, data.payCycleDaysRemaining ?? fallbackMonthDays);
-  }, [data]);
+  }, [data, activeRunwayState, runwayUnavailable]);
 
   // Start a Solon voice call from the dashboard. Mirrors chat.tsx startCall's
   // gating EXACTLY (Pro = unlimited; a free user gets ONE call in their first 7
@@ -2630,7 +2637,7 @@ export default function DashboardScreen() {
         // Renders its own empty state (the setup entry point), so it always
         // mounts — the widget itself decides between "start one" and the live
         // daily number.
-        return user ? <RunwayWidget userId={user.id} /> : null;
+        return user ? <RunwayWidget userId={user.id} onStateChange={setRunwaySnapshot} /> : null;
 
       case 'getMoney':
         // Self-hides for salaried/'unset' users and once dismissed — always
@@ -2929,6 +2936,7 @@ export default function DashboardScreen() {
                 ringRef={ringRef}
                 safeToSpend={heroSafeToSpend}
                 walletBalance={data.walletBalance}
+                walletName={walletDisplayName}
                 heroBalanceAmount={data.totalBalance}
                 dailyBudget={dailyBudget}
                 currencyCode={currencyCode}
@@ -2938,7 +2946,7 @@ export default function DashboardScreen() {
                 stretchHorizonDays={data.stretchHorizonDays}
                 safeToSpendPages={safeToSpendPages}
                 loggingStreak={loggingStreak}
-                projectedTomorrowAllowance={data.projectedTomorrowAllowance ?? null}
+                projectedTomorrowAllowance={activeRunwayState?.tomorrowAllowance ?? (runwayUnavailable ? null : data.projectedTomorrowAllowance ?? null)}
                 payCycleDaysRemaining={data.payCycleDaysRemaining}
                 goalReserveLines={data.goalReserve?.lines}
                 goalReservePerDay={data.goalReserve?.appliedPerDay}
@@ -3013,11 +3021,41 @@ export default function DashboardScreen() {
                 which is what keeps it out of the order/hidden sets and drops it
                 from already-saved layouts.) The widget self-gates its own body:
                 no runway yet => the empty-state card that starts one. */}
-            {user ? <RunwayWidget userId={user.id} /> : null}
+            {user ? <RunwayWidget userId={user.id} onStateChange={setRunwaySnapshot} /> : null}
 
             {/* Retention: the same number, on the Home Screen. Dismissable,
                 iOS 17+ only (the widget extension's floor), self-gating. */}
             <HomeWidgetNudge />
+
+            {/* Quick links under the runway — the three student-spine
+                destinations. One horizontal strip of chips so they never
+                wrap into a ragged second line on narrow phones. */}
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              directionalLockEnabled
+              style={styles.heroLinkStrip}
+              contentContainerStyle={styles.heroLinkRow}
+            >
+              {([
+                ['/money-plan', 'Money dates'],
+                ['/split-bill', 'Split with housemates'],
+                ['/student-support', 'Student support'],
+              ] as const).map(([href, label]) => (
+                <Pressable
+                  key={href}
+                  accessibilityRole="button"
+                  accessibilityLabel={translateUiString(label)}
+                  onPress={() => {
+                    try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); } catch {}
+                    router.push(href as Href);
+                  }}
+                  style={({ pressed }) => [styles.heroLinkChip, pressed && styles.heroLinkChipPressed]}
+                >
+                  <Text style={styles.heroLinkChipText}>{translateUiString(label)}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
 
             {/* "Did you know?" one-shot hint (U1) — points at the edit-mode
                 flow below. Hidden while already editing so it never overlaps
@@ -3284,22 +3322,20 @@ export default function DashboardScreen() {
                 <Text style={styles.cardTapHint}>Tap to edit</Text>
               </Pressable>
 
-              {/* Total Balance card — tappable to edit wallet. Labelled "Total
-                  Balance" (Wallet + Pots − Debt) to stop clashing with the
-                  bank-linked Net Worth tile in the Show-more group. */}
-              <Pressable style={[styles.card, styles.cardHalf]} onPress={() => setWalletModalVisible(true)} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Total balance:')} ${formatMoney(data.totalBalance, currencyCode)}${translateUiString('. Tap to edit wallet')}`}>
+              {/* The total opens all accounts; each balance is edited separately. */}
+              <Pressable style={[styles.card, styles.cardHalf]} onPress={() => router.push('/connected-accounts')} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Total balance:')} ${formatMoney(data.totalBalance, currencyCode)}${translateUiString('. View accounts')}`}>
                 <View style={styles.cardHeader}>
                   <Wallet color="#10B981" size={24} strokeWidth={1.5} />
                   <Text style={styles.cardTitle}>Total Balance</Text>
-                  <Pencil size={12} color="#4B5563" style={{ marginLeft: 'auto' }} />
+                  <ChevronRight size={12} color="#4B5563" style={{ marginLeft: 'auto' }} />
                 </View>
                 <Text style={[styles.cardAmount, { color: data.totalBalance < 0 ? '#EF4444' : '#FFFFFF' }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>
                   {formatMoney(data.totalBalance, currencyCode)}
                 </Text>
                 <Text style={styles.cardLabel}>
-                  {data.totalDebt > 0 ? 'Wallet + Pots − Debt' : 'Wallet + Pots'}
+                  {data.totalDebt > 0 ? 'Accounts + savings − debt' : 'Accounts + savings'}
                 </Text>
-                <Text style={styles.cardTapHint}>Tap to edit</Text>
+                <Text style={styles.cardTapHint}>View accounts</Text>
               </Pressable>
 
               {/* Locked in Pots Card — tappable to navigate to Pots. Pots is
@@ -4364,6 +4400,30 @@ const styles = StyleSheet.create({
     color: '#9CA3AF',
     textAlign: 'center',
     fontFamily: 'Inter_400Regular',
+  },
+  heroLinkStrip: {
+    marginTop: -4,
+    marginBottom: 20,
+  },
+  heroLinkRow: {
+    paddingHorizontal: 20,
+    gap: 8,
+  },
+  heroLinkChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 999,
+    backgroundColor: '#111827',
+    borderWidth: 1,
+    borderColor: 'rgba(16,185,129,0.22)',
+  },
+  heroLinkChipPressed: {
+    backgroundColor: '#1F2937',
+  },
+  heroLinkChipText: {
+    color: '#E5E7EB',
+    fontSize: 13,
+    fontFamily: 'Inter_600SemiBold',
   },
   heroPotsText: {
     fontSize: 13,

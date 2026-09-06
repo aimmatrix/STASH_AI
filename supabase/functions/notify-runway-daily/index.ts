@@ -1,6 +1,6 @@
 // supabase/functions/notify-runway-daily/index.ts
 //
-// Morning push for users mid-runway: "Today's number: £8.40".
+// Morning reminder to open the live money plan. No cached spending figure.
 //
 // SHIPPED DORMANT — ON PURPOSE. Two independent switches keep it off:
 //   1. RUNWAY_DAILY_PUSH_ENABLED must be exactly 'true'. Anything else (unset
@@ -14,14 +14,12 @@
 // profiles.runway_daily_push_enabled column (+ the GRANT UPDATE that any
 // client-writable profiles column needs) and a settings toggle.
 //
-// Day boundaries follow each user's profiles.timezone (IANA name), so the number
-// in the push is the same number the app is showing them. A user with no
+// Day boundaries follow each user's profiles.timezone (IANA name). A user with no
 // timezone written yet falls back to UTC — the pre-timezone behaviour. See the
 // header of _shared/runwayMath.ts.
 //
 // Because "today" is per-user, the candidate query below is deliberately widened
-// by a day on each side (UTC±14 covers every zone); runwayDailyFigure then
-// returns null for anyone whose local today is actually outside their window.
+// by a day on each side (UTC±14 covers every zone); the loop checks the local window.
 //
 // Auth: Authorization: Bearer ${NOTIFY_RUNWAY_DAILY_CRON_SECRET}
 // Deploy with verify_jwt=false (cron-secret protected, like every notify-* fn).
@@ -29,7 +27,7 @@
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { assertCronAuth } from '../_shared/cronAuth.ts';
 import { sendPushAndReconcile, type ExpoPushMessage } from '../_shared/expoPush.ts';
-import { localDateString, runwayDailyFigure, type RunwayRow, type SpendRow } from '../_shared/runwayMath.ts';
+import { localDateString, type RunwayRow } from '../_shared/runwayMath.ts';
 
 const ALLOWED_ORIGINS = [
     'https://stashai.co.uk',
@@ -43,20 +41,20 @@ const MAX_USERS_PER_RUN = 1000;
 
 // ─── Localized copy (8 langs, same set as the other notify-* functions) ──────
 //
-// Placeholders: {amount}, {day}, {total}. Tone matches the in-app runway copy:
+// Placeholders: {day}, {total}. Tone matches the in-app runway copy:
 // ally, not lecture. No "careful" / "watch out".
 
 interface PushCopy { title: string; body: string }
 
 const RUNWAY_PUSH_COPY: Record<string, PushCopy> = {
-    en: { title: "Today's number: {amount}", body: 'Day {day} of {total}. You have got this.' },
-    ar: { title: 'رقم اليوم: {amount}', body: 'اليوم {day} من {total}. أنت قادر على ذلك.' },
-    de: { title: 'Deine Zahl für heute: {amount}', body: 'Tag {day} von {total}. Du schaffst das.' },
-    es: { title: 'Tu número de hoy: {amount}', body: 'Día {day} de {total}. Tú puedes.' },
-    fr: { title: "Ton chiffre du jour : {amount}", body: 'Jour {day} sur {total}. Tu gères.' },
-    it: { title: 'Il tuo numero di oggi: {amount}', body: 'Giorno {day} di {total}. Ce la fai.' },
-    nl: { title: 'Je bedrag voor vandaag: {amount}', body: 'Dag {day} van {total}. Dit lukt je.' },
-    tr: { title: 'Bugünkü rakamın: {amount}', body: '{total} günün {day}. günü. Bunu başarabilirsin.' },
+    en: { title: 'Your money plan', body: 'Day {day} of {total}. Open your plan to check today’s money after bills.' },
+    ar: { title: 'خطتك المالية', body: 'اليوم {day} من {total}. افتح خطتك للتحقق من ميزانية اليوم بعد الفواتير.' },
+    de: { title: 'Dein Geldplan', body: 'Tag {day} von {total}. Öffne deinen Plan für dein heutiges Budget nach Rechnungen.' },
+    es: { title: 'Tu plan de dinero', body: 'Día {day} de {total}. Abre tu plan para consultar el presupuesto de hoy después de las facturas.' },
+    fr: { title: 'Ton budget', body: 'Jour {day} sur {total}. Ouvre ton budget pour voir le montant disponible après les factures.' },
+    it: { title: 'Il tuo piano', body: 'Giorno {day} di {total}. Apri il piano per controllare il budget di oggi dopo le bollette.' },
+    nl: { title: 'Je geldplan', body: 'Dag {day} van {total}. Open je plan voor je budget van vandaag na de rekeningen.' },
+    tr: { title: 'Para planın', body: '{total} günün {day}. günü. Faturalardan sonra bugünkü bütçeni görmek için planını aç.' },
 };
 
 function interpolate(template: string, vars: Record<string, string>): string {
@@ -170,31 +168,6 @@ Deno.serve(async (req: Request) => {
             profileMap.set(p.id, { language: p.language, currency_symbol: p.currency_symbol, timezone: p.timezone });
         }
 
-        // 4. Spend rows from the earliest runway start, one query for everyone.
-        const earliestStart = runways
-            .map((r) => r.start_date)
-            .filter(Boolean)
-            .sort()[0] ?? todayIso;
-        // Minus a day: a user ahead of UTC starts their local day up to 14 hours
-        // before the UTC midnight of the same date, so rows from the day before
-        // are still theirs. runwayDailyFigure filters by local day anyway.
-        const spendFromIso = new Date(new Date(`${earliestStart}T00:00:00.000Z`).getTime() - MS_PER_DAY)
-            .toISOString();
-        const { data: spendRows, error: spendErr } = await serviceClient
-            .from('transactions')
-            .select('user_id, amount, category, created_at, currency_code, bank_account_id, merchant, description')
-            .in('user_id', targetIds)
-            .lt('amount', 0)
-            .gte('created_at', spendFromIso);
-        if (spendErr) throw new Error(`transactions fetch failed: ${spendErr.message}`);
-
-        const spendByUser = new Map<string, SpendRow[]>();
-        for (const row of (spendRows ?? []) as (SpendRow & { user_id: string })[]) {
-            const list = spendByUser.get(row.user_id) ?? [];
-            list.push(row);
-            spendByUser.set(row.user_id, list);
-        }
-
         // 5. Build one message per token.
         const messages: ExpoPushMessage[] = [];
         for (const runway of runways) {
@@ -210,18 +183,14 @@ Deno.serve(async (req: Request) => {
             const localToday = localDateString(now, tz);
             if (localToday < runway.start_date.slice(0, 10) || localToday > runway.end_date.slice(0, 10)) continue;
 
-            const figure = runwayDailyFigure(runway, spendByUser.get(runway.user_id) ?? [], now, tz);
-            // Nothing useful to say when the pot is exhausted — a "£0.00 today"
-            // push is a kick while they're down, not a nudge.
-            if (!figure || figure.todaySafeToSpend <= 0) continue;
-
+            // The live app reserves rent and bills. A push must not quote an
+            // unreserved or stale allowance while the account is changing.
+            const start = new Date(`${runway.start_date.slice(0, 10)}T00:00:00Z`).getTime();
+            const end = new Date(`${runway.end_date.slice(0, 10)}T00:00:00Z`).getTime();
+            const today = new Date(`${localToday}T00:00:00Z`).getTime();
             const lang = profile?.language && RUNWAY_PUSH_COPY[profile.language] ? profile.language : 'en';
             const template = RUNWAY_PUSH_COPY[lang];
-            const vars = {
-                amount: `${profile?.currency_symbol ?? ''}${figure.todaySafeToSpend.toFixed(2)}`,
-                day: String(figure.dayIndex),
-                total: String(figure.totalDays),
-            };
+            const vars = { day: String(Math.round((today - start) / MS_PER_DAY) + 1), total: String(Math.round((end - start) / MS_PER_DAY) + 1) };
 
             for (const token of tokens) {
                 messages.push({

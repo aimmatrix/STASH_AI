@@ -183,6 +183,7 @@ export interface SafeToSpendPage {
 interface BalanceHeaderProps {
     safeToSpend: number;
     walletBalance: number;
+    walletName?: string;
     /** Shown in the muted "Total Balance" row — defaults to walletBalance */
     heroBalanceAmount?: number;
     /** Full daily allowance the ring drains against (major units / day). */
@@ -221,6 +222,7 @@ interface BalanceHeaderProps {
 const BalanceHeaderImpl = ({
     safeToSpend,
     walletBalance,
+    walletName = 'Wallet',
     heroBalanceAmount,
     dailyBudget,
     currencyCode,
@@ -741,27 +743,26 @@ const BalanceHeaderImpl = ({
                 );
             })()}
 
-            <View style={styles.rawBalanceRow}>
-                {isBalanceHidden ? (
-                    <View style={styles.rawBalanceHiddenRow}>
-                        <Text style={styles.rawBalanceText}>Total Balance:</Text>
-                        <HiddenAmount currencyCode={currencyCode} variant="inline" />
+            <View style={styles.mainBalanceCard}>
+                <Pressable onPress={onEditWallet} style={styles.mainBalanceAction}
+                    accessibilityRole="button" accessibilityLabel={`Update ${walletName} balance`}>
+                    <View style={styles.mainBalanceIdentity}>
+                        <Text style={styles.mainBalanceLabel}>Main account</Text>
+                        <Text translate={false} style={styles.mainBalanceName} numberOfLines={1}>{walletName}</Text>
                     </View>
-                ) : (
-                    <Text style={styles.rawBalanceText}>
-                        Total Balance: {formatMoney(heroDisplayed, currencyCode as CurrencyCode)}
-                    </Text>
-                )}
-                <Pressable
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                    onPress={onEditWallet}
-                    style={styles.editBtn}
-                    accessible={true}
-                    accessibilityRole="button"
-                    accessibilityLabel="Edit wallet balance"
-                >
-                    <Pencil size={16} color="#9CA3AF" />
+                    {isBalanceHidden ? <HiddenAmount currencyCode={currencyCode} variant="inline" /> : (
+                        <Text translate={false} style={styles.mainBalanceAmount}>{formatMoney(walletBalance, currencyCode as CurrencyCode)}</Text>
+                    )}
+                    <Pencil size={15} color="#9CA3AF" />
                 </Pressable>
+                {heroDisplayed !== walletBalance ? (
+                    <View style={styles.totalBalanceSummary}>
+                        <Text style={styles.rawBalanceText}>Total balance, including savings and debt</Text>
+                        {isBalanceHidden ? <HiddenAmount currencyCode={currencyCode} variant="inline" /> : (
+                            <Text translate={false} style={styles.rawBalanceText}>{formatMoney(heroDisplayed, currencyCode as CurrencyCode)}</Text>
+                        )}
+                    </View>
+                ) : null}
             </View>
         </View>
     );
@@ -774,6 +775,13 @@ const BalanceHeaderImpl = ({
 export const BalanceHeader = memo(BalanceHeaderImpl);
 
 const styles = StyleSheet.create({
+    mainBalanceCard: { alignSelf: 'stretch', marginTop: 18, borderRadius: 16, borderWidth: 1, borderColor: '#263D36', backgroundColor: '#14241F', overflow: 'hidden' },
+    mainBalanceAction: { flexDirection: 'row', alignItems: 'center', padding: 16, gap: 10, minHeight: 76, flexWrap: 'wrap' },
+    mainBalanceIdentity: { flex: 1, minWidth: 100, gap: 4 },
+    mainBalanceLabel: { color: '#8CA69B', fontSize: 11, fontFamily: 'Inter_500Medium' },
+    mainBalanceName: { color: '#F9FAFB', fontSize: 15, fontFamily: 'Inter_600SemiBold' },
+    mainBalanceAmount: { color: '#F9FAFB', fontSize: 20, fontFamily: 'Inter_600SemiBold', flexShrink: 1 },
+    totalBalanceSummary: { borderTopWidth: 1, borderTopColor: '#263D36', padding: 12, gap: 6 },
     container: {
         alignItems: 'center',
         alignSelf: 'stretch',

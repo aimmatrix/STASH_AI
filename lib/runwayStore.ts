@@ -16,6 +16,8 @@
 //     persists nudge cadence, so a decline on one device doesn't need a column
 //     and failing open at worst re-asks once.
 
+import { fetchBillSchedule } from './billScheduleStore';
+import { reserveBills } from './billReserves';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from './supabase';
 import { roundMoney } from '../constants/Currencies';
@@ -23,6 +25,7 @@ import {
     computeRunwayState,
     normalizeTopups,
     parseRunwayDate,
+    transactionWindowStart,
     resolveOutcome,
     toRunwayDate,
     type RunwayOutcome,
@@ -61,7 +64,7 @@ function hydrate(row: Record<string, unknown>): RunwayRecord {
 // ─── Reads ───────────────────────────────────────────────────────────────────
 
 /** The user's one active runway, or null. Never throws. */
-export async function fetchActiveRunway(userId: string): Promise<RunwayRecord | null> {
+export async function fetchActiveRunway(userId: string, strict = false): Promise<RunwayRecord | null> {
     if (!userId) return null;
     try {
         const { data, error } = await supabase
@@ -76,6 +79,7 @@ export async function fetchActiveRunway(userId: string): Promise<RunwayRecord | 
             .maybeSingle();
 
         if (error) {
+            if (strict) throw error;
             if (!isMissingTableError(error)) {
                 console.warn('[runway] fetchActiveRunway failed:', error.message);
             }
@@ -83,6 +87,7 @@ export async function fetchActiveRunway(userId: string): Promise<RunwayRecord | 
         }
         return data ? hydrate(data as Record<string, unknown>) : null;
     } catch (err) {
+        if (strict) throw err;
         console.warn('[runway] fetchActiveRunway threw:', err);
         return null;
     }
@@ -335,21 +340,27 @@ export async function resolveExpiredRunway(
  * moment that belongs to hooks/useRunway on next app open, not to a background
  * AI context build. An expired runway simply reports daysLeft 0 here.
  */
-export async function loadActiveRunwayState(userId: string): Promise<RunwayState | null> {
+export async function loadActiveRunwayState(userId: string, strict = false): Promise<RunwayState | null> {
     if (!userId) return null;
     try {
-        const active = await fetchActiveRunway(userId);
+        const active = await fetchActiveRunway(userId, strict);
         if (!active) return null;
 
-        const start = parseRunwayDate(active.start_date);
-        const { data: txns } = await supabase
+        const start = transactionWindowStart(active);
+        const { data: txns, error } = await supabase
             .from('transactions')
             .select('id, amount, category, created_at, currency_code, bank_account_id, merchant, description')
             .eq('user_id', userId)
             .gte('created_at', (start ?? new Date()).toISOString());
 
-        return computeRunwayState({ runway: active, transactions: (txns ?? []) as RunwayTxn[] });
-    } catch {
+        if (error) throw error;
+        const transactions = (txns ?? []) as RunwayTxn[];
+        const schedule = await fetchBillSchedule(userId);
+        const now = new Date();
+        return computeRunwayState({ runway: active, transactions, now,
+            billReserve: reserveBills(schedule, active.currency, parseRunwayDate(active.end_date)!, now, transactions) });
+    } catch (error) {
+        if (strict) throw error;
         return null;
     }
 }

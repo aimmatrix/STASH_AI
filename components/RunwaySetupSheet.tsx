@@ -1,3 +1,10 @@
+import { useAuth } from '../context/AuthContext';
+import { supabase } from '../lib/supabase';
+import { fetchBillSchedule } from '../lib/billScheduleStore';
+import { reserveBills, type BillSchedule } from '../lib/billReserves';
+import { nextFundingDate } from '../lib/plannedCashflows';
+import { deriveLiquidCash } from '../lib/safeToSpend';
+import { formatMoneyAnyCurrency } from '../constants/Currencies';
 // components/RunwaySetupSheet.tsx
 //
 // Two inputs, zero friction: "How much have you got?" and "When does it need to
@@ -67,7 +74,12 @@ interface Props {
 
 export default function RunwaySetupSheet({ visible, onClose, onSubmit }: Props) {
     const { t } = useTranslation();
-    const { currencySymbol } = useCurrency();
+    const { currencySymbol, currencyCode } = useCurrency();
+    const { user } = useAuth();
+    const [schedule, setSchedule] = useState<BillSchedule | null>(null);
+    const [loadingPlan, setLoadingPlan] = useState(false);
+    const [planError, setPlanError] = useState(false);
+    const editedDate = React.useRef(false);
 
     const [amountText, setAmountText] = useState('');
     const [chip, setChip] = useState<RunwayQuickChip>('one_week');
@@ -81,17 +93,43 @@ export default function RunwaySetupSheet({ visible, onClose, onSubmit }: Props) 
     useEffect(() => {
         if (!visible) return;
         setAmountText('');
+        editedDate.current = false;
+        setSchedule(null); setPlanError(false); setLoadingPlan(true);
         setChip('one_week');
         setEndDate(quickChipEndDate('one_week'));
         setShowPicker(false);
         setReason('');
         setError(null);
         setSaving(false);
-    }, [visible]);
+        let cancelled = false;
+        (async () => {
+            try {
+                if (!user) throw new Error('Sign in to load your plan');
+                const [bills, profile, accounts] = await Promise.all([
+                    fetchBillSchedule(user.id),
+                    supabase.from('profiles').select('manual_wallet_balance, wallet_balance').eq('id', user.id).single(),
+                    supabase.from('bank_accounts').select('account_type, balance_minor, currency, is_hidden').eq('user_id', user.id),
+                ]);
+                if (profile.error || accounts.error) throw profile.error || accounts.error;
+                if (cancelled) return;
+                setSchedule(bills);
+                const balance = deriveLiquidCash({ profile: profile.data, cashAccounts: (accounts.data ?? []).filter(a => !a.is_hidden), homeCurrency: currencyCode });
+                if (balance != null && balance > 0) setAmountText(previous => previous || String(balance));
+                const funding = nextFundingDate(bills.planned, currencyCode);
+                if (funding && !editedDate.current) {
+                    const lastSpendingDay = addDays(funding, -1);
+                    if (lastSpendingDay > startOfLocalDay(new Date())) { setEndDate(lastSpendingDay); setChip('custom'); }
+                }
+            } catch { if (!cancelled) setPlanError(true); }
+            finally { if (!cancelled) setLoadingPlan(false); }
+        })();
+        return () => { cancelled = true; };
+    }, [visible, user, currencyCode]);
 
     const amount = useMemo(() => parseMoneyInput(amountText), [amountText]);
 
     const handleChip = useCallback((next: RunwayQuickChip) => {
+        editedDate.current = true;
         void Haptics.selectionAsync().catch(() => { });
         setChip(next);
         setError(null);
@@ -104,7 +142,7 @@ export default function RunwaySetupSheet({ visible, onClose, onSubmit }: Props) 
     }, []);
 
     const handleSubmit = useCallback(async () => {
-        if (saving) return;
+        if (saving || loadingPlan || planError || !schedule) return;
         const check = validateRunwayDraft({ amount, endDate });
         if (!check.ok) {
             setError(check.error);
@@ -127,7 +165,7 @@ export default function RunwaySetupSheet({ visible, onClose, onSubmit }: Props) 
         } finally {
             setSaving(false);
         }
-    }, [amount, endDate, onClose, onSubmit, reason, saving]);
+    }, [amount, endDate, onClose, onSubmit, reason, saving, loadingPlan, planError, schedule]);
 
     const errorText = error === 'amount'
         ? t('runway_setup_error_amount')
@@ -157,7 +195,7 @@ export default function RunwaySetupSheet({ visible, onClose, onSubmit }: Props) 
                         >
                             <Text style={styles.title}>{t('runway_setup_title')}</Text>
 
-                            <Text style={styles.label}>{t('runway_setup_amount_label')}</Text>
+                            <Text style={styles.label}>Total money for this plan, before bills</Text>
                             <View style={styles.amountRow}>
                                 <Text style={styles.currency}>{currencySymbol}</Text>
                                 <TextInput
@@ -203,7 +241,7 @@ export default function RunwaySetupSheet({ visible, onClose, onSubmit }: Props) 
                                         themeVariant="dark"
                                         onChange={(_e: unknown, date?: Date) => {
                                             if (Platform.OS === 'android') setShowPicker(false);
-                                            if (date) { setEndDate(startOfLocalDay(date)); setError(null); }
+                                            if (date) { editedDate.current = true; setEndDate(startOfLocalDay(date)); setError(null); }
                                         }}
                                     />
                                     {Platform.OS === 'ios' && (
@@ -214,6 +252,13 @@ export default function RunwaySetupSheet({ visible, onClose, onSubmit }: Props) 
                                 </View>
                             )}
 
+                            {loadingPlan && <ActivityIndicator color={COLORS.emerald} />}
+                            {planError && <Text style={styles.error}>Could not load your bills and balance. Close and reopen to try again.</Text>}
+                            {schedule && (() => {
+                                const reserve = reserveBills(schedule, currencyCode, endDate).reserved;
+                                const days = Math.max(1, Math.round((endDate.getTime() - startOfLocalDay(new Date()).getTime()) / 86400000) + 1);
+                                return <Text style={styles.dateEcho}>{formatMoneyAnyCurrency(reserve, currencyCode)} reserved for bills. {formatMoneyAnyCurrency(Math.max(0, amount - reserve) / days, currencyCode)} per day for everyday spending. Your end date includes that day.</Text>;
+                            })()}
                             <Text style={styles.label}>{t('runway_setup_reason_label')}</Text>
                             <TextInput
                                 style={styles.reasonInput}
@@ -234,7 +279,7 @@ export default function RunwaySetupSheet({ visible, onClose, onSubmit }: Props) 
                             <Pressable
                                 style={[styles.primary, saving && styles.primaryDisabled]}
                                 onPress={handleSubmit}
-                                disabled={saving}
+                                disabled={saving || loadingPlan || planError || !schedule}
                                 testID="runway-setup-submit"
                             >
                                 {saving

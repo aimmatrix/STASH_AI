@@ -1,14 +1,15 @@
+import { loadActiveRunwayState } from '../../lib/runwayStore';
 import { isFeatureAvailable } from '../../lib/featureGates';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import BottomSheet from '@gorhom/bottom-sheet';
 import { useFocusEffect } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
-import { Check, ChevronDown, ChevronLeft, Flame, Lock, MapPin, Menu, Phone, Plus, RefreshCw, ScanLine, Send, Sparkles, Target, X } from 'lucide-react-native';
+import { ArrowRight, ArrowUp, Check, ChevronDown, ChevronLeft, Flame, Lock, MapPin, Menu, Phone, Plus, RefreshCw, ScanLine, Sparkles, Target, X } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ActivityIndicator, Alert, FlatList, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, View, type View as RNView } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Keyboard, KeyboardAvoidingView, Modal, Platform, StyleSheet, View, type View as RNView } from 'react-native';
 import { Pressable } from '../../components/Pressable';
 import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
@@ -18,6 +19,7 @@ import { AffordabilityCard } from '../../components/AffordabilityCard';
 import { RevealText } from '../../components/chat/RevealText';
 import { BubbleEnter } from '../../components/chat/BubbleEnter';
 import { C, RADIUS, MONO, GROUP_WINDOW_MS } from '../../components/chat/chatTokens';
+import { accent as accentTok, border as borderTok, control, radius as radiusTok, surface, text as textTok, type as typeTok, spacing } from '../../constants/designTokens';
 import { CascadeCard } from '../../components/CascadeCard';
 import { ComplaintCard } from '../../components/ComplaintCard';
 import ConversationDrawer, { Conversation } from '../../components/ConversationDrawer';
@@ -397,6 +399,7 @@ function checkinMoney(amount: number, currencyCode: string): string {
 }
 
 interface FinancialContext {
+    hasActiveRunway?: boolean;
     walletBalance: number;
     safeToSpend: number;
     trueSafeToSpend: number;
@@ -642,8 +645,6 @@ export default function Chat() {
     // The hard-block banner must NOT render until this is resolved (not null).
     const [isPro, setIsPro] = useState<boolean | null>(null);
     // Atlas Nearby — device-persisted toggle (atlas persona only, Pro-gated).
-    // lastNearbyCoordsRef caches the most recent fix for the rest of THIS
-    // session so re-sends don't re-prompt/re-fetch GPS on every message.
     const [nearbyEnabled, setNearbyEnabled] = useState(false);
     // A REF TWIN of nearbyEnabled, for the same reason as halalOnlyRef below:
     // executeSend is captured by the sendMessage useCallback (whose deps omit
@@ -653,7 +654,6 @@ export default function Chat() {
     // pin sat there lit. State stays for rendering; sends read the ref.
     const nearbyEnabledRef = useRef(false);
     const [nearbyRequesting, setNearbyRequesting] = useState(false);
-    const lastNearbyCoordsRef = useRef<NearbyCoords | null>(null);
     // Halal-only food search preference (profiles.dietary_halal). A REF, not
     // state: executeSend is captured by the sendMessage useCallback, so state
     // read there can go stale — the first search right after opting in would
@@ -783,17 +783,8 @@ export default function Chat() {
                 if (saved === 'true') {
                     setNearbyEnabled(true);
                     nearbyEnabledRef.current = true;
-                    // Warm the coord cache so the FIRST send after a cold start
-                    // isn't riding on getNearbyCoords beating its 8s cap — if it
-                    // lost that race with no cached fix, the turn went out with
-                    // no coords and Atlas answered "tap the location pin" while
-                    // the pin was already lit (goal-chat has the same warm-up).
-                    // hasLocationPermission first: never PROMPT from a mount.
-                    if (await hasLocationPermission()) {
-                        void getNearbyCoords().then((c) => {
-                            if (c) lastNearbyCoordsRef.current = c;
-                        });
-                    }
+                    // Warm the OS cache without prompting from a mount.
+                    if (await hasLocationPermission()) void getNearbyCoords();
                 }
             } catch { /* non-fatal — default off */ }
         })();
@@ -806,7 +797,7 @@ export default function Chat() {
             if (!user?.id) return;
             let cancelled = false;
             void fetchHalalPreference(user.id).then((value) => {
-                if (!cancelled) halalOnlyRef.current = value;
+                if (!cancelled && value != null) halalOnlyRef.current = value;
             });
             return () => { cancelled = true; };
         }, [user?.id]),
@@ -1246,7 +1237,8 @@ export default function Chat() {
                     // (useDashboardData) and useChatContext so Atlas can never
                     // report a different figure than the dashboard.
                     const goalReserveInputs = await loadGoalReserveInputs(user.id);
-                    const safeToSpend = deriveSafeToSpend({
+                    const activeRunway = await loadActiveRunwayState(user.id, true);
+                    const safeToSpend = activeRunway?.todaySafeToSpend ?? deriveSafeToSpend({
                         profile,
                         transactions: transactions ?? [],
                         totalLocked,
@@ -1286,7 +1278,7 @@ export default function Chat() {
                     const upcomingObsTotal = upcomingObs.reduce((sum, o) => sum + o.total_amount, 0);
 
                     // True safe-to-spend: what's left in the wallet after covering imminent bills
-                    const trueSafeToSpend = Math.max(0, walletBalance - upcomingObsTotal);
+                    const trueSafeToSpend = activeRunway?.spendableRemaining ?? Math.max(0, walletBalance - upcomingObsTotal);
 
                     // Credit-card aggregates. balance_minor here is DEBT, not cash.
                     const totalCreditLimitMinor = cards.reduce(
@@ -1522,6 +1514,7 @@ export default function Chat() {
                     );
 
                     setContext({
+                        hasActiveRunway: !!activeRunway,
                         walletBalance,
                         safeToSpend,
                         trueSafeToSpend,
@@ -2168,11 +2161,8 @@ export default function Chat() {
                 history = history.slice(1);
             }
 
-            // Atlas Nearby — fetch a fresh fix for this turn; fall back to the
-            // last-known-this-session coords if the fresh fetch fails (e.g.
-            // a transient GPS hiccup shouldn't silently drop the feature for
-            // the rest of the conversation once the user has already granted
-            // permission once this session).
+            // The location service shares pending fixes and falls back only to
+            // a recent OS fix after checking permission on every send.
             let nearbyForSend: NearbyCoords | null = null;
             // nearbyEnabledRef (not state): this closure is captured by the
             // sendMessage useCallback, so the state here can be a render stale.
@@ -2191,8 +2181,6 @@ export default function Chat() {
                     : (await getSubscriptionStatus().catch(() => ({ isPro: false }))).isPro;
                 if (proForNearby === true) {
                     nearbyForSend = await getNearbyCoords();
-                    if (!nearbyForSend) nearbyForSend = lastNearbyCoordsRef.current;
-                    else lastNearbyCoordsRef.current = nearbyForSend;
                 }
             }
 
@@ -2254,6 +2242,7 @@ export default function Chat() {
                     persona,
                     {
                         nearby: nearbyForSend,
+                        nearbyEnabled: nearbyEnabledRef.current,
                         halalOnly: halalOnlyRef.current,
                         roastMode: roastTurn,
                         roastLevel: roastLevelForTurn,
@@ -2458,7 +2447,7 @@ export default function Chat() {
                             // payday. The wallet is already NET of pot money
                             // (transfer_to_pot removes it at transfer time), so
                             // totalLocked is NOT subtracted again (audit F4).
-                            const safeToSpendDaily = context!.safeToSpend > 0
+                            const safeToSpendDaily = context!.hasActiveRunway || context!.safeToSpend > 0
                                 ? context!.safeToSpend
                                 : Math.max(
                                     0,
@@ -3173,11 +3162,12 @@ export default function Chat() {
     // "ask AI for help" habit that keeps users coming back. Tapping one arms the
     // same one-shot auto-send the ?ask= deep-link uses, so it flows through the
     // normal gated sendMessage path (free-cap + paywall handled, no raw error).
+    // Three, not five: with "Find me money" and "Roast my spending" ahead of
+    // them the list is five rows, which is what fits above the keyboard
+    // without scrolling. Every prompt is fully readable.
     const coachPromptChips = useMemo(() => [
         'What can I spend today without breaking anything?',
         'Can I afford a night out this weekend?',
-        'How much do I have to play with after my bills?',
-        'How fast could I reach a savings goal?',
         'Give me one money win I can do this week.',
     ], []);
     const handlePromptChip = useCallback((chipEn: string, index: number) => {
@@ -3215,10 +3205,13 @@ export default function Chat() {
         { label: 'Should I buy…', text: 'Should I buy ', starter: true },
         { label: 'Talk me out of…', text: 'Talk me out of spending ', starter: true },
         { label: 'I just spent…', text: 'I just spent ', starter: true },
-        { label: 'Is a night out tonight a bad idea?', text: 'Is a night out tonight a bad idea?', starter: false },
         { label: "What's my biggest money leak right now?", text: "What's my biggest money leak right now?", starter: false },
         { label: 'How am I doing this month?', text: 'How am I doing this month?', starter: false },
     ], []);
+    // Starters live in the thread body, under the opener, as a quiet list —
+    // not chips pinned to the keyboard. Same visibility rule the strip had:
+    // fresh thread, nothing in flight, nothing typed.
+    const showStarters = messages.length <= 1 && !sending && !inputText.trim();
     const handleSolonChip = useCallback((chip: { label: string; text: string; starter: boolean }, index: number) => {
         try {
             Analytics.coachEmptyPromptTapped({ chip: chip.label, position: index + 1, persona: 'solon' });
@@ -3638,20 +3631,22 @@ export default function Chat() {
         }
         if (nearbyRequesting) return;
         setNearbyRequesting(true);
+        nearbyEnabledRef.current = true;
         try {
             const coords = await getNearbyCoords();
             if (!coords) {
+                nearbyEnabledRef.current = false;
+                const permitted = await hasLocationPermission();
                 Alert.alert(
-                    translateUiString('Location access needed'),
-                    translateUiString('Turn on location for Stash in Settings to get nearby recommendations from Atlas.'),
+                    translateUiString(permitted ? 'Location unavailable' : 'Location access needed'),
+                    translateUiString(permitted ? 'Could not get your location. Please try again.' : 'Turn on location for Stash in Settings to get nearby recommendations from Atlas.'),
                 );
                 return;
             }
-            lastNearbyCoordsRef.current = coords;
             setNearbyEnabled(true);
             nearbyEnabledRef.current = true;
             try { await AsyncStorage.setItem(ATLAS_NEARBY_ENABLED_KEY, 'true'); } catch { /* non-fatal */ }
-            if (user?.id) void maybeOfferHalalPreference(user.id, () => { halalOnlyRef.current = true; });
+            if (user?.id) void maybeOfferHalalPreference(user.id, (enabled) => { halalOnlyRef.current = enabled; });
         } finally {
             setNearbyRequesting(false);
         }
@@ -4235,7 +4230,7 @@ export default function Chat() {
                         accessibilityRole="button"
                         accessibilityLabel={translateUiString('Back to chats')}
                     >
-                        <ChevronLeft size={22} color="#10B981" />
+                        <ChevronLeft size={22} color={textTok.primary} />
                     </Pressable>
                     <Pressable
                         ref={menuButtonRef}
@@ -4246,7 +4241,7 @@ export default function Chat() {
                         accessibilityRole="button"
                         accessibilityLabel={translateUiString('Open conversations menu')}
                     >
-                        <Menu size={22} color="#10B981" />
+                        <Menu size={22} color={textTok.primary} />
                     </Pressable>
                 </View>
                 <View style={styles.headerCenter} pointerEvents="box-none">
@@ -4261,8 +4256,11 @@ export default function Chat() {
                         accessibilityLabel={translateUiString('Switch assistant')}
                         testID="assistant-persona-pill"
                     >
+                        {/* The persona's colour lives in one 6pt dot; the title is
+                            plain type on the surface, not a pill. */}
+                        {persona === 'solon' ? <View style={styles.personaDot} /> : null}
                         <Text style={styles.headerTitle}>{personaMeta.name}</Text>
-                        <ChevronDown size={14} color="#10B981" strokeWidth={2.5} />
+                        <ChevronDown size={16} color={textTok.muted} strokeWidth={2} />
                     </Pressable>
                 </View>
                 <View style={[styles.headerSide, styles.headerSideRight]}>
@@ -4275,7 +4273,7 @@ export default function Chat() {
                             accessibilityRole="button"
                             accessibilityLabel={translateUiString('Start voice call with Solon')}
                         >
-                            <Phone size={20} color="#10B981" />
+                            <Phone size={20} color={textTok.primary} />
                         </Pressable>
                     )}
                     <Pressable
@@ -4286,7 +4284,7 @@ export default function Chat() {
                         accessibilityRole="button"
                         accessibilityLabel={translateUiString('Start new chat')}
                     >
-                        <Plus size={22} color="#10B981" />
+                        <Plus size={22} color={textTok.primary} />
                     </Pressable>
                 </View>
             </View>
@@ -4383,8 +4381,7 @@ export default function Chat() {
                     // otherwise the intro flashes for one frame first.
                     !sending && openerResolved ? (
                         <View style={styles.emptyState}>
-                            <Text style={styles.emptyEmoji}>{personaMeta.introEmoji}</Text>
-                            <Text style={styles.emptyTitle}>{personaMeta.introTitle}</Text>
+                            <Text style={styles.emptyTitle}>{personaMeta.name}</Text>
                             <Text style={styles.emptySubtitle}>
                                 {translateUiString(personaMeta.introSubtitle)}
                             </Text>
@@ -4392,7 +4389,69 @@ export default function Chat() {
                     ) : null
                 }
                 ListHeaderComponent={
-                    sending ? (
+                    showStarters ? (
+                        <View style={styles.starterList} testID={persona === 'solon' ? 'solon-prompt-strip' : 'atlas-prompt-strip'}>
+                            {persona === 'atlas' ? (
+                                <>
+                                    {/* Leads the list: for the no-income cohort this is
+                                        the only question that matters, and it runs a
+                                        dedicated action rather than arming the composer. */}
+                                    <Pressable
+                                        style={styles.starterRow}
+                                        onPress={handleFindMoney}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={translateUiString('Find me money')}
+                                        testID="atlas-find-money-chip"
+                                    >
+                                        <Text style={styles.starterText} numberOfLines={2}>{translateUiString('Find me money')}</Text>
+                                        <ArrowRight size={16} color={textTok.muted} />
+                                    </Pressable>
+                                    {/* Roast Me — the shareable one. Same guarded flow as
+                                        the dashboard popup (thin-data check, fresh thread,
+                                        gated auto-send). */}
+                                    <Pressable
+                                        style={styles.starterRow}
+                                        onPress={() => void handleRoast('chat_chip')}
+                                        disabled={roastPreparing}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={translateUiString('Roast my spending')}
+                                        testID="atlas-roast-chip"
+                                    >
+                                        <Text style={styles.starterText} numberOfLines={2}>{translateUiString('Roast my spending')}</Text>
+                                        <ArrowRight size={16} color={textTok.muted} />
+                                    </Pressable>
+                                    {coachPromptChips.map((chip, i) => (
+                                        <Pressable
+                                            key={i}
+                                            style={styles.starterRow}
+                                            onPress={() => handlePromptChip(chip, i)}
+                                            accessibilityRole="button"
+                                            accessibilityLabel={translateUiString(chip)}
+                                        >
+                                            <Text style={styles.starterText} numberOfLines={2}>{translateUiString(chip)}</Text>
+                                            <ArrowRight size={16} color={textTok.muted} />
+                                        </Pressable>
+                                    ))}
+                                </>
+                            ) : (
+                                /* Solon's starters ("Should I buy…") hand over the
+                                   keyboard mid-sentence; the complete questions auto-send. */
+                                solonPromptChips.map((chip, i) => (
+                                    <Pressable
+                                        key={chip.label}
+                                        style={styles.starterRow}
+                                        onPress={() => handleSolonChip(chip, i)}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={translateUiString(chip.label)}
+                                        testID={`solon-chip-${i}`}
+                                    >
+                                        <Text style={styles.starterText} numberOfLines={2}>{translateUiString(chip.label)}</Text>
+                                        <ArrowRight size={16} color={textTok.muted} />
+                                    </Pressable>
+                                ))
+                            )}
+                        </View>
+                    ) : sending ? (
                         <View style={styles.typingIndicator} testID="assistant-typing-indicator">
                             {/* The waiting state is the reply bubble at its smallest: same
                                 surface, same hairline, same bottom-left tail. It used to be a
@@ -4428,95 +4487,6 @@ export default function Chat() {
                         {fillTemplate("{n} of 5 free chats left today", { '{n}': String(atlasRemaining) })}
                     </Text>
                 </Pressable>
-            )}
-
-            {/* "Ask your coach" suggested prompts — the persistent "ask AI for help"
-                habit. Shown above the composer on a fresh Atlas thread (only the
-                opener message) so it's always one tap to a useful answer. */}
-            {persona === 'atlas' && messages.length <= 1 && !sending && !inputText.trim() && (
-                <View style={styles.promptStrip}>
-                    <Text style={styles.promptHeading}>{translateUiString('Ask me anything about your money')}</Text>
-                    <ScrollView
-                        horizontal
-                        showsHorizontalScrollIndicator={false}
-                        keyboardShouldPersistTaps="handled"
-                        contentContainerStyle={styles.promptRow}
-                    >
-                        {/* Leads the strip: for the no-income cohort this is the
-                            only question that matters, and it runs a dedicated
-                            action rather than arming the composer. */}
-                        <Pressable
-                            style={[styles.promptChip, styles.findMoneyChip]}
-                            onPress={handleFindMoney}
-                            accessibilityRole="button"
-                            accessibilityLabel={translateUiString('Find me money')}
-                            testID="atlas-find-money-chip"
-                        >
-                            <Text style={[styles.promptChipText, styles.findMoneyChipText]} numberOfLines={1}>
-                                {`💰 ${translateUiString('Find me money')}`}
-                            </Text>
-                        </Pressable>
-                        {/* Roast Me — the shareable one. Runs the same guarded
-                            flow as the dashboard popup (thin-data check, fresh
-                            thread, gated auto-send). */}
-                        <Pressable
-                            style={[styles.promptChip, styles.roastChip]}
-                            onPress={() => void handleRoast('chat_chip')}
-                            disabled={roastPreparing}
-                            accessibilityRole="button"
-                            accessibilityLabel={translateUiString('Roast my spending')}
-                            testID="atlas-roast-chip"
-                        >
-                            <Text style={[styles.promptChipText, styles.roastChipText]} numberOfLines={1}>
-                                {`🔥 ${translateUiString('Roast my spending')}`}
-                            </Text>
-                        </Pressable>
-                        {coachPromptChips.map((chip, i) => (
-                            <Pressable
-                                key={i}
-                                style={styles.promptChip}
-                                onPress={() => handlePromptChip(chip, i)}
-                                accessibilityRole="button"
-                                accessibilityLabel={translateUiString(chip)}
-                            >
-                                <Text style={styles.promptChipText} numberOfLines={1}>{translateUiString(chip)}</Text>
-                            </Pressable>
-                        ))}
-                    </ScrollView>
-                </View>
-            )}
-
-            {/* Solon's strip — same slot, same visibility rule as Atlas's.
-                Starter chips (ellipsis) hand over the keyboard mid-sentence;
-                the rest auto-send. Hidden the moment the user starts typing. */}
-            {persona === 'solon' && messages.length <= 1 && !sending && !inputText.trim() && (
-                <View style={styles.promptStrip} testID="solon-prompt-strip">
-                    <Text style={styles.promptHeading}>{translateUiString('Run a spend past Solon')}</Text>
-                    <ScrollView
-                        horizontal
-                        showsHorizontalScrollIndicator={false}
-                        keyboardShouldPersistTaps="handled"
-                        contentContainerStyle={styles.promptRow}
-                    >
-                        {solonPromptChips.map((chip, i) => (
-                            <Pressable
-                                key={chip.label}
-                                style={[styles.promptChip, chip.starter && styles.solonStarterChip]}
-                                onPress={() => handleSolonChip(chip, i)}
-                                accessibilityRole="button"
-                                accessibilityLabel={translateUiString(chip.label)}
-                                testID={`solon-chip-${i}`}
-                            >
-                                <Text
-                                    style={[styles.promptChipText, chip.starter && styles.solonStarterChipText]}
-                                    numberOfLines={1}
-                                >
-                                    {translateUiString(chip.label)}
-                                </Text>
-                            </Pressable>
-                        ))}
-                    </ScrollView>
-                </View>
             )}
 
             {/* Check-in interview — the "or snap a photo of your receipt" half
@@ -4588,16 +4558,14 @@ export default function Chat() {
                 composer here would have Atlas ask a question and then refuse to
                 let the user answer it — with "Upgrade to Pro to keep chatting"
                 sitting under a question they never asked for. */}
-            <View style={[styles.inputContainer, { paddingBottom: Math.max(insets.bottom, 10) + 16 }]}>
+            <View style={[styles.inputContainer, { paddingBottom: Math.max(insets.bottom, 10) + 8 }]}>
+            <View style={[styles.composerField, persona !== 'atlas' && styles.composerFieldNoPin, quotaLocked && styles.composerFieldLocked]}>
                 {/* Atlas Nearby toggle — atlas persona only. Pro users toggle
                     live-location on/off; free users see a locked pin that opens
                     the paywall. Never shown for solon/voice. */}
                 {persona === 'atlas' && (
                     <Pressable
-                        style={[
-                            styles.nearbyToggle,
-                            isPro === true && nearbyEnabled && styles.nearbyToggleActive,
-                        ]}
+                        style={styles.nearbyToggle}
                         onPress={handleNearbyTogglePress}
                         disabled={nearbyRequesting}
                         accessibilityRole="button"
@@ -4608,11 +4576,11 @@ export default function Chat() {
                         )}
                     >
                         {nearbyRequesting ? (
-                            <ActivityIndicator size="small" color="#6B7280" />
+                            <ActivityIndicator size="small" color={textTok.muted} />
                         ) : (
                             <MapPin
                                 size={20}
-                                color={isPro === true && nearbyEnabled ? '#10B981' : '#6B7280'}
+                                color={isPro === true && nearbyEnabled ? accentTok.base : textTok.muted}
                                 strokeWidth={2}
                             />
                         )}
@@ -4633,7 +4601,7 @@ export default function Chat() {
                     ref={composerRef}
                     style={[styles.input, quotaLocked && styles.inputLocked]}
                     placeholder={translateUiString(quotaLocked ? "Upgrade to Pro to keep chatting →" : persona === 'solon' ? "Ask Solon..." : "Ask Atlas...")}
-                    placeholderTextColor={quotaLocked ? "#EF4444" : "#6B7280"}
+                    placeholderTextColor={quotaLocked ? C.danger : textTok.muted}
                     value={inputText}
                     onChangeText={setInputText}
                     multiline
@@ -4670,21 +4638,22 @@ export default function Chat() {
                         />
                     ) : (
                         <Pressable
-                            style={[styles.sendButton, (!inputText.trim() || sending || !context) && styles.sendButtonDisabled]}
+                            style={[styles.sendButton, (!inputText.trim() || sending || nearbyRequesting || !context) && styles.sendButtonDisabled]}
                             onPress={sendMessage}
-                            disabled={!inputText.trim() || sending || !context}
+                            disabled={!inputText.trim() || sending || nearbyRequesting || !context}
                             accessible={true}
                             accessibilityRole="button"
                             accessibilityLabel="Send message"
                         >
                             {sending ? (
-                                <ActivityIndicator size="small" color="#000000" />
+                                <ActivityIndicator size="small" color={accentTok.onAccent} />
                             ) : (
-                                <Send size={18} color="#000000" strokeWidth={2.5} />
+                                <ArrowUp size={18} color={accentTok.onAccent} strokeWidth={2.5} />
                             )}
                         </Pressable>
                     )}
                 </View>
+            </View>
             </View>
 
 
@@ -4909,7 +4878,7 @@ const SOLO_THINKING_TINT = { accent: C.mintDim, glow: 'rgba(52,211,153,0.55)' };
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: C.bg,
+        backgroundColor: surface.screen,
     },
     usageWarningBanner: {
         backgroundColor: 'rgba(251, 191, 36, 0.12)',
@@ -4972,14 +4941,14 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
     },
+    // No bar: the header sits on the same surface as the thread. Nothing
+    // separates it from the messages except the space it takes.
     header: {
         flexDirection: 'row',
         alignItems: 'center',
         paddingHorizontal: 12,
         paddingBottom: 12,
-        backgroundColor: '#1F2937',
-        borderBottomWidth: 1,
-        borderBottomColor: '#222222',
+        backgroundColor: surface.screen,
         zIndex: 10,
         minHeight: 52,
     },
@@ -5004,16 +4973,19 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
     },
+    // Plain type, not a pill — the persona switch is the small chevron.
     headerTitlePill: {
-        backgroundColor: 'rgba(16,185,129,0.12)',
-        borderRadius: 20,
-        paddingHorizontal: 16,
-        paddingVertical: 7,
-        borderWidth: 1,
-        borderColor: 'rgba(16,185,129,0.25)',
+        minHeight: 36,
+        paddingHorizontal: 8,
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 5,
+        gap: 6,
+    },
+    personaDot: {
+        width: 6,
+        height: 6,
+        borderRadius: 3,
+        backgroundColor: C.solonAccent,
     },
     personaMenuLayer: {
         zIndex: 100,
@@ -5065,12 +5037,12 @@ const styles = StyleSheet.create({
         marginTop: 1,
     },
     headerTitle: {
-        fontSize: 15,
+        fontSize: 17,
         fontWeight: '700',
-        color: '#10B981',
+        color: textTok.primary,
         fontFamily: 'Inter_700Bold',
-        letterSpacing: 0.2,
-        lineHeight: 19,
+        letterSpacing: -0.2,
+        lineHeight: 22,
     },
     messageListFlex: {
         flex: 1,
@@ -5113,15 +5085,15 @@ const styles = StyleSheet.create({
         maxWidth: '86%'
     },
     userBubble: {
-        backgroundColor: C.userBubble,
+        backgroundColor: accentTok.base,
         maxWidth: '82%',
     },
+    // Only the user gets a bubble. Atlas speaks in plain text on the surface —
+    // one loud thing on screen (your message), everything else is quiet.
     atlasBubble: {
-        // Was #222222 — a pure neutral grey sitting on a blue-tinted screen, so
-        // it read as a block stuck on top rather than part of the surface.
-        backgroundColor: C.aiBubble,
-        borderWidth: 1,
-        borderColor: C.hairline,
+        backgroundColor: 'transparent',
+        paddingHorizontal: 0,
+        paddingVertical: 4,
     },
     /** Only the last bubble of a run grows a tail. */
     tailUser: {
@@ -5131,13 +5103,13 @@ const styles = StyleSheet.create({
         borderBottomLeftRadius: RADIUS.tail,
     },
     userText: {
-        color: '#000000',
+        color: accentTok.onAccent,
         fontSize: 16,
         lineHeight: 24,
         fontFamily: 'Inter_400Regular',
     },
     atlasText: {
-        color: C.onOther,
+        color: textTok.primary,
         fontSize: 16,
         lineHeight: ATLAS_LINE_HEIGHT,
         fontFamily: 'Inter_400Regular',
@@ -5145,53 +5117,66 @@ const styles = StyleSheet.create({
     // Keep read-aloud beside the reply instead of stacking a 36pt control
     // inside it. A one-line Atlas answer now occupies the same visual height as
     // a one-line user message while the voice action stays discoverable.
+    // Read-aloud sits under the reply as a bare glyph, not beside it in a ring.
     atlasReplyRow: {
-        flexDirection: 'row',
-        alignItems: 'flex-end',
+        flexDirection: 'column',
+        alignItems: 'flex-start',
         width: '100%',
+        gap: 2,
     },
+    // Sits directly above the starter list (the list is the inverted list's
+    // header, so it renders at the visual bottom of the thread).
     emptyState: {
         flex: 1,
-        alignItems: 'center',
-        justifyContent: 'center',
-        paddingVertical: 60,
+        alignItems: 'flex-start',
+        justifyContent: 'flex-end',
+        paddingHorizontal: spacing.screenH - 16,
+        paddingTop: 40,
+        paddingBottom: spacing.subtitleToForm - 20,
+        gap: spacing.titleToSubtitle,
         transform: [{ scaleY: -1 }], // Counteract inverted FlatList
     },
-    emptyEmoji: {
-        fontSize: 48,
-        marginBottom: 16,
-    },
     emptyTitle: {
-        fontSize: 24,
-        fontWeight: '700',
-        color: '#FFFFFF',
-        marginBottom: 8,
+        ...typeTok.display,
+        color: textTok.primary,
         fontFamily: 'Inter_700Bold',
     },
     emptySubtitle: {
-        fontSize: 15,
-        color: '#9CA3AF',
-        textAlign: 'center',
+        ...typeTok.body,
+        color: textTok.secondary,
         fontFamily: 'Inter_400Regular',
-        lineHeight: 22,
-        paddingHorizontal: 24,
+    },
+    // Starter prompts: a vertical list of quiet rows in the body. Every prompt
+    // is readable, nothing crowds the keyboard.
+    starterList: {
+        paddingHorizontal: spacing.screenH - 16,
+        paddingTop: 20,
+        paddingBottom: 8,
+        gap: 10,
+    },
+    starterRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 12,
+        minHeight: control.height,
+        paddingVertical: 14,
+        paddingHorizontal: 16,
+        borderRadius: radiusTok.control,
+        backgroundColor: surface.card,
+        borderWidth: 1,
+        borderColor: borderTok.hairline,
+    },
+    starterText: {
+        ...typeTok.body,
+        flex: 1,
+        color: textTok.primary,
+        fontFamily: 'Inter_400Regular',
     },
     promptStrip: {
         paddingTop: 10,
         paddingBottom: 8,
         gap: 10,
-    },
-    promptHeading: {
-        fontSize: 12,
-        color: '#6B7280',
-        paddingHorizontal: 16,
-        fontFamily: 'Inter_600SemiBold',
-        lineHeight: 16,
-    },
-    promptRow: {
-        paddingHorizontal: 16,
-        gap: 8,
-        alignItems: 'center',
     },
     promptChip: {
         borderWidth: 1,
@@ -5207,25 +5192,11 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_600SemiBold',
         lineHeight: 16,
     },
-    findMoneyChip: {
-        backgroundColor: 'rgba(245,158,11,0.14)',
-        borderColor: 'rgba(245,158,11,0.42)',
-    },
-    findMoneyChipText: {
-        color: '#F59E0B',
-        fontFamily: 'Inter_700Bold',
-    },
-    roastChip: {
-        backgroundColor: 'rgba(239,68,68,0.14)',
-        borderColor: 'rgba(239,68,68,0.45)',
-    },
-    roastChipText: {
-        color: '#EF4444',
-        fontFamily: 'Inter_700Bold',
-    },
     // A failed AI turn: the same bubble with a thin error border and a retry
     // row — the whole bubble is the tap target.
     retryBubble: {
+        paddingVertical: 10,
+        paddingHorizontal: 14,
         borderColor: ERROR_BORDER,
         borderWidth: 1,
     },
@@ -5242,14 +5213,6 @@ const styles = StyleSheet.create({
     },
     // Solon's starter chips — amber, the persona's colour, so they read as
     // "Solon's" against the green question chips they sit beside.
-    solonStarterChip: {
-        backgroundColor: 'rgba(251,191,36,0.12)',
-        borderColor: 'rgba(251,191,36,0.42)',
-    },
-    solonStarterChipText: {
-        color: '#FBBF24',
-        fontFamily: 'Inter_700Bold',
-    },
     // ── Atlas check-ins ───────────────────────────────────────────────────────
     checkinChipRow: {
         flexDirection: 'row',
@@ -5332,18 +5295,13 @@ const styles = StyleSheet.create({
         paddingVertical: 12,
         alignItems: 'flex-start',
     },
+    // Bare, like the reply it becomes: dots and a label on the surface.
     thinkingBubble: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 9,
-        paddingVertical: 10,
-        paddingHorizontal: 14,
+        paddingVertical: 4,
         maxWidth: '86%',
-        backgroundColor: C.aiBubble,
-        borderWidth: 1,
-        borderColor: C.hairline,
-        borderRadius: RADIUS.bubble,
-        borderBottomLeftRadius: RADIUS.tail,
     },
     typingText: {
         fontSize: 13,
@@ -5351,54 +5309,60 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_400Regular',
         flexShrink: 1,
     },
+    // One field. No strip behind it: the composer is part of the surface.
     inputContainer: {
-        flexDirection: 'row',
-        alignItems: 'center',
         paddingHorizontal: 16,
-        paddingTop: 12,
-        gap: 10,
-        backgroundColor: '#1F2937',
-        borderTopWidth: 1,
-        borderTopColor: '#222222',
+        paddingTop: 8,
+        backgroundColor: surface.screen,
         overflow: 'visible',
+    },
+    // Location and mic live INSIDE the field; send replaces mic when there is
+    // text. 52pt tall like every other control in the app.
+    composerField: {
+        flexDirection: 'row',
+        alignItems: 'flex-end',
+        minHeight: control.height,
+        borderRadius: control.height / 2,
+        backgroundColor: surface.card,
+        borderWidth: 1,
+        borderColor: borderTok.hairline,
+        paddingLeft: 4,
+        paddingRight: 4,
+        overflow: 'visible',
+    },
+    // Solon has no location pin, so the text takes the pin's inset instead.
+    composerFieldNoPin: {
+        paddingLeft: 12,
+    },
+    composerFieldLocked: {
+        borderColor: C.danger,
     },
     input: {
         flex: 1,
-        minHeight: 48,
-        backgroundColor: '#111827',
-        borderRadius: 24,
-        paddingHorizontal: 16,
-        paddingVertical: Platform.OS === 'ios' ? 12 : 10,
+        minHeight: control.height - 2,
+        backgroundColor: 'transparent',
+        paddingHorizontal: 8,
+        paddingVertical: Platform.OS === 'ios' ? 14 : 12,
         maxHeight: 100,
-        color: '#FFFFFF',
+        color: textTok.primary,
         fontSize: 16,
         lineHeight: 22,
         fontFamily: 'Inter_400Regular',
-        borderWidth: 1,
-        borderColor: '#333333',
     },
     composerAction: {
-        width: 48,
-        height: 48,
+        width: 44,
+        height: control.height - 2,
         alignItems: 'center',
         justifyContent: 'center',
         flexShrink: 0,
         overflow: 'visible',
     },
     nearbyToggle: {
-        width: 48,
-        height: 48,
-        borderRadius: 24,
-        backgroundColor: '#111827',
-        borderWidth: 1,
-        borderColor: '#333333',
+        width: 44,
+        height: control.height - 2,
         alignItems: 'center',
         justifyContent: 'center',
         flexShrink: 0,
-    },
-    nearbyToggleActive: {
-        backgroundColor: '#132A22',
-        borderColor: '#10B981',
     },
     nearbyLockBadge: {
         position: 'absolute',
@@ -5412,15 +5376,15 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
     },
     sendButton: {
-        width: 48,
-        height: 48,
-        borderRadius: 24,
-        backgroundColor: '#10B981',
+        width: 36,
+        height: 36,
+        borderRadius: 18,
+        backgroundColor: accentTok.base,
         alignItems: 'center',
         justifyContent: 'center',
     },
     sendButtonDisabled: {
-        backgroundColor: '#222222',
+        backgroundColor: surface.track,
         opacity: 0.5,
     },
 
@@ -5439,10 +5403,7 @@ const styles = StyleSheet.create({
         lineHeight: 18,
     },
     inputLocked: {
-        backgroundColor: 'rgba(239, 68, 68, 0.05)',
-        borderWidth: 1,
-        borderColor: 'rgba(239, 68, 68, 0.20)',
-        color: '#EF4444',
+        color: C.danger,
     },
     // Roast tail CTAs — wrap so long translations (de/nl/tr run ~30% longer
     // than English) drop to a second row instead of squashing.

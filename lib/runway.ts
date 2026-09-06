@@ -302,6 +302,12 @@ export function countsTowardRunway(txn: RunwayTxn, currency: string): boolean {
     return true;
 }
 
+export function transactionWindowStart(runway: RunwayRecord): Date | null {
+    const start = parseRunwayDate(runway.start_date);
+    const created = runway.created_at ? new Date(runway.created_at) : null;
+    return start && created && !Number.isNaN(created.getTime()) && toRunwayDate(created) === runway.start_date ? created : start;
+}
+
 function inWindow(txn: RunwayTxn, from: Date, untilExclusive: Date): boolean {
     const when = new Date(txn.created_at as string);
     if (Number.isNaN(when.getTime())) return false;
@@ -319,7 +325,7 @@ export function sumRunwaySpend(
     runway: RunwayRecord,
     now: Date = new Date(),
 ): number {
-    const start = parseRunwayDate(runway.start_date);
+    const start = transactionWindowStart(runway);
     const end = parseRunwayDate(runway.end_date);
     if (!start || !end) return 0;
     const today = startOfLocalDay(now);
@@ -343,10 +349,12 @@ export function sumRunwaySpendToday(
 ): number {
     const end = parseRunwayDate(runway.end_date);
     const today = startOfLocalDay(now);
+    const start = transactionWindowStart(runway);
+    const from = start && start > today ? start : today;
     if (!end || today > end) return 0;
     return roundMoney(
         (txns ?? [])
-            .filter(t => countsTowardRunway(t, runway.currency) && inWindow(t, today, addDays(today, 1)))
+            .filter(t => countsTowardRunway(t, runway.currency) && inWindow(t, from, addDays(today, 1)))
             .reduce((sum, t) => sum + Math.abs(num(t.amount)), 0),
         runway.currency,
     );
@@ -379,7 +387,7 @@ export function findUnclaimedIncome(
     handledIds: ReadonlySet<string>,
     now: Date = new Date(),
 ): RunwayTxn[] {
-    const start = parseRunwayDate(runway.start_date);
+    const start = transactionWindowStart(runway);
     const end = parseRunwayDate(runway.end_date);
     if (!start || !end) return [];
     const today = startOfLocalDay(now);
@@ -408,6 +416,7 @@ export interface RunwayStateInput {
     runway: RunwayRecord;
     /** Any transaction set covering at least [start_date, now]. Filtered here. */
     transactions?: RunwayTxn[] | null;
+    billReserve?: { reserved: number; paidToday: number };
     /** Pass explicitly in tests for determinism. */
     now?: Date;
 }
@@ -428,6 +437,8 @@ export interface RunwayState {
     spentToday: number;
     /** available − spent. May be negative (see remainingAmount). */
     remaining: number;
+    reservedForBills: number;
+    spendableRemaining: number;
     /**
      * The full start-of-day allowance today's spending drains against —
      * (remaining before today's spend) ÷ daysLeft. Stable through the day, so
@@ -473,15 +484,18 @@ export function computeRunwayState(input: RunwayStateInput): RunwayState {
     const spent = sumRunwaySpend(txns, runway, now);
     const spentToday = sumRunwaySpendToday(txns, runway, now);
     const remaining = roundMoney(available - spent, currency);
+    const reservedForBills = Math.max(0, input.billReserve?.reserved ?? 0);
+    const spendableRemaining = roundMoney(remaining - reservedForBills, currency);
+    const everydaySpentToday = Math.max(0, spentToday - (input.billReserve?.paidToday ?? 0));
 
     // Start-of-day remaining: add today's spend back so the allowance is fixed
     // for the day and today's purchases visibly eat into it.
-    const startOfDayRemaining = roundMoney(remaining + spentToday, currency);
+    const startOfDayRemaining = roundMoney(spendableRemaining + everydaySpentToday, currency);
     const dailyAllowance = dailySafeToSpend(startOfDayRemaining, daysLeft, currency);
-    const todaySafeToSpend = Math.max(0, roundMoney(dailyAllowance - spentToday, currency));
+    const todaySafeToSpend = Math.max(0, roundMoney(dailyAllowance - everydaySpentToday, currency));
 
     // Tomorrow: what's actually left, over one fewer day.
-    const tomorrowAllowance = dailySafeToSpend(remaining, daysLeft - 1, currency);
+    const tomorrowAllowance = dailySafeToSpend(spendableRemaining, daysLeft - 1, currency);
 
     const { status: pace, delta: paceDelta } = paceStatus({
         available,
@@ -504,6 +518,8 @@ export function computeRunwayState(input: RunwayStateInput): RunwayState {
         spent,
         spentToday,
         remaining,
+        reservedForBills,
+        spendableRemaining,
         dailyAllowance,
         todaySafeToSpend,
         tomorrowAllowance,
@@ -660,6 +676,7 @@ export function runwayAiContextLine(state: RunwayState | null | undefined): stri
         `${c} ${state.remaining.toFixed(2)} remaining`,
         `today's safe-to-spend ${c} ${state.todaySafeToSpend.toFixed(2)}`,
         state.runway.reason ? `their reason: "${state.runway.reason}"` : null,
+        `Bills reserved: ${state.reservedForBills}. Everyday money remaining: ${state.spendableRemaining}. Do not recommend spending reserved bill money.`,
         'Weigh any purchase against that daily number, never against a salary or payday.',
     ].filter(Boolean).join('; ');
 }

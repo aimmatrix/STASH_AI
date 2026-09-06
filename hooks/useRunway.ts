@@ -1,3 +1,5 @@
+import { fetchBillSchedule } from '../lib/billScheduleStore';
+import { reserveBills, type BillSchedule } from '../lib/billReserves';
 // hooks/useRunway.ts
 //
 // Binds the pure runway math (lib/runway.ts) to the user's data. One hook, used
@@ -24,6 +26,7 @@ import {
     dayMoneyRanOut,
     findUnclaimedIncome,
     parseRunwayDate,
+    transactionWindowStart,
     tighterPerDaySuggestion,
     toRunwayDate,
     type RunwayOutcome,
@@ -69,6 +72,7 @@ export interface UseRunway {
      */
     transactions: RunwayTxn[];
     loading: boolean;
+    error: string | null;
     /** Income that landed mid-stretch and hasn't been offered as a top-up yet. */
     pendingTopup: RunwayTxn | null;
     /** Set once when a runway ends; clear it with `dismissFinale`. */
@@ -90,6 +94,8 @@ export function useRunway(userId: string | null | undefined, currencyCode: strin
     const [declinedIds, setDeclinedIds] = useState<ReadonlySet<string>>(() => new Set());
     const [finale, setFinale] = useState<RunwayFinale | null>(null);
     const [loading, setLoading] = useState(true);
+    const [error, setError] = useState<string | null>(null);
+    const [schedule, setSchedule] = useState<BillSchedule | null>(null);
 
     // Guards a slow load from applying over a newer one (userId change, refresh).
     const genRef = useRef(0);
@@ -106,10 +112,12 @@ export function useRunway(userId: string | null | undefined, currencyCode: strin
         }
         setLoading(true);
         try {
-            const active = await fetchActiveRunway(userId);
+            const active = await fetchActiveRunway(userId, true);
             if (gen !== genRef.current) return;
 
             if (!active) {
+                setError(null);
+                setSchedule(null);
                 setRunway(null);
                 setTransactions(EMPTY_TXNS);
                 return;
@@ -117,8 +125,8 @@ export function useRunway(userId: string | null | undefined, currencyCode: strin
 
             // Only rows inside the runway window are ever needed, so the query is
             // bounded by start_date rather than pulling the user's whole history.
-            const start = parseRunwayDate(active.start_date) ?? new Date();
-            const { data: txnRows } = await supabase
+            const start = transactionWindowStart(active) ?? new Date();
+            const { data: txnRows, error: txnError } = await supabase
                 .from('transactions')
                 // currency_code + bank_account_id let the shared filter drop
                 // foreign-currency LINKED rows, exactly as safe-to-spend does.
@@ -129,12 +137,15 @@ export function useRunway(userId: string | null | undefined, currencyCode: strin
 
             if (gen !== genRef.current) return;
 
+            if (txnError) throw txnError;
+            const bills = await fetchBillSchedule(userId);
+            if (gen !== genRef.current) return;
             const txns = (txnRows ?? []) as RunwayTxn[];
             const declined = await getDeclinedTopupIds(userId, active.id);
             if (gen !== genRef.current) return;
 
             const now = new Date();
-            const computed = computeRunwayState({ runway: active, transactions: txns, now });
+            const computed = computeRunwayState({ runway: active, transactions: txns, now, billReserve: reserveBills(bills, active.currency, parseRunwayDate(active.end_date)!, now, txns) });
 
             // Lazy end-of-runway resolution — the end date may have passed while
             // the app was closed, so this is the only place it can happen.
@@ -168,10 +179,13 @@ export function useRunway(userId: string | null | undefined, currencyCode: strin
                 }
             }
 
+            setSchedule(bills);
+            setError(null);
             setRunway(active);
             setTransactions(txns);
             setDeclinedIds(declined);
         } catch (err) {
+            if (gen === genRef.current) setError('Could not update your bills and spending. Refresh before using this estimate.');
             console.warn('[runway] load failed:', err);
         } finally {
             if (gen === genRef.current) setLoading(false);
@@ -179,12 +193,14 @@ export function useRunway(userId: string | null | undefined, currencyCode: strin
     }, [userId]);
 
     useEffect(() => {
+        setRunway(null); setTransactions(EMPTY_TXNS); setSchedule(null); setError(null);
         void load();
     }, [load]);
 
     const state = useMemo(
-        () => (runway ? computeRunwayState({ runway, transactions }) : null),
-        [runway, transactions],
+        () => (runway && schedule && !error ? computeRunwayState({ runway, transactions,
+            billReserve: reserveBills(schedule, runway.currency, parseRunwayDate(runway.end_date)!, new Date(), transactions) }) : null),
+        [runway, transactions, schedule, error],
     );
 
     const pendingTopup = useMemo(() => {
@@ -232,8 +248,9 @@ export function useRunway(userId: string | null | undefined, currencyCode: strin
         const updated = await updateRunwayEndDate(runway.id, endDate);
         if (!updated) return false;
         setRunway(updated);
+        await load();
         return true;
-    }, [runway]);
+    }, [runway, load]);
 
     const abandon = useCallback(async () => {
         if (!runway) return false;
@@ -255,6 +272,7 @@ export function useRunway(userId: string | null | undefined, currencyCode: strin
         state,
         transactions,
         loading,
+        error,
         pendingTopup,
         finale,
         refresh: load,

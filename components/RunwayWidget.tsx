@@ -44,6 +44,7 @@ const COLORS = {
 
 interface Props {
     userId: string;
+    onStateChange?: (value: { userId: string; state: RunwayState | null; error: string | null }) => void;
 }
 
 /** Ring colour tracks pace, not progress — green while the plan is holding. */
@@ -53,7 +54,7 @@ function ringColor(state: RunwayState): string {
     return COLORS.emerald;
 }
 
-export default function RunwayWidget({ userId }: Props) {
+export default function RunwayWidget({ userId, onStateChange }: Props) {
     const { t } = useTranslation();
     const router = useRouter();
     const { currencyCode, conversionVersion } = useCurrency();
@@ -62,6 +63,8 @@ export default function RunwayWidget({ userId }: Props) {
     const [setupOpen, setSetupOpen] = useState(false);
 
     const { state, loading, pendingTopup, finale } = runway;
+
+    useEffect(() => { onStateChange?.({ userId, state, error: runway.error }); }, [onStateChange, userId, state, runway.error]);
 
     // The dashboard stays mounted while the user starts, tops up or abandons a
     // runway on app/runway.tsx or from the spending tab, so a mount-only fetch
@@ -133,6 +136,28 @@ export default function RunwayWidget({ userId }: Props) {
     // Nothing at all while the first load runs — an empty-state flash followed by
     // a populated card reads as a bug.
     if (loading && !state) return null;
+    // ─── Error state ─────────────────────────────────────────────────────────
+    // The load failed (bills, planned cashflows or transactions), so no number
+    // here can be trusted — same card shell as the empty state, one retry.
+    if (runway.error) {
+        return (
+            <View style={styles.card} testID="runway-widget-error">
+                <View style={styles.header}>
+                    <Timer size={18} color={COLORS.amber} />
+                    <Text style={styles.title}>{t('runway_hero_title')}</Text>
+                </View>
+                <Text style={styles.body}>{t('runway_error_body')}</Text>
+                <Pressable
+                    style={styles.cta}
+                    onPress={() => void runway.refresh()}
+                    accessibilityRole="button"
+                    testID="runway-error-retry"
+                >
+                    <Text style={styles.ctaText}>{t('runway_error_retry')}</Text>
+                </Pressable>
+            </View>
+        );
+    }
 
     // ─── Empty state ─────────────────────────────────────────────────────────
     if (!state) {
@@ -262,6 +287,9 @@ export default function RunwayWidget({ userId }: Props) {
                     />
                 </View>
 
+                <Text style={styles.remaining}>
+                    {fillTemplate(t('runway_reserved_line'), { amount: money(state.reservedForBills), days: String(state.daysLeft) })}
+                </Text>
                 <Text style={[styles.pace, state.pace === 'behind' && styles.paceWarn]}>{paceLine}</Text>
             </Pressable>
 

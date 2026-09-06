@@ -6,7 +6,7 @@
 // hook — but the history and leak analysis are the Pro upsell.
 
 import DateTimePicker from '@react-native-community/datetimepicker';
-import { Stack, useRouter } from 'expo-router';
+import { Stack, useRouter, useLocalSearchParams, useFocusEffect, type Href } from 'expo-router';
 import { ArrowLeft, Timer } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, View } from 'react-native';
@@ -53,6 +53,7 @@ const BAR_MAX_HEIGHT = 64;
 export default function RunwayScreen() {
     const { t } = useTranslation();
     const router = useRouter();
+    const params = useLocalSearchParams<{ amount?: string; setup?: string }>();
     const { user } = useAuth();
     const { currencyCode } = useCurrency();
     const { incomeMode } = useIncomeMode();
@@ -60,7 +61,8 @@ export default function RunwayScreen() {
     const { state, loading, finale } = runway;
 
     const [showPicker, setShowPicker] = useState(false);
-    const [setupOpen, setSetupOpen] = useState(false);
+    const [setupOpen, setSetupOpen] = useState(params.setup === '1' || !!params.amount);
+    useFocusEffect(useCallback(() => { void runway.refresh(); }, [runway.refresh]));
     const [history, setHistory] = useState<RunwayRecord[]>([]);
 
     useEffect(() => {
@@ -181,7 +183,13 @@ export default function RunwayScreen() {
             {header}
 
             <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-                {loading && !state ? (
+                <Pressable onPress={() => router.push('/money-plan' as Href)} accessibilityRole="button"><Text style={{ color: COLORS.emerald, paddingVertical: 12 }}>Edit funding dates and rent instalments</Text></Pressable>
+                {state && <View style={styles.card}>
+                    <Text style={styles.muted}>{money(state.reservedForBills)} reserved for bills · {money(Math.max(0, state.spendableRemaining))} for everyday spending</Text>
+                    <Text style={styles.muted}>{money(state.todaySafeToSpend * Math.min(7, state.daysLeft))} at today's allowance for the next {Math.min(7, state.daysLeft)} days</Text>
+                    {state.spendableRemaining < 0 && <Pressable onPress={() => router.push('/student-support' as Href)} accessibilityRole="button"><Text style={{ color: COLORS.amber }}>Get help with the funding gap</Text></Pressable>}
+                </View>}
+                {runway.error ? <View style={styles.card}><Text style={styles.muted}>{runway.error}</Text><Pressable accessibilityRole="button" onPress={() => void runway.refresh()}><Text style={{ color: COLORS.emerald, paddingVertical: 12 }}>Try again</Text></Pressable></View> : loading && !state ? (
                     <ActivityIndicator style={styles.loader} color={COLORS.emerald} />
                 ) : !state ? (
                     <View style={styles.card}>

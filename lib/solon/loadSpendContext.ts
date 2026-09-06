@@ -136,12 +136,13 @@ export async function loadSolonSpendContext(userId: string): Promise<SolonSpendC
             amount: Number(t.amount),
         }));
 
-    // Best-effort: a failed/absent runway leaves the existing behaviour intact.
-    const runway = await loadActiveRunwayState(userId);
+    // Do not quote an unreserved fallback when the active plan cannot be read.
+    let runway;
+    try { runway = await loadActiveRunwayState(userId, true); } catch { return null; }
     const nearestHighEvent = await loadNearestHighEvent(userId, now);
 
     return {
-        safeToSpendToday,
+        safeToSpendToday: runway?.todaySafeToSpend ?? safeToSpendToday,
         recentOutflows,
         homeCurrency: p.currency_code ?? null,
         runway,

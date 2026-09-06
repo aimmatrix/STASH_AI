@@ -459,7 +459,8 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
         // foreign-currency exclusion and liquid-cash cap, so voice Solon can
         // never quote a different figure than the screen shows (audit F7).
         const goalReserveInputs = await loadGoalReserveInputs(userId);
-        const safeToSpend = deriveSafeToSpend({
+        const activeRunway = await loadActiveRunwayState(userId, true);
+        const safeToSpend = activeRunway?.todaySafeToSpend ?? deriveSafeToSpend({
             profile: profile as any,
             transactions: transactions ?? [],
             totalLocked,
@@ -480,7 +481,7 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
 
         // Active lump-sum runway, if any. Best-effort and null-safe: a user
         // without one (or before the migration is applied) is unaffected.
-        const runwayNote = runwayAiContextLine(await loadActiveRunwayState(userId));
+        const runwayNote = runwayAiContextLine(activeRunway);
 
         // Upcoming obligations (due within 30 days)
         const todayMidnight = new Date(); todayMidnight.setHours(0, 0, 0, 0);
@@ -500,7 +501,7 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
         const upcomingObsTotal = upcomingObs.reduce((sum, o) => sum + o.total_amount, 0);
 
         // True safe-to-spend: what's left in the wallet after covering imminent bills
-        const trueSafeToSpend = Math.max(0, walletBalance - upcomingObsTotal);
+        const trueSafeToSpend = activeRunway?.spendableRemaining ?? Math.max(0, walletBalance - upcomingObsTotal);
 
         // Credit-card aggregates. balance_minor here is DEBT, not cash.
         const totalCreditLimitMinor = cards.reduce(
