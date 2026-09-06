@@ -127,6 +127,8 @@ jest.mock('../lib/widgetSnapshot', () => ({
 
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { DeviceEventEmitter } from 'react-native';
+import { getCachedDashboardData } from '../lib/offlineQueue';
+import { supabase } from '../lib/supabase';
 import { DASHBOARD_INVALIDATE_EVENT } from '../lib/offlineEvents';
 import { DASHBOARD_FETCH_TIMEOUT_MS, useDashboardData } from '../hooks/useDashboardData';
 
@@ -144,6 +146,7 @@ const SESSION = { data: { session: { user: { id: 'user-1' } } } };
 beforeEach(() => {
     jest.clearAllMocks();
     mockGetSession.mockResolvedValue(SESSION);
+    jest.mocked(getCachedDashboardData).mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -263,5 +266,31 @@ describe('dashboard refetch coalescing', () => {
             await Promise.resolve();
         });
         expect(mockGetSession.mock.calls.length).toBeGreaterThan(before);
+    });
+});
+
+
+describe('dashboard timeout recovery', () => {
+    it('clears initial loading even when both session and cache never respond', async () => {
+        jest.useFakeTimers();
+        mockGetSession.mockReturnValueOnce(new Promise(() => {}));
+        jest.mocked(getCachedDashboardData).mockReturnValue(new Promise(() => {}));
+        const { result, unmount } = renderHook(() => useDashboardData());
+        await act(async () => { jest.advanceTimersByTime(DASHBOARD_FETCH_TIMEOUT_MS + 1); });
+        expect(result.current.loading).toBe(false);
+        expect(result.current.error).toMatch(/taking too long/);
+        unmount();
+    });
+
+    it('ignores a session that arrives after its pass timed out', async () => {
+        jest.useFakeTimers();
+        const gate = deferred<typeof SESSION>();
+        mockGetSession.mockReturnValueOnce(gate.promise);
+        const { unmount } = renderHook(() => useDashboardData());
+        await act(async () => { jest.advanceTimersByTime(DASHBOARD_FETCH_TIMEOUT_MS + 1); });
+        const before = jest.mocked(supabase.from).mock.calls.length;
+        await act(async () => { gate.resolve(SESSION); });
+        expect(supabase.from).toHaveBeenCalledTimes(before);
+        unmount();
     });
 });

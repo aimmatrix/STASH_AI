@@ -391,7 +391,7 @@ export function useDashboardData() {
         overlayGenerationRef.current += 1;
         const generation = ++fetchGenerationRef.current;
         /** False once a newer pass has started — stale replies must not publish. */
-        const isCurrent = () => generation === fetchGenerationRef.current;
+        const isCurrent = () => overlayMountedRef.current && generation === fetchGenerationRef.current;
         let fetchSettled = false;
         let fetchUserId: string | null = null;
 
@@ -407,16 +407,19 @@ export function useDashboardData() {
         // 15-second guard — if the fetch hangs, fall back to cache and stop the
         // spinner. The hard DASHBOARD_FETCH_TIMEOUT_MS race below is what
         // actually abandons the fetch and frees the single-flight lock.
-        const timeoutId = setTimeout(async () => {
-            // When the fetch times out (likely offline), try to load cached data
-            const cached = await getCachedDashboardData();
-            if (fetchSettled || !overlayMountedRef.current || !isCurrent()) return;
-            if (cached && currentUserIdRef.current) {
-                replaceBaseSnapshot(cached);
-                await applyLatestBaseOverlay();
-            }
+        const timeoutId = setTimeout(() => {
+            if (fetchSettled || !isCurrent()) return;
+            // UI recovery must not depend on AsyncStorage answering.
             setLoading(false);
-            setError(cached ? null : 'Data is taking too long to load. Pull down to refresh.');
+            setError(baseDataRef.current ? null : 'Data is taking too long to load. Pull down to refresh.');
+            void getCachedDashboardData().then(async (cached) => {
+                if (fetchSettled || !isCurrent()) return;
+                if (cached && currentUserIdRef.current) {
+                    replaceBaseSnapshot(cached);
+                    await applyLatestBaseOverlay();
+                    if (!fetchSettled && isCurrent()) setError(null);
+                }
+            }).catch(() => {});
         }, 15000);
 
         try {
@@ -424,6 +427,7 @@ export function useDashboardData() {
             // getUser() which validates the token against the auth server. We only need
             // user.id to scope queries; auth is already validated app-wide by AuthContext.
             const { data: { session } } = await supabase.auth.getSession();
+            if (!isCurrent()) return;
             const user = session?.user;
 
             if (!user) {
@@ -1321,6 +1325,7 @@ export function useDashboardData() {
             }));
             replaceBaseSnapshot(dashboardPayload, serverTxns);
             await applyLatestBaseOverlay();
+            if (!isCurrent()) return;
             // Hand the raw bank rows to the FX-recompute effect. For
             // same-currency users this is a no-op (the effect returns early);
             // for multi-currency users it drives the async re-conversion of
@@ -1343,6 +1348,7 @@ export function useDashboardData() {
             if (!isCurrent()) return;
             // On network failure, try to load cached data
             const cached = await getCachedDashboardData();
+            if (!isCurrent()) return;
             if (cached && currentUserIdRef.current) {
                 replaceBaseSnapshot(cached);
                 await applyLatestBaseOverlay();
@@ -1357,7 +1363,7 @@ export function useDashboardData() {
             // coalesced chain, so a joined-in background pass finishing early
             // can't yank the user's spinner (that yank, repeated, is what
             // wedged the RefreshControl).
-            if (reason === 'initial') setLoading(false);
+            if (reason === 'initial' && isCurrent()) setLoading(false);
         }
     }, [applyLatestBaseOverlay, replaceBaseSnapshot]);
 
@@ -1425,6 +1431,13 @@ export function useDashboardData() {
                     // Bump the generation so the abandoned pass can't publish.
                     if (err instanceof DashboardFetchTimeoutError) {
                         fetchGenerationRef.current += 1;
+                        overlayGenerationRef.current += 1;
+                        if (overlayMountedRef.current) {
+                            setLoading(false);
+                            setError(baseDataRef.current ? null : 'Data is taking too long to load. Pull down to refresh.');
+                        }
+                        // Do not extend a failed user pull with queued background work.
+                        rerunRequestedRef.current = false;
                     }
                 } finally {
                     if (timeoutHandle) clearTimeout(timeoutHandle);
