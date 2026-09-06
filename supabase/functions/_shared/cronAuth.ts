@@ -17,8 +17,51 @@
 // SQL side: public.cron_bearer('<function-name>') builds the same value with
 // pgcrypto (migration 20260906130000). Keep the two in sync — if you change the
 // derivation here, change it there in the same commit.
+//
+// The master is read from system_config_secrets.cron_master, the SAME row
+// cron_bearer() reads, so the caller and the verifier cannot drift apart. They
+// had drifted: on 2026-09-06 the value baked into the job rows no longer matched
+// the edge env var, and every scheduled job had been answering 401 — invisibly,
+// because net.http_post only enqueues, so cron.job_run_details still said
+// "succeeded". One source of truth removes that whole failure class, and makes
+// rotation a single UPDATE with nothing to copy by hand.
+//
+// CRON_MASTER_SECRET / TRUELAYER_CRON_SECRET remain accepted as a fallback for
+// the case where the database read itself fails.
+
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
 const encoder = new TextEncoder();
+
+/** Cached briefly: cron endpoints are low-volume, but a burst of jobs fires on
+ *  the hour. Short enough that a rotation takes effect within a minute. */
+let cachedMaster: { value: string; at: number } | null = null;
+const MASTER_TTL_MS = 60_000;
+
+async function readMasterFromDb(): Promise<string | null> {
+    if (cachedMaster && Date.now() - cachedMaster.at < MASTER_TTL_MS) return cachedMaster.value;
+
+    const url = Deno.env.get('SUPABASE_URL');
+    const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    if (!url || !serviceKey) return null;
+
+    try {
+        const { data, error } = await createClient(url, serviceKey)
+            .from('system_config_secrets')
+            .select('value')
+            .eq('name', 'cron_master')
+            .maybeSingle();
+        if (error || !data?.value) {
+            console.error('[cronAuth] could not read cron_master', { error });
+            return null;
+        }
+        cachedMaster = { value: data.value, at: Date.now() };
+        return data.value;
+    } catch (e) {
+        console.error('[cronAuth] cron_master read threw', e);
+        return null;
+    }
+}
 
 /** Length-independent compare; avoids leaking the secret via response timing. */
 function timingSafeEqual(a: string, b: string): boolean {
@@ -62,7 +105,11 @@ export async function assertCronAuth(
     primaryEnv: string,
     fnName?: string,
 ): Promise<Response | null> {
-    const master = Deno.env.get('CRON_MASTER_SECRET') ?? Deno.env.get('TRUELAYER_CRON_SECRET');
+    // Database first: the same row public.cron_bearer() derives from, so the
+    // sender and the verifier cannot disagree. Env vars are the fallback.
+    const master = (await readMasterFromDb())
+        ?? Deno.env.get('CRON_MASTER_SECRET')
+        ?? Deno.env.get('TRUELAYER_CRON_SECRET');
     const perFunction = Deno.env.get(primaryEnv);
     // Fail closed: no secret configured means nobody is authorised.
     if (!master && !perFunction) return unauthorized();
