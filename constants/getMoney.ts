@@ -259,7 +259,7 @@ const STUDENT_IDEAS: GetMoneyIdea[] = [
         section: 'student',
         regions: ['GB'],
         title: 'Food-bank referral through your GP',
-        blurb: 'A GP practice\'s social prescriber can refer you to a food bank — it is not means-tested, and most students have never heard that. If food money is the thing that keeps failing, this route exists for exactly that.',
+        blurb: 'Your university adviser or GP practice may be able to help you find a food-bank referral. Access depends on the local provider; Trussell food banks use referrals and vouchers.',
         firstStep: 'Ring your GP practice and ask to speak to the social prescriber — say money for food keeps running out.',
         effort: 'medium',
         tags: ['food', 'student'],
