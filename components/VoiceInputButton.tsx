@@ -1,7 +1,8 @@
 import React, { useCallback, useRef, useState } from 'react';
+import { Text } from './Text';
+import { accent, text } from '../constants/designTokens';
 import { ActivityIndicator, StyleSheet, View, type GestureResponderEvent } from 'react-native';
 import { Pressable } from './Pressable';
-import { Text } from './Text';
 import { Mic } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 
@@ -156,20 +157,22 @@ export function VoiceInputButton({
         {showBusy ? (
           <ActivityIndicator color="#10B981" />
         ) : (
-          <Mic color={recording ? '#020617' : '#10B981'} size={22} strokeWidth={2} />
+          <Mic color={recording ? accent.onAccent : accent.base} size={20} strokeWidth={2} />
         )}
       </Pressable>
-      <Text style={styles.hint} numberOfLines={1}>
-        {recording ? 'Release to send' : 'Hold to talk'}
-      </Text>
+      {/* The hold affordance shows only while holding, so the resting
+          composer stays a bare glyph. */}
+      {recording ? (
+        <Text style={styles.hint} numberOfLines={1}>Release to send</Text>
+      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   wrap: {
-    width: 48,
-    height: 48,
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -179,13 +182,11 @@ const styles = StyleSheet.create({
     marginBottom: 6,
     alignItems: 'center',
   },
+  // Sits inside the composer field: no ring of its own until it is recording.
   button: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: '#111827',
-    borderWidth: 1,
-    borderColor: '#374151',
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -197,18 +198,17 @@ const styles = StyleSheet.create({
     opacity: 0.45,
   },
   recordingGlow: {
-    backgroundColor: '#10B981',
-    borderColor: '#059669',
+    backgroundColor: accent.base,
   },
   hint: {
     position: 'absolute',
     top: '100%',
     marginTop: 4,
-    color: '#9CA3AF',
+    color: text.secondary,
     fontSize: 10,
     lineHeight: 12,
     fontFamily: 'Inter_400Regular',
     textAlign: 'center',
-    width: 72,
+    width: 88,
   },
 });

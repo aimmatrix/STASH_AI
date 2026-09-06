@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { text } from '../constants/designTokens';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Volume2, Square } from 'lucide-react-native';
@@ -80,14 +81,15 @@ export function VoicePlaybackButton({
         accessibilityLabel={isPlayingThis ? 'Stop read-aloud' : 'Play read-aloud'}
         disabled={disabled}
         onPress={onPress}
+        hitSlop={12}
         style={({ pressed }) => [styles.circle, pressed && styles.pressed, disabled && styles.disabled]}
       >
         {loading ? (
           <ActivityIndicator color="#10B981" size="small" />
         ) : isPlayingThis ? (
-          <Square color="#FB7185" size={18} strokeWidth={2} fill="#FB7185" />
+          <Square color="#FB7185" size={14} strokeWidth={2} fill="#FB7185" />
         ) : (
-          <Volume2 color="#10B981" size={20} strokeWidth={2} />
+          <Volume2 color={text.weekday} size={16} strokeWidth={2} />
         )}
       </Pressable>
     </View>
@@ -96,17 +98,14 @@ export function VoicePlaybackButton({
 
 const styles = StyleSheet.create({
   hitArea: {
-    marginLeft: 4,
     alignSelf: 'flex-start',
   },
+  // A bare glyph, not a ringed control: the reply is plain text on the
+  // surface and read-aloud should weigh less than the words it reads.
   circle: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: '#1E1E1E',
-    borderWidth: 1,
-    borderColor: '#374151',
-    alignItems: 'center',
+    width: 32,
+    height: 28,
+    alignItems: 'flex-start',
     justifyContent: 'center',
   },
   pressed: {
