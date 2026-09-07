@@ -1,0 +1,15 @@
+{
+  "artboards": [
+    { "file": "Main.dc.html", "title": "Help with a funding gap", "x": 0, "y": 0, "w": 390, "h": 1330 },
+    { "file": "DraftReady.dc.html", "title": "Funding gap · draft ready", "x": 470, "y": 0, "w": 390, "h": 844 },
+    { "file": "MoneyDates.dc.html", "title": "Your money dates", "x": 1100, "y": 0, "w": 390, "h": 844 },
+    { "file": "AddDate.dc.html", "title": "Money dates · add a date", "x": 1570, "y": 0, "w": 390, "h": 844 },
+    { "file": "MatchDate.dc.html", "title": "Money dates · match a payment", "x": 2040, "y": 0, "w": 390, "h": 844 },
+    { "file": "MoneyDatesEmpty.dc.html", "title": "Money dates · empty", "x": 2510, "y": 0, "w": 390, "h": 844 }
+  ],
+  "annotations": [
+    { "id": "note-gap", "x": 0, "y": -150, "w": 820, "text": "Funding gap: same tokens as the student onboarding canvas (Inter, JetBrains Mono for money, #0b1220 / #121b2c, 14/20px radii, 52px controls). Three sections with eyebrows; the primary button unlocks once the situation box has text. Bracketed lines in the draft are sample answers." },
+    { "id": "note-dates", "x": 1100, "y": -150, "w": 1200, "text": "Money dates: next date pulled into an accent panel, then a timeline grouped by month with a day/month tile per row. + green for money in, − for rent and bills, TBC pill when an income amount is unknown, matched rows dimmed with a tick. Add / Match become bottom sheets; the date field opens the existing calendar sheet. Amounts are sample data." }
+  ],
+  "launch": { "view": "canvas" }
+}

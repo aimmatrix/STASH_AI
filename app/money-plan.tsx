@@ -1,5 +1,14 @@
-import React, { useCallback, useState } from 'react';
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, View } from 'react-native';
+// app/money-plan.tsx
+//
+// "Your money dates" — planned loans, bursaries, rent instalments and family
+// support on the dates they land. Next date in an accent panel, then a
+// month-grouped timeline; Add and Match are bottom sheets.
+// Design: docs/design/student-money (MoneyDates, AddDate, MatchDate, Empty).
+
+import DateTimePicker from '@react-native-community/datetimepicker';
+import { ArrowDown, ArrowLeft, ArrowUp, CalendarCheck, CalendarDays, Check, ChevronRight, LifeBuoy, Plus } from 'lucide-react-native';
+import React, { useCallback, useMemo, useState } from 'react';
+import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Stack, useFocusEffect, useRouter, type Href } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Text } from '../components/Text';
@@ -8,46 +17,98 @@ import { Pressable } from '../components/Pressable';
 import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
 import { formatMoneyAnyCurrency } from '../constants/Currencies';
+import { accent, border, moneyFont, radius, surface, text, type } from '../constants/designTokens';
+import { fillTokens, translateUiString as tr } from '../lib/i18n/translationStore';
+import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { fetchPlannedCashflows, savePlannedCashflow } from '../lib/plannedCashflowStore';
 import { planDate, type PlannedCashflow } from '../lib/plannedCashflows';
 import { supabase } from '../lib/supabase';
 import { toRunwayDate } from '../lib/runway';
 
 type Match = { id: string; amount: number; merchant: string; created_at: string };
-const empty = { label: '', amount: '', due_date: '', direction: 'income' as 'income' | 'expense', source: 'student_finance' as PlannedCashflow['source'] };
+type Draft = { id?: string; label: string; amount: string; due: Date | null; direction: 'income' | 'expense' };
+const emptyDraft: Draft = { label: '', amount: '', due: null, direction: 'income' };
+
+const SOURCE_LABEL: Record<PlannedCashflow['source'], string> = {
+    student_finance: 'Student finance', wages: 'Wages', bursary: 'Bursary', family: 'Family support', rent: 'Rent', bill: 'Bill', other: 'Other',
+};
+const toIso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const startOfToday = () => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()); };
+const dayMonth = (d: Date) => ({ day: String(d.getDate()), mon: d.toLocaleDateString(undefined, { month: 'short' }).toUpperCase() });
+const longDate = (d: Date) => d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+const shortDate = (d: Date) => d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
 
 export default function MoneyPlanScreen() {
     const { user } = useAuth();
-    const { currencyCode } = useCurrency();
+    const { currencyCode, currencySymbol } = useCurrency();
     const router = useRouter();
     const [rows, setRows] = useState<PlannedCashflow[]>([]);
-    const [draft, setDraft] = useState(empty);
-    const [editing, setEditing] = useState<string | undefined>();
+    const [draft, setDraft] = useState<Draft | null>(null);
+    const [showPicker, setShowPicker] = useState(false);
     const [busy, setBusy] = useState(false);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [matching, setMatching] = useState<PlannedCashflow | null>(null);
     const [matches, setMatches] = useState<Match[]>([]);
+    const [pick, setPick] = useState<Match | null>(null);
+
     const load = useCallback(async () => {
         if (!user) return;
         setLoading(true);
         try { setRows(await fetchPlannedCashflows(user.id)); setError(null); }
-        catch { setError('Your money plan could not be loaded. Try again before relying on the forecast.'); }
+        catch { setError(tr('Your money dates could not be loaded. Try again before relying on the forecast.')); }
         finally { setLoading(false); }
     }, [user]);
     useFocusEffect(useCallback(() => { void load(); }, [load]));
+
     const money = (n: number) => formatMoneyAnyCurrency(n, currencyCode);
+    const signed = (r: PlannedCashflow) => r.amount == null ? null : `${r.direction === 'income' ? '+' : '−'}${money(r.amount)}`;
+
+    const { planned, next, months, matched } = useMemo(() => {
+        const mine = rows.filter(r => r.currency_code === currencyCode && planDate(r.due_date));
+        const planned = mine.filter(r => r.status === 'planned').sort((a, b) => a.due_date.localeCompare(b.due_date));
+        const today = startOfToday();
+        const next = planned.find(r => planDate(r.due_date)! >= today) ?? null;
+        const months: { key: string; title: string; rows: PlannedCashflow[] }[] = [];
+        for (const r of planned) {
+            const d = planDate(r.due_date)!;
+            const key = `${d.getFullYear()}-${d.getMonth()}`;
+            const sameYear = d.getFullYear() === today.getFullYear();
+            let g = months.find(m => m.key === key);
+            if (!g) { g = { key, title: d.toLocaleDateString(undefined, sameYear ? { month: 'long' } : { month: 'long', year: 'numeric' }).toUpperCase(), rows: [] }; months.push(g); }
+            g.rows.push(r);
+        }
+        const matched = mine.filter(r => r.status === 'recorded').sort((a, b) => b.due_date.localeCompare(a.due_date));
+        return { planned, next, months, matched };
+    }, [rows, currencyCode]);
+
+    const daysUntil = (r: PlannedCashflow) => Math.round((planDate(r.due_date)!.getTime() - startOfToday().getTime()) / 86400000);
+
+    const openAdd = () => { setDraft({ ...emptyDraft }); setShowPicker(false); };
+    const openEdit = (r: PlannedCashflow) => { setDraft({ id: r.id, label: r.label, amount: r.amount == null ? '' : String(r.amount), due: planDate(r.due_date), direction: r.direction }); setShowPicker(false); };
+
     const save = async () => {
-        if (!user || busy) return;
-        const amount = draft.amount.trim() ? Number(draft.amount) : null;
-        if (!draft.label.trim() || !planDate(draft.due_date) || (amount != null && (!Number.isFinite(amount) || amount <= 0)) || (draft.direction === 'expense' && amount == null)) {
-            Alert.alert('Check your payment', 'Add a name, a valid date in YYYY-MM-DD format and a positive amount. An income amount can be left blank until you know it.'); return;
+        if (!user || busy || !draft) return;
+        const amount = draft.amount.trim() ? parseMoneyInput(draft.amount) : null;
+        if (!draft.label.trim() || !draft.due || (amount != null && (!Number.isFinite(amount) || amount <= 0)) || (draft.direction === 'expense' && amount == null)) {
+            Alert.alert('Check your date', 'Add a name, a date and a positive amount. An amount for money coming in can be left blank until you know it.'); return;
         }
         setBusy(true);
         try {
-            await savePlannedCashflow(user.id, { ...draft, id: editing, amount, currency_code: currencyCode, status: 'planned' });
-            setDraft(empty); setEditing(undefined); await load();
-        } catch { Alert.alert('Not saved', 'Your payment was not saved. Please try again.'); }
+            const source: PlannedCashflow['source'] = draft.direction === 'income' ? 'student_finance' : 'rent';
+            const existing = draft.id ? rows.find(r => r.id === draft.id) : undefined;
+            await savePlannedCashflow(user.id, { ...(existing ?? {}), id: draft.id, label: draft.label.trim(), direction: draft.direction, source: existing && existing.direction === draft.direction ? existing.source : source, amount, currency_code: currencyCode, due_date: toIso(draft.due), status: 'planned' });
+            setDraft(null); await load();
+        } catch { Alert.alert('Not saved', 'Your date was not saved. Please try again.'); }
+        finally { setBusy(false); }
+    };
+    const remove = async () => {
+        if (!user || busy || !draft?.id) return;
+        const row = rows.find(r => r.id === draft.id);
+        if (!row) return;
+        setBusy(true);
+        try { await savePlannedCashflow(user.id, { ...row, status: 'cancelled' }); setDraft(null); await load(); }
+        catch { Alert.alert('Not removed', 'Please try again.'); }
         finally { setBusy(false); }
     };
     const findMatch = async (row: PlannedCashflow) => {
@@ -60,72 +121,260 @@ export default function MoneyPlanScreen() {
             if (e) throw e;
             const used = new Set(rows.filter(r => r.status === 'recorded').map(r => r.transaction_id));
             setMatches((data ?? []).filter(t => !used.has(t.id) && (row.amount == null || Math.abs(Math.abs(Number(t.amount)) - row.amount) < 0.005)));
-            setMatching(row);
+            setDraft(null); setTimeout(() => { setPick(null); setMatching(row); }, 320);
         } catch { Alert.alert('Could not load transactions', 'Please try again.'); }
         finally { setBusy(false); }
     };
-    const match = async (txn: Match) => {
-        if (!matching || !user || busy) return;
+    const confirmMatch = async () => {
+        if (!matching || !user || busy || !pick) return;
         setBusy(true);
         try {
-            await savePlannedCashflow(user.id, { ...matching, status: 'recorded', amount: Math.abs(Number(txn.amount)), transaction_id: txn.id });
+            await savePlannedCashflow(user.id, { ...matching, status: 'recorded', amount: Math.abs(Number(pick.amount)), transaction_id: pick.id });
             setMatching(null); await load();
         } catch { Alert.alert('Not matched', 'Please try again. Your balance has not been changed.'); }
         finally { setBusy(false); }
     };
-    return <SafeAreaView style={styles.page}>
-        <Stack.Screen options={{ headerShown: false }} />
-        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-            <Pressable onPress={() => router.back()} accessibilityRole="button"><Text style={styles.link}>Back</Text></Pressable>
-            <Text style={styles.title}>Your money dates</Text>
-            <Text style={styles.body}>Plan loan payments, bursaries, family support and rent instalments using your own payment schedule. Add each instalment separately, including summer.</Text>
-            <Text style={styles.body}>Your regular wages stay in your income settings. Plans never add money to your balance. Match a payment after you log or import it.</Text>
-            <Pressable onPress={() => router.push('/student-support' as Href)} accessibilityRole="button"><Text style={styles.link}>Help with rent or a funding gap</Text></Pressable>
-            {error && <View><Text style={styles.error}>{error}</Text><Pressable onPress={() => void load()} accessibilityRole="button"><Text style={styles.link}>Try again</Text></Pressable></View>}
-            {loading && <ActivityIndicator color="#10b981" />}
-            {rows.filter(r => r.currency_code === currencyCode).map(row => <View style={styles.card} key={row.id}>
-                <Text style={styles.heading}>{row.label}</Text>
-                <Text style={styles.body}>{row.due_date} · {row.amount == null ? 'Amount to confirm' : `${row.direction === 'income' ? '+' : '−'}${money(row.amount)}`} · {row.status === 'recorded' ? 'Matched to a transaction' : row.status}</Text>
-                {row.status === 'planned' && <View style={styles.actions}>
-                    <Pressable disabled={busy} onPress={() => { setEditing(row.id); setDraft({ label: row.label, amount: row.amount == null ? '' : String(row.amount), due_date: row.due_date, direction: row.direction, source: row.source }); }} accessibilityRole="button"><Text style={styles.link}>Edit</Text></Pressable>
-                    <Pressable disabled={busy} onPress={() => void findMatch(row)} accessibilityRole="button"><Text style={styles.link}>Match payment</Text></Pressable>
-                    <Pressable disabled={busy} onPress={async () => {
-                        if (!user) return;
-                        setBusy(true);
-                        try { await savePlannedCashflow(user.id, { ...row, status: 'cancelled' }); await load(); }
-                        catch { Alert.alert('Not removed', 'Try again.'); }
-                        finally { setBusy(false); }
-                    }} accessibilityRole="button"><Text style={styles.link}>Remove</Text></Pressable>
-                </View>}
-            </View>)}
-            {matching && <View style={styles.card}>
-                <Text style={styles.heading}>Match {matching.label}</Text>
-                <Text style={styles.body}>Choose its existing transaction. This releases the reservation without recording the payment twice.</Text>
-                {matches.length === 0 && <Text style={styles.body}>No matching transaction yet. Log or import the payment first, then return here.</Text>}
-                {matches.map(t => <Pressable key={t.id} disabled={busy} onPress={() => void match(t)} accessibilityRole="button" style={styles.match}>
-                    <Text style={styles.link}>{t.merchant} · {money(Math.abs(Number(t.amount)))} · {toRunwayDate(new Date(t.created_at))}</Text>
-                </Pressable>)}
-                <Pressable onPress={() => setMatching(null)} accessibilityRole="button"><Text style={styles.link}>Close matches</Text></Pressable>
-            </View>}
-            <View style={styles.card}>
-                <Text style={styles.heading}>{editing ? 'Edit payment' : 'Add a payment'}</Text>
-                <View style={styles.actions}>{(['income', 'expense'] as const).map(direction => <Pressable key={direction} accessibilityRole="button" accessibilityState={{ selected: draft.direction === direction }} onPress={() => setDraft({ ...draft, direction, source: direction === 'income' ? 'student_finance' : 'rent' })}>
-                    <Text style={draft.direction === direction ? styles.link : styles.body}>{direction === 'income' ? 'Money coming in' : 'Rent or a bill'}</Text>
-                </Pressable>)}</View>
-                <Text style={styles.body}>Name</Text><TextInput accessibilityLabel="Payment name" style={styles.input} value={draft.label} onChangeText={label => setDraft({ ...draft, label })} placeholder="e.g. January maintenance payment" placeholderTextColor="#94a3b8" maxLength={120} />
-                <Text style={styles.body}>Amount ({currencyCode}){draft.direction === 'income' ? ' — optional' : ''}</Text><TextInput accessibilityLabel="Payment amount" style={styles.input} value={draft.amount} onChangeText={amount => setDraft({ ...draft, amount })} keyboardType="decimal-pad" />
-                <Text style={styles.body}>Date from your payment schedule (YYYY-MM-DD)</Text><TextInput accessibilityLabel="Payment date YYYY-MM-DD" style={styles.input} value={draft.due_date} onChangeText={due_date => setDraft({ ...draft, due_date })} placeholder="2027-01-11" placeholderTextColor="#94a3b8" autoCapitalize="none" maxLength={10} />
-                <Pressable disabled={busy || loading || !!error} style={styles.button} onPress={() => void save()} accessibilityRole="button"><Text style={styles.buttonText}>{busy ? 'Saving…' : 'Save payment'}</Text></Pressable>
-                {editing && <Pressable onPress={() => { setEditing(undefined); setDraft(empty); }} accessibilityRole="button"><Text style={styles.link}>Cancel edit</Text></Pressable>}
+
+    const row = (r: PlannedCashflow, opts: { dim?: boolean; onPress?: () => void; matchedLine?: boolean }) => {
+        const d = planDate(r.due_date)!;
+        const { day, mon } = dayMonth(d);
+        const isNext = next?.id === r.id;
+        const label = signed(r);
+        return <Pressable key={r.id} style={styles.row} onPress={opts.onPress} disabled={!opts.onPress} accessibilityRole={opts.onPress ? 'button' : undefined}>
+            <View style={[styles.tile, isNext && styles.tileNext]}>
+                <Text style={[styles.tileDay, isNext && styles.tileDayNext]} translate={false}>{day}</Text>
+                <Text style={[styles.tileMon, isNext && styles.tileMonNext]} translate={false}>{mon}</Text>
             </View>
+            <View style={styles.rowText}>
+                <Text style={styles.rowTitle} translate={false} numberOfLines={1}>{r.label}</Text>
+                {opts.matchedLine
+                    ? <View style={styles.matchedLine}><Check size={13} color={accent.light} strokeWidth={2.5} /><Text style={styles.label}>Matched to a transaction</Text></View>
+                    : <Text style={styles.label}>{r.amount == null ? `${tr(SOURCE_LABEL[r.source])} · ${tr('amount to confirm')}` : tr(SOURCE_LABEL[r.source])}</Text>}
+            </View>
+            {label
+                ? <Text style={[styles.mono, r.direction === 'income' && r.status === 'planned' && styles.monoIn]} translate={false}>{label}</Text>
+                : <View style={styles.tbc}><Text style={styles.tbcText}>TBC</Text></View>}
+        </Pressable>;
+    };
+
+    const helpRow = (
+        <View style={[styles.card, styles.listCard]}>
+            <Pressable style={styles.row} onPress={() => router.push('/student-support' as Href)} accessibilityRole="button">
+                <View style={[styles.rowIcon, styles.rowIconAmber]}><LifeBuoy size={18} color="#fbbf24" /></View>
+                <Text style={[styles.rowTitle, { flex: 1 }]}>Help with rent or a funding gap</Text>
+                <ChevronRight size={18} color={text.weekday} />
+            </Pressable>
+        </View>
+    );
+
+    const sheet = (visible: boolean, onClose: () => void, children: React.ReactNode) => (
+        <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+            <Pressable style={styles.overlay} onPress={onClose}>
+                <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.kav}>
+                    <Pressable style={styles.sheet} onPress={() => { }}>
+                        <View style={styles.grabber} />
+                        {children}
+                    </Pressable>
+                </KeyboardAvoidingView>
+            </Pressable>
+        </Modal>
+    );
+
+    return <SafeAreaView style={styles.page} edges={['top', 'bottom']}>
+        <Stack.Screen options={{ headerShown: false }} />
+        {/* Every pushed screen renders its OWN back button. */}
+        <View style={styles.header}>
+            <Pressable onPress={() => router.back()} hitSlop={12} accessibilityRole="button" accessibilityLabel={tr('Back')} style={styles.iconBtn}><ArrowLeft size={20} color={text.primary} /></Pressable>
+        </View>
+        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+            <View style={styles.titleBlock}>
+                <Text style={styles.h1}>Your money dates</Text>
+                <Text style={styles.body}>Loans, bursaries, rent instalments and family support, on the dates they actually land.</Text>
+            </View>
+
+            {error && <View style={styles.errorBox}><Text style={styles.errorText} translate={false}>{error}</Text><Pressable onPress={() => void load()} accessibilityRole="button" style={styles.quiet}><Text style={styles.link}>Try again</Text></Pressable></View>}
+            {loading && rows.length === 0 && !error && <ActivityIndicator color={accent.base} style={{ marginTop: 24 }} />}
+
+            {next && <View style={styles.panel}>
+                <Text style={styles.eyebrow} translate={false}>{`${tr('NEXT')} · ${daysUntil(next) === 0 ? tr('TODAY') : daysUntil(next) === 1 ? tr('TOMORROW') : fillTokens(tr('IN {n} DAYS'), { n: String(daysUntil(next)) })}`}</Text>
+                <View style={styles.panelRow}>
+                    <Text style={styles.panelTitle} translate={false} numberOfLines={1}>{next.label}</Text>
+                    {signed(next) ? <Text style={[styles.monoBig, next.direction === 'income' && styles.monoIn]} translate={false}>{signed(next)}</Text> : <View style={styles.tbc}><Text style={styles.tbcText}>TBC</Text></View>}
+                </View>
+                <Text style={styles.label} translate={false}>{`${shortDate(planDate(next.due_date)!)} · ${tr(SOURCE_LABEL[next.source])}`}</Text>
+            </View>}
+
+            {!loading && !error && planned.length === 0 && matched.length === 0 && <View style={[styles.card, styles.emptyCard]}>
+                <View style={styles.emptyIcon}><CalendarCheck size={26} color={accent.light} /></View>
+                <Text style={styles.emptyTitle}>No dates yet</Text>
+                <Text style={[styles.label, styles.emptyBody]}>Start with the payment you're most sure of. Your loan schedule or tenancy agreement has the exact dates.</Text>
+            </View>}
+
+            {months.map(m => <View key={m.key} style={styles.section}>
+                <Text style={[styles.eyebrow, styles.eyebrowMuted]} translate={false}>{m.title}</Text>
+                <View style={[styles.card, styles.listCard]}>
+                    {m.rows.map((r, i) => <View key={r.id} style={i > 0 && styles.rowDivider}>{row(r, { onPress: () => openEdit(r) })}</View>)}
+                </View>
+            </View>)}
+
+            {matched.length > 0 && <View style={styles.section}>
+                <Text style={[styles.eyebrow, styles.eyebrowMuted]}>MATCHED</Text>
+                <View style={[styles.card, styles.listCard, styles.dim]}>
+                    {matched.map((r, i) => <View key={r.id} style={i > 0 && styles.rowDivider}>{row(r, { matchedLine: true })}</View>)}
+                </View>
+            </View>}
+
+            {helpRow}
+            <Text style={styles.meta}>Dates never add money to your balance. Match one once the payment is logged or imported.</Text>
         </ScrollView>
+        <View style={styles.footer}>
+            <Pressable style={styles.primary} onPress={openAdd} accessibilityRole="button" disabled={!!error}>
+                <Plus size={18} color={accent.onAccent} strokeWidth={2.25} />
+                <Text style={styles.primaryText}>Add a date</Text>
+            </Pressable>
+        </View>
+
+        {/* ── Add / edit sheet ─────────────────────────────────────── */}
+        {sheet(!!draft, () => setDraft(null), draft && <>
+            <View style={styles.sheetTitleBlock}>
+                <Text style={styles.sheetTitle}>{draft.id ? 'Edit date' : 'Add a date'}</Text>
+                <Text style={styles.label}>From your payment schedule. Add each instalment on its own, including summer.</Text>
+            </View>
+            <View style={styles.seg}>
+                {(['income', 'expense'] as const).map(dir => {
+                    const on = draft.direction === dir;
+                    const Icon = dir === 'income' ? ArrowUp : ArrowDown;
+                    return <Pressable key={dir} style={[styles.opt, on && styles.optOn]} accessibilityRole="button" accessibilityState={{ selected: on }} onPress={() => setDraft({ ...draft, direction: dir })}>
+                        <Icon size={16} color={on ? accent.light : text.primary} />
+                        <Text style={[styles.optText, on && styles.optTextOn]}>{dir === 'income' ? 'Coming in' : 'Rent or a bill'}</Text>
+                    </Pressable>;
+                })}
+            </View>
+            <View style={styles.fields}>
+                <View style={styles.field}>
+                    <TextInput style={styles.input} value={draft.label} onChangeText={label => setDraft({ ...draft, label })} placeholder='Name, e.g. Maintenance loan' placeholderTextColor={text.weekday} maxLength={120} accessibilityLabel={tr('Payment name')} autoFocus={!draft.id} />
+                </View>
+                <View style={styles.field}>
+                    <Text style={styles.currency} translate={false}>{currencySymbol}</Text>
+                    <TextInput style={styles.input} value={draft.amount} onChangeText={amount => setDraft({ ...draft, amount })} keyboardType="decimal-pad" placeholder='Amount' placeholderTextColor={text.weekday} accessibilityLabel={tr('Payment amount')} />
+                    {draft.direction === 'income' && <Text style={styles.meta}>Optional</Text>}
+                </View>
+                <Pressable style={styles.field} onPress={() => setShowPicker(v => !v)} accessibilityRole="button" accessibilityLabel={tr('Payment date')}>
+                    <CalendarDays size={18} color={text.muted} />
+                    <Text style={[styles.input, !draft.due && styles.placeholder]} translate={!draft.due}>{draft.due ? longDate(draft.due) : 'Pick a date'}</Text>
+                    <ChevronRight size={18} color={text.weekday} />
+                </Pressable>
+                {showPicker && <DateTimePicker value={draft.due ?? startOfToday()} mode="date" display={Platform.OS === 'ios' ? 'spinner' : 'default'} themeVariant="dark"
+                    onChange={(_e: unknown, date?: Date) => { if (Platform.OS !== 'ios') setShowPicker(false); if (date) setDraft({ ...draft, due: new Date(date.getFullYear(), date.getMonth(), date.getDate()) }); }} />}
+            </View>
+            {draft.direction === 'income' && <Text style={styles.meta}>Leave the amount blank until you know it. It shows as TBC in your dates.</Text>}
+            <Pressable style={[styles.primary, busy && styles.off]} disabled={busy} onPress={() => void save()} accessibilityRole="button"><Text style={styles.primaryText}>{busy ? 'Saving…' : 'Save date'}</Text></Pressable>
+            {draft.id && <View style={styles.sheetActions}>
+                <Pressable style={styles.secondary} disabled={busy} onPress={() => { const r = rows.find(x => x.id === draft.id); if (r) void findMatch(r); }} accessibilityRole="button"><Text style={styles.secondaryText}>Match a payment</Text></Pressable>
+                <Pressable style={styles.quiet} disabled={busy} onPress={() => Alert.alert('Remove this date?', 'It will no longer be reserved in your forecast.', [{ text: 'Keep', style: 'cancel' }, { text: 'Remove', style: 'destructive', onPress: () => void remove() }])} accessibilityRole="button"><Text style={styles.quietDanger}>Remove</Text></Pressable>
+            </View>}
+        </>)}
+
+        {/* ── Match sheet ──────────────────────────────────────────── */}
+        {sheet(!!matching, () => setMatching(null), matching && <>
+            <View style={styles.sheetTitleBlock}>
+                <Text style={styles.sheetTitle} translate={false}>{matching.label}</Text>
+                <Text style={styles.label}>Which transaction paid it? Matching releases the reserved money without counting it twice.</Text>
+            </View>
+            <ScrollView style={styles.matchList} contentContainerStyle={{ gap: 8 }} showsVerticalScrollIndicator={false}>
+                {matches.length === 0 && <Text style={styles.label}>No matching transaction yet. Log or import the payment first, then come back.</Text>}
+                {matches.map(t => {
+                    const on = pick?.id === t.id;
+                    return <Pressable key={t.id} style={[styles.matchRow, on && styles.matchRowOn]} onPress={() => setPick(t)} accessibilityRole="button" accessibilityState={{ selected: on }}>
+                        <View style={styles.rowText}>
+                            <Text style={styles.rowTitle} translate={false} numberOfLines={1}>{t.merchant}</Text>
+                            <Text style={styles.label} translate={false}>{toRunwayDate(new Date(t.created_at))}</Text>
+                        </View>
+                        <Text style={styles.mono} translate={false}>{`${matching.direction === 'income' ? '+' : '−'}${money(Math.abs(Number(t.amount)))}`}</Text>
+                        <View style={[styles.check, on && styles.checkOn]}>{on && <Check size={14} color={accent.onAccent} strokeWidth={3} />}</View>
+                    </Pressable>;
+                })}
+            </ScrollView>
+            <Text style={styles.meta}>{matching.amount == null ? 'Showing recent transactions in this direction.' : "Only transactions for this amount are shown. Can't see it? Log or import the payment first."}</Text>
+            <Pressable style={[styles.primary, (!pick || busy) && styles.off]} disabled={!pick || busy} onPress={() => void confirmMatch()} accessibilityRole="button"><Text style={styles.primaryText}>Match this transaction</Text></Pressable>
+            <Pressable style={styles.quiet} onPress={() => setMatching(null)} accessibilityRole="button"><Text style={styles.quietText}>Cancel</Text></Pressable>
+        </>)}
     </SafeAreaView>;
 }
+
 const styles = StyleSheet.create({
-    page: { flex: 1, backgroundColor: '#0b1120' }, content: { padding: 20, gap: 18, paddingBottom: 48 },
-    title: { color: '#f8fafc', fontSize: 28, fontWeight: '700' }, heading: { color: '#f8fafc', fontSize: 18, fontWeight: '600' },
-    body: { color: '#cbd5e1', fontSize: 15, lineHeight: 22 }, link: { color: '#34d399', fontSize: 16, paddingVertical: 10 },
-    error: { color: '#fbbf24' }, card: { padding: 16, borderRadius: 16, backgroundColor: '#111827', gap: 12 },
-    actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 18 }, input: { borderColor: '#475569', borderWidth: 1, borderRadius: 8, color: '#f8fafc', padding: 12, minHeight: 48 },
-    button: { backgroundColor: '#10b981', borderRadius: 10, padding: 14 }, buttonText: { color: '#052e25', fontWeight: '700', textAlign: 'center' }, match: { borderBottomWidth: 1, borderBottomColor: '#334155' },
+    page: { flex: 1, backgroundColor: surface.screen },
+    header: { height: 44, paddingHorizontal: 24, justifyContent: 'center' },
+    iconBtn: { width: 44, height: 44, borderRadius: 22, backgroundColor: surface.subtle, alignItems: 'center', justifyContent: 'center', marginLeft: -4 },
+    content: { paddingHorizontal: 24, paddingTop: 12, paddingBottom: 24, gap: 20 },
+    titleBlock: { gap: 10 },
+    section: { gap: 10 },
+    h1: { ...type.display, color: text.primary, fontFamily: 'Inter_700Bold' },
+    body: { fontSize: 16, lineHeight: 23, color: text.secondary, fontFamily: 'Inter_400Regular' },
+    label: { ...type.label, color: text.secondary, fontFamily: 'Inter_400Regular' },
+    meta: { fontSize: 12, lineHeight: 16, color: text.muted, fontFamily: 'Inter_400Regular' },
+    link: { ...type.button, color: accent.light, fontFamily: 'Inter_600SemiBold' },
+    eyebrow: { ...type.label, color: accent.light, fontFamily: 'Inter_600SemiBold', letterSpacing: 0.2 },
+    eyebrowMuted: { color: text.muted },
+    errorBox: { backgroundColor: 'rgba(239,68,68,0.10)', borderWidth: 1, borderColor: 'rgba(239,68,68,0.35)', borderRadius: radius.control, padding: 14, gap: 4 },
+    errorText: { ...type.label, color: '#f87171', fontFamily: 'Inter_400Regular' },
+    panel: { backgroundColor: surface.panel, borderWidth: 1, borderColor: border.accent, borderRadius: radius.panel, paddingHorizontal: 20, paddingVertical: 18, gap: 6 },
+    panelRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 12 },
+    panelTitle: { flex: 1, fontSize: 17, lineHeight: 24, color: text.primary, fontFamily: 'Inter_600SemiBold' },
+    monoBig: { fontSize: 26, lineHeight: 30, color: text.bright, fontFamily: moneyFont },
+    mono: { fontSize: 16, color: text.bright, fontFamily: moneyFont },
+    monoIn: { color: accent.light },
+    card: { backgroundColor: surface.card, borderWidth: 1, borderColor: border.hairline, borderRadius: radius.panel, padding: 16 },
+    listCard: { paddingVertical: 2 },
+    dim: { opacity: 0.72 },
+    row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14 },
+    rowDivider: { borderTopWidth: 1, borderTopColor: border.divider },
+    rowText: { flex: 1, gap: 2, minWidth: 0 },
+    rowTitle: { fontSize: 16, lineHeight: 21, color: text.primary, fontFamily: 'Inter_600SemiBold' },
+    rowIcon: { width: 36, height: 36, borderRadius: 12, backgroundColor: surface.subtle, alignItems: 'center', justifyContent: 'center' },
+    rowIconAmber: { backgroundColor: 'rgba(245,158,11,0.10)' },
+    matchedLine: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+    tile: { width: 44, height: 44, borderRadius: 12, backgroundColor: surface.subtle, alignItems: 'center', justifyContent: 'center' },
+    tileNext: { backgroundColor: accent.washStrong },
+    tileDay: { fontSize: 16, lineHeight: 18, color: text.day, fontFamily: 'Inter_700Bold' },
+    tileDayNext: { color: accent.light },
+    tileMon: { fontSize: 10, lineHeight: 12, color: text.muted, fontFamily: 'Inter_600SemiBold', letterSpacing: 0.4 },
+    tileMonNext: { color: accent.light },
+    tbc: { height: 26, paddingHorizontal: 10, borderRadius: 13, borderWidth: 1, borderStyle: 'dashed', borderColor: 'rgba(148,163,184,0.35)', backgroundColor: 'rgba(148,163,184,0.10)', justifyContent: 'center' },
+    tbcText: { fontSize: 12, color: text.secondary, fontFamily: 'Inter_600SemiBold', letterSpacing: 0.3 },
+    emptyCard: { alignItems: 'center', gap: 14, paddingVertical: 24, paddingHorizontal: 20 },
+    emptyIcon: { width: 56, height: 56, borderRadius: 18, backgroundColor: accent.washStrong, alignItems: 'center', justifyContent: 'center' },
+    emptyTitle: { fontSize: 17, lineHeight: 24, color: text.primary, fontFamily: 'Inter_600SemiBold', textAlign: 'center' },
+    emptyBody: { textAlign: 'center', maxWidth: 280 },
+    footer: { paddingHorizontal: 24, paddingTop: 12, paddingBottom: 8 },
+    primary: { height: 52, borderRadius: radius.control, backgroundColor: accent.base, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+    primaryText: { ...type.button, color: accent.onAccent, fontFamily: 'Inter_600SemiBold' },
+    secondary: { height: 48, borderRadius: radius.control, backgroundColor: accent.wash, borderWidth: 1, borderColor: border.accentStrong, alignItems: 'center', justifyContent: 'center' },
+    secondaryText: { ...type.button, color: accent.light, fontFamily: 'Inter_600SemiBold' },
+    quiet: { height: 44, alignItems: 'center', justifyContent: 'center' },
+    quietText: { ...type.button, fontWeight: '500', color: text.secondary, fontFamily: 'Inter_400Regular' },
+    quietDanger: { ...type.button, fontWeight: '500', color: '#f87171', fontFamily: 'Inter_400Regular' },
+    off: { opacity: 0.45 },
+    overlay: { flex: 1, backgroundColor: 'rgba(4,8,16,0.62)', justifyContent: 'flex-end' },
+    kav: { width: '100%' },
+    sheet: { backgroundColor: surface.card, borderTopLeftRadius: 24, borderTopRightRadius: 24, borderTopWidth: 1, borderColor: border.hairline, paddingHorizontal: 24, paddingTop: 10, paddingBottom: 34, gap: 16, maxHeight: '88%' },
+    grabber: { width: 36, height: 4, borderRadius: 2, backgroundColor: 'rgba(148,163,184,0.25)', alignSelf: 'center' },
+    sheetTitleBlock: { gap: 4 },
+    sheetTitle: { fontSize: 20, lineHeight: 26, color: text.primary, fontFamily: 'Inter_700Bold', letterSpacing: -0.3 },
+    sheetActions: { gap: 4, marginTop: -6 },
+    seg: { flexDirection: 'row', gap: 8 },
+    opt: { flex: 1, height: 48, borderRadius: radius.control, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: surface.subtle, borderWidth: 1, borderColor: border.hairline },
+    optOn: { backgroundColor: accent.washStrong, borderColor: 'rgba(16,185,129,0.35)' },
+    optText: { ...type.label, fontWeight: '600', color: text.primary, fontFamily: 'Inter_600SemiBold' },
+    optTextOn: { color: accent.light },
+    fields: { gap: 10 },
+    field: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 52, borderRadius: radius.control, backgroundColor: surface.screen, borderWidth: 1, borderColor: border.hairline, paddingHorizontal: 16 },
+    input: { flex: 1, fontSize: 16, color: text.primary, fontFamily: 'Inter_400Regular', paddingVertical: 12 },
+    placeholder: { color: text.weekday },
+    currency: { fontSize: 16, color: text.muted, fontFamily: moneyFont },
+    matchList: { flexShrink: 1, maxHeight: 280 },
+    matchRow: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, paddingHorizontal: 14, borderRadius: radius.panel, backgroundColor: surface.card, borderWidth: 1, borderColor: border.hairline },
+    matchRowOn: { borderColor: 'rgba(16,185,129,0.35)', backgroundColor: 'rgba(16,185,129,0.06)' },
+    check: { width: 24, height: 24, borderRadius: radius.checkbox, borderWidth: 1.5, borderColor: 'rgba(148,163,184,0.35)', alignItems: 'center', justifyContent: 'center' },
+    checkOn: { backgroundColor: accent.base, borderColor: accent.base },
 });
