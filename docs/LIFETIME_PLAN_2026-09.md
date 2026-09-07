@@ -5,7 +5,7 @@ Decision (founder, 7 Sept 2026): Pro is sold as **Monthly £6.99 (7-day free tri
 | | Product id | Type | Price (GBP anchor) |
 |---|---|---|---|
 | Monthly | `stash_ai_pro_monthly` (ASC 6760988673) | auto-renewable, 7-day free trial | £6.99 |
-| Lifetime | `stash_ai_pro_lifetime` | **non-consumable**, no trial, Family Sharing OFF | **£39.99 founding until 15 Oct 2026**, then **£59.99** (scheduled ASC price change) |
+| Lifetime | `stash_ai_pro_lifetime` (ASC 6809570827, created 7 Sept 2026: all territories, en-US localisation, Family Sharing off, price schedule set) | **non-consumable**, no trial, Family Sharing OFF | **£39.99 founding until 15 Oct 2026**, then **£59.99** (scheduled ASC price change) |
 | Annual (kept, hidden) | `stash_ai_pro_yearly` (ASC 6761076442) | auto-renewable | £49.99 |
 
 Why: 263 users lose promo Pro on 1 Oct and 39 of them are active; a one-time price with a real deadline is the only urgency lever a non-consumable allows (no intro offers). AI cost per active Pro user is roughly £0.20–£0.45 a month, so £39.99 (about £28 net after VAT and the 15% Small Business rate) covers years of typical use once the 30-day fair-use buckets exist.
