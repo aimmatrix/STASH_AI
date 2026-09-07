@@ -4535,9 +4535,9 @@ export default function Chat() {
                 users see the locked pin, never this. */}
             {persona === 'atlas' && nearbyEnabled && isPro === true && (
                 <View style={styles.mapModeBanner} testID="map-mode-banner">
-                    <MapPin size={14} color="#10B981" />
+                    <MapPin size={14} color={accentTok.light} strokeWidth={2} />
                     <Text style={styles.mapModeBannerText} numberOfLines={2}>
-                        {translateUiString('Map mode on — Atlas will suggest places near you.')}
+                        {translateUiString('Suggesting places near you')}
                     </Text>
                     <Pressable
                         onPress={handleNearbyTogglePress}
@@ -4913,27 +4913,32 @@ const styles = StyleSheet.create({
     },
     // Map mode strip — same green-accent treatment as solonFreeCallBanner, but
     // it sits directly on top of the composer (borderTop, not borderBottom).
+    // One-surface vocabulary: no tinted strip, just a hairline where the
+    // thread meets the composer, accent text for the state, muted action.
     mapModeBanner: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 8,
-        backgroundColor: 'rgba(16, 185, 129, 0.12)',
+        backgroundColor: surface.screen,
         borderTopWidth: 1,
-        borderTopColor: 'rgba(16, 185, 129, 0.25)',
+        borderTopColor: borderTok.hairline,
         paddingHorizontal: 16,
-        paddingVertical: 9,
+        paddingTop: 10,
+        paddingBottom: 0,
     },
     mapModeBannerText: {
         flex: 1,
         fontSize: 13,
-        color: '#10B981',
-        fontFamily: 'Inter_600SemiBold',
+        lineHeight: 18,
+        color: accentTok.light,
+        fontFamily: 'Inter_500Medium',
     },
     mapModeBannerAction: {
         fontSize: 13,
-        color: '#10B981',
-        fontFamily: 'Inter_700Bold',
-        textDecorationLine: 'underline',
+        lineHeight: 18,
+        color: textTok.muted,
+        fontFamily: 'Inter_500Medium',
+        paddingVertical: 4,
     },
     loadingContainer: {
         flex: 1,
