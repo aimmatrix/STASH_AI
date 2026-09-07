@@ -447,8 +447,11 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                         <Text style={styles.subtitle}>{translateUiString('Every morning: what is safe to spend today, and how many days you have left.')}</Text>
 
                         {/* ── One visual: the runway card Pro puts on the home screen ── */}
-                        <View style={styles.hero} accessible accessibilityLabel={translateUiString('Days of money left')}>
-                            <Text style={styles.heroLabel}>{translateUiString('Days of money left')}</Text>
+                        <View style={styles.hero}>
+                            <View style={styles.heroHeader}>
+                                <Text style={styles.heroLabel}>{translateUiString('Days of money left')}</Text>
+                                <Text style={styles.heroCaption}>{translateUiString('Example')}</Text>
+                            </View>
                             <View style={styles.heroNumberRow}>
                                 <Text style={styles.heroNumber}>23</Text>
                                 <Text style={styles.heroNumberUnit}>{translateUiString('of {total} days').replace('{total}', '30')}</Text>
@@ -456,7 +459,6 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                             <View style={styles.heroTrack}>
                                 <View style={styles.heroFill} />
                             </View>
-                            <Text style={styles.heroCaption}>{translateUiString('Example')}</Text>
                         </View>
 
                         {/* ── Three benefits, no more ─────────────────── */}
@@ -539,9 +541,6 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                                             <Text style={styles.planPeriod}>
                                                 {isLifetime ? translateUiString('one-time') : isAnnual ? '/ year' : '/ month'}
                                             </Text>
-                                            {isLifetime && (
-                                                <Text style={styles.planNote}>{translateUiString('Pay once. Yours for good.')}</Text>
-                                            )}
                                             {isLifetime && foundingEndsLabel && (
                                                 <Text style={styles.planTrial}>
                                                     {translateUiString('Founding price until {date}').replace('{date}', foundingEndsLabel)}
@@ -570,6 +569,12 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                                     <Text style={styles.planLabel}>Loading plans...</Text>
                                 </View>
                             </View>
+                        )}
+
+                        {/* One line for the selected one-time plan, under the row so a
+                            four-plan row never has to fit it inside a card. */}
+                        {!offeringsError && isLifetimeSelected && (
+                            <Text style={styles.planNote}>{translateUiString('Pay once. Yours for good.')}</Text>
                         )}
 
                         {/* ── Student eligibility note (only when a student product exists) ── */}
@@ -749,6 +754,7 @@ const styles = StyleSheet.create({
         color: '#FFFFFF',
         fontFamily: 'Inter_700Bold',
         letterSpacing: -0.4,
+        textAlign: 'left',
         marginBottom: 8,
     },
     subtitle: {
@@ -756,6 +762,7 @@ const styles = StyleSheet.create({
         lineHeight: 21,
         color: '#9CA3AF',
         fontFamily: 'Inter_400Regular',
+        textAlign: 'left',
         marginBottom: 18,
     },
     // Hero: the runway card
@@ -804,17 +811,23 @@ const styles = StyleSheet.create({
         marginTop: 10,
     },
     heroFill: {
-        width: '64%',
+        width: '77%', // 23 of 30, the figure above it
         height: 6,
         borderRadius: 3,
         backgroundColor: accent.base,
     },
+    heroHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 8,
+    },
     heroCaption: {
-        fontSize: 10,
-        color: '#4B5563',
-        fontFamily: 'Inter_400Regular',
-        marginTop: 8,
-        textAlign: 'right',
+        fontSize: 11,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_600SemiBold',
+        fontWeight: '600',
+        letterSpacing: 0.3,
     },
     // Benefits
     benefits: {
@@ -841,6 +854,7 @@ const styles = StyleSheet.create({
         color: '#E5E7EB',
         fontFamily: 'Inter_600SemiBold',
         fontWeight: '600',
+        textAlign: 'left',
     },
     // Plan selector
     planRow: {
@@ -883,12 +897,13 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_600SemiBold',
         fontWeight: '600',
         textAlign: 'center',
-        marginTop: 6,
+        marginTop: 2,
+        marginBottom: 8,
     },
     savingsBadge: {
         position: 'absolute',
         top: -12,
-        backgroundColor: '#10B981',
+        backgroundColor: accent.base,
         borderRadius: 20,
         paddingHorizontal: 10,
         paddingVertical: 3,
@@ -927,7 +942,7 @@ const styles = StyleSheet.create({
     },
     planTrial: {
         fontSize: 11,
-        color: '#10B981',
+        color: accent.light,
         fontFamily: 'Inter_600SemiBold',
         fontWeight: '600',
         marginTop: 4,

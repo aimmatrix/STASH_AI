@@ -32,7 +32,6 @@ jest.mock('react-native-purchases', () => ({
 const mockGetCurrentOffering = jest.fn();
 jest.mock('../lib/subscription', () => ({
     getCurrentOffering: (...args: unknown[]) => mockGetCurrentOffering(...args),
-    hasEverSubscribed: jest.fn().mockResolvedValue(false),
     isExpoGo: false,
     isFamilyPackage: (pkg: any) =>
         String(pkg?.product?.identifier ?? '').toLowerCase().includes('family'),
