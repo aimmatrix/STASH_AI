@@ -3,6 +3,7 @@ import Purchases, {
   PurchasesOffering,
   PurchasesPackage,
   LOG_LEVEL,
+  PACKAGE_TYPE,
 } from 'react-native-purchases';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
@@ -78,7 +79,7 @@ export function hasFamilyPlan(customerInfo: CustomerInfo): boolean {
 type ProSyncState = {
   userId: string;
   isPro: boolean;
-  cycle: 'monthly' | 'yearly';
+  cycle: ProCycle;
 };
 
 type SubscriptionStatusSource = 'revenuecat' | 'profile' | 'cache' | 'unavailable';
@@ -103,7 +104,49 @@ type SubscriptionStatus = {
    * product configured.
    */
   familyPlan: boolean;
+  /**
+   * Presentational only: the active Pro entitlement is the one-time Lifetime
+   * purchase (Apple non-consumable, no expiry). ADDITIVE like `familyPlan` —
+   * no gate reads it; the profile/customer-center surfaces use it to drop the
+   * "manage / cancel subscription" affordances that have nothing to manage.
+   * Always `false` on the DB/cache fallback paths.
+   */
+  lifetime: boolean;
 };
+
+// ─── Lifetime (one-time) plan ────────────────────────────────────────────────
+// Same substring philosophy as the Family helpers: the store product id is
+// owned by App Store Connect / RevenueCat (`stash_ai_pro_lifetime`), so detect
+// by marker and by RC package type, and degrade to `false` rather than throw.
+
+/** Substring that marks the one-time Lifetime product/package id. */
+export const LIFETIME_PRODUCT_MARKER = 'lifetime';
+
+function containsLifetimeMarker(value: unknown): boolean {
+  return typeof value === 'string' && value.toLowerCase().includes(LIFETIME_PRODUCT_MARKER);
+}
+
+/** True when a RevenueCat package is the one-time Lifetime purchase. */
+export function isLifetimePackage(pkg: PurchasesPackage | null | undefined): boolean {
+  if (!pkg) return false;
+  if (pkg.packageType === PACKAGE_TYPE.LIFETIME) return true;
+  return containsLifetimeMarker(pkg.product?.identifier) || containsLifetimeMarker(pkg.identifier);
+}
+
+/**
+ * True when the customer's ACTIVE Pro entitlement came from the Lifetime
+ * product: no expiration date AND the product id carries the marker. A promo or
+ * comped grant also has no expiry but is not visible to RevenueCat, so the
+ * marker check keeps those from reading as "lifetime".
+ */
+export function isLifetimeEntitlement(customerInfo: CustomerInfo | null | undefined): boolean {
+  const ent = customerInfo?.entitlements?.active?.[ENTITLEMENT_ID];
+  if (!ent) return false;
+  return !ent.expirationDate && containsLifetimeMarker((ent as any)?.productIdentifier);
+}
+
+/** Billing cycle of a Pro product id. 'lifetime' is a one-time purchase, never a recurring row. */
+export type ProCycle = 'monthly' | 'yearly' | 'lifetime';
 
 // FIX E — BUG-7: robust billing-cycle detection that doesn't rely on
 // substring matches like productId.includes('year'). Explicit tokens catch
@@ -116,9 +159,10 @@ type SubscriptionStatus = {
 // webhook. If the actual product IDs differ, extend the regex — the cerebrum
 // note + migration (20260423000003_normalize_subscription_cycle.sql) will
 // still keep DB state tidy.
-export function detectCycle(productId: string): 'monthly' | 'yearly' {
+export function detectCycle(productId: string): ProCycle {
   if (!productId) return 'monthly';
   const id = productId.toLowerCase();
+  if (id.includes(LIFETIME_PRODUCT_MARKER)) return 'lifetime';
   // Explicit yearly tokens: `_1y`, `_y`, `-y`, `.yearly`, `:yearly`, `_yearly`,
   // `_annual`, whole words `yearly`/`annual`, and suffixes `12m` / `_12m` (some
   // stores list yearly as a 12-month renewal).
@@ -321,6 +365,7 @@ async function readFallbackSubscriptionStatus(): Promise<SubscriptionStatus> {
           source: 'profile',
           // The DB knows nothing about which product was purchased.
           familyPlan: false,
+          lifetime: false,
         };
       }
     } catch (e) {
@@ -330,14 +375,14 @@ async function readFallbackSubscriptionStatus(): Promise<SubscriptionStatus> {
     try {
       const cached = await AsyncStorage.getItem(getUserProCacheKey(userId));
       if (cached === '1') {
-        return { isPro: true, expiresAt: null, customerInfo: null, source: 'cache', familyPlan: false };
+        return { isPro: true, expiresAt: null, customerInfo: null, source: 'cache', familyPlan: false, lifetime: false };
       }
     } catch {
       // ignore cache failures
     }
   }
 
-  return { isPro: false, expiresAt: null, customerInfo: null, source: 'unavailable', familyPlan: false };
+  return { isPro: false, expiresAt: null, customerInfo: null, source: 'unavailable', familyPlan: false, lifetime: false };
 }
 
 // Coalesce concurrent getSubscriptionStatus calls that share compatible options.
@@ -368,7 +413,7 @@ async function resolveSubscriptionStatus(options: SubscriptionStatusOptions = {}
   if (isExpoGo) {
     return allowFallback
       ? readFallbackSubscriptionStatus()
-      : { isPro: false, expiresAt: null, customerInfo: null, source: 'unavailable', familyPlan: false };
+      : { isPro: false, expiresAt: null, customerInfo: null, source: 'unavailable', familyPlan: false, lifetime: false };
   }
 
   try {
@@ -428,6 +473,7 @@ async function resolveSubscriptionStatus(options: SubscriptionStatusOptions = {}
           customerInfo,
           source: 'profile',
           familyPlan: hasFamilyPlan(customerInfo),
+          lifetime: false,
         };
       }
     }
@@ -438,6 +484,7 @@ async function resolveSubscriptionStatus(options: SubscriptionStatusOptions = {}
       customerInfo,
       source: 'revenuecat',
       familyPlan: hasFamilyPlan(customerInfo),
+      lifetime: isLifetimeEntitlement(customerInfo),
     };
   } catch (e) {
     // Handled + falls back below; warn (not error) so it doesn't trigger a
@@ -445,7 +492,7 @@ async function resolveSubscriptionStatus(options: SubscriptionStatusOptions = {}
     if (__DEV__) console.warn('[RevenueCat] getSubscriptionStatus error (handled, using fallback):', e);
     return allowFallback
       ? readFallbackSubscriptionStatus()
-      : { isPro: false, expiresAt: null, customerInfo: null, source: 'unavailable', familyPlan: false };
+      : { isPro: false, expiresAt: null, customerInfo: null, source: 'unavailable', familyPlan: false, lifetime: false };
   }
 }
 
@@ -827,7 +874,7 @@ export async function syncStashProSubscription(
       // missed IDs like `pro_1y`. detectCycle uses explicit regex patterns.
       const entitlement = customerInfo.entitlements.active[ENTITLEMENT_ID];
       const productId = (entitlement as any)?.productIdentifier ?? '';
-      const cycle: 'monthly' | 'yearly' = isPro ? detectCycle(productId) : 'monthly';
+      const cycle: ProCycle = isPro ? detectCycle(productId) : 'monthly';
 
       // FIX E — BUG-7 defect #1: the previous cache key was (userId, isPro)
       // which caused monthly→yearly upgrades to early-return without touching
@@ -848,7 +895,11 @@ export async function syncStashProSubscription(
       // (bug-160).
       let allWritesOk = true;
 
-      if (isPro) {
+      // A Lifetime purchase is paid once: it is NOT a recurring payment and must
+      // not be bookkept as a monthly bill (that row feeds safe-to-spend and the
+      // subscriptions total). It takes the "not subscribed" branch below, which
+      // removes any Stash Pro rows left from an earlier monthly/annual plan.
+      if (isPro && cycle !== 'lifetime') {
         const isAnnual = cycle === 'yearly';
         const frequency = cycle;   // 'monthly' | 'yearly' — no 'annual' remap.
 
