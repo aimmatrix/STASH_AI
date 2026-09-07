@@ -252,10 +252,16 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                     );
                     break;
                 case 'unreadable':
+                    setStatementState('failed');
+                    break;
                 case 'auth':
                 case 'unknown':
                 default:
-                    setStatementState('failed');
+                    // Not the file's fault: no session or an unexpected error.
+                    // Never blame the statement — say what to do instead.
+                    setScanBusyMessage(
+                        "We couldn't check a statement just now. Add what you pay below, or try again in a minute.",
+                    );
                     break;
             }
         }
