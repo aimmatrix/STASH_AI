@@ -16,6 +16,9 @@ import type { LanguageCode } from './languages';
 
 export const PROFILE_SCREENS_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   ar: {
+    "Friends joined": "الأصدقاء المنضمّون",
+    "Pro until": "Pro حتى",
+    "Not ready yet": "غير جاهز بعد",
     "an hour": "في الساعة",
     "a month": "في الشهر",
     "a rough monthly estimate": "تقدير شهري تقريبي",
@@ -81,6 +84,9 @@ export const PROFILE_SCREENS_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
     "{n} of {total}": "{n} من {total}",
   },
   de: {
+    "Friends joined": "Freunde beigetreten",
+    "Pro until": "Pro bis",
+    "Not ready yet": "Noch nicht bereit",
     "an hour": "pro Stunde",
     "a month": "pro Monat",
     "a rough monthly estimate": "eine grobe Monatsschätzung",
@@ -146,6 +152,9 @@ export const PROFILE_SCREENS_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
     "{n} of {total}": "{n} von {total}",
   },
   fr: {
+    "Friends joined": "Amis inscrits",
+    "Pro until": "Pro jusqu'au",
+    "Not ready yet": "Pas encore prêt",
     "an hour": "de l'heure",
     "a month": "par mois",
     "a rough monthly estimate": "une estimation mensuelle approximative",
@@ -211,6 +220,9 @@ export const PROFILE_SCREENS_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
     "{n} of {total}": "{n} sur {total}",
   },
   es: {
+    "Friends joined": "Amigos que se unieron",
+    "Pro until": "Pro hasta",
+    "Not ready yet": "Aún no está listo",
     "an hour": "por hora",
     "a month": "al mes",
     "a rough monthly estimate": "una estimación mensual aproximada",
@@ -276,6 +288,9 @@ export const PROFILE_SCREENS_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
     "{n} of {total}": "{n} de {total}",
   },
   it: {
+    "Friends joined": "Amici iscritti",
+    "Pro until": "Pro fino al",
+    "Not ready yet": "Non ancora pronto",
     "an hour": "all'ora",
     "a month": "al mese",
     "a rough monthly estimate": "una stima mensile approssimativa",
@@ -341,6 +356,9 @@ export const PROFILE_SCREENS_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
     "{n} of {total}": "{n} di {total}",
   },
   nl: {
+    "Friends joined": "Vrienden toegetreden",
+    "Pro until": "Pro tot",
+    "Not ready yet": "Nog niet klaar",
     "an hour": "per uur",
     "a month": "per maand",
     "a rough monthly estimate": "een ruwe maandelijkse schatting",
@@ -406,6 +424,9 @@ export const PROFILE_SCREENS_TRANSLATIONS: Partial<Record<LanguageCode, Record<s
     "{n} of {total}": "{n} van {total}",
   },
   tr: {
+    "Friends joined": "Katılan arkadaşlar",
+    "Pro until": "Pro bitiş",
+    "Not ready yet": "Henüz hazır değil",
     "an hour": "saat başına",
     "a month": "ayda",
     "a rough monthly estimate": "kabaca aylık bir tahmin",

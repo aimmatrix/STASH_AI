@@ -48,7 +48,6 @@ import {
 import { getSubscriptionStatus, resetProSyncState } from '../../lib/subscription';
 import { getNotificationStatus, registerPushToken } from '../../lib/notificationService';
 import { isHourlyPayType } from '../../lib/hourlyPay';
-import { shareInvite } from '../../lib/referral';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { Analytics, track } from '../../lib/analytics';
 import {
@@ -682,7 +681,6 @@ export default function Profile() {
                 <Card>
                     <Row label="Connected accounts" onPress={() => router.push('/connected-accounts')} />
                     {isFeatureInNav('splitBill') ? <Row label="Split bills" onPress={() => router.push('/split-bill')} /> : null}
-                    <Row label="How people pay you" onPress={() => router.push('/payment-methods' as any)} />
                     <Row label="Bills & obligations" onPress={() => router.push('/obligations')} />
                     <Row label="Categorisation rules" onPress={() => router.push('/transaction-rules')} />
                     {isFeatureInNav('autoSave') ? <Row label="Auto-save & round-ups" onPress={() => router.push('/auto-save' as any)} /> : null}
@@ -709,7 +707,7 @@ export default function Profile() {
                                 ? translateUiString('1 joined')
                                 : translateUiString('{count} joined').replace('{count}', String(referralCount)))
                             : null}
-                        onPress={() => { void shareInvite(username, nickname, 'profile'); }}
+                        onPress={() => router.push('/profile/referrals' as any)}
                     />
                     <Row
                         label="Achievements"
