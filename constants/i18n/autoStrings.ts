@@ -44,6 +44,7 @@ import { ONBOARDING_CLARITY_TRANSLATIONS } from './onboardingClarityStrings';
 import { ONBOARDING_STATEMENT_TRANSLATIONS } from './onboardingStatementStrings';
 import { GIVEAWAY_TRANSLATIONS } from './giveawayStrings';
 import { CREDIT_HEALTH_TRANSLATIONS } from './creditHealthStrings';
+import { PROFILE_SCREENS_TRANSLATIONS } from './profileScreensStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -170,6 +171,13 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // 21. Credit Health coach copy (2026-09-03).
     const creditHealth = CREDIT_HEALTH_TRANSLATIONS[code];
     if (creditHealth) Object.assign(table, creditHealth);
+
+    // 22. Profile redesign gap-fill (2026-09-07): the flat-ledger Profile tab
+    // plus the four screens it now pushes to (income, notifications,
+    // app-security, achievements) — own module, same reason as the modules
+    // above.
+    const profileScreens = PROFILE_SCREENS_TRANSLATIONS[code];
+    if (profileScreens) Object.assign(table, profileScreens);
 
     return table;
 }
