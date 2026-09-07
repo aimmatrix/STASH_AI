@@ -1,18 +1,17 @@
 import { LinearGradient } from 'expo-linear-gradient';
-import { Crown, X } from 'lucide-react-native';
+import { Check, X } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Animated, Linking, Modal, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { PACKAGE_TYPE, PurchasesPackage } from 'react-native-purchases';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { getCurrentOffering, hasEverSubscribed, isExpoGo, isFamilyPackage, isLifetimePackage, purchasePackage, restorePurchases } from '../lib/subscription';
+import { getCurrentOffering, isExpoGo, isFamilyPackage, isLifetimePackage, purchasePackage, restorePurchases } from '../lib/subscription';
 import { Analytics, type ProPlan } from '../lib/analytics';
 import { scheduleTrialEndingReminder } from '../lib/notificationService';
 import { LEGAL_URLS } from '../constants/Legal';
-import { getProFeatures } from '../lib/proFeatures';
 import { translateUiString } from '../lib/i18n/translationStore';
-import { CompareCard } from './CompareCard';
+import { accent, border, surface } from '../constants/designTokens';
 import { emitProWelcome } from '../lib/proWelcome';
 
 // ─── Student plan detection ──────────────────────────────────────────────────
@@ -102,7 +101,6 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
     const [offeringsError, setOfferingsError] = useState(false);
     // First-purchase ("welcome") offer gating: only show new-customer framing to
     // users who have never subscribed. null = unknown (don't show yet).
-    const [firstTimeBuyer, setFirstTimeBuyer] = useState<boolean | null>(null);
     // Founding-price deadline for the Lifetime product, from the offering's
     // `founding_ends_at` metadata. null = no founding window configured.
     const [foundingEndsAt, setFoundingEndsAt] = useState<Date | null>(null);
@@ -187,13 +185,6 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
         if (visible) {
             viewedRef.current = false;
             setFoundingEndsAt(null);
-            // Resolve new-customer status for the welcome offer (best-effort).
-            setFirstTimeBuyer(null);
-            if (isExpoGo) {
-                setFirstTimeBuyer(true); // let the offer render in the simulator for QA
-            } else {
-                hasEverSubscribed().then((ever) => setFirstTimeBuyer(!ever)).catch(() => setFirstTimeBuyer(false));
-            }
             // Centralised paywall_viewed: fired with { trigger, arm } once the
             // offering loads (see fetchOfferings). In Expo Go / the simulator
             // there are no offerings, so fire immediately with no arm so the
@@ -214,7 +205,6 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
     // Animations
     const fadeAnim = useRef(new Animated.Value(0)).current;
     const slideAnim = useRef(new Animated.Value(40)).current;
-    const crownGlow = useRef(new Animated.Value(0.6)).current;
 
     useEffect(() => {
         if (visible) {
@@ -225,19 +215,11 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                 Animated.timing(fadeAnim, { toValue: 1, duration: 350, useNativeDriver: true }),
                 Animated.spring(slideAnim, { toValue: 0, useNativeDriver: true, tension: 50, friction: 9 }),
             ]).start();
-
-            Animated.loop(
-                Animated.sequence([
-                    Animated.timing(crownGlow, { toValue: 1, duration: 1200, useNativeDriver: true }),
-                    Animated.timing(crownGlow, { toValue: 0.6, duration: 1200, useNativeDriver: true }),
-                ]),
-            ).start();
         }
 
         return () => {
             fadeAnim.stopAnimation();
             slideAnim.stopAnimation();
-            crownGlow.stopAnimation();
         };
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [visible]);
@@ -318,30 +300,6 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
         if (monthlyAnnualised <= 0) return null;
         return Math.round((1 - annualPrice / monthlyAnnualised) * 100);
     })();
-
-    // First-purchase ("welcome") offer. Surfaces the strongest *real* deal a
-    // brand-new customer can get, data-driven so it auto-upgrades if a true
-    // App Store introductory PRICE discount is configured later:
-    //   1. a paid introductory price (introPrice.price > 0) → "% off first payment"
-    //   2. otherwise the annual saving vs monthly → "save % with yearly"
-    // Shown only to never-subscribed users (firstTimeBuyer === true).
-    const firstPurchaseOffer = (() => {
-        for (const p of regularIndividual) {
-            const ip = p.product.introPrice;
-            if (ip && ip.price > 0 && p.product.price > 0) {
-                const pct = Math.round((1 - ip.price / p.product.price) * 100);
-                if (pct > 0) return { kind: 'discount' as const, pct, pkg: p };
-            }
-        }
-        const annual = regularIndividual.find(p => p.packageType === PACKAGE_TYPE.ANNUAL)
-            // A student annual qualifies only when it is the ONLY annual on offer.
-            ?? individualPackages.find(p => p.packageType === PACKAGE_TYPE.ANNUAL);
-        if (annual && savingsPercent && savingsPercent > 0) {
-            return { kind: 'annual' as const, pct: savingsPercent, pkg: annual };
-        }
-        return null;
-    })();
-    const showWelcomeOffer = firstTimeBuyer === true && !!firstPurchaseOffer;
 
     const handleSubscribe = async () => {
         setIsPurchasing(true);
@@ -476,59 +434,46 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                     <ScrollView
                         contentContainerStyle={[
                             styles.scrollContent,
-                            { paddingTop: insets.top + 56, paddingBottom: insets.bottom + 100 },
+                            { paddingTop: insets.top + 60, paddingBottom: insets.bottom + 150 },
                         ]}
                         showsVerticalScrollIndicator={false}
                         bounces={false}
                     >
-                        {/* ── Crown + Header ────────────────────────────── */}
-                        <Animated.View style={[styles.crownContainer, { opacity: crownGlow }]}>
-                            <View style={styles.crownGlowRing}>
-                                <Crown color="#FBBF24" size={48} fill="#FBBF24" />
+                        {/* ── One idea: days of money left ─────────────── */}
+                        <View style={styles.pill}>
+                            <Text style={styles.pillText}>{translateUiString('STASH PRO')}</Text>
+                        </View>
+                        <Text style={styles.heading}>{translateUiString('Know how many days your money lasts.')}</Text>
+                        <Text style={styles.subtitle}>{translateUiString('Every morning: what is safe to spend today, and how many days you have left.')}</Text>
+
+                        {/* ── One visual: the runway card Pro puts on the home screen ── */}
+                        <View style={styles.hero} accessible accessibilityLabel={translateUiString('Days of money left')}>
+                            <Text style={styles.heroLabel}>{translateUiString('Days of money left')}</Text>
+                            <View style={styles.heroNumberRow}>
+                                <Text style={styles.heroNumber}>23</Text>
+                                <Text style={styles.heroNumberUnit}>{translateUiString('of {total} days').replace('{total}', '30')}</Text>
                             </View>
-                        </Animated.View>
+                            <View style={styles.heroTrack}>
+                                <View style={styles.heroFill} />
+                            </View>
+                            <Text style={styles.heroCaption}>{translateUiString('Example')}</Text>
+                        </View>
 
-                        <Text style={styles.heading}>{variant === 'warm' ? 'Want this every day?' : 'Unlock Stash Pro'}</Text>
-                        <Text style={styles.subtitle}>{variant === 'warm' ? 'Keep your personal AI money team in your pocket.' : 'Your personal AI financial team.'}</Text>
-
-                        {/* ── First-purchase welcome offer (new customers only) ── */}
-                        {showWelcomeOffer && firstPurchaseOffer && (
-                            <Pressable
-                                style={styles.welcomeOffer}
-                                onPress={() => setSelectedPkg(firstPurchaseOffer.pkg)}
-                                accessibilityRole="button"
-                                accessibilityLabel="Apply welcome offer"
-                            >
-                                <Text style={styles.welcomeOfferBadge}>✦ WELCOME OFFER</Text>
-                                <Text style={styles.welcomeOfferText}>
-                                    {firstPurchaseOffer.kind === 'discount'
-                                        ? `${firstPurchaseOffer.pct}% off your first payment — new customers only.`
-                                        : `Save ${firstPurchaseOffer.pct}% on your first year. Start free, cancel anytime.`}
-                                </Text>
-                            </Pressable>
-                        )}
-
-                        {/* ── Feature list ───────────────────────────────── */}
-                        <View style={styles.featureList}>
-                            {getProFeatures().map((feature) => (
-                                <View key={feature.key} style={styles.featureRow}>
-                                    <View style={styles.checkCircle}>
-                                        <Crown color="#FBBF24" size={15} fill="#FBBF24" />
+                        {/* ── Three benefits, no more ─────────────────── */}
+                        <View style={styles.benefits}>
+                            {[
+                                translateUiString('Your bank statement, scored pillar by pillar'),
+                                translateUiString('Unlimited Atlas: ask anything about your money'),
+                                translateUiString('Runway history and where the money went'),
+                            ].map((line) => (
+                                <View key={line} style={styles.benefitRow}>
+                                    <View style={styles.benefitCheck}>
+                                        <Check color={accent.light} size={13} strokeWidth={3} />
                                     </View>
-                                    <View style={styles.featureTextWrap}>
-                                        <Text style={styles.featureText}>{feature.title}</Text>
-                                        <Text style={styles.featureBlurb}>{feature.blurb}</Text>
-                                    </View>
+                                    <Text style={styles.benefitText}>{line}</Text>
                                 </View>
                             ))}
                         </View>
-
-                        {/* ── Compare card (Feature G: positioning) ──────── */}
-                        {/* CompareCard renders the value as a per-month price, so it
-                            must be handed the monthly package whenever one exists —
-                            a one-time Lifetime price there would read as "£39.99 a
-                            month" next to the competitor column. */}
-                        <CompareCard stashPrice={monthlyPkg?.product.priceString ?? selectedPkg?.product.priceString ?? null} compact />
 
                         {/* ── Plan selector ──────────────────────────────── */}
                         {offeringsError ? (
@@ -560,7 +505,14 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                                             key={p.product.identifier}
                                             style={[styles.planCard, isSelected && styles.planCardSelected]}
                                             onPress={() => setSelectedPkg(p)}
+                                            accessibilityRole="button"
+                                            accessibilityState={{ selected: isSelected }}
                                         >
+                                            {isSelected && (
+                                                <View style={styles.planTick}>
+                                                    <Check color={accent.onAccent} size={11} strokeWidth={3.5} />
+                                                </View>
+                                            )}
                                             {isLifetime ? (
                                                 <View style={styles.savingsBadge}>
                                                     <Text style={styles.savingsBadgeText}>
@@ -587,6 +539,9 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                                             <Text style={styles.planPeriod}>
                                                 {isLifetime ? translateUiString('one-time') : isAnnual ? '/ year' : '/ month'}
                                             </Text>
+                                            {isLifetime && (
+                                                <Text style={styles.planNote}>{translateUiString('Pay once. Yours for good.')}</Text>
+                                            )}
                                             {isLifetime && foundingEndsLabel && (
                                                 <Text style={styles.planTrial}>
                                                     {translateUiString('Founding price until {date}').replace('{date}', foundingEndsLabel)}
@@ -653,14 +608,6 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                             </View>
                         )}
 
-                        {/* Nothing renews on the one-time plan, so "cancel anytime"
-                            would be describing a subscription the buyer isn't taking. */}
-                        {!isLifetimeSelected && (
-                            <View style={styles.cancelRow}>
-                                <Text style={styles.cancelText}>Cancel anytime · No commitment</Text>
-                            </View>
-                        )}
-
                         {/* ── Purchase disclosure (Apple 3.1.2) ──────────── */}
                         {isLifetimeSelected && selectedPkg ? (
                             <View style={styles.disclosureBlock}>
@@ -705,18 +652,25 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                             ]}
                         >
                             <LinearGradient
-                                colors={['#10B981', '#059669']}
+                                colors={[accent.light, accent.base]}
                                 start={{ x: 0, y: 0 }}
-                                end={{ x: 1, y: 1 }}
+                                end={{ x: 0, y: 1 }}
                                 style={styles.ctaButton}
                             >
                                 {isPurchasing ? (
-                                    <ActivityIndicator color="#fff" />
+                                    <ActivityIndicator color={accent.onAccent} />
                                 ) : (
                                     <Text style={styles.ctaText}>{ctaLabel}</Text>
                                 )}
                             </LinearGradient>
                         </Pressable>
+                        {/* Nothing renews on the one-time plan, so "cancel anytime"
+                            would be describing a subscription the buyer isn't taking. */}
+                        <Text style={styles.underCta}>
+                            {isLifetimeSelected
+                                ? translateUiString('One payment. Nothing renews.')
+                                : 'Cancel anytime · No commitment'}
+                        </Text>
 
                         <View style={styles.legalRow}>
                             <Pressable onPress={handleManageSubscription} disabled={isPurchasing}>
@@ -743,7 +697,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
 const styles = StyleSheet.create({
     root: {
         flex: 1,
-        backgroundColor: '#111827',
+        backgroundColor: surface.screen,
     },
     content: {
         flex: 1,
@@ -759,120 +713,135 @@ const styles = StyleSheet.create({
         width: 36,
         height: 36,
         borderRadius: 18,
-        backgroundColor: 'rgba(255, 255, 255, 0.08)',
+        backgroundColor: surface.subtle,
         alignItems: 'center',
         justifyContent: 'center',
     },
 
     // Scroll
     scrollContent: {
-        alignItems: 'center',
-        paddingHorizontal: 28,
-    },
-
-    // Crown
-    crownContainer: {
-        marginBottom: 24,
-    },
-    crownGlowRing: {
-        width: 96,
-        height: 96,
-        borderRadius: 48,
-        backgroundColor: 'rgba(251, 191, 36, 0.08)',
-        borderWidth: 1,
-        borderColor: 'rgba(251, 191, 36, 0.20)',
-        alignItems: 'center',
-        justifyContent: 'center',
+        alignItems: 'stretch',
+        paddingHorizontal: 24,
     },
 
     // Header
+    pill: {
+        alignSelf: 'flex-start',
+        backgroundColor: accent.washStrong,
+        borderWidth: 1,
+        borderColor: border.accentStrong,
+        borderRadius: 999,
+        paddingVertical: 5,
+        paddingHorizontal: 10,
+        marginBottom: 14,
+    },
+    pillText: {
+        fontSize: 11,
+        fontWeight: '700',
+        color: accent.light,
+        fontFamily: 'Inter_700Bold',
+        letterSpacing: 1.2,
+    },
     heading: {
-        fontSize: 32,
+        fontSize: 30,
+        lineHeight: 34,
         fontWeight: '800',
         color: '#FFFFFF',
         fontFamily: 'Inter_700Bold',
-        textAlign: 'center',
+        letterSpacing: -0.4,
         marginBottom: 8,
     },
     subtitle: {
-        fontSize: 16,
+        fontSize: 15,
+        lineHeight: 21,
         color: '#9CA3AF',
         fontFamily: 'Inter_400Regular',
-        textAlign: 'center',
-        marginBottom: 40,
+        marginBottom: 18,
     },
-
-    // First-purchase welcome offer
-    welcomeOffer: {
-        alignSelf: 'stretch',
-        backgroundColor: 'rgba(16,185,129,0.10)',
+    // Hero: the runway card
+    hero: {
+        backgroundColor: surface.card,
         borderWidth: 1,
-        borderColor: 'rgba(16,185,129,0.40)',
-        borderRadius: 16,
-        paddingVertical: 14,
-        paddingHorizontal: 16,
-        marginTop: -24,
-        marginBottom: 32,
-        gap: 6,
+        borderColor: border.hairline,
+        borderRadius: 20,
+        paddingTop: 16,
+        paddingBottom: 14,
+        paddingHorizontal: 18,
+        marginBottom: 18,
     },
-    welcomeOfferBadge: {
-        fontSize: 11,
-        fontWeight: '800',
-        color: '#10B981',
-        fontFamily: 'Inter_700Bold',
-        letterSpacing: 1,
-    },
-    welcomeOfferText: {
-        fontSize: 14,
-        color: '#E5E7EB',
-        fontFamily: 'Inter_600SemiBold',
+    heroLabel: {
+        fontSize: 12,
         fontWeight: '600',
-        lineHeight: 20,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_600SemiBold',
+        letterSpacing: 0.3,
     },
-
-    // Features
-    featureList: {
-        alignSelf: 'stretch',
-        gap: 18,
-        marginBottom: 32,
-    },
-    featureRow: {
+    heroNumberRow: {
         flexDirection: 'row',
-        alignItems: 'flex-start',
-        gap: 14,
+        alignItems: 'baseline',
+        gap: 6,
+        marginTop: 2,
     },
-    checkCircle: {
-        width: 28,
-        height: 28,
-        borderRadius: 14,
-        backgroundColor: 'rgba(251, 191, 36, 0.12)',
-        borderWidth: 1,
-        borderColor: 'rgba(251, 191, 36, 0.30)',
+    heroNumber: {
+        fontSize: 44,
+        lineHeight: 50,
+        fontWeight: '800',
+        color: '#FFFFFF',
+        fontFamily: 'Inter_700Bold',
+        letterSpacing: -1,
+    },
+    heroNumberUnit: {
+        fontSize: 18,
+        fontWeight: '600',
+        color: '#9CA3AF',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    heroTrack: {
+        height: 6,
+        borderRadius: 3,
+        backgroundColor: surface.track,
+        overflow: 'hidden',
+        marginTop: 10,
+    },
+    heroFill: {
+        width: '64%',
+        height: 6,
+        borderRadius: 3,
+        backgroundColor: accent.base,
+    },
+    heroCaption: {
+        fontSize: 10,
+        color: '#4B5563',
+        fontFamily: 'Inter_400Regular',
+        marginTop: 8,
+        textAlign: 'right',
+    },
+    // Benefits
+    benefits: {
+        gap: 11,
+        marginBottom: 22,
+    },
+    benefitRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+    },
+    benefitCheck: {
+        width: 22,
+        height: 22,
+        borderRadius: 11,
+        backgroundColor: accent.washStrong,
         alignItems: 'center',
         justifyContent: 'center',
     },
-    checkMark: {
-        fontSize: 14,
-        color: '#10B981',
-        fontWeight: '700',
-    },
-    featureTextWrap: {
+    benefitText: {
         flex: 1,
-        gap: 2,
-    },
-    featureText: {
-        fontSize: 16,
+        fontSize: 15,
+        lineHeight: 20,
         color: '#E5E7EB',
         fontFamily: 'Inter_600SemiBold',
         fontWeight: '600',
     },
-    featureBlurb: {
-        fontSize: 13,
-        color: '#9CA3AF',
-        fontFamily: 'Inter_400Regular',
-        lineHeight: 18,
-    },
-
     // Plan selector
     planRow: {
         flexDirection: 'row',
@@ -882,19 +851,39 @@ const styles = StyleSheet.create({
     },
     planCard: {
         flex: 1,
-        backgroundColor: 'rgba(255,255,255,0.04)',
+        backgroundColor: surface.subtle,
         borderWidth: 1.5,
-        borderColor: 'rgba(255,255,255,0.08)',
+        borderColor: 'rgba(148,163,184,0.12)',
         borderRadius: 18,
-        paddingVertical: 18,
-        paddingHorizontal: 14,
+        paddingTop: 22,
+        paddingBottom: 16,
+        paddingHorizontal: 12,
         alignItems: 'center',
-        gap: 4,
+        gap: 3,
         overflow: 'visible',
     },
     planCardSelected: {
-        borderColor: '#10B981',
-        backgroundColor: 'rgba(16,185,129,0.08)',
+        borderColor: accent.base,
+        backgroundColor: accent.wash,
+    },
+    planTick: {
+        position: 'absolute',
+        top: 10,
+        right: 10,
+        width: 18,
+        height: 18,
+        borderRadius: 9,
+        backgroundColor: accent.base,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    planNote: {
+        fontSize: 12,
+        color: accent.light,
+        fontFamily: 'Inter_600SemiBold',
+        fontWeight: '600',
+        textAlign: 'center',
+        marginTop: 6,
     },
     savingsBadge: {
         position: 'absolute',
@@ -906,8 +895,8 @@ const styles = StyleSheet.create({
     },
     savingsBadgeText: {
         fontSize: 11,
-        fontWeight: '700',
-        color: '#000',
+        fontWeight: '800',
+        color: accent.onAccent,
         fontFamily: 'Inter_700Bold',
     },
     planLabel: {
@@ -919,7 +908,7 @@ const styles = StyleSheet.create({
         letterSpacing: 0.5,
     },
     planLabelSelected: {
-        color: '#10B981',
+        color: accent.light,
     },
     planPrice: {
         fontSize: 26,
@@ -1040,22 +1029,29 @@ const styles = StyleSheet.create({
         right: 0,
         paddingHorizontal: 20,
         paddingTop: 12,
-        backgroundColor: '#111827',
+        backgroundColor: surface.screen,
         borderTopWidth: 1,
-        borderTopColor: 'rgba(255, 255, 255, 0.06)',
+        borderTopColor: border.hairline,
     },
     ctaButton: {
         borderRadius: 16,
-        paddingVertical: 18,
+        height: 56,
         alignItems: 'center',
         justifyContent: 'center',
     },
     ctaText: {
-        fontSize: 18,
+        fontSize: 17,
         fontWeight: '800',
-        color: '#FFFFFF',
+        color: accent.onAccent,
         fontFamily: 'Inter_700Bold',
-        letterSpacing: 0.3,
+        letterSpacing: 0.2,
+    },
+    underCta: {
+        fontSize: 12,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_400Regular',
+        textAlign: 'center',
+        marginTop: 10,
     },
 
     // Legal
@@ -1063,7 +1059,7 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
-        marginTop: 14,
+        marginTop: 8,
         gap: 8,
     },
     legalLink: {

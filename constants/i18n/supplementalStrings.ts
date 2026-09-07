@@ -9,6 +9,17 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    // Paywall redesign — 2026-09-07
+    "Know how many days your money lasts.": "اعرف كم يومًا سيدوم مالك.",
+    "Every morning: what is safe to spend today, and how many days you have left.": "كل صباح: ما الذي يمكنك إنفاقه بأمان اليوم، وكم يومًا تبقّى لك.",
+    "Days of money left": "أيام المال المتبقية",
+    "of {total} days": "من {total} يومًا",
+    "Example": "مثال",
+    "Your bank statement, scored pillar by pillar": "كشف حسابك البنكي، مقيَّم بندًا بندًا",
+    "Unlimited Atlas: ask anything about your money": "Atlas بلا حدود: اسأل أي شيء عن أموالك",
+    "Runway history and where the money went": "سجل الـ Runway وأين ذهب المال",
+    "Pay once. Yours for good.": "ادفع مرة واحدة. لك للأبد.",
+    "One payment. Nothing renews.": "دفعة واحدة. لا شيء يتجدد.",
     // Lifetime plan — 2026-09-07
     "Lifetime": "مدى الحياة",
     "{price} once": "{price} مرة واحدة",
@@ -3032,6 +3043,17 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · خلال {days} يومًا",
   },
   "de": {
+    // Paywall redesign — 2026-09-07
+    "Know how many days your money lasts.": "Wisse, wie viele Tage dein Geld reicht.",
+    "Every morning: what is safe to spend today, and how many days you have left.": "Jeden Morgen: was du heute sicher ausgeben kannst und wie viele Tage dir bleiben.",
+    "Days of money left": "Tage mit Geld übrig",
+    "of {total} days": "von {total} Tagen",
+    "Example": "Beispiel",
+    "Your bank statement, scored pillar by pillar": "Dein Kontoauszug, Säule für Säule bewertet",
+    "Unlimited Atlas: ask anything about your money": "Atlas unbegrenzt: frag alles über dein Geld",
+    "Runway history and where the money went": "Runway-Verlauf und wohin das Geld ging",
+    "Pay once. Yours for good.": "Einmal zahlen. Für immer deins.",
+    "One payment. Nothing renews.": "Eine Zahlung. Nichts verlängert sich.",
     // Lifetime plan — 2026-09-07
     "Lifetime": "Lebenslang",
     "{price} once": "{price} einmalig",
@@ -6060,6 +6082,17 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · in {days} Tagen",
   },
   "fr": {
+    // Paywall redesign — 2026-09-07
+    "Know how many days your money lasts.": "Sache combien de jours ton argent va durer.",
+    "Every morning: what is safe to spend today, and how many days you have left.": "Chaque matin : ce que tu peux dépenser sans risque aujourd’hui, et combien de jours il te reste.",
+    "Days of money left": "Jours d’argent restants",
+    "of {total} days": "sur {total} jours",
+    "Example": "Exemple",
+    "Your bank statement, scored pillar by pillar": "Ton relevé bancaire, noté pilier par pilier",
+    "Unlimited Atlas: ask anything about your money": "Atlas en illimité : pose toutes tes questions d’argent",
+    "Runway history and where the money went": "Historique de runway et où l’argent est passé",
+    "Pay once. Yours for good.": "Paie une fois. À toi pour de bon.",
+    "One payment. Nothing renews.": "Un seul paiement. Rien ne se renouvelle.",
     // Lifetime plan — 2026-09-07
     "Lifetime": "À vie",
     "{price} once": "{price} une seule fois",
@@ -9089,6 +9122,17 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · dans {days} jours",
   },
   "es": {
+    // Paywall redesign — 2026-09-07
+    "Know how many days your money lasts.": "Sabe cuántos días te dura el dinero.",
+    "Every morning: what is safe to spend today, and how many days you have left.": "Cada mañana: qué puedes gastar hoy sin riesgo y cuántos días te quedan.",
+    "Days of money left": "Días de dinero restantes",
+    "of {total} days": "de {total} días",
+    "Example": "Ejemplo",
+    "Your bank statement, scored pillar by pillar": "Tu extracto bancario, puntuado pilar por pilar",
+    "Unlimited Atlas: ask anything about your money": "Atlas sin límites: pregunta lo que quieras sobre tu dinero",
+    "Runway history and where the money went": "Historial de runway y adónde se fue el dinero",
+    "Pay once. Yours for good.": "Paga una vez. Tuyo para siempre.",
+    "One payment. Nothing renews.": "Un solo pago. Nada se renueva.",
     // Lifetime plan — 2026-09-07
     "Lifetime": "De por vida",
     "{price} once": "{price} una sola vez",
@@ -12118,6 +12162,17 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · en {days} días",
   },
   "it": {
+    // Paywall redesign — 2026-09-07
+    "Know how many days your money lasts.": "Sai quanti giorni durano i tuoi soldi.",
+    "Every morning: what is safe to spend today, and how many days you have left.": "Ogni mattina: cosa puoi spendere oggi senza rischi e quanti giorni ti restano.",
+    "Days of money left": "Giorni di soldi rimasti",
+    "of {total} days": "su {total} giorni",
+    "Example": "Esempio",
+    "Your bank statement, scored pillar by pillar": "Il tuo estratto conto, valutato pilastro per pilastro",
+    "Unlimited Atlas: ask anything about your money": "Atlas illimitato: chiedi qualsiasi cosa sui tuoi soldi",
+    "Runway history and where the money went": "Storico della runway e dove sono finiti i soldi",
+    "Pay once. Yours for good.": "Paghi una volta. Tuo per sempre.",
+    "One payment. Nothing renews.": "Un solo pagamento. Niente si rinnova.",
     // Lifetime plan — 2026-09-07
     "Lifetime": "A vita",
     "{price} once": "{price} una tantum",
@@ -15146,6 +15201,17 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · tra {days} giorni",
   },
   "nl": {
+    // Paywall redesign — 2026-09-07
+    "Know how many days your money lasts.": "Weet hoeveel dagen je geld nog duurt.",
+    "Every morning: what is safe to spend today, and how many days you have left.": "Elke ochtend: wat je vandaag veilig kunt uitgeven en hoeveel dagen je nog hebt.",
+    "Days of money left": "Dagen geld over",
+    "of {total} days": "van {total} dagen",
+    "Example": "Voorbeeld",
+    "Your bank statement, scored pillar by pillar": "Je bankafschrift, pijler voor pijler beoordeeld",
+    "Unlimited Atlas: ask anything about your money": "Onbeperkt Atlas: vraag alles over je geld",
+    "Runway history and where the money went": "Runway-geschiedenis en waar het geld heen ging",
+    "Pay once. Yours for good.": "Eén keer betalen. Voorgoed van jou.",
+    "One payment. Nothing renews.": "Eén betaling. Niets wordt verlengd.",
     // Lifetime plan — 2026-09-07
     "Lifetime": "Levenslang",
     "{price} once": "{price} eenmalig",
@@ -18175,6 +18241,17 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · over {days} dagen",
   },
   "tr": {
+    // Paywall redesign — 2026-09-07
+    "Know how many days your money lasts.": "Paranın kaç gün yeteceğini bil.",
+    "Every morning: what is safe to spend today, and how many days you have left.": "Her sabah: bugün güvenle ne harcayabilirsin ve kaç günün kaldı.",
+    "Days of money left": "Kalan para günü",
+    "of {total} days": "{total} günden",
+    "Example": "Örnek",
+    "Your bank statement, scored pillar by pillar": "Banka ekstren, sütun sütun puanlanmış",
+    "Unlimited Atlas: ask anything about your money": "Sınırsız Atlas: paranla ilgili her şeyi sor",
+    "Runway history and where the money went": "Runway geçmişi ve paranın nereye gittiği",
+    "Pay once. Yours for good.": "Bir kez öde. Sonsuza dek senin.",
+    "One payment. Nothing renews.": "Tek ödeme. Hiçbir şey yenilenmez.",
     // Lifetime plan — 2026-09-07
     "Lifetime": "Ömür boyu",
     "{price} once": "{price} tek seferlik",
