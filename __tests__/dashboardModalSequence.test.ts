@@ -1,6 +1,7 @@
 import {
   hasBlockingDashboardModal,
   isEssentialFirstRunActive,
+  shouldDeferCoachPrompt,
   shouldDeferSecondaryPrompts,
   shouldStartDashboardWalkthrough,
   type DashboardModalBlockingState,
@@ -128,5 +129,28 @@ describe('shouldStartDashboardWalkthrough', () => {
       ...args,
       modalState: idle,
     })).toBe(true);
+  });
+});
+
+describe('shouldDeferCoachPrompt', () => {
+  const now = new Date('2026-09-07T12:00:00.000Z');
+
+  it('never defers for a non-plan account', () => {
+    expect(shouldDeferCoachPrompt(null, now)).toBe(false);
+    expect(shouldDeferCoachPrompt(undefined, now)).toBe(false);
+  });
+
+  it('defers inside the first session after the plan was saved', () => {
+    expect(shouldDeferCoachPrompt({ savedAt: '2026-09-07T09:00:00.000Z' }, now)).toBe(true);
+  });
+
+  it('stops deferring once the first session is over', () => {
+    expect(shouldDeferCoachPrompt({ savedAt: '2026-09-01T09:00:00.000Z' }, now)).toBe(false);
+  });
+
+  it('does not defer forever on a marker with no usable savedAt', () => {
+    expect(shouldDeferCoachPrompt({}, now)).toBe(false);
+    expect(shouldDeferCoachPrompt({ savedAt: '' }, now)).toBe(false);
+    expect(shouldDeferCoachPrompt({ savedAt: 'not-a-date' }, now)).toBe(false);
   });
 });

@@ -310,6 +310,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
             // (components/plan/PlanHomeSection). Best-effort: no marker just
             // means the standard dashboard.
             await markPlanHome({
+                userId,
                 endDate: draft.endDate,
                 dateMode: draft.dateMode,
                 savedAt: new Date().toISOString(),

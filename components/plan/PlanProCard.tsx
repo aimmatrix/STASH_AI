@@ -85,6 +85,11 @@ export function PlanProCard({ isPro, expiresAt = null, isTrial = false }: PlanPr
 
     const price = offerPriceString(offering);
 
+    // ── Already paying: say nothing at all ───────────────────────────────
+    // BEFORE the promo branch on purpose. A subscriber told "everything is
+    // free until 30 September" is being told their money bought nothing.
+    if (isPro && !isTrial) return null;
+
     // ── Promo window: nothing to sell yet, just the honest end date ──────
     if (isPromoWindowActive() && promoPhase() !== 'over') {
         return (
@@ -104,9 +109,8 @@ export function PlanProCard({ isPro, expiresAt = null, isTrial = false }: PlanPr
         );
     }
 
-    // ── Already Pro: a trial says when it ends; a paid plan says nothing ──
+    // ── Trial running: say when it ends ──────────────────────────────────
     if (isPro) {
-        if (!isTrial) return null;
         return (
             <View style={[p.panel, styles.strip]}>
                 <View style={[p.pill, p.pillGreen]}>
@@ -156,7 +160,7 @@ export function PlanProCard({ isPro, expiresAt = null, isTrial = false }: PlanPr
 
             <Pressable
                 style={styles.secondary}
-                onPress={() => { openGlobalPaywall('scoreBreakdown'); }}
+                onPress={() => { openGlobalPaywall('weeklyPlan'); }}
                 accessibilityRole="button"
                 accessibilityLabel={t('Start free trial')}
             >

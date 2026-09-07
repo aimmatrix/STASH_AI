@@ -28,6 +28,13 @@ const PRO_SNOOZE_MS = 7 * 24 * 60 * 60 * 1000;
 const PRO_SNOOZE_KEY = 'plan_home_pro_snoozed_until_v1';
 
 export interface PlanHomeMarker {
+    /**
+     * The account the plan was made on. The marker is device-wide, so without
+     * this a second account signing in on the same phone would inherit the
+     * first student's plan surface. Empty string = a marker written before
+     * this field existed.
+     */
+    userId: string;
     /** ISO YYYY-MM-DD the money has to reach. */
     endDate: string;
     /** How that date was chosen — 'target' is the "I'm not sure" 28 days. */
@@ -53,6 +60,7 @@ export async function readPlanHome(): Promise<PlanHomeMarker | null> {
         if (!parsed || typeof parsed.endDate !== 'string' || parsed.endDate === '') return null;
         if (parsed.dateMode !== 'date' && parsed.dateMode !== 'target') return null;
         return {
+            userId: typeof parsed.userId === 'string' ? parsed.userId : '',
             endDate: parsed.endDate,
             dateMode: parsed.dateMode,
             savedAt: typeof parsed.savedAt === 'string' ? parsed.savedAt : '',

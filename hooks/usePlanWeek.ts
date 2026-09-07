@@ -14,6 +14,7 @@
 // (the "root provider survives sign-out" gotcha). Same shape as hooks/useRunway.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState, type AppStateStatus } from 'react-native';
 import { supabase } from '../lib/supabase';
 import { readPlanHome } from '../lib/plan/planHome';
 import {
@@ -26,7 +27,7 @@ import {
 import { formatMoney } from '../components/onboarding/plan/ui/format';
 import type { PlanPayment, PlanResult } from '../components/onboarding/plan/types';
 
-export type PlanWeekStatus = 'loading' | 'none' | 'ready';
+export type PlanWeekStatus = 'loading' | 'none' | 'ready' | 'expired';
 
 export interface PlanWeekNextPayment {
     name: string;
@@ -40,7 +41,7 @@ export interface UsePlanWeek {
     status: PlanWeekStatus;
     /** Floor'd weekly allowance. NULL on a shortfall — read `kind`/`shortBy`. */
     weekly: number | null;
-    /** ISO YYYY-MM-DD the money has to reach. '' until ready. */
+    /** ISO YYYY-MM-DD the money has to reach. '' until ready/expired. */
     endDate: string;
     /** "4 weeks" / "26 days" — already an English key, not yet translated. */
     periodLabel: string;
@@ -91,7 +92,16 @@ function isoDay(value: string): string {
     return value.length >= 10 ? value.slice(0, 10) : value;
 }
 
-export function usePlanWeek(userId: string | null | undefined): UsePlanWeek {
+/** True for a plain calendar date the plan maths can anchor on. */
+function isIsoDate(value: unknown): value is string {
+    return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
+}
+
+export function usePlanWeek(
+    userId: string | null | undefined,
+    /** Any value that changes when the dashboard's money changed — see PlanHomeSection. */
+    refreshToken?: unknown,
+): UsePlanWeek {
     const [state, setState] = useState<Omit<UsePlanWeek, 'refresh'>>(IDLE);
 
     // Guards a slow load from applying over a newer one (userId change, refresh).
@@ -108,7 +118,9 @@ export function usePlanWeek(userId: string | null | undefined): UsePlanWeek {
             // and nothing else needs querying.
             const marker = await readPlanHome();
             if (gen !== genRef.current) return;
-            if (!marker) {
+            // A marker is device-wide; a different account signing in on the
+            // same phone must not inherit this student's plan surface.
+            if (!marker || marker.userId !== userId) {
                 setState({ ...IDLE, status: 'none' });
                 return;
             }
@@ -150,9 +162,23 @@ export function usePlanWeek(userId: string | null | undefined): UsePlanWeek {
             // next_payday when the student picked a real date; otherwise the
             // stretch horizon they accepted, counted from today so the card
             // keeps describing a forward-looking week.
+            // The stretch horizon is a LENGTH, not a date: counting it from
+            // today would silently push the end date forward every morning and
+            // the plan would never finish. The marker holds the date the
+            // student actually accepted, so it wins; the horizon is only the
+            // fallback for a marker written without a usable date.
             const endDate = row.next_payday
                 ? isoDay(row.next_payday)
-                : addDaysIso(today, Math.max(1, Number(horizon)));
+                : isIsoDate(marker.endDate)
+                    ? marker.endDate
+                    : addDaysIso(today, Math.max(1, Number(horizon)));
+
+            // The period has run out. There is no honest weekly number left —
+            // the card asks for a new date instead of dividing by zero days.
+            if (daysBetweenIso(today, endDate) <= 0) {
+                setState({ ...IDLE, status: 'expired', endDate });
+                return;
+            }
 
             const payments: PlanPayment[] = (recurring as RecurringRow[] | null ?? [])
                 .filter((r): r is RecurringRow & { next_due_date: string } =>
@@ -223,6 +249,17 @@ export function usePlanWeek(userId: string | null | undefined): UsePlanWeek {
 
     useEffect(() => {
         void load();
+        // refreshToken: the dashboard hands us its freshly fetched payload, so a
+        // spend logged through the card's own "+" is reflected without a remount.
+    }, [load, refreshToken]);
+
+    // Coming back from the background is the other moment the number can be
+    // stale — the day may have rolled over, or a payment may have landed.
+    useEffect(() => {
+        const sub = AppState.addEventListener('change', (next: AppStateStatus) => {
+            if (next === 'active') void load();
+        });
+        return () => { sub.remove(); };
     }, [load]);
 
     return useMemo(() => ({ ...state, refresh: load }), [state, load]);

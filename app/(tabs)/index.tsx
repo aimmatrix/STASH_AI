@@ -409,6 +409,9 @@ export default function DashboardScreen() {
   const bottomSheetRef = useRef<BottomSheet>(null);
   const debtSheetRef = useRef<BottomSheet>(null);
   const [runwaySnapshot, setRunwaySnapshot] = useState<{ userId: string; state: RunwayState | null; error: string | null } | null>(null);
+  // True once PlanHomeSection is drawing its own headline number, so the
+  // runway hero can stand down instead of showing a second one.
+  const [planHomeReady, setPlanHomeReady] = useState(false);
   const [solonImpulseVisible, setSolonImpulseVisible] = useState(false);
   const aiWhisperRef = useRef<AIWhisperRef>(null);
   const router = useRouter();
@@ -2906,7 +2909,7 @@ export default function DashboardScreen() {
               />
             }
           >
-            {user ? <PlanHomeSection userId={user.id} onAddSpend={handleOpenBottomSheet} /> : null}
+            {user ? <PlanHomeSection userId={user.id} onAddSpend={handleOpenBottomSheet} refreshToken={data} onReadyChange={setPlanHomeReady} /> : null}
             {cardAlertsFetchFailed && cardAlerts.length === 0 ? (
               <CardAlertsErrorBanner onRetry={retryCardAlerts} />
             ) : null}
@@ -2936,6 +2939,8 @@ export default function DashboardScreen() {
             <PromoBanner />
 
             {/* Hero Section — Wallet Balance + Safe-to-Spend */}
+            {/* A plan student sees their week card instead of a second money headline. */}
+            {planHomeReady ? null : (
             <View ref={heroRef} collapsable={false} style={styles.hero}>
               {/* New Balance Header implementation */}
               <BalanceHeader
@@ -3012,6 +3017,7 @@ export default function DashboardScreen() {
                 </View>
               )}
             </View>
+            )}
 
             {/* FLAGSHIP: runway — "days of money left". Fixed directly under the
                 balance hero for EVERY income mode, above the customisable

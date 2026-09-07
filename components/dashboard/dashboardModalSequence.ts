@@ -116,9 +116,12 @@ export function shouldDeferCoachPrompt(
     firstSessionMs: number = 24 * 60 * 60 * 1000,
 ): boolean {
     if (!planHome) return false;
-    // No timestamp = a marker we cannot age; treat the session as the first.
-    if (!planHome.savedAt) return true;
+    // A marker we cannot age must NOT defer forever: an unreadable timestamp
+    // would silence the coach prompt for the life of the install. Fall back to
+    // "the first session is over" — the prompt is recoverable, a permanent
+    // suppression is not.
+    if (!planHome.savedAt) return false;
     const saved = Date.parse(planHome.savedAt);
-    if (!Number.isFinite(saved)) return true;
+    if (!Number.isFinite(saved)) return false;
     return now.getTime() - saved < firstSessionMs;
 }

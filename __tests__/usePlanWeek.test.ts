@@ -32,7 +32,7 @@ import { renderHook, waitFor } from '@testing-library/react-native';
 import { usePlanWeek } from '../hooks/usePlanWeek';
 import { addDaysIso, todayIso } from '../lib/plan/planMath';
 
-const MARKER = { endDate: '2026-10-05', dateMode: 'date', savedAt: '2026-09-07T00:00:00.000Z' };
+const MARKER = { userId: 'user-1', endDate: '2026-10-05', dateMode: 'date', savedAt: '2026-09-07T00:00:00.000Z' };
 
 const profile = (over: Record<string, unknown> = {}) => ({
     manual_wallet_balance: 1200,
@@ -114,6 +114,9 @@ describe('usePlanWeek', () => {
     });
 
     it('falls back to the stretch horizon when no end date was picked', async () => {
+        // No server date AND no usable marker date — the only case left where
+        // the horizon gets counted from today.
+        mockMarker.value = { ...MARKER, endDate: 'unset' };
         mockProfile.row = profile({ next_payday: null, stretch_horizon_days: 14 });
         const r = await load();
         expect(r.current.status).toBe('ready');
@@ -137,5 +140,38 @@ describe('usePlanWeek', () => {
         expect(r.current.status).toBe('ready');
         expect(r.current.nextPayment?.name).toBe('Rent');
         expect(r.current.weekly).toBe(250); // (1200 − 200) ÷ 4
+    });
+
+    it('is "none" when the marker belongs to another account on this device', async () => {
+        mockMarker.value = { ...MARKER, userId: 'someone-else' };
+        const r = await load();
+        expect(r.current.status).toBe('none');
+    });
+
+    it('anchors on the marker end date rather than a horizon counted from today', async () => {
+        // The horizon is a LENGTH: re-counting it each morning would push the
+        // end date forward forever. The date the student accepted wins.
+        const accepted = addDaysIso(todayIso(), 10);
+        mockMarker.value = { ...MARKER, endDate: accepted };
+        mockProfile.row = profile({ next_payday: null, stretch_horizon_days: 28 });
+        const r = await load();
+        expect(r.current.status).toBe('ready');
+        expect(r.current.endDate).toBe(accepted);
+    });
+
+    it('falls back to the horizon when the marker carries no usable date', async () => {
+        mockMarker.value = { ...MARKER, endDate: 'soon' };
+        mockProfile.row = profile({ next_payday: null, stretch_horizon_days: 14 });
+        const r = await load();
+        expect(r.current.endDate).toBe(addDaysIso(todayIso(), 14));
+    });
+
+    it('is "expired" once the end date has passed, keeping the date for the card', async () => {
+        const past = addDaysIso(todayIso(), -3);
+        mockProfile.row = profile({ next_payday: past });
+        const r = await load();
+        expect(r.current.status).toBe('expired');
+        expect(r.current.endDate).toBe(past);
+        expect(r.current.weekly).toBeNull();
     });
 });

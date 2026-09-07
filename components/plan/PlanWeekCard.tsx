@@ -41,6 +41,29 @@ export function PlanWeekCard({ plan, onAddSpend }: PlanWeekCardProps) {
     const endShort = formatDayMonth(plan.endDate);
     const shortfall = plan.kind === 'shortfall';
 
+    // The period the student set has passed. Dividing what is left over zero
+    // days would be a lie, so the card stops answering and asks for the next
+    // date instead — one small block, not the whole week surface.
+    if (plan.status === 'expired') {
+        return (
+            <View style={styles.wrap}>
+                <View style={[p.card, styles.expired]}>
+                    <Text style={p.labelMuted} translate={false}>
+                        {tf('Your plan ran to {date}.', { '{date}': endShort })}
+                    </Text>
+                    <Pressable
+                        style={styles.secondary}
+                        onPress={() => { router.push(IMPROVE_ROUTE); }}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('Set a new date')}
+                    >
+                        <Text style={styles.secondaryText}>Set a new date</Text>
+                    </Pressable>
+                </View>
+            </View>
+        );
+    }
+
     // "Until 5 October · 4 weeks" — one line, one translation key.
     const untilLabel = tf('Until {date} · {period}', {
         '{date}': endShort,
@@ -165,6 +188,17 @@ const styles = StyleSheet.create({
         borderColor: border.hairline,
     },
     chevron: { fontSize: 20, lineHeight: 24, color: textToken.muted },
+    expired: { padding: 18, flexDirection: 'column', gap: 12 },
+    secondary: {
+        height: control.socialHeight,
+        borderRadius: radius.control,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: accent.wash,
+        borderWidth: 1,
+        borderColor: 'rgba(16,185,129,0.35)',
+    },
+    secondaryText: { ...typeToken.button, color: accent.light },
 });
 
 export default PlanWeekCard;

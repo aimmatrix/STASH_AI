@@ -21,10 +21,21 @@ export interface PlanHomeSectionProps {
     userId: string;
     /** The dashboard's own "log a transaction" opener — one entry point, not two. */
     onAddSpend?: () => void;
+    /**
+     * Any value that changes once the dashboard has refetched (its `data`
+     * payload). The week number is recomputed from the server, so it has to
+     * move the moment a spend lands.
+     */
+    refreshToken?: unknown;
+    /**
+     * True once this section is actually drawing something. The dashboard uses
+     * it to drop its own runway hero rather than show two headline numbers.
+     */
+    onReadyChange?: (ready: boolean) => void;
 }
 
-export function PlanHomeSection({ userId, onAddSpend }: PlanHomeSectionProps) {
-    const plan = usePlanWeek(userId);
+export function PlanHomeSection({ userId, onAddSpend, refreshToken, onReadyChange }: PlanHomeSectionProps) {
+    const plan = usePlanWeek(userId, refreshToken);
     const { viewerIsPro } = useProStatus();
     const [entitlement, setEntitlement] = useState<{ expiresAt: Date | null; isTrial: boolean }>(
         { expiresAt: null, isTrial: false },
@@ -50,7 +61,13 @@ export function PlanHomeSection({ userId, onAddSpend }: PlanHomeSectionProps) {
         return () => { cancelled = true; };
     }, [viewerIsPro]);
 
-    if (plan.status !== 'ready') return null;
+    const visible = plan.status === 'ready' || plan.status === 'expired';
+
+    useEffect(() => {
+        onReadyChange?.(visible);
+    }, [visible, onReadyChange]);
+
+    if (!visible) return null;
 
     return (
         <>

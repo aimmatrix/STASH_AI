@@ -1243,11 +1243,16 @@ function reconcileParsedFiles(
 
 /**
  * The statement's own closing balance, for the client's "is this your money
- * today?" offer. Same honesty rule as reconcileParsedFiles: summed across files
- * ONLY when every file that produced rows carried a balance column, otherwise
- * null. The date is the latest transaction date we read, so the client can say
- * how stale the figure is. `bank_name` has no counterpart — nothing in the
- * parser detects an institution or export format by name today.
+ * today?" offer. Balances are only offered when EVERY file that produced rows
+ * carried a balance column (same honesty rule as reconcileParsedFiles).
+ *
+ * Deliberately NOT summed across files, unlike reconcileParsedFiles. The normal
+ * multi-file upload is two months of the SAME account, so a sum would double
+ * the student's money and offer it as today's balance. A closing balance is a
+ * point in time, not a quantity: the newest file's closing balance IS the
+ * account's balance, so we take the file whose latest transaction is the most
+ * recent. Identical latest dates (or no dates at all) leave nothing to rank on,
+ * so the first file wins — arbitrary, but never inflated.
  */
 function closingBalanceFor(
     files: ParsedStatementFile[],
@@ -1255,9 +1260,28 @@ function closingBalanceFor(
     const filesWithRows = files.filter((file) => file.transactions.length > 0);
     const withBalances = filesWithRows.filter((file) => file.opening !== null && file.closing !== null);
     if (filesWithRows.length === 0 || withBalances.length !== filesWithRows.length) return null;
-    const amount = withBalances.reduce((sum, file) => sum + (file.closing as number), 0);
+
+    /** Latest transaction timestamp in a file, or -Infinity when it has no dates. */
+    const latestOf = (file: ParsedStatementFile): number => {
+        const times = file.transactions
+            .map((tx) => tx.date?.getTime())
+            .filter((time): time is number => typeof time === 'number' && Number.isFinite(time));
+        return times.length === 0 ? -Infinity : Math.max(...times);
+    };
+
+    let newest = withBalances[0];
+    let newestAt = latestOf(newest);
+    for (const file of withBalances.slice(1)) {
+        const at = latestOf(file);
+        // Strictly greater: a tie keeps the first file.
+        if (at > newestAt) {
+            newest = file;
+            newestAt = at;
+        }
+    }
+
     const range = dateRangeFor(filesWithRows.flatMap((file) => file.transactions));
-    return { amount: Math.round(amount * 100) / 100, date: range?.to ?? null };
+    return { amount: Math.round((newest.closing as number) * 100) / 100, date: range?.to ?? null };
 }
 
 // Check if content looks like binary (PDF, image, etc.) rather than text
@@ -1362,6 +1386,26 @@ Deno.serve(async (req: Request) => {
                 getCorsHeaders(req),
             );
             if (rateLimited) return rateLimited;
+
+            // Anonymous sessions are minted per onboarding attempt, so a
+            // per-uid bucket alone resets on every sign-in and the free-scan
+            // cap below never accumulates. Add a per-IP bucket for anonymous
+            // callers only — generous enough for a campus NAT (one onboarding
+            // is 1-2 scans), tight enough that a sign-in loop cannot turn the
+            // provider key into unbounded vision spend. Unknown IP → skip the
+            // bucket rather than collapse every anonymous user into one.
+            if (isAnonymousUser) {
+                const clientIp = (req.headers.get('x-forwarded-for') ?? '').split(',')[0].trim();
+                if (clientIp) {
+                    const ipLimited = await assertUserRateLimit(
+                        serviceClient,
+                        `anon-ip:${clientIp}`,
+                        [{ bucket: 'ai:statement:anon-ip:hour', limit: 40, windowSecs: 3600 }],
+                        getCorsHeaders(req),
+                    );
+                    if (ipLimited) return ipLimited;
+                }
+            }
         } else {
             return errorResponse(
                 req,

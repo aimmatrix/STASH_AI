@@ -182,6 +182,10 @@ export const GATE_COPY: Record<string, { title: string; description: string }> =
   // CREATING runways is free forever — it is the acquisition hook for users
   // with no income, and gating it would lock out exactly the cohort the feature
   // exists for. Only the history + leak analysis is Pro.
+  // The weekly-plan student's Home ask (components/plan/PlanProCard). Copy
+  // only — deliberately NOT in PRO_FEATURES: making the weekly plan is free,
+  // and a headline tile would read as if the plan itself were gated.
+  weeklyPlan: { title: 'Keep your week on autopilot', description: 'A fresh statement scan each month keeps your rent and bills current, Solon coaches you through the week, and you hear before rent lands — with Stash Pro. Making the plan stays free.' },
   scoreBreakdown: { title: 'Your full score breakdown', description: 'See every pillar behind your statement score — what is dragging it down and the fix for each — with Stash Pro. The headline score stays free.' },
   runwayHistory: { title: 'Your runway history', description: 'Every stretch you have made it through, plus leak analysis — what keeps eating the money, and by how much. With Stash Pro. Creating runways stays free.' },
   nearbyRecommendations: { title: 'Nearby spots in your budget', description: 'Share your location and Atlas finds real places to eat near you — with accurate prices from Google, matched to what you want to spend. With Stash Pro.' },

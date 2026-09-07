@@ -7,10 +7,18 @@ Staged, NOT deployed. Repo copy was byte-identical to live v53 before these edit
 `supabase/functions/analyze-bank-statement/index.ts`
 
 1. **Closing balance on the response.** New `closingBalanceFor(files)` helper next to
-   `reconcileParsedFiles`. It sums each parsed file's `closing` **only when every file that
-   produced rows carried a balance column** (the same honesty rule reconciliation uses),
-   otherwise `null`. `date` = latest transaction date across those files (`YYYY-MM-DD`), or
-   `null` when no row carried a parseable date.
+   `reconcileParsedFiles`. It returns a value **only when every file that produced rows
+   carried a balance column** (the same honesty rule reconciliation uses), otherwise `null`.
+   `date` = latest transaction date across those files (`YYYY-MM-DD`), or `null` when no row
+   carried a parseable date.
+
+   **It does NOT sum across files** (this is where it differs from `reconcileParsedFiles`).
+   The normal multi-file upload is two months of the *same* account, and summing two closing
+   balances would double the user's money and then offer that as today's balance. A closing
+   balance is a point in time, not a quantity — so the helper picks the **single file whose
+   latest transaction date is the most recent** and uses that file's `closing`. Files with
+   identical latest dates (or no parseable dates at all) leave nothing to rank on, so the
+   first such file wins: arbitrary, but never inflated.
    All three `jsonResponse({ success: true, analysis … })` sites (deterministic CSV path,
    Gemini-failure deterministic fallback, Gemini success path) now carry two new **top-level**
    fields. No existing field changed.
@@ -42,9 +50,13 @@ Staged, NOT deployed. Repo copy was byte-identical to live v53 before these edit
    a new anonymous user is a new profile — a lifetime cap is only a cap when the identity is
    durable. The compare-and-swap `onboarding_scan_count` increment is unchanged.
 
-4. **Rate limiting: already applied, nothing added.** `_shared/userRateLimit.ts` is already
-   imported and `assertUserRateLimit` runs before any Gemini call
-   (`ai:statement:min` 6/60s, `ai:statement:hour` 60/3600s).
+4. **Rate limiting.** `_shared/userRateLimit.ts` is already imported and `assertUserRateLimit`
+   runs before any Gemini call (`ai:statement:min` 6/60s, `ai:statement:hour` 60/3600s).
+   For `isAnonymousUser` sessions there is a **second, per-IP bucket** immediately after the
+   per-user check: `ai:statement:anon-ip:hour`, limit 40 / 3600s, keyed on
+   `anon-ip:<first hop of x-forwarded-for>` and skipped when that header is empty. Anonymous
+   users are free to mint: without an IP bucket the per-user limit is one sign-up away from
+   being uncapped.
 
 `lib/plan/statementScan.ts`
 

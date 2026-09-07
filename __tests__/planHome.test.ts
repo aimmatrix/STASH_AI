@@ -33,7 +33,7 @@ import {
     snoozeProCard,
 } from '../lib/plan/planHome';
 
-const MARKER = { endDate: '2026-10-05', dateMode: 'date' as const, savedAt: '2026-09-07T10:00:00.000Z' };
+const MARKER = { userId: 'user-1', endDate: '2026-10-05', dateMode: 'date' as const, savedAt: '2026-09-07T10:00:00.000Z' };
 
 beforeEach(() => mockMemoryStore.clear());
 
@@ -61,9 +61,15 @@ describe('planHome marker', () => {
         await expect(readPlanHome()).resolves.toBeNull();
     });
 
+    it('reads a marker written before userId existed as an empty owner', async () => {
+        mockMemoryStore.set(PLAN_HOME_KEY, JSON.stringify({ endDate: '2026-10-05', dateMode: 'date', savedAt: '' }));
+        await expect(readPlanHome()).resolves.toMatchObject({ userId: '' });
+    });
+
     it('tolerates a marker with no savedAt', async () => {
         mockMemoryStore.set(PLAN_HOME_KEY, JSON.stringify({ endDate: '2026-10-05', dateMode: 'target' }));
         await expect(readPlanHome()).resolves.toEqual({
+            userId: '',
             endDate: '2026-10-05',
             dateMode: 'target',
             savedAt: '',
