@@ -3,8 +3,10 @@
 // The dashboard face of a runway. Three states in one card:
 //
 //   empty   → "Got a set amount to stretch?" + setup sheet (the acquisition hook)
-//   active  → the big daily number, days-left ring, pace line
-//   topup   → "£40 landed — add it to your runway?" prompt above the numbers
+//   active  → one thin progress bar + two ledger rows (day-of / days left,
+//             left to spend); the daily number only when not `compact`, since
+//             the dashboard's balance hero already shows it
+//   topup   → "£40 landed" as one more ledger row with an inline Add it
 //
 // Tone rule (applies to every string in here): survival-mode ally. The card
 // never tells the user off for spending. When they're over, it says what
@@ -15,12 +17,11 @@
 
 import * as Haptics from 'expo-haptics';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { Timer, X } from 'lucide-react-native';
+import { X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
-import { ScoreRing } from './ScoreRing';
 import RunwaySetupSheet, { type RunwaySetupResult } from './RunwaySetupSheet';
 import RunwayFinaleModal from './RunwayFinaleModal';
 import { useCurrency } from '../context/CurrencyContext';
@@ -30,11 +31,14 @@ import { useRunway } from '../hooks/useRunway';
 import { Analytics } from '../lib/analytics';
 import { formatMoneyAnyCurrency } from '../constants/Currencies';
 import { fillTemplate, totalRunwayDays, type RunwayState } from '../lib/runway';
+import { accent, control, radius } from '../constants/designTokens';
 
+// Same surface and row vocabulary as the dashboard wallet card
+// (components/BalanceHeader.tsx): #1F2937, r16, label-left / figure-right rows.
 const COLORS = {
-    surface: '#111827',
-    surfaceAlt: '#1F2937',
-    border: 'rgba(16,185,129,0.22)',
+    surface: '#1F2937',
+    divider: '#374151',
+    track: 'rgba(148,163,184,0.12)',
     text: '#F9FAFB',
     textMuted: '#9CA3AF',
     emerald: '#10B981',
@@ -44,17 +48,20 @@ const COLORS = {
 
 interface Props {
     userId: string;
+    compact?: boolean;
+    refreshToken?: unknown;
+    refreshing?: boolean;
     onStateChange?: (value: { userId: string; state: RunwayState | null; error: string | null }) => void;
 }
 
-/** Ring colour tracks pace, not progress — green while the plan is holding. */
-function ringColor(state: RunwayState): string {
+/** Bar colour tracks pace, not progress — green while the plan is holding. */
+function barColor(state: RunwayState): string {
     if (state.isBust) return COLORS.danger;
     if (state.pace === 'behind') return COLORS.amber;
     return COLORS.emerald;
 }
 
-export default function RunwayWidget({ userId, onStateChange }: Props) {
+export default function RunwayWidget({ userId, onStateChange, compact = false, refreshToken, refreshing = false }: Props) {
     const { t } = useTranslation();
     const router = useRouter();
     const { currencyCode, conversionVersion } = useCurrency();
@@ -73,6 +80,12 @@ export default function RunwayWidget({ userId, onStateChange }: Props) {
     // Skips the first focus, which the hook's own mount effect already covers.
     const firstFocusRef = useRef(true);
     const refresh = runway.refresh;
+    const previousRefresh = useRef({ refreshToken, refreshing });
+    useEffect(() => {
+        const previous = previousRefresh.current;
+        previousRefresh.current = { refreshToken, refreshing };
+        if (previous.refreshToken !== refreshToken || (refreshing && !previous.refreshing)) void refresh();
+    }, [refreshToken, refreshing, refresh]);
     useFocusEffect(
         useCallback(() => {
             if (firstFocusRef.current) {
@@ -142,10 +155,7 @@ export default function RunwayWidget({ userId, onStateChange }: Props) {
     if (runway.error) {
         return (
             <View style={styles.card} testID="runway-widget-error">
-                <View style={styles.header}>
-                    <Timer size={18} color={COLORS.amber} />
-                    <Text style={styles.title}>{t('runway_hero_title')}</Text>
-                </View>
+                <Text style={styles.title}>{compact ? 'Your daily allowance uses this plan' : t('runway_hero_title')}</Text>
                 <Text style={styles.body}>{t('runway_error_body')}</Text>
                 <Pressable
                     style={styles.cta}
@@ -164,16 +174,12 @@ export default function RunwayWidget({ userId, onStateChange }: Props) {
         return (
             <>
                 <View style={styles.card} testID="runway-widget-empty">
-                    <View style={styles.header}>
-                        <Timer size={18} color={COLORS.emerald} />
-                        {/* Students live on termly instalments: the runway's
-                            end date IS the next instalment, so name that
-                            instead of the generic "money that has to last".
-                            Every other income mode keeps the generic line. */}
-                        <Text style={styles.title}>
-                            {incomeMode === 'student' ? t('runway_empty_title_student') : t('runway_empty_title')}
-                        </Text>
-                    </View>
+                    {/* Students live on termly instalments: the runway's end
+                        date IS the next instalment, so name that instead of
+                        the generic "money that has to last". */}
+                    <Text style={styles.title}>
+                        {incomeMode === 'student' ? t('runway_empty_title_student') : t('runway_empty_title')}
+                    </Text>
                     <Text style={styles.body}>{t('runway_empty_body')}</Text>
                     <Pressable style={styles.cta} onPress={openSetup} testID="runway-empty-cta">
                         <Text style={styles.ctaText}>{t('runway_empty_cta')}</Text>
@@ -191,27 +197,30 @@ export default function RunwayWidget({ userId, onStateChange }: Props) {
 
     // ─── Active state ────────────────────────────────────────────────────────
     const daysLabel = state.daysLeft === 1 ? t('runway_days_left_one') : t('runway_days_left_other');
-    // The ring shows how much of the stretch is BEHIND them, so it fills up as
+    // The bar shows how much of the stretch is BEHIND them, so it fills up as
     // they survive it rather than draining toward zero.
-    const ringPct = state.totalDays > 0
+    const progressPct = state.totalDays > 0
         ? Math.round(((state.totalDays - state.daysLeft) / state.totalDays) * 100)
         : 0;
 
-    let paceLine: string;
-    if (!state.hasLoggedToday && state.spentToday === 0) {
-        // A day with nothing logged is NOT a £0 day — never congratulate on it.
-        paceLine = t('runway_pace_unlogged');
-    } else if (state.isBust) {
-        paceLine = t('runway_bust_body');
-    } else if (state.pace === 'ahead') {
-        paceLine = fillTemplate(t('runway_pace_ahead'), { amount: money(state.paceDelta) });
-    } else if (state.pace === 'behind') {
-        paceLine = fillTemplate(t('runway_pace_behind'), {
+    // The left slot of the first row is "Day 12 of 30" unless the pace has
+    // something to say. Ahead / on-track stay silent: a quiet card IS the
+    // good news. An unlogged day is a nudge, not a verdict, so it stays muted.
+    let statusLine: string;
+    let statusTone: 'muted' | 'warn' | 'danger' = 'muted';
+    if (state.isBust) {
+        statusLine = t('runway_bust_body');
+        statusTone = 'danger';
+    } else if (state.pace === 'behind' && (state.hasLoggedToday || state.spentToday > 0)) {
+        statusLine = fillTemplate(t('runway_pace_behind'), {
             amount: money(Math.abs(state.paceDelta)),
             tomorrow: money(state.tomorrowAllowance),
         });
+        statusTone = 'warn';
+    } else if (!state.hasLoggedToday && state.spentToday === 0) {
+        statusLine = t('runway_pace_unlogged');
     } else {
-        paceLine = t('runway_pace_on_track');
+        statusLine = fillTemplate(t('runway_day_of'), { day: state.dayIndex, total: state.totalDays });
     }
 
     return (
@@ -223,34 +232,51 @@ export default function RunwayWidget({ userId, onStateChange }: Props) {
                 accessibilityLabel={`${t('runway_hero_title')}. ${money(state.todaySafeToSpend)} ${t('runway_today_label')}. ${state.daysLeft} ${daysLabel}.`}
                 testID="runway-widget-active"
             >
-                <View style={styles.header}>
-                    <Timer size={18} color={COLORS.emerald} />
-                    {/* Flagship hero copy: the card is the dashboard's one
-                        number now, so it says what the number IS. The pill,
-                        the /runway screen and the setup sheet keep the
-                        action-shaped runway_widget_title. */}
-                    <Text style={styles.title}>{t('runway_hero_title')}</Text>
-                    {state.runway.reason ? (
-                        <Text style={styles.reason} numberOfLines={1} translate={false}>
-                            {state.runway.reason}
-                        </Text>
-                    ) : null}
+                {/* The dashboard's balance hero already shows today's number
+                    directly above this card, so `compact` never repeats it. */}
+                {!compact && (
+                    <View style={styles.heroRow}>
+                        <Text style={styles.bigNumber}>{money(state.todaySafeToSpend)}</Text>
+                        <Text style={styles.todayLabel}>{t('runway_today_label')}</Text>
+                    </View>
+                )}
+
+                <View style={[styles.track, compact && styles.trackCompact]}>
+                    <View style={[styles.fill, { width: `${progressPct}%`, backgroundColor: barColor(state) }]} />
+                </View>
+
+                <View style={[styles.row, styles.rowStatus, styles.rowDivider]}>
+                    <Text
+                        style={[
+                            styles.rowLabel,
+                            statusTone === 'warn' && styles.rowLabelWarn,
+                            statusTone === 'danger' && styles.rowLabelDanger,
+                        ]}
+                        testID="runway-status-line"
+                    >
+                        {statusLine}
+                    </Text>
+                    <Text style={styles.rowValue}>{`${state.daysLeft} ${daysLabel}`}</Text>
+                </View>
+
+                <View style={[styles.row, pendingTopup ? styles.rowDivider : null]}>
+                    <Text style={styles.rowLabel}>Left to spend</Text>
+                    <Text style={styles.rowFigure} translate={false}>{money(state.remaining)}</Text>
                 </View>
 
                 {pendingTopup ? (
-                    <View style={styles.topup} testID="runway-topup-prompt">
-                        <View style={styles.topupTextWrap}>
-                            <Text style={styles.topupTitle}>
-                                {fillTemplate(t('runway_topup_title'), {
-                                    amount: money(Math.abs(Number(pendingTopup.amount))),
-                                })}
-                            </Text>
-                            <Text style={styles.topupBody}>{t('runway_topup_body')}</Text>
-                        </View>
+                    <View style={styles.row} testID="runway-topup-prompt">
+                        <Text style={styles.topupTitle} numberOfLines={1}>
+                            {fillTemplate(t('runway_topup_title'), {
+                                amount: money(Math.abs(Number(pendingTopup.amount))),
+                            })}
+                        </Text>
                         <View style={styles.topupActions}>
                             <Pressable
-                                style={styles.topupAccept}
                                 onPress={() => { void runway.acceptTopup(pendingTopup); }}
+                                hitSlop={10}
+                                accessibilityRole="button"
+                                accessibilityHint={t('runway_topup_body')}
                             >
                                 <Text style={styles.topupAcceptText}>{t('runway_topup_accept')}</Text>
                             </Pressable>
@@ -265,32 +291,6 @@ export default function RunwayWidget({ userId, onStateChange }: Props) {
                         </View>
                     </View>
                 ) : null}
-
-                <View style={styles.mainRow}>
-                    <View style={styles.numberWrap}>
-                        <Text style={styles.bigNumber}>{money(state.todaySafeToSpend)}</Text>
-                        <Text style={styles.todayLabel}>{t('runway_today_label')}</Text>
-                        <Text style={styles.remaining}>
-                            {`${money(state.remaining)} ${t('runway_remaining_label')}`}
-                        </Text>
-                    </View>
-                    <ScoreRing
-                        score={ringPct}
-                        color={ringColor(state)}
-                        size={92}
-                        strokeWidth={8}
-                        caption={`${state.daysLeft} ${daysLabel}`}
-                        accessibilityLabel={fillTemplate(t('runway_day_of'), {
-                            day: state.dayIndex,
-                            total: state.totalDays,
-                        })}
-                    />
-                </View>
-
-                <Text style={styles.remaining}>
-                    {fillTemplate(t('runway_reserved_line'), { amount: money(state.reservedForBills), days: String(state.daysLeft) })}
-                </Text>
-                <Text style={[styles.pace, state.pace === 'behind' && styles.paceWarn]}>{paceLine}</Text>
             </Pressable>
 
             <RunwaySetupSheet
@@ -304,30 +304,20 @@ export default function RunwayWidget({ userId, onStateChange }: Props) {
 }
 
 const styles = StyleSheet.create({
+    // No side margin: the dashboard's scroll content already pads by 20, and
+    // the wallet card and goal card above/below run edge to edge inside it.
     card: {
-        marginHorizontal: 20,
         marginBottom: 20,
-        padding: 16,
+        paddingHorizontal: 16,
+        paddingTop: 16,
+        paddingBottom: 4,
         borderRadius: 16,
         backgroundColor: COLORS.surface,
-        borderWidth: 1,
-        borderColor: COLORS.border,
-    },
-    header: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
     },
     title: {
         color: COLORS.text,
         fontSize: 15,
-        fontFamily: 'Inter_700Bold',
-    },
-    reason: {
-        color: COLORS.textMuted,
-        fontSize: 12,
-        fontFamily: 'Inter_400Regular',
-        flexShrink: 1,
+        fontFamily: 'Inter_600SemiBold',
     },
     body: {
         color: COLORS.textMuted,
@@ -338,90 +328,104 @@ const styles = StyleSheet.create({
     },
     cta: {
         marginTop: 14,
-        paddingVertical: 12,
-        borderRadius: 12,
+        marginBottom: 12,
+        height: control.height,
+        borderRadius: radius.control,
         alignItems: 'center',
+        justifyContent: 'center',
         backgroundColor: COLORS.emerald,
     },
     ctaText: {
-        color: '#000000',
-        fontSize: 14,
-        fontFamily: 'Inter_700Bold',
+        color: accent.onAccent,
+        fontSize: 16,
+        fontFamily: 'Inter_600SemiBold',
     },
-    mainRow: {
+    heroRow: {
         flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: 16,
-        marginTop: 14,
-    },
-    numberWrap: {
-        flexShrink: 1,
+        alignItems: 'baseline',
+        gap: 8,
     },
     bigNumber: {
         color: COLORS.text,
-        fontSize: 38,
-        fontFamily: 'Inter_700Bold',
+        fontSize: 34,
+        lineHeight: 40,
+        fontFamily: 'Inter_600SemiBold',
+        letterSpacing: -0.8,
     },
     todayLabel: {
         color: COLORS.textMuted,
-        fontSize: 13,
-        fontFamily: 'Inter_600SemiBold',
-        marginTop: -2,
-    },
-    remaining: {
-        color: COLORS.textMuted,
-        fontSize: 12,
+        fontSize: 14,
         fontFamily: 'Inter_400Regular',
-        marginTop: 8,
     },
-    pace: {
-        color: COLORS.emerald,
-        fontSize: 13,
-        lineHeight: 19,
-        fontFamily: 'Inter_600SemiBold',
+    track: {
         marginTop: 14,
+        height: 3,
+        borderRadius: 2,
+        backgroundColor: COLORS.track,
+        overflow: 'hidden',
     },
-    paceWarn: {
-        color: COLORS.amber,
+    trackCompact: {
+        marginTop: 0,
     },
-    topup: {
+    fill: {
+        height: 3,
+        borderRadius: 2,
+    },
+    row: {
         flexDirection: 'row',
         alignItems: 'center',
+        justifyContent: 'space-between',
         gap: 12,
-        marginTop: 12,
-        padding: 12,
-        borderRadius: 12,
-        backgroundColor: COLORS.surfaceAlt,
+        minHeight: 52,
     },
-    topupTextWrap: {
-        flex: 1,
+    rowStatus: {
+        minHeight: 44,
+        paddingVertical: 8,
     },
-    topupTitle: {
+    rowDivider: {
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: COLORS.divider,
+    },
+    rowLabel: {
+        flexShrink: 1,
+        color: COLORS.textMuted,
+        fontSize: 14,
+        lineHeight: 20,
+        fontFamily: 'Inter_400Regular',
+    },
+    rowLabelWarn: {
+        color: COLORS.amber,
+        fontFamily: 'Inter_500Medium',
+    },
+    rowLabelDanger: {
+        color: COLORS.danger,
+        fontFamily: 'Inter_500Medium',
+    },
+    rowValue: {
         color: COLORS.text,
         fontSize: 14,
-        fontFamily: 'Inter_700Bold',
+        fontFamily: 'Inter_500Medium',
     },
-    topupBody: {
-        color: COLORS.textMuted,
-        fontSize: 12,
-        fontFamily: 'Inter_400Regular',
-        marginTop: 2,
+    rowFigure: {
+        color: COLORS.text,
+        fontSize: 16,
+        fontFamily: 'Inter_600SemiBold',
+        letterSpacing: -0.2,
+    },
+    topupTitle: {
+        flexShrink: 1,
+        color: COLORS.text,
+        fontSize: 14,
+        fontFamily: 'Inter_500Medium',
     },
     topupActions: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 10,
-    },
-    topupAccept: {
-        paddingHorizontal: 12,
-        paddingVertical: 8,
-        borderRadius: 999,
-        backgroundColor: COLORS.emerald,
+        gap: 16,
     },
     topupAcceptText: {
-        color: '#000000',
-        fontSize: 12,
-        fontFamily: 'Inter_700Bold',
+        color: COLORS.emerald,
+        fontSize: 14,
+        fontFamily: 'Inter_600SemiBold',
     },
 });

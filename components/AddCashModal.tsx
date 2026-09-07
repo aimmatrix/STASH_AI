@@ -1,5 +1,5 @@
 import * as Haptics from 'expo-haptics';
-import { X } from 'lucide-react-native';
+import { Check, X } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
@@ -14,6 +14,7 @@ import { isDuplicateTxnInsertError, mintTxnExternalId } from '../lib/txnIdempote
 import { getManualWalletBalance } from '../lib/wallet';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { getWalletDisplayName, useWalletDisplayName } from '../lib/walletName';
+import { accent, control, radius } from '../constants/designTokens';
 import { AddCashReveal } from './animations/AddCashReveal';
 import { PotLockedReveal } from './animations/PotLockedReveal';
 import { ConfettiOverlay } from './ConfettiOverlay';
@@ -359,69 +360,35 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess, wall
                         </View>
 
                         {showDestinations && (
-                            <View>
-                                <Text style={styles.label}>{translateUiString('Goes to')}</Text>
-                                <ScrollView
-                                    horizontal
-                                    directionalLockEnabled
-                                    showsHorizontalScrollIndicator={false}
-                                    keyboardShouldPersistTaps="handled"
-                                    contentContainerStyle={styles.destinationRow}
-                                >
-                                    <Pressable
-                                        onPress={pickWallet}
-                                        style={[styles.destinationChip, walletSelected && styles.destinationChipSelected]}
-                                        accessibilityRole="button"
-                                        accessibilityState={{ selected: walletSelected }}
-                                    >
-                                        <Text style={[styles.destinationChipText, walletSelected && styles.destinationChipTextSelected]}>
-                                            {walletLabel}
-                                        </Text>
-                                    </Pressable>
-                                    {bankAccounts.map((account) => {
-                                        const active = selectedAccountId === account.id;
-                                        return (
-                                            <Pressable
-                                                key={account.id}
-                                                onPress={() => pickBank(account.id)}
-                                                style={[styles.destinationChip, active && styles.destinationChipSelected]}
-                                                accessibilityRole="button"
-                                                accessibilityState={{ selected: active }}
-                                            >
-                                                <Text
-                                                    style={[styles.destinationChipText, active && styles.destinationChipTextSelected]}
-                                                    numberOfLines={1}
-                                                >
-                                                    {accountDisplayLabel(account)}
-                                                </Text>
-                                            </Pressable>
-                                        );
-                                    })}
-                                    {pots.map((pot) => {
-                                        const active = moveToPot && selectedPot?.id === pot.id;
-                                        return (
-                                            <Pressable
-                                                key={pot.id}
-                                                onPress={() => pickPotDest(pot)}
-                                                style={[styles.destinationChip, active && styles.destinationChipSelected]}
-                                                accessibilityRole="button"
-                                                accessibilityState={{ selected: active }}
-                                            >
-                                                <Text
-                                                    style={[styles.destinationChipText, active && styles.destinationChipTextSelected]}
-                                                    numberOfLines={1}
-                                                >
-                                                    {pot.name}
-                                                </Text>
-                                            </Pressable>
-                                        );
-                                    })}
-                                </ScrollView>
+                            <View style={styles.destinationCard}>
+                                <DestinationRow
+                                    label={walletLabel}
+                                    selected={walletSelected}
+                                    divider
+                                    onPress={pickWallet}
+                                />
+                                {bankAccounts.map((account, i) => (
+                                    <DestinationRow
+                                        key={account.id}
+                                        label={accountDisplayLabel(account)}
+                                        selected={selectedAccountId === account.id}
+                                        divider={i < bankAccounts.length - 1 || pots.length > 0}
+                                        onPress={() => pickBank(account.id)}
+                                    />
+                                ))}
+                                {pots.map((pot, i) => (
+                                    <DestinationRow
+                                        key={pot.id}
+                                        label={pot.name}
+                                        selected={moveToPot && selectedPot?.id === pot.id}
+                                        divider={i < pots.length - 1}
+                                        onPress={() => pickPotDest(pot)}
+                                    />
+                                ))}
                             </View>
                         )}
 
                         <View>
-                            <Text style={styles.label}>{translateUiString('From (optional)')}</Text>
                             <TextInput
                                 style={styles.textInput}
                                 value={source}
@@ -437,7 +404,7 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess, wall
                             disabled={loading || !amountValid}
                         >
                             {loading ? (
-                                <ActivityIndicator color="#111827" />
+                                <ActivityIndicator color={accent.onAccent} />
                             ) : (
                                 <Text style={styles.saveBtnText}>{ctaLabel}</Text>
                             )}
@@ -464,6 +431,23 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess, wall
                 )}
             </View>
         </Modal>
+    );
+}
+
+/** One ledger row per destination; the chosen one carries a single check. */
+function DestinationRow({ label, selected, divider, onPress }: { label: string; selected: boolean; divider: boolean; onPress: () => void }) {
+    return (
+        <Pressable
+            onPress={onPress}
+            style={[styles.destinationRow, divider && styles.destinationRowDivider]}
+            accessibilityRole="button"
+            accessibilityState={{ selected }}
+        >
+            <Text translate={false} style={[styles.destinationText, selected && styles.destinationTextSelected]} numberOfLines={1}>
+                {label}
+            </Text>
+            {selected ? <Check size={18} color="#10B981" strokeWidth={2.5} /> : null}
+        </Pressable>
     );
 }
 
@@ -498,13 +482,6 @@ const styles = StyleSheet.create({
         paddingTop: 12,
         paddingBottom: 32,
         gap: 28,
-    },
-    label: {
-        color: '#6B7280',
-        marginBottom: 10,
-        fontSize: 13,
-        fontFamily: 'Inter_500Medium',
-        letterSpacing: 0.2,
     },
     amountBlock: {
         paddingTop: 8,
@@ -572,45 +549,46 @@ const styles = StyleSheet.create({
     quickAmountTextActive: {
         color: '#F9FAFB',
     },
+    destinationCard: {
+        backgroundColor: '#1F2937',
+        borderRadius: 16,
+        paddingHorizontal: 16,
+        paddingVertical: 4,
+    },
     destinationRow: {
-        gap: 8,
-        paddingRight: 24,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 12,
+        minHeight: 52,
     },
-    destinationChip: {
-        maxWidth: 200,
-        backgroundColor: 'transparent',
-        borderRadius: 8,
-        paddingHorizontal: 12,
-        paddingVertical: 8,
-        borderWidth: 1,
-        borderColor: '#374151',
+    destinationRowDivider: {
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: '#374151',
     },
-    destinationChipSelected: {
-        backgroundColor: '#F9FAFB',
-        borderColor: '#F9FAFB',
-    },
-    destinationChipText: {
+    destinationText: {
         flexShrink: 1,
         color: '#9CA3AF',
-        fontSize: 13,
-        fontWeight: '500',
+        fontSize: 14,
+        fontFamily: 'Inter_400Regular',
+    },
+    destinationTextSelected: {
+        color: '#F9FAFB',
         fontFamily: 'Inter_500Medium',
     },
-    destinationChipTextSelected: {
-        color: '#111827',
-    },
     saveBtn: {
-        backgroundColor: '#FBBF24',
-        paddingVertical: 16,
-        borderRadius: 10,
+        backgroundColor: '#10B981',
+        height: control.height,
+        borderRadius: radius.control,
         alignItems: 'center',
+        justifyContent: 'center',
         marginTop: 8,
     },
     disabledBtn: {
         opacity: 0.4,
     },
     saveBtnText: {
-        color: '#111827',
+        color: accent.onAccent,
         fontSize: 16,
         fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
