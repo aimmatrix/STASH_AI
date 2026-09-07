@@ -1,0 +1,134 @@
+import {
+    addDaysIso,
+    computePlan,
+    daysBetweenIso,
+    formatDayMonth,
+    periodLabel,
+    targetEndDate,
+    todayIso,
+} from '../lib/plan/planMath';
+import type { PlanMathInput, PlanPayment } from '../components/onboarding/plan/types';
+
+const payment = (
+    id: string,
+    name: string,
+    amount: number,
+    due: string,
+    kind: PlanPayment['kind'] = 'other',
+): PlanPayment => ({ id, name, amount, due, kind, source: 'manual' });
+
+const TODAY = '2026-09-07';
+const END = '2026-10-05';
+
+const PAYMENTS = [
+    payment('1', 'Rent', 600, '2026-09-15', 'rent'),
+    payment('2', 'Phone', 20, '2026-09-20', 'bill'),
+    payment('3', 'Travel', 60, '2026-09-21'),
+];
+
+const base = (over: Partial<PlanMathInput> = {}): PlanMathInput => ({
+    today: TODAY,
+    balance: 1200,
+    endDate: END,
+    dateMode: 'date',
+    payments: PAYMENTS,
+    paymentsMode: 'added',
+    ...over,
+});
+
+describe('computePlan', () => {
+    it('matches the worked example', () => {
+        const r = computePlan(base());
+        expect(r.kind).toBe('estimate');
+        expect(r.days).toBe(28);
+        expect(r.weeks).toBe(4);
+        expect(r.dueInPeriod).toBe(680);
+        expect(r.dueCounted).toBe(680);
+        expect(r.left).toBe(520);
+        expect(r.weekly).toBe(130);
+        expect(r.beforeBills).toBe(false);
+        expect(r.shortBy).toBe(0);
+        expect(r.nextPayment?.name).toBe('Rent');
+        expect(r.paymentsInPeriod.map(p => p.id)).toEqual(['1', '2', '3']);
+    });
+
+    it('reports a shortfall when the payments exceed the balance', () => {
+        const r = computePlan(base({ balance: 400 }));
+        expect(r.kind).toBe('shortfall');
+        expect(r.shortBy).toBe(280);
+        expect(r.weekly).toBeNull();
+        expect(r.left).toBe(-280);
+    });
+
+    it("subtracts nothing and flags beforeBills for 'later'", () => {
+        const r = computePlan(base({ paymentsMode: 'later' }));
+        expect(r.dueCounted).toBe(0);
+        expect(r.dueInPeriod).toBe(680);
+        expect(r.beforeBills).toBe(true);
+        expect(r.weekly).toBe(300);
+        expect(r.nextPayment).toBeNull();
+    });
+
+    it("subtracts nothing without the beforeBills label for 'none'", () => {
+        const r = computePlan(base({ paymentsMode: 'none', payments: [] }));
+        expect(r.dueCounted).toBe(0);
+        expect(r.beforeBills).toBe(false);
+        expect(r.weekly).toBe(300);
+    });
+
+    it('excludes payments due after the end date', () => {
+        const r = computePlan(base({ payments: [...PAYMENTS, payment('4', 'Gym', 40, '2026-10-08')] }));
+        expect(r.paymentsInPeriod).toHaveLength(3);
+        expect(r.dueInPeriod).toBe(680);
+        expect(r.weekly).toBe(130);
+    });
+
+    it('excludes payments already past', () => {
+        const r = computePlan(base({ payments: [payment('5', 'Old', 100, '2026-09-01')] }));
+        expect(r.paymentsInPeriod).toHaveLength(0);
+        expect(r.dueCounted).toBe(0);
+    });
+
+    it('returns kind missing when the balance was not answered', () => {
+        const r = computePlan(base({ balance: null }));
+        expect(r.kind).toBe('missing');
+        expect(r.left).toBeNull();
+        expect(r.weekly).toBeNull();
+    });
+
+    it('clamps a same-day or past end date to one day', () => {
+        const r = computePlan(base({ endDate: TODAY, payments: [], paymentsMode: 'none' }));
+        expect(r.days).toBe(1);
+        expect(Number.isFinite(r.weekly!)).toBe(true);
+    });
+});
+
+describe('date helpers', () => {
+    it('targets 28 days out', () => {
+        expect(targetEndDate(TODAY)).toBe('2026-10-05');
+        expect(daysBetweenIso(TODAY, targetEndDate(TODAY))).toBe(28);
+    });
+
+    it('adds days across month boundaries', () => {
+        expect(addDaysIso('2026-01-31', 1)).toBe('2026-02-01');
+        expect(addDaysIso('2026-03-01', -1)).toBe('2026-02-28');
+    });
+
+    it('formats day and month', () => {
+        expect(formatDayMonth('2026-10-05')).toBe('5 October');
+    });
+
+    it('reads today from the local calendar, not UTC', () => {
+        expect(todayIso(new Date(2026, 8, 7, 23, 30))).toBe('2026-09-07');
+    });
+});
+
+describe('periodLabel', () => {
+    it('says weeks for whole weeks', () => {
+        expect(periodLabel(computePlan(base()))).toBe('4 weeks');
+    });
+
+    it('says days otherwise', () => {
+        expect(periodLabel(computePlan(base({ endDate: '2026-10-03' })))).toBe('26 days');
+    });
+});

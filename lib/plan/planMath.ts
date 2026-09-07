@@ -1,0 +1,151 @@
+/**
+ * lib/plan/planMath.ts
+ *
+ * The whole of the student "weekly plan" arithmetic. Pure: no React, no React
+ * Native, no storage, no clock unless one is passed in — so the sim, the tests
+ * and the screens all agree on the number.
+ *
+ * Dates are LOCAL CALENDAR DATES (YYYY-MM-DD), never timestamps. `new Date(iso)`
+ * on a bare date string parses as UTC midnight, which is the previous day for
+ * every negative-offset user and drifts the week count for everyone else; every
+ * parse here goes through parseLocalDate (`${iso}T00:00:00`).
+ */
+
+import {
+    PLAN_TARGET_DAYS,
+    type PlanMathInput,
+    type PlanPayment,
+    type PlanResult,
+} from '../../components/onboarding/plan/types';
+
+const MS_PER_DAY = 86400000;
+
+function parseLocalDate(iso: string): Date {
+    return new Date(`${iso}T00:00:00`);
+}
+
+function formatLocalDate(date: Date): string {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+}
+
+/** Today as YYYY-MM-DD in the device's own calendar. */
+export function todayIso(now: Date = new Date()): string {
+    return formatLocalDate(now);
+}
+
+/** Calendar-safe date arithmetic: setDate() handles month/year/DST rollover. */
+export function addDaysIso(iso: string, n: number): string {
+    const d = parseLocalDate(iso);
+    d.setDate(d.getDate() + n);
+    return formatLocalDate(d);
+}
+
+/** Whole calendar days from `a` to `b` (negative when b is before a). */
+export function daysBetweenIso(a: string, b: string): number {
+    const from = parseLocalDate(a);
+    const to = parseLocalDate(b);
+    return Math.round((to.getTime() - from.getTime()) / MS_PER_DAY);
+}
+
+/** "5 October" — day and month, no year, no leading zero. */
+export function formatDayMonth(iso: string, locale = 'en-GB'): string {
+    const d = parseLocalDate(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    try {
+        return new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long' }).format(d);
+    } catch {
+        return iso;
+    }
+}
+
+/** "4 weeks" when the period divides evenly, otherwise "26 days". */
+export function periodLabel(result: PlanResult): string {
+    if (result.days > 0 && result.days % 7 === 0) {
+        const weeks = result.days / 7;
+        return `${weeks} ${weeks === 1 ? 'week' : 'weeks'}`;
+    }
+    return `${result.days} ${result.days === 1 ? 'day' : 'days'}`;
+}
+
+/** The "I'm not sure" answer: today + 28 days. */
+export function targetEndDate(today: string): string {
+    return addDaysIso(today, PLAN_TARGET_DAYS);
+}
+
+function isInPeriod(due: string, today: string, endDate: string): boolean {
+    return due >= today && due <= endDate; // ISO dates sort lexically
+}
+
+export function computePlan(input: PlanMathInput): PlanResult {
+    const { today, balance, endDate, payments, paymentsMode } = input;
+
+    // A same-day or past end date would divide by zero (or go negative); one
+    // day is the smallest honest period and keeps `weekly` finite.
+    const rawDays = daysBetweenIso(today, endDate);
+    const days = Math.max(1, rawDays);
+    const weeks = days / 7;
+
+    const paymentsInPeriod: PlanPayment[] = payments
+        .filter((p) => isInPeriod(p.due, today, endDate))
+        .sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : 0));
+
+    const dueInPeriod = paymentsInPeriod.reduce((sum, p) => sum + p.amount, 0);
+
+    // 'none' and 'later' both subtract nothing; only 'later' has to SAY so.
+    const dueCounted = paymentsMode === 'added' && paymentsInPeriod.length > 0 ? dueInPeriod : 0;
+    const beforeBills = paymentsMode === 'later';
+    const nextPayment = dueCounted > 0 ? paymentsInPeriod[0] : null;
+
+    if (balance === null) {
+        return {
+            kind: 'missing',
+            days,
+            weeks,
+            paymentsInPeriod,
+            dueInPeriod,
+            dueCounted,
+            beforeBills,
+            left: null,
+            weekly: null,
+            shortBy: 0,
+            nextPayment,
+        };
+    }
+
+    const left = balance - dueCounted;
+
+    if (left < 0) {
+        return {
+            kind: 'shortfall',
+            days,
+            weeks,
+            paymentsInPeriod,
+            dueInPeriod,
+            dueCounted,
+            beforeBills,
+            left,
+            weekly: null,
+            shortBy: -left,
+            nextPayment,
+        };
+    }
+
+    return {
+        kind: 'estimate',
+        days,
+        weeks,
+        paymentsInPeriod,
+        dueInPeriod,
+        dueCounted,
+        beforeBills,
+        left,
+        // floor, never round: a rounded-up weekly number runs the student out
+        // of money before the date they told us about.
+        weekly: Math.floor(left / weeks),
+        shortBy: 0,
+        nextPayment,
+    };
+}

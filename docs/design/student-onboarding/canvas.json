@@ -1,0 +1,465 @@
+{
+  "pages": [
+    {
+      "id": "page-1",
+      "name": "Flow"
+    },
+    {
+      "id": "page-2",
+      "name": "States"
+    },
+    {
+      "id": "page-3",
+      "name": "Components"
+    }
+  ],
+  "artboards": [
+    {
+      "file": "FlowMap.dc.html",
+      "title": "Flow map",
+      "page": "page-1",
+      "x": 0,
+      "y": 0,
+      "w": 1640,
+      "h": 820
+    },
+    {
+      "file": "Main.dc.html",
+      "title": "1 · Welcome — start the prototype here",
+      "page": "page-1",
+      "x": 0,
+      "y": 960,
+      "w": 390,
+      "h": 844,
+      "is_interactive": true
+    },
+    {
+      "file": "MoneyToday.dc.html",
+      "title": "2 · Money today (1 of 3)",
+      "page": "page-1",
+      "x": 470,
+      "y": 960,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "DateToReach.dc.html",
+      "title": "3 · Date to reach (2 of 3)",
+      "page": "page-1",
+      "x": 940,
+      "y": 960,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "UpcomingEssentials.dc.html",
+      "title": "4 · Upcoming essentials (3 of 3)",
+      "page": "page-1",
+      "x": 1410,
+      "y": 960,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "WeeklyEstimate.dc.html",
+      "title": "5 · Weekly estimate",
+      "page": "page-1",
+      "x": 1880,
+      "y": 960,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "SavePlan.dc.html",
+      "title": "6 · Save the plan",
+      "page": "page-1",
+      "x": 2350,
+      "y": 960,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "Home.dc.html",
+      "title": "7 · First home screen",
+      "page": "page-1",
+      "x": 2820,
+      "y": 960,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "LocaleSheet.dc.html",
+      "title": "Sheet · Language and currency",
+      "page": "page-1",
+      "x": 0,
+      "y": 1980,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "AddUpSheet.dc.html",
+      "title": "Sheet · Help me add it up",
+      "page": "page-1",
+      "x": 470,
+      "y": 1980,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "DateSheet.dc.html",
+      "title": "Sheet · Pick a date",
+      "page": "page-1",
+      "x": 940,
+      "y": 1980,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "PaymentSheet.dc.html",
+      "title": "Sheet · Add a payment",
+      "page": "page-1",
+      "x": 1410,
+      "y": 1980,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "HowSheet.dc.html",
+      "title": "Sheet · How this is worked out",
+      "page": "page-1",
+      "x": 1880,
+      "y": 1980,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "EssentialsEmpty.dc.html",
+      "title": "4a · Before upload (empty list)",
+      "page": "page-1",
+      "x": 0,
+      "y": 3000,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "ScanProgress.dc.html",
+      "title": "4b · Reading the statement",
+      "page": "page-1",
+      "x": 470,
+      "y": 3000,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "ScanReview.dc.html",
+      "title": "4c · Review what was found",
+      "page": "page-1",
+      "x": 940,
+      "y": 3000,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "EssentialsManual.dc.html",
+      "title": "4d · Added by hand instead",
+      "page": "page-1",
+      "x": 1410,
+      "y": 3000,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "ProSheet.dc.html",
+      "title": "Pro · Trial sheet (post-promo)",
+      "page": "page-1",
+      "x": 2350,
+      "y": 3000,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "ProTrial.dc.html",
+      "title": "Pro · Trial started",
+      "page": "page-1",
+      "x": 2820,
+      "y": 3000,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "UnknownDate.dc.html",
+      "title": "State · Unknown income date",
+      "page": "page-2",
+      "x": 0,
+      "y": 0,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "SkippedBills.dc.html",
+      "title": "State · Bills skipped",
+      "page": "page-2",
+      "x": 470,
+      "y": 0,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "NothingDue.dc.html",
+      "title": "State · Nothing due",
+      "page": "page-2",
+      "x": 940,
+      "y": 0,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "Shortfall.dc.html",
+      "title": "State · Shortfall",
+      "page": "page-2",
+      "x": 1410,
+      "y": 0,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "MissingBalance.dc.html",
+      "title": "State · Missing balance",
+      "page": "page-2",
+      "x": 1880,
+      "y": 0,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "Validation.dc.html",
+      "title": "State · Validation on Q1",
+      "page": "page-2",
+      "x": 2350,
+      "y": 0,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "Ineligible.dc.html",
+      "title": "State · Under 13",
+      "page": "page-2",
+      "x": 0,
+      "y": 980,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "EmailConfirm.dc.html",
+      "title": "State · Confirm email",
+      "page": "page-2",
+      "x": 470,
+      "y": 980,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "AuthFailed.dc.html",
+      "title": "State · Sign-in failed",
+      "page": "page-2",
+      "x": 940,
+      "y": 980,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "SaveFailed.dc.html",
+      "title": "State · Account created, plan not saved",
+      "page": "page-2",
+      "x": 1410,
+      "y": 980,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "SignedIn.dc.html",
+      "title": "State · Already signed in",
+      "page": "page-2",
+      "x": 1880,
+      "y": 980,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "ScanEmpty.dc.html",
+      "title": "State · Nothing regular found",
+      "page": "page-2",
+      "x": 2350,
+      "y": 980,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "ScanFailed.dc.html",
+      "title": "State · Statement unreadable",
+      "page": "page-2",
+      "x": 2820,
+      "y": 980,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "PromoActive.dc.html",
+      "title": "State · Home during promo (until 30 Sept)",
+      "page": "page-2",
+      "x": 1880,
+      "y": 1960,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "ProDismissed.dc.html",
+      "title": "State · Home after \"Not now\"",
+      "page": "page-2",
+      "x": 2350,
+      "y": 1960,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "KeyboardOpen.dc.html",
+      "title": "State · Keyboard open",
+      "page": "page-2",
+      "x": 0,
+      "y": 1960,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "LargeText.dc.html",
+      "title": "State · Large text (reveal)",
+      "page": "page-2",
+      "x": 470,
+      "y": 1960,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "LargeTextSave.dc.html",
+      "title": "State · Large text (save)",
+      "page": "page-2",
+      "x": 940,
+      "y": 1960,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "ReducedMotion.dc.html",
+      "title": "State · Reduced motion (no reveal animation)",
+      "page": "page-2",
+      "x": 1410,
+      "y": 1960,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "StyleSheet.dc.html",
+      "title": "Components and implementation notes",
+      "page": "page-3",
+      "x": 0,
+      "y": 0,
+      "w": 1180,
+      "h": 2150,
+      "print": "flow"
+    }
+  ],
+  "annotations": [
+    {
+      "id": "note-flow",
+      "page": "page-1",
+      "x": 0,
+      "y": -150,
+      "w": 520,
+      "text": "Student onboarding — proposed redesign (6 Sept 2026)\nOne useful answer in the first session: what can I spend each week until my next money arrives?\nExample data throughout: today 7 Sept 2026 · £1,200 today · until 5 Oct (28 days) · rent £600, phone £20, travel £60 → (1,200 − 680) ÷ 4 = £130 / week."
+    },
+    {
+      "id": "note-proto",
+      "page": "page-1",
+      "x": 0,
+      "y": 1820,
+      "w": 390,
+      "text": "Click through from artboard 1. Every artboard is the same prototype opened at a different point — the chips above each one switch screen, scenario, sheet, large text, reduced motion and keyboard."
+    },
+    {
+      "id": "note-q1",
+      "page": "page-1",
+      "x": 470,
+      "y": 1820,
+      "w": 390,
+      "text": "Q1 — zero and negative balances are valid. Continue is disabled only while the field is empty. No bank linking, no account numbers."
+    },
+    {
+      "id": "note-q2",
+      "page": "page-1",
+      "x": 940,
+      "y": 1820,
+      "w": 390,
+      "text": "Q2 — \"I'm not sure\" sets a 4-week target and labels it as a target everywhere after (never \"payday\"). Chips are context only; they never gate Continue."
+    },
+    {
+      "id": "note-q3",
+      "page": "page-1",
+      "x": 1410,
+      "y": 1820,
+      "w": 390,
+      "text": "Q3 — the statement upload is the main path (row below): one file, ~1 minute, the student reviews before anything is added. Manual entry stays underneath. Only payments dated today → end date are counted; a later one is labelled \"not counted\". \"Nothing due\" ≠ \"I'll add these later\": the latter shows BEFORE RENT AND BILLS on the result."
+    },
+    {
+      "id": "note-stmt",
+      "page": "page-1",
+      "x": 0,
+      "y": 3860,
+      "w": 560,
+      "text": "Statement path: Upload → honest progress (three real steps, no theatre) → review sheet with every found payment ticked and any post-date one unticked and labelled → list filled, rows tagged STATEMENT. Closing balance is offered, never applied silently. The first scan is free; monthly re-scans are the Pro hook."
+    },
+    {
+      "id": "note-pro",
+      "page": "page-1",
+      "x": 2350,
+      "y": 3860,
+      "w": 560,
+      "text": "Pro CTA (post-promo default): shown on the first Home only after the plan is saved, below the primary action, at the student price with the 7-day trial. \"Not now\" hides it for 7 days; it returns at the next natural moment (second statement upload, first Solon use, a bill due). During the promo (until 30 Sept) it becomes the free-until-then strip. Prices must come from the RevenueCat offering, not be hardcoded."
+    },
+    {
+      "id": "note-reveal",
+      "page": "page-1",
+      "x": 1880,
+      "y": 1820,
+      "w": 390,
+      "text": "Reveal — weekly = floor((balance − payments in period) ÷ (days ÷ 7)). Card and timeline rise in over 240ms; nothing is blurred, delayed or gated. If payments exceed balance the shortfall state replaces the hero (see States page)."
+    },
+    {
+      "id": "note-save",
+      "page": "page-1",
+      "x": 2350,
+      "y": 1820,
+      "w": 390,
+      "text": "Save — keeps today's eligibility rule (13 or over) and Terms/Privacy consent; both must be set before any method is enabled. The plan is held on device until the server confirms the save, so an auth or save failure never loses answers."
+    },
+    {
+      "id": "note-home",
+      "page": "page-1",
+      "x": 2820,
+      "y": 1820,
+      "w": 390,
+      "text": "Home — same £130 card and 5 Oct date; the next unpaid payment underneath; one primary action. No tour, notification prompt, paywall, rating or invite on first landing. Existing tab bar kept."
+    },
+    {
+      "id": "note-states",
+      "page": "page-2",
+      "x": 0,
+      "y": -150,
+      "w": 700,
+      "text": "Alternate states. Unknown date and Shortfall use amber (attention). Red is reserved for errors: failed sign-in, failed save, empty required fields. Reduced motion removes the rise/grow animations and screen transitions; everything else is identical."
+    }
+  ],
+  "launch": {
+    "view": "canvas",
+    "page": "page-1"
+  }
+}

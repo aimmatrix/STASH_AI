@@ -101,6 +101,20 @@
         "marketing-site"
       ],
       "port": 8093
+    },
+    {
+      "name": "Design canvas preview",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8765",
+        "--bind",
+        "127.0.0.1",
+        "--directory",
+        "/Users/ammad/Downloads/Projects/STASH_AI-main/docs/design/student-onboarding"
+      ],
+      "port": 8765
     }
   ]
 }

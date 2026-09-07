@@ -1,0 +1,1104 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@700&display=swap">
+  <style>
+    body { margin: 0; background: #0b1220; }
+    a { color: #34d399; } a:hover { color: #10b981; }
+    .p { --h1: 30px; --h1lh: 36px; --body: 16px; --bodylh: 23px; --lab: 13px; --lablh: 18px; --meta: 12px; --hero: 52px; --herolh: 56px; --money: 22px; --btn: 16px;
+         font-family: Inter, -apple-system, "Helvetica Neue", Arial, sans-serif; color: #f2f0ea; -webkit-font-smoothing: antialiased; }
+    .p.large { --h1: 38px; --h1lh: 44px; --body: 20px; --bodylh: 28px; --lab: 16px; --lablh: 22px; --meta: 15px; --hero: 58px; --herolh: 62px; --money: 26px; --btn: 19px; }
+    .p * { box-sizing: border-box; }
+    .p input { font-family: inherit; color: #f2f0ea; background: transparent; border: 0; outline: none; }
+    .p input::placeholder { color: #66748c; }
+    .mono { font-family: "JetBrains Mono", ui-monospace, Menlo, monospace; font-weight: 700; }
+    .h1 { font-size: var(--h1); line-height: var(--h1lh); font-weight: 700; letter-spacing: -0.5px; color: #f2f0ea; margin: 0; }
+    .body { font-size: var(--body); line-height: var(--bodylh); font-weight: 400; color: #8493a8; margin: 0; }
+    .lab { font-size: var(--lab); line-height: var(--lablh); font-weight: 500; color: #8493a8; margin: 0; }
+    .meta { font-size: var(--meta); line-height: 16px; font-weight: 500; color: #7c8aa0; margin: 0; }
+    .eyebrow { font-size: var(--lab); line-height: var(--lablh); font-weight: 600; color: #34d399; letter-spacing: 0.2px; }
+    .btn { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 52px; border-radius: 14px; font-size: var(--btn); font-weight: 600; cursor: pointer; border: 1px solid transparent; user-select: none; transition: opacity 180ms ease, transform 120ms ease; }
+    .btn:active { transform: scale(0.985); }
+    .btn-p { background: #10b981; color: #04140e; }
+    .btn-s { background: rgba(16,185,129,0.07); color: #34d399; border-color: rgba(16,185,129,0.20); }
+    .btn-g { background: rgba(148,163,184,0.07); color: #f2f0ea; border-color: rgba(148,163,184,0.10); }
+    .btn-q { background: transparent; color: #8493a8; height: 44px; font-weight: 500; }
+    .btn.off { opacity: 0.45; cursor: default; }
+    .btn.off:active { transform: none; }
+    .social { height: 48px; }
+    .icon-btn { width: 44px; height: 44px; border-radius: 22px; display: flex; align-items: center; justify-content: center; background: rgba(148,163,184,0.07); color: #f2f0ea; cursor: pointer; }
+    .card { background: #121b2c; border: 1px solid rgba(148,163,184,0.10); border-radius: 20px; }
+    .panel { background: #101b2a; border: 1px solid rgba(16,185,129,0.16); border-radius: 20px; }
+    .field { display: flex; align-items: center; gap: 10px; height: 52px; border-radius: 14px; background: #121b2c; border: 1px solid rgba(148,163,184,0.10); padding: 0 16px; }
+    .field.focus { border-color: rgba(16,185,129,0.6); }
+    .field.err { border-color: rgba(239,68,68,0.6); }
+    .chip { display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 14px; border-radius: 14px; background: rgba(148,163,184,0.07); border: 1px solid rgba(148,163,184,0.10); color: #f2f0ea; font-size: var(--lab); font-weight: 500; cursor: pointer; transition: background 180ms ease, border-color 180ms ease; }
+    .chip.on { background: rgba(16,185,129,0.12); border-color: rgba(16,185,129,0.35); color: #34d399; }
+    .row { display: flex; align-items: center; gap: 12px; padding: 14px 0; border-top: 1px solid rgba(148,163,184,0.09); }
+    .row:first-child { border-top: 0; }
+    .alert { display: flex; gap: 10px; padding: 12px 14px; border-radius: 14px; font-size: var(--lab); line-height: var(--lablh); }
+    .alert-amber { background: rgba(245,158,11,0.10); border: 1px solid rgba(245,158,11,0.30); color: #fbbf24; }
+    .alert-red { background: rgba(239,68,68,0.10); border: 1px solid rgba(239,68,68,0.35); color: #f87171; }
+    .pill { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: 12px; font-size: 12px; font-weight: 600; letter-spacing: 0.3px; }
+    .pill-amber { background: rgba(245,158,11,0.12); color: #fbbf24; border: 1px solid rgba(245,158,11,0.30); }
+    .pill-muted { background: rgba(148,163,184,0.10); color: #8493a8; }
+    .pill-green { background: rgba(16,185,129,0.12); color: #34d399; }
+    .check { width: 24px; height: 24px; border-radius: 6px; border: 1.5px solid rgba(148,163,184,0.35); display: flex; align-items: center; justify-content: center; flex: none; background: transparent; }
+    .check.on { background: #10b981; border-color: #10b981; color: #04140e; }
+    .seg { display: flex; gap: 8px; }
+    .seg .opt { flex: 1; height: 48px; border-radius: 14px; display: flex; align-items: center; justify-content: center; gap: 8px; background: rgba(148,163,184,0.07); border: 1px solid rgba(148,163,184,0.10); font-size: var(--lab); font-weight: 600; cursor: pointer; }
+    .seg .opt.on { background: rgba(16,185,129,0.12); border-color: rgba(16,185,129,0.35); color: #34d399; }
+    .tl { position: relative; height: 34px; }
+    .tl-track { position: absolute; left: 6px; right: 6px; top: 8px; height: 2px; background: rgba(148,163,184,0.18); border-radius: 1px; }
+    .tl-fill { position: absolute; left: 6px; top: 8px; height: 2px; background: #10b981; border-radius: 1px; transform-origin: left center; }
+    .tl-dot { position: absolute; top: 3px; width: 12px; height: 12px; border-radius: 6px; background: #0b1220; border: 2px solid #10b981; }
+    .tl-dot.end { background: #10b981; }
+    .tl-dot.ghost { border-color: rgba(148,163,184,0.35); border-style: dashed; }
+    .tl-tick { position: absolute; top: 4px; width: 2px; height: 10px; margin-left: -1px; background: #f59e0b; border-radius: 1px; }
+    .tl-lab { position: absolute; top: 20px; font-size: 11px; line-height: 14px; font-weight: 600; color: #7c8aa0; white-space: nowrap; }
+    .grow { animation: growx 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+    .rise { animation: rise 240ms ease-out both; }
+    .rise2 { animation: rise 240ms ease-out 80ms both; }
+    .enter { animation: enter 200ms ease-out both; }
+    .up { animation: up 220ms ease-out both; }
+    .dim { animation: dim 180ms ease-out both; }
+    .p.rm .grow, .p.rm .rise, .p.rm .rise2, .p.rm .enter, .p.rm .up, .p.rm .dim { animation: none; }
+    @media (prefers-reduced-motion: reduce) { .grow, .rise, .rise2, .enter, .up, .dim { animation: none !important; } .btn, .chip { transition: none !important; } }
+    @keyframes growx { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+    @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+    @keyframes enter { from { opacity: 0; transform: translateX(12px); } to { opacity: 1; transform: translateX(0); } }
+    @keyframes up { from { transform: translateY(40px); opacity: 0.6; } to { transform: translateY(0); opacity: 1; } }
+    @keyframes dim { from { opacity: 0; } to { opacity: 1; } }
+    .cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
+    .cal .d { height: 40px; display: flex; align-items: center; justify-content: center; border-radius: 12px; font-size: 14px; font-weight: 500; color: #e7eaf0; cursor: pointer; }
+    .cal .d.mut { color: #3a4657; cursor: default; }
+    .cal .d.tod { color: #eafbf3; background: rgba(16,185,129,0.13); }
+    .cal .d.sel { background: #10b981; color: #04140e; font-weight: 700; }
+    .cal .wd { height: 24px; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 600; color: #66748c; }
+    .scroll { flex: 1; overflow-y: auto; padding: 0 24px; scrollbar-width: none; }
+    .scroll::-webkit-scrollbar { display: none; }
+    .kb { border: 1px dashed rgba(148,163,184,0.25); border-radius: 14px 14px 0 0; display: flex; align-items: center; justify-content: center; color: #66748c; font-size: 12px; font-weight: 600; letter-spacing: 0.4px; }
+    .tab { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 10px; font-weight: 600; color: #66748c; }
+    .tab.on { color: #34d399; }
+    .prog { height: 6px; border-radius: 3px; background: rgba(148,163,184,0.12); overflow: hidden; }
+    .prog > div { height: 100%; border-radius: 3px; background: #10b981; transition: width 500ms ease; }
+    .step { display: flex; align-items: center; gap: 10px; font-size: var(--lab); line-height: var(--lablh); color: #7c8aa0; }
+    .step.done { color: #8493a8; } .step.now { color: #f2f0ea; font-weight: 600; }
+    .dot { width: 8px; height: 8px; border-radius: 4px; background: rgba(148,163,184,0.25); flex: none; }
+    .step.done .dot, .step.now .dot { background: #10b981; }
+    .toggle { width: 44px; height: 26px; border-radius: 13px; background: rgba(148,163,184,0.18); position: relative; flex: none; cursor: pointer; transition: background 180ms ease; }
+    .toggle::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 10px; background: #f2f0ea; transition: left 180ms ease; }
+    .toggle.on { background: #10b981; } .toggle.on::after { left: 21px; }
+    .plan { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 14px; background: rgba(148,163,184,0.07); border: 1px solid rgba(148,163,184,0.10); cursor: pointer; }
+    .plan.on { background: rgba(16,185,129,0.10); border-color: rgba(16,185,129,0.45); }
+    .radio { width: 20px; height: 20px; border-radius: 10px; border: 1.5px solid rgba(148,163,184,0.35); flex: none; display: flex; align-items: center; justify-content: center; }
+    .plan.on .radio { border-color: #10b981; } .plan.on .radio::after { content: ""; width: 10px; height: 10px; border-radius: 5px; background: #10b981; }
+  </style>
+</helmet>
+
+<div class="p {{rootClass}}" style="position: relative; width: 390px; height: 844px; overflow: hidden; background: #0b1220; display: flex; flex-direction: column;">
+
+  <!-- ===================== WELCOME ===================== -->
+  <sc-if value="{{s.welcome}}" hint-placeholder-val="{{ true }}">
+  <div class="enter" style="display: flex; flex-direction: column; flex: 1; min-height: 0;">
+    <div style="height: 54px; flex: none;"></div>
+    <div style="display: flex; justify-content: flex-end; align-items: center; height: 44px; padding: 0 24px; flex: none;">
+      <div class="chip" onClick="{{openLocale}}" style="height: 34px; padding: 0 12px; gap: 8px;" aria-label="Language and currency">
+        <span>{{localeLabel}}</span>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>
+      </div>
+    </div>
+    <div class="scroll" style="display: flex; flex-direction: column; justify-content: center; gap: 28px; padding-top: 16px; padding-bottom: 16px;">
+      <div style="display: flex; flex-direction: column; gap: 10px;">
+        <h1 class="h1" style="font-size: 34px; line-height: 40px;">Make your money last.</h1>
+        <p class="body">See what you can spend each week, after rent and bills.</p>
+      </div>
+      <div class="card" style="padding: 20px; display: flex; flex-direction: column; gap: 16px;">
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+          <span class="pill pill-muted">EXAMPLE</span>
+          <span class="meta">Until 2 October · 4 weeks</span>
+        </div>
+        <div style="display: flex; align-items: baseline; gap: 8px;">
+          <span class="mono" style="font-size: 40px; line-height: 44px; color: #f5f3ee;">{{sym}}95</span>
+          <span class="lab" style="color: #8493a8;">/ week</span>
+        </div>
+        <p class="lab" style="color: #8493a8;">Estimated weekly spending money, after rent and bills.</p>
+        <div class="tl">
+          <div class="tl-track"></div>
+          <div class="tl-fill" style="width: 96%;"></div>
+          <div class="tl-tick" style="left: 32%;"></div>
+          <div class="tl-tick" style="left: 46%;"></div>
+          <div class="tl-dot" style="left: 0;"></div>
+          <div class="tl-dot end" style="right: 0;"></div>
+          <span class="tl-lab" style="left: 0;">Today</span>
+          <span class="tl-lab" style="right: 0;">2 Oct</span>
+        </div>
+      </div>
+    </div>
+    <div style="padding: 12px 24px 34px; display: flex; flex-direction: column; gap: 10px; flex: none;">
+      <div class="btn btn-p" onClick="{{goMoney}}">Work out my week</div>
+      <p class="lab" style="text-align: center;">Three quick questions. No account needed yet.</p>
+      <div class="btn btn-q" style="height: 40px;"><span>Already have an account?</span><span style="color: #34d399; font-weight: 600;">Log in</span></div>
+    </div>
+  </div>
+  </sc-if>
+
+  <!-- ===================== Q1 · MONEY TODAY ===================== -->
+  <sc-if value="{{s.money}}" hint-placeholder-val="{{ true }}">
+  <div class="enter" style="display: flex; flex-direction: column; flex: 1; min-height: 0;">
+    <div style="height: 54px; flex: none;"></div>
+    <div style="display: flex; justify-content: space-between; align-items: center; height: 44px; padding: 0 24px; flex: none;">
+      <div class="icon-btn" onClick="{{goWelcome}}" aria-label="Back"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"></path></svg></div>
+      <div style="display: flex; align-items: center; gap: 10px;">
+        <span class="lab" style="color: #7c8aa0;">1 of 3</span>
+        <div style="display: flex; gap: 4px;"><div style="width: 18px; height: 3px; border-radius: 2px; background: #10b981;"></div><div style="width: 18px; height: 3px; border-radius: 2px; background: rgba(148,163,184,0.18);"></div><div style="width: 18px; height: 3px; border-radius: 2px; background: rgba(148,163,184,0.18);"></div></div>
+      </div>
+    </div>
+    <div class="scroll" style="display: flex; flex-direction: column; gap: 24px; padding-top: 20px; padding-bottom: 16px;">
+      <div style="display: flex; flex-direction: column; gap: 10px;">
+        <h1 class="h1">How much do you have today?</h1>
+        <p class="body">Add the money you want this plan to cover.</p>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 8px;">
+        <label class="lab" style="color: #8493a8;">Money available today</label>
+        <div class="field {{balanceFieldClass}}" style="height: 64px; padding: 0 18px;">
+          <span class="mono" style="font-size: 28px; line-height: 32px; color: #8493a8;">{{sym}}</span>
+          <input class="mono" style="flex: 1; min-width: 0; font-size: 30px; line-height: 34px; color: #f5f3ee;" inputmode="decimal" placeholder="0" value="{{balanceText}}" onChange="{{setBalance}}" aria-label="Money available today">
+        </div>
+        <sc-if value="{{balanceError}}" hint-placeholder-val="{{ false }}">
+          <p class="lab" style="color: #f87171;">Enter an amount to continue. 0 is fine if that's where you are.</p>
+        </sc-if>
+        <sc-if value="{{balanceOk}}" hint-placeholder-val="{{ true }}">
+          <p class="lab">Include money you can use now. Leave out savings you want to keep and any unused overdraft.</p>
+        </sc-if>
+      </div>
+      <div class="btn btn-g" onClick="{{openAddup}}" style="height: 48px; justify-content: space-between; padding: 0 16px;">
+        <span style="display: flex; align-items: center; gap: 10px;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"></path></svg>Help me add it up</span>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#7c8aa0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"></path></svg>
+      </div>
+      <div class="tl" style="margin-top: 4px;">
+        <div class="tl-track"></div>
+        <div class="tl-dot" style="left: 0;"></div>
+        <div class="tl-dot ghost" style="right: 0;"></div>
+        <span class="tl-lab" style="left: 0;">Today · {{balanceLabel}}</span>
+        <span class="tl-lab" style="right: 0; color: #3a4657;">Next money</span>
+      </div>
+    </div>
+    <div style="padding: 12px 24px {{padBottom}}; flex: none;">
+      <div class="btn btn-p {{continueMoneyClass}}" onClick="{{goDate}}">Continue</div>
+    </div>
+    <sc-if value="{{kb}}" hint-placeholder-val="{{ false }}"><div class="kb" style="height: 336px; flex: none; margin: 0 0 0;">SYSTEM KEYBOARD · DECIMAL PAD</div></sc-if>
+  </div>
+  </sc-if>
+
+  <!-- ===================== Q2 · DATE TO REACH ===================== -->
+  <sc-if value="{{s.date}}" hint-placeholder-val="{{ true }}">
+  <div class="enter" style="display: flex; flex-direction: column; flex: 1; min-height: 0;">
+    <div style="height: 54px; flex: none;"></div>
+    <div style="display: flex; justify-content: space-between; align-items: center; height: 44px; padding: 0 24px; flex: none;">
+      <div class="icon-btn" onClick="{{goMoney}}" aria-label="Back"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"></path></svg></div>
+      <div style="display: flex; align-items: center; gap: 10px;">
+        <span class="lab" style="color: #7c8aa0;">2 of 3</span>
+        <div style="display: flex; gap: 4px;"><div style="width: 18px; height: 3px; border-radius: 2px; background: #10b981;"></div><div style="width: 18px; height: 3px; border-radius: 2px; background: #10b981;"></div><div style="width: 18px; height: 3px; border-radius: 2px; background: rgba(148,163,184,0.18);"></div></div>
+      </div>
+    </div>
+    <div class="scroll" style="display: flex; flex-direction: column; gap: 24px; padding-top: 20px; padding-bottom: 16px;">
+      <div style="display: flex; flex-direction: column; gap: 10px;">
+        <h1 class="h1">How long should it last?</h1>
+        <p class="body">Choose when your next money arrives, or a date to aim for.</p>
+      </div>
+      <div class="panel" onClick="{{openDateSheet}}" style="padding: 18px 20px; display: flex; align-items: center; gap: 14px; cursor: pointer;">
+        <div style="width: 44px; height: 44px; border-radius: 14px; background: rgba(16,185,129,0.12); display: flex; align-items: center; justify-content: center; flex: none;">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="3"></rect><path d="M3 10h18M8 3v4M16 3v4"></path></svg>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0;">
+          <span class="lab" style="color: #8493a8;">{{dateKicker}}</span>
+          <span class="mono" style="font-size: var(--money); line-height: 28px; color: #f5f3ee;">{{dateBig}}</span>
+          <span class="meta">{{dateSub}}</span>
+        </div>
+        <span class="lab" style="color: #34d399; font-weight: 600;">Change</span>
+      </div>
+      <div class="tl">
+        <div class="tl-track"></div>
+        <div class="tl-fill grow" style="width: 96%;"></div>
+        <div class="tl-dot" style="left: 0;"></div>
+        <div class="tl-dot end" style="right: 0;"></div>
+        <span class="tl-lab" style="left: 0;">Today · {{balanceLabel}}</span>
+        <span class="tl-lab" style="right: 0;">{{endShort}}</span>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 10px;">
+        <span class="lab">Where does your next money come from? <span style="color: #66748c;">Optional</span></span>
+        <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+          <sc-for list="{{chips}}" as="c" hint-placeholder-count="4">
+            <div class="chip {{c.cls}}" onClick="{{c.pick}}">
+              <sc-if value="{{c.on}}" hint-placeholder-val="{{ false }}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"></path></svg></sc-if>
+              <span>{{c.label}}</span>
+            </div>
+          </sc-for>
+        </div>
+      </div>
+      <div class="btn btn-g" onClick="{{notSure}}" style="height: 48px; justify-content: space-between; padding: 0 16px;">
+        <span>I'm not sure</span>
+        <span class="lab" style="color: #7c8aa0;">Plan for the next 4 weeks</span>
+      </div>
+      <p class="lab">For now, we'll work with the money you already have.</p>
+    </div>
+    <div style="padding: 12px 24px 34px; flex: none;">
+      <div class="btn btn-p" onClick="{{goPayments}}">Continue</div>
+    </div>
+  </div>
+  </sc-if>
+
+  <!-- ===================== Q3 · UPCOMING ESSENTIALS ===================== -->
+  <sc-if value="{{s.payments}}" hint-placeholder-val="{{ true }}">
+  <div class="enter" style="display: flex; flex-direction: column; flex: 1; min-height: 0;">
+    <div style="height: 54px; flex: none;"></div>
+    <div style="display: flex; justify-content: space-between; align-items: center; height: 44px; padding: 0 24px; flex: none;">
+      <div class="icon-btn" onClick="{{goDate}}" aria-label="Back"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"></path></svg></div>
+      <div style="display: flex; align-items: center; gap: 10px;">
+        <span class="lab" style="color: #7c8aa0;">3 of 3</span>
+        <div style="display: flex; gap: 4px;"><div style="width: 18px; height: 3px; border-radius: 2px; background: #10b981;"></div><div style="width: 18px; height: 3px; border-radius: 2px; background: #10b981;"></div><div style="width: 18px; height: 3px; border-radius: 2px; background: #10b981;"></div></div>
+      </div>
+    </div>
+    <div class="scroll" style="display: flex; flex-direction: column; gap: 20px; padding-top: 20px; padding-bottom: 16px;">
+      <div style="display: flex; flex-direction: column; gap: 10px;">
+        <h1 class="h1">What needs paying before then?</h1>
+        <p class="body">Include rent, bills and anything you need to set aside before {{endShort}}.</p>
+      </div>
+      <sc-if value="{{sm.offer}}" hint-placeholder-val="{{ true }}">
+        <div class="panel" style="padding: 18px 18px 16px; display: flex; flex-direction: column; gap: 12px;">
+          <div style="display: flex; align-items: center; gap: 12px;">
+            <div style="width: 40px; height: 40px; border-radius: 12px; background: rgba(16,185,129,0.12); display: flex; align-items: center; justify-content: center; flex: none;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"></path><path d="M14 3v5h5M9 13h6M9 17h6"></path></svg></div>
+            <div style="display: flex; flex-direction: column; gap: 2px; flex: 1;">
+              <span style="font-size: var(--body); line-height: 22px; font-weight: 600; color: #f2f0ea;">Let a statement do it</span>
+              <span class="lab">CSV or PDF · about a minute</span>
+            </div>
+          </div>
+          <p class="lab">We'll find rent, bills and subscriptions due before {{endShort}}. You check the list before anything is added.</p>
+          <div class="btn btn-p" onClick="{{openScan}}">Upload a bank statement</div>
+        </div>
+        <sc-if value="{{sm.empty}}" hint-placeholder-val="{{ false }}"><div class="alert alert-amber">Nothing regular showed up in your statement. Add what you pay each month below.</div></sc-if>
+        <sc-if value="{{sm.failed}}" hint-placeholder-val="{{ false }}"><div class="alert alert-red" style="flex-direction: column; gap: 6px;"><span>We couldn't read this statement cleanly. CSV exports work best; for PDFs, use an unlocked statement with selectable text.</span><span onClick="{{openScan}}" style="color: #f2f0ea; font-weight: 600; cursor: pointer;">Try another statement</span></div></sc-if>
+        <span class="lab" style="color: #7c8aa0;">Or add them yourself</span>
+      </sc-if>
+      <sc-if value="{{sm.done}}" hint-placeholder-val="{{ false }}">
+        <div class="panel" style="padding: 12px 16px; display: flex; align-items: center; gap: 12px;">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"></path></svg>
+          <div style="display: flex; flex-direction: column; gap: 1px; flex: 1;"><span class="lab" style="color: #f2f0ea; font-weight: 600;">Statement read</span><span class="meta">{{sm.doneLine}}</span></div>
+          <span class="lab" onClick="{{openScan}}" style="color: #34d399; font-weight: 600; cursor: pointer;">Upload another</span>
+        </div>
+      </sc-if>
+      <div class="card" style="padding: 4px 16px;">
+        <sc-for list="{{payRows}}" as="pr" hint-placeholder-count="3">
+          <div class="row" onClick="{{pr.edit}}" style="cursor: pointer;">
+            <div style="display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0;">
+              <span style="display: flex; align-items: center; gap: 8px;"><span style="font-size: var(--body); line-height: 22px; font-weight: 600; color: #f2f0ea;">{{pr.name}}</span><sc-if value="{{pr.fromStatement}}" hint-placeholder-val="{{ false }}"><span class="pill pill-green" style="height: 20px; font-size: 10px; padding: 0 7px;">STATEMENT</span></sc-if></span>
+              <span class="lab" style="color: {{pr.dateColor}};">{{pr.dateLabel}}</span>
+            </div>
+            <span class="mono" style="font-size: 18px; line-height: 22px; color: #f5f3ee;">{{pr.amountLabel}}</span>
+            <div onClick="{{pr.remove}}" style="width: 32px; height: 32px; border-radius: 16px; display: flex; align-items: center; justify-content: center; color: #7c8aa0; cursor: pointer;" aria-label="Remove"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18M6 6l12 12"></path></svg></div>
+          </div>
+        </sc-for>
+        <sc-if value="{{noPayments}}" hint-placeholder-val="{{ false }}">
+          <div class="row"><span class="lab">Nothing added yet.</span></div>
+        </sc-if>
+        <div class="row" onClick="{{openPaymentSheet}}" style="cursor: pointer; color: #34d399; font-weight: 600; font-size: var(--lab);">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"></path></svg>
+          <span>Add a payment</span>
+        </div>
+      </div>
+      <sc-if value="{{hasPayments}}" hint-placeholder-val="{{ true }}">
+        <div style="display: flex; justify-content: space-between; align-items: baseline; padding: 0 4px;">
+          <span class="lab">Total before {{endShort}}</span>
+          <span class="mono" style="font-size: 18px; color: #f5f3ee;">{{dueLabel}}</span>
+        </div>
+      </sc-if>
+      <div class="tl">
+        <div class="tl-track"></div>
+        <div class="tl-fill" style="width: 96%;"></div>
+        <sc-for list="{{ticks}}" as="t" hint-placeholder-count="3"><div class="tl-tick" style="left: {{t.left}};"></div></sc-for>
+        <div class="tl-dot" style="left: 0;"></div>
+        <div class="tl-dot end" style="right: 0;"></div>
+        <span class="tl-lab" style="left: 0;">Today</span>
+        <span class="tl-lab" style="right: 0;">{{endShort}}</span>
+      </div>
+      <p class="lab">Your weekly money will cover anything you don't add here, such as food.</p>
+      <sc-if value="{{sm.offer}}" hint-placeholder-val="{{ true }}"><p class="meta">Your statement is used only to find regular payments. Nothing is added without your review.</p></sc-if>
+    </div>
+    <div style="padding: 12px 24px 34px; display: flex; flex-direction: column; gap: 6px; flex: none;">
+      <div class="btn btn-p {{showEstimateClass}}" onClick="{{showEstimate}}">Show my weekly estimate</div>
+      <div style="display: flex; gap: 8px;">
+        <div class="btn btn-q" onClick="{{nothingDue}}" style="flex: 1;">Nothing due</div>
+        <div class="btn btn-q" onClick="{{addLater}}" style="flex: 1;">I'll add these later</div>
+      </div>
+    </div>
+  </div>
+  </sc-if>
+
+  <!-- ===================== REVEAL ===================== -->
+  <sc-if value="{{s.reveal}}" hint-placeholder-val="{{ true }}">
+  <div class="enter" style="display: flex; flex-direction: column; flex: 1; min-height: 0;">
+    <div style="height: 54px; flex: none;"></div>
+    <div style="display: flex; justify-content: space-between; align-items: center; height: 44px; padding: 0 24px; flex: none;">
+      <div class="icon-btn" onClick="{{goPayments}}" aria-label="Back"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"></path></svg></div>
+    </div>
+    <div class="scroll" style="display: flex; flex-direction: column; gap: 20px; padding-top: 12px; padding-bottom: 16px;">
+
+      <!-- missing balance -->
+      <sc-if value="{{r.missing}}" hint-placeholder-val="{{ false }}">
+        <h1 class="h1">One thing missing.</h1>
+        <div class="card rise" style="padding: 20px; display: flex; flex-direction: column; gap: 12px;">
+          <p style="font-size: var(--body); line-height: var(--bodylh); font-weight: 600; color: #f2f0ea; margin: 0;">We can't work out a weekly amount without today's balance.</p>
+          <p class="lab">We have your date ({{endShort}}) and {{dueLabel}} in payments. Add how much you have today and the estimate will appear here.</p>
+          <div class="btn btn-p" onClick="{{goMoney}}" style="margin-top: 4px;">Add today's balance</div>
+        </div>
+      </sc-if>
+
+      <!-- shortfall -->
+      <sc-if value="{{r.short}}" hint-placeholder-val="{{ false }}">
+        <h1 class="h1">Here's where you stand.</h1>
+        <div class="card rise" style="padding: 22px 20px; display: flex; flex-direction: column; gap: 14px; border-color: rgba(245,158,11,0.30);">
+          <span class="pill pill-amber" style="align-self: flex-start;">SHORTFALL</span>
+          <div style="display: flex; flex-direction: column; gap: 4px;">
+            <span class="mono" style="font-size: 44px; line-height: 48px; color: #f5f3ee;">{{r.shortLabel}} short</span>
+            <span class="body" style="color: #f2f0ea;">of upcoming payments</span>
+          </div>
+          <p class="lab">{{r.balLabel}} today. {{dueLabel}} due before {{endShort}}.</p>
+          <div class="tl" style="margin-top: 4px;">
+            <div class="tl-track"></div>
+            <div class="tl-fill" style="width: 96%; background: #f59e0b;"></div>
+            <sc-for list="{{ticks}}" as="t" hint-placeholder-count="3"><div class="tl-tick" style="left: {{t.left}};"></div></sc-for>
+            <div class="tl-dot" style="left: 0; border-color: #f59e0b;"></div>
+            <div class="tl-dot end" style="right: 0; background: #f59e0b; border-color: #f59e0b;"></div>
+            <span class="tl-lab" style="left: 0;">Today</span>
+            <span class="tl-lab" style="right: 0;">{{endShort}}</span>
+          </div>
+        </div>
+        <div class="card rise2" style="padding: 4px 16px;">
+          <div class="row"><span class="lab" style="flex: 1;">Money today</span><span class="mono" style="font-size: 17px; color: #f5f3ee;">{{r.balLabel}}</span></div>
+          <div class="row"><span class="lab" style="flex: 1;">Upcoming payments</span><span class="mono" style="font-size: 17px; color: #f5f3ee;">−{{dueLabel}}</span></div>
+          <div class="row"><span class="lab" style="flex: 1; color: #fbbf24;">Short by</span><span class="mono" style="font-size: 17px; color: #fbbf24;">{{r.shortLabel}}</span></div>
+        </div>
+        <p class="lab">Check the amounts and dates first — a payment that's already gone out shouldn't be here. If it's right, your university's money advice service and hardship fund are the usual first step.</p>
+      </sc-if>
+
+      <!-- estimate (happy, unknown date, skipped, nothing due) -->
+      <sc-if value="{{r.estimate}}" hint-placeholder-val="{{ true }}">
+        <h1 class="h1">Here's your week.</h1>
+        <div class="card rise" style="padding: 22px 20px; display: flex; flex-direction: column; gap: 14px;">
+          <sc-if value="{{r.beforeBills}}" hint-placeholder-val="{{ false }}"><span class="pill pill-amber" style="align-self: flex-start;">BEFORE RENT AND BILLS</span></sc-if>
+          <div style="display: flex; align-items: baseline; gap: 10px;">
+            <span class="mono" style="font-size: var(--hero); line-height: var(--herolh); color: #f5f3ee;">{{r.weeklyLabel}}</span>
+            <span class="body" style="color: #8493a8;">/ week</span>
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 4px;">
+            <span style="font-size: var(--body); line-height: 22px; font-weight: 600; color: #f2f0ea;">Estimated weekly spending money</span>
+            <span class="lab">{{r.untilLabel}}</span>
+          </div>
+          <p class="lab" style="color: #f2f0ea;">{{r.supportLine}}</p>
+          <div class="tl" style="margin-top: 4px;">
+            <div class="tl-track"></div>
+            <div class="tl-fill grow" style="width: 96%;"></div>
+            <sc-for list="{{ticks}}" as="t" hint-placeholder-count="3"><div class="tl-tick" style="left: {{t.left}};"></div></sc-for>
+            <div class="tl-dot" style="left: 0;"></div>
+            <div class="tl-dot end" style="right: 0;"></div>
+            <span class="tl-lab" style="left: 0;">Today</span>
+            <span class="tl-lab" style="right: 0;">{{endShort}}</span>
+          </div>
+        </div>
+        <sc-if value="{{r.beforeBills}}" hint-placeholder-val="{{ false }}">
+          <div class="btn btn-s" onClick="{{goPayments}}">Add upcoming payments</div>
+        </sc-if>
+        <div class="card rise2" style="padding: 4px 16px;">
+          <div class="row"><span class="lab" style="flex: 1;">Money today</span><span class="mono" style="font-size: 17px; color: #f5f3ee;">{{r.balLabel}}</span></div>
+          <div class="row"><span class="lab" style="flex: 1;">Upcoming payments</span><span class="mono" style="font-size: 17px; color: {{r.dueColor}};">{{r.dueRowSigned}}</span></div>
+          <div class="row"><span class="lab" style="flex: 1; color: #f2f0ea;">Left for {{r.periodLabel}}</span><span class="mono" style="font-size: 17px; color: #34d399;">{{r.leftLabel}}</span></div>
+        </div>
+        <p class="lab">For food, everyday spending and anything else you haven't set aside.</p>
+        <p class="lab" style="color: #7c8aa0;">Based on what you entered. Update your plan when things change.</p>
+        <div class="btn btn-q" onClick="{{openHow}}" style="justify-content: flex-start; padding: 0; height: 36px; color: #34d399;">How this is worked out</div>
+      </sc-if>
+    </div>
+    <div style="padding: 12px 24px 34px; display: flex; flex-direction: column; gap: 6px; flex: none;">
+      <sc-if value="{{r.short}}" hint-placeholder-val="{{ false }}">
+        <div class="btn btn-p" onClick="{{goPayments}}">Review payments</div>
+        <div class="btn btn-q" style="height: 44px;">Student money support</div>
+      </sc-if>
+      <sc-if value="{{r.estimate}}" hint-placeholder-val="{{ true }}">
+        <div class="btn btn-p" onClick="{{goSave}}">Save my plan</div>
+        <div class="btn btn-q" onClick="{{editAnswers}}">Edit my answers</div>
+      </sc-if>
+    </div>
+  </div>
+  </sc-if>
+
+  <!-- ===================== SAVE THE PLAN ===================== -->
+  <sc-if value="{{s.save}}" hint-placeholder-val="{{ true }}">
+  <div class="enter" style="display: flex; flex-direction: column; flex: 1; min-height: 0;">
+    <div style="height: 54px; flex: none;"></div>
+    <div style="display: flex; justify-content: space-between; align-items: center; height: 44px; padding: 0 24px; flex: none;">
+      <div class="icon-btn" onClick="{{goReveal}}" aria-label="Back"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"></path></svg></div>
+    </div>
+    <div class="scroll" style="display: flex; flex-direction: column; gap: 20px; padding-top: 12px; padding-bottom: 16px;">
+      <div class="panel" style="padding: 14px 16px; display: flex; align-items: center; gap: 12px;">
+        <div style="display: flex; flex-direction: column; gap: 2px; flex: 1;">
+          <span class="lab" style="color: #8493a8;">Your plan · not saved yet</span>
+          <span style="display: flex; align-items: baseline; gap: 6px;"><span class="mono" style="font-size: 22px; line-height: 26px; color: #f5f3ee;">{{r.weeklyLabel}}</span><span class="lab">/ week until {{endShort}}</span></span>
+        </div>
+        <span class="lab" onClick="{{goReveal}}" style="color: #34d399; font-weight: 600; cursor: pointer;">View</span>
+      </div>
+
+      <!-- signed-in user -->
+      <sc-if value="{{a.signedIn}}" hint-placeholder-val="{{ false }}">
+        <div style="display: flex; flex-direction: column; gap: 10px;">
+          <h1 class="h1">Keep your week in view.</h1>
+          <p class="body">You're signed in as <span style="color: #f2f0ea; font-weight: 600;">alex@example.com</span>. Save this plan to your account and update it as you go.</p>
+        </div>
+      </sc-if>
+
+      <!-- new user -->
+      <sc-if value="{{a.newUser}}" hint-placeholder-val="{{ true }}">
+        <div style="display: flex; flex-direction: column; gap: 10px;">
+          <h1 class="h1">Keep your week in view.</h1>
+          <p class="body">Create an account to save your plan and update it as you go.</p>
+        </div>
+
+        <sc-if value="{{a.authFailed}}" hint-placeholder-val="{{ false }}">
+          <div class="alert alert-red"><span>Sign-in with Apple didn't complete, so no account was created. Nothing was lost — your answers are still here.</span></div>
+        </sc-if>
+        <sc-if value="{{a.saveFailed}}" hint-placeholder-val="{{ false }}">
+          <div class="alert alert-red" style="flex-direction: column; gap: 4px;"><span style="font-weight: 600;">Account created · plan not saved yet</span><span style="color: #f2f0ea;">We couldn't save your plan just now. It's still on this screen — try again in a moment.</span></div>
+        </sc-if>
+
+        <sc-if value="{{a.showGate}}" hint-placeholder-val="{{ true }}">
+          <div style="display: flex; flex-direction: column; gap: 10px;">
+            <span class="lab" style="color: #f2f0ea;">Are you 13 or over?</span>
+            <div class="seg">
+              <div class="opt {{a.yesCls}}" onClick="{{eligYes}}">Yes, I'm 13 or over</div>
+              <div class="opt {{a.noCls}}" onClick="{{eligNo}}">No</div>
+            </div>
+          </div>
+          <sc-if value="{{a.ineligible}}" hint-placeholder-val="{{ false }}">
+            <div class="card" style="padding: 16px; display: flex; flex-direction: column; gap: 8px;">
+              <span style="font-size: var(--body); line-height: 22px; font-weight: 600; color: #f2f0ea;">Stash is for people aged 13 and over.</span>
+              <p class="lab">You can't create an account yet. Your weekly estimate stays on the previous screen for as long as you keep the app open.</p>
+              <div class="btn btn-q" onClick="{{goReveal}}" style="justify-content: flex-start; padding: 0; height: 32px; color: #34d399;">Back to my week</div>
+            </div>
+          </sc-if>
+          <sc-if value="{{a.eligibleOrUnset}}" hint-placeholder-val="{{ true }}">
+            <div onClick="{{toggleConsent}}" style="display: flex; align-items: flex-start; gap: 12px; cursor: pointer; min-height: 44px;">
+              <div class="check {{a.consentCls}}"><sc-if value="{{a.consent}}" hint-placeholder-val="{{ false }}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"></path></svg></sc-if></div>
+              <span class="lab" style="color: #f2f0ea; padding-top: 2px;">I agree to the <a style="text-decoration: underline;">Terms of Service</a> and <a style="text-decoration: underline;">Privacy Policy</a></span>
+            </div>
+            <div style="display: flex; flex-direction: column; gap: 12px;">
+              <div class="btn social {{a.btnOff}}" onClick="{{authApple}}" style="background: #f2f0ea; color: #0b1220;">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M16.4 12.6c0-2.4 2-3.6 2.1-3.7-1.1-1.7-2.9-1.9-3.5-1.9-1.5-.2-2.9.9-3.7.9-.8 0-1.9-.9-3.2-.8-1.6 0-3.1 1-4 2.4-1.7 3-.4 7.3 1.2 9.7.8 1.2 1.8 2.5 3 2.4 1.2 0 1.7-.8 3.2-.8s1.9.8 3.2.8c1.3 0 2.2-1.2 3-2.4.9-1.4 1.3-2.7 1.3-2.8-.1 0-2.6-1-2.6-3.8zM14 5.4c.7-.8 1.1-2 1-3.1-1 0-2.2.7-2.9 1.5-.6.7-1.2 1.9-1 3 1.1.1 2.2-.6 2.9-1.4z"></path></svg>
+                <span>Continue with Apple</span>
+              </div>
+              <div class="btn social btn-g {{a.btnOff}}" onClick="{{authGoogle}}"><span style="font-weight: 700;">G</span><span style="font-size: 14px;">Continue with Google</span></div>
+              <sc-if value="{{a.emailHidden}}" hint-placeholder-val="{{ true }}">
+                <div class="btn btn-q {{a.btnOff}}" onClick="{{pickEmail}}" style="height: 40px; color: #34d399;">Continue with email</div>
+              </sc-if>
+            </div>
+            <sc-if value="{{a.gateHint}}" hint-placeholder-val="{{ false }}"><p class="lab" style="text-align: center;">Confirm you're 13 or over and accept the terms to continue.</p></sc-if>
+            <sc-if value="{{a.emailForm}}" hint-placeholder-val="{{ false }}">
+              <div style="display: flex; flex-direction: column; gap: 14px;">
+                <div style="display: flex; flex-direction: column; gap: 6px;"><label class="lab">Email</label><div class="field"><input style="flex: 1; font-size: var(--body);" type="email" value="{{email}}" onChange="{{setEmail}}" placeholder="you@example.com"></div></div>
+                <div style="display: flex; flex-direction: column; gap: 6px;"><label class="lab">Password</label><div class="field"><input style="flex: 1; font-size: var(--body);" type="password" value="{{password}}" onChange="{{setPassword}}" placeholder="At least 8 characters"><span class="lab" style="color: #34d399;">Show</span></div></div>
+                <div class="btn btn-p" onClick="{{submitEmail}}">Create account</div>
+              </div>
+            </sc-if>
+          </sc-if>
+        </sc-if>
+
+        <sc-if value="{{a.confirm}}" hint-placeholder-val="{{ false }}">
+          <div class="card" style="padding: 20px; display: flex; flex-direction: column; gap: 12px;">
+            <span style="font-size: 18px; line-height: 24px; font-weight: 600; color: #f2f0ea;">Check your email</span>
+            <p class="lab">We sent a confirmation link to <span style="color: #f2f0ea; font-weight: 600;">{{email}}</span>. Open it, then come back — your plan will be here waiting.</p>
+            <sc-if value="{{a.resent}}" hint-placeholder-val="{{ false }}"><div class="alert alert-amber" style="padding: 8px 12px;">Sent again. Check your spam folder if it hasn't arrived.</div></sc-if>
+            <div class="btn btn-g" onClick="{{resend}}" style="height: 44px;">Resend email</div>
+            <div class="btn btn-q" onClick="{{changeEmail}}" style="height: 36px; color: #34d399;">Wrong address? Change it</div>
+          </div>
+        </sc-if>
+      </sc-if>
+    </div>
+    <div style="padding: 12px 24px 34px; display: flex; flex-direction: column; gap: 6px; flex: none;">
+      <sc-if value="{{a.signedIn}}" hint-placeholder-val="{{ false }}"><div class="btn btn-p {{a.savingOff}}" onClick="{{saveDirect}}">{{a.saveLabel}}</div></sc-if>
+      <sc-if value="{{a.confirm}}" hint-placeholder-val="{{ false }}"><div class="btn btn-p {{a.savingOff}}" onClick="{{confirmed}}">{{a.confirmLabel}}</div></sc-if>
+      <sc-if value="{{a.authFailed}}" hint-placeholder-val="{{ false }}"><div class="btn btn-p {{a.savingOff}}" onClick="{{authApple}}">{{a.retryAuthLabel}}</div><div class="btn btn-q" onClick="{{otherMethod}}">Use a different method</div></sc-if>
+      <sc-if value="{{a.saveFailed}}" hint-placeholder-val="{{ false }}"><div class="btn btn-p {{a.savingOff}}" onClick="{{retrySave}}">{{a.retrySaveLabel}}</div></sc-if>
+    </div>
+  </div>
+  </sc-if>
+
+  <!-- ===================== HOME ===================== -->
+  <sc-if value="{{s.home}}" hint-placeholder-val="{{ true }}">
+  <div class="enter" style="display: flex; flex-direction: column; flex: 1; min-height: 0;">
+    <div style="height: 54px; flex: none;"></div>
+    <div style="display: flex; justify-content: space-between; align-items: center; height: 44px; padding: 0 24px; flex: none;">
+      <span class="lab" style="color: #7c8aa0;">Monday 7 September</span>
+      <div class="icon-btn" aria-label="Calendar"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="3"></rect><path d="M3 10h18M8 3v4M16 3v4"></path></svg></div>
+    </div>
+    <div class="scroll" style="display: flex; flex-direction: column; gap: 16px; padding-top: 12px; padding-bottom: 16px;">
+      <h1 class="h1" style="font-size: 26px; line-height: 32px;">Your week, at a glance.</h1>
+      <div class="panel" style="padding: 20px; display: flex; flex-direction: column; gap: 12px;">
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+          <span class="lab" style="color: #34d399; font-weight: 600;">This week</span>
+          <span class="meta">Until {{endShort}} · {{r.periodLabel}}</span>
+        </div>
+        <div style="display: flex; align-items: baseline; gap: 8px;">
+          <span class="mono" style="font-size: 44px; line-height: 48px; color: #f5f3ee;">{{r.weeklyLabel}}</span>
+          <span class="lab">/ week</span>
+        </div>
+        <span class="lab">{{r.supportLine}}</span>
+        <div class="tl" style="margin-top: 2px;">
+          <div class="tl-track"></div>
+          <div class="tl-fill" style="width: 96%;"></div>
+          <sc-for list="{{ticks}}" as="t" hint-placeholder-count="3"><div class="tl-tick" style="left: {{t.left}};"></div></sc-for>
+          <div class="tl-dot" style="left: 0;"></div>
+          <div class="tl-dot end" style="right: 0;"></div>
+          <span class="tl-lab" style="left: 0;">Today</span>
+          <span class="tl-lab" style="right: 0;">{{endShort}}</span>
+        </div>
+      </div>
+      <sc-if value="{{r.hasNext}}" hint-placeholder-val="{{ true }}">
+        <div class="card" style="padding: 14px 16px; display: flex; align-items: center; gap: 12px;">
+          <div style="width: 40px; height: 40px; border-radius: 12px; background: rgba(245,158,11,0.12); display: flex; align-items: center; justify-content: center; flex: none;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fbbf24" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="3"></rect><path d="M3 10h18M8 3v4M16 3v4"></path></svg></div>
+          <div style="display: flex; flex-direction: column; gap: 2px; flex: 1;">
+            <span class="lab" style="color: #7c8aa0;">Next payment</span>
+            <span style="font-size: var(--body); line-height: 22px; font-weight: 600; color: #f2f0ea;">{{r.nextName}} · <span class="mono" style="font-size: 15px;">{{r.nextAmount}}</span> · {{r.nextDate}}</span>
+          </div>
+        </div>
+      </sc-if>
+      <div class="btn btn-p" style="margin-top: 4px;">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"></path></svg>
+        <span>Add a spend</span>
+      </div>
+      <sc-if value="{{pro.card}}" hint-placeholder-val="{{ true }}">
+        <div class="panel rise2" style="padding: 18px; display: flex; flex-direction: column; gap: 10px;">
+          <div style="display: flex; justify-content: space-between; align-items: center;"><span class="pill pill-green">STASH PRO</span><span class="meta" onClick="{{proDismiss}}" style="cursor: pointer;">Not now</span></div>
+          <span style="font-size: 18px; line-height: 24px; font-weight: 700; color: #f2f0ea; letter-spacing: -0.2px;">Never redo this by hand.</span>
+          <p class="lab">A fresh statement each month keeps your payments current, Solon coaches you through the week, and you hear before rent lands.</p>
+          <div style="display: flex; align-items: baseline; gap: 6px;"><span class="mono" style="font-size: 20px; color: #f5f3ee;">{{sym}}29.99</span><span class="lab">a year at the student price · 7 days free</span></div>
+          <div class="btn btn-s" onClick="{{openPro}}" style="height: 48px;">Start free trial</div>
+        </div>
+      </sc-if>
+      <sc-if value="{{pro.promo}}" hint-placeholder-val="{{ false }}">
+        <div class="panel" style="padding: 14px 16px; display: flex; align-items: center; gap: 12px;">
+          <span class="pill pill-green">PRO</span>
+          <div style="display: flex; flex-direction: column; gap: 2px; flex: 1;"><span class="lab" style="color: #f2f0ea; font-weight: 600;">Everything is free until 30 September</span><span class="meta">Then {{sym}}29.99 a year at the student price. We'll remind you first.</span></div>
+        </div>
+      </sc-if>
+      <sc-if value="{{pro.trial}}" hint-placeholder-val="{{ false }}">
+        <div class="panel" style="padding: 14px 16px; display: flex; align-items: center; gap: 12px;">
+          <span class="pill pill-green">PRO TRIAL</span>
+          <div style="display: flex; flex-direction: column; gap: 2px; flex: 1;"><span class="lab" style="color: #f2f0ea; font-weight: 600;">7 days free · ends 14 September</span><span class="meta">Then {{sym}}29.99 a year. Cancel any time in Settings.</span></div>
+        </div>
+      </sc-if>
+      <div class="card" style="padding: 14px 16px; display: flex; align-items: center; gap: 12px;">
+        <div style="display: flex; flex-direction: column; gap: 2px; flex: 1;">
+          <span style="font-size: var(--lab); line-height: 20px; font-weight: 600; color: #f2f0ea;">Improve your plan</span>
+          <span class="meta">Statement import, money dates, income</span>
+        </div>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#7c8aa0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"></path></svg>
+      </div>
+    </div>
+    <div style="display: flex; align-items: flex-start; padding: 10px 8px 0; height: 84px; border-top: 1px solid rgba(148,163,184,0.10); background: #0b1220; flex: none;">
+      <div class="tab on"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"></rect><rect x="14" y="3" width="7" height="5" rx="1.5"></rect><rect x="14" y="12" width="7" height="9" rx="1.5"></rect><rect x="3" y="16" width="7" height="5" rx="1.5"></rect></svg><span>Dashboard</span></div>
+      <div class="tab"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="5"></circle><circle cx="12" cy="12" r="1"></circle></svg><span>Goals</span></div>
+      <div class="tab"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg><span>Chat</span></div>
+      <div class="tab"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"></path></svg><span>Friends</span></div>
+      <div class="tab"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg><span>Profile</span></div>
+    </div>
+  </div>
+  </sc-if>
+
+  <!-- ===================== SHEETS ===================== -->
+  <sc-if value="{{sheetOpen}}" hint-placeholder-val="{{ false }}">
+  <div class="dim" onClick="{{closeSheet}}" style="position: absolute; inset: 0; background: rgba(4,8,16,0.62);"></div>
+  <div class="up" style="position: absolute; left: 0; right: 0; bottom: 0; max-height: 760px; background: #101b2a; border: 1px solid rgba(148,163,184,0.10); border-bottom: 0; border-radius: 20px 20px 0 0; padding: 10px 24px 34px; display: flex; flex-direction: column; gap: 16px; overflow-y: auto;">
+    <div style="width: 36px; height: 4px; border-radius: 2px; background: rgba(148,163,184,0.25); align-self: center;"></div>
+
+    <!-- locale -->
+    <sc-if value="{{sh.locale}}" hint-placeholder-val="{{ false }}">
+      <span style="font-size: 20px; line-height: 26px; font-weight: 700; color: #f2f0ea;">Language and currency</span>
+      <p class="lab">Follows your device settings. Change either here.</p>
+      <div style="display: flex; flex-direction: column; gap: 8px;"><span class="lab" style="color: #f2f0ea;">Currency</span><div style="display: flex; flex-wrap: wrap; gap: 8px;"><sc-for list="{{currencies}}" as="c" hint-placeholder-count="3"><div class="chip {{c.cls}}" onClick="{{c.pick}}">{{c.label}}</div></sc-for></div></div>
+      <div style="display: flex; flex-direction: column; gap: 8px;"><span class="lab" style="color: #f2f0ea;">Language</span><div style="display: flex; flex-wrap: wrap; gap: 8px;"><sc-for list="{{languages}}" as="l" hint-placeholder-count="5"><div class="chip {{l.cls}}" onClick="{{l.pick}}">{{l.label}}</div></sc-for></div></div>
+      <div class="btn btn-p" onClick="{{closeSheet}}">Done</div>
+    </sc-if>
+
+    <!-- add it up -->
+    <sc-if value="{{sh.addup}}" hint-placeholder-val="{{ false }}">
+      <span style="font-size: 20px; line-height: 26px; font-weight: 700; color: #f2f0ea;">Add it up</span>
+      <p class="lab">Only money you can use now. Leave a row blank if it doesn't apply.</p>
+      <div style="display: flex; flex-direction: column; gap: 10px;">
+        <sc-for list="{{addupRows}}" as="ar" hint-placeholder-count="3">
+          <div class="field" style="gap: 12px;"><span class="lab" style="flex: 1; color: #f2f0ea;">{{ar.label}}</span><span class="mono" style="color: #8493a8;">{{sym}}</span><input class="mono" style="width: 96px; text-align: right; font-size: 18px;" inputmode="decimal" placeholder="0" value="{{ar.value}}" onChange="{{ar.set}}"></div>
+        </sc-for>
+        <div class="btn btn-q" onClick="{{addupAddRow}}" style="height: 40px; justify-content: flex-start; color: #34d399; padding: 0 4px;">+ Another balance</div>
+      </div>
+      <div style="display: flex; justify-content: space-between; align-items: baseline; padding: 0 4px;"><span class="lab">Total</span><span class="mono" style="font-size: 22px; color: #f5f3ee;">{{addupTotal}}</span></div>
+      <div style="display: flex; flex-direction: column; gap: 8px;">
+        <div class="btn btn-p" onClick="{{addupUse}}">Use this total</div>
+        <div class="btn btn-q" onClick="{{closeSheet}}">Cancel</div>
+      </div>
+    </sc-if>
+
+    <!-- date -->
+    <sc-if value="{{sh.date}}" hint-placeholder-val="{{ false }}">
+      <span style="font-size: 20px; line-height: 26px; font-weight: 700; color: #f2f0ea;">When does it need to last until?</span>
+      <div style="display: flex; align-items: center; justify-content: space-between;">
+        <div class="icon-btn" onClick="{{calPrev}}" style="width: 36px; height: 36px;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"></path></svg></div>
+        <span style="font-size: var(--body); font-weight: 600; color: #f2f0ea;">{{cal.title}}</span>
+        <div class="icon-btn" onClick="{{calNext}}" style="width: 36px; height: 36px;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"></path></svg></div>
+      </div>
+      <div class="cal">
+        <div class="wd">M</div><div class="wd">T</div><div class="wd">W</div><div class="wd">T</div><div class="wd">F</div><div class="wd">S</div><div class="wd">S</div>
+        <sc-for list="{{cal.days}}" as="d" hint-placeholder-count="35"><div class="d {{d.cls}}" onClick="{{d.pick}}">{{d.n}}</div></sc-for>
+      </div>
+      <div class="panel" style="padding: 12px 16px; display: flex; justify-content: space-between; align-items: center;">
+        <span class="lab" style="color: #f2f0ea;">{{sheetDateLabel}}</span>
+        <span class="lab" style="color: #34d399;">{{sheetDateDays}}</span>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 8px;">
+        <div class="btn btn-p {{sheetDateOff}}" onClick="{{saveDate}}">Save</div>
+        <div class="btn btn-q" onClick="{{closeSheet}}">Cancel</div>
+      </div>
+    </sc-if>
+
+    <!-- payment -->
+    <sc-if value="{{sh.payment}}" hint-placeholder-val="{{ false }}">
+      <span style="font-size: 20px; line-height: 26px; font-weight: 700; color: #f2f0ea;">{{paySheetTitle}}</span>
+      <div style="display: flex; gap: 8px;"><sc-for list="{{payKinds}}" as="k" hint-placeholder-count="3"><div class="chip {{k.cls}}" onClick="{{k.pick}}">{{k.label}}</div></sc-for></div>
+      <div style="display: flex; gap: 10px;">
+        <div style="display: flex; flex-direction: column; gap: 6px; flex: 1;"><label class="lab">Name</label><div class="field {{payNameCls}}"><input style="flex: 1; font-size: var(--body);" placeholder="Rent" value="{{pay.name}}" onChange="{{paySetName}}"></div></div>
+        <div style="display: flex; flex-direction: column; gap: 6px; width: 130px;"><label class="lab">Amount</label><div class="field {{payAmountCls}}"><span class="mono" style="color: #8493a8;">{{sym}}</span><input class="mono" style="flex: 1; min-width: 0; font-size: 18px;" inputmode="decimal" placeholder="0" value="{{pay.amount}}" onChange="{{paySetAmount}}"></div></div>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 6px;">
+        <div style="display: flex; align-items: center; justify-content: space-between;">
+          <label class="lab">Due date</label>
+          <div style="display: flex; align-items: center; gap: 6px;">
+            <div class="icon-btn" onClick="{{calPrev}}" style="width: 32px; height: 32px;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"></path></svg></div>
+            <span class="lab" style="color: #f2f0ea; font-weight: 600; min-width: 110px; text-align: center;">{{cal.title}}</span>
+            <div class="icon-btn" onClick="{{calNext}}" style="width: 32px; height: 32px;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"></path></svg></div>
+          </div>
+        </div>
+        <div class="cal">
+          <div class="wd">M</div><div class="wd">T</div><div class="wd">W</div><div class="wd">T</div><div class="wd">F</div><div class="wd">S</div><div class="wd">S</div>
+          <sc-for list="{{cal.days}}" as="d" hint-placeholder-count="35"><div class="d {{d.cls}}" onClick="{{d.pick}}" style="height: 34px;">{{d.n}}</div></sc-for>
+        </div>
+      </div>
+      <sc-if value="{{payOutside}}" hint-placeholder-val="{{ false }}"><div class="alert alert-amber">Due after {{endShort}}, so it won't count in this plan. Keep it if you want it on your calendar.</div></sc-if>
+      <sc-if value="{{payError}}" hint-placeholder-val="{{ false }}"><p class="lab" style="color: #f87171;">{{payError}}</p></sc-if>
+      <div style="display: flex; flex-direction: column; gap: 8px;">
+        <div class="btn btn-p" onClick="{{savePayment}}">Save</div>
+        <div class="btn btn-q" onClick="{{closeSheet}}">Cancel</div>
+      </div>
+    </sc-if>
+
+    <!-- statement: scanning -->
+    <sc-if value="{{sh.scan}}" hint-placeholder-val="{{ false }}">
+      <span style="font-size: 20px; line-height: 26px; font-weight: 700; color: #f2f0ea;">Reading your statement</span>
+      <div class="card" style="padding: 14px 16px; display: flex; align-items: center; gap: 12px;">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"></path><path d="M14 3v5h5"></path></svg>
+        <div style="display: flex; flex-direction: column; gap: 1px; flex: 1;"><span class="lab" style="color: #f2f0ea; font-weight: 600;">statement-aug-2026.csv</span><span class="meta">Monzo · 1 Aug – 5 Sep · 212 KB</span></div>
+      </div>
+      <div class="prog"><div style="width: {{scan.pct}};"></div></div>
+      <div style="display: flex; flex-direction: column; gap: 10px;">
+        <sc-for list="{{scan.steps}}" as="st" hint-placeholder-count="3"><div class="step {{st.cls}}"><div class="dot"></div><span>{{st.label}}</span></div></sc-for>
+      </div>
+      <p class="lab">Usually under a minute. You'll check everything before it's added.</p>
+      <div class="btn btn-q" onClick="{{closeSheet}}">Cancel</div>
+    </sc-if>
+
+    <!-- statement: review -->
+    <sc-if value="{{sh.review}}" hint-placeholder-val="{{ false }}">
+      <span style="font-size: 20px; line-height: 26px; font-weight: 700; color: #f2f0ea;">We found {{review.count}} regular payments</span>
+      <p class="lab">Untick anything that's already paid or doesn't apply. Dates are the next time each one is due.</p>
+      <div class="card" style="padding: 4px 16px;">
+        <sc-for list="{{review.rows}}" as="fr" hint-placeholder-count="4">
+          <div class="row" onClick="{{fr.toggle}}" style="cursor: pointer;">
+            <div class="check {{fr.cls}}"><sc-if value="{{fr.on}}" hint-placeholder-val="{{ true }}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"></path></svg></sc-if></div>
+            <div style="display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0;">
+              <span style="font-size: var(--body); line-height: 22px; font-weight: 600; color: {{fr.nameColor}};">{{fr.name}}</span>
+              <span class="lab" style="color: {{fr.dateColor}};">{{fr.sub}}</span>
+            </div>
+            <span class="mono" style="font-size: 17px; color: {{fr.nameColor}};">{{fr.amount}}</span>
+          </div>
+        </sc-for>
+      </div>
+      <div class="card" style="padding: 12px 16px; display: flex; align-items: center; gap: 12px;">
+        <div style="display: flex; flex-direction: column; gap: 2px; flex: 1;"><span class="lab" style="color: #f2f0ea; font-weight: 600;">Use the closing balance as money today</span><span class="meta">{{sym}}1,243 on 5 September · replaces {{r.balLabel}}</span></div>
+        <div class="toggle {{review.closingCls}}" onClick="{{toggleClosing}}"></div>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 8px;">
+        <div class="btn btn-p {{review.addOff}}" onClick="{{addFound}}">{{review.addLabel}}</div>
+        <div class="btn btn-q" onClick="{{closeSheet}}">Cancel</div>
+      </div>
+    </sc-if>
+
+    <!-- pro -->
+    <sc-if value="{{sh.pro}}" hint-placeholder-val="{{ false }}">
+      <div style="display: flex; flex-direction: column; gap: 6px;">
+        <span class="pill pill-green" style="align-self: flex-start;">STASH PRO</span>
+        <span style="font-size: 24px; line-height: 30px; font-weight: 700; color: #f2f0ea; letter-spacing: -0.3px;">Keep your week on autopilot.</span>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 10px;">
+        <div class="step now"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"></path></svg><span>A statement scan every month, so rent and bills stay current</span></div>
+        <div class="step now"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"></path></svg><span>Solon, your money coach, through the week and before rent</span></div>
+        <div class="step now"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"></path></svg><span>Unlimited Atlas chat and the cashflow forecast</span></div>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 8px;">
+        <sc-for list="{{plans}}" as="pl" hint-placeholder-count="3">
+          <div class="plan {{pl.cls}}" onClick="{{pl.pick}}">
+            <div class="radio"></div>
+            <div style="display: flex; flex-direction: column; gap: 1px; flex: 1;"><span class="lab" style="color: #f2f0ea; font-weight: 600;">{{pl.name}}</span><span class="meta">{{pl.sub}}</span></div>
+            <span class="mono" style="font-size: 17px; color: #f5f3ee;">{{pl.price}}</span>
+          </div>
+        </sc-for>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 6px;">
+        <div class="btn btn-p" onClick="{{startTrial}}">Start 7-day free trial</div>
+        <p class="meta" style="text-align: center;">{{planNote}}</p>
+        <div style="display: flex; gap: 8px;"><div class="btn btn-q" onClick="{{closeSheet}}" style="flex: 1;">Not now</div><div class="btn btn-q" style="flex: 1;">Restore purchases</div></div>
+      </div>
+    </sc-if>
+
+    <!-- how it's worked out -->
+    <sc-if value="{{sh.how}}" hint-placeholder-val="{{ false }}">
+      <span style="font-size: 20px; line-height: 26px; font-weight: 700; color: #f2f0ea;">How this is worked out</span>
+      <div class="card" style="padding: 4px 16px;">
+        <div class="row" onClick="{{goMoney}}" style="cursor: pointer;"><span class="lab" style="flex: 1;">Money today</span><span class="mono" style="font-size: 17px; color: #f5f3ee;">{{r.balLabel}}</span><span class="lab" style="color: #34d399; font-weight: 600;">Edit</span></div>
+        <div class="row" onClick="{{goPayments}}" style="cursor: pointer;"><span class="lab" style="flex: 1;">Upcoming payments</span><span class="mono" style="font-size: 17px; color: #f5f3ee;">{{r.dueRowSigned}}</span><span class="lab" style="color: #34d399; font-weight: 600;">Edit</span></div>
+        <div class="row"><span class="lab" style="flex: 1; color: #f2f0ea;">Left</span><span class="mono" style="font-size: 17px; color: #f5f3ee;">{{r.leftLabel}}</span></div>
+        <div class="row" onClick="{{goDate}}" style="cursor: pointer;"><span class="lab" style="flex: 1;">Divided by</span><span class="mono" style="font-size: 17px; color: #f5f3ee;">{{r.weeksMath}}</span><span class="lab" style="color: #34d399; font-weight: 600;">Edit</span></div>
+        <div class="row"><span class="lab" style="flex: 1; color: #f2f0ea;">Each week</span><span class="mono" style="font-size: 17px; color: #34d399;">{{r.weeklyLabel}}</span></div>
+      </div>
+      <p class="lab">Rounded down to the nearest pound. Payments you've already made aren't counted, and money you expect later isn't added until it arrives.</p>
+      <div class="btn btn-g" onClick="{{closeSheet}}">Close</div>
+    </sc-if>
+  </div>
+  </sc-if>
+
+</div>
+</x-dc>
+<script data-dc-script data-props='__PROPS__'>
+const TODAY = new Date(2026, 8, 7);
+const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+const DAYS = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+function pad(n) { return String(n).padStart(2, '0'); }
+function iso(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+function fromIso(s) { const p = s.split('-').map(Number); return new Date(p[0], p[1] - 1, p[2]); }
+function addDays(d, n) { const x = new Date(d); x.setDate(x.getDate() + n); return x; }
+function daysBetween(a, b) { return Math.round((b - a) / 86400000); }
+function fmtDay(s) { const d = fromIso(s); return d.getDate() + ' ' + MONTHS[d.getMonth()]; }
+function fmtLong(s) { const d = fromIso(s); return DAYS[d.getDay()] + ' ' + d.getDate() + ' ' + MONTHS[d.getMonth()] + ' ' + d.getFullYear(); }
+function money(n, sym) {
+  if (n === null || n === undefined || isNaN(n)) return '—';
+  const neg = n < 0; const abs = Math.abs(n);
+  const whole = Number.isInteger(abs);
+  const str = abs.toLocaleString('en-GB', { minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: 2 });
+  return (neg ? '−' : '') + sym + str;
+}
+function parseAmt(s) { if (s === '' || s === '-' || s === null || s === undefined) return null; const n = Number(String(s).replace(/,/g, '')); return isNaN(n) ? null : n; }
+function cleanAmt(s) { return String(s).replace(/[^0-9.\-]/g, '').replace(/(?!^)-/g, ''); }
+const TODAY_ISO = iso(TODAY);
+const DEFAULT_PAYMENTS = [
+  { id: 1, name: 'Rent', amount: 600, due: '2026-09-15', kind: 'rent', source: 'statement' },
+  { id: 2, name: 'Phone', amount: 20, due: '2026-09-20', kind: 'bill', source: 'statement' },
+  { id: 3, name: 'Travel pass', amount: 60, due: '2026-09-21', kind: 'other', source: 'statement' },
+];
+const FOUND = [
+  { id: 1, name: 'Rent', merchant: 'UNITE STUDENTS', amount: 600, due: '2026-09-15', kind: 'rent', on: true },
+  { id: 2, name: 'Phone', merchant: 'EE LIMITED', amount: 20, due: '2026-09-20', kind: 'bill', on: true },
+  { id: 3, name: 'Travel pass', merchant: 'FIRST BUS', amount: 60, due: '2026-09-21', kind: 'other', on: true },
+  { id: 4, name: 'Gym', merchant: 'PUREGYM', amount: 24.99, due: '2026-10-08', kind: 'other', on: false },
+];
+const SCAN_STEPS = ['Uploading statement', 'Reading transactions', 'Finding regular payments'];
+function initial(props) {
+  const sc = props.scenario || 'happy';
+  const base = {
+    screen: props.screen || 'welcome',
+    sym: '£', lang: 'English',
+    balance: '1200', balanceTouched: false,
+    endDate: '2026-10-05', dateMode: 'date',
+    chips: { funding: true },
+    payments: DEFAULT_PAYMENTS.map(p => Object.assign({}, p)),
+    paymentsMode: 'added',
+    sheet: props.sheet && props.sheet !== 'none' ? props.sheet : null,
+    cal: { y: 2026, m: 9 }, calPick: '2026-10-05',
+    pay: { id: null, name: '', amount: '', due: null, kind: 'rent' }, payTried: false,
+    addup: [{ label: 'Current account', value: '' }, { label: 'Cash or other', value: '' }, { label: 'Savings you will use', value: '' }],
+    signedIn: false, method: null, eligible: null, consent: false,
+    email: 'alex@example.com', password: '', stage: 'idle', resent: false, saving: false,
+    stmt: 'done', scanStep: 1, found: FOUND.map(f => Object.assign({}, f)), useClosing: false,
+    pro: 'card', plan: 'student',
+  };
+  if (props.sheet === 'payment') base.pay = { id: null, name: '', amount: '', due: null, kind: 'rent' };
+  if (props.sheet === 'scan' || props.sheet === 'review') { base.payments = []; base.paymentsMode = null; base.stmt = props.sheet === 'scan' ? 'scanning' : 'review'; }
+  switch (sc) {
+    case 'fresh': base.payments = []; base.paymentsMode = null; base.stmt = null; break;
+    case 'manual': base.stmt = null; base.payments.forEach(p => { p.source = 'manual'; }); break;
+    case 'scanEmpty': base.payments = []; base.paymentsMode = null; base.stmt = 'empty'; break;
+    case 'scanFailed': base.payments = []; base.paymentsMode = null; base.stmt = 'failed'; break;
+    case 'promoActive': base.pro = 'promo'; break;
+    case 'trialStarted': base.pro = 'trial'; break;
+    case 'proDismissed': base.pro = 'dismissed'; break;
+    case 'unknownDate': base.dateMode = 'target'; base.endDate = iso(addDays(TODAY, 28)); base.chips = {}; base.calPick = base.endDate; break;
+    case 'skippedBills': base.payments = []; base.paymentsMode = 'later'; break;
+    case 'nothingDue': base.payments = []; base.paymentsMode = 'none'; break;
+    case 'shortfall': base.balance = '400'; break;
+    case 'missingBalance': base.balance = ''; base.balanceTouched = true; break;
+    case 'signedIn': base.signedIn = true; break;
+    case 'emailConfirm': base.method = 'email'; base.eligible = 'yes'; base.consent = true; base.stage = 'confirm'; break;
+    case 'authFailed': base.method = 'apple'; base.eligible = 'yes'; base.consent = true; base.stage = 'authFailed'; break;
+    case 'saveFailed': base.method = 'email'; base.eligible = 'yes'; base.consent = true; base.stage = 'saveFailed'; break;
+    case 'ineligible': base.eligible = 'no'; break;
+  }
+  if (base.sheet === 'date') { const e = fromIso(base.endDate); base.cal = { y: e.getFullYear(), m: e.getMonth() + 1 }; }
+  return base;
+}
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = initial(props); }
+  componentDidUpdate(prev) {
+    if (prev.screen !== this.props.screen || prev.scenario !== this.props.scenario || prev.sheet !== this.props.sheet) this.setState(initial(this.props));
+  }
+  go(screen) { this.setState({ screen, sheet: null }); }
+  startScan() {
+    this.setState({ sheet: 'scan', stmt: 'scanning', scanStep: 0, found: FOUND.map(f => Object.assign({}, f)) });
+    const tick = (n) => setTimeout(() => {
+      if (this.state.sheet !== 'scan') return;
+      if (n < SCAN_STEPS.length) { this.setState({ scanStep: n }); tick(n + 1); }
+      else this.setState({ sheet: 'review', stmt: 'review' });
+    }, 700);
+    tick(1);
+  }
+  later(fn) { const ms = this.props.reducedMotion ? 0 : 900; setTimeout(() => fn(), ms); }
+  calc() {
+    const st = this.state; const sym = st.sym;
+    const bal = parseAmt(st.balance);
+    const end = st.endDate;
+    const days = daysBetween(TODAY, fromIso(end));
+    const weeks = days / 7;
+    const inPeriod = st.payments.filter(p => p.due >= TODAY_ISO && p.due <= end).sort((a, b) => a.due < b.due ? -1 : 1);
+    const due = inPeriod.reduce((s, p) => s + p.amount, 0);
+    const counted = st.paymentsMode === 'added' && inPeriod.length > 0;
+    const dueUsed = counted ? due : 0;
+    const missing = bal === null;
+    const left = missing ? null : bal - dueUsed;
+    const short = !missing && left < 0;
+    const weekly = missing || short ? null : Math.floor(left / weeks);
+    const wholeWeeks = Number.isInteger(weeks);
+    const periodLabel = wholeWeeks ? weeks + ' weeks' : days + ' days';
+    const beforeBills = !counted && st.paymentsMode !== 'none';
+    let supportLine = 'After the ' + money(due, sym) + ' in payments you added.';
+    if (st.paymentsMode === 'none') supportLine = 'You said nothing needs paying before ' + fmtDay(end) + '.';
+    if (beforeBills) supportLine = 'Before any rent or bills — add them for a truer number.';
+    const untilLabel = st.dateMode === 'target' ? 'For the next ' + periodLabel + ' · a target you chose' : 'Until ' + fmtDay(end) + ' · ' + periodLabel;
+    const next = inPeriod[0];
+    return {
+      missing, short, estimate: !missing && !short, beforeBills,
+      weeklyLabel: weekly === null ? '—' : money(weekly, sym),
+      shortLabel: short ? money(-left, sym) : '', balLabel: money(bal, sym),
+      dueRow: counted ? money(due, sym) : (st.paymentsMode === 'none' ? money(0, sym) : 'Not added yet'),
+      dueRowSigned: counted ? '−' + money(due, sym) : (st.paymentsMode === 'none' ? money(0, sym) : 'Not added yet'),
+      dueColor: counted || st.paymentsMode === 'none' ? '#f5f3ee' : '#fbbf24',
+      leftLabel: money(left, sym), periodLabel, untilLabel, supportLine,
+      weeksMath: wholeWeeks ? weeks + ' weeks' : days + ' days ÷ 7',
+      hasNext: !!next && counted, nextName: next ? next.name : '', nextAmount: next ? money(next.amount, sym) : '', nextDate: next ? fmtDay(next.due) : '',
+      due, days, inPeriod,
+    };
+  }
+  calendar(pickIso, onPick) {
+    const { y, m } = this.state.cal;
+    const first = new Date(y, m - 1, 1);
+    const offset = (first.getDay() + 6) % 7;
+    const dim = new Date(y, m, 0).getDate();
+    const days = [];
+    for (let i = 0; i < offset; i++) days.push({ n: '', cls: 'mut', pick: () => {} });
+    for (let d = 1; d <= dim; d++) {
+      const di = iso(new Date(y, m - 1, d));
+      const past = di < TODAY_ISO;
+      const cls = past ? 'mut' : (di === pickIso ? 'sel' : (di === TODAY_ISO ? 'tod' : ''));
+      days.push({ n: String(d), cls, pick: past ? () => {} : () => onPick(di) });
+    }
+    return { title: MONTHS[m - 1] + ' ' + y, days };
+  }
+  renderVals() {
+    const st = this.state; const sym = st.sym; const r = this.calc();
+    const s = { welcome: st.screen === 'welcome', money: st.screen === 'money', date: st.screen === 'date', payments: st.screen === 'payments', reveal: st.screen === 'reveal', save: st.screen === 'save', home: st.screen === 'home' };
+    const rootClass = (this.props.largeText ? 'large ' : '') + (this.props.reducedMotion ? 'rm ' : '');
+    const kb = !!this.props.keyboard && st.screen === 'money';
+    const bal = parseAmt(st.balance);
+    const balanceError = bal === null && st.balanceTouched;
+    const chipDefs = [{ id: 'funding', label: 'Student funding' }, { id: 'work', label: 'Pay from work' }, { id: 'family', label: 'Family or other support' }, { id: 'savings', label: 'Using savings' }];
+    const chips = chipDefs.map(c => ({ label: c.label, on: !!st.chips[c.id], cls: st.chips[c.id] ? 'on' : '', pick: () => { const n = Object.assign({}, st.chips); n[c.id] = !n[c.id]; this.setState({ chips: n }); } }));
+    const ticks = r.inPeriod.map(p => ({ left: (2 + (daysBetween(TODAY, fromIso(p.due)) / r.days) * 94).toFixed(1) + '%' }));
+    const payRows = st.payments.map(p => {
+      const outside = p.due > st.endDate;
+      return {
+        name: p.name, amountLabel: money(p.amount, sym), fromStatement: p.source === 'statement',
+        dateLabel: outside ? fmtDay(p.due) + ' · after ' + fmtDay(st.endDate) + ', not counted' : 'Due ' + fmtDay(p.due),
+        dateColor: outside ? '#fbbf24' : '#8493a8',
+        edit: () => this.setState({ sheet: 'payment', pay: { id: p.id, name: p.name, amount: String(p.amount), due: p.due, kind: p.kind }, payTried: false, cal: { y: fromIso(p.due).getFullYear(), m: fromIso(p.due).getMonth() + 1 } }),
+        remove: (e) => { if (e && e.stopPropagation) e.stopPropagation(); const payments = st.payments.filter(x => x.id !== p.id); this.setState({ payments, paymentsMode: payments.length ? 'added' : null }); },
+      };
+    });
+    const dateSel = st.dateMode === 'target' ? 'For the next ' + r.periodLabel : fmtLong(st.endDate);
+    const gateOk = st.eligible === 'yes' && st.consent;
+    const stage = st.stage;
+    const a = {
+      signedIn: st.signedIn, newUser: !st.signedIn,
+      authFailed: stage === 'authFailed', saveFailed: stage === 'saveFailed', confirm: stage === 'confirm',
+      showGate: stage === 'idle' || stage === 'form',
+      yesCls: st.eligible === 'yes' ? 'on' : '', noCls: st.eligible === 'no' ? 'on' : '',
+      ineligible: st.eligible === 'no', eligibleOrUnset: st.eligible !== 'no',
+      consent: st.consent, consentCls: st.consent ? 'on' : '',
+      btnOff: gateOk ? '' : 'off', gateHint: !gateOk,
+      emailHidden: stage !== 'form', emailForm: stage === 'form',
+      resent: st.resent, savingOff: st.saving ? 'off' : '',
+      saveLabel: st.saving ? 'Saving your plan…' : 'Save my plan',
+      confirmLabel: st.saving ? 'Saving your plan…' : "I've confirmed my email",
+      retryAuthLabel: st.saving ? 'Opening Apple…' : 'Try Apple again',
+      retrySaveLabel: st.saving ? 'Saving your plan…' : 'Try saving again',
+    };
+    const finish = () => { this.setState({ saving: true }); this.later(() => this.setState({ saving: false, stage: 'saved', screen: 'home' })); };
+    const authWith = (m) => { if (!gateOk && stage !== 'authFailed') return; this.setState({ method: m, saving: true }); this.later(() => this.setState({ saving: false, stage: 'saved', screen: 'home' })); };
+    const sh = { locale: st.sheet === 'locale', addup: st.sheet === 'addup', date: st.sheet === 'date', payment: st.sheet === 'payment', how: st.sheet === 'how', scan: st.sheet === 'scan', review: st.sheet === 'review', pro: st.sheet === 'pro' };
+    const sm = { offer: st.stmt !== 'done', done: st.stmt === 'done', empty: st.stmt === 'empty', failed: st.stmt === 'failed',
+      doneLine: st.payments.filter(p => p.source === 'statement').length + ' regular payments added · statement-aug-2026.csv' };
+    const scan = { pct: Math.round(((st.scanStep + 0.5) / SCAN_STEPS.length) * 100) + '%', steps: SCAN_STEPS.map((label, i) => ({ label, cls: i < st.scanStep ? 'done' : (i === st.scanStep ? 'now' : '') })) };
+    const foundOn = st.found.filter(f => f.on);
+    const review = {
+      count: st.found.length,
+      rows: st.found.map(f => { const outside = f.due > st.endDate; return {
+        name: f.name, amount: money(f.amount, sym), on: f.on, cls: f.on ? 'on' : '',
+        nameColor: f.on ? '#f2f0ea' : '#8493a8', dateColor: outside ? '#fbbf24' : '#8493a8',
+        sub: f.merchant + ' · ' + (outside ? 'next ' + fmtDay(f.due) + ', after your date' : 'next ' + fmtDay(f.due)),
+        toggle: () => this.setState({ found: st.found.map(x => x.id === f.id ? Object.assign({}, x, { on: !x.on }) : x) }),
+      }; }),
+      closingCls: st.useClosing ? 'on' : '', addOff: foundOn.length ? '' : 'off',
+      addLabel: foundOn.length ? 'Add ' + foundOn.length + (foundOn.length === 1 ? ' payment' : ' payments') : 'Nothing selected',
+    };
+    const pro = { card: st.pro === 'card', promo: st.pro === 'promo', trial: st.pro === 'trial' };
+    const planDefs = [
+      { id: 'student', name: 'Student · yearly', sub: 'Works out at ' + sym + '2.50 a month', price: sym + '29.99' },
+      { id: 'annual', name: 'Yearly', sub: 'Works out at ' + sym + '4.17 a month', price: sym + '49.99' },
+      { id: 'monthly', name: 'Monthly', sub: 'Cancel any time', price: sym + '6.99' },
+    ];
+    const plans = planDefs.map(pl => ({ name: pl.name, sub: pl.sub, price: pl.price, cls: st.plan === pl.id ? 'on' : '', pick: () => this.setState({ plan: pl.id }) }));
+    const chosen = planDefs.find(pl => pl.id === st.plan);
+    const planNote = '7 days free, then ' + chosen.price + (st.plan === 'monthly' ? ' a month' : ' a year') + '. Cancel any time in Settings.';
+    const calTarget = sh.payment ? st.pay.due : st.calPick;
+    const cal = this.calendar(calTarget, (di) => sh.payment ? this.setState({ pay: Object.assign({}, st.pay, { due: di }) }) : this.setState({ calPick: di }));
+    const pickDays = st.calPick ? daysBetween(TODAY, fromIso(st.calPick)) : 0;
+    const addupTotalN = st.addup.reduce((s, x) => s + (parseAmt(x.value) || 0), 0);
+    const payAmt = parseAmt(st.pay.amount);
+    const payErrors = [];
+    if (st.payTried && !st.pay.name.trim()) payErrors.push('a name');
+    if (st.payTried && (payAmt === null || payAmt <= 0)) payErrors.push('an amount');
+    if (st.payTried && !st.pay.due) payErrors.push('a due date');
+    const payError = payErrors.length ? 'Add ' + payErrors.join(', ').replace(/, ([^,]*)$/, ' and $1') + ' to save this payment.' : '';
+    const kinds = [{ id: 'rent', label: 'Rent' }, { id: 'bill', label: 'Bill' }, { id: 'other', label: 'Other' }];
+    const currencies = [{ id: '£', label: '£ GBP' }, { id: '€', label: '€ EUR' }, { id: '$', label: '$ USD' }];
+    const langs = ['English', 'Español', 'Français', 'Türkçe', 'العربية'];
+    return {
+      rootClass, s, r, a, sh, sm, scan, review, pro, plans, planNote, sym, kb, chips, ticks, payRows, cal,
+      padBottom: kb ? '12px' : '34px',
+      localeLabel: st.lang.slice(0, 2).toUpperCase() + ' · ' + sym,
+      balanceText: st.balance, balanceError, balanceOk: !balanceError,
+      balanceFieldClass: balanceError ? 'err' : (s.money ? 'focus' : ''),
+      balanceLabel: bal === null ? '—' : money(bal, sym),
+      continueMoneyClass: bal === null ? 'off' : '',
+      endShort: fmtDay(st.endDate),
+      dateKicker: st.dateMode === 'target' ? 'Planning period' : 'Money needs to last until',
+      dateBig: st.dateMode === 'target' ? r.periodLabel : fmtDay(st.endDate) + ' ' + fromIso(st.endDate).getFullYear(),
+      dateSub: st.dateMode === 'target' ? 'A target you chose · ends ' + fmtDay(st.endDate) : DAYS[fromIso(st.endDate).getDay()] + ' · in ' + r.days + ' days',
+      dueLabel: money(r.due, sym), hasPayments: st.payments.length > 0, noPayments: st.payments.length === 0,
+      showEstimateClass: st.payments.length ? '' : 'off',
+      sheetOpen: !!st.sheet,
+      sheetDateLabel: st.calPick ? fmtLong(st.calPick) : 'Pick a date',
+      sheetDateDays: st.calPick ? 'in ' + pickDays + ' days' : '',
+      sheetDateOff: st.calPick ? '' : 'off',
+      addupRows: st.addup.map((x, i) => ({ label: x.label, value: x.value, set: (e) => { const addup = st.addup.map((y, j) => j === i ? Object.assign({}, y, { value: cleanAmt(e.target.value) }) : y); this.setState({ addup }); } })),
+      addupTotal: money(addupTotalN, sym),
+      pay: st.pay, paySheetTitle: st.pay.id ? 'Edit payment' : 'Add a payment',
+      payKinds: kinds.map(k => ({ label: k.label, cls: st.pay.kind === k.id ? 'on' : '', pick: () => this.setState({ pay: Object.assign({}, st.pay, { kind: k.id, name: st.pay.name || (k.id === 'other' ? '' : k.label) }) }) })),
+      payNameCls: st.payTried && !st.pay.name.trim() ? 'err' : '',
+      payAmountCls: st.payTried && (payAmt === null || payAmt <= 0) ? 'err' : '',
+      payOutside: !!st.pay.due && st.pay.due > st.endDate,
+      payError,
+      currencies: currencies.map(c => ({ label: c.label, cls: sym === c.id ? 'on' : '', pick: () => this.setState({ sym: c.id }) })),
+      languages: langs.map(l => ({ label: l, cls: st.lang === l ? 'on' : '', pick: () => this.setState({ lang: l }) })),
+      email: st.email, password: st.password,
+      // navigation
+      goWelcome: () => this.go('welcome'), goMoney: () => this.go('money'),
+      goDate: () => { if (s.money && bal === null) { this.setState({ balanceTouched: true }); return; } this.go('date'); },
+      goPayments: () => this.go('payments'), goReveal: () => this.go('reveal'), goSave: () => this.go('save'),
+      editAnswers: () => this.go('money'),
+      showEstimate: () => { if (!st.payments.length) return; this.setState({ paymentsMode: 'added', screen: 'reveal' }); },
+      nothingDue: () => this.setState({ paymentsMode: 'none', payments: [], screen: 'reveal' }),
+      addLater: () => this.setState({ paymentsMode: 'later', screen: 'reveal' }),
+      notSure: () => this.setState({ dateMode: 'target', endDate: iso(addDays(TODAY, 28)), calPick: iso(addDays(TODAY, 28)) }),
+      // sheets
+      openLocale: () => this.setState({ sheet: 'locale' }),
+      openAddup: () => this.setState({ sheet: 'addup' }),
+      openDateSheet: () => this.setState({ sheet: 'date', calPick: st.endDate, cal: { y: fromIso(st.endDate).getFullYear(), m: fromIso(st.endDate).getMonth() + 1 } }),
+      openPaymentSheet: () => this.setState({ sheet: 'payment', pay: { id: null, name: '', amount: '', due: null, kind: 'rent' }, payTried: false, cal: { y: 2026, m: 9 } }),
+      openHow: () => this.setState({ sheet: 'how' }),
+      openScan: () => this.startScan(),
+      toggleClosing: () => this.setState({ useClosing: !st.useClosing }),
+      addFound: () => {
+        if (!foundOn.length) return;
+        const items = foundOn.map(f => ({ id: 100 + f.id, name: f.name, amount: f.amount, due: f.due, kind: f.kind, source: 'statement' }));
+        const patch = { payments: st.payments.filter(p => p.source !== 'statement').concat(items), paymentsMode: 'added', stmt: 'done', sheet: null };
+        if (st.useClosing) { patch.balance = '1243'; patch.balanceTouched = true; }
+        this.setState(patch);
+      },
+      openPro: () => this.setState({ sheet: 'pro' }),
+      proDismiss: () => this.setState({ pro: 'dismissed' }),
+      startTrial: () => this.setState({ sheet: null, pro: 'trial' }),
+      closeSheet: () => this.setState({ sheet: null }),
+      calPrev: () => { let { y, m } = st.cal; m -= 1; if (m < 1) { m = 12; y -= 1; } this.setState({ cal: { y, m } }); },
+      calNext: () => { let { y, m } = st.cal; m += 1; if (m > 12) { m = 1; y += 1; } this.setState({ cal: { y, m } }); },
+      saveDate: () => { if (!st.calPick) return; this.setState({ endDate: st.calPick, dateMode: 'date', sheet: null }); },
+      addupAddRow: () => this.setState({ addup: st.addup.concat([{ label: 'Another balance', value: '' }]) }),
+      addupUse: () => this.setState({ balance: String(addupTotalN), balanceTouched: true, sheet: null }),
+      paySetName: (e) => this.setState({ pay: Object.assign({}, st.pay, { name: e.target.value }) }),
+      paySetAmount: (e) => this.setState({ pay: Object.assign({}, st.pay, { amount: cleanAmt(e.target.value) }) }),
+      savePayment: () => {
+        if (!st.pay.name.trim() || payAmt === null || payAmt <= 0 || !st.pay.due) { this.setState({ payTried: true }); return; }
+        const prev = st.payments.find(p => p.id === st.pay.id);
+        const item = { id: st.pay.id || Date.now(), name: st.pay.name.trim(), amount: payAmt, due: st.pay.due, kind: st.pay.kind, source: prev ? prev.source : 'manual' };
+        const payments = st.pay.id ? st.payments.map(p => p.id === st.pay.id ? item : p) : st.payments.concat([item]);
+        this.setState({ payments, paymentsMode: 'added', sheet: null });
+      },
+      // inputs
+      setBalance: (e) => this.setState({ balance: cleanAmt(e.target.value), balanceTouched: true }),
+      setEmail: (e) => this.setState({ email: e.target.value }),
+      setPassword: (e) => this.setState({ password: e.target.value }),
+      // account
+      eligYes: () => this.setState({ eligible: 'yes' }), eligNo: () => this.setState({ eligible: 'no' }),
+      toggleConsent: () => this.setState({ consent: !st.consent }),
+      authApple: () => authWith('apple'), authGoogle: () => authWith('google'),
+      pickEmail: () => { if (!gateOk) return; this.setState({ method: 'email', stage: 'form' }); },
+      submitEmail: () => this.setState({ stage: 'confirm', resent: false }),
+      resend: () => this.setState({ resent: true }),
+      changeEmail: () => this.setState({ stage: 'form', resent: false }),
+      confirmed: () => finish(),
+      otherMethod: () => this.setState({ stage: 'idle', method: null }),
+      retrySave: () => finish(),
+      saveDirect: () => finish(),
+    };
+  }
+}
+</script>
+</body>
+</html>

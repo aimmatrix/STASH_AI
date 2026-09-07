@@ -1,0 +1,162 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@700&display=swap">
+  <style>
+    body { margin: 0; background: #0b1220; }
+    a { color: #34d399; } a:hover { color: #10b981; }
+    .ss { font-family: Inter, -apple-system, "Helvetica Neue", Arial, sans-serif; color: #f2f0ea; -webkit-font-smoothing: antialiased; }
+    .ss * { box-sizing: border-box; }
+    .mono { font-family: "JetBrains Mono", ui-monospace, Menlo, monospace; font-weight: 700; }
+    .sec { display: flex; flex-direction: column; gap: 14px; }
+    .sec-t { font-size: 12px; line-height: 16px; font-weight: 700; letter-spacing: 0.8px; color: #34d399; text-transform: uppercase; }
+    .cap { font-size: 11px; line-height: 15px; font-weight: 500; color: #7c8aa0; }
+    .tok { font-family: "JetBrains Mono", ui-monospace, Menlo, monospace; font-size: 11px; color: #8493a8; }
+    .btn { display: flex; align-items: center; justify-content: center; gap: 8px; height: 52px; border-radius: 14px; font-size: 16px; font-weight: 600; border: 1px solid transparent; }
+    .btn-p { background: #10b981; color: #04140e; }
+    .btn-s { background: rgba(16,185,129,0.07); color: #34d399; border-color: rgba(16,185,129,0.20); }
+    .btn-g { background: rgba(148,163,184,0.07); color: #f2f0ea; border-color: rgba(148,163,184,0.10); }
+    .btn-q { background: transparent; color: #8493a8; height: 44px; font-weight: 500; }
+    .field { display: flex; align-items: center; gap: 10px; height: 52px; border-radius: 14px; background: #121b2c; border: 1px solid rgba(148,163,184,0.10); padding: 0 16px; font-size: 16px; }
+    .chip { display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 14px; border-radius: 14px; background: rgba(148,163,184,0.07); border: 1px solid rgba(148,163,184,0.10); color: #f2f0ea; font-size: 13px; font-weight: 500; }
+    .chip.on { background: rgba(16,185,129,0.12); border-color: rgba(16,185,129,0.35); color: #34d399; }
+    .check { width: 24px; height: 24px; border-radius: 6px; border: 1.5px solid rgba(148,163,184,0.35); display: flex; align-items: center; justify-content: center; }
+    .check.on { background: #10b981; border-color: #10b981; color: #04140e; }
+    .alert { display: flex; gap: 10px; padding: 12px 14px; border-radius: 14px; font-size: 13px; line-height: 18px; }
+    .pill { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: 12px; font-size: 12px; font-weight: 600; letter-spacing: 0.3px; }
+    .tl { position: relative; height: 34px; }
+    .tl-track { position: absolute; left: 6px; right: 6px; top: 8px; height: 2px; background: rgba(148,163,184,0.18); border-radius: 1px; }
+    .tl-fill { position: absolute; left: 6px; top: 8px; height: 2px; background: #10b981; border-radius: 1px; }
+    .tl-dot { position: absolute; top: 3px; width: 12px; height: 12px; border-radius: 6px; background: #0b1220; border: 2px solid #10b981; }
+    .tl-dot.end { background: #10b981; }
+    .tl-dot.ghost { border-color: rgba(148,163,184,0.35); border-style: dashed; }
+    .tl-tick { position: absolute; top: 4px; width: 2px; height: 10px; margin-left: -1px; background: #f59e0b; border-radius: 1px; }
+    .tl-lab { position: absolute; top: 20px; font-size: 11px; line-height: 14px; font-weight: 600; color: #7c8aa0; white-space: nowrap; }
+    .note { display: flex; gap: 12px; padding: 12px 0; border-top: 1px solid rgba(148,163,184,0.09); font-size: 13px; line-height: 19px; color: #c9d1de; }
+    .note b { color: #f2f0ea; font-weight: 600; }
+    .note .k { flex: none; width: 150px; font-size: 12px; font-weight: 600; color: #34d399; padding-top: 1px; }
+  </style>
+</helmet>
+<div class="ss" style="width: 1180px; background: #0b1220; padding: 32px 36px 40px; display: flex; flex-direction: column; gap: 36px;">
+  <div style="display: flex; flex-direction: column; gap: 4px;">
+    <span style="font-size: 22px; line-height: 28px; font-weight: 700; letter-spacing: -0.3px;">Components, tokens and implementation notes</span>
+    <span style="font-size: 13px; line-height: 18px; color: #8493a8;">Every value maps to constants/designTokens.ts. Nothing here needs a new token.</span>
+  </div>
+
+  <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px;">
+    <!-- colour -->
+    <div class="sec">
+      <span class="sec-t">Colour</span>
+      <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px;">
+        <div style="display: flex; flex-direction: column; gap: 6px;"><div style="height: 48px; border-radius: 12px; background: #0b1220; border: 1px solid rgba(148,163,184,0.10);"></div><span class="cap">surface.screen</span><span class="tok">#0b1220</span></div>
+        <div style="display: flex; flex-direction: column; gap: 6px;"><div style="height: 48px; border-radius: 12px; background: #121b2c; border: 1px solid rgba(148,163,184,0.10);"></div><span class="cap">surface.card</span><span class="tok">#121b2c</span></div>
+        <div style="display: flex; flex-direction: column; gap: 6px;"><div style="height: 48px; border-radius: 12px; background: #101b2a; border: 1px solid rgba(16,185,129,0.16);"></div><span class="cap">surface.panel + border.accent</span><span class="tok">#101b2a</span></div>
+        <div style="display: flex; flex-direction: column; gap: 6px;"><div style="height: 48px; border-radius: 12px; background: rgba(148,163,184,0.07); border: 1px solid rgba(148,163,184,0.10);"></div><span class="cap">surface.subtle + border.hairline</span><span class="tok">α.07 / α.10</span></div>
+        <div style="display: flex; flex-direction: column; gap: 6px;"><div style="height: 48px; border-radius: 12px; background: #10b981;"></div><span class="cap">accent.base</span><span class="tok">#10b981</span></div>
+        <div style="display: flex; flex-direction: column; gap: 6px;"><div style="height: 48px; border-radius: 12px; background: #34d399;"></div><span class="cap">accent.light</span><span class="tok">#34d399</span></div>
+        <div style="display: flex; flex-direction: column; gap: 6px;"><div style="height: 48px; border-radius: 12px; background: #f2f0ea;"></div><span class="cap">text.primary</span><span class="tok">#f2f0ea</span></div>
+        <div style="display: flex; flex-direction: column; gap: 6px;"><div style="height: 48px; border-radius: 12px; background: #8493a8;"></div><span class="cap">text.secondary</span><span class="tok">#8493a8</span></div>
+        <div style="display: flex; flex-direction: column; gap: 6px;"><div style="height: 48px; border-radius: 12px; background: #7c8aa0;"></div><span class="cap">text.muted</span><span class="tok">#7c8aa0</span></div>
+        <div style="display: flex; flex-direction: column; gap: 6px;"><div style="height: 48px; border-radius: 12px; background: #f59e0b;"></div><span class="cap">amber · attention</span><span class="tok">#f59e0b / #fbbf24</span></div>
+        <div style="display: flex; flex-direction: column; gap: 6px;"><div style="height: 48px; border-radius: 12px; background: #ef4444;"></div><span class="cap">danger.base · errors only</span><span class="tok">#ef4444</span></div>
+        <div style="display: flex; flex-direction: column; gap: 6px;"><div style="height: 48px; border-radius: 12px; background: #04140e;"></div><span class="cap">accent.onAccent</span><span class="tok">#04140e</span></div>
+      </div>
+      <span class="cap">Small text on the screen background stays at text.secondary or brighter (≥ 4.5:1). text.muted is for 11–12px metadata only.</span>
+    </div>
+
+    <!-- type -->
+    <div class="sec">
+      <span class="sec-t">Type</span>
+      <div style="display: flex; flex-direction: column; gap: 14px;">
+        <div style="display: flex; align-items: baseline; gap: 16px;"><span style="font-size: 30px; line-height: 36px; font-weight: 700; letter-spacing: -0.5px; flex: 1;">Heading 30 / 36</span><span class="tok">Inter 700 · type.display</span></div>
+        <div style="display: flex; align-items: baseline; gap: 16px;"><span style="font-size: 16px; line-height: 23px; color: #8493a8; flex: 1;">Body 16 / 23 — supporting copy and helpers</span><span class="tok">Inter 400</span></div>
+        <div style="display: flex; align-items: baseline; gap: 16px;"><span style="font-size: 13px; line-height: 18px; font-weight: 500; color: #8493a8; flex: 1;">Label 13 / 18 — field labels, helpers, step counter</span><span class="tok">Inter 500 · type.label</span></div>
+        <div style="display: flex; align-items: baseline; gap: 16px;"><span style="font-size: 12px; line-height: 16px; font-weight: 500; color: #7c8aa0; flex: 1;">Meta 12 / 16 — dates on the timeline, card corners</span><span class="tok">Inter 500</span></div>
+        <div style="display: flex; align-items: baseline; gap: 16px;"><span class="mono" style="font-size: 52px; line-height: 56px; color: #f5f3ee; flex: 1;">£130</span><span class="tok">JetBrainsMono 700 · hero money 52 / 56</span></div>
+        <div style="display: flex; align-items: baseline; gap: 16px;"><span class="mono" style="font-size: 22px; line-height: 28px; color: #f5f3ee; flex: 1;">£1,200 · 5 October 2026</span><span class="tok">JetBrainsMono 700 · money 22 / 28 · rows 17</span></div>
+      </div>
+      <span class="cap">Large text (Dynamic Type accessibility 1): headings 38, body 20, labels 16, hero 58. Every text respects allowFontScaling; layouts scroll rather than clip.</span>
+    </div>
+
+    <!-- buttons -->
+    <div class="sec">
+      <span class="sec-t">Buttons · 52px · radius 14</span>
+      <div style="display: flex; flex-direction: column; gap: 10px;">
+        <div class="btn btn-p">Primary · Work out my week</div>
+        <div class="btn btn-p" style="opacity: 0.45;">Primary disabled · opacity 0.45, still labelled</div>
+        <div class="btn btn-s">Secondary · Add upcoming payments</div>
+        <div class="btn btn-g" style="height: 48px;">Ghost · Help me add it up · I'm not sure</div>
+        <div class="btn btn-q">Quiet · Edit my answers · Cancel</div>
+        <div style="display: flex; gap: 10px;">
+          <div class="btn" style="flex: 1; height: 48px; background: #f2f0ea; color: #0b1220;">Continue with Apple</div>
+          <div class="btn btn-g" style="flex: 1; height: 48px; font-size: 14px;">Continue with Google</div>
+        </div>
+      </div>
+      <span class="cap">Press: scale 0.985 over 120ms + optional light haptic. Social buttons are 48px (control.socialHeight). Import Pressable from components/Pressable.tsx.</span>
+    </div>
+
+    <!-- inputs -->
+    <div class="sec">
+      <span class="sec-t">Inputs, chips and choices</span>
+      <div style="display: flex; flex-direction: column; gap: 10px;">
+        <div class="field" style="height: 64px; padding: 0 18px;"><span class="mono" style="font-size: 28px; color: #8493a8;">£</span><span class="mono" style="font-size: 30px; color: #f5f3ee;">1,200</span><span class="cap" style="margin-left: auto;">currency input · 64px</span></div>
+        <div style="display: flex; gap: 10px;">
+          <div class="field" style="flex: 1;"><span style="color: #66748c;">Default</span></div>
+          <div class="field" style="flex: 1; border-color: rgba(16,185,129,0.6);"><span>Focused</span></div>
+          <div class="field" style="flex: 1; border-color: rgba(239,68,68,0.6);"><span>Error</span></div>
+        </div>
+        <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+          <div class="chip">Unselected</div>
+          <div class="chip on"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"></path></svg><span>Selected</span></div>
+          <div class="check"></div>
+          <div class="check on"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"></path></svg></div>
+          <span class="pill" style="background: rgba(148,163,184,0.10); color: #8493a8;">EXAMPLE</span>
+          <span class="pill" style="background: rgba(245,158,11,0.12); color: #fbbf24; border: 1px solid rgba(245,158,11,0.30);">BEFORE RENT AND BILLS</span>
+        </div>
+        <div class="alert" style="background: rgba(245,158,11,0.10); border: 1px solid rgba(245,158,11,0.30); color: #fbbf24;">Attention (amber) · a fact the student should notice, not a mistake.</div>
+        <div class="alert" style="background: rgba(239,68,68,0.10); border: 1px solid rgba(239,68,68,0.35); color: #f87171;">Error (red) · something failed or a required field is empty.</div>
+      </div>
+      <span class="cap">Selection is shown by fill, border and a check glyph — never colour alone. Minimum touch target 44 × 44 (chips are 40px tall with ≥ 4px spacing to the next row).</span>
+    </div>
+  </div>
+
+  <!-- timeline -->
+  <div class="sec">
+    <span class="sec-t">The recurring timeline · Today → chosen date</span>
+    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px;">
+      <div style="display: flex; flex-direction: column; gap: 10px;"><div class="tl"><div class="tl-track"></div><div class="tl-dot" style="left: 0;"></div><div class="tl-dot ghost" style="right: 0;"></div><span class="tl-lab" style="left: 0;">Today · £1,200</span><span class="tl-lab" style="right: 0; color: #3a4657;">Next money</span></div><span class="cap">Q1 — start known, end still a dashed ghost.</span></div>
+      <div style="display: flex; flex-direction: column; gap: 10px;"><div class="tl"><div class="tl-track"></div><div class="tl-fill" style="width: 96%;"></div><div class="tl-dot" style="left: 0;"></div><div class="tl-dot end" style="right: 0;"></div><span class="tl-lab" style="left: 0;">Today · £1,200</span><span class="tl-lab" style="right: 0;">5 Oct</span></div><span class="cap">Q2 — the fill grows to the chosen date (420ms, once).</span></div>
+      <div style="display: flex; flex-direction: column; gap: 10px;"><div class="tl"><div class="tl-track"></div><div class="tl-fill" style="width: 96%;"></div><div class="tl-tick" style="left: 28.9%;"></div><div class="tl-tick" style="left: 45.6%;"></div><div class="tl-tick" style="left: 49%;"></div><div class="tl-dot" style="left: 0;"></div><div class="tl-dot end" style="right: 0;"></div><span class="tl-lab" style="left: 0;">Today</span><span class="tl-lab" style="right: 0;">5 Oct</span></div><span class="cap">Q3 and after — amber ticks at each payment's position in the period.</span></div>
+      <div style="display: flex; flex-direction: column; gap: 10px;"><div class="tl"><div class="tl-track"></div><div class="tl-fill" style="width: 96%; background: #f59e0b;"></div><div class="tl-tick" style="left: 28.9%;"></div><div class="tl-dot" style="left: 0; border-color: #f59e0b;"></div><div class="tl-dot end" style="right: 0; background: #f59e0b; border-color: #f59e0b;"></div><span class="tl-lab" style="left: 0;">Today</span><span class="tl-lab" style="right: 0;">5 Oct</span></div><span class="cap">Shortfall — the whole line turns amber; nothing celebratory.</span></div>
+    </div>
+    <span class="cap">Built from Views only: a 2px track, a fill View scaled with transform, 12px dots, 2 × 10px ticks positioned by (daysFromToday ÷ totalDays). No SVG or chart library needed.</span>
+  </div>
+
+  <!-- implementation -->
+  <div class="sec">
+    <span class="sec-t">Implementation notes</span>
+    <div style="display: flex; flex-direction: column;">
+      <div class="note"><span class="k">The maths</span><span><b>weekly = floor((balance − paymentsInPeriod) ÷ (days ÷ 7))</b>. paymentsInPeriod = payments with today ≤ due ≤ endDate. Anything dated earlier is already paid and is never subtracted; anything later stays listed but uncounted. Expected income is never added. If the result is negative, show the shortfall state (paymentsInPeriod − balance), never a negative weekly figure.</span></div>
+      <div class="note"><span class="k">Three states, not one</span><span>paymentsMode is <b>added | none | later | unset</b>. "Nothing due" and "I'll add these later" both reach the reveal, but only <b>later</b> shows BEFORE RENT AND BILLS with the "Add upcoming payments" action. Never coerce an unknown to zero.</span></div>
+      <div class="note"><span class="k">Unknown date</span><span>dateMode <b>target</b> stores endDate = today + 28 and every label reads "for the next 4 weeks · a target you chose". The word payday never appears unless the student picked a date.</span></div>
+      <div class="note"><span class="k">Plan survives everything</span><span>Hold the draft plan on device (MMKV/AsyncStorage) from Q1 onwards. Sign-in, email confirmation and the server save are three separate steps with their own failure states; the "not saved yet" label on the summary card only changes after the server confirms. Signed-in users skip the account step and save directly.</span></div>
+      <div class="note"><span class="k">Eligibility and consent</span><span>Keep the current rule: 13 or over, plus Terms of Service and Privacy Policy consent. Both gate all three sign-up methods. "No" shows the ineligible card and keeps the estimate on the previous screen.</span></div>
+      <div class="note"><span class="k">Screens and sheets</span><span>Screens are plain stack routes with their own back button; back never clears inputs. Sheets (add it up, date, payment, how, locale) are presented with components/ScreenOverlay.tsx — not a transparent Modal — and always have explicit Save/Done and Cancel. No auto-advance on selection anywhere.</span></div>
+      <div class="note"><span class="k">Motion</span><span>Screen transition 200ms slide-fade; reveal card 240ms rise (+80ms for the breakdown); timeline fill 420ms scaleX once. Use lib/motion.ts presets and disable all of it when AccessibilityInfo.isReduceMotionEnabled. No spinners, blurs or artificial waits before the result.</span></div>
+      <div class="note"><span class="k">Keyboard and small screens</span><span>Q1 wraps the field and Continue in a KeyboardAvoidingView so the button stays above the decimal pad; set inputAccessoryViewButtonLabel "Done" rather than inputAccessoryViewID. Every screen scrolls; the primary button sits in a fixed footer above the home indicator (34px). Tested target: iPhone SE 375 × 667 with the footer intact.</span></div>
+      <div class="note"><span class="k">Locale</span><span>Currency symbol and language come from device settings and are editable from the welcome control. All strings go through the source-keyed i18n path (no template literals in labels); money is formatted with LTR isolation for RTL languages.</span></div>
+      <div class="note"><span class="k">Statement before sign-in</span><span>The upload runs before there is an account, so the scan must accept an anonymous session (grant the analysis function to anon explicitly — new pre-login RPCs are not callable by default) or hold the file on device and run it right after sign-in. Either way the review sheet is the only thing that writes payments. Reuse the existing statementAnalysis pipeline and its copy for "nothing recurring" and "couldn't read this statement"; the first scan is free, later scans sit behind Pro.</span></div>
+      <div class="note"><span class="k">Pro conversion</span><span>The card appears on Home only once the plan is saved and never inside the questions or the reveal. Prices (monthly £6.99, yearly £49.99, student yearly £29.99, 7-day trial) come from the RevenueCat offering at runtime; the student plan is created and RC-wired but not the default offering yet, and needs a verification decision. "Not now" snoozes for 7 days; the card is replaced by the free-until-30-September strip while the promo is live.</span></div>
+      <div class="note"><span class="k">Deferred</span><span>Coaching style → first Solon use. Username → first social feature. Notifications → after the first "Add a spend". Statement import, money dates and income → "Improve your plan". Subscription → after the plan is saved, on Home, post-promo.</span></div>
+    </div>
+  </div>
+</div>
+</x-dc>
+</body>
+</html>

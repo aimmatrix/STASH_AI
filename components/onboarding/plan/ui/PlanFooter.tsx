@@ -1,0 +1,148 @@
+// components/onboarding/plan/ui/PlanFooter.tsx
+//
+// The fixed footer every screen ends with, plus the four button weights the
+// design uses. Content above it scrolls; the primary action never does.
+//
+// The design specifies 34px of bottom padding (the iPhone home indicator). We
+// take the larger of the real safe-area inset and 34 so the footer is right on
+// a notched phone and on the SE 375 × 667 target alike.
+
+import React from 'react';
+import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+    accent,
+    border,
+    control,
+    radius,
+    surface,
+    text as textToken,
+    type as typeToken,
+} from '../../../../constants/designTokens';
+import { Pressable } from '../../../Pressable';
+import { Text } from '../../../Text';
+
+/** Design's bottom inset for the home indicator. */
+export const FOOTER_BOTTOM = 34;
+
+export interface PlanFooterProps {
+    children: React.ReactNode;
+    /** Collapse to 12px when the keyboard is up and the pad owns the bottom. */
+    compact?: boolean;
+}
+
+export function PlanFooter({ children, compact = false }: PlanFooterProps) {
+    const insets = useSafeAreaInsets();
+    const bottom = compact ? 12 : Math.max(insets.bottom, FOOTER_BOTTOM);
+    return <View style={[styles.footer, { paddingBottom: bottom }]}>{children}</View>;
+}
+
+/* ------------------------------------------------------------------ button */
+
+export type PlanButtonVariant = 'primary' | 'secondary' | 'grey' | 'quiet';
+
+export interface PlanButtonProps {
+    title: string;
+    onPress: () => void;
+    variant?: PlanButtonVariant;
+    /** Dimmed and inert — the design's `.off`, used for un-met preconditions. */
+    disabled?: boolean;
+    /** Leading glyph (a plus, a provider mark). */
+    icon?: React.ReactNode;
+    /** Trailing glyph (a chevron on the "Help me add it up" row). */
+    trailing?: React.ReactNode;
+    /** Left-aligns the label and lets a trailing node sit hard right. */
+    spread?: boolean;
+    style?: StyleProp<ViewStyle>;
+    textStyle?: StyleProp<ViewStyle>;
+    /** The label is already translated and interpolated (e.g. "Add 3 payments"). */
+    rawTitle?: boolean;
+    accessibilityLabel?: string;
+}
+
+export function PlanButton({
+    title,
+    onPress,
+    variant = 'primary',
+    disabled = false,
+    icon,
+    trailing,
+    spread = false,
+    style,
+    rawTitle = false,
+    accessibilityLabel,
+}: PlanButtonProps) {
+    return (
+        <Pressable
+            style={[
+                styles.button,
+                variantStyles[variant],
+                spread && styles.buttonSpread,
+                disabled && styles.buttonOff,
+                style,
+            ]}
+            onPress={onPress}
+            disabled={disabled}
+            accessibilityRole="button"
+            accessibilityLabel={accessibilityLabel ?? title}
+            accessibilityState={{ disabled }}
+        >
+            {spread ? (
+                <View style={styles.spreadLead}>
+                    {icon}
+                    <Text style={[styles.label, labelStyles[variant]]} translate={!rawTitle}>
+                        {title}
+                    </Text>
+                </View>
+            ) : (
+                <>
+                    {icon}
+                    <Text style={[styles.label, labelStyles[variant]]} translate={!rawTitle}>
+                        {title}
+                    </Text>
+                </>
+            )}
+            {trailing}
+        </Pressable>
+    );
+}
+
+const styles = StyleSheet.create({
+    footer: {
+        flexDirection: 'column',
+        gap: 6,
+        paddingTop: 12,
+        paddingHorizontal: 24,
+    },
+    button: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        width: '100%',
+        height: control.height,
+        borderRadius: radius.control,
+        borderWidth: 1,
+        borderColor: 'transparent',
+    },
+    buttonSpread: { justifyContent: 'space-between', paddingHorizontal: 16 },
+    spreadLead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    buttonOff: { opacity: 0.45 },
+    label: { ...typeToken.button },
+});
+
+const variantStyles = StyleSheet.create({
+    primary: { backgroundColor: accent.base },
+    secondary: { backgroundColor: accent.wash, borderColor: border.accentStrong },
+    grey: { backgroundColor: surface.subtle, borderColor: border.hairline },
+    quiet: { backgroundColor: 'transparent', height: 44 },
+});
+
+const labelStyles = StyleSheet.create({
+    primary: { color: accent.onAccent },
+    secondary: { color: accent.light },
+    grey: { color: textToken.primary },
+    quiet: { color: textToken.secondary, fontWeight: '500' },
+});
+
+export default PlanFooter;

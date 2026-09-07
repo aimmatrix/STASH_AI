@@ -1,0 +1,138 @@
+/**
+ * Shared contract for the student onboarding "weekly plan" flow.
+ *
+ * Design source: docs/design/student-onboarding/ (Claude Design canvas
+ * "Stash Student Onboarding"). Flow: welcome → money (1 of 3) → date (2 of 3)
+ * → payments (3 of 3) → reveal → save. Home is the existing dashboard.
+ *
+ * Everything here is plain data so it can live in an AsyncStorage draft before
+ * there is an account, and be re-hydrated after email confirmation.
+ */
+
+export type PlanScreen = 'welcome' | 'money' | 'date' | 'payments' | 'reveal' | 'save';
+
+/** How the end of the period was chosen. 'target' = "I'm not sure" → today + 28 days. */
+export type DateMode = 'date' | 'target';
+
+/**
+ * What the student told us about upcoming payments.
+ * - 'added'  → list is authoritative; subtract payments in period.
+ * - 'none'   → student said nothing is due; subtract 0 and say so.
+ * - 'later'  → unknown; subtract 0 and label the result "Before rent and bills".
+ * - null     → not answered yet (cannot reach the reveal).
+ */
+export type PaymentsMode = 'added' | 'none' | 'later' | null;
+
+export type PaymentKind = 'rent' | 'bill' | 'other';
+export type PaymentSource = 'manual' | 'statement';
+
+export interface PlanPayment {
+    id: string;
+    name: string;
+    /** Positive amount in the plan currency. */
+    amount: number;
+    /** ISO date YYYY-MM-DD (local calendar date, never a timestamp). */
+    due: string;
+    kind: PaymentKind;
+    source: PaymentSource;
+}
+
+/** Optional context chips on the date screen. Never gate anything. */
+export type IncomeContext = 'funding' | 'work' | 'family' | 'savings';
+
+export interface PlanDraft {
+    version: 1;
+    /** Screen to resume on. */
+    screen: PlanScreen;
+    currencyCode: string; // 'GBP'
+    currencySymbol: string; // '£'
+    languageCode: string; // 'en'
+    /** Raw text as typed, so back navigation restores it exactly. '' = not answered. */
+    balanceText: string;
+    /** ISO YYYY-MM-DD. Always set once the date screen has been visited. */
+    endDate: string;
+    dateMode: DateMode;
+    incomeContext: IncomeContext[];
+    payments: PlanPayment[];
+    paymentsMode: PaymentsMode;
+    /** Set when a statement scan completed and its rows were added. */
+    statement: { fileName: string; addedCount: number } | null;
+    /** Email sign-up left the app waiting for the confirmation link. */
+    signupAwaitingConfirm: boolean;
+    updatedAt: string; // ISO timestamp
+}
+
+/** Inputs to the pure maths. `today` is injected so tests and the sim are deterministic. */
+export interface PlanMathInput {
+    today: string; // YYYY-MM-DD
+    balance: number | null; // null = not answered
+    endDate: string; // YYYY-MM-DD
+    dateMode: DateMode;
+    payments: PlanPayment[];
+    paymentsMode: PaymentsMode;
+}
+
+export type PlanResultKind = 'estimate' | 'shortfall' | 'missing';
+
+export interface PlanResult {
+    kind: PlanResultKind;
+    days: number;
+    /** days / 7, unrounded. */
+    weeks: number;
+    /** Payments with today <= due <= endDate, sorted by due. */
+    paymentsInPeriod: PlanPayment[];
+    /** Sum of paymentsInPeriod (informational, even when not counted). */
+    dueInPeriod: number;
+    /** What was actually subtracted (0 for 'none' / 'later'). */
+    dueCounted: number;
+    /** true when paymentsMode is 'later' — result must say "Before rent and bills". */
+    beforeBills: boolean;
+    /** balance - dueCounted; null when balance is missing. */
+    left: number | null;
+    /** floor(left / weeks); null for shortfall/missing. */
+    weekly: number | null;
+    /** dueCounted - balance when kind === 'shortfall', else 0. */
+    shortBy: number;
+    /** Next unpaid counted payment, for the home card. */
+    nextPayment: PlanPayment | null;
+}
+
+/** A payment the statement scan proposes; the student reviews before it is added. */
+export interface FoundPayment {
+    id: string;
+    name: string;
+    merchant: string;
+    amount: number;
+    /** Next due date YYYY-MM-DD, or null when the scan could not infer one. */
+    due: string | null;
+    kind: PaymentKind;
+    /** Pre-ticked when due falls inside the period. */
+    selected: boolean;
+}
+
+export interface StatementScanResult {
+    fileName: string;
+    bankName: string | null;
+    found: FoundPayment[];
+    /** Closing balance from the statement, if present, offered (never applied) as money today. */
+    closingBalance: { amount: number; date: string | null } | null;
+}
+
+export type StatementScanErrorCode =
+    | 'unreadable' // file could not be parsed
+    | 'empty' // parsed, nothing recurring found (result still returned with found: [])
+    | 'pro_required' // free allowance used up
+    | 'busy' // 429 / transient
+    | 'auth' // could not establish a session
+    | 'unknown';
+
+export class StatementScanError extends Error {
+    code: StatementScanErrorCode;
+    constructor(code: StatementScanErrorCode, message: string) {
+        super(message);
+        this.code = code;
+    }
+}
+
+export const PLAN_TARGET_DAYS = 28;
+export const PLAN_DRAFT_KEY = 'plan_draft_v1';

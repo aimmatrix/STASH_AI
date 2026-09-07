@@ -1,0 +1,114 @@
+// components/onboarding/plan/sheets/DateSheet.tsx
+//
+// "When does it need to last until?" — a month grid with explicit Save and
+// Cancel. Tapping a day never closes the sheet: no auto-advance on selection
+// anywhere in this flow, so a mis-tap is one more tap to fix rather than a
+// screen to navigate back from.
+//
+// Picking a real date also flips dateMode back to 'date', so the labels stop
+// saying "a target you chose".
+
+import React, { useEffect, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { Text } from '../../../Text';
+import { MonthGrid } from '../ui/MonthGrid';
+import { PlanButton } from '../ui/PlanFooter';
+import { PlanSheet } from '../ui/PlanSheet';
+import { tf } from '../ui/format';
+import { planStyles as p } from '../ui/planStyles';
+
+export interface DateSheetProps {
+    visible: boolean;
+    onClose: () => void;
+    /** YYYY-MM-DD. */
+    today: string;
+    /** The draft's current end date, YYYY-MM-DD — the grid opens on its month. */
+    endDate: string;
+    /** "Monday 5 October 2026" for the currently picked day. */
+    formatLongDate: (iso: string) => string;
+    /** Whole days from today to the given date. */
+    daysFromToday: (iso: string) => number;
+    onSave: (iso: string) => void;
+}
+
+export function DateSheet({
+    visible,
+    onClose,
+    today,
+    endDate,
+    formatLongDate,
+    daysFromToday,
+    onSave,
+}: DateSheetProps) {
+    const [picked, setPicked] = useState<string | null>(endDate);
+    const [cursor, setCursor] = useState(() => monthOf(endDate));
+
+    // Re-seed from the draft each time the sheet opens, so Cancel really is a
+    // cancel and a reopen never shows last time's abandoned pick.
+    useEffect(() => {
+        if (!visible) return;
+        setPicked(endDate);
+        setCursor(monthOf(endDate));
+    }, [visible, endDate]);
+
+    return (
+        <PlanSheet visible={visible} onClose={onClose} title="When does it need to last until?">
+            <MonthGrid
+                year={cursor.year}
+                month={cursor.month}
+                onPrevMonth={() => setCursor(shiftMonth(cursor, -1))}
+                onNextMonth={() => setCursor(shiftMonth(cursor, 1))}
+                selected={picked}
+                today={today}
+                onPick={setPicked}
+            />
+
+            <View style={[p.panel, styles.summary]}>
+                <Text style={p.labelPrimary} translate={false}>
+                    {picked ? formatLongDate(picked) : ''}
+                </Text>
+                <Text style={p.labelAccent} translate={false}>
+                    {picked
+                        ? tf('in {days} days', { '{days}': String(daysFromToday(picked)) })
+                        : ''}
+                </Text>
+            </View>
+            {!picked ? <Text style={p.labelPrimary}>Pick a date</Text> : null}
+
+            <View style={p.stack8}>
+                <PlanButton
+                    title="Save"
+                    onPress={() => { if (picked) onSave(picked); }}
+                    disabled={!picked}
+                />
+                <PlanButton title="Cancel" onPress={onClose} variant="quiet" />
+            </View>
+        </PlanSheet>
+    );
+}
+
+interface Cursor { year: number; month: number }
+
+function monthOf(iso: string): Cursor {
+    const [year, month] = iso.split('-').map(Number);
+    return { year, month };
+}
+
+function shiftMonth({ year, month }: Cursor, delta: number): Cursor {
+    const next = month + delta;
+    if (next < 1) return { year: year - 1, month: 12 };
+    if (next > 12) return { year: year + 1, month: 1 };
+    return { year, month: next };
+}
+
+const styles = StyleSheet.create({
+    summary: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingVertical: 12,
+        paddingHorizontal: 16,
+    },
+});
+
+export default DateSheet;
