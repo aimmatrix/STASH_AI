@@ -45,6 +45,19 @@ export function describePassword(password: string): PasswordHint {
     return { message: `${password.length} characters — strong enough.`, satisfied: true };
 }
 
+// Supabase returns raw English auth errors ("Password is known to be weak and
+// easy to guess, please choose a different one." — the HIBP leaked-password
+// check). Map the expected ones to copy that says what to DO next.
+export function friendlySignUpError(raw: string): string {
+    if (/weak|easy to guess|pwned|breach|compromised/i.test(raw)) {
+        return 'That password is too easy to guess — make it longer or mix in a few unexpected words.';
+    }
+    if (/already registered|already exists/i.test(raw)) {
+        return 'That email already has an account — log in below instead.';
+    }
+    return raw || 'Could not create your account. Please try again.';
+}
+
 // Re-exported so the sign-up screen and the edge functions apply the SAME
 // rules. The module lives under supabase/functions/_shared because edge
 // functions cannot import from lib/, but the client can import from there.

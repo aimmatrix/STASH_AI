@@ -1,26 +1,17 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useRouter } from 'expo-router';
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
-import { OnboardingFlow } from '../../components/onboarding/OnboardingFlow';
+import PlanOnboardingFlow from '../../components/onboarding/plan/PlanOnboardingFlow';
 import { useAuth } from '../../context/AuthContext';
-import { useCurrency } from '../../context/CurrencyContext';
-import { Analytics } from '../../lib/analytics';
 import { markWelcomeTourPending } from '../../lib/featureTour';
 import { takePendingOnboardingInviteRoute } from '../../lib/inviteRedeem';
 import { markWhatsNewSeen } from '../../lib/whatsNew';
-import { translateUiString } from '../../lib/i18n/translationStore';
 import { supabase } from '../../lib/supabase';
 import { seedSampleSubscriptions } from '../../lib/onboardingSeed';
-
-// Set by OnboardingFlow when the user taps "Ask Atlas about my plan" on the
-// budget reveal (growth plan #2). Read once here to bridge straight into chat.
-const ASK_ATLAS_FLAG = '@stashai:onboarding_ask_atlas';
 
 const OnboardingScreen = () => {
     const router = useRouter();
     const { setHasCompletedOnboarding } = useAuth();
-    const { currencySymbol } = useCurrency();
 
     const handleComplete = () => {
         // Arm the welcome variant of the dashboard feature tour. Fire-and-forget:
@@ -35,10 +26,8 @@ const OnboardingScreen = () => {
         // state, so we control the transition deterministically (no race with
         // useProtectedRoute).
         void (async () => {
-            // A hand-entered goal/split invite code (OnboardingFlow stashed it)
-            // routes the new user straight into the join/accept screen. It takes
-            // priority over the Atlas handoff so they don't lose the invite they
-            // came for.
+            // A hand-entered goal/split invite code routes the new user straight
+            // into the join/accept screen.
             let inviteRoute: string | null = null;
             try { inviteRoute = await takePendingOnboardingInviteRoute(); } catch { /* noop */ }
 
@@ -51,72 +40,18 @@ const OnboardingScreen = () => {
                 if (user) void seedSampleSubscriptions(user.id);
             } catch { /* best-effort */ }
 
-            // Did the user explicitly tap "Ask Atlas about my plan" on the budget
-            // reveal? Only THAT cohort routes into Atlas now. Auto-routing every
-            // new user into a seeded chat (P0 experiment 2026-06-28) was reversed
-            // on user feedback 2026-08-27: finishing onboarding should land on
-            // the dashboard the user just built, not fire a prompt they didn't
-            // write.
-            let optedInToAtlas = false;
-            try {
-                const flag = await AsyncStorage.getItem(ASK_ATLAS_FLAG);
-                if (flag === '1') {
-                    optedInToAtlas = true;
-                    await AsyncStorage.removeItem(ASK_ATLAS_FLAG);
-                }
-            } catch { /* best-effort */ }
-
             setHasCompletedOnboarding(true);
             router.replace('/(tabs)');
 
             if (inviteRoute) {
                 router.push(inviteRoute as never);
-                return;
             }
-
-            if (!optedInToAtlas) return;
-
-            // Suppress this week's auto weekly-recap so it doesn't pop behind the
-            // chat we're about to open.
-            try {
-                const d = new Date();
-                d.setDate(d.getDate() - d.getDay());
-                await AsyncStorage.setItem('weekly_recap_shown_week', d.toISOString().slice(0, 10));
-            } catch { /* best-effort */ }
-
-            // The opt-in tap already fired onboarding_ask_atlas in the flow; tag
-            // the affordability seed so the →affordability_check aha funnel stays
-            // measurable (denominator is now the opt-in cohort only).
-            try { Analytics.onboardingAffordabilityAutostart(); } catch { /* best-effort */ }
-
-            // PMF activation fix 2026-06-29: seed the AFFORDABILITY aha — the
-            // anti-impulse wedge — rather than a generic budget question. A
-            // concrete priced "can I afford X?" deterministically triggers the
-            // affordability path (gemini-proxy Rule 5), so a new user's very
-            // first moment is the differentiated verdict (Red/Amber/Green, tied
-            // to their real balance + payday) plus a save-plan and cheaper
-            // "Green" alternatives — not a plain text reply. The verdict reads
-            // the user's real money; the alternatives come from the item query,
-            // so this lands even before any spending history exists.
-            const seedText = translateUiString(
-                'Can I afford a £129 pair of trainers this weekend?'
-            );
-            // Swap the cosmetic £ for the user's own currency symbol so a non-GBP
-            // user's very first affordability moment doesn't show £ against their
-            // own-currency balance/verdict. The price number is what the engine
-            // parses; the symbol is display only. (Latin-script translations embed
-            // a literal £, so this swaps cleanly; the verdict currency itself comes
-            // from the user's profile, not this string.)
-            const seed = currencySymbol && currencySymbol !== '£'
-                ? seedText.replace('£', currencySymbol)
-                : seedText;
-            router.push(`/assistant/atlas?ask=${encodeURIComponent(seed)}`);
         })();
     };
 
     return (
         <View style={styles.container}>
-            <OnboardingFlow onComplete={handleComplete} />
+            <PlanOnboardingFlow onComplete={handleComplete} />
         </View>
     );
 };

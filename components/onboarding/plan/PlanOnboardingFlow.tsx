@@ -26,6 +26,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'expo-router';
 import { View } from 'react-native';
+import { Analytics } from '../../../lib/analytics';
 import { detectDefaultCurrency } from '../../../lib/regionDetector';
 import {
     getActiveTranslationLanguage,
@@ -143,6 +144,9 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     const goTo = useCallback((screen: PlanScreen) => {
         setSheet(null);
         patch({ screen });
+        try {
+            Analytics.onboardingStepViewed({ step: screen, index: 0, pre_auth: screen !== 'save' });
+        } catch { /* best-effort */ }
     }, [patch]);
 
     /* ------------------------------------------------------------ ui state */
@@ -293,6 +297,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
         try {
             await savePlan(userId, draft, { today });
             await clearPlanDraft().catch(() => { /* best-effort */ });
+            try { Analytics.onboardingCompleted(); } catch { /* best-effort */ }
             onComplete();
         } catch {
             setSaveFailed(true);

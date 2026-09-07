@@ -9,8 +9,8 @@
 // The link carries a real session token (implicit `#access_token…type=signup`
 // or PKCE `?code=`). We establish that session and then get out of the way:
 // AuthContext adopts it as a normal login, useProtectedRoute routes an
-// unfinished user back into /(auth)/onboarding, and OnboardingFlow's
-// signup-step advance effect carries them across the wall — no password
+// unfinished user back into /(auth)/onboarding, and PlanOnboardingFlow's own
+// session-landing effect carries them onto the save screen — no password
 // re-entry. The root deep-link handler stashes the full URL under
 // PENDING_CONFIRM_KEY (app/_layout.tsx) because the `url` event can fire
 // before this screen mounts.
@@ -18,7 +18,8 @@
 // NOTE: `stashai://confirm-email` must be in Supabase Auth → Redirect URLs
 // (same list that already carries stashai://reset-password). If it isn't,
 // Supabase falls back to the Site URL and this screen never opens — the
-// persisted awaiting-confirm card in OnboardingSignupStep still catches that.
+// persisted awaiting-confirm card in PlanOnboardingFlow's SavePlanScreen
+// still catches that.
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useRouter } from 'expo-router';

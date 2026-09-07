@@ -21,7 +21,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { text as textToken } from '../../../../constants/designTokens';
 import { LEGAL_URLS } from '../../../../constants/Legal';
 import { useAuth } from '../../../../context/AuthContext';
-import { isValidEmail, isValidPassword } from '../../../../lib/authValidation';
+import { friendlySignUpError, isValidEmail, isValidPassword } from '../../../../lib/authValidation';
 import { supabase } from '../../../../lib/supabase';
 import { Text } from '../../../Text';
 import {
@@ -33,7 +33,6 @@ import {
     AuthSocialButtons,
 } from '../../../auth/AuthUI';
 import { Pressable } from '../../../Pressable';
-import { friendlySignUpError } from '../../steps/OnboardingSignupStep';
 import { AlertText, alertTextStyles, Alert as PlanAlert } from '../ui/Alert';
 import { PlanButton, PlanFooter } from '../ui/PlanFooter';
 import { StepHeader } from '../ui/StepHeader';
