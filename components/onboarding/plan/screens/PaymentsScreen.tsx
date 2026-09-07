@@ -264,12 +264,16 @@ export function PaymentsScreen({
                     disabled={payments.length === 0}
                 />
                 <View style={styles.quietRow}>
-                    <PlanButton
-                        title="Nothing due"
-                        onPress={onNothingDue}
-                        variant="quiet"
-                        style={styles.quietButton}
-                    />
+                    {/* "Nothing due" contradicts a list the student has already
+                        filled in — the primary button covers that case. */}
+                    {payments.length === 0 ? (
+                        <PlanButton
+                            title="Nothing due"
+                            onPress={onNothingDue}
+                            variant="quiet"
+                            style={styles.quietButton}
+                        />
+                    ) : null}
                     <PlanButton
                         title="I'll add these later"
                         onPress={onAddLater}

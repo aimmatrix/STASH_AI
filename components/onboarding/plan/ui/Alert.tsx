@@ -14,6 +14,14 @@ import { StyleSheet, View } from 'react-native';
 import { danger, mark, radius, type as typeToken } from '../../../../constants/designTokens';
 import { Text } from '../../../Text';
 
+/**
+ * Red: failure text. danger.base (#ef4444) is the token, but on the plan
+ * canvas (#0b1220) it measures 4.0:1 — under the 4.5:1 body-text minimum — so
+ * error TEXT uses the lighter red-400 the design already draws with. The
+ * container itself (danger.wash / danger.border) is straight off the tokens.
+ * Defined once here; never re-typed as a literal.
+ */
+export const DANGER_TEXT = '#f87171';
 /** Amber: attention. Border/rule weight. */
 export const AMBER_LINE = mark.subscription;
 /** Amber: attention. Text and glyph weight. */
@@ -37,7 +45,7 @@ export function Alert({ tone, children }: AlertProps) {
 
 export const alertTextStyles = StyleSheet.create({
     amber: { ...typeToken.label, color: AMBER_TEXT },
-    red: { ...typeToken.label, color: '#f87171' },
+    red: { ...typeToken.label, color: DANGER_TEXT },
     /** The "Try another statement" style affordance inside a red alert. */
     redAction: { ...typeToken.label, color: '#f2f0ea', fontWeight: '600' },
     /** Bold first line of a two-line alert. */

@@ -18,6 +18,7 @@ import { invalidate as invalidateSWRCache } from '../lib/cache/persistentCache';
 import { clearWidgetSnapshot } from '../lib/widgetSnapshot';
 import { hasSignedInBefore, markSignedIn } from '../lib/deviceHistory';
 import { clearDraft, claimDraft } from '../lib/onboardingDraft';
+import { clearPlanDraft } from '../lib/plan/planDraft';
 
 const LAST_KNOWN_ONBOARDING_KEY = (userId: string) => `@stashai:last_known_onboarding:${userId}`;
 
@@ -124,7 +125,12 @@ function useProtectedRoute(
             return;
         }
 
-        if (user && hasCompletedOnboarding === null) return; // Wait until profile loads to route
+        // An anonymous session (created by the plan flow's statement scan) is
+        // NOT a logged-in user: it has no profile and must stay on the
+        // onboarding screen until a real account is created.
+        const isAnonymousUser = user?.is_anonymous === true;
+
+        if (user && !isAnonymousUser && hasCompletedOnboarding === null) return; // Wait until profile loads to route
 
         const inAuthGroup = segments[0] === '(auth)';
         const inOnboarding = (segments as string[])[1] === 'onboarding';
@@ -136,7 +142,7 @@ function useProtectedRoute(
             if (anonLanding === null) return;
             router.replace(anonLanding);
         } else if (user) {
-            if (hasCompletedOnboarding === false) {
+            if (hasCompletedOnboarding === false || isAnonymousUser) {
                 // Not completed, force them to onboarding page
                 if (!inAuthGroup || !inOnboarding) {
                     router.replace('/(auth)/onboarding');
@@ -327,8 +333,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 // has a 7-day cooldown a stray call would burn). completed
                 // unknown (timeout) → touch nothing; never destroy data on a
                 // flaky network.
-                if (completed === true) {
+                // An anonymous session (statement scan, pre-signup) owns no
+                // draft: claiming would attach the answers to a throwaway id,
+                // clearing would destroy them.
+                if (nextUser.is_anonymous === true) {
+                    /* leave the draft exactly where it is */
+                } else if (completed === true) {
                     void clearDraft();
+                    // A leftover plan draft must never survive into another
+                    // account on this device.
+                    void clearPlanDraft();
                 } else {
                     void claimDraft(nextUser.id);
                 }
@@ -425,7 +439,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 // signups were missing from analytics and the activation funnel.
                 // Fire it once here for genuinely new OAuth users; idempotent via
                 // the install guard, so it can't double-count the email path.
-                if (_event === 'SIGNED_IN' && session?.user) {
+                if (_event === 'SIGNED_IN' && session?.user && session.user.is_anonymous !== true) {
                     void trackSignUpIfNew(session.user);
                     // Durable device flag: future session-less launches go to
                     // login, not back into the onboarding questionnaire.
@@ -627,6 +641,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // Drop any onboarding draft so the next person on this device never
         // inherits this account's half-typed answers.
         clearDraft().catch(() => {});
+        clearPlanDraft().catch(() => {});
         await logOutRevenueCat();
         await supabase.auth.signOut();
     }, []);

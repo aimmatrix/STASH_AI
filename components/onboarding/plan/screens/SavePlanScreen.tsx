@@ -53,6 +53,9 @@ export interface SavePlanScreenProps {
     /** Email sign-up is out and we are waiting on the confirmation link. */
     awaitingConfirm: boolean;
     onAwaitingConfirmChange: (awaiting: boolean) => void;
+    /** Address a pending confirmation was sent to; seeds the field after an app kill. */
+    signupEmail: string;
+    onSignupEmailChange: (email: string) => void;
     /** The flow is calling savePlan right now. */
     saving: boolean;
     /** savePlan failed after the account landed — the draft is retained. */
@@ -77,6 +80,8 @@ export function SavePlanScreen({
     signedInEmail,
     awaitingConfirm,
     onAwaitingConfirmChange,
+    signupEmail,
+    onSignupEmailChange,
     saving,
     saveFailed,
     onRetrySave,
@@ -92,7 +97,9 @@ export function SavePlanScreen({
     const [eligible, setEligible] = useState<'yes' | 'no' | null>(null);
     const [consent, setConsent] = useState(false);
     const [showEmailForm, setShowEmailForm] = useState(false);
-    const [email, setEmail] = useState('');
+    // Seeded from the draft: the confirm card and Resend must still work after
+    // the app was killed while waiting for the email link.
+    const [email, setEmail] = useState(signupEmail);
     const [password, setPassword] = useState('');
     const [busy, setBusy] = useState<null | 'email' | 'apple' | 'google'>(null);
     const [error, setError] = useState<string | null>(null);
@@ -136,6 +143,7 @@ export function SavePlanScreen({
             // Supabase "Confirm email" is ON in production: signUp creates the
             // user but returns NO session until the link is tapped. Show the
             // confirm card and let the deep link bring them back.
+            onSignupEmailChange(email.trim());
             onAwaitingConfirmChange(true);
         } finally {
             setBusy(null);

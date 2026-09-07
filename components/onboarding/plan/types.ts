@@ -59,6 +59,8 @@ export interface PlanDraft {
     statement: { fileName: string; addedCount: number } | null;
     /** Email sign-up left the app waiting for the confirmation link. */
     signupAwaitingConfirm: boolean;
+    /** Address the confirmation link was sent to, so a kill/resume can resend. '' = none. */
+    signupEmail: string;
     updatedAt: string; // ISO timestamp
 }
 

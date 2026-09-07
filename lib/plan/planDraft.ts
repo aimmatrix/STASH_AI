@@ -36,6 +36,7 @@ export function emptyDraft(defaults: {
         paymentsMode: null,
         statement: null,
         signupAwaitingConfirm: false,
+        signupEmail: '',
         updatedAt: new Date().toISOString(),
     };
 }

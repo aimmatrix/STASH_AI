@@ -41,7 +41,6 @@ import {
     computePlan,
     daysBetweenIso,
     formatDayMonth,
-    periodLabel,
     targetEndDate,
     todayIso,
 } from '../../../lib/plan/planMath';
@@ -112,6 +111,9 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
             const stored = await readPlanDraft().catch(() => null);
             if (!alive) return;
             if (stored) { setDraft(stored); return; }
+            // A fresh draft IS the start of the flow. Fired once (a resumed
+            // draft has already counted) so the activation funnel has a top.
+            try { Analytics.onboardingStarted(); } catch { /* best-effort */ }
             // Same device-locale detection the existing onboarding uses, so a
             // student who has seen either flow gets the same defaults.
             const currency = detectDefaultCurrency();
@@ -239,9 +241,6 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
             setSheet(null);
             const code = error instanceof StatementScanError ? error.code : 'unknown';
             switch (code) {
-                case 'empty':
-                    setStatementState('empty');
-                    break;
                 case 'pro_required':
                     // The first scan is free; later ones sit behind Pro.
                     openGlobalPaywall('scoreBreakdown');
@@ -298,6 +297,9 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
 
     const runSave = useCallback(async (userId: string) => {
         if (!draft || saving) return;
+        // Latch here, not at the call site: an early return on `saving` would
+        // otherwise switch auto-save off for good.
+        saveAttempted.current = true;
         setSaving(true);
         setSaveFailed(false);
         try {
@@ -323,7 +325,6 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
         // A signed-in user presses the button themselves; only the just-signed-up
         // path saves automatically.
         if (!draft.signupAwaitingConfirm && !pendingAutoSave.current) return;
-        saveAttempted.current = true;
         void runSave(userId);
     }, [draft, userId, isAnonymous, runSave]);
 
@@ -354,7 +355,11 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
 
     const balanceLabel = balance === null ? NO_VALUE : formatMoney(balance, draft.currencySymbol);
     const weeklyLabel = formatMoney(result.weekly, draft.currencySymbol);
-    const period = periodLabel(result);
+    // Whole weeks read as weeks, anything else as days — translated here, not in the maths.
+    const period =
+        result.days > 0 && result.days % 7 === 0
+            ? tf(result.days === 7 ? '{count} week' : '{count} weeks', { '{count}': String(result.days / 7) })
+            : tf(result.days === 1 ? '{count} day' : '{count} days', { '{count}': String(result.days) });
 
     // "After the £680 in payments you added." / "You said nothing needs paying
     // before 5 October." / "Before any rent or bills — add them for a truer
@@ -462,7 +467,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                             if (!draft.payments.length) return;
                             patch({ paymentsMode: 'added', screen: 'reveal' });
                         }}
-                        onNothingDue={() => patch({ paymentsMode: 'none', payments: [], screen: 'reveal' })}
+                        onNothingDue={() => patch({ paymentsMode: 'none', screen: 'reveal' })}
                         onAddLater={() => patch({ paymentsMode: 'later', screen: 'reveal' })}
                         busyMessage={scanBusyMessage}
                         onBack={() => goTo('date')}
@@ -498,8 +503,10 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                     onAwaitingConfirmChange={(awaiting) => patch({ signupAwaitingConfirm: awaiting })}
                     saving={saving}
                     saveFailed={saveFailed}
-                    onRetrySave={() => { if (userId) void runSave(userId); }}
-                    onSaveDirect={() => { if (userId) void runSave(userId); }}
+                    signupEmail={draft.signupEmail}
+                    onSignupEmailChange={(value) => patch({ signupEmail: value })}
+                    onRetrySave={() => { if (userId && !isAnonymous) void runSave(userId); }}
+                    onSaveDirect={() => { if (userId && !isAnonymous) void runSave(userId); }}
                     onBeforeAuth={handleBeforeAuth}
                     onBack={() => goTo('reveal')}
                     onViewPlan={() => goTo('reveal')}

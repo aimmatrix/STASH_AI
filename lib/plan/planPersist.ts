@@ -10,6 +10,7 @@
  * double a wallet or duplicate a bill.
  */
 
+import { parseMoneyInput } from '../parseMoneyInput';
 import { supabase } from '../supabase';
 import type { PlanDraft } from '../../components/onboarding/plan/types';
 import { daysBetweenIso } from './planMath';
@@ -23,7 +24,10 @@ export async function savePlan(
 ): Promise<void> {
     try {
         const { today } = opts;
-        const balance = parseFloat(draft.balanceText) || 0;
+        // Locale-aware: "1.234,56" is 1234.56, not 1. An unparseable non-empty
+        // balance means the draft is corrupt — never flush a guessed wallet.
+        const balance = draft.balanceText.trim() === '' ? 0 : parseMoneyInput(draft.balanceText);
+        if (Number.isNaN(balance)) throw new Error('plan_save_failed');
         const days = Math.max(1, daysBetweenIso(today, draft.endDate));
 
         // ── Double-flush guard ────────────────────────────────────────────

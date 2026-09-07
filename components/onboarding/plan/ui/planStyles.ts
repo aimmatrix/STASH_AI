@@ -20,7 +20,7 @@ import {
     text as textToken,
     type as typeToken,
 } from '../../../../constants/designTokens';
-import { AMBER_LINE, AMBER_TEXT } from './Alert';
+import { AMBER_LINE, AMBER_TEXT, DANGER_TEXT } from './Alert';
 
 export const planStyles = StyleSheet.create({
     /* ---------------------------------------------------------- structure */
@@ -47,7 +47,7 @@ export const planStyles = StyleSheet.create({
     labelMuted: { ...typeToken.label, color: textToken.muted },
     labelAccent: { ...typeToken.label, color: accent.light, fontWeight: '600' },
     labelAmber: { ...typeToken.label, color: AMBER_TEXT },
-    labelDanger: { ...typeToken.label, color: '#f87171' },
+    labelDanger: { ...typeToken.label, color: DANGER_TEXT },
     meta: { ...typeToken.meta, color: textToken.muted },
     center: { textAlign: 'center' },
 
