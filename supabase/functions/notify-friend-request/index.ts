@@ -1,12 +1,15 @@
 // supabase/functions/notify-friend-request/index.ts
 //
-// Sends a push notification to the recipient of a friend_requests row.
-// Called by the client immediately after `send_friend_request` returns ok.
-// Idempotent for a given request_id: only notifies if the row is still
-// `pending` and the caller is the sender.
+// Notifies the recipient of a friend_requests row — push first, email only if
+// push did not land. Called by the client immediately after
+// `send_friend_request` returns ok. Idempotent for a given request_id: only
+// notifies if the row is still `pending` and the caller is the sender, and the
+// email arm dedupes on the request id as well.
 
+import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { AuthError, authErrorResponse, requireAuthenticatedUser } from '../_shared/auth.ts';
 import { sendPushAndReconcile } from '../_shared/expoPush.ts';
+import { sendRawProductEmail } from '../_shared/email.ts';
 
 const ALLOWED_ORIGINS = [
     'https://stashai.co.uk',
@@ -32,6 +35,72 @@ const json = (body: unknown, status = 200, req?: Request) =>
 
 interface NotifyPayload {
     request_id: string;
+}
+
+/**
+ * Sends the friend-request notification by email. Returns why it did not send
+ * rather than throwing: this is a best-effort second channel, and a mail
+ * failure must never turn a successful friend request into a 500 for the
+ * sender's client.
+ *
+ * Classed 'transactional' — a named human asked to connect with this specific
+ * account, which is service correspondence, not a campaign, and it carries no
+ * unsubscribe footer claiming otherwise. It is still skipped for anyone who
+ * has explicitly switched email off: that flag is the only "do not email me"
+ * signal the schema has, and honouring it costs one notification while
+ * ignoring it costs sender reputation we are still rebuilding.
+ */
+async function emailFriendRequest(
+    serviceClient: SupabaseClient,
+    recipientId: string,
+    senderName: string,
+    requestId: string,
+): Promise<string> {
+    try {
+        const { data: prefs } = await serviceClient
+            .from('user_notification_prefs')
+            .select('notify_lifecycle_email')
+            .eq('user_id', recipientId)
+            .maybeSingle();
+        // No row means defaults apply, and the column default is true.
+        if (prefs && prefs.notify_lifecycle_email === false) return 'opted_out';
+
+        const { data: userData, error: userErr } = await serviceClient.auth.admin.getUserById(recipientId);
+        if (userErr || !userData?.user?.email) return 'no_email';
+
+        const { data: recipientProfile } = await serviceClient
+            .from('profiles')
+            .select('nickname, full_name')
+            .eq('id', recipientId)
+            .maybeSingle();
+
+        const name = (recipientProfile?.nickname ?? '').trim()
+            || (recipientProfile?.full_name ?? '').trim().split(/\s+/)[0]
+            || null;
+        const hi = name ? `Hi ${name},` : 'Hi there,';
+
+        return await sendRawProductEmail({
+            supabase: serviceClient,
+            userId: recipientId,
+            email: userData.user.email,
+            subject: `${senderName} sent you a friend request`,
+            heading: 'You have a friend request.',
+            paragraphs: [
+                `${hi} ${senderName} wants to be friends with you on Stash.`,
+                'Friends can share goals, split bills and run savings challenges together — and see nothing about your balances or transactions unless you choose to share them.',
+            ],
+            cta: 'Open Stash to accept',
+            ctaUrl: 'https://stashai.co.uk',
+            // Keyed on the request id: a retry from the client, or a second
+            // call for the same request, must not send a second email.
+            touchKey: `friend_request:${requestId}`,
+            emailClass: 'transactional',
+            once: true,
+        });
+    } catch (err) {
+        console.error('[notify-friend-request] email fallback failed:', err instanceof Error ? err.message : String(err));
+        return 'error';
+    }
 }
 
 Deno.serve(async (req: Request) => {
@@ -82,7 +151,7 @@ Deno.serve(async (req: Request) => {
             },
         }));
 
-        let sentCount = messages.length;
+        let sentCount = 0;
         if (messages.length > 0) {
             try {
                 const result = await sendPushAndReconcile(serviceClient, messages, 'notify-friend-request');
@@ -96,7 +165,16 @@ Deno.serve(async (req: Request) => {
             }
         }
 
-        return json({ sent: sentCount }, 200, req);
+        // Email fallback — ONLY when push did not land. A recipient with a live
+        // device already has the notification; mailing them as well is two
+        // pings for one event. This covers the case that actually loses the
+        // request: someone who has drifted away from the app, has no token or
+        // only dead ones, and would otherwise never learn a friend asked.
+        const emailed = sentCount === 0
+            ? await emailFriendRequest(serviceClient, request.recipient_id, senderName, request.id)
+            : 'skipped_push_delivered';
+
+        return json({ sent: sentCount, email: emailed }, 200, req);
     } catch (err) {
         if (err instanceof AuthError) return authErrorResponse(err, getCorsHeaders(req));
         console.error('notify-friend-request error:', err);

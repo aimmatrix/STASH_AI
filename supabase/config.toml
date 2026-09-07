@@ -535,3 +535,20 @@ entrypoint = "./functions/plaid-redirect/index.ts"
 enabled = true
 verify_jwt = false
 entrypoint = "./functions/plaid-webhook/index.ts"
+
+# Monthly dormant win-back sender. pg_cron sends the per-function derived cron
+# bearer (NOT a JWT), so verify_jwt MUST stay false or every run 401s — the
+# failure class that silently killed the cron fleet for ~20 days. Declared here
+# so a plain `supabase functions deploy` can never reintroduce the default.
+[functions.winback-monthly]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/winback-monthly/index.ts"
+
+# The landing page for that email's question. Opened from a mail client by a
+# logged-out browser, so there is no JWT to verify; the HMAC signature in the
+# URL is the authentication (same arrangement as lifecycle-unsubscribe).
+[functions.winback-feedback]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/winback-feedback/index.ts"
