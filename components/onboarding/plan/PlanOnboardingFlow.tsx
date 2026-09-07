@@ -489,7 +489,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                     onOpenHow={() => setSheet('how')}
                     onSave={() => goTo('save')}
                     onEditAnswers={() => goTo('money')}
-                    onMoneySupport={() => goTo('payments')}
+                    onMoneySupport={() => router.push('/student-support')}
                 />
             ) : null}
 

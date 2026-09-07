@@ -3,7 +3,6 @@ import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import PlanOnboardingFlow from '../../components/onboarding/plan/PlanOnboardingFlow';
 import { useAuth } from '../../context/AuthContext';
-import { markWelcomeTourPending } from '../../lib/featureTour';
 import { takePendingOnboardingInviteRoute } from '../../lib/inviteRedeem';
 import { markWhatsNewSeen } from '../../lib/whatsNew';
 import { supabase } from '../../lib/supabase';
@@ -14,10 +13,9 @@ const OnboardingScreen = () => {
     const { setHasCompletedOnboarding } = useAuth();
 
     const handleComplete = () => {
-        // Arm the welcome variant of the dashboard feature tour. Fire-and-forget:
-        // the dashboard's tour check runs well after this tiny write lands, and
-        // the fallback (what's-new intro copy) is harmless anyway.
-        void markWelcomeTourPending();
+        // No welcome tour after the weekly-plan onboarding: the design lands the
+        // student on their plan with one action, and introduces features in
+        // context later. (The what's-new stamp below still applies.)
         // Brand-new users meet these features in onboarding + the welcome tour,
         // so don't greet them with "What's New" release notes for the build they
         // just installed. Stamp the current version seen now.
