@@ -125,7 +125,7 @@ function profileEntitlementActive(profile: {
 let _warnedMissingRcKey = false;
 async function revenueCatEntitlementActive(
     userId: string,
-): Promise<{ isPro: boolean; expiresAt: string | null }> {
+): Promise<{ isPro: boolean; expiresAt: string | null; productId: string | null }> {
     const apiKey = Deno.env.get('REVENUECAT_SECRET_API_KEY');
     if (!apiKey) {
         // Surface the misconfig once per instance — without this key the entire
@@ -135,7 +135,7 @@ async function revenueCatEntitlementActive(
             console.warn('[entitlement] REVENUECAT_SECRET_API_KEY is not set — RevenueCat fallback disabled; relying on profiles.is_pro only.');
             _warnedMissingRcKey = true;
         }
-        return { isPro: false, expiresAt: null };
+        return { isPro: false, expiresAt: null, productId: null };
     }
 
     const controller = new AbortController();
@@ -145,10 +145,10 @@ async function revenueCatEntitlementActive(
             `https://api.revenuecat.com/v1/subscribers/${encodeURIComponent(userId)}`,
             { headers: { Authorization: `Bearer ${apiKey}` }, signal: controller.signal },
         );
-        if (!res.ok) return { isPro: false, expiresAt: null };
+        if (!res.ok) return { isPro: false, expiresAt: null, productId: null };
         const body = await res.json();
         const ent = body?.subscriber?.entitlements?.[RC_ENTITLEMENT_ID];
-        if (!ent) return { isPro: false, expiresAt: null };
+        if (!ent) return { isPro: false, expiresAt: null, productId: null };
         // The /subscribers map includes EXPIRED entitlements too, so we must
         // compare dates ourselves to decide "active" (matching the SDK's
         // entitlements.active that the client uses). Both are ISO 8601 strings.
@@ -168,10 +168,11 @@ async function revenueCatEntitlementActive(
         const effectiveEnd = !expiresAt
             ? null
             : (graceAt && new Date(graceAt).getTime() > new Date(expiresAt).getTime() ? graceAt : expiresAt);
-        return { isPro, expiresAt: effectiveEnd };
+        const productId: string | null = typeof ent.product_identifier === 'string' ? ent.product_identifier : null;
+        return { isPro, expiresAt: effectiveEnd, productId };
     } catch {
         // Aborted (timeout) or network/JSON error → defer to the DB verdict.
-        return { isPro: false, expiresAt: null };
+        return { isPro: false, expiresAt: null, productId: null };
     } finally {
         clearTimeout(timer);
     }
@@ -216,12 +217,17 @@ export async function reconcileProEntitlement(
     // already allowed through for this request. supabase-js returns { error }
     // rather than throwing on a DB-level failure, so inspect it explicitly.
     try {
+        // A Lifetime purchase (no expiry, product id carries 'lifetime') is
+        // persisted with its plan marker so the protect triggers and the promo
+        // tooling never turn its NULL period_end back into a dated one.
+        const lifetime = !rc.expiresAt && !!rc.productId && rc.productId.toLowerCase().includes('lifetime');
         const { error } = await serviceClient
             .from('profiles')
             .update({
                 is_pro: true,
                 subscription_status: 'active',
                 subscription_current_period_end: rc.expiresAt,
+                ...(lifetime ? { pro_plan: 'lifetime', subscription_tier: 'pro' } : {}),
             })
             .eq('id', userId);
         if (error) {

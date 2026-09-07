@@ -199,6 +199,15 @@ Deno.serve(async (req) => {
             });
         }
         const subscriberIds = new Set((subRows ?? []).map((r) => r.user_id as string));
+        // Lifetime owners have no recurring row (paid once) — exclude them by
+        // the plan marker. Tolerant of the column not existing yet so a deploy
+        // ahead of the migration only logs.
+        const { data: lifetimeRows, error: lifetimeError } = await serviceClient
+            .from('profiles')
+            .select('id')
+            .eq('pro_plan', 'lifetime');
+        if (lifetimeError) console.warn('[promo-expiry] lifetime lookup failed (continuing):', lifetimeError.message);
+        for (const r of lifetimeRows ?? []) subscriberIds.add(r.id as string);
         const beforeCount = recipients.length;
         recipients = recipients.filter((r) => !subscriberIds.has(r.userId));
         excludedSubscribers = beforeCount - recipients.length;

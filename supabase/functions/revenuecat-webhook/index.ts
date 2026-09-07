@@ -46,10 +46,46 @@ function analyticsProps(eventPayload: Record<string, unknown>): Record<string, u
         : (typeof eventPayload.price === 'number' ? eventPayload.price : null);
     if (price != null && Number.isFinite(price)) props.price = price;
     if (typeof eventPayload.currency === 'string') props.currency = eventPayload.currency;
+    const pid = productIdOf(eventPayload);
+    if (pid) props.plan = planFor(pid);
     return props;
 }
 
 const YEARLY_PATTERNS = /(?:\b(?:yearly|annual)\b)|(?:[_.\-:](?:yearly|annual|y|1y|12m))(?:$|[_.\-:])|(?:[_.\-:]?12m(?:$|[_.\-:]))|(?:[_.\-]1?y$)/i;
+
+// One-time Lifetime purchase (Apple non-consumable `stash_ai_pro_lifetime`).
+// Mirrors LIFETIME_PRODUCT_MARKER / detectCycle in lib/subscription.ts.
+const LIFETIME_MARKER = 'lifetime';
+type ProPlan = 'monthly' | 'yearly' | 'student_annual' | 'lifetime';
+
+function isLifetimeProduct(productId: string): boolean {
+    return productId.toLowerCase().includes(LIFETIME_MARKER);
+}
+
+function planFor(productId: string): ProPlan {
+    const id = productId.toLowerCase();
+    if (isLifetimeProduct(id)) return 'lifetime';
+    const yearly = YEARLY_PATTERNS.test(id);
+    if (yearly && id.includes('student')) return 'student_annual';
+    return yearly ? 'yearly' : 'monthly';
+}
+
+function productIdOf(eventPayload: Record<string, unknown>): string {
+    return typeof eventPayload.product_id === 'string' ? eventPayload.product_id : '';
+}
+
+/** Remove the tracked "Stash AI Pro" recurring rows — a Lifetime owner pays nothing monthly. */
+async function clearStashProRecurringRows(supabase: SupabaseClient, userId: string): Promise<void> {
+    await supabase.from('recurring_payments')
+        .delete()
+        .eq('user_id', userId)
+        .eq('name', 'Stash AI Pro')
+        .eq('source', 'stash_pro');
+    await supabase.from('subscriptions')
+        .update({ is_active: false })
+        .eq('user_id', userId)
+        .eq('merchant', 'Stash AI Pro');
+}
 
 async function applyActiveEntitlement(
     supabase: SupabaseClient,
@@ -59,16 +95,31 @@ async function applyActiveEntitlement(
     const expiresAt = typeof eventPayload.expiration_at_ms === 'number'
         ? new Date(eventPayload.expiration_at_ms).toISOString()
         : null;
+    const productId = productIdOf(eventPayload);
+    const plan = planFor(productId);
+
+    if (plan === 'lifetime') {
+        // Paid once, never expires: period_end stays NULL (the `_shared/auth.ts`
+        // gate and the protect triggers treat NULL + pro_plan='lifetime' as
+        // permanent), and there is no recurring bill to bookkeep — an earlier
+        // monthly/annual row would otherwise keep charging safe-to-spend.
+        await supabase.from('profiles').update({
+            is_pro: true,
+            subscription_status: 'active',
+            subscription_current_period_end: null,
+            subscription_tier: 'pro',
+            pro_plan: 'lifetime',
+        }).eq('id', userId);
+        await clearStashProRecurringRows(supabase, userId);
+        return;
+    }
 
     await supabase.from('profiles').update({
         is_pro: true,
         subscription_status: 'active',
         subscription_current_period_end: expiresAt,
+        pro_plan: plan,
     }).eq('id', userId);
-
-    const productId: string = typeof eventPayload.product_id === 'string'
-        ? eventPayload.product_id
-        : '';
     const isAnnual = YEARLY_PATTERNS.test(productId);
     const frequency = isAnnual ? 'yearly' : 'monthly';
 
@@ -117,7 +168,7 @@ async function fireSubscriptionAnalytics(
 ): Promise<void> {
     const props = analyticsProps(eventPayload);
 
-    if (eventType === 'INITIAL_PURCHASE') {
+    if (eventType === 'INITIAL_PURCHASE' || eventType === 'NON_RENEWING_PURCHASE') {
         // A trial signup and a straight paid purchase both arrive as
         // INITIAL_PURCHASE — period_type is RC's only signal distinguishing
         // them. Fire both events for a trial signup: trial_started lets the
@@ -206,10 +257,13 @@ Deno.serve(async (req) => {
         return new Response('Missing fields', { status: 400 });
     }
 
+    // NON_RENEWING_PURCHASE is what RevenueCat sends for a non-consumable
+    // (the Lifetime plan). It carries no expiration_at_ms.
     const activeEvents = [
         'INITIAL_PURCHASE', 'RENEWAL', 'PRODUCT_CHANGE',
-        'UNCANCELLATION',
+        'UNCANCELLATION', 'NON_RENEWING_PURCHASE',
     ];
+    const lifetimeProduct = isLifetimeProduct(productIdOf(eventPayload));
 
     const expiresAt = typeof eventPayload.expiration_at_ms === 'number'
         ? new Date(eventPayload.expiration_at_ms).toISOString()
@@ -241,20 +295,27 @@ Deno.serve(async (req) => {
             // Only the first purchase warrants a thank-you. RENEWAL,
             // PRODUCT_CHANGE and UNCANCELLATION must stay silent — a monthly
             // "thanks for subscribing" is an unsubscribe generator.
-            if (eventType === 'INITIAL_PURCHASE') {
+            if (eventType === 'INITIAL_PURCHASE' || eventType === 'NON_RENEWING_PURCHASE') {
                 await sendSubscriptionEmail(supabase, userId, 'pro_thanks', expiresAt);
             }
         }
 
     } else if (eventType === 'CANCELLATION') {
         if (isSupabaseUserId(userId)) {
+            // A refunded Lifetime purchase arrives here with no expiry: access
+            // ends now, and the "your subscription was cancelled" mail does not
+            // fit a one-time purchase (Apple sends the refund confirmation).
             await supabase.from('profiles').update({
                 is_pro: accessStillActive,
                 subscription_status: accessStillActive ? 'active' : 'inactive',
                 subscription_current_period_end: expiresAt,
+                ...(accessStillActive ? {} : { pro_plan: null }),
             }).eq('id', userId);
-
-            await sendSubscriptionEmail(supabase, userId, 'subscription_cancelled', expiresAt);
+            if (lifetimeProduct) {
+                await clearStashProRecurringRows(supabase, userId);
+            } else {
+                await sendSubscriptionEmail(supabase, userId, 'subscription_cancelled', expiresAt);
+            }
         }
 
     } else if (eventType === 'BILLING_ISSUE') {
@@ -273,6 +334,7 @@ Deno.serve(async (req) => {
                 is_pro: false,
                 subscription_status: 'inactive',
                 subscription_current_period_end: expiresAt,
+                pro_plan: null,
             }).eq('id', userId);
 
             await supabase.from('recurring_payments')

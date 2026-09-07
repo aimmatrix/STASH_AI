@@ -1382,6 +1382,8 @@ Deno.serve(async (req: Request) => {
                 [
                     { bucket: 'ai:statement:min', limit: 6, windowSecs: 60 },
                     { bucket: 'ai:statement:hour', limit: 60, windowSecs: 3600 },
+                    // Fair-use ceiling per rolling 30 days (see gemini-proxy).
+                    { bucket: 'ai:statement:month', limit: 100, windowSecs: 30 * 24 * 3600 },
                 ],
                 getCorsHeaders(req),
             );

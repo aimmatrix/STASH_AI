@@ -437,6 +437,13 @@ Deno.serve(async (req: Request) => {
             [
                 { bucket: 'ai:gemini:min', limit: 30, windowSecs: 60 },
                 { bucket: 'ai:gemini:hour', limit: 400, windowSecs: 3600 },
+                // Fair-use ceiling per rolling 30 days. The burst buckets bound
+                // how FAST; this bounds how MUCH one account can spend on the
+                // provider key, which a one-time Lifetime purchase can never be
+                // repriced against. ~40x a typical active month. Needs
+                // rate_limit_hit's 31-day retention (migration 20260907160000);
+                // before it, this bucket silently resets after an hour.
+                { bucket: 'ai:gemini:month', limit: 2500, windowSecs: 30 * 24 * 3600 },
                 ...(action === 'scan_transactions' || action === 'scan_receipt_items'
                     ? [{ bucket: 'ai:gemini:vision:min', limit: 10, windowSecs: 60 }]
                     : []),

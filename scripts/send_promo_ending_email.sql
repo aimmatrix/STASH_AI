@@ -118,6 +118,7 @@ with recipients as (
           where rp.user_id = p.id
             and rp.source = 'stash_pro'
       )
+      and coalesce(p.pro_plan, '') <> 'lifetime'          -- paid once, no recurring row
       and not exists (                                  -- already mailed on an earlier run
           select 1 from public.lifecycle_messages lm
           where lm.user_id = p.id
@@ -134,8 +135,9 @@ cohort as (
         p.is_pro is not true                                   as lost_access,
         exists (select 1 from public.email_suppressions es
                 where es.email = lower(u.email))               as suppressed,
-        exists (select 1 from public.recurring_payments rp
-                where rp.user_id = p.id and rp.source = 'stash_pro') as rc_payer,
+        (exists (select 1 from public.recurring_payments rp
+                 where rp.user_id = p.id and rp.source = 'stash_pro')
+         or coalesce(p.pro_plan, '') = 'lifetime')             as rc_payer,
         exists (select 1 from public.lifecycle_messages lm
                 where lm.user_id = p.id
                   and lm.touch_key = 'email:promo_ending'
@@ -200,6 +202,7 @@ begin
               where rp.user_id = p.id
                 and rp.source = 'stash_pro'
           )
+          and coalesce(p.pro_plan, '') <> 'lifetime'      -- paid once, no recurring row
           and not exists (                                  -- already mailed on an earlier run
               select 1 from public.lifecycle_messages lm
               where lm.user_id = p.id
