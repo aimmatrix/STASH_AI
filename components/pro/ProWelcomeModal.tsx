@@ -48,6 +48,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
 import { translateUiString } from '../../lib/i18n/translationStore';
+import type { ProWelcomePlan } from '../../lib/proWelcome';
 import { getProFeatures } from '../../lib/proFeatures';
 
 /* ---------------------------------------------------------------- palette */
@@ -238,6 +239,7 @@ export function ProWelcomeModal({
     firstName,
     avatarUrl,
     initial,
+    plan,
     onExplore,
     onDismiss,
 }: {
@@ -247,6 +249,12 @@ export function ProWelcomeModal({
     avatarUrl: string | null;
     /** Uppercased first letter for the coin fallback. Null → the "S" brand mark. */
     initial: string | null;
+    /**
+     * Which Pro product was bought, when it is known. Only the sub-line reads
+     * it: the one-time Lifetime plan gets "yours for good" instead of copy that
+     * implies something to renew. Undefined → the standard celebration.
+     */
+    plan?: ProWelcomePlan;
     /** Fired when the user opens the features sheet (counts as "acted"). */
     onExplore?: () => void;
     /** Fired once the dismiss animation has finished. */
@@ -538,7 +546,11 @@ export function ProWelcomeModal({
                             {headline}
                         </Animated.Text>
                         <Animated.View style={subStyle}>
-                            <Text style={styles.sub}>Your personal AI financial team is ready.</Text>
+                            <Text style={styles.sub}>
+                                {plan === 'lifetime'
+                                    ? translateUiString('Stash Pro is yours for good. Nothing renews.')
+                                    : 'Your personal AI financial team is ready.'}
+                            </Text>
                         </Animated.View>
                     </View>
 

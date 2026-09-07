@@ -169,6 +169,7 @@ export function ProWelcomeHost({ enabled }: { enabled: boolean }) {
             firstName={firstName}
             avatarUrl={avatarUrl}
             initial={seed ? seed.charAt(0).toUpperCase() : null}
+            plan={pending?.plan}
             onDismiss={handleDismiss}
         />
     );

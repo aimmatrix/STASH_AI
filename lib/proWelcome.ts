@@ -28,10 +28,18 @@ import { hasSeenNudge, markNudgeSeen, NUDGE_KEYS, type NudgeReason } from './fea
 
 export type ProWelcomeTrigger = 'purchase' | 'backfill';
 
+/**
+ * Which Pro product was bought. Only the celebration COPY reads this — the
+ * one-time Lifetime plan must never be congratulated with renewal or trial
+ * wording. Absent on the backfill path, where nothing knows what was bought.
+ */
+export type ProWelcomePlan = 'monthly' | 'annual' | 'student_annual' | 'lifetime';
+
 export type ProWelcomePayload = {
     trigger: ProWelcomeTrigger;
     /** RevenueCat offering identifier, for funnel parity with paywall events. */
     arm?: string | null;
+    plan?: ProWelcomePlan;
 };
 
 const LOCAL_SEEN_PREFIX = '@stashai:pro_welcome_seen';

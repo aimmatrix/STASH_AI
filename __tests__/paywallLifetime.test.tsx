@@ -1,0 +1,173 @@
+import React from 'react';
+import { render, waitFor } from '@testing-library/react-native';
+
+// The Lifetime plan is a one-time non-consumable. This suite locks the three
+// things a store reviewer and a buyer both care about: it is the preselected
+// plan, its copy never implies a subscription, and the Apple 3.1.2 disclosure
+// swaps the auto-renew paragraph for the one-time one.
+
+jest.mock('expo-linear-gradient', () => {
+    const { View } = require('react-native');
+    return { LinearGradient: View };
+});
+
+jest.mock('lucide-react-native', () => {
+    const { View } = require('react-native');
+    return { Crown: View, X: View };
+});
+
+jest.mock('react-native-safe-area-context', () => ({
+    useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+}));
+
+jest.mock('react-native-purchases', () => ({
+    PACKAGE_TYPE: {
+        MONTHLY: 'MONTHLY',
+        ANNUAL: 'ANNUAL',
+        LIFETIME: 'LIFETIME',
+        CUSTOM: 'CUSTOM',
+    },
+}));
+
+const mockGetCurrentOffering = jest.fn();
+jest.mock('../lib/subscription', () => ({
+    getCurrentOffering: (...args: unknown[]) => mockGetCurrentOffering(...args),
+    hasEverSubscribed: jest.fn().mockResolvedValue(false),
+    isExpoGo: false,
+    isFamilyPackage: (pkg: any) =>
+        String(pkg?.product?.identifier ?? '').toLowerCase().includes('family'),
+    isLifetimePackage: (pkg: any) =>
+        String(pkg?.product?.identifier ?? '').toLowerCase().includes('lifetime') ||
+        String(pkg?.identifier ?? '').toLowerCase().includes('lifetime'),
+    purchasePackage: jest.fn(),
+    restorePurchases: jest.fn(),
+}));
+
+jest.mock('../lib/analytics', () => ({
+    Analytics: {
+        paywallViewed: jest.fn(),
+        subscriptionStarted: jest.fn(),
+        freeTrialStarted: jest.fn(),
+    },
+}));
+
+jest.mock('../lib/notificationService', () => ({
+    scheduleTrialEndingReminder: jest.fn(),
+}));
+
+jest.mock('../lib/proWelcome', () => ({ emitProWelcome: jest.fn() }));
+
+import { ProPaywallModal } from '../components/ProPaywallModal';
+import { Analytics } from '../lib/analytics';
+
+const monthly = {
+    identifier: '$rc_monthly',
+    packageType: 'MONTHLY',
+    product: {
+        identifier: 'stash_ai_pro_monthly',
+        price: 6.99,
+        priceString: '£6.99',
+        currencyCode: 'GBP',
+        subscriptionPeriod: 'P1M',
+        introPrice: { price: 0, periodNumberOfUnits: 7, periodUnit: 'DAY' },
+    },
+};
+
+const lifetime = {
+    identifier: '$rc_lifetime',
+    packageType: 'LIFETIME',
+    product: {
+        identifier: 'stash_ai_pro_lifetime',
+        price: 39.99,
+        priceString: '£39.99',
+        currencyCode: 'GBP',
+        subscriptionPeriod: null,
+        introPrice: null,
+    },
+};
+
+function offering(metadata: Record<string, unknown> = {}) {
+    return {
+        identifier: 'default',
+        metadata,
+        availablePackages: [monthly, lifetime],
+    };
+}
+
+function renderPaywall() {
+    return render(<ProPaywallModal visible onClose={() => {}} trigger="upgrade" />);
+}
+
+describe('ProPaywallModal — Lifetime plan', () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        mockGetCurrentOffering.mockResolvedValue(offering());
+    });
+
+    it('preselects Lifetime and reports it to analytics', async () => {
+        renderPaywall();
+        await waitFor(() => {
+            expect(Analytics.paywallViewed).toHaveBeenCalledWith(
+                expect.objectContaining({ default_package: 'lifetime' }),
+            );
+        });
+    });
+
+    it('prices the card as a one-off, never per month', async () => {
+        const { findAllByText, findByText, queryByText } = renderPaywall();
+        // Once on the card, once in the disclosure.
+        expect(await findAllByText('£39.99 once')).toHaveLength(2);
+        expect(await findByText('Pay once')).toBeTruthy();
+        expect(await findByText('one-time')).toBeTruthy();
+        // The bare price would read as a recurring amount next to "/ month".
+        expect(queryByText('£39.99')).toBeNull();
+        expect(queryByText('/ month')).toBeTruthy(); // the monthly card still says it
+    });
+
+    it('shows the payback line against the monthly price', async () => {
+        const { findByText } = renderPaywall();
+        // £39.99 one-off / £6.99 a month = 5.7 → 6 whole months.
+        expect(await findByText('Pays for itself in 6 months')).toBeTruthy();
+    });
+
+    it('uses the one-time CTA with no trial copy', async () => {
+        const { findByText, queryByText } = renderPaywall();
+        expect(await findByText('Get Lifetime — Pay Once')).toBeTruthy();
+        // A non-consumable has no introductory offer, so the CTA must never
+        // become the trial button (the monthly card keeps its own trial line).
+        expect(queryByText(/Start \d+-Day Free Trial/)).toBeNull();
+        expect(queryByText('Subscribe Monthly')).toBeNull();
+    });
+
+    it('swaps the auto-renew disclosure for the one-time one', async () => {
+        const { findByText, queryByText } = renderPaywall();
+        expect(await findByText('Stash Pro — Lifetime (one-time purchase)')).toBeTruthy();
+        expect(queryByText(/automatically renews/i)).toBeNull();
+        expect(queryByText('Cancel anytime · No commitment')).toBeNull();
+        expect(
+            await findByText(/This is a one-time purchase, not a subscription/),
+        ).toBeTruthy();
+    });
+
+    it('badges the founding price while the deadline is in the future', async () => {
+        const future = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+        mockGetCurrentOffering.mockResolvedValue(offering({ founding_ends_at: future.toISOString() }));
+        const { findByText, queryByText } = renderPaywall();
+        expect(await findByText('Founding price')).toBeTruthy();
+        expect(queryByText('Pay once')).toBeNull();
+        const label = future.toLocaleDateString(undefined, {
+            day: 'numeric',
+            month: 'short',
+            year: 'numeric',
+        });
+        expect(await findByText(`Founding price until ${label}`)).toBeTruthy();
+    });
+
+    it('ignores a founding deadline that has already passed', async () => {
+        const past = new Date(Date.now() - 24 * 60 * 60 * 1000);
+        mockGetCurrentOffering.mockResolvedValue(offering({ founding_ends_at: past.toISOString() }));
+        const { findByText, queryByText } = renderPaywall();
+        expect(await findByText('Pay once')).toBeTruthy();
+        expect(queryByText('Founding price')).toBeNull();
+    });
+});

@@ -128,6 +128,12 @@ export function screen(
 
 // ─── Pre-defined events ───────────────────────────────────────────────────────
 
+/**
+ * Which Pro product the user bought. 'student_annual' is the discounted annual;
+ * 'lifetime' is the one-time non-consumable, which never renews.
+ */
+export type ProPlan = 'monthly' | 'annual' | 'student_annual' | 'lifetime';
+
 export const Analytics = {
   // Auth
   signUp: () => track('sign_up'),
@@ -481,7 +487,7 @@ export const Analytics = {
     trigger?: string;
     arm?: string;
     has_student_package?: boolean;
-    default_package?: 'student' | 'annual' | 'monthly' | 'other';
+    default_package?: 'student' | 'annual' | 'monthly' | 'lifetime' | 'other';
   }) =>
     track('paywall_viewed', props),
   // `gated_feature` (not `feature`) — every event's `feature` prop is reserved
@@ -494,18 +500,26 @@ export const Analytics = {
   // `trial_length` (days) is captured alongside `arm` so the 3-vs-7-day trial
   // A/B (RevenueCat-side) is sliceable directly in PostHog by realised trial
   // length, not just by offering id. Added 2026-06-29.
-  subscriptionStarted: (props: { product_id: string; price: number; currency?: string; arm?: string; trigger?: string; trial_length?: number }) => {
+  // `plan` (2026-09-07) names the product family that was bought — the store
+  // product id already says it, but only after a join against App Store Connect.
+  // 'lifetime' is the one-time non-consumable, which is NOT a subscription.
+  subscriptionStarted: (props: { product_id: string; price: number; currency?: string; arm?: string; trigger?: string; trial_length?: number; plan?: ProPlan }) => {
     track('subscription_started', {
       product_id: props.product_id,
       arm: props.arm ?? null,
       trigger: props.trigger ?? null,
       trial_length: props.trial_length ?? null,
+      plan: props.plan ?? null,
     });
     // AppsFlyer is the one destination that DOES get the price: ROAS is the
     // whole point of attribution, and af_revenue has nowhere else to come
     // from. It stays out of PostHog (see the comment above) — RevenueCat
     // remains the revenue source of truth for reporting either way.
-    logAppsFlyerEvent('af_subscribe', {
+    //
+    // Lifetime is a one-time purchase: af_subscribe would have every channel
+    // model a renewal that can never happen, so it maps to af_purchase, the
+    // standard one-off revenue event Meta/TikTok/Google already understand.
+    logAppsFlyerEvent(props.plan === 'lifetime' ? 'af_purchase' : 'af_subscribe', {
       af_revenue: props.price,
       af_currency: props.currency ?? null,
       af_content_id: props.product_id,

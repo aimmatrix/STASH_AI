@@ -1,70 +1,46 @@
 import React from 'react';
-import { Alert } from 'react-native';
 import { render, waitFor } from '@testing-library/react-native';
+
+const mockReplace = jest.fn();
+const mockBack = jest.fn();
 
 jest.mock('expo-router', () => ({
     useRouter: () => ({
         canGoBack: jest.fn(() => true),
-        back: jest.fn(),
-        replace: jest.fn(),
+        back: mockBack,
+        replace: mockReplace,
     }),
 }));
 
-jest.mock('react-native-purchases-ui', () => ({
-    __esModule: true,
-    default: {
-        presentPaywallIfNeeded: jest.fn(() => new Promise(() => {})),
-    },
-    PAYWALL_RESULT: {
-        PURCHASED: 'PURCHASED',
-        RESTORED: 'RESTORED',
-        NOT_PRESENTED: 'NOT_PRESENTED',
-        ERROR: 'ERROR',
-        CANCELLED: 'CANCELLED',
-    },
-}));
-
-jest.mock('react-native-purchases', () => ({
-    __esModule: true,
-    default: { getCustomerInfo: jest.fn() },
+const mockSafeGoBack = jest.fn();
+jest.mock('@/lib/navigation', () => ({
+    safeGoBack: (...args: unknown[]) => mockSafeGoBack(...args),
 }));
 
 jest.mock('@/lib/subscription', () => ({
     ensureStashProSync: jest.fn(),
-    getCurrentOffering: jest.fn().mockResolvedValue({ identifier: 'default', availablePackages: [] }),
     restorePurchases: jest.fn().mockResolvedValue({ success: false, isPro: false }),
 }));
 
-jest.mock('@/lib/analytics', () => ({
-    Analytics: {
-        paywallViewed: jest.fn(),
-        subscriptionStarted: jest.fn(),
-        freeTrialStarted: jest.fn(),
-    },
-}));
-
-jest.mock('@/lib/notificationService', () => ({
-    scheduleTrialEndingReminder: jest.fn(),
-}));
-
-// Without this the real module pulls lib/featureNudges → lib/supabase →
-// expo-secure-store, which blows up under the expo-modules-core jest shim.
-jest.mock('@/lib/proWelcome', () => ({
-    emitProWelcome: jest.fn(),
+const mockOpenPaywall = jest.fn();
+let mockProState = { viewerIsPro: false, proStatusLoading: false };
+jest.mock('@/context/ProStatusContext', () => ({
+    useProStatus: () => ({ ...mockProState, openPaywall: mockOpenPaywall, refreshProStatus: jest.fn() }),
 }));
 
 import UpgradeScreen from '../app/upgrade';
-import RevenueCatUI from 'react-native-purchases-ui';
 
-describe('UpgradeScreen fallback styling', () => {
+// /upgrade no longer presents the RevenueCat-HOSTED paywall (it cannot render
+// the Lifetime product). It hands off to the in-app ProPaywallModal, which is
+// mounted at the root, and then leaves the route.
+describe('UpgradeScreen', () => {
     beforeEach(() => {
         jest.clearAllMocks();
-        (RevenueCatUI.presentPaywallIfNeeded as jest.Mock).mockImplementation(
-            () => new Promise(() => {}),
-        );
+        mockProState = { viewerIsPro: false, proStatusLoading: false };
     });
 
-    it('uses dark fallback surface while paywall is pending', () => {
+    it('uses dark fallback surface while the hand-off runs', () => {
+        mockProState = { viewerIsPro: false, proStatusLoading: true };
         const { getByTestId, getByText } = render(<UpgradeScreen />);
         const container = getByTestId('upgrade-screen');
         const flatStyle = Array.isArray(container.props.style)
@@ -74,22 +50,34 @@ describe('UpgradeScreen fallback styling', () => {
         expect(getByText('Loading upgrade options…')).toBeTruthy();
     });
 
-    it('never exposes raw SDK errors in its alert copy', async () => {
-        const sdkError = 'SKErrorDomain 17: product identifier com.stash.internal';
-        (RevenueCatUI.presentPaywallIfNeeded as jest.Mock).mockRejectedValueOnce(
-            new Error(sdkError),
-        );
-        const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
-
+    it('opens the in-app paywall and leaves the route', async () => {
         render(<UpgradeScreen />);
-
         await waitFor(() => {
-            expect(alertSpy).toHaveBeenCalledWith(
-                'Upgrade unavailable',
-                'We couldn’t load upgrade options. Please try again.',
-                expect.any(Array),
-            );
+            expect(mockOpenPaywall).toHaveBeenCalledWith('upgrade');
         });
-        expect(JSON.stringify(alertSpy.mock.calls)).not.toContain(sdkError);
+        expect(mockSafeGoBack).toHaveBeenCalledWith('/(tabs)');
+        expect(mockReplace).not.toHaveBeenCalled();
+    });
+
+    it('waits for the entitlement read before deciding', () => {
+        mockProState = { viewerIsPro: false, proStatusLoading: true };
+        render(<UpgradeScreen />);
+        expect(mockOpenPaywall).not.toHaveBeenCalled();
+        expect(mockReplace).not.toHaveBeenCalled();
+    });
+
+    it('bounces an existing Pro member straight to the dashboard', async () => {
+        mockProState = { viewerIsPro: true, proStatusLoading: false };
+        render(<UpgradeScreen />);
+        await waitFor(() => {
+            expect(mockReplace).toHaveBeenCalledWith('/(tabs)');
+        });
+        expect(mockOpenPaywall).not.toHaveBeenCalled();
+    });
+
+    it('keeps the restore affordance', () => {
+        mockProState = { viewerIsPro: false, proStatusLoading: true };
+        const { getByLabelText } = render(<UpgradeScreen />);
+        expect(getByLabelText('Restore purchases')).toBeTruthy();
     });
 });

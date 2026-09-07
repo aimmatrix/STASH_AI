@@ -20,7 +20,10 @@
  * NOT HERE: subscription_started. Its AppsFlyer counterpart carries real revenue,
  * which track() never sees (PostHog is deliberately kept price-free — RevenueCat
  * is the revenue source of truth). It is sent explicitly from
- * Analytics.subscriptionStarted instead.
+ * Analytics.subscriptionStarted instead, as `af_subscribe` for the recurring
+ * plans and `af_purchase` for the one-time Lifetime product (2026-09-07) —
+ * a non-consumable has no renewal, so af_subscribe would teach every channel
+ * to model an LTV that never arrives.
  */
 
 type Props = Record<string, unknown> | undefined;

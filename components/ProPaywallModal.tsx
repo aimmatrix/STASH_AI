@@ -6,8 +6,8 @@ import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { PACKAGE_TYPE, PurchasesPackage } from 'react-native-purchases';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { getCurrentOffering, hasEverSubscribed, isExpoGo, isFamilyPackage, purchasePackage, restorePurchases } from '../lib/subscription';
-import { Analytics } from '../lib/analytics';
+import { getCurrentOffering, hasEverSubscribed, isExpoGo, isFamilyPackage, isLifetimePackage, purchasePackage, restorePurchases } from '../lib/subscription';
+import { Analytics, type ProPlan } from '../lib/analytics';
 import { scheduleTrialEndingReminder } from '../lib/notificationService';
 import { LEGAL_URLS } from '../constants/Legal';
 import { getProFeatures } from '../lib/proFeatures';
@@ -45,7 +45,28 @@ function isStudentPackage(pkg: PurchasesPackage | null | undefined): boolean {
 }
 
 /** Which plan the paywall preselected — analytics only. */
-type DefaultPackageKind = 'student' | 'annual' | 'monthly' | 'other';
+type DefaultPackageKind = 'student' | 'annual' | 'monthly' | 'lifetime' | 'other';
+
+/** Which plan a package belongs to, for `subscription_started.plan`. */
+function planFor(pkg: PurchasesPackage | null | undefined): ProPlan | undefined {
+    if (!pkg) return undefined;
+    if (isLifetimePackage(pkg)) return 'lifetime';
+    if (isStudentPackage(pkg)) return 'student_annual';
+    return isAnnualPeriod(pkg) ? 'annual' : 'monthly';
+}
+
+/**
+ * The founding-price deadline, read from the RevenueCat offering metadata key
+ * `founding_ends_at` (ISO string). Prices and dates live in App Store Connect /
+ * RevenueCat, never in this bundle — an app update must never be the thing that
+ * decides what someone pays. Absent, malformed or past → null.
+ */
+function foundingDeadlineFrom(metadata: unknown): Date | null {
+    const raw = (metadata as { founding_ends_at?: unknown } | null | undefined)?.founding_ends_at;
+    if (typeof raw !== 'string' || !raw.trim()) return null;
+    const when = new Date(raw);
+    return Number.isNaN(when.getTime()) ? null : when;
+}
 
 // ─── Component ───────────────────────────────────────────────────────────────
 
@@ -82,6 +103,9 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
     // First-purchase ("welcome") offer gating: only show new-customer framing to
     // users who have never subscribed. null = unknown (don't show yet).
     const [firstTimeBuyer, setFirstTimeBuyer] = useState<boolean | null>(null);
+    // Founding-price deadline for the Lifetime product, from the offering's
+    // `founding_ends_at` metadata. null = no founding window configured.
+    const [foundingEndsAt, setFoundingEndsAt] = useState<Date | null>(null);
     // The RevenueCat offering identifier actually served to this user (the A/B
     // arm, e.g. 'default' vs 'default_redesign'). Captured so paywall_viewed and
     // the conversion events carry it — making the RC paywall experiment
@@ -123,14 +147,18 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
             // packages only. With no Family product configured this filter is a
             // no-op and the selection is byte-for-byte the previous behaviour.
             const individual = pkgs.filter(p => !isFamilyPackage(p));
+            setFoundingEndsAt(foundingDeadlineFrom(offering.metadata));
             // The student plan is never the default either (decision
             // 2026-09-05): it is a real discount for students to pick, not a
             // 40% cut handed to every buyer, and nothing verifies eligibility.
-            // Among the rest, annual-first — RevenueCat's 2026 benchmarks put
-            // yearly renewal at roughly 2x monthly, so preselect best value.
-            const regular = individual.filter(p => !isStudentPackage(p));
+            // Among the rest, LIFETIME first (decision 2026-09-07 — it is the
+            // headline offer and the only one with a founding price), then
+            // annual: RevenueCat's 2026 benchmarks put yearly renewal at
+            // roughly 2x monthly, so the recurring fallback is best-value-first.
+            const regular = individual.filter(p => !isStudentPackage(p) && !isLifetimePackage(p));
             const defaultPkg =
-                regular.find(isAnnualPeriod)
+                individual.find(isLifetimePackage)
+                ?? regular.find(isAnnualPeriod)
                 ?? regular.find(p => p.packageType === PACKAGE_TYPE.MONTHLY)
                 ?? regular[0]
                 ?? individual[0]
@@ -139,13 +167,15 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
             setSelectedPkg(defaultPkg);
             const defaultKind: DefaultPackageKind = !defaultPkg
                 ? 'other'
-                : isStudentPackage(defaultPkg)
-                    ? 'student'
-                    : isAnnualPeriod(defaultPkg)
-                        ? 'annual'
-                        : defaultPkg.packageType === PACKAGE_TYPE.MONTHLY
-                            ? 'monthly'
-                            : 'other';
+                : isLifetimePackage(defaultPkg)
+                    ? 'lifetime'
+                    : isStudentPackage(defaultPkg)
+                        ? 'student'
+                        : isAnnualPeriod(defaultPkg)
+                            ? 'annual'
+                            : defaultPkg.packageType === PACKAGE_TYPE.MONTHLY
+                                ? 'monthly'
+                                : 'other';
             fireViewedOnce(offering.identifier, individual.some(isStudentPackage), defaultKind);
         }).catch(() => {
             setOfferingsError(true);
@@ -156,6 +186,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
     useEffect(() => {
         if (visible) {
             viewedRef.current = false;
+            setFoundingEndsAt(null);
             // Resolve new-customer status for the welcome offer (best-effort).
             setFirstTimeBuyer(null);
             if (isExpoGo) {
@@ -231,7 +262,35 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
     // would fake a "save 64%" badge on the wrong card. With no student product
     // configured `regularIndividual === individualPackages` and every path
     // below behaves exactly as it did before.
-    const regularIndividual = individualPackages.filter(p => !isStudentPackage(p));
+    // ── Lifetime plan partition ──────────────────────────────────────────────
+    // The Lifetime product is a one-time non-consumable that lives on the same
+    // offering. Like the student annual it renders as an individual card, and
+    // like the student annual it must stay OUT of the monthly-vs-annual maths:
+    // a one-off £39.99 against a £6.99 month would fake a savings badge on a
+    // product that has no billing period at all. With no lifetime product
+    // configured every path below is byte-for-byte the previous behaviour.
+    const regularIndividual = individualPackages.filter(p => !isStudentPackage(p) && !isLifetimePackage(p));
+    const lifetimePkg = individualPackages.find(isLifetimePackage) ?? null;
+    const isLifetimeSelected = !!selectedPkg && isLifetimePackage(selectedPkg);
+    const monthlyPkg = regularIndividual.find(p => p.packageType === PACKAGE_TYPE.MONTHLY) ?? null;
+    /** Is the founding price still live? Read at render time, never cached. */
+    const foundingActive = !!foundingEndsAt && foundingEndsAt.getTime() > Date.now();
+    /** "3 Oct 2026" in the device locale. Null when there is no live deadline. */
+    const foundingEndsLabel = (() => {
+        if (!foundingActive || !foundingEndsAt) return null;
+        try {
+            return foundingEndsAt.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+        } catch {
+            return null;
+        }
+    })();
+    /** Whole months of the monthly plan the one-time price is worth. */
+    const lifetimePaybackMonths = (() => {
+        const lifetimePrice = lifetimePkg?.product?.price ?? 0;
+        const monthlyPrice = monthlyPkg?.product?.price ?? 0;
+        if (!(lifetimePrice > 0) || !(monthlyPrice > 0)) return null;
+        return Math.ceil(lifetimePrice / monthlyPrice);
+    })();
     const studentPkg = individualPackages.find(isStudentPackage) ?? null;
     const isStudentSelected = !!selectedPkg && isStudentPackage(selectedPkg);
     /** "≈ £2.50" — the student annual broken down per month. */
@@ -313,6 +372,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
             if (result.userCancelled) return;
             if (result.success && result.isPro) {
                 const arm = armRef.current ?? undefined;
+                const plan = planFor(activePkg);
                 Analytics.subscriptionStarted({
                     product_id: activePkg.product.identifier,
                     price: activePkg.product.price,
@@ -320,8 +380,13 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                     arm,
                     trigger,
                     trial_length: trialDays ?? undefined,
+                    plan,
                 });
-                if (activePkg.product.introPrice?.periodNumberOfUnits) {
+                // A non-consumable can never carry an introPrice, so the guard
+                // below already excludes Lifetime — it is spelled out anyway so
+                // a future store misconfiguration cannot schedule a
+                // "your trial ends" push for a purchase that never expires.
+                if (plan !== 'lifetime' && activePkg.product.introPrice?.periodNumberOfUnits) {
                     Analytics.freeTrialStarted({ arm, trigger, trial_length: trialDays ?? undefined });
                     // Day-2 loss-framed nurture push (growth plan #9). Compute the
                     // trial length so "2 days left" stays accurate for any trial.
@@ -334,7 +399,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                 // presenting a second RN Modal while the paywall is still
                 // animating out drops the presentation on iOS.
                 setTimeout(() => {
-                    void emitProWelcome({ trigger: 'purchase', arm: arm ?? null });
+                    void emitProWelcome({ trigger: 'purchase', arm: arm ?? null, plan });
                 }, PAYWALL_DISMISS_MS);
             } else if (result.error) {
                 Alert.alert('Purchase failed', result.error);
@@ -364,7 +429,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
         }
     };
 
-    const isMonthly = !!selectedPkg && !isAnnualPeriod(selectedPkg);
+    const isMonthly = !!selectedPkg && !isAnnualPeriod(selectedPkg) && !isLifetimeSelected;
     // Convert periodNumberOfUnits to days based on periodUnit
     // periodUnit: 'DAY' | 'WEEK' | 'MONTH' | 'YEAR'
     const introPrice = selectedPkg?.product.introPrice;
@@ -377,7 +442,9 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
         if (unit === 'YEAR') return n * 365;
         return n; // DAY or unknown — use as-is
     })();
-    const ctaLabel = isFamilySelected
+    const ctaLabel = isLifetimeSelected
+        ? translateUiString('Get Lifetime — Pay Once')
+        : isFamilySelected
         ? (trialDays ? `Start ${trialDays}-Day Free Trial` : 'Get the Family Plan')
         : isStudentSelected
         ? (trialDays ? `Start ${trialDays}-Day Free Trial` : translateUiString('Get the Student Plan'))
@@ -457,7 +524,11 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                         </View>
 
                         {/* ── Compare card (Feature G: positioning) ──────── */}
-                        <CompareCard stashPrice={selectedPkg?.product.priceString ?? null} compact />
+                        {/* CompareCard renders the value as a per-month price, so it
+                            must be handed the monthly package whenever one exists —
+                            a one-time Lifetime price there would read as "£39.99 a
+                            month" next to the competitor column. */}
+                        <CompareCard stashPrice={monthlyPkg?.product.priceString ?? selectedPkg?.product.priceString ?? null} compact />
 
                         {/* ── Plan selector ──────────────────────────────── */}
                         {offeringsError ? (
@@ -472,6 +543,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                                 {individualPackages.map((p) => {
                                     const isAnnual = isAnnualPeriod(p);
                                     const isStudent = isStudentPackage(p);
+                                    const isLifetime = isLifetimePackage(p);
                                     const isSelected = selectedPkg?.product.identifier === p.product.identifier;
                                     const pkgIntro = p.product.introPrice;
                                     const pkgTrialDays = (() => {
@@ -489,7 +561,13 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                                             style={[styles.planCard, isSelected && styles.planCardSelected]}
                                             onPress={() => setSelectedPkg(p)}
                                         >
-                                            {isStudent ? (
+                                            {isLifetime ? (
+                                                <View style={styles.savingsBadge}>
+                                                    <Text style={styles.savingsBadgeText}>
+                                                        {foundingActive ? translateUiString('Founding price') : translateUiString('Pay once')}
+                                                    </Text>
+                                                </View>
+                                            ) : isStudent ? (
                                                 <View style={styles.savingsBadge}>
                                                     <Text style={styles.savingsBadgeText}>{translateUiString('Student')}</Text>
                                                 </View>
@@ -499,20 +577,32 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                                                 </View>
                                             ) : null}
                                             <Text style={[styles.planLabel, isSelected && styles.planLabelSelected]}>
-                                                {isAnnual ? 'Yearly' : 'Monthly'}
+                                                {isLifetime ? translateUiString('Lifetime') : isAnnual ? 'Yearly' : 'Monthly'}
                                             </Text>
                                             <Text style={[styles.planPrice, isSelected && styles.planPriceSelected]}>
-                                                {p.product.priceString}
+                                                {isLifetime
+                                                    ? translateUiString('{price} once').replace('{price}', p.product.priceString)
+                                                    : p.product.priceString}
                                             </Text>
                                             <Text style={styles.planPeriod}>
-                                                {isAnnual ? '/ year' : '/ month'}
+                                                {isLifetime ? translateUiString('one-time') : isAnnual ? '/ year' : '/ month'}
                                             </Text>
+                                            {isLifetime && foundingEndsLabel && (
+                                                <Text style={styles.planTrial}>
+                                                    {translateUiString('Founding price until {date}').replace('{date}', foundingEndsLabel)}
+                                                </Text>
+                                            )}
+                                            {isLifetime && lifetimePaybackMonths && (
+                                                <Text style={styles.planTrial}>
+                                                    {translateUiString('Pays for itself in {count} months').replace('{count}', String(lifetimePaybackMonths))}
+                                                </Text>
+                                            )}
                                             {isStudent && studentPerMonth && (
                                                 <Text style={styles.planTrial}>
                                                     {translateUiString('≈ {price} / month').replace('{price}', studentPerMonth)}
                                                 </Text>
                                             )}
-                                            {!isAnnual && pkgTrialDays && (
+                                            {!isAnnual && !isLifetime && pkgTrialDays && (
                                                 <Text style={styles.planTrial}>{pkgTrialDays}-day free trial</Text>
                                             )}
                                         </Pressable>
@@ -563,27 +653,45 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                             </View>
                         )}
 
-                        <View style={styles.cancelRow}>
-                            <Text style={styles.cancelText}>Cancel anytime · No commitment</Text>
-                        </View>
+                        {/* Nothing renews on the one-time plan, so "cancel anytime"
+                            would be describing a subscription the buyer isn't taking. */}
+                        {!isLifetimeSelected && (
+                            <View style={styles.cancelRow}>
+                                <Text style={styles.cancelText}>Cancel anytime · No commitment</Text>
+                            </View>
+                        )}
 
-                        {/* ── Subscription disclosure (Apple 3.1.2) ──────── */}
-                        <View style={styles.disclosureBlock}>
-                            <Text style={styles.disclosureTitle}>
-                                {selectedPkg
-                                    ? `${isFamilySelected ? 'Stash Pro Family' : 'Stash Pro'} — ${isMonthly ? 'Monthly' : 'Annual'} Subscription`
-                                    : 'Stash Pro Subscription'}
-                            </Text>
-                            {selectedPkg ? (
-                                <Text style={styles.disclosurePrice}>
-                                    {`${selectedPkg.product.priceString} per ${isMonthly ? 'month' : 'year'}`}
-                                    {trialDays ? ` after ${trialDays}-day free trial` : ''}
+                        {/* ── Purchase disclosure (Apple 3.1.2) ──────────── */}
+                        {isLifetimeSelected && selectedPkg ? (
+                            <View style={styles.disclosureBlock}>
+                                <Text style={styles.disclosureTitle}>
+                                    {translateUiString('Stash Pro — Lifetime (one-time purchase)')}
                                 </Text>
-                            ) : null}
-                            <Text style={styles.disclosureBody}>
-                                Payment will be charged to your Apple ID account at confirmation of purchase. Subscription automatically renews unless auto-renew is turned off at least 24 hours before the end of the current period. Your account will be charged for renewal within 24 hours prior to the end of the current period. You can manage and cancel your subscription by going to your App Store account settings after purchase.
-                            </Text>
-                        </View>
+                                <Text style={styles.disclosurePrice}>
+                                    {translateUiString('{price} once').replace('{price}', selectedPkg.product.priceString)}
+                                </Text>
+                                <Text style={styles.disclosureBody}>
+                                    {translateUiString('Payment will be charged to your Apple ID account at confirmation of purchase. This is a one-time purchase, not a subscription: it does not renew and there is nothing to cancel. Restore Purchases brings it to your other devices.')}
+                                </Text>
+                            </View>
+                        ) : (
+                            <View style={styles.disclosureBlock}>
+                                <Text style={styles.disclosureTitle}>
+                                    {selectedPkg
+                                        ? `${isFamilySelected ? 'Stash Pro Family' : 'Stash Pro'} — ${isMonthly ? 'Monthly' : 'Annual'} Subscription`
+                                        : 'Stash Pro Subscription'}
+                                </Text>
+                                {selectedPkg ? (
+                                    <Text style={styles.disclosurePrice}>
+                                        {`${selectedPkg.product.priceString} per ${isMonthly ? 'month' : 'year'}`}
+                                        {trialDays ? ` after ${trialDays}-day free trial` : ''}
+                                    </Text>
+                                ) : null}
+                                <Text style={styles.disclosureBody}>
+                                    Payment will be charged to your Apple ID account at confirmation of purchase. Subscription automatically renews unless auto-renew is turned off at least 24 hours before the end of the current period. Your account will be charged for renewal within 24 hours prior to the end of the current period. You can manage and cancel your subscription by going to your App Store account settings after purchase.
+                                </Text>
+                            </View>
+                        )}
                     </ScrollView>
 
                     {/* ── Floating CTA + Legal ──────────────────────── */}
