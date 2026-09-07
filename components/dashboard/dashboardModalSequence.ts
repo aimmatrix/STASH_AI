@@ -95,3 +95,30 @@ export function shouldStartDashboardWalkthrough(args: {
         !shouldDeferSecondaryPrompts(args.modalState),
     );
 }
+
+/**
+ * The weekly-plan student's first session shows the week card and the Pro ask
+ * (components/plan/PlanHomeSection). The one-time "Set your accountability"
+ * card must not land on top of that: the design defers every secondary prompt
+ * until the plan surface has been seen at least once.
+ *
+ * `planHome` is the marker from lib/plan/planHome.readPlanHome() — null for
+ * every non-plan account, which is why this returns false for them and leaves
+ * the existing prompt behaviour exactly as it was.
+ *
+ * CALL SITE: app/(tabs)/index.tsx, inside the coach-prompt effect (the
+ * `if (deferSecondaryPrompts()) return;` guard, currently line 1604) — the
+ * effect must read the marker once and bail while this returns true.
+ */
+export function shouldDeferCoachPrompt(
+    planHome: { savedAt?: string } | null | undefined,
+    now: Date = new Date(),
+    firstSessionMs: number = 24 * 60 * 60 * 1000,
+): boolean {
+    if (!planHome) return false;
+    // No timestamp = a marker we cannot age; treat the session as the first.
+    if (!planHome.savedAt) return true;
+    const saved = Date.parse(planHome.savedAt);
+    if (!Number.isFinite(saved)) return true;
+    return now.getTime() - saved < firstSessionMs;
+}

@@ -19,6 +19,7 @@ import { clearWidgetSnapshot } from '../lib/widgetSnapshot';
 import { hasSignedInBefore, markSignedIn } from '../lib/deviceHistory';
 import { clearDraft, claimDraft } from '../lib/onboardingDraft';
 import { clearPlanDraft } from '../lib/plan/planDraft';
+import { clearPlanHome } from '../lib/plan/planHome';
 
 const LAST_KNOWN_ONBOARDING_KEY = (userId: string) => `@stashai:last_known_onboarding:${userId}`;
 
@@ -648,6 +649,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // inherits this account's half-typed answers.
         clearDraft().catch(() => {});
         clearPlanDraft().catch(() => {});
+        clearPlanHome().catch(() => {});
         await logOutRevenueCat();
         await supabase.auth.signOut();
     }, []);

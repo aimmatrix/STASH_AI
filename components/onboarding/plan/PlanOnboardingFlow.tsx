@@ -50,6 +50,7 @@ import {
     readPlanDraft,
     writePlanDraft,
 } from '../../../lib/plan/planDraft';
+import { markPlanHome } from '../../../lib/plan/planHome';
 import { savePlan } from '../../../lib/plan/planPersist';
 import {
     ensureScanSession,
@@ -305,6 +306,14 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
         try {
             await savePlan(userId, draft, { today });
             await clearPlanDraft().catch(() => { /* best-effort */ });
+            // Mark this device as a plan account so Home can show the week card
+            // (components/plan/PlanHomeSection). Best-effort: no marker just
+            // means the standard dashboard.
+            await markPlanHome({
+                endDate: draft.endDate,
+                dateMode: draft.dateMode,
+                savedAt: new Date().toISOString(),
+            }).catch(() => { /* best-effort */ });
             try { Analytics.onboardingCompleted(); } catch { /* best-effort */ }
             onComplete();
         } catch {

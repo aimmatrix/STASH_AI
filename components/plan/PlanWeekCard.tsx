@@ -1,0 +1,170 @@
+// components/plan/PlanWeekCard.tsx
+//
+// "Your week, at a glance." — the Home card a student lands on straight after
+// the weekly-plan onboarding, so the number they were just shown is still on
+// screen the next time they open the app.
+//
+// Design: docs/design/student-onboarding/Prototype.template.html (the HOME
+// sc-if block). Same surfaces as the onboarding screens (planStyles) and the
+// same Timeline component, so the reveal and the dashboard cannot drift.
+//
+// Every visible string is a plain English literal through t()/tf(): source-keyed
+// i18n matches on the exact English, so a template literal would never
+// translate. Anything filled by tf() renders with translate={false} — it has
+// already been through the store.
+
+import React from 'react';
+import { StyleSheet, View } from 'react-native';
+import { CalendarDays, Plus } from 'lucide-react-native';
+import { useRouter, type Href } from 'expo-router';
+import { Pressable } from '../Pressable';
+import { Text } from '../Text';
+import { Timeline } from '../onboarding/plan/ui/Timeline';
+import { planStyles as p } from '../onboarding/plan/ui/planStyles';
+import { formatMoney, t, tf } from '../onboarding/plan/ui/format';
+import { accent, border, control, moneyFont, radius, surface, text as textToken, type as typeToken } from '../../constants/designTokens';
+import { formatDayMonth } from '../../lib/plan/planMath';
+import type { UsePlanWeek } from '../../hooks/usePlanWeek';
+
+export interface PlanWeekCardProps {
+    plan: UsePlanWeek;
+    /** Opens the same transaction sheet the dashboard "+" opens. */
+    onAddSpend?: () => void;
+}
+
+/** Where "Improve your plan" goes — money dates / income (app/money-plan.tsx). */
+const IMPROVE_ROUTE = '/money-plan' as Href;
+
+export function PlanWeekCard({ plan, onAddSpend }: PlanWeekCardProps) {
+    const router = useRouter();
+    const symbol = plan.currencySymbol;
+    const endShort = formatDayMonth(plan.endDate);
+    const shortfall = plan.kind === 'shortfall';
+
+    // "Until 5 October · 4 weeks" — one line, one translation key.
+    const untilLabel = tf('Until {date} · {period}', {
+        '{date}': endShort,
+        '{period}': plan.periodLabel,
+    });
+    const supportLine = plan.supportLine.template
+        ? tf(plan.supportLine.template, plan.supportLine.vars)
+        : '';
+
+    return (
+        <View style={styles.wrap}>
+            <Text style={styles.h1}>Your week, at a glance.</Text>
+
+            <View style={[p.panel, styles.panel, shortfall && styles.panelAmber]}>
+                <View style={p.rowBetween}>
+                    <Text style={[p.labelAccent, shortfall && p.labelAmber]}>
+                        {shortfall ? 'Short this period' : 'This week'}
+                    </Text>
+                    <Text style={p.meta} translate={false}>{untilLabel}</Text>
+                </View>
+
+                <View style={styles.moneyRow}>
+                    <Text style={styles.money} translate={false}>
+                        {shortfall
+                            ? formatMoney(plan.shortBy, symbol)
+                            : formatMoney(plan.weekly, symbol)}
+                    </Text>
+                    <Text style={p.label}>{shortfall ? 'short by' : '/ week'}</Text>
+                </View>
+
+                {supportLine ? (
+                    <Text style={p.label} translate={false}>{supportLine}</Text>
+                ) : null}
+
+                <Timeline
+                    startLabel={t('Today')}
+                    endLabel={endShort}
+                    hasEnd
+                    ticks={plan.ticks}
+                    amber={shortfall}
+                />
+            </View>
+
+            {plan.nextPayment ? (
+                <View style={[p.card, styles.nextRow]}>
+                    <View style={styles.nextIcon}>
+                        <CalendarDays size={18} color="#fbbf24" strokeWidth={1.75} />
+                    </View>
+                    <View style={p.rowFill}>
+                        <Text style={p.labelMuted}>Next payment</Text>
+                        <Text style={p.bodyStrong} translate={false}>
+                            {tf('{name} · {amount} · {date}', {
+                                '{name}': plan.nextPayment.name,
+                                '{amount}': formatMoney(plan.nextPayment.amount, symbol),
+                                '{date}': formatDayMonth(plan.nextPayment.due),
+                            })}
+                        </Text>
+                    </View>
+                </View>
+            ) : null}
+
+            <Pressable
+                style={styles.primary}
+                onPress={onAddSpend}
+                disabled={!onAddSpend}
+                accessibilityRole="button"
+                accessibilityLabel={t('Add a spend')}
+            >
+                <Plus size={18} color={accent.onAccent} strokeWidth={2.25} />
+                <Text style={styles.primaryText}>Add a spend</Text>
+            </Pressable>
+
+            <Pressable
+                style={[p.card, styles.improveRow]}
+                onPress={() => { router.push(IMPROVE_ROUTE); }}
+                accessibilityRole="button"
+                accessibilityLabel={t('Improve your plan')}
+            >
+                <View style={p.rowFill}>
+                    <Text style={p.labelPrimary}>Improve your plan</Text>
+                    <Text style={p.meta}>Statement import, money dates, income</Text>
+                </View>
+                <Text style={styles.chevron}>›</Text>
+            </Pressable>
+        </View>
+    );
+}
+
+const styles = StyleSheet.create({
+    wrap: { flexDirection: 'column', gap: 12, marginBottom: 16 },
+    h1: { fontSize: 26, lineHeight: 32, fontWeight: '700', letterSpacing: -0.4, color: textToken.primary },
+    panel: { padding: 20, flexDirection: 'column', gap: 12 },
+    panelAmber: { borderColor: 'rgba(245,158,11,0.30)' },
+    moneyRow: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
+    money: { fontFamily: moneyFont, fontSize: 44, lineHeight: 48, color: textToken.bright },
+    nextRow: { padding: 14, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 },
+    nextIcon: {
+        width: 40,
+        height: 40,
+        borderRadius: 12,
+        backgroundColor: 'rgba(245,158,11,0.12)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    primary: {
+        height: control.height,
+        borderRadius: radius.control,
+        backgroundColor: accent.base,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+    },
+    primaryText: { ...typeToken.button, color: accent.onAccent },
+    improveRow: {
+        padding: 14,
+        paddingHorizontal: 16,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        backgroundColor: surface.card,
+        borderColor: border.hairline,
+    },
+    chevron: { fontSize: 20, lineHeight: 24, color: textToken.muted },
+});
+
+export default PlanWeekCard;

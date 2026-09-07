@@ -1,0 +1,141 @@
+/**
+ * __tests__/usePlanWeek.test.ts
+ *
+ * The Home week number is recomputed from the SERVER on every load, so this
+ * covers the mapping that stands between the two profile/recurring rows and the
+ * card: which accounts get a card at all, which end date anchors the period,
+ * and what happens when the payments due exceed the wallet.
+ */
+
+const mockProfile: { row: Record<string, unknown> | null } = { row: null };
+const mockRecurring: { rows: Record<string, unknown>[] } = { rows: [] };
+
+jest.mock('../lib/supabase', () => ({
+    supabase: {
+        from: (table: string) => {
+            const builder: Record<string, unknown> = {
+                select: () => builder,
+                eq: () => (table === 'profiles' ? builder : Promise.resolve({ data: mockRecurring.rows, error: null })),
+                maybeSingle: async () => ({ data: mockProfile.row, error: null }),
+            };
+            return builder;
+        },
+    },
+}));
+
+const mockMarker: { value: unknown } = { value: null };
+jest.mock('../lib/plan/planHome', () => ({
+    readPlanHome: jest.fn(async () => mockMarker.value),
+}));
+
+import { renderHook, waitFor } from '@testing-library/react-native';
+import { usePlanWeek } from '../hooks/usePlanWeek';
+import { addDaysIso, todayIso } from '../lib/plan/planMath';
+
+const MARKER = { endDate: '2026-10-05', dateMode: 'date', savedAt: '2026-09-07T00:00:00.000Z' };
+
+const profile = (over: Record<string, unknown> = {}) => ({
+    manual_wallet_balance: 1200,
+    next_payday: addDaysIso(todayIso(), 28),
+    stretch_horizon_days: 28,
+    currency_symbol: '£',
+    income_mode: 'irregular',
+    ...over,
+});
+
+beforeEach(() => {
+    mockMarker.value = MARKER;
+    mockProfile.row = profile();
+    mockRecurring.rows = [];
+});
+
+async function load() {
+    const hook = renderHook(() => usePlanWeek('user-1'));
+    await waitFor(() => expect(hook.result.current.status).not.toBe('loading'));
+    return hook.result;
+}
+
+describe('usePlanWeek', () => {
+    it('is "none" without a plan marker — the card is only for plan accounts', async () => {
+        mockMarker.value = null;
+        const r = await load();
+        expect(r.current.status).toBe('none');
+    });
+
+    it('is "none" when the profile is not on the irregular income shape', async () => {
+        mockProfile.row = profile({ income_mode: 'salary' });
+        const r = await load();
+        expect(r.current.status).toBe('none');
+    });
+
+    it('is "none" when the profile lacks a balance', async () => {
+        mockProfile.row = profile({ manual_wallet_balance: null });
+        const r = await load();
+        expect(r.current.status).toBe('none');
+    });
+
+    it('is "none" with no signed-in user', async () => {
+        const hook = renderHook(() => usePlanWeek(null));
+        await waitFor(() => expect(hook.result.current.status).toBe('none'));
+    });
+
+    it('computes the weekly amount over four weeks with no payments', async () => {
+        const r = await load();
+        expect(r.current.status).toBe('ready');
+        expect(r.current.periodLabel).toBe('4 weeks');
+        expect(r.current.weekly).toBe(300);
+        expect(r.current.nextPayment).toBeNull();
+        expect(r.current.supportLine.template).toContain('nothing needs paying');
+        expect(r.current.currencySymbol).toBe('£');
+    });
+
+    it('subtracts recurring payments in the period and surfaces the next one', async () => {
+        const due = addDaysIso(todayIso(), 8);
+        mockRecurring.rows = [
+            { name: 'Rent', amount: 600, next_due_date: due },
+            { name: 'Phone', amount: 20, next_due_date: addDaysIso(todayIso(), 13) },
+        ];
+        const r = await load();
+        expect(r.current.status).toBe('ready');
+        expect(r.current.weekly).toBe(145); // (1200 − 620) ÷ 4
+        expect(r.current.nextPayment).toEqual({ name: 'Rent', amount: 600, due });
+        expect(r.current.supportLine.template).toContain('payments you added');
+        expect(r.current.ticks).toHaveLength(2);
+    });
+
+    it('reports a shortfall rather than a negative weekly amount', async () => {
+        mockRecurring.rows = [
+            { name: 'Rent', amount: 1500, next_due_date: addDaysIso(todayIso(), 3) },
+        ];
+        const r = await load();
+        expect(r.current.kind).toBe('shortfall');
+        expect(r.current.weekly).toBeNull();
+        expect(r.current.shortBy).toBe(300);
+    });
+
+    it('falls back to the stretch horizon when no end date was picked', async () => {
+        mockProfile.row = profile({ next_payday: null, stretch_horizon_days: 14 });
+        const r = await load();
+        expect(r.current.status).toBe('ready');
+        expect(r.current.endDate).toBe(addDaysIso(todayIso(), 14));
+        expect(r.current.periodLabel).toBe('2 weeks');
+    });
+
+    it('is "none" with neither an end date nor a horizon', async () => {
+        mockProfile.row = profile({ next_payday: null, stretch_horizon_days: null });
+        const r = await load();
+        expect(r.current.status).toBe('none');
+    });
+
+    it('ignores recurring rows with no due date and trims timestamptz values', async () => {
+        mockProfile.row = profile({ next_payday: `${addDaysIso(todayIso(), 28)}T00:00:00+00:00` });
+        mockRecurring.rows = [
+            { name: 'No date', amount: 50, next_due_date: null },
+            { name: 'Rent', amount: 200, next_due_date: `${addDaysIso(todayIso(), 5)}T00:00:00+00:00` },
+        ];
+        const r = await load();
+        expect(r.current.status).toBe('ready');
+        expect(r.current.nextPayment?.name).toBe('Rent');
+        expect(r.current.weekly).toBe(250); // (1200 − 200) ÷ 4
+    });
+});

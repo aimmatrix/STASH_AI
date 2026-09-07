@@ -98,6 +98,8 @@ import { SolonImpulseModal } from '../../components/SolonImpulseModal';
 import { TransactionBottomSheet } from '../../components/TransactionBottomSheet';
 import { RoastMeModal } from '../../components/RoastMeModal';
 import { CoachStylePrompt } from '../../components/CoachStylePrompt';
+import { PlanHomeSection } from '../../components/plan/PlanHomeSection';
+import { readPlanHome } from '../../lib/plan/planHome';
 import { coachStylePromptSeenKey, type CoachIntensity } from '../../lib/coachIntensity';
 import { WeeklyRecapModal } from '../../components/WeeklyRecapModal';
 import { NotificationPrePrompt } from '../../components/NotificationPrePrompt';
@@ -105,6 +107,7 @@ import { AsyncProTileError, ProTileRefreshBanner } from '../../components/dashbo
 import { CardAlertsErrorBanner } from '../../components/dashboard/CardAlertsErrorBanner';
 import {
   hasBlockingDashboardModal as checkBlockingDashboardModal,
+  shouldDeferCoachPrompt,
   shouldDeferSecondaryPrompts,
   type DashboardModalBlockingState,
 } from '../../components/dashboard/dashboardModalSequence';
@@ -1620,7 +1623,9 @@ export default function DashboardScreen() {
           AsyncStorage.setItem(key, '1').catch(() => {});
           return;
         }
-        if (deferSecondaryPrompts()) return; // retry on a later render
+        // A student who just finished the weekly-plan onboarding is not asked for a
+        // coaching style on Home; Solon asks on first use.
+        if (deferSecondaryPrompts() || shouldDeferCoachPrompt(await readPlanHome())) return; // retry on a later render
         timer = setTimeout(() => {
           if (cancelled || deferSecondaryPrompts()) return;
           coachPromptAttemptedUserRef.current = userId;
@@ -2901,6 +2906,7 @@ export default function DashboardScreen() {
               />
             }
           >
+            {user ? <PlanHomeSection userId={user.id} onAddSpend={handleOpenBottomSheet} /> : null}
             {cardAlertsFetchFailed && cardAlerts.length === 0 ? (
               <CardAlertsErrorBanner onRetry={retryCardAlerts} />
             ) : null}

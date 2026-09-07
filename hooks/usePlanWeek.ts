@@ -1,0 +1,231 @@
+// hooks/usePlanWeek.ts
+//
+// The Home "This week" number for a student who came through the weekly-plan
+// onboarding.
+//
+// The SERVER is the source of truth, not the on-device draft: the wallet moves
+// every time a spend is logged, so recomputing from profiles.manual_wallet_balance
+// + recurring_payments on each load is what keeps the card honest by Wednesday.
+// The device marker (lib/plan/planHome) only says "this account is a plan
+// account"; it never supplies a number.
+//
+// Deliberately a plain hook keyed on userId rather than a root provider — a
+// hoisted provider outlives sign-out and leaks the previous account's money
+// (the "root provider survives sign-out" gotcha). Same shape as hooks/useRunway.
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { supabase } from '../lib/supabase';
+import { readPlanHome } from '../lib/plan/planHome';
+import {
+    addDaysIso,
+    computePlan,
+    daysBetweenIso,
+    formatDayMonth,
+    todayIso,
+} from '../lib/plan/planMath';
+import { formatMoney } from '../components/onboarding/plan/ui/format';
+import type { PlanPayment, PlanResult } from '../components/onboarding/plan/types';
+
+export type PlanWeekStatus = 'loading' | 'none' | 'ready';
+
+export interface PlanWeekNextPayment {
+    name: string;
+    /** Positive amount in the profile currency. */
+    amount: number;
+    /** ISO YYYY-MM-DD. */
+    due: string;
+}
+
+export interface UsePlanWeek {
+    status: PlanWeekStatus;
+    /** Floor'd weekly allowance. NULL on a shortfall — read `kind`/`shortBy`. */
+    weekly: number | null;
+    /** ISO YYYY-MM-DD the money has to reach. '' until ready. */
+    endDate: string;
+    /** "4 weeks" / "26 days" — already an English key, not yet translated. */
+    periodLabel: string;
+    nextPayment: PlanWeekNextPayment | null;
+    /** The one sentence under the number, as a template + vars for tf(). */
+    supportLine: { template: string; vars: Record<string, string> };
+    /** 'estimate' | 'shortfall' | 'missing' — the card renders "short by" on shortfall. */
+    kind: PlanResult['kind'];
+    /** How much the period is short, when `kind` is 'shortfall'. */
+    shortBy: number;
+    /** Fractions 0..1 for the Timeline's amber payment ticks. */
+    ticks: number[];
+    currencySymbol: string;
+    refresh: () => Promise<void>;
+}
+
+const EMPTY_TICKS: number[] = [];
+
+const IDLE: Omit<UsePlanWeek, 'refresh'> = {
+    status: 'loading',
+    weekly: null,
+    endDate: '',
+    periodLabel: '',
+    nextPayment: null,
+    supportLine: { template: '', vars: {} },
+    kind: 'missing',
+    shortBy: 0,
+    ticks: EMPTY_TICKS,
+    currencySymbol: '£',
+};
+
+interface ProfileRow {
+    manual_wallet_balance: number | null;
+    next_payday: string | null;
+    stretch_horizon_days: number | null;
+    currency_symbol: string | null;
+    income_mode: string | null;
+}
+
+interface RecurringRow {
+    name: string | null;
+    amount: number | null;
+    next_due_date: string | null;
+}
+
+/** ISO date out of a column that may be a bare date or a timestamptz. */
+function isoDay(value: string): string {
+    return value.length >= 10 ? value.slice(0, 10) : value;
+}
+
+export function usePlanWeek(userId: string | null | undefined): UsePlanWeek {
+    const [state, setState] = useState<Omit<UsePlanWeek, 'refresh'>>(IDLE);
+
+    // Guards a slow load from applying over a newer one (userId change, refresh).
+    const genRef = useRef(0);
+
+    const load = useCallback(async () => {
+        const gen = ++genRef.current;
+        if (!userId) {
+            setState({ ...IDLE, status: 'none' });
+            return;
+        }
+        try {
+            // The marker gate first: no marker means this is not a plan account
+            // and nothing else needs querying.
+            const marker = await readPlanHome();
+            if (gen !== genRef.current) return;
+            if (!marker) {
+                setState({ ...IDLE, status: 'none' });
+                return;
+            }
+
+            const [{ data: profile }, { data: recurring }] = await Promise.all([
+                supabase
+                    .from('profiles')
+                    .select('manual_wallet_balance, next_payday, stretch_horizon_days, currency_symbol, income_mode')
+                    .eq('id', userId)
+                    .maybeSingle(),
+                supabase
+                    .from('recurring_payments')
+                    .select('name, amount, next_due_date')
+                    .eq('user_id', userId),
+            ]);
+            if (gen !== genRef.current) return;
+
+            const row = profile as ProfileRow | null;
+            // 'irregular' is what savePlan writes (lib/plan/planPersist) and is
+            // what makes next_payday a "make it last until" date rather than a
+            // real payday. Anything else — a student who later told us about a
+            // salary — is no longer this card's user.
+            if (!row || row.income_mode !== 'irregular') {
+                setState({ ...IDLE, status: 'none' });
+                return;
+            }
+            const horizon = row.stretch_horizon_days;
+            // Without a balance AND an end anchor there is no honest number.
+            if (row.manual_wallet_balance === null || row.manual_wallet_balance === undefined) {
+                setState({ ...IDLE, status: 'none' });
+                return;
+            }
+            if (!row.next_payday && !(typeof horizon === 'number' && horizon > 0)) {
+                setState({ ...IDLE, status: 'none' });
+                return;
+            }
+
+            const today = todayIso();
+            // next_payday when the student picked a real date; otherwise the
+            // stretch horizon they accepted, counted from today so the card
+            // keeps describing a forward-looking week.
+            const endDate = row.next_payday
+                ? isoDay(row.next_payday)
+                : addDaysIso(today, Math.max(1, Number(horizon)));
+
+            const payments: PlanPayment[] = (recurring as RecurringRow[] | null ?? [])
+                .filter((r): r is RecurringRow & { next_due_date: string } =>
+                    typeof r.next_due_date === 'string' && r.next_due_date !== '')
+                .map((r, i) => ({
+                    id: `rp-${String(i)}`,
+                    name: r.name ?? '',
+                    amount: Math.abs(Number(r.amount ?? 0)),
+                    due: isoDay(r.next_due_date),
+                    // The server row keeps no plan `kind`; 'other' is the
+                    // neutral one — nothing downstream branches on it here.
+                    kind: 'other',
+                    source: 'manual',
+                }));
+
+            const result = computePlan({
+                today,
+                balance: Number(row.manual_wallet_balance),
+                endDate,
+                dateMode: marker.dateMode,
+                payments,
+                paymentsMode: payments.length > 0 ? 'added' : 'none',
+            });
+
+            const symbol = row.currency_symbol ?? '£';
+            const endShort = formatDayMonth(endDate);
+            const period =
+                result.days > 0 && result.days % 7 === 0
+                    ? `${String(result.days / 7)} ${result.days === 7 ? 'week' : 'weeks'}`
+                    : `${String(result.days)} ${result.days === 1 ? 'day' : 'days'}`;
+
+            const next = result.nextPayment;
+
+            setState({
+                status: 'ready',
+                weekly: result.weekly,
+                endDate,
+                periodLabel: period,
+                nextPayment: next
+                    ? { name: next.name, amount: next.amount, due: next.due }
+                    : null,
+                supportLine:
+                    payments.length === 0
+                        ? {
+                            template: 'You said nothing needs paying before {date}.',
+                            vars: { '{date}': endShort },
+                        }
+                        : {
+                            template: 'After the {amount} in payments you added.',
+                            vars: { '{amount}': formatMoney(result.dueCounted, symbol) },
+                        },
+                kind: result.kind,
+                shortBy: result.shortBy,
+                ticks: result.days > 0
+                    ? result.paymentsInPeriod.map((p) => {
+                        const offset = Math.max(0, Math.min(result.days, daysBetweenIso(today, p.due)));
+                        return offset / result.days;
+                    })
+                    : EMPTY_TICKS,
+                currencySymbol: symbol,
+            });
+        } catch {
+            // A failed load must not put a broken card on the dashboard.
+            if (gen !== genRef.current) return;
+            setState({ ...IDLE, status: 'none' });
+        }
+    }, [userId]);
+
+    useEffect(() => {
+        void load();
+    }, [load]);
+
+    return useMemo(() => ({ ...state, refresh: load }), [state, load]);
+}
+
+export default usePlanWeek;
