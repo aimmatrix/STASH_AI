@@ -9,6 +9,9 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    // Runway widget / hook errors — 2026-09-07
+    "Your daily allowance uses this plan": "بدلك اليومي يعتمد على هذه الخطة",
+    "Could not update your bills and spending. Refresh before using this estimate.": "تعذّر تحديث فواتيرك ومصروفاتك. حدّث الصفحة قبل استخدام هذا التقدير.",
     "Create a savings goal for this purchase": "أنشئ هدف ادخار لهذا الشراء",
     "Describe a purchase to simulate": "صِف عملية شراء لمحاكاتها",
     // Home Screen widget nudge (dashboard) — 2026-09-06
@@ -3011,6 +3014,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · خلال {days} يومًا",
   },
   "de": {
+    // Runway widget / hook errors — 2026-09-07
+    "Your daily allowance uses this plan": "Dein Tagesbudget richtet sich nach diesem Plan",
+    "Could not update your bills and spending. Refresh before using this estimate.": "Rechnungen und Ausgaben konnten nicht aktualisiert werden. Aktualisiere, bevor du diese Schätzung nutzt.",
     "Create a savings goal for this purchase": "Sparziel für diesen Kauf anlegen",
     "Describe a purchase to simulate": "Beschreibe einen Kauf zum Simulieren",
     // Home Screen widget nudge (dashboard) — 2026-09-06
@@ -6018,6 +6024,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · in {days} Tagen",
   },
   "fr": {
+    // Runway widget / hook errors — 2026-09-07
+    "Your daily allowance uses this plan": "Ton budget quotidien s’appuie sur ce plan",
+    "Could not update your bills and spending. Refresh before using this estimate.": "Impossible de mettre à jour tes factures et dépenses. Actualise avant d’utiliser cette estimation.",
     "Create a savings goal for this purchase": "Créer un objectif d’épargne pour cet achat",
     "Describe a purchase to simulate": "Décris un achat à simuler",
     // Home Screen widget nudge (dashboard) — 2026-09-06
@@ -9026,6 +9035,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · dans {days} jours",
   },
   "es": {
+    // Runway widget / hook errors — 2026-09-07
+    "Your daily allowance uses this plan": "Tu presupuesto diario se basa en este plan",
+    "Could not update your bills and spending. Refresh before using this estimate.": "No se pudieron actualizar tus facturas y gastos. Actualiza antes de usar esta estimación.",
     "Create a savings goal for this purchase": "Crear una meta de ahorro para esta compra",
     "Describe a purchase to simulate": "Describe una compra para simular",
     // Home Screen widget nudge (dashboard) — 2026-09-06
@@ -12034,6 +12046,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · en {days} días",
   },
   "it": {
+    // Runway widget / hook errors — 2026-09-07
+    "Your daily allowance uses this plan": "Il tuo budget giornaliero si basa su questo piano",
+    "Could not update your bills and spending. Refresh before using this estimate.": "Impossibile aggiornare bollette e spese. Aggiorna prima di usare questa stima.",
     "Create a savings goal for this purchase": "Crea un obiettivo di risparmio per questo acquisto",
     "Describe a purchase to simulate": "Descrivi un acquisto da simulare",
     // Home Screen widget nudge (dashboard) — 2026-09-06
@@ -15041,6 +15056,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · tra {days} giorni",
   },
   "nl": {
+    // Runway widget / hook errors — 2026-09-07
+    "Your daily allowance uses this plan": "Je dagbudget is gebaseerd op dit plan",
+    "Could not update your bills and spending. Refresh before using this estimate.": "Je rekeningen en uitgaven konden niet worden bijgewerkt. Vernieuw voordat je deze schatting gebruikt.",
     "Create a savings goal for this purchase": "Maak een spaardoel voor deze aankoop",
     "Describe a purchase to simulate": "Beschrijf een aankoop om te simuleren",
     // Home Screen widget nudge (dashboard) — 2026-09-06
@@ -18049,6 +18067,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · over {days} dagen",
   },
   "tr": {
+    // Runway widget / hook errors — 2026-09-07
+    "Your daily allowance uses this plan": "Günlük harcama payın bu plana dayanıyor",
+    "Could not update your bills and spending. Refresh before using this estimate.": "Faturaların ve harcamaların güncellenemedi. Bu tahmini kullanmadan önce yenile.",
     "Create a savings goal for this purchase": "Bu alışveriş için tasarruf hedefi oluştur",
     "Describe a purchase to simulate": "Simüle edilecek bir alışverişi tarif et",
     // Home Screen widget nudge (dashboard) — 2026-09-06

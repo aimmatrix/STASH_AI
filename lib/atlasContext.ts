@@ -459,8 +459,23 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
         // foreign-currency exclusion and liquid-cash cap, so voice Solon can
         // never quote a different figure than the screen shows (audit F7).
         const goalReserveInputs = await loadGoalReserveInputs(userId);
-        const activeRunway = await loadActiveRunwayState(userId, true);
-        const safeToSpend = activeRunway?.todaySafeToSpend ?? deriveSafeToSpend({
+        // Strict on purpose: a runway read that FAILS must not fall back to the
+        // non-runway figure (a runway user would be quoted a number the
+        // dashboard never shows). But a failed read must not sink the whole
+        // context either — degrade the two spend figures alone and let the
+        // ledger name them, like every other read in this gather.
+        let activeRunway: Awaited<ReturnType<typeof loadActiveRunwayState>> = null;
+        let runwayUnavailable = false;
+        try {
+            activeRunway = await loadActiveRunwayState(userId, true);
+        } catch (error) {
+            runwayUnavailable = true;
+            noteMissing('runway');
+            noteMissing('safe_to_spend_today');
+            noteMissing('true_safe_to_spend');
+            if (__DEV__) console.warn('buildAtlasContext: runway read failed; spend figures marked incomplete:', error);
+        }
+        const safeToSpend = runwayUnavailable ? 0 : (activeRunway?.todaySafeToSpend ?? deriveSafeToSpend({
             profile: profile as any,
             transactions: transactions ?? [],
             totalLocked,
@@ -477,7 +492,7 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
             // so this surface can never quote a different daily figure.
             goals: goalReserveInputs.goals,
             goalPriorityPrefs: goalReserveInputs.prefs,
-        }).safeToSpend;
+        }).safeToSpend);
 
         // Active lump-sum runway, if any. Best-effort and null-safe: a user
         // without one (or before the migration is applied) is unaffected.
@@ -501,7 +516,9 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
         const upcomingObsTotal = upcomingObs.reduce((sum, o) => sum + o.total_amount, 0);
 
         // True safe-to-spend: what's left in the wallet after covering imminent bills
-        const trueSafeToSpend = activeRunway?.spendableRemaining ?? Math.max(0, walletBalance - upcomingObsTotal);
+        // Clamped like every other spendable figure: a negative spendable is
+        // "nothing to spend", never a number the affordability prompt can use.
+        const trueSafeToSpend = runwayUnavailable ? 0 : Math.max(0, activeRunway?.spendableRemaining ?? (walletBalance - upcomingObsTotal));
 
         // Credit-card aggregates. balance_minor here is DEBT, not cash.
         const totalCreditLimitMinor = cards.reduce(

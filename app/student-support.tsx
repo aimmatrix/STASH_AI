@@ -34,13 +34,13 @@ export default function StudentSupportScreen() {
     const [request, setRequest] = useState('');
     const [message, setMessage] = useState('');
     const [view, setView] = useState<'form' | 'draft'>('form');
-    const open = async (url: string) => { try { await Linking.openURL(url); } catch { Alert.alert('Could not open link', 'Please try again.'); } };
+    const open = async (url: string) => { try { await Linking.openURL(url); } catch { Alert.alert(tr('Could not open link'), tr('Please try again.')); } };
     const generate = () => { setMessage(buildStudentSupportDraft({ institution, situation, paymentDue, nextFunding, request })); setView('draft'); };
     const createDraft = () => {
-        if (message) Alert.alert('Replace your draft?', 'This replaces any edits you made to the draft with your current answers.', [{ text: 'Keep draft', style: 'cancel', onPress: () => setView('draft') }, { text: 'Replace', onPress: generate }]);
+        if (message) Alert.alert(tr('Replace your draft?'), tr('This replaces any edits you made to the draft with your current answers.'), [{ text: tr('Keep draft'), style: 'cancel', onPress: () => setView('draft') }, { text: tr('Replace'), onPress: generate }]);
         else generate();
     };
-    const copy = async () => { try { await Clipboard.setStringAsync(message); Alert.alert('Copied', 'Your draft is ready to paste.'); } catch { Alert.alert('Could not copy', 'Please try again.'); } };
+    const copy = async () => { try { await Clipboard.setStringAsync(message); Alert.alert(tr('Copied'), tr('Your draft is ready to paste.')); } catch { Alert.alert(tr('Could not copy'), tr('Please try again.')); } };
 
     const header = (
         // Every pushed screen renders its OWN back button.

@@ -32,6 +32,7 @@ import { Analytics } from '../lib/analytics';
 import { formatMoneyAnyCurrency } from '../constants/Currencies';
 import { fillTemplate, totalRunwayDays, type RunwayState } from '../lib/runway';
 import { accent, control, radius } from '../constants/designTokens';
+import { translateUiString } from '../lib/i18n/translationStore';
 
 // Same surface and row vocabulary as the dashboard wallet card
 // (components/BalanceHeader.tsx): #1F2937, r16, label-left / figure-right rows.
@@ -155,7 +156,7 @@ export default function RunwayWidget({ userId, onStateChange, compact = false, r
     if (runway.error) {
         return (
             <View style={styles.card} testID="runway-widget-error">
-                <Text style={styles.title}>{compact ? 'Your daily allowance uses this plan' : t('runway_hero_title')}</Text>
+                <Text style={styles.title}>{compact ? translateUiString('Your daily allowance uses this plan') : t('runway_hero_title')}</Text>
                 <Text style={styles.body}>{t('runway_error_body')}</Text>
                 <Pressable
                     style={styles.cta}

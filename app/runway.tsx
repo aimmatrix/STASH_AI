@@ -9,7 +9,7 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import { Stack, useRouter, useLocalSearchParams, useFocusEffect, type Href } from 'expo-router';
 import { ArrowLeft, Timer } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, InteractionManager, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Pressable } from '../components/Pressable';
 import { Text } from '../components/Text';
@@ -61,7 +61,16 @@ export default function RunwayScreen() {
     const { state, loading, finale } = runway;
 
     const [showPicker, setShowPicker] = useState(false);
-    const [setupOpen, setSetupOpen] = useState(params.setup === '1' || !!params.amount);
+    const wantsSetupOnOpen = params.setup === '1' || !!params.amount;
+    const [setupOpen, setSetupOpen] = useState(false);
+    // A deep-linked setup opens AFTER the push transition settles. A transparent
+    // <Modal> mounted mid-transition is the zombie-window freeze class (see
+    // components/ScreenOverlay.tsx); the user-tap path below is unaffected.
+    useEffect(() => {
+        if (!wantsSetupOnOpen) return;
+        const task = InteractionManager.runAfterInteractions(() => setSetupOpen(true));
+        return () => task.cancel();
+    }, [wantsSetupOnOpen]);
     useFocusEffect(useCallback(() => { void runway.refresh(); }, [runway.refresh]));
     const [history, setHistory] = useState<RunwayRecord[]>([]);
 

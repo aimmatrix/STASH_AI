@@ -91,7 +91,7 @@ export default function MoneyPlanScreen() {
         if (!user || busy || !draft) return;
         const amount = draft.amount.trim() ? parseMoneyInput(draft.amount) : null;
         if (!draft.label.trim() || !draft.due || (amount != null && (!Number.isFinite(amount) || amount <= 0)) || (draft.direction === 'expense' && amount == null)) {
-            Alert.alert('Check your date', 'Add a name, a date and a positive amount. An amount for money coming in can be left blank until you know it.'); return;
+            Alert.alert(tr('Check your date'), tr('Add a name, a date and a positive amount. An amount for money coming in can be left blank until you know it.')); return;
         }
         setBusy(true);
         try {
@@ -99,7 +99,7 @@ export default function MoneyPlanScreen() {
             const existing = draft.id ? rows.find(r => r.id === draft.id) : undefined;
             await savePlannedCashflow(user.id, { ...(existing ?? {}), id: draft.id, label: draft.label.trim(), direction: draft.direction, source: existing && existing.direction === draft.direction ? existing.source : source, amount, currency_code: currencyCode, due_date: toIso(draft.due), status: 'planned' });
             setDraft(null); await load();
-        } catch { Alert.alert('Not saved', 'Your date was not saved. Please try again.'); }
+        } catch { Alert.alert(tr('Not saved'), tr('Your date was not saved. Please try again.')); }
         finally { setBusy(false); }
     };
     const remove = async () => {
@@ -108,7 +108,7 @@ export default function MoneyPlanScreen() {
         if (!row) return;
         setBusy(true);
         try { await savePlannedCashflow(user.id, { ...row, status: 'cancelled' }); setDraft(null); await load(); }
-        catch { Alert.alert('Not removed', 'Please try again.'); }
+        catch { Alert.alert(tr('Not removed'), tr('Please try again.')); }
         finally { setBusy(false); }
     };
     const findMatch = async (row: PlannedCashflow) => {
@@ -122,7 +122,7 @@ export default function MoneyPlanScreen() {
             const used = new Set(rows.filter(r => r.status === 'recorded').map(r => r.transaction_id));
             setMatches((data ?? []).filter(t => !used.has(t.id) && (row.amount == null || Math.abs(Math.abs(Number(t.amount)) - row.amount) < 0.005)));
             setDraft(null); setTimeout(() => { setPick(null); setMatching(row); }, 320);
-        } catch { Alert.alert('Could not load transactions', 'Please try again.'); }
+        } catch { Alert.alert(tr('Could not load transactions'), tr('Please try again.')); }
         finally { setBusy(false); }
     };
     const confirmMatch = async () => {
@@ -131,7 +131,7 @@ export default function MoneyPlanScreen() {
         try {
             await savePlannedCashflow(user.id, { ...matching, status: 'recorded', amount: Math.abs(Number(pick.amount)), transaction_id: pick.id });
             setMatching(null); await load();
-        } catch { Alert.alert('Not matched', 'Please try again. Your balance has not been changed.'); }
+        } catch { Alert.alert(tr('Not matched'), tr('Please try again. Your balance has not been changed.')); }
         finally { setBusy(false); }
     };
 
@@ -271,7 +271,7 @@ export default function MoneyPlanScreen() {
             <Pressable style={[styles.primary, busy && styles.off]} disabled={busy} onPress={() => void save()} accessibilityRole="button"><Text style={styles.primaryText}>{busy ? 'Saving…' : 'Save date'}</Text></Pressable>
             {draft.id && <View style={styles.sheetActions}>
                 <Pressable style={styles.secondary} disabled={busy} onPress={() => { const r = rows.find(x => x.id === draft.id); if (r) void findMatch(r); }} accessibilityRole="button"><Text style={styles.secondaryText}>Match a payment</Text></Pressable>
-                <Pressable style={styles.quiet} disabled={busy} onPress={() => Alert.alert('Remove this date?', 'It will no longer be reserved in your forecast.', [{ text: 'Keep', style: 'cancel' }, { text: 'Remove', style: 'destructive', onPress: () => void remove() }])} accessibilityRole="button"><Text style={styles.quietDanger}>Remove</Text></Pressable>
+                <Pressable style={styles.quiet} disabled={busy} onPress={() => Alert.alert(tr('Remove this date?'), tr('It will no longer be reserved in your forecast.'), [{ text: tr('Keep'), style: 'cancel' }, { text: tr('Remove'), style: 'destructive', onPress: () => void remove() }])} accessibilityRole="button"><Text style={styles.quietDanger}>Remove</Text></Pressable>
             </View>}
         </>)}
 
