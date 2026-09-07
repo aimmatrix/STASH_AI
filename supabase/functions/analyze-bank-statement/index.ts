@@ -68,6 +68,10 @@ const ALLOWED_IMAGE_MIME = /^image\/(jpeg|jpg|png|webp|heic|heif)$/;
 // absorb honest retries on unreadable files; the counter is incremented BEFORE
 // the Gemini call so failures also consume allowance.
 const ONBOARDING_FREE_SCANS = 3;
+// Anonymous sessions come from the pre-sign-up statement upload in onboarding;
+// one scan each, because a new anonymous user is a new profile — the lifetime
+// cap above is only a cap when the identity behind it is durable.
+const ANON_FREE_SCANS = 1;
 
 // NOTE: the 0–100 Spending Score is computed CLIENT-SIDE via
 // lib/statementScore.computeStatementScore (the same scorer the dashboard Money
@@ -1237,6 +1241,25 @@ function reconcileParsedFiles(
     return reconcile(rows, opening, closing);
 }
 
+/**
+ * The statement's own closing balance, for the client's "is this your money
+ * today?" offer. Same honesty rule as reconcileParsedFiles: summed across files
+ * ONLY when every file that produced rows carried a balance column, otherwise
+ * null. The date is the latest transaction date we read, so the client can say
+ * how stale the figure is. `bank_name` has no counterpart — nothing in the
+ * parser detects an institution or export format by name today.
+ */
+function closingBalanceFor(
+    files: ParsedStatementFile[],
+): { amount: number; date: string | null } | null {
+    const filesWithRows = files.filter((file) => file.transactions.length > 0);
+    const withBalances = filesWithRows.filter((file) => file.opening !== null && file.closing !== null);
+    if (filesWithRows.length === 0 || withBalances.length !== filesWithRows.length) return null;
+    const amount = withBalances.reduce((sum, file) => sum + (file.closing as number), 0);
+    const range = dateRangeFor(filesWithRows.flatMap((file) => file.transactions));
+    return { amount: Math.round(amount * 100) / 100, date: range?.to ?? null };
+}
+
 // Check if content looks like binary (PDF, image, etc.) rather than text
 function isBinaryContent(text: string): boolean {
     // PDF always starts with %PDF
@@ -1303,6 +1326,9 @@ Deno.serve(async (req: Request) => {
         const serviceClient = createClient(supabaseUrl, supabaseServiceKey);
 
         let userId: string;
+        // Anonymous sessions come from the pre-sign-up statement upload in
+        // onboarding; see ANON_FREE_SCANS below.
+        let isAnonymousUser = false;
 
         if (authHeader) {
             // Validate user JWT via the service client's auth.getUser(jwt)
@@ -1320,6 +1346,7 @@ Deno.serve(async (req: Request) => {
                 );
             }
             userId = user.id;
+            isAnonymousUser = user.is_anonymous === true;
 
             // Burst limit before any Gemini call. Pro removes the scan quota
             // entirely, so without this one subscriber can loop the
@@ -1524,6 +1551,12 @@ Deno.serve(async (req: Request) => {
         const reconciliation: ReconciliationResult | null = parsedTransactions.length > 0
             ? reconcileParsedFiles(parsedFiles, parsedTransactions)
             : null;
+        // Top-level on the response (not inside `analysis`): the deterministic
+        // parser owns it, the model never sees it. Null on PDF/screenshot runs.
+        const closingBalance = parsedTransactions.length > 0 ? closingBalanceFor(parsedFiles) : null;
+        // Nothing in the parser detects a bank or export format by name, so
+        // this is honestly null rather than guessed. See closingBalanceFor.
+        const bankName: string | null = null;
         if (reconciliation && reconciliation.ok === false) {
             console.warn('[analyze-bank-statement] balance reconciliation FAILED', {
                 net: reconciliation.net,
@@ -1569,7 +1602,8 @@ Deno.serve(async (req: Request) => {
                 .eq('id', userId)
                 .single();
             const scansUsed = Number(prof?.onboarding_scan_count ?? 0);
-            if (prof && scansUsed < ONBOARDING_FREE_SCANS) {
+            const freeScans = isAnonymousUser ? ANON_FREE_SCANS : ONBOARDING_FREE_SCANS;
+            if (prof && scansUsed < freeScans) {
                 // Compare-and-swap increment: the .eq on the read value makes
                 // concurrent requests race for the same slot — exactly one wins,
                 // losers fall through to the Pro gate. Plain read-then-write
@@ -1608,6 +1642,8 @@ Deno.serve(async (req: Request) => {
                 success: true,
                 analysis: buildDeterministicAnalysis(parsedTransactions, currencySymbol),
                 reconciliation,
+                closing_balance: closingBalance,
+                bank_name: bankName,
                 message: `Parsed ${parsedTransactions.length} transaction(s) from CSV.`,
                 deterministic: true,
             }, 200, req);
@@ -1781,6 +1817,8 @@ ${readableText ? `\nTRANSACTION DATA (text/CSV):\n${readableText}` : ''}`;
                     success: true,
                     analysis: buildDeterministicAnalysis(parsedTransactions, currencySymbol),
                     reconciliation,
+                    closing_balance: closingBalance,
+                    bank_name: bankName,
                     message: 'Analysed statement using deterministic parser.',
                     fallback: true,
                 }, 200, req);
@@ -2137,6 +2175,8 @@ ${readableText ? `\nTRANSACTION DATA:\n${readableText.slice(0, 4000)}` : ''}`;
             success: true,
             analysis,
             reconciliation,
+            closing_balance: closingBalance,
+            bank_name: bankName,
             message: `Found ${analysis.subscriptions?.length || 0} recurring payment(s).`,
         }, 200, req);
 

@@ -124,6 +124,12 @@ function useProtectedRoute(
                 || (segments as string[])[1] === 'forgot-password')) {
             return;
         }
+        // Student money support is reachable from the plan flow's shortfall
+        // state before there is an account: it only links out to advice pages,
+        // so it needs no session and must not bounce a pre-sign-up student.
+        if ((segments as string[])[0] === 'student-support') {
+            return;
+        }
 
         // An anonymous session (created by the plan flow's statement scan) is
         // NOT a logged-in user: it has no profile and must stay on the

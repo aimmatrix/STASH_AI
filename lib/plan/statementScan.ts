@@ -208,20 +208,26 @@ export async function scanStatement(
         })
         .filter((p): p is FoundPayment => p !== null);
 
-    // Neither field is part of the documented analysis payload today; read them
-    // defensively so a server that starts returning one lights up the "is this
-    // your money today?" offer without a client change.
+    // The server now returns closing_balance / bank_name TOP-LEVEL on the
+    // response (the deterministic parser owns them; the model never sees them).
+    // The reads inside `analysis` stay as fallbacks so an older deployed
+    // function, or a model that volunteers the figure, still lights up the
+    // "is this your money today?" offer.
     const closingAmount =
+        toNumber(data.closing_balance?.amount ?? data.closing_balance) ??
         toNumber(analysis.closing_balance?.amount ?? analysis.closing_balance) ??
         toNumber(analysis.current_balance);
     const closingDate =
+        (isIsoDate(data.closing_balance?.date) && data.closing_balance.date) ||
         (isIsoDate(analysis.closing_balance?.date) && analysis.closing_balance.date) ||
         (isIsoDate(analysis.date_range?.end) && analysis.date_range.end) ||
         null;
 
     return {
         fileName: file.name,
-        bankName: typeof analysis.bank_name === 'string' ? analysis.bank_name : null,
+        bankName: typeof data.bank_name === 'string'
+            ? data.bank_name
+            : (typeof analysis.bank_name === 'string' ? analysis.bank_name : null),
         found,
         closingBalance: closingAmount !== null ? { amount: closingAmount, date: closingDate } : null,
     };
