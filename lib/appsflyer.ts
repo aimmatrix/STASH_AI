@@ -30,7 +30,7 @@
  *    reason for the app to misbehave.
  */
 
-import { Platform } from 'react-native';
+import { Platform, TurboModuleRegistry } from 'react-native';
 
 /**
  * Config is read lazily, through a guarded require, for the same reason the SDK
@@ -78,6 +78,9 @@ type AppsFlyerSdk = {
 
 function loadSdk(): AppsFlyerSdk | null {
   try {
+    // The SDK constructs NativeEventEmitter during import. Metro may surface
+    // that error even when require is caught, so check the native binary first.
+    if (!TurboModuleRegistry.get('RNAppsFlyer')) return null;
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     return require('react-native-appsflyer').default as AppsFlyerSdk;
   } catch {
