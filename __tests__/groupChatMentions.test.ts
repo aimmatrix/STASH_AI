@@ -3,6 +3,7 @@ import {
     detectMentionInText,
     detectMentionQuery,
     filterMentionOptions,
+    filterMemberMentions,
 } from '../lib/groupChatMentions';
 
 describe('detectMentionQuery', () => {
@@ -126,5 +127,27 @@ describe('applyMention', () => {
         const out = applyMention(text, match, 'solon');
         expect(out.text).toBe('hey @solon  there');
         expect(out.caret).toBe('hey @solon '.length);
+    });
+});
+
+
+describe('group member mentions', () => {
+    const members = [
+        { id: 'self', username: 'me', label: 'Me' },
+        { id: 'friend', username: 'sarah_j', label: 'Sarah Jones' },
+        { id: 'no-handle', username: null, label: 'New member' },
+    ];
+    it('offers other members by username or display name, without inventing handles', () => {
+        expect(filterMemberMentions('', members, 'self').map((m: { persona: string }) => m.persona)).toEqual(['sarah_j']);
+        expect(filterMemberMentions('SAR', members, 'self')).toHaveLength(1);
+        expect(filterMemberMentions('jones', members, 'self')).toHaveLength(1);
+        expect(filterMemberMentions('unknown', members, 'self')).toHaveLength(0);
+    });
+    it('inserts a friend into the middle of a message without invoking a coach', () => {
+        const text = 'Hello @sar see you';
+        const match = detectMentionQuery(text, 10)!;
+        const result = applyMention(text, match, 'sarah_j');
+        expect(result.text).toBe('Hello @sarah_j  see you');
+        expect(detectMentionInText(result.text)).toBeNull();
     });
 });

@@ -587,6 +587,31 @@ describe('GoalChatScreen — Pro upsell visibility', () => {
     });
 });
 
+describe('GoalChatScreen — member autocomplete', () => {
+    it('suggests a silent member and inserts their username', async () => {
+        const supabaseMock = require('../lib/supabase').supabase;
+        (supabaseMock.rpc as jest.Mock).mockImplementation((fn: string) => Promise.resolve({
+            data: fn === 'get_shared_goal_detail'
+                ? { contributors: [{ user_id: 'them', display_name: 'Sarah', is_creator: true }] }
+                : fn === 'get_member_profiles'
+                  ? [{ id: 'them', username: 'sarahj', avatar_url: null }]
+                  : null,
+            error: null,
+        }));
+        mockGoalChat.messages = [];
+        const screen = render(<GoalChatScreen />);
+        const input = await screen.findByTestId('chat-composer-input');
+        await act(async () => {
+            fireEvent.changeText(input, '@sar');
+            fireEvent(input, 'selectionChange', { nativeEvent: { selection: { start: 4, end: 4 } } });
+        });
+        const suggestion = await screen.findByTestId('mention-option-sarahj');
+        await act(async () => { fireEvent.press(suggestion); });
+        expect(screen.getByTestId('chat-composer-input').props.value).toBe('@sarahj ');
+        expect(require('../lib/gemini_v2').getGroupChatAdvice).not.toHaveBeenCalled();
+    });
+});
+
 describe('GoalChatScreen — send-error rollback', () => {
     it('restores input value and fires Alert.alert when send() rejects', async () => {
         const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});

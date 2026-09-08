@@ -99,9 +99,21 @@ export function filterMentionOptions(query: string): typeof MENTION_OPTIONS {
 export function applyMention(
     text: string,
     match: MentionQuery,
-    persona: MentionPersona,
+    persona: string,
 ): { text: string; caret: number } {
     const insert = `@${persona} `;
     const next = text.slice(0, match.at) + insert + text.slice(match.end);
     return { text: next, caret: match.at + insert.length };
+}
+
+/** Only suggest people in this chat, including members who have not posted yet. */
+export function filterMemberMentions(
+    query: string,
+    members: ReadonlyArray<{ id: string; username?: string | null; label: string }>,
+    viewerId?: string,
+) {
+    const q = query.trim().toLowerCase();
+    return members.filter(member => member.id !== viewerId && member.username
+        && (member.username.toLowerCase().startsWith(q) || member.label.toLowerCase().includes(q)))
+        .map(member => ({ id: member.id, persona: member.username!, label: member.label, avatar: '👤' }));
 }

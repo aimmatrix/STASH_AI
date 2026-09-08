@@ -3,7 +3,7 @@ import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ArrowUp, CornerUpLeft, Crown, Lock, MapPin, Plus, X } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, AppState, FlatList, Keyboard, KeyboardAvoidingView, NativeScrollEvent, NativeSyntheticEvent, Platform, StyleSheet, TextInputSelectionChangeEventData, View } from 'react-native';
+import { ActivityIndicator, Alert, AppState, FlatList, Keyboard, KeyboardAvoidingView, NativeScrollEvent, NativeSyntheticEvent, Platform, ScrollView, StyleSheet, TextInputSelectionChangeEventData, View } from 'react-native';
 import { Pressable } from '../../components/Pressable';
 import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
@@ -25,6 +25,7 @@ import {
     detectMentionInText,
     detectMentionQuery,
     filterMentionOptions,
+    filterMemberMentions,
     type MentionPersona,
 } from '../../lib/groupChatMentions';
 import { getGroupChatAdvice, type AssistantPersona } from '../../lib/gemini_v2';
@@ -775,11 +776,18 @@ export default function GoalChatScreen() {
 
     const mentionSuggestions = useMemo(() => {
         if (!mentionMatch) return [];
-        return filterMentionOptions(mentionMatch.query);
-    }, [mentionMatch]);
+        return [
+            ...filterMemberMentions(mentionMatch.query, contributors.map(c => ({
+                id: c.user_id,
+                username: profiles[c.user_id]?.username,
+                label: c.display_name || deriveDisplayName(profiles[c.user_id]),
+            })), user?.id),
+            ...filterMentionOptions(mentionMatch.query).map(opt => ({ ...opt, id: `ai-${opt.persona}` })),
+        ];
+    }, [mentionMatch, contributors, profiles, user?.id]);
 
     const handleSelectMention = useCallback(
-        (persona: MentionPersona) => {
+        (persona: string) => {
             if (!mentionMatch) return;
             const { text, caret } = applyMention(input, mentionMatch, persona);
             setInput(text);
@@ -1615,10 +1623,10 @@ export default function GoalChatScreen() {
                 ) : null}
 
                 {mentionSuggestions.length > 0 ? (
-                    <View style={styles.mentionPopup} testID="mention-popup">
+                    <ScrollView style={[styles.mentionPopup, { maxHeight: 220 }]} keyboardShouldPersistTaps="handled" testID="mention-popup">
                         {mentionSuggestions.map((opt) => (
                             <Pressable
-                                key={opt.persona}
+                                key={opt.id}
                                 onPress={() => handleSelectMention(opt.persona)}
                                 style={({ pressed }) => [
                                     styles.mentionRow,
@@ -1637,7 +1645,7 @@ export default function GoalChatScreen() {
                                 </Text>
                             </Pressable>
                         ))}
-                    </View>
+                    </ScrollView>
                 ) : null}
 
                 {replyTo ? (
