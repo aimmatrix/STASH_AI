@@ -16,9 +16,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 import { supabase } from '../lib/supabase';
+import { withDeadline } from '../lib/withDeadline';
 import { fetchPlannedCashflows } from '../lib/plannedCashflowStore';
 import { pendingCashflows, planDate } from '../lib/plannedCashflows';
-import { readPlanHome, markPlanHome } from '../lib/plan/planHome';
+import { recoverPlanHome, savePlanHomeToServer } from '../lib/plan/planRecovery';
 import {
     addDaysIso,
     computePlan,
@@ -120,7 +121,7 @@ export function usePlanWeek(
         try {
             // The marker gate first: no marker means this is not a plan account
             // and nothing else needs querying.
-            const marker = await readPlanHome();
+            const marker = await recoverPlanHome(userId);
             if (gen !== genRef.current) return;
             // A marker is device-wide; a different account signing in on the
             // same phone must not inherit this student's plan surface.
@@ -129,7 +130,7 @@ export function usePlanWeek(
                 return;
             }
 
-            const [profileResponse, recurringResponse, planned] = await Promise.all([
+            const [profileResponse, recurringResponse, planned] = await withDeadline(Promise.all([
                 supabase
                     .from('profiles')
                     .select('manual_wallet_balance, next_payday, stretch_horizon_days, currency_symbol, currency_code, income_mode')
@@ -140,7 +141,7 @@ export function usePlanWeek(
                     .select('name, amount, next_due_date')
                     .eq('user_id', userId),
                 fetchPlannedCashflows(userId),
-            ]);
+            ]));
             if (profileResponse.error) throw profileResponse.error;
             if (recurringResponse.error) throw recurringResponse.error;
             const { data: profile } = profileResponse;
@@ -168,9 +169,6 @@ export function usePlanWeek(
             }
 
             const today = todayIso();
-            // next_payday when the student picked a real date; otherwise the
-            // stretch horizon they accepted, counted from today so the card
-            // keeps describing a forward-looking week.
             // The stretch horizon is a LENGTH, not a date: counting it from
             // today would silently push the end date forward every morning and
             // the plan would never finish. The marker holds the date the
@@ -178,7 +176,7 @@ export function usePlanWeek(
             // fallback for a marker written without a usable date.
             const endDate = row.next_payday
                 ? isoDay(row.next_payday)
-                : isIsoDate(marker.endDate)
+                : isIsoDate(marker.endDate) && planDate(marker.endDate)
                     ? marker.endDate
                     : addDaysIso(today, Math.max(1, Number(horizon)));
 
@@ -283,13 +281,13 @@ export function usePlanWeek(
     const setEndDate = useCallback(async (date: string) => {
         const days = daysBetweenIso(todayIso(), date);
         if (!userId || !planDate(date) || days <= 0) throw new Error('Choose a future date');
-        const marker = await readPlanHome();
+        const marker = await recoverPlanHome(userId);
         if (!marker || marker.userId !== userId) throw new Error('Plan unavailable');
         const { error } = await supabase.from('profiles').update({
             next_payday: date, stretch_horizon_days: days,
         }).eq('id', userId);
         if (error) throw error;
-        await markPlanHome({ ...marker, endDate: date, dateMode: 'target' });
+        await savePlanHomeToServer({ ...marker, endDate: date, dateMode: 'target', savedAt: new Date().toISOString() });
         await load();
     }, [userId, load]);
 

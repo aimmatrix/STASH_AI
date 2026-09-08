@@ -1,21 +1,5 @@
-/**
- * lib/plan/planHome.ts
- *
- * The one on-device marker that says "this account came through the weekly-plan
- * onboarding". The Home week card and the Pro ask are for those students only —
- * everyone else's dashboard is untouched — and nothing on the server records
- * which onboarding a profile went through, so the marker lives here.
- *
- * Same discipline as lib/plan/planDraft.ts: AsyncStorage only, every call is
- * best-effort, and a corrupt blob reads as "no marker" rather than throwing
- * into a dashboard that has no way to recover.
- *
- * The marker is deliberately NOT the source of truth for any number. It carries
- * the two facts the card cannot re-derive (which end date the student picked,
- * and how they picked it) plus when it was written; the weekly amount itself is
- * recomputed from the server on every load (hooks/usePlanWeek.ts) so it stays
- * right as spends land.
- */
+/** Device cache for the weekly-plan Home card. planRecovery.ts persists and
+ * restores the owner-scoped metadata; sign-out clears only this local cache. */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { DateMode, PaymentsMode } from '../../components/onboarding/plan/types';

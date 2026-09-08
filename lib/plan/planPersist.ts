@@ -15,6 +15,7 @@ import { supabase } from '../supabase';
 import type { PlanDraft } from '../../components/onboarding/plan/types';
 import { daysBetweenIso } from './planMath';
 import { planDate } from '../plannedCashflows';
+import { savePlanHomeToServer } from './planRecovery';
 
 const STARTING_BALANCE_MERCHANT = 'Starting Balance';
 
@@ -115,7 +116,10 @@ export async function savePlan(
             if (error) throw error;
         }
 
-        // Completion comes last, after every commitment is saved.
+        await savePlanHomeToServer({ userId, endDate: draft.endDate, dateMode: draft.dateMode,
+            paymentsMode: draft.paymentsMode, savedAt: new Date().toISOString() });
+
+        // Completion comes last, after every commitment and the Home metadata are saved.
         // ── Profile ───────────────────────────────────────────────────────
         // income_mode / pay_frequency: this flow never asks about income, and
         // an unset income_mode resolves to 'salary' everywhere behaviour

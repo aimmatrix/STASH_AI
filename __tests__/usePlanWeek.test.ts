@@ -30,9 +30,9 @@ jest.mock('../lib/supabase', () => ({
 }));
 
 const mockMarker: { value: unknown } = { value: null };
-jest.mock('../lib/plan/planHome', () => ({
-    readPlanHome: jest.fn(async () => mockMarker.value),
-    markPlanHome: jest.fn(async (marker: unknown) => { mockMarker.value = marker; }),
+jest.mock('../lib/plan/planRecovery', () => ({
+    recoverPlanHome: jest.fn(async () => mockMarker.value),
+    savePlanHomeToServer: jest.fn(async (marker: unknown) => { mockMarker.value = marker; }),
 }));
 
 import { act, renderHook, waitFor } from '@testing-library/react-native';
