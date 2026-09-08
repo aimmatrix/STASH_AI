@@ -26,9 +26,14 @@ export function subscriptionDisplayName(row: { merchant?: string | null; name?: 
 
 export function hydrateSubscriptionSource(row: Record<string, unknown>): Subscription {
     const source = unwrapEmbeddedAccount(row.source_account);
+    // Fill the identity column from `name` only — never the "Subscription"
+    // placeholder, which would otherwise flow into auto-billed transaction
+    // rows and merchant-keyed matching. Lists render subscriptionDisplayName.
+    const merchant = typeof row.merchant === 'string' ? row.merchant.trim() : '';
+    const name = typeof row.name === 'string' ? row.name.trim() : '';
     return {
         ...(row as unknown as Subscription),
-        merchant: subscriptionDisplayName(row as { merchant?: string | null; name?: string | null }),
+        merchant: merchant || name || (row.merchant as string),
         source_bank_account_id: (row.source_bank_account_id as string | null | undefined) ?? null,
         source_account_name: shortAccountName(source),
     };

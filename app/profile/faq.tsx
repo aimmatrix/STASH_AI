@@ -4,7 +4,7 @@
 import { Stack } from 'expo-router';
 import { ArrowLeft, ChevronDown, ChevronUp } from 'lucide-react-native';
 import { useState } from 'react';
-import { Linking, LayoutAnimation, Platform, StyleSheet, UIManager, View } from 'react-native';
+import { Linking, LayoutAnimation, Platform, ScrollView, StyleSheet, UIManager, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
@@ -61,7 +61,7 @@ export default function FaqScreen() {
                 <View style={{ width: 44 }} />
             </View>
 
-            <View style={styles.content}>
+            <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
                 {FAQ_SECTIONS.map((section, sectionIndex) => (
                     <View key={section.title}>
                         <Text style={styles.sectionTitle}>{translateUiString(section.title)}</Text>
@@ -105,7 +105,7 @@ export default function FaqScreen() {
                         <Text style={styles.footerLink}>{translateUiString('Email support')}</Text>
                     </Pressable>
                 </View>
-            </View>
+            </ScrollView>
         </SafeAreaView>
     );
 }

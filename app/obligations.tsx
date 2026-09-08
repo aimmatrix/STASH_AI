@@ -43,7 +43,7 @@ import {
 } from '../hooks/useObligations';
 import { useCurrency } from '../context/CurrencyContext';
 import { translateUiString } from '../lib/i18n/translationStore';
-import { hydrateSubscriptionSource, Subscription } from '../lib/subscriptionDetector';
+import { hydrateSubscriptionSource, Subscription, subscriptionDisplayName } from '../lib/subscriptionDetector';
 import { monthlyTotalInDisplayCurrency } from '../lib/subscriptionMath';
 import { requestQuickSubscriptionOpen } from '../lib/quickSubscriptionEvents';
 import { DEMO_SUBSCRIPTIONS, USE_DEMO_DATA } from '../lib/demoData';
@@ -443,7 +443,7 @@ export default function ObligationsScreen() {
                                     return (
                                         <View key={sub.id} style={styles.subRow}>
                                             <View style={styles.subRowInfo}>
-                                                <Text style={styles.subRowName} numberOfLines={1}>{sub.merchant}</Text>
+                                                <Text style={styles.subRowName} numberOfLines={1}>{subscriptionDisplayName(sub)}</Text>
                                                 <View style={styles.subRowMeta}>
                                                     <Text style={styles.subRowMetaText}>{cycleLabel}</Text>
                                                     <View style={styles.metaDot} />

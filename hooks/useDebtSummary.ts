@@ -58,7 +58,11 @@ export function useDebtSummary(homeCurrency: string): UseDebtSummaryResult {
                     .eq('is_hidden', false),
             ]);
 
+            // Fail closed like useDashboardData: a half-loaded summary would show
+            // a different overdraft line or paid-off total than the dashboard.
             if (pots.error) throw pots.error;
+            if (payments.error) throw payments.error;
+            if (banks.error) throw banks.error;
 
             const debtPots = (pots.data ?? []) as Array<{
                 id: string;

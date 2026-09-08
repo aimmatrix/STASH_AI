@@ -18,6 +18,7 @@ import { Text } from './Text';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
+import { translateUiString } from '../lib/i18n/translationStore';
 import {
     DEBT_KINDS,
     debtNamePlaceholder,
@@ -69,7 +70,7 @@ export const DebtBottomSheet = forwardRef<BottomSheet, DebtBottomSheetProps>(
                 return;
             }
 
-            const trimmedName = resolveDebtName(kind, name);
+            const trimmedName = resolveDebtName(kind, name, translateUiString('Overdraft'));
             if (!trimmedName) {
                 Alert.alert('Missing name', 'Give this debt a name (e.g. "Barclaycard").');
                 return;
@@ -198,7 +199,7 @@ export const DebtBottomSheet = forwardRef<BottomSheet, DebtBottomSheetProps>(
                         <Text style={styles.label}>{isOverdraft ? 'Bank' : 'Name'}</Text>
                         <BottomSheetTextInput
                             style={styles.input}
-                            placeholder={debtNamePlaceholder(kind)}
+                            placeholder={translateUiString(debtNamePlaceholder(kind))}
                             placeholderTextColor="#666666"
                             value={name}
                             onChangeText={setName}
@@ -289,7 +290,8 @@ export const DebtBottomSheet = forwardRef<BottomSheet, DebtBottomSheetProps>(
                                         ]}
                                         accessibilityRole="button"
                                         accessibilityState={{ selected: active }}
-                                        accessibilityLabel={`${item.label}: ${item.detail}`}
+                                        accessibilityLabel={item.label}
+                                        accessibilityHint={item.detail}
                                     >
                                         {active ? <Check size={13} color="#FFFFFF" /> : null}
                                         <Text

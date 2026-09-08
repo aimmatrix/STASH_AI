@@ -127,6 +127,9 @@ describe('resolveDebtName', () => {
     it('leaves a name that already says overdraft alone (any case)', () => {
         expect(resolveDebtName('overdraft', 'Monzo Overdraft')).toBe('Monzo Overdraft');
         expect(resolveDebtName('overdraft', '  student overdraft ')).toBe('student overdraft');
+        // Translated word: appended in the user's language, and recognised if already typed.
+        expect(resolveDebtName('overdraft', 'Monzo', 'Découvert')).toBe('Monzo découvert');
+        expect(resolveDebtName('overdraft', 'Monzo découvert', 'Découvert')).toBe('Monzo découvert');
     });
 
     it('never touches the other kinds', () => {

@@ -14,7 +14,7 @@ import type BottomSheet from '@gorhom/bottom-sheet';
 import { Stack, router } from 'expo-router';
 import { ArrowLeft } from 'lucide-react-native';
 import React, { useCallback, useRef } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { DebtBottomSheet } from '../components/DebtBottomSheet';
 import { DebtsList } from '../components/DebtsList';
@@ -28,7 +28,7 @@ import { HOME_ROUTE, safeGoBack } from '../lib/navigation';
 
 export default function DebtsScreen() {
     const { currencyCode, currencySymbol } = useCurrency();
-    const { summary, refetch } = useDebtSummary(currencyCode);
+    const { summary, loading, error, refetch } = useDebtSummary(currencyCode);
     const sheetRef = useRef<BottomSheet>(null);
 
     const openSheet = useCallback(() => {
@@ -54,23 +54,27 @@ export default function DebtsScreen() {
             </View>
 
             <View style={styles.body}>
-                <DebtsList
-                    active
-                    summary={summary}
-                    currencyCode={currencyCode}
-                    onUpdate={refetch}
-                />
+                {loading && !summary ? (
+                    <View style={styles.centered}>
+                        <ActivityIndicator color="#10B981" />
+                    </View>
+                ) : error && !summary ? (
+                    <View style={styles.centered}>
+                        <Text style={styles.errorText}>{translateUiString('Could not load your debts.')}</Text>
+                        <Pressable onPress={refetch} style={styles.retryBtn} accessibilityRole="button" accessibilityLabel="Retry">
+                            <Text style={styles.retryText}>{translateUiString('Retry')}</Text>
+                        </Pressable>
+                    </View>
+                ) : (
+                    <DebtsList
+                        active
+                        summary={summary}
+                        currencyCode={currencyCode}
+                        onUpdate={refetch}
+                    />
+                )}
             </View>
 
-            {/* Rendered BEFORE the footer on purpose: the closed sheet's absolute-fill
-                container sits above later siblings and swallowed the button's
-                taps when it was mounted last. GestureHandlerRootView comes from
-                the app root; this is a plain (non-modal) BottomSheet. */}
-            <DebtBottomSheet
-                ref={sheetRef}
-                onDebtAdded={refetch}
-                currencySymbol={currencySymbol}
-            />
             <View style={styles.footer}>
                 <Pressable
                     onPress={openSheet}
@@ -97,6 +101,14 @@ export default function DebtsScreen() {
                 ) : null}
             </View>
 
+            {/* Mounted last, like app/assistant/[id].tsx and the dashboard: the
+                closed sheet's container is pointerEvents box-none, so it never
+                blocks siblings. GestureHandlerRootView comes from the app root. */}
+            <DebtBottomSheet
+                ref={sheetRef}
+                onDebtAdded={refetch}
+                currencySymbol={currencySymbol}
+            />
         </SafeAreaView>
     );
 }
@@ -124,6 +136,10 @@ const styles = StyleSheet.create({
         textAlign: 'center',
     },
     body: { flex: 1 },
+    centered: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24 },
+    errorText: { color: '#9CA3AF', fontSize: 14, textAlign: 'center' },
+    retryBtn: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 999, backgroundColor: '#1F2937' },
+    retryText: { color: '#F9FAFB', fontSize: 14, fontWeight: '600', fontFamily: 'Inter_600SemiBold' },
     footer: {
         paddingHorizontal: 16,
         paddingTop: 12,

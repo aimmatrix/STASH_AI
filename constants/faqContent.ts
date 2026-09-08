@@ -38,7 +38,7 @@ export const FAQ_SECTIONS: FaqSection[] = [
             },
             {
                 q: 'How do I edit or remove a subscription?',
-                a: 'Open the Subscriptions card on your dashboard and tap the subscription. From there you can change the amount or date, mark it paid, or remove it. Removing it in Stash does not cancel it with the company.',
+                a: 'Open the Subscriptions card on your dashboard and tap the subscription. From there you can change the name, amount or date, or remove it. Removing it in Stash does not cancel it with the company.',
             },
             {
                 q: 'A subscription was showing without a name. Why?',
@@ -55,7 +55,7 @@ export const FAQ_SECTIONS: FaqSection[] = [
         entries: [
             {
                 q: 'Where do I add a credit card, loan or overdraft?',
-                a: 'Money tools > Debts & overdraft, or the + Debt button on your dashboard. Choose the type, enter what you owe and the interest rate, and Stash puts it in your payoff order.',
+                a: 'Profile > Money tools > Debts & overdraft, or the + Debt button on your dashboard. Choose the type, enter what you owe and the interest rate, and Stash puts it in your payoff order.',
             },
             {
                 q: 'How do I track my student overdraft?',
@@ -71,7 +71,7 @@ export const FAQ_SECTIONS: FaqSection[] = [
             },
             {
                 q: 'I am struggling with debt. Is there free help?',
-                a: 'Yes. Money tools > Free money support lists free, confidential debt advice services for your country. Stash does not give regulated financial advice.',
+                a: 'Yes. Where it is available for your country, Money tools > Free money support lists free, confidential debt advice services. Stash does not give regulated financial advice.',
             },
         ],
     },
@@ -84,7 +84,7 @@ export const FAQ_SECTIONS: FaqSection[] = [
             },
             {
                 q: 'How does splitting a bill work?',
-                a: 'Open Split bills, add the total and who was there, and Stash works out each share. Send a request to your friend and settle through your usual app or bank. Splitting is free; Pro adds receipt scanning.',
+                a: 'Open Split bills from Money tools where it is available, add the total and who was there, and Stash works out each share. Send a request to your friend and settle through your usual app or bank. Splitting is free; Pro adds receipt scanning.',
             },
             {
                 q: 'What do my friends see?',
@@ -105,7 +105,7 @@ export const FAQ_SECTIONS: FaqSection[] = [
             },
             {
                 q: 'How do I manage or cancel my subscription?',
-                a: 'Profile > Stash Pro > Manage subscription opens the store subscription page. Cancelling keeps Pro until the end of the period you already paid for.',
+                a: 'If you are subscribed, Profile > Stash Pro > Manage subscription opens the store subscription page. Cancelling keeps Pro until the end of the period you already paid for.',
             },
             {
                 q: 'Is there a student price?',
@@ -118,7 +118,7 @@ export const FAQ_SECTIONS: FaqSection[] = [
         entries: [
             {
                 q: 'Is my money data safe?',
-                a: 'Your data is stored encrypted and is never sold. Bank connections are read-only, so nothing in Stash can move money. You can export or delete everything from Profile.',
+                a: 'We do not sell your personal data. Bank connections are read-only, so nothing in Stash can move money. You can export or delete everything from Profile.',
             },
             {
                 q: 'How do I delete my account?',

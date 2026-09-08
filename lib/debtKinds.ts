@@ -35,13 +35,16 @@ export function debtNamePlaceholder(kind: DebtKind): string {
 /**
  * The name actually stored on the pot.
  *
- * For an overdraft we append " overdraft" unless the user already said the
- * word, so the list never shows a bare bank name sitting among credit cards.
- * Case-insensitive on purpose: "Monzo Overdraft" is already fine.
+ * For an overdraft we append the (translated) word unless the user already
+ * said it, so the list never shows a bare bank name sitting among credit
+ * cards. Case-insensitive on purpose: "Monzo Overdraft" is already fine.
  */
-export function resolveDebtName(kind: DebtKind, name: string): string {
+export function resolveDebtName(kind: DebtKind, name: string, overdraftWord = 'Overdraft'): string {
     const trimmed = name.trim();
     if (kind !== 'overdraft' || !trimmed) return trimmed;
-    if (/overdraft/i.test(trimmed)) return trimmed;
-    return trimmed + ' overdraft';
+    const word = overdraftWord.trim() || 'Overdraft';
+    const lower = trimmed.toLowerCase();
+    // Already said it — in English or in the user's language.
+    if (lower.includes('overdraft') || lower.includes(word.toLowerCase())) return trimmed;
+    return trimmed + ' ' + word.toLowerCase();
 }

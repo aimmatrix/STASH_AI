@@ -32,7 +32,7 @@ import { DEMO_SUBSCRIPTIONS, USE_DEMO_DATA } from '../lib/demoData';
 import { isForeignCurrencyRow, monthlyAmountOf } from '../lib/subscriptionMath';
 import { NUDGE_KEYS } from '../lib/featureNudges';
 import { accountDisplayLabel, fetchBankAccountOptions, shortAccountName, type BankAccountOption } from '../lib/accountOptions';
-import { confirmSubscription, hydrateSubscriptionSource, SUBSCRIPTION_WITH_SOURCE_SELECT, Subscription } from '../lib/subscriptionDetector';
+import { confirmSubscription, hydrateSubscriptionSource, SUBSCRIPTION_WITH_SOURCE_SELECT, Subscription, subscriptionDisplayName } from '../lib/subscriptionDetector';
 import { markBnplInstallmentPaid } from '../lib/subscriptionBilling';
 import { bnplProgress, bnplCountLabel, formatBnplBadge, resolveBnplTotal, bnplExtraOverSimpleSum, planTotal } from '../lib/bnpl';
 import { notifySubscriptionsChanged, subscribeToSubscriptionChanges } from '../lib/subscriptionEvents';
@@ -138,7 +138,7 @@ const SubRow = React.memo(function SubRow({
                     <IconComp size={17} color={isBnplPlan ? '#F59E0B' : '#10B981'} />
                 </View>
                 <View style={styles.subRowInfo}>
-                    <Text style={styles.subRowName}>{sub.merchant}</Text>
+                    <Text style={styles.subRowName}>{subscriptionDisplayName(sub)}</Text>
                     <View style={styles.subMetaRow}>
                         <Text style={styles.subMetaText}>{cycleLabel}</Text>
                         <View style={styles.metaDot} />
