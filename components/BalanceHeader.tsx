@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Eye, EyeOff, Minus, Pencil, TrendingDown, TrendingUp } from 'lucide-react-native';
-import React, { memo, useEffect, useRef, useState } from 'react';
+import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { accountPagerPages } from '../lib/accountPagerPages';
 import { AccessibilityInfo, Animated, Easing, NativeScrollEvent, NativeSyntheticEvent, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import Svg, { Circle, Defs, LinearGradient as SvgLinearGradient, Stop } from 'react-native-svg';
@@ -249,8 +250,15 @@ const BalanceHeaderImpl = ({
     const [pageIdx, setPageIdx] = useState(0);
     const scrollRef = useRef<ScrollView | null>(null);
 
-    const pagerActive = !allowanceUnavailable && safeToSpendPages != null && safeToSpendPages.length > 1;
-    const pages = pagerActive ? safeToSpendPages : null;
+    const accountPages = useMemo(() => accountPagerPages(safeToSpendPages), [safeToSpendPages]);
+    // A single account uses the same account presentation, without swipe dots.
+    const pagerActive = !allowanceUnavailable && !!accountPages?.length;
+    const pages = pagerActive ? accountPages : null;
+    const pageIds = JSON.stringify(pages?.map(page => page.id) ?? []);
+    useEffect(() => {
+        setPageIdx(0);
+        scrollRef.current?.scrollTo({ x: 0, animated: false });
+    }, [pageIds]);
 
     useEffect(() => {
         AsyncStorage.getItem(BALANCE_HIDDEN_KEY).then(saved => {
@@ -298,7 +306,7 @@ const BalanceHeaderImpl = ({
     //   • Account page → full, non-draining SOLID identity ring (type colour /
     //     red when overdrawn) — it makes no progress claim.
     //   • Balance hidden → flat grey ring so colour can't leak state.
-    const current = pagerActive && pages ? pages[pageIdx] : null;
+    const current = pagerActive && pages ? pages[pageIdx] ?? pages[0] : null;
     const currentKind: 'total' | 'account' = current?.kind ?? 'total';
 
     let ringProgress: number;
@@ -406,7 +414,7 @@ const BalanceHeaderImpl = ({
         scrollRef.current?.scrollTo({ x: clamped * pageWidth, animated: true });
     };
 
-    const displayedAmount = pagerActive && pages ? pages[pageIdx]?.amount ?? safeToSpend : safeToSpend;
+    const displayedAmount = current?.amount ?? safeToSpend;
 
     // Spent-out day → quiet forward-looking note. This replaced the blocking
     // "you went over" alert: the allowance auto-rebases (deriveSafeToSpend),
@@ -509,6 +517,7 @@ const BalanceHeaderImpl = ({
                         <ScrollView
                             ref={scrollRef}
                             horizontal
+                            scrollEnabled={pages.length > 1}
                             directionalLockEnabled
                             pagingEnabled
                             showsHorizontalScrollIndicator={false}

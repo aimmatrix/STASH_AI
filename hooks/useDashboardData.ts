@@ -100,7 +100,7 @@ export interface DashboardData {
     // Exposed for a future widget — no UI yet.
     // Safe-to-spend horizontal pager (Total + per bank_accounts row).
     safeToSpendPages?: SafeToSpendPagerPage[];
-    /** Same as first pager entry when pages exist; else daily safe-to-spend. */
+    /** Budget-based daily safe-to-spend, independent of the account pages. */
     safeToSpendDisplayTotal: number;
     /** Committed subscription/BNPL charges due before payday (stretch: within
      *  the horizon) already reserved out of safeToSpend/dailyAllowance.
@@ -1028,9 +1028,9 @@ export function useDashboardData() {
             // headline number.
             const safeToSpendDisplayTotal = safeToSpend;
             const safeToSpendPages: SafeToSpendPagerPage[] | undefined =
-                accountPages.length > 0
+                accountPages.length > 1
                     ? [{ id: 'total', kind: 'total', label: 'All accounts', amount: safeToSpendDisplayTotal, currency: currencyCode }, ...accountPages]
-                    : undefined;
+                    : accountPages.length === 1 ? accountPages : undefined;
 
             // Yesterday's Safe to Spend — used to show a trend arrow on the dashboard
             const yesterday = new Date(today);
