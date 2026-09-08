@@ -97,7 +97,8 @@ export default function MoneyPlanScreen() {
         try {
             const source: PlannedCashflow['source'] = draft.direction === 'income' ? 'student_finance' : 'rent';
             const existing = draft.id ? rows.find(r => r.id === draft.id) : undefined;
-            await savePlannedCashflow(user.id, { ...(existing ?? {}), id: draft.id, label: draft.label.trim(), direction: draft.direction, source: existing && existing.direction === draft.direction ? existing.source : source, amount, currency_code: currencyCode, due_date: toIso(draft.due), status: 'planned' });
+            const keepMatch = existing?.status === 'recorded' && existing.direction === draft.direction;
+            await savePlannedCashflow(user.id, { ...(existing ?? {}), id: draft.id, label: draft.label.trim(), direction: draft.direction, source: existing && existing.direction === draft.direction ? existing.source : source, amount, currency_code: currencyCode, due_date: toIso(draft.due), status: keepMatch ? 'recorded' : 'planned', transaction_id: keepMatch ? existing.transaction_id : null });
             setDraft(null); await load();
         } catch { Alert.alert(tr('Not saved'), tr('Your date was not saved. Please try again.')); }
         finally { setBusy(false); }

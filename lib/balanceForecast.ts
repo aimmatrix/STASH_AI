@@ -388,6 +388,10 @@ export function deriveBalanceForecast(inputs: BalanceForecastInputs): BalanceFor
             }
         }
 
+        // Ignore floating-point residue at zero (e.g. ten daily 0.1 spends).
+        // This tolerance is far below even a three-decimal currency's unit.
+        if (Math.abs(expected) < 1e-9) expected = 0;
+        if (Math.abs(guaranteed) < 1e-9) guaranteed = 0;
         if (!zeroExpected && expected < 0) {
             zeroExpected = { date, dateKey, dayIndex };
         }

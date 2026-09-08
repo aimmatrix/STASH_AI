@@ -308,6 +308,7 @@ export default function ObligationsScreen() {
             } else {
                 const created = await createObligation({
                     name,
+                    currency_code: displayCurrency,
                     total_amount: amount,
                     frequency: form.frequency,
                     next_due_date: dueIso,
