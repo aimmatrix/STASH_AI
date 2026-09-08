@@ -578,6 +578,7 @@
     ]
   ],
   "screensIgnored": [
+    "/pro-welcome-preview",
     "/+html",
     "/+not-found"
   ]

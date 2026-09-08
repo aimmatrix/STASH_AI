@@ -1,5 +1,7 @@
 # Monetisation readiness — free-Pro promo ends 1 October 2026
 
+**Historical snapshot, superseded 7 September.** The launch is now Monthly + Lifetime; the student annual is shelved. Use [the Lifetime runbook](LIFETIME_PLAN_2026-09.md) and [8 September audit](reviews/release-audit-2026-09-08.md) for current release steps. Do not execute the annual/student checklist below.
+
 Built 2026-09-05. Companion docs: `docs/PROMO_EXPIRY_RUNBOOK_2026-09.md` (the countdown + pushes), `docs/MARKETING_NEO_VS_UGC_2026-09-05.md` (why conversion comes before acquisition).
 
 ## What is in the app now (ships with the next EAS build)
