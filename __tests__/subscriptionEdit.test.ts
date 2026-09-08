@@ -188,3 +188,11 @@ describe('removeSubscription', () => {
         expect(notifySubscriptionsChanged).not.toHaveBeenCalled();
     });
 });
+
+test('invalid dates are rejected before ISO serialization or a database write', async () => {
+    expect(await saveSubscriptionEdit('s1', patch({ nextBillingDate: new Date(NaN) }), { currencySymbol: '£' }))
+        .toMatchObject({ ok: false, reason: 'invalid_date' });
+    expect(validateSubscriptionEdit(patch({ freeTrial: { isFreeTrial: true, trialEndDate: new Date(NaN) } })))
+        .toMatchObject({ ok: false, reason: 'invalid_trial_date' });
+    expect(mockUpdateSpy).not.toHaveBeenCalled();
+});

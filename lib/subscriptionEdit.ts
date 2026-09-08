@@ -43,7 +43,7 @@ export interface SubscriptionEditPatch {
 
 export type SubscriptionEditResult =
     | { ok: true }
-    | { ok: false; reason: 'invalid_name' | 'invalid_amount' | 'invalid_trial_date'; message: string }
+    | { ok: false; reason: 'invalid_name' | 'invalid_amount' | 'invalid_trial_date' | 'invalid_date'; message: string }
     | { ok: false; reason: 'save_failed'; message: string };
 
 /**
@@ -57,9 +57,12 @@ export function validateSubscriptionEdit(patch: SubscriptionEditPatch): Subscrip
     if (!Number.isFinite(patch.amount) || patch.amount <= 0) {
         return { ok: false, reason: 'invalid_amount', message: 'Please enter a valid amount.' };
     }
+    if (!Number.isFinite(patch.nextBillingDate.getTime())) {
+        return { ok: false, reason: 'invalid_date', message: 'Please choose a valid date.' };
+    }
     if (
         patch.freeTrial?.isFreeTrial &&
-        (!patch.freeTrial.trialEndDate || patch.freeTrial.trialEndDate.getTime() <= Date.now())
+        (!patch.freeTrial.trialEndDate || !Number.isFinite(patch.freeTrial.trialEndDate.getTime()) || patch.freeTrial.trialEndDate.getTime() <= Date.now())
     ) {
         return { ok: false, reason: 'invalid_trial_date', message: 'The free-trial end date must be in the future.' };
     }

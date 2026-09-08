@@ -3,6 +3,7 @@ import { hydrateSubscriptionSource, SUBSCRIPTION_WITH_SOURCE_SELECT, Subscriptio
 import { scheduleSubscriptionReminder } from './subscriptionNotifications';
 import { applyBnplPayment, catchUpBnpl, type BnplAdvance } from './bnpl';
 import { notifySubscriptionsChanged } from './subscriptionEvents';
+import { todayIso } from './plan/planMath';
 import { findMatchingSubscription, merchantsMatchReconcile, type ReconcileSubscription } from './subscriptionReconcile';
 import {
     getNextCycleDate,
@@ -30,8 +31,8 @@ export interface BillingResult {
  * arrived, deducts the amount from the wallet balance, inserts a transaction,
  * and advances next_billing_date to the following cycle.
  *
- * Idempotent: checks for an existing transaction today with the same
- * merchant + amount before billing, so double-running is safe.
+ * The RPC locks the account and expected billing occurrence. Ledger, wallet
+ * and next date commit together; another device cannot charge the same cycle.
  */
 export async function processSubscriptionBilling(): Promise<BillingResult | null> {
     try {
@@ -55,14 +56,12 @@ export async function processSubscriptionBilling(): Promise<BillingResult | null
         // Get current wallet balance + currency
         const { data: profile } = await supabase
             .from('profiles')
-            .select('manual_wallet_balance, wallet_balance, currency_symbol')
+            .select('manual_wallet_balance, wallet_balance, currency_symbol, currency_code')
             .eq('id', user.id)
             .single();
 
         let currentBalance =
-            Number(profile?.manual_wallet_balance) ||
-            Number(profile?.wallet_balance) ||
-            0;
+            Number(profile?.manual_wallet_balance ?? profile?.wallet_balance ?? 0);
         const currencySymbol = profile?.currency_symbol || '£';
 
         // Today window for idempotency check
@@ -105,6 +104,8 @@ export async function processSubscriptionBilling(): Promise<BillingResult | null
                 continue;
             }
 
+            if (sub.is_sample || sub.source_bank_account_id ||
+                (sub.currency_code && sub.currency_code !== (profile?.currency_code ?? 'GBP'))) continue;
             const amount = Number(sub.amount);
 
             // --- Idempotency: skip if already billed today (fuzzy merchant match) ---
@@ -116,79 +117,30 @@ export async function processSubscriptionBilling(): Promise<BillingResult | null
             const { data: existingTx } = await supabase
                 .from('transactions')
                 .select('id, merchant, amount')
+                .is('bank_account_id', null)
                 .eq('user_id', user.id)
                 .eq('amount', -amount)
                 .gte('created_at', todayStart.toISOString())
                 .limit(50);
 
-            const alreadyBilled = (existingTx ?? []).some((tx) =>
-                merchantsMatchReconcile(tx.merchant ?? '', sub.merchant),
-            );
-
-            if (alreadyBilled) {
-                if (__DEV__) console.log(`[SubBilling] Already billed ${sub.merchant} today, skipping.`);
-                // Still advance the next_billing_date if it's stuck in the past
-                const nextDate = getNextCycleDate(new Date(sub.next_billing_date), sub.cycle, sub.billing_day);
-                await supabase
-                    .from('subscriptions')
-                    .update({ next_billing_date: nextDate.toISOString() })
-                    .eq('id', sub.id);
-                continue;
-            }
-
-            // --- Insert deduction transaction ---
-            const { error: txError } = await supabase.from('transactions').insert({
-                user_id: user.id,
-                amount: -amount,
-                merchant: sub.merchant,
-                description: `${sub.merchant} – auto-billed subscription`,
-                category: sub.category || 'Subscriptions',
-                is_verified: true,
+            const matching = (existingTx ?? []).find((tx) =>
+                merchantsMatchReconcile(tx.merchant ?? '', sub.merchant));
+            const { data: result, error: billingError } = await supabase.rpc('bill_subscription', {
+                p_subscription_id: sub.id, p_expected_due: sub.next_billing_date.slice(0, 10),
+                p_today: todayIso(), p_matching_transaction: matching?.id ?? null,
             });
-
-            if (txError) {
-                if (__DEV__) console.error(`[SubBilling] Failed to bill ${sub.merchant}:`, txError.message);
-                continue; // Skip this subscription, don't deduct balance
+            if (billingError) throw billingError;
+            if (!result) continue; // Another device already processed it, or it is tracked elsewhere.
+            currentBalance = Number(result.new_balance);
+            notifySubscriptionsChanged();
+            scheduleSubscriptionReminder(sub.id, sub.merchant, amount, result.next_billing_date,
+                currencySymbol, sub.source_account_name).catch(() => { /* non-critical */ });
+            if (Number(result.amount) > 0) {
+                totalDeducted += Number(result.amount);
+                billed.push({ id: sub.id, merchant: sub.merchant, amount: Number(result.amount) });
             }
-
-            // --- Advance next_billing_date ---
-            const nextDate = getNextCycleDate(new Date(sub.next_billing_date), sub.cycle, sub.billing_day);
-            await supabase
-                .from('subscriptions')
-                .update({ next_billing_date: nextDate.toISOString() })
-                .eq('id', sub.id);
-
-            // --- Reschedule push reminder for next cycle ---
-            scheduleSubscriptionReminder(
-                sub.id,
-                sub.merchant,
-                amount,
-                nextDate.toISOString(),
-                currencySymbol,
-                sub.source_account_name,
-            ).catch(() => { /* non-critical */ });
-
-            currentBalance -= amount;
-            totalDeducted += amount;
-            billed.push({ id: sub.id, merchant: sub.merchant, amount });
         }
-
         if (billed.length === 0) return null;
-
-        // --- Update wallet balance (atomic delta) ---
-        // Use the row-locked adjust_wallet_balance RPC with the TOTAL deducted
-        // rather than a blind absolute write of a balance read taken before the
-        // await-heavy billing loop. A blind write would clobber any concurrent
-        // wallet mutation (round-up sweep, a manually-logged expense, a second
-        // device) that landed while the loop ran. `currentBalance` is now only a
-        // display estimate for the returned newBalance.
-        const { error: walletErr } = await supabase.rpc('adjust_wallet_balance', {
-            p_user_id: user.id,
-            p_delta: -totalDeducted,
-        });
-        if (walletErr) {
-            console.error('[SubBilling] wallet adjust failed — balance not deducted:', walletErr.message);
-        }
 
         if (__DEV__) console.log(`[SubBilling] ✅ Billed ${billed.length} subscription(s), total: ${currencySymbol}${totalDeducted.toFixed(2)}`);
 

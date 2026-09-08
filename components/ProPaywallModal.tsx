@@ -13,6 +13,7 @@ import { LEGAL_URLS } from '../constants/Legal';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { accent, border, surface } from '../constants/designTokens';
 import { emitProWelcome } from '../lib/proWelcome';
+import { eligibleTrialProducts, freeTrialDays } from '../lib/trialEligibility';
 
 // ─── Student plan detection ──────────────────────────────────────────────────
 // The student annual is an OPTIONAL extra product on the same offering, added
@@ -99,8 +100,8 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
     const [packages, setPackages] = useState<PurchasesPackage[]>([]);
     const [selectedPkg, setSelectedPkg] = useState<PurchasesPackage | null>(null);
     const [offeringsError, setOfferingsError] = useState(false);
-    // First-purchase ("welcome") offer gating: only show new-customer framing to
-    // users who have never subscribed. null = unknown (don't show yet).
+    const [trialEligible, setTrialEligible] = useState<Set<string>>(new Set());
+    const offeringLoadRef = useRef(0);
     // Founding-price deadline for the Lifetime product, from the offering's
     // `founding_ends_at` metadata. null = no founding window configured.
     const [foundingEndsAt, setFoundingEndsAt] = useState<Date | null>(null);
@@ -130,8 +131,11 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
 
     const fetchOfferings = () => {
         if (isExpoGo) return;
+        const load = ++offeringLoadRef.current;
+        setTrialEligible(new Set());
         setOfferingsError(false);
         getCurrentOffering().then((offering) => {
+            if (load !== offeringLoadRef.current) return;
             if (!offering) {
                 setOfferingsError(true);
                 fireViewedOnce(null);
@@ -140,6 +144,9 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
             armRef.current = offering.identifier;
             const pkgs = offering.availablePackages;
             setPackages(pkgs);
+            void eligibleTrialProducts(pkgs).then(eligible => {
+                if (load === offeringLoadRef.current) setTrialEligible(eligible);
+            });
             // The Family plan is never the default — it must be chosen
             // deliberately — so the default is picked from the INDIVIDUAL
             // packages only. With no Family product configured this filter is a
@@ -176,6 +183,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                                 : 'other';
             fireViewedOnce(offering.identifier, individual.some(isStudentPackage), defaultKind);
         }).catch(() => {
+            if (load !== offeringLoadRef.current) return;
             setOfferingsError(true);
             fireViewedOnce(null);
         });
@@ -185,6 +193,8 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
         if (visible) {
             viewedRef.current = false;
             setFoundingEndsAt(null);
+            setPackages([]);
+            setSelectedPkg(null);
             // Centralised paywall_viewed: fired with { trigger, arm } once the
             // offering loads (see fetchOfferings). In Expo Go / the simulator
             // there are no offerings, so fire immediately with no arm so the
@@ -199,6 +209,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
             // open if the modal was dismissed mid-purchase.
             setIsPurchasing(false);
         }
+        return () => { offeringLoadRef.current += 1; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [visible]);
 
@@ -331,24 +342,27 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
             if (result.success && result.isPro) {
                 const arm = armRef.current ?? undefined;
                 const plan = planFor(activePkg);
+                const trialEnd = result.trialEndsAt ? Date.parse(result.trialEndsAt) : NaN;
+                const purchasedTrialDays = result.isTrial && Number.isFinite(trialEnd) && trialEnd > Date.now()
+                    ? Math.ceil((trialEnd - Date.now()) / 86400000) : undefined;
                 Analytics.subscriptionStarted({
                     product_id: activePkg.product.identifier,
                     price: activePkg.product.price,
                     currency: activePkg.product.currencyCode,
                     arm,
                     trigger,
-                    trial_length: trialDays ?? undefined,
+                    trial_length: purchasedTrialDays,
                     plan,
                 });
                 // A non-consumable can never carry an introPrice, so the guard
                 // below already excludes Lifetime — it is spelled out anyway so
                 // a future store misconfiguration cannot schedule a
                 // "your trial ends" push for a purchase that never expires.
-                if (plan !== 'lifetime' && activePkg.product.introPrice?.periodNumberOfUnits) {
-                    Analytics.freeTrialStarted({ arm, trigger, trial_length: trialDays ?? undefined });
+                if (plan !== 'lifetime' && purchasedTrialDays) {
+                    Analytics.freeTrialStarted({ arm, trigger, trial_length: purchasedTrialDays });
                     // Day-2 loss-framed nurture push (growth plan #9). Compute the
                     // trial length so "2 days left" stays accurate for any trial.
-                    void scheduleTrialEndingReminder({ trialDays });
+                    void scheduleTrialEndingReminder({ trialDays: purchasedTrialDays });
                 }
                 await onSubscribe?.();
                 onClose();
@@ -388,18 +402,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
     };
 
     const isMonthly = !!selectedPkg && !isAnnualPeriod(selectedPkg) && !isLifetimeSelected;
-    // Convert periodNumberOfUnits to days based on periodUnit
-    // periodUnit: 'DAY' | 'WEEK' | 'MONTH' | 'YEAR'
-    const introPrice = selectedPkg?.product.introPrice;
-    const trialDays = (() => {
-        if (!introPrice?.periodNumberOfUnits) return null;
-        const unit = (introPrice.periodUnit ?? '').toUpperCase();
-        const n = introPrice.periodNumberOfUnits;
-        if (unit === 'WEEK') return n * 7;
-        if (unit === 'MONTH') return n * 30;
-        if (unit === 'YEAR') return n * 365;
-        return n; // DAY or unknown — use as-is
-    })();
+    const trialDays = isLifetimeSelected ? null : freeTrialDays(selectedPkg, trialEligible);
     const ctaLabel = isLifetimeSelected
         ? translateUiString('Get Lifetime — Pay Once')
         : isFamilySelected
@@ -492,16 +495,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                                     const isStudent = isStudentPackage(p);
                                     const isLifetime = isLifetimePackage(p);
                                     const isSelected = selectedPkg?.product.identifier === p.product.identifier;
-                                    const pkgIntro = p.product.introPrice;
-                                    const pkgTrialDays = (() => {
-                                        if (!pkgIntro?.periodNumberOfUnits) return null;
-                                        const unit = (pkgIntro.periodUnit ?? '').toUpperCase();
-                                        const n = pkgIntro.periodNumberOfUnits;
-                                        if (unit === 'WEEK') return n * 7;
-                                        if (unit === 'MONTH') return n * 30;
-                                        if (unit === 'YEAR') return n * 365;
-                                        return n;
-                                    })();
+                                    const pkgTrialDays = isLifetime ? null : freeTrialDays(p, trialEligible);
                                     return (
                                         <Pressable
                                             key={p.product.identifier}

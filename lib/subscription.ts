@@ -520,13 +520,17 @@ export async function getCurrentOffering(): Promise<PurchasesOffering | null> {
   if (isExpoGo) return null;
   try {
     const offerings = await withTimeout(Purchases.getOfferings(), SYNC_NETWORK_TIMEOUT_MS, 'RC offerings');
-    if (!offerings.current) {
+    // This binary opts in; older versions can keep the global current offering.
+    // A platform without configured Lifetime products keeps its working catalog.
+    const lifetime = offerings.all?.lifetime;
+    const offering = lifetime?.availablePackages.length ? lifetime : offerings.current;
+    if (!offering) {
       if (__DEV__) console.warn('[RevenueCat] No current offering (handled):', JSON.stringify({
         all: Object.keys(offerings.all),
         current: offerings.current,
       }));
     }
-    return offerings.current;
+    return offering;
   } catch (e: any) {
     // Error code 23 = CONFIGURATION_ERROR — products not found in App Store Connect
     if (e?.code === 23 || e?.message?.includes('configuration')) {
@@ -548,6 +552,8 @@ export async function purchasePackage(pkg: PurchasesPackage): Promise<{
   isPro: boolean;
   error?: string;
   userCancelled?: boolean;
+  isTrial?: boolean;
+  trialEndsAt?: string | null;
 }> {
   if (isExpoGo) return { success: false, isPro: false, error: 'Purchases not available in Expo Go' };
   try {
@@ -558,7 +564,8 @@ export async function purchasePackage(pkg: PurchasesPackage): Promise<{
     // authoritative), so run it in the background — never make the paywall's
     // purchasing spinner wait on a network round-trip that could stall.
     void syncToSupabase(customerInfo);
-    return { success: true, isPro };
+    const entitlement = customerInfo.entitlements.active[ENTITLEMENT_ID];
+    return { success: true, isPro, isTrial: entitlement?.periodType === 'TRIAL', trialEndsAt: entitlement?.expirationDate ?? null };
   } catch (e: any) {
     if (e.userCancelled) {
       return { success: false, isPro: false, userCancelled: true };
