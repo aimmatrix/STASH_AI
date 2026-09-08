@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, waitFor } from '@testing-library/react-native';
+import { fireEvent, render, waitFor } from '@testing-library/react-native';
 
 // The Lifetime plan is a one-time non-consumable. This suite locks the three
 // things a store reviewer and a buyer both care about: it is the preselected
@@ -20,7 +20,11 @@ jest.mock('react-native-safe-area-context', () => ({
     useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
 
+let mockEligibilityStatus = 2;
 jest.mock('react-native-purchases', () => ({
+    __esModule: true,
+    default: { checkTrialOrIntroductoryPriceEligibility: async (ids: string[]) => Object.fromEntries(ids.map(id => [id, { status: mockEligibilityStatus }])) },
+    INTRO_ELIGIBILITY_STATUS: { INTRO_ELIGIBILITY_STATUS_ELIGIBLE: 2 },
     PACKAGE_TYPE: {
         MONTHLY: 'MONTHLY',
         ANNUAL: 'ANNUAL',
@@ -58,6 +62,8 @@ jest.mock('../lib/proWelcome', () => ({ emitProWelcome: jest.fn() }));
 
 import { ProPaywallModal } from '../components/ProPaywallModal';
 import { Analytics } from '../lib/analytics';
+import { purchasePackage } from '../lib/subscription';
+import { scheduleTrialEndingReminder } from '../lib/notificationService';
 
 const monthly = {
     identifier: '$rc_monthly',
@@ -169,4 +175,37 @@ describe('ProPaywallModal — Lifetime plan', () => {
         expect(await findByText('Pay once')).toBeTruthy();
         expect(queryByText('Founding price')).toBeNull();
     });
+});
+
+test('a paid introductory discount is never advertised as a free trial', async () => {
+    mockGetCurrentOffering.mockResolvedValue({ identifier: 'discount', availablePackages: [{
+        ...monthly, product: { ...monthly.product, introPrice: { price: 1.99, periodNumberOfUnits: 1, periodUnit: 'MONTH' } },
+    }], metadata: {} });
+    const view = renderPaywall();
+    await waitFor(() => expect(view.getByText('Subscribe Monthly')).toBeTruthy());
+    expect(view.queryAllByText(/free trial/i)).toHaveLength(0);
+});
+
+
+test('a previous trial user sees the normal monthly CTA and no trial promises', async () => {
+    mockEligibilityStatus = 1;
+    mockGetCurrentOffering.mockResolvedValue({ identifier: 'monthly', availablePackages: [monthly], metadata: {} });
+    try {
+        const view = renderPaywall();
+        await waitFor(() => expect(view.getByText('Subscribe Monthly')).toBeTruthy());
+        expect(view.queryAllByText(/free trial/i)).toHaveLength(0);
+    } finally { mockEligibilityStatus = 2; }
+});
+
+test('a purchase that charged immediately does not emit trial analytics or schedule trial reminders', async () => {
+    jest.clearAllMocks();
+    mockEligibilityStatus = 2;
+    mockGetCurrentOffering.mockResolvedValue({ identifier: 'monthly', availablePackages: [monthly], metadata: {} });
+    jest.mocked(purchasePackage).mockResolvedValue({ success: true, isPro: true, isTrial: false });
+    const view = renderPaywall();
+    await waitFor(() => expect(view.getByText('Start 7-Day Free Trial')).toBeTruthy());
+    fireEvent.press(view.getByText('Start 7-Day Free Trial'));
+    await waitFor(() => expect(Analytics.subscriptionStarted).toHaveBeenCalled());
+    expect(Analytics.freeTrialStarted).not.toHaveBeenCalled();
+    expect(scheduleTrialEndingReminder).not.toHaveBeenCalled();
 });

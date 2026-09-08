@@ -35,7 +35,8 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
   default: { getItem: jest.fn(async () => null), setItem: jest.fn(), removeItem: jest.fn() },
 }));
 
-import { detectCycle, isLifetimeEntitlement, isLifetimePackage, LIFETIME_PRODUCT_MARKER } from '../lib/subscription';
+import Purchases from 'react-native-purchases';
+import { getCurrentOffering, detectCycle, isLifetimeEntitlement, isLifetimePackage, LIFETIME_PRODUCT_MARKER } from '../lib/subscription';
 
 const pkg = (over: Record<string, unknown>) => ({
   identifier: '$rc_monthly',
@@ -90,5 +91,19 @@ describe('isLifetimeEntitlement', () => {
   it('is false with no active entitlement or no customer info', () => {
     expect(isLifetimeEntitlement(info(null))).toBe(false);
     expect(isLifetimeEntitlement(null)).toBe(false);
+  });
+});
+
+describe('version-safe offering selection', () => {
+  test('this binary selects Lifetime without changing the global offering', async () => {
+    const lifetime = { identifier: 'lifetime', availablePackages: [pkg({})] };
+    const current = { identifier: 'default', availablePackages: [pkg({})] };
+    (Purchases.getOfferings as jest.Mock).mockResolvedValue({ current, all: { lifetime } });
+    expect(await getCurrentOffering()).toBe(lifetime);
+  });
+  test('a platform without Lifetime products retains the current offering', async () => {
+    const current = { identifier: 'default', availablePackages: [pkg({})] };
+    (Purchases.getOfferings as jest.Mock).mockResolvedValue({ current, all: { lifetime: { availablePackages: [] } } });
+    expect(await getCurrentOffering()).toBe(current);
   });
 });

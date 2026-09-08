@@ -29,18 +29,17 @@
 
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { assertCronAuth } from '../_shared/cronAuth.ts';
+import { fetchRevenueCatState } from '../_shared/revenueCatState.ts';
 
 // MUST match the exact timestamptz stamped on profiles.referral_pro_until by
 // the latest promo-extension migration (20260823120000_promo_extend_all_pro_to_sep30.sql)
 // — the candidate query below matches it with strict equality, so a stale value
 // here makes every run a silent zero-row no-op and the promo never ends.
 const PROMO_END_ISO = '2026-10-01T00:00:00+00:00';
-const RC_ENTITLEMENT_ID = 'stash_ai_pro';
-const RC_TIMEOUT_MS = 6000;
 const DEFAULT_BATCH = 40;
 
 type RcVerdict =
-    | { state: 'active'; effectiveEnd: string | null }
+    | { state: 'active'; effectiveEnd: string | null; lifetime: boolean }
     | { state: 'not_active' }
     | { state: 'unknown' };
 
@@ -52,42 +51,13 @@ type RcVerdict =
  * returns 200 with an empty entitlement map, which is itself definitive.
  */
 async function probeRevenueCat(userId: string): Promise<RcVerdict> {
-    const apiKey = Deno.env.get('REVENUECAT_SECRET_API_KEY');
-    if (!apiKey) return { state: 'unknown' };
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), RC_TIMEOUT_MS);
     try {
-        const res = await fetch(
-            `https://api.revenuecat.com/v1/subscribers/${encodeURIComponent(userId)}`,
-            { headers: { Authorization: `Bearer ${apiKey}` }, signal: controller.signal },
-        );
-        if (res.status >= 500) return { state: 'unknown' };
-        if (!res.ok) {
-            // 4xx other than auth issues means the subscriber genuinely has
-            // nothing; auth misconfig must not mass-revert.
-            if (res.status === 401 || res.status === 403) return { state: 'unknown' };
-            return { state: 'not_active' };
-        }
-        const body = await res.json();
-        const ent = body?.subscriber?.entitlements?.[RC_ENTITLEMENT_ID];
-        if (!ent) return { state: 'not_active' };
-        // The subscribers map includes EXPIRED entitlements — compare dates,
-        // honouring billing grace periods (mirrors _shared/auth.ts).
-        const now = Date.now();
-        const expiresAt: string | null = ent.expires_date ?? null;
-        const graceAt: string | null = ent.grace_period_expires_date ?? null;
-        const expiryActive = !expiresAt || new Date(expiresAt).getTime() > now;
-        const graceActive = !!graceAt && new Date(graceAt).getTime() > now;
-        if (!expiryActive && !graceActive) return { state: 'not_active' };
-        const effectiveEnd = !expiresAt
-            ? null
-            : (graceAt && new Date(graceAt).getTime() > new Date(expiresAt).getTime() ? graceAt : expiresAt);
-        return { state: 'active', effectiveEnd };
+        const rc = await fetchRevenueCatState(userId, Deno.env.get('REVENUECAT_SECRET_API_KEY'));
+        if (!rc.isPro) return { state: 'not_active' };
+        return { state: 'active', effectiveEnd: rc.expiresAt,
+            lifetime: rc.expiresAt === null && !!rc.productId?.toLowerCase().includes('lifetime') };
     } catch {
         return { state: 'unknown' };
-    } finally {
-        clearTimeout(timer);
     }
 }
 
@@ -208,6 +178,7 @@ Deno.serve(async (req) => {
                     is_pro: true,
                     subscription_status: 'active',
                     subscription_current_period_end: verdict.effectiveEnd,
+                    ...(verdict.lifetime ? { pro_plan: 'lifetime', subscription_tier: 'pro' } : {}),
                     referral_pro_until: s.referral_pro_until,
                 })
                 .eq('id', s.id);
