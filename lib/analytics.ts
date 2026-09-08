@@ -847,6 +847,22 @@ export const Analytics = {
     track('debt_advice_shown', p),
   debtAdviceOpened: () => track('debt_advice_opened'),
 
+  // Debts & overdraft tracker (app/debts.tsx) — added 2026-09-08.
+  // `kind` is the picker choice from lib/debtKinds.ts and is NOT persisted on
+  // the pot, so this event is the only way to answer "are students using this
+  // for overdrafts?". Amounts are bucketed, never sent raw.
+  debtAdded: (p: { kind: string; hasRate: boolean; hasMinimum: boolean }) =>
+    track('debt_added', p),
+  debtPaymentLogged: (p: { source: 'wallet' | 'account'; clearedIt: boolean }) =>
+    track('debt_payment_logged', p),
+  debtStrategyChanged: (p: { strategy: 'avalanche' | 'snowball' }) =>
+    track('debt_strategy_changed', p),
+
+  // In-app FAQ (app/profile/faq.tsx) — added 2026-09-08. `question` is the
+  // English source string, which is the stable key across all 7 languages.
+  faqOpened: () => track('faq_opened'),
+  faqQuestionOpened: (p: { question: string }) => track('faq_question_opened', p),
+
   // Credit Health coach — added 2026-09-03.
   // Opened from Profile → Money Tools (and the capability tour). Action toggles
   // and self-reported score logs are local-only; the event carries no amount.

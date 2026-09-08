@@ -11,6 +11,17 @@
 import React from 'react';
 import { render } from '@testing-library/react-native';
 
+jest.mock('../lib/analytics', () => ({
+    track: jest.fn(),
+    Analytics: {
+        debtAdded: jest.fn(),
+        debtPaymentLogged: jest.fn(),
+        debtStrategyChanged: jest.fn(),
+        debtAdviceOpened: jest.fn(),
+        faqOpened: jest.fn(),
+        faqQuestionOpened: jest.fn(),
+    },
+}));
 jest.mock('expo-linear-gradient', () => ({ LinearGradient: 'LinearGradient' }));
 
 jest.mock('lucide-react-native', () =>
@@ -39,7 +50,7 @@ jest.mock('../components/DebtPaidCelebration', () => ({ DebtPaidCelebration: () 
 jest.mock('../components/DebtPaymentSheet', () => ({ DebtPaymentSheet: () => null }));
 jest.mock('../components/EditDebtModal', () => ({ EditDebtModal: () => null }));
 
-import { DebtsList } from '../components/DebtsList';
+import { DebtsList, monthlyInterestOf } from '../components/DebtsList';
 import { resolveDebtName } from '../lib/debtKinds';
 import type { DebtSummary } from '../hooks/useDashboardData';
 
@@ -160,5 +171,24 @@ describe('overdraft minimum payment', () => {
 
     it('still uses what was typed', () => {
         expect(minPaymentFor('25')).toBe(25);
+    });
+});
+
+describe('monthlyInterestOf', () => {
+    it('quotes the same monthly rate the payoff plan charges (nominal / 12)', () => {
+        // 39.9% APR on £500 → 3.325%/mo. Must match lib/debtProjection.ts, or the
+        // row and the plan beneath it contradict each other on the same screen.
+        expect(monthlyInterestOf(500, 39.9)).toBeCloseTo(16.625, 3);
+    });
+
+    it('is zero for a 0% student overdraft, not a rounding artefact', () => {
+        expect(monthlyInterestOf(500, 0)).toBe(0);
+    });
+
+    it('never invents a cost from missing or nonsense inputs', () => {
+        expect(monthlyInterestOf(0, 39.9)).toBe(0);
+        expect(monthlyInterestOf(500, -5)).toBe(0);
+        expect(monthlyInterestOf(Number.NaN, 20)).toBe(0);
+        expect(monthlyInterestOf(500, Number.NaN)).toBe(0);
     });
 });

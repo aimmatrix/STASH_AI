@@ -19,6 +19,7 @@ import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { translateUiString } from '../lib/i18n/translationStore';
+import { Analytics } from '../lib/analytics';
 import {
     DEBT_KINDS,
     debtNamePlaceholder,
@@ -118,6 +119,11 @@ export const DebtBottomSheet = forwardRef<BottomSheet, DebtBottomSheetProps>(
                     return;
                 }
 
+                Analytics.debtAdded({
+                    kind,
+                    hasRate: rateValue > 0,
+                    hasMinimum: minPaymentValue > 0,
+                });
                 await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
                 reset();
                 setLoading(false);
@@ -144,7 +150,11 @@ export const DebtBottomSheet = forwardRef<BottomSheet, DebtBottomSheetProps>(
                 keyboardBlurBehavior="restore"
                 android_keyboardInputMode="adjustResize"
             >
-                <BottomSheetScrollView style={styles.scrollContent} contentContainerStyle={styles.content}>
+                <BottomSheetScrollView
+                    style={styles.scrollContent}
+                    contentContainerStyle={styles.content}
+                    keyboardShouldPersistTaps="handled"
+                >
                     <View style={styles.header}>
                         <Text style={styles.title}>Add Debt</Text>
                         <Pressable
@@ -242,7 +252,7 @@ export const DebtBottomSheet = forwardRef<BottomSheet, DebtBottomSheetProps>(
                                 keyboardType="decimal-pad"
                                 returnKeyType="next"
                             />
-                            <Text style={styles.suffix}>{isOverdraft ? '% EAR' : '% APR'}</Text>
+                            <Text style={styles.suffix}>% APR</Text>
                         </View>
                         <Text style={styles.helper}>
                             {isOverdraft

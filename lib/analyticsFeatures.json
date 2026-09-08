@@ -45,6 +45,7 @@
     "pro_paywall": "monetisation",
     "get_money": "inflow",
     "debt_help": "help",
+    "debts": "help",
     "credit_health": "help",
     "complaints": "help",
     "tax": "help",
@@ -291,11 +292,22 @@
     "atlas_history_coachmark_shown": "atlas_chat",
     "atlas_history_coachmark_completed": "atlas_chat",
     "atlas_history_coachmark_skipped": "atlas_chat",
-    "feature_nudge_shown": "nudges"
+    "feature_nudge_shown": "nudges",
+    "debt_added": "debts",
+    "debt_payment_logged": "debts",
+    "debt_strategy_changed": "debts",
+    "faq_opened": "profile",
+    "faq_question_opened": "profile"
   },
   "screens": [
-    ["/money-plan", "calendar"],
-    ["/student-support", "get_money"],
+    [
+      "/money-plan",
+      "calendar"
+    ],
+    [
+      "/student-support",
+      "get_money"
+    ],
     [
       "/onboarding",
       "onboarding"
@@ -430,7 +442,7 @@
     ],
     [
       "/debts",
-      "debt_help"
+      "debts"
     ],
     [
       "/enablebanking-",

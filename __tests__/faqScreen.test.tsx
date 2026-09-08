@@ -3,6 +3,17 @@ import { fireEvent, render } from '@testing-library/react-native';
 import FaqScreen from '../app/profile/faq';
 import { FAQ_SECTIONS } from '../constants/faqContent';
 
+jest.mock('../lib/analytics', () => ({
+    track: jest.fn(),
+    Analytics: {
+        debtAdded: jest.fn(),
+        debtPaymentLogged: jest.fn(),
+        debtStrategyChanged: jest.fn(),
+        debtAdviceOpened: jest.fn(),
+        faqOpened: jest.fn(),
+        faqQuestionOpened: jest.fn(),
+    },
+}));
 jest.mock('expo-router', () => ({
     Stack: { Screen: () => null },
 }));

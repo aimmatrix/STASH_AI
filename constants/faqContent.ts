@@ -21,7 +21,7 @@ export const FAQ_SECTIONS: FaqSection[] = [
             },
             {
                 q: 'Do I need to link my bank?',
-                a: 'No. Everything works with a manual balance. Linking a bank or scanning a statement just saves you typing. You can add accounts under Money tools > Connected accounts.',
+                a: 'No. Everything works with a manual balance. Scanning a bank statement saves you typing. You can add accounts by hand under Money tools > Connected accounts.',
             },
             {
                 q: 'Is Stash built for students?',
@@ -59,7 +59,7 @@ export const FAQ_SECTIONS: FaqSection[] = [
             },
             {
                 q: 'How do I track my student overdraft?',
-                a: 'Add it as an overdraft under Debts & overdraft. Enter how far into it you are and the interest rate, usually 0% while you study. Stash treats it as money owed and shows what it costs once interest starts.',
+                a: 'Add it as an overdraft under Debts & overdraft. Enter how far into it you are and the interest rate, usually 0% while you study. Stash treats it as money owed and shows what the interest costs each month. If that account is also linked, track it in one place so it is not counted twice.',
             },
             {
                 q: 'What is the difference between avalanche and snowball?',
@@ -71,7 +71,7 @@ export const FAQ_SECTIONS: FaqSection[] = [
             },
             {
                 q: 'I am struggling with debt. Is there free help?',
-                a: 'Yes. Where it is available for your country, Money tools > Free money support lists free, confidential debt advice services. Stash does not give regulated financial advice.',
+                a: 'Yes, and it is free. In the UK, StepChange and National Debtline give free, confidential debt advice. Stash is not a regulated adviser, so speak to them about anything serious.',
             },
         ],
     },
@@ -80,7 +80,7 @@ export const FAQ_SECTIONS: FaqSection[] = [
         entries: [
             {
                 q: 'Can I use Stash with friends or housemates?',
-                a: 'Yes. Add friends from the Friends tab, then split bills, share a savings goal, or run a challenge together. Only what you choose to share is visible to them.',
+                a: 'Yes. Add friends from the Friends tab, then split a bill with them. Splitting is free. Saving towards a shared goal together needs Pro. Only what you choose to share is visible to them.',
             },
             {
                 q: 'How does splitting a bill work?',
@@ -88,7 +88,7 @@ export const FAQ_SECTIONS: FaqSection[] = [
             },
             {
                 q: 'What do my friends see?',
-                a: 'Only what you share with them: a goal you invited them to, a bill you split, or a challenge you both joined. Your balance, transactions and plan stay private.',
+                a: 'Only what you share with them: a bill you split, or a goal you invited them to. Your balance, transactions and plan stay private.',
             },
             {
                 q: 'How do I invite someone?',
@@ -101,7 +101,7 @@ export const FAQ_SECTIONS: FaqSection[] = [
         entries: [
             {
                 q: 'What is included in Stash Pro?',
-                a: 'Unlimited AI coaching with Solon, the debt payoff planner, receipt scanning for splits, extra challenges, and deeper insights. The core budget is free and stays free.',
+                a: 'Unlimited AI coaching with Solon, the debt payoff planner, receipt scanning for splits, shared goals, and deeper insights. The core budget is free and stays free.',
             },
             {
                 q: 'How do I manage or cancel my subscription?',

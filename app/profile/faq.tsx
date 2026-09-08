@@ -3,7 +3,7 @@
 // ledger card vocabulary (see app/profile/referrals.tsx).
 import { Stack } from 'expo-router';
 import { ArrowLeft, ChevronDown, ChevronUp } from 'lucide-react-native';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Linking, LayoutAnimation, Platform, ScrollView, StyleSheet, UIManager, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Pressable } from '../../components/Pressable';
@@ -12,6 +12,7 @@ import { LEGAL_URLS } from '../../constants/Legal';
 import { FAQ_SECTIONS } from '../../constants/faqContent';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { HOME_ROUTE, safeGoBack } from '../../lib/navigation';
+import { Analytics } from '../../lib/analytics';
 
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
     UIManager.setLayoutAnimationEnabledExperimental(true);
@@ -34,12 +35,19 @@ function keyFor(sectionIndex: number, entryIndex: number): string {
 export default function FaqScreen() {
     const [openKeys, setOpenKeys] = useState<Set<string>>(new Set());
 
-    const toggle = (key: string) => {
+    useEffect(() => { Analytics.faqOpened(); }, []);
+
+    // `question` is the English source string — the stable key across all 7
+    // languages, so the counts stay comparable however the reader has the app set.
+    const toggle = (key: string, question: string) => {
         LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
         setOpenKeys((prev) => {
             const next = new Set(prev);
             if (next.has(key)) next.delete(key);
-            else next.add(key);
+            else {
+                next.add(key);
+                Analytics.faqQuestionOpened({ question });
+            }
             return next;
         });
     };
@@ -74,7 +82,7 @@ export default function FaqScreen() {
                                     <View key={key} style={!isLast ? styles.rowDivider : null}>
                                         <Pressable
                                             style={styles.row}
-                                            onPress={() => toggle(key)}
+                                            onPress={() => toggle(key, entry.q)}
                                             accessibilityRole="button"
                                             accessibilityState={{ expanded }}
                                         >
@@ -115,7 +123,7 @@ const styles = StyleSheet.create({
     header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, minHeight: 44 },
     backBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
     headerTitle: { fontSize: 17, color: C.text, fontFamily: 'Inter_600SemiBold' },
-    content: { flex: 1, paddingHorizontal: 20, paddingTop: 8, paddingBottom: 34 },
+    content: { paddingHorizontal: 20, paddingTop: 8, paddingBottom: 34 },
     sectionTitle: { fontSize: 13, color: C.label, fontFamily: 'Inter_600SemiBold', marginTop: 28, marginBottom: 8, marginLeft: 4 },
     card: { backgroundColor: C.card, borderRadius: 16, paddingHorizontal: 16 },
     rowDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.divider },

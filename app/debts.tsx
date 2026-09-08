@@ -22,6 +22,8 @@ import { Pressable } from '../components/Pressable';
 import { Text } from '../components/Text';
 import { useCurrency } from '../context/CurrencyContext';
 import { useDebtSummary } from '../hooks/useDebtSummary';
+import { notifyDebtsChanged } from '../lib/debtEvents';
+import { Analytics } from '../lib/analytics';
 import { isFeatureAvailable } from '../lib/featureGates';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { HOME_ROUTE, safeGoBack } from '../lib/navigation';
@@ -29,6 +31,13 @@ import { HOME_ROUTE, safeGoBack } from '../lib/navigation';
 export default function DebtsScreen() {
     const { currencyCode, currencySymbol } = useCurrency();
     const { summary, loading, error, refetch } = useDebtSummary(currencyCode);
+
+    // Every mutation on this screen goes through here: reload our own figures,
+    // then tell the dashboard its debt tile is stale (lib/debtEvents.ts).
+    const refresh = useCallback(() => {
+        refetch();
+        notifyDebtsChanged();
+    }, [refetch]);
     const sheetRef = useRef<BottomSheet>(null);
 
     const openSheet = useCallback(() => {
@@ -61,7 +70,7 @@ export default function DebtsScreen() {
                 ) : error && !summary ? (
                     <View style={styles.centered}>
                         <Text style={styles.errorText}>{translateUiString('Could not load your debts.')}</Text>
-                        <Pressable onPress={refetch} style={styles.retryBtn} accessibilityRole="button" accessibilityLabel="Retry">
+                        <Pressable onPress={refresh} style={styles.retryBtn} accessibilityRole="button" accessibilityLabel="Retry">
                             <Text style={styles.retryText}>{translateUiString('Retry')}</Text>
                         </Pressable>
                     </View>
@@ -70,7 +79,7 @@ export default function DebtsScreen() {
                         active
                         summary={summary}
                         currencyCode={currencyCode}
-                        onUpdate={refetch}
+                        onUpdate={refresh}
                     />
                 )}
             </View>
@@ -89,7 +98,7 @@ export default function DebtsScreen() {
 
                 {isFeatureAvailable('debtHelp') ? (
                     <Pressable
-                        onPress={() => router.push('/debt-help')}
+                        onPress={() => { Analytics.debtAdviceOpened(); router.push('/debt-help'); }}
                         style={styles.secondaryLink}
                         accessibilityRole="button"
                         accessibilityLabel="Free money support"
@@ -106,7 +115,7 @@ export default function DebtsScreen() {
                 blocks siblings. GestureHandlerRootView comes from the app root. */}
             <DebtBottomSheet
                 ref={sheetRef}
-                onDebtAdded={refetch}
+                onDebtAdded={refresh}
                 currencySymbol={currencySymbol}
             />
         </SafeAreaView>

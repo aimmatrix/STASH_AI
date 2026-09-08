@@ -20,9 +20,12 @@ import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { currencyFractionDigits, formatMoneyAnyCurrency } from '../constants/Currencies';
 import { AlertTriangle, ArrowLeft, Bell, Calendar, CreditCard, Plus, X } from 'lucide-react-native';
 import { useMemo, useState, useEffect, useCallback } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 import { Alert, FlatList, KeyboardAvoidingView, Modal, Platform, RefreshControl, StyleSheet, Switch, View } from 'react-native';
 import { Pressable } from '../components/Pressable';
 import { formatBnplBadge } from '../lib/bnpl';
+import { parseLocalDate } from '../utils/paydayLogic';
+import { subscribeToSubscriptionChanges } from '../lib/subscriptionEvents';
 import { supabase } from '../lib/supabase';
 import { TextInput } from '../components/TextInput';
 import { Text } from '../components/Text';
@@ -117,11 +120,18 @@ function daysCopy(days: number): string {
     return `Due in ~${months} mo`;
 }
 
-/** Days until a subscription billing date (mirrors SubscriptionCarousel logic). */
+/**
+ * Days until a subscription billing date (mirrors SubscriptionCarousel logic).
+ *
+ * subscriptions.next_billing_date is a DATE column, so PostgREST hands us
+ * "2026-09-12". `new Date()` reads that as UTC midnight, which is the previous
+ * day for every user west of UTC — a subscription billing tomorrow rendered as
+ * "Due today". parseLocalDate builds it in the device's own timezone.
+ */
 function getDaysUntilBilling(dateStr: string): number {
     const now = new Date();
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const target = new Date(dateStr);
+    const target = parseLocalDate(dateStr);
     const targetDay = new Date(target.getFullYear(), target.getMonth(), target.getDate());
     return Math.ceil((targetDay.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
 }
@@ -171,9 +181,35 @@ export default function ObligationsScreen() {
         }
     }, []);
 
+    const [bnplRows, setBnplRows] = useState<{ id: string; name: string; next_due_date: string | null; bnpl_provider: string | null; currency_code: string | null }[]>([]);
+    const fetchBnpl = useCallback(async () => {
+        const { data: { user } } = await supabase.auth.getUser();
+        if (!user) return;
+        const { data } = await supabase
+            .from('recurring_payments')
+            .select('id, name, next_due_date, bnpl_provider, currency_code')
+            .eq('user_id', user.id)
+            .eq('is_bnpl', true);
+        if (data) setBnplRows(data);
+    }, []);
+    useEffect(() => { void fetchBnpl(); }, [fetchBnpl]);
+
     useEffect(() => {
         fetchSubscriptions();
     }, [fetchSubscriptions]);
+
+    // Same refresh contract as components/SubscriptionCarousel.tsx: re-read on
+    // the shared change event and whenever the screen comes back into focus.
+    // Without it a subscription added anywhere else never appears here.
+    useEffect(() => subscribeToSubscriptionChanges(() => {
+        void fetchSubscriptions();
+        void fetchBnpl();
+    }), [fetchSubscriptions, fetchBnpl]);
+
+    useFocusEffect(useCallback(() => {
+        void fetchSubscriptions();
+        void fetchBnpl();
+    }, [fetchSubscriptions, fetchBnpl]));
 
     // ── Combined "Committed monthly" total ───────────────────────────────────
     // Two separate tables — subscriptions + obligations. A merchant appearing
@@ -188,18 +224,12 @@ export default function ObligationsScreen() {
     const combinedMonthly = subsMonthlyTotal + billsMonthlyTotal;
 
     // BNPL rows from recurring_payments (Feature H-B)
-    const [bnplRows, setBnplRows] = useState<{ id: string; name: string; next_due_date: string | null; bnpl_provider: string | null; currency_code: string | null }[]>([]);
-    useEffect(() => {
-        supabase.auth.getUser().then(({ data: { user } }) => {
-            if (!user) return;
-            supabase
-                .from('recurring_payments')
-                .select('id, name, next_due_date, bnpl_provider, currency_code')
-                .eq('user_id', user.id)
-                .eq('is_bnpl', true)
-                .then(({ data }) => { if (data) setBnplRows(data); });
-        });
-    }, []);
+
+    const handleRefreshAll = useCallback(() => {
+        refetch();
+        void fetchSubscriptions();
+        void fetchBnpl();
+    }, [refetch, fetchSubscriptions, fetchBnpl]);
 
     const [editorOpen, setEditorOpen] = useState(false);
     const [form, setForm] = useState<FormState>(EMPTY_FORM);
@@ -382,7 +412,7 @@ export default function ObligationsScreen() {
                 keyExtractor={o => o.id}
                 renderItem={renderItem}
                 contentContainerStyle={styles.list}
-                refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refetch} tintColor={COLORS.emerald} />}
+                refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefreshAll} tintColor={COLORS.emerald} />}
                 showsVerticalScrollIndicator={false}
                 ListHeaderComponent={
                     <>
@@ -439,7 +469,7 @@ export default function ObligationsScreen() {
                                         ? 'Due today'
                                         : daysUntilBilling === 1
                                             ? 'Tomorrow'
-                                            : new Date(sub.next_billing_date).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+                                            : parseLocalDate(sub.next_billing_date).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
                                     return (
                                         <View key={sub.id} style={styles.subRow}>
                                             <View style={styles.subRowInfo}>

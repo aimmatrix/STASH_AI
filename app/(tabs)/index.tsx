@@ -93,6 +93,7 @@ import HomeSkeleton from '../../components/skeletons/HomeSkeleton';
 import { Skeleton } from '../../components/Skeleton';
 import { DebtBottomSheet } from '../../components/DebtBottomSheet';
 import { DebtSummaryCard } from '../../components/DebtSummaryCard';
+import { subscribeToDebtChanges } from '../../lib/debtEvents';
 import { DebtPaidCelebration } from '../../components/DebtPaidCelebration';
 import { SplitBillCard } from '../../components/SplitBillCard';
 import { SolonImpulseModal } from '../../components/SolonImpulseModal';
@@ -831,6 +832,11 @@ export default function DashboardScreen() {
   useEffect(() => {
     if (!editMode) resetDashboardDrag();
   }, [editMode, resetDashboardDrag]);
+
+  // The pushed /debts screen writes debt pots through its own hook and cache.
+  // Without this the dashboard's debt tile keeps the pre-write figure until the
+  // 90s freshness window lapses, so a debt the user just paid still shows.
+  useEffect(() => subscribeToDebtChanges(() => { refetch(); }), [refetch]);
 
   useFocusEffect(useCallback(() => {
     return resetDashboardDrag;

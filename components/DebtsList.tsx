@@ -14,6 +14,8 @@ import { Text } from './Text';
 import { currencyMinorUnitFactor, formatMoney, type CurrencyCode } from '../constants/Currencies';
 import type { DebtRow, DebtSummary } from '../hooks/useDashboardData';
 import { supabase } from '../lib/supabase';
+import { translateUiString } from '../lib/i18n/translationStore';
+import { Analytics } from '../lib/analytics';
 import { DebtPaidCelebration } from './DebtPaidCelebration';
 import { DebtPaymentSheet, type DebtPaymentSheetRef } from './DebtPaymentSheet';
 import { DebtPayoffPlan } from './DebtPayoffPlan';
@@ -34,6 +36,21 @@ interface DebtsListProps {
     active: boolean;
     /** Optional content rendered above the summary card (screen intros etc). */
     ListHeader?: React.ReactNode;
+}
+
+/**
+ * What this debt costs to carry for one more month, at today's balance.
+ *
+ * Nominal annual rate / 12, matching lib/debtProjection.ts and the
+ * calculate-debt-payoff edge function — the row must never quote a cost the
+ * payoff plan underneath it contradicts. (lib/overdraftCost.ts uses EAR
+ * compounding for bank-account overdrafts; that is a separate, documented
+ * convention for a separate record.)
+ */
+export function monthlyInterestOf(balance: number, annualRatePct: number): number {
+    if (!Number.isFinite(balance) || !Number.isFinite(annualRatePct)) return 0;
+    if (balance <= 0 || annualRatePct <= 0) return 0;
+    return balance * (annualRatePct / 100 / 12);
 }
 
 export function DebtsList({
@@ -83,6 +100,7 @@ export function DebtsList({
                 .update({ strategy: next })
                 .eq('id', debtId);
             setSavingId(null);
+            if (!error) Analytics.debtStrategyChanged({ strategy: next });
             if (error) {
                 console.warn('[DebtsList] strategy update failed:', error.message);
                 return;
@@ -113,7 +131,7 @@ export function DebtsList({
             <ScrollView contentContainerStyle={styles.content}>
                 {ListHeader}
 
-                {summary && (
+                {summary && sorted.length > 0 && (
                     <View style={styles.summaryCard}>
                         <View>
                             <Text style={styles.eyebrow}>Total owed</Text>
@@ -156,10 +174,13 @@ export function DebtsList({
 
                 {sorted.length === 0 ? (
                     <View style={styles.emptyCard}>
-                        <Text style={styles.emptyTitle}>Nothing tracked yet</Text>
+                        <Text style={styles.emptyTitle}>
+                            {showOverdraft ? translateUiString('Only your overdraft so far') : translateUiString('Nothing tracked yet')}
+                        </Text>
                         <Text style={styles.emptyBody}>
-                            Add a credit card, loan or overdraft and Stash puts it in payoff
-                            order and shows what it costs each month.
+                            {showOverdraft
+                                ? translateUiString('Add a credit card, loan or another overdraft and Stash puts them in payoff order.')
+                                : translateUiString('Add a credit card, loan or overdraft and Stash puts it in payoff order and shows what it costs each month.')}
                         </Text>
                     </View>
                 ) : (
@@ -175,6 +196,14 @@ export function DebtsList({
                                     </Text>
                                     <Text style={styles.debtDetails}>
                                         {formatMoney(debt.balance, currencyCode as CurrencyCode)}  ·  {debt.interestRate.toFixed(2)}% APR  ·  Min {formatMoney(debt.minimumPayment, currencyCode as CurrencyCode)}
+                                    </Text>
+                                    <Text style={styles.debtCost}>
+                                        {debt.interestRate > 0
+                                            ? translateUiString('Interest {amount} a month').replace(
+                                                '{amount}',
+                                                formatMoney(monthlyInterestOf(debt.balance, debt.interestRate), currencyCode as CurrencyCode),
+                                            )
+                                            : translateUiString('No interest while the rate stays 0%')}
                                     </Text>
                                 </View>
                                 <Pressable
@@ -390,6 +419,7 @@ const styles = StyleSheet.create({
         fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
     },
+    debtCost: { color: '#6B7280', fontSize: 11, marginTop: 3 },
     debtDetails: { color: '#888888', fontSize: 12, marginTop: 2 },
     editBtn: {
         width: 32,

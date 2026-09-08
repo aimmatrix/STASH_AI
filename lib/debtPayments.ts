@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { Analytics } from './analytics';
 
 export interface DebtPaymentResult {
     success: boolean;
@@ -99,6 +100,11 @@ export async function payDebt(opts: {
             paidOff = true;
         }
     }
+
+    Analytics.debtPaymentLogged({
+        source: sourceAccountId ? 'account' : 'wallet',
+        clearedIt: paidOff,
+    });
 
     return {
         success: true,
