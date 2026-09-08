@@ -1,6 +1,6 @@
 import { Stack, useRouter } from 'expo-router';
 import { ArrowLeft, BadgeCheck, Calculator, ExternalLink, Info, ReceiptText } from 'lucide-react-native';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from '../components/Pressable';
 import { TextInput } from '../components/TextInput';
@@ -84,7 +84,10 @@ function RegionTaxScreenInner() {
   );
 
   const locale = model ? localeForCurrency(model.currency) : 'en-US';
-  const fmt = (amount: number) => formatRegionMoney(amount, model?.currency ?? 'USD', locale);
+  const fmt = useCallback(
+    (amount: number) => formatRegionMoney(amount, model?.currency ?? 'USD', locale),
+    [model?.currency, locale],
+  );
 
   const calculatorContext = useMemo(() => {
     if (!model || !result) return '';
@@ -113,7 +116,7 @@ function RegionTaxScreenInner() {
     ]
       .filter(Boolean)
       .join('\n');
-  }, [model, result, locale]);
+  }, [model, result, fmt]);
 
   // ── UK / unsupported: not available for this region ─────────────────────────
   if (jurisdiction.kind === 'uk' || jurisdiction.kind === 'unsupported' || !model || !result) {

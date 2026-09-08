@@ -45,7 +45,7 @@ const COLORS = {
     rose: '#EF4444',
 };
 
-const NETWORKS: Array<{ value: ManualDebitCardNetwork; label: string }> = [
+const NETWORKS: { value: ManualDebitCardNetwork; label: string }[] = [
     { value: 'visa', label: 'Visa' },
     { value: 'mastercard', label: 'Mastercard' },
     { value: 'amex', label: 'Amex' },

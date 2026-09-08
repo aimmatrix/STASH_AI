@@ -4,7 +4,6 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, AppState, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
-import { supabase } from '../lib/supabase';
 import { invokeAuthedFunction } from '../lib/functionAuth';
 import { checkAndProcessPayday, PaydayResult, submitHourlyHours } from '../lib/paydayTrigger';
 import { PaydaySuccessModal } from './PaydaySuccessModal';
@@ -166,7 +165,6 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
             return;
         }
         authenticate();
-        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [splashFinished, hasBiometrics, lockPrefEnabled]);
 
     // Trigger payday check + onUnlock callback when vault unlocks.

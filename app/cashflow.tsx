@@ -3,7 +3,7 @@
 import { Stack, useRouter } from 'expo-router';
 import { ArrowLeft, ArrowRight } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Dimensions, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { Dimensions, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from '../components/Pressable';
 import { Text } from '../components/Text';
 import { PieChart } from 'react-native-chart-kit';

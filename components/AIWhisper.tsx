@@ -20,7 +20,7 @@ import { ReplyFeedback } from './chat/ReplyFeedback';
 import { ensureStashProSync, getSubscriptionStatus } from '../lib/subscription';
 import { ProPaywallModal } from './ProPaywallModal';
 import { useLanguage } from '../context/LanguageContext';
-import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
+import { translateUiString } from '../lib/i18n/translationStore';
 
 interface BudgetInsightCardProps {
     safeToSpend: number;
@@ -568,6 +568,7 @@ export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardPr
     const handleManualRefresh = useCallback(() => {
         if (refreshCooldownSec > 0) return;
         void fetchInsight(true);
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchInsight is a plain function recreated each render; it reads current state at call time, so the cooldown is the only input that matters
     }, [refreshCooldownSec]);
 
     const markColor = fetchFailed ? '#9CA3AF' : '#34D399';

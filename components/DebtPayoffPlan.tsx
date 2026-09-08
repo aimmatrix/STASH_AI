@@ -233,7 +233,6 @@ function PlanBody({ active, debts, currencyCode }: DebtPayoffPlanProps) {
         void fetchPlan();
         // debtsSignature is a deliberate dependency: it re-runs the simulation
         // after a payment changes a balance.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [active, fetchPlan, debtsSignature]);
 
     const schedule = plan?.payoff_schedule ?? [];

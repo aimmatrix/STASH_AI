@@ -99,14 +99,14 @@ function CreditHealthScreenInner() {
   const regionCode = region ?? '';
 
   const [loading, setLoading] = useState(true);
-  const [cards, setCards] = useState<Array<{
+  const [cards, setCards] = useState<{
     id: string;
     name: string | null;
     balanceMinor: number;
     limitMinor: number | null;
     paymentDueDate: string | null;
     minimumPaymentMinor: number | null;
-  }>>([]);
+  }[]>([]);
   const [prefs, setPrefs] = useState<CreditHealthPrefs>({ completedActionIds: [], scoreLog: [] });
   const [scale, setScale] = useState<CreditScoreScale>(defaultScoreScaleForRegion(regionCode));
   const [scoreDraft, setScoreDraft] = useState('');
@@ -139,7 +139,7 @@ function CreditHealthScreenInner() {
       ]);
       if (cancelled) return;
       setPrefs(prefsRow);
-      const rows = (cardRes.data ?? []) as Array<{
+      const rows = (cardRes.data ?? []) as {
         id: string;
         account_name: string | null;
         card_name: string | null;
@@ -147,7 +147,7 @@ function CreditHealthScreenInner() {
         credit_limit_minor: number | null;
         payment_due_date: string | null;
         minimum_payment_minor: number | null;
-      }>;
+      }[];
       setCards(rows.map((r) => ({
         id: r.id,
         name: r.card_name || r.account_name,

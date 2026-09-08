@@ -23,23 +23,6 @@ import 'react-native-reanimated';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { PostHogProvider } from 'posthog-react-native';
 import { posthog } from '../lib/posthog';
-// Stripe's JS entry calls TurboModuleRegistry.getEnforcing('StripeSdk') at
-// import time, which THROWS on any binary built before the native module was
-// added (dev clients, and any OTA-updated install of an older build). A
-// static import would therefore crash the whole app at launch — resolve it
-// guardedly instead and fall back to a passthrough wrapper.
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const StripeProvider: React.ComponentType<{
-  publishableKey: string;
-  children?: React.ReactNode;
-}> = (() => {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    return require('@stripe/stripe-react-native').StripeProvider;
-  } catch {
-    return ({ children }: { children?: React.ReactNode }) => <>{children}</>;
-  }
-})();
 import {
   clearQuickExpenseOpenRequest,
   requestQuickExpenseOpen,
@@ -85,6 +68,22 @@ import { canUseSolonCall, getSubscriptionStatus } from '../lib/subscription';
 import { Analytics, screen as trackScreen } from '../lib/analytics';
 import { emitHourlyHoursPrompt } from '../lib/hourlyPayPromptEvents';
 import "../global.css";
+// Stripe's JS entry calls TurboModuleRegistry.getEnforcing('StripeSdk') at
+// import time, which THROWS on any binary built before the native module was
+// added (dev clients, and any OTA-updated install of an older build). A
+// static import would therefore crash the whole app at launch — resolve it
+// guardedly instead and fall back to a passthrough wrapper.
+const StripeProvider: React.ComponentType<{
+  publishableKey: string;
+  children?: React.ReactNode;
+}> = (() => {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require('@stripe/stripe-react-native').StripeProvider;
+  } catch {
+    return ({ children }: { children?: React.ReactNode }) => <>{children}</>;
+  }
+})();
 
 // Storage key for a pending split-bill invite. Read by app/join-split/[code]
 // or the split-bill list screen after auth completes.

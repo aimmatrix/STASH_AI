@@ -24,7 +24,6 @@ import { Text } from './Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CATEGORY_EMOJIS } from '../constants/Categories';
 import {
-    CategoryRow,
     MerchantCluster,
     useTransactionRules,
 } from '../hooks/useTransactionRules';

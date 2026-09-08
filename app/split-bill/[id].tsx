@@ -29,7 +29,6 @@ import {
     formatSplitAmountIsolated,
     getProofSignedUrl,
     markParticipantPaid,
-    payParticipantViaBank,
     pickProofScreenshot,
     rejectParticipantProof,
     remainingOwedLocal,
@@ -200,7 +199,7 @@ export default function SplitBillDetailScreen() {
             try {
                 await Clipboard.setStringAsync(sharingPayload);
                 Alert.alert('Invite copied', 'Paste it into your group chat.');
-            } catch (e) {
+            } catch {
                 Alert.alert('Could not copy', 'Try the Copy button on the code below.');
             }
             return;
@@ -445,25 +444,6 @@ export default function SplitBillDetailScreen() {
                 },
             ],
         );
-    };
-
-    // dormant: PIS Approach C
-    const handlePayViaBank = async (p: SplitBillParticipant) => {
-        setActingId(p.id);
-        try {
-            const r = await payParticipantViaBank(p.id);
-            if (r.state === 'executed' || r.state === 'authorising') {
-                Alert.alert('Payment initiated', 'Your bank is processing the transfer. Status will update shortly.');
-            } else {
-                Alert.alert('Payment status', `Current state: ${r.state}`);
-            }
-            await refresh();
-        } catch (err) {
-            const msg = err instanceof Error ? err.message : 'Payment failed.';
-            if (msg !== 'Payment cancelled') Alert.alert('Payment Failed', msg);
-        } finally {
-            setActingId(null);
-        }
     };
 
     const handleRejectProof = useCallback(async (p: SplitBillParticipant) => {

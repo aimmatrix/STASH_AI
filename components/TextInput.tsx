@@ -98,6 +98,7 @@ TextInput.displayName = 'TextInput';
 
 // Type-position compatibility: `useRef<TextInput>(null)` etc. keep referring to
 // the native instance type (values and types occupy separate namespaces).
+// eslint-disable-next-line @typescript-eslint/no-redeclare -- value and type namespaces are separate; keeps useRef<TextInput> pointing at the native instance
 export type TextInput = RNTextInput;
 
 export default TextInput;

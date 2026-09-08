@@ -1,5 +1,5 @@
 // app/payment-methods.tsx — "How people pay you" manager (pushed route).
-import { Stack, useRouter } from 'expo-router';
+import { Stack } from 'expo-router';
 import { ArrowLeft, Banknote, Link2, Plus } from 'lucide-react-native';
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
@@ -27,7 +27,6 @@ type Draft =
     | { kind: 'bank'; label: string; bankCountry: string; bankFields: Partial<Record<BankFieldKey, string>>; currencyCode: string };
 
 export default function PaymentMethodsScreen() {
-    const router = useRouter();
     const [handles, setHandles] = useState<PaymentHandle[]>([]);
     const [loading, setLoading] = useState(true);
     const [defaultCountry, setDefaultCountry] = useState('GB');

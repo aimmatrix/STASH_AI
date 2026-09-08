@@ -71,7 +71,8 @@ export default function RunwayScreen() {
         const task = InteractionManager.runAfterInteractions(() => setSetupOpen(true));
         return () => task.cancel();
     }, [wantsSetupOnOpen]);
-    useFocusEffect(useCallback(() => { void runway.refresh(); }, [runway.refresh]));
+    const refreshRunway = runway.refresh;
+    useFocusEffect(useCallback(() => { void refreshRunway(); }, [refreshRunway]));
     const [history, setHistory] = useState<RunwayRecord[]>([]);
 
     useEffect(() => {

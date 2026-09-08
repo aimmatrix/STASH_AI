@@ -72,6 +72,7 @@ export const DebtPaymentSheet = forwardRef<DebtPaymentSheetRef, DebtPaymentSheet
                     : '',
             );
             setSource('wallet');
+            // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the id on purpose: a parent re-render hands us a new object for the same debt and must not wipe what the user typed
         }, [debt?.potId]);
 
         useEffect(() => {

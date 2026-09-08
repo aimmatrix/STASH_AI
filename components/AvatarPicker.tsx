@@ -23,6 +23,10 @@ import { Pressable } from './Pressable';
 import { Text } from './Text';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
+import { supabase } from '../lib/supabase';
+import { base64ToUint8Array } from '../lib/base64';
+import { useAuth } from '../context/AuthContext';
+import { avatarColor, avatarInitial } from '../lib/avatarColor';
 
 // expo-image-picker is a native module — `require` lazily inside the picker so
 // dev clients that haven't been rebuilt since install don't crash on import.
@@ -37,10 +41,6 @@ function loadImagePicker(): ImagePickerModule | null {
         return null;
     }
 }
-import { supabase } from '../lib/supabase';
-import { base64ToUint8Array } from '../lib/base64';
-import { useAuth } from '../context/AuthContext';
-import { avatarColor, avatarInitial } from '../lib/avatarColor';
 
 const ACCEPTED_MIME_TYPES = [
     'image/jpeg',

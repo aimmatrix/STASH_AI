@@ -441,12 +441,12 @@ interface FinancialContext {
     // Active smart card alerts (undismissed, last 14d) — from `card_alerts`
     // table populated by `notify-card-alerts`. Atlas leads with the most
     // critical one and must never invent alerts outside this array.
-    activeCardAlerts: Array<{
+    activeCardAlerts: {
         alert_type: 'utilization' | 'sub_price_increase' | 'overdue_payment';
         severity: 'info' | 'warning' | 'critical';
         title: string;
         body: string;
-    }>;
+    }[];
     // Cashflow Hub rollup (from `cashflow-summary` edge function, 60s
     // chat-context cache). Atlas grounds "where is my money going" and
     // "how can I save more" answers in these. All amounts in minor units.
@@ -467,7 +467,7 @@ interface FinancialContext {
     // Per-card breakdown so Atlas can answer single-card questions
     // ("what's on my Amex?", "which card to pay first?"). Empty array means
     // no non-hidden credit cards on file.
-    cards: Array<{
+    cards: {
         id: string;
         name: string;
         network: 'visa' | 'mastercard' | 'amex' | 'other' | null;
@@ -488,11 +488,11 @@ interface FinancialContext {
         payment_due_date: string | null;
         spend_30d_minor: number;
         top_category_30d: string | null;
-    }>;
+    }[];
     // Per-cash-account breakdown for questions like "what's in my Monzo
     // current?". Excludes credit cards, debit cards, and hidden accounts.
     // balance_minor here is CASH (positive = available).
-    cashAccounts: Array<{
+    cashAccounts: {
         id: string;
         name: string;
         account_type: string | null;
@@ -503,20 +503,20 @@ interface FinancialContext {
         overdraft_minor: number | null;
         apr: number | null;
         currency: string;
-    }>;
+    }[];
     // Tracked debts (pots with goal_type='debt_payoff'). MAJOR units — see
     // lib/gemini_v2.ts::AtlasFinancialContext['debts'].
-    debts: Array<{
+    debts: {
         name: string;
         amount_locked: number;
         interest_rate: number | null;
         minimum_payment: number | null;
         strategy: 'avalanche' | 'snowball' | null;
-    }>;
+    }[];
     // Per-debit-card breakdown for questions like "how much is on my
     // Halifax debit card?" / "what did I spend on the Visa debit this month?".
     // balance_minor is CASH (positive = available — not debt).
-    debitCards: Array<{
+    debitCards: {
         id: string;
         name: string;
         network: 'visa' | 'mastercard' | 'amex' | 'other' | null;
@@ -528,7 +528,7 @@ interface FinancialContext {
         currency: string;
         spend_30d_minor: number;
         top_category_30d: string | null;
-    }>;
+    }[];
     // Trailing 3-calendar-month per-category spend history so Atlas can answer
     // multi-month insight seeds ("analyse my food spending over the last 3
     // months", "where am I overspending") with real numbers. Built by
@@ -1103,7 +1103,7 @@ export default function Chat() {
                     );
                     const obligations = obligationsRes.data;
                     const subscriptions = subsRes.data ?? [];
-                    const cards = (cardsRes.data ?? []) as Array<{
+                    const cards = (cardsRes.data ?? []) as {
                         id: string;
                         account_name: string | null;
                         card_name: string | null;
@@ -1119,10 +1119,10 @@ export default function Chat() {
                         last_statement_balance_minor: number | null;
                         last_statement_date: string | null;
                         apr: number | null;
-                    }>;
+                    }[];
                     // Supabase types this join as an array even when the FK is
                     // 1:1, so accept both shapes and normalise to one object.
-                    const cashAccountRows = (cashAccountsRes.data ?? []) as unknown as Array<{
+                    const cashAccountRows = (cashAccountsRes.data ?? []) as unknown as {
                         id: string;
                         account_name: string | null;
                         account_type: string | null;
@@ -1136,8 +1136,8 @@ export default function Chat() {
                             | { institution_name: string | null }
                             | { institution_name: string | null }[]
                             | null;
-                    }>;
-                    const debitCardRows = (debitCardsRes.data ?? []) as unknown as Array<{
+                    }[];
+                    const debitCardRows = (debitCardsRes.data ?? []) as unknown as {
                         id: string;
                         account_name: string | null;
                         card_name: string | null;
@@ -1151,26 +1151,26 @@ export default function Chat() {
                             | { institution_name: string | null }
                             | { institution_name: string | null }[]
                             | null;
-                    }>;
+                    }[];
 
                     // Filter + narrow card alerts to the discriminated-union type
                     // we forward to Atlas. Defensive against unexpected DB values.
-                    const validAlertTypes: ReadonlyArray<FinancialContext['activeCardAlerts'][number]['alert_type']> = [
+                    const validAlertTypes: readonly FinancialContext['activeCardAlerts'][number]['alert_type'][] = [
                         'utilization',
                         'sub_price_increase',
                         'overdue_payment',
                     ];
-                    const validSeverities: ReadonlyArray<FinancialContext['activeCardAlerts'][number]['severity']> = [
+                    const validSeverities: readonly FinancialContext['activeCardAlerts'][number]['severity'][] = [
                         'info',
                         'warning',
                         'critical',
                     ];
-                    const rawAlerts = (alertsRes.data ?? []) as Array<{
+                    const rawAlerts = (alertsRes.data ?? []) as {
                         alert_type: string;
                         severity: string;
                         title: string;
                         body: string;
-                    }>;
+                    }[];
                     const activeCardAlerts: FinancialContext['activeCardAlerts'] = rawAlerts
                         .filter(a => validAlertTypes.includes(a.alert_type as FinancialContext['activeCardAlerts'][number]['alert_type']))
                         .filter(a => validSeverities.includes(a.severity as FinancialContext['activeCardAlerts'][number]['severity']))
@@ -1350,11 +1350,11 @@ export default function Chat() {
                             .in('bank_account_id', allCardIds)
                             .lt('amount', 0)
                             .gte('created_at', thirtyDaysAgo.toISOString());
-                        const cardTx = (cardTxData ?? []) as Array<{
+                        const cardTx = (cardTxData ?? []) as {
                             amount: number;
                             category: string | null;
                             bank_account_id: string | null;
-                        }>;
+                        }[];
                         const creditCategoryTotals: Record<string, number> = {};
                         const perCardCategoryTotals = new Map<string, Map<string, number>>();
                         for (const t of cardTx) {
@@ -1509,7 +1509,7 @@ export default function Chat() {
                     // last 3 months") instead of refusing for lack of history.
                     const historyTx = historyResult.data;
                     const categorySpendingHistory = buildCategorySpendingHistory(
-                        (historyTx ?? []) as Array<{ amount: number; category: string | null; created_at: string }>,
+                        (historyTx ?? []) as { amount: number; category: string | null; created_at: string }[],
                         now,
                         3,
                         profile?.currency_code ?? 'USD',
@@ -1517,7 +1517,7 @@ export default function Chat() {
                     // Atlas Nearby — repeat-merchant grounding, built from the SAME
                     // 3-month fetch above (see lib/merchantAverages.ts).
                     const merchantAverages = computeMerchantAverages(
-                        (historyTx ?? []) as Array<{ amount: number; category: string | null; created_at: string; merchant: string | null }>,
+                        (historyTx ?? []) as { amount: number; category: string | null; created_at: string; merchant: string | null }[],
                         { now },
                     );
 

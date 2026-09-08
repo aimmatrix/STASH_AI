@@ -15,7 +15,7 @@ import { Platform, StyleSheet, View, type ViewStyle } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { useBankConnections } from '../hooks/useBankConnections';
-import { isAnyCard, isCreditCard, isDebitCard, formatBalance } from '../lib/banking/trueLayer';
+import { isAnyCard, isDebitCard, formatBalance } from '../lib/banking/trueLayer';
 
 interface CreditCardDashboardCardProps {
     currencyCode?: string;

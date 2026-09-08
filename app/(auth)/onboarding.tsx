@@ -1,7 +1,7 @@
 import { useRouter } from 'expo-router';
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
-import PlanOnboardingFlow from '../../components/onboarding/plan/PlanOnboardingFlow';
+import { PlanOnboardingFlow } from '../../components/onboarding/plan/PlanOnboardingFlow';
 import { useAuth } from '../../context/AuthContext';
 import { takePendingOnboardingInviteRoute } from '../../lib/inviteRedeem';
 import { markWhatsNewSeen } from '../../lib/whatsNew';

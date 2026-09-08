@@ -143,7 +143,6 @@ import { clearSampleSubscriptionsIfReal } from '../../lib/onboardingSeed';
 import { getShakeEnabled, setShakeEnabled, hasShownShakePrompt, markShakePromptShown } from '../../lib/shakePrefs';
 import { useNetwork } from '../../context/NetworkContext';
 import { useProStatus } from '../../context/ProStatusContext';
-import { posthog } from '../../lib/posthog';
 import { supabase } from '../../lib/supabase';
 import { fetchReviewQueueCount } from '../../lib/reviewQueue';
 import { getFunctionsErrorInfo } from '../../lib/functionsErrorInfo';
@@ -2097,7 +2096,7 @@ export default function DashboardScreen() {
       });
 
       return () => task.cancel();
-    }, [refetchIfStale, refetchGoals, refetchFeed, currencySymbol, isDashboardStale])
+    }, [refetchIfStale, refetchGoals, refetchFeed, currencySymbol, currencyCode, refetch, isDashboardStale])
   );
 
   // Refresh Pro status on every screen focus so import and gated features are always current

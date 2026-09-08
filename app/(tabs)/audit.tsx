@@ -298,6 +298,7 @@ export default function AuditScreen() {
         useCallback(() => {
             fetchReportData();
             setSubAuditRefreshKey(k => k + 1);
+            // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per focus; fetchReportData is recreated every render and caches internally
         }, [])
     );
 

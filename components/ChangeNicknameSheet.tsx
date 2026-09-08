@@ -82,6 +82,21 @@ export function ChangeNicknameSheet({ visible, onClose, currentNickname, cooldow
         [],
     );
 
+    const handleClear = useCallback(async () => {
+        if (submitting) return;
+        setSubmitting(true);
+        setErrorMsg(null);
+        const res = await callSetNickname('');
+        setSubmitting(false);
+        if (res.ok) {
+            await refreshProfile();
+            onClose();
+            return;
+        }
+        const msg = (res.code && ERROR_MESSAGES[res.code]) || res.message || 'Could not clear nickname.';
+        setErrorMsg(msg);
+    }, [submitting, callSetNickname, refreshProfile, onClose]);
+
     const handleSave = useCallback(async () => {
         if (submitting) return;
         const trimmed = value.trim();
@@ -101,22 +116,7 @@ export function ChangeNicknameSheet({ visible, onClose, currentNickname, cooldow
         }
         const msg = (res.code && ERROR_MESSAGES[res.code]) || res.message || 'Could not update nickname. Please try again.';
         setErrorMsg(msg);
-    }, [value, submitting, callSetNickname, refreshProfile, onClose]);
-
-    const handleClear = useCallback(async () => {
-        if (submitting) return;
-        setSubmitting(true);
-        setErrorMsg(null);
-        const res = await callSetNickname('');
-        setSubmitting(false);
-        if (res.ok) {
-            await refreshProfile();
-            onClose();
-            return;
-        }
-        const msg = (res.code && ERROR_MESSAGES[res.code]) || res.message || 'Could not clear nickname.';
-        setErrorMsg(msg);
-    }, [submitting, callSetNickname, refreshProfile, onClose]);
+    }, [value, submitting, callSetNickname, refreshProfile, onClose, handleClear]);
 
     return (
         <Modal
