@@ -18,7 +18,7 @@ import { Stack } from 'expo-router';
 import { HOME_ROUTE, safeGoBack } from '../lib/navigation';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { currencyFractionDigits, formatMoneyAnyCurrency } from '../constants/Currencies';
-import { AlertTriangle, ArrowLeft, Bell, Calendar, CreditCard, Plus, X } from 'lucide-react-native';
+import { AlertTriangle, ArrowLeft, Bell, Calendar, ChevronRight, CreditCard, Plus, X } from 'lucide-react-native';
 import { useMemo, useState, useEffect, useCallback } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import { Alert, FlatList, KeyboardAvoidingView, Modal, Platform, RefreshControl, StyleSheet, Switch, View } from 'react-native';
@@ -26,6 +26,7 @@ import { Pressable } from '../components/Pressable';
 import { formatBnplBadge } from '../lib/bnpl';
 import { parseLocalDate } from '../utils/paydayLogic';
 import { subscribeToSubscriptionChanges } from '../lib/subscriptionEvents';
+import { SubscriptionEditSheet } from '../components/SubscriptionEditSheet';
 import { supabase } from '../lib/supabase';
 import { TextInput } from '../components/TextInput';
 import { Text } from '../components/Text';
@@ -150,7 +151,7 @@ export default function ObligationsScreen() {
         remindersPersisted,
     } = useObligations();
 
-    const { currencyCode: displayCurrency } = useCurrency();
+    const { currencyCode: displayCurrency, currencySymbol } = useCurrency();
 
     // ── Subscriptions (reuse same fetch as SubscriptionCarousel) ─────────────
     const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
@@ -231,6 +232,7 @@ export default function ObligationsScreen() {
         void fetchBnpl();
     }, [refetch, fetchSubscriptions, fetchBnpl]);
 
+    const [editingSub, setEditingSub] = useState<Subscription | null>(null);
     const [editorOpen, setEditorOpen] = useState(false);
     const [form, setForm] = useState<FormState>(EMPTY_FORM);
     const [submitting, setSubmitting] = useState(false);
@@ -471,7 +473,15 @@ export default function ObligationsScreen() {
                                             ? 'Tomorrow'
                                             : parseLocalDate(sub.next_billing_date).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
                                     return (
-                                        <View key={sub.id} style={styles.subRow}>
+                                        <Pressable
+                                            key={sub.id}
+                                            style={({ pressed }) => [styles.subRow, pressed && { opacity: 0.72 }]}
+                                            onPress={() => setEditingSub(sub)}
+                                            accessibilityRole="button"
+                                            accessibilityLabel="Edit subscription"
+                                            accessibilityHint="Change the name, amount or date, or remove it"
+                                            testID="obligations-sub-row"
+                                        >
                                             <View style={styles.subRowInfo}>
                                                 <Text style={styles.subRowName} numberOfLines={1}>{subscriptionDisplayName(sub)}</Text>
                                                 <View style={styles.subRowMeta}>
@@ -483,10 +493,11 @@ export default function ObligationsScreen() {
                                             <Text style={styles.subRowAmount}>
                                                 {formatMoneyAnyCurrency(Number(sub.amount), sub.currency_code || displayCurrency)}
                                             </Text>
-                                        </View>
+                                            <ChevronRight size={16} color={COLORS.textMuted} />
+                                        </Pressable>
                                     );
                                 })}
-                                <Text style={styles.subsManageHint}>To edit or remove a subscription, tap the Subscriptions card on the dashboard.</Text>
+                                <Text style={styles.subsManageHint}>{translateUiString('Tap a subscription to change or remove it.')}</Text>
                             </View>
                         )}
 
@@ -557,6 +568,18 @@ export default function ObligationsScreen() {
                 onChange={setForm}
                 onClose={close}
                 onSave={handleSave}
+            />
+
+            {/* Editing a subscription from the row the user is already looking at.
+                It writes through lib/subscriptionEdit.ts, which broadcasts on the
+                shared change event — so the list here and the dashboard carousel
+                both reload without either knowing about the other. */}
+            <SubscriptionEditSheet
+                visible={editingSub != null}
+                subscription={editingSub}
+                currencySymbol={currencySymbol}
+                onClose={() => setEditingSub(null)}
+                onChanged={handleRefreshAll}
             />
         </SafeAreaView>
     );

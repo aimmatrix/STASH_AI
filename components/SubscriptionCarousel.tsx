@@ -24,6 +24,7 @@ import { Text } from './Text';
 import { DeleteButton } from './ui/ActionButtons';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
+import { removeSubscription, saveSubscriptionEdit } from '../lib/subscriptionEdit';
 import { CATEGORY_NAMES } from '../constants/Categories';
 import { formatMoney, formatMoneyAnyCurrency, type CurrencyCode } from '../constants/Currencies';
 import { CoinFlipSpinner } from './animations/CoinFlipSpinner';
@@ -36,12 +37,7 @@ import { confirmSubscription, hydrateSubscriptionSource, SUBSCRIPTION_WITH_SOURC
 import { markBnplInstallmentPaid } from '../lib/subscriptionBilling';
 import { bnplProgress, bnplCountLabel, formatBnplBadge, resolveBnplTotal, bnplExtraOverSimpleSum, planTotal } from '../lib/bnpl';
 import { notifySubscriptionsChanged, subscribeToSubscriptionChanges } from '../lib/subscriptionEvents';
-import {
-    cancelFreeTrialEndingReminder,
-    cancelSubscriptionReminder,
-    scheduleFreeTrialEndingReminder,
-    scheduleSubscriptionReminder,
-} from '../lib/subscriptionNotifications';
+import { cancelSubscriptionReminder } from '../lib/subscriptionNotifications';
 import { supabase } from '../lib/supabase';
 import { Analytics } from '../lib/analytics';
 import { useFeatureNudge } from '../hooks/useFeatureNudge';
@@ -330,16 +326,9 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                     text: 'Remove',
                     style: 'destructive',
                     onPress: async () => {
-                        const { error } = await supabase
-                            .from('subscriptions')
-                            .update({ is_active: false })
-                            .eq('id', sub.id);
-
-                        if (!error) {
-                            await cancelSubscriptionReminder(sub.id);
-                            await cancelFreeTrialEndingReminder(sub.id);
+                        const result = await removeSubscription(sub.id!);
+                        if (result.ok) {
                             setSubscriptions(prev => prev.filter(s => s.id !== sub.id));
-                            notifySubscriptionsChanged();
                             onUpdate?.();
                         }
                     },
@@ -404,38 +393,35 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
         const newAmount = parseMoneyInput(editAmount);
         const billingDay = editNextDate.getDate();
 
-        if (!merchant) {
-            Alert.alert('Error', 'Please enter a merchant name');
-            return;
-        }
-        if (isNaN(newAmount) || newAmount <= 0) {
-            Alert.alert('Error', 'Please enter a valid amount');
-            return;
-        }
-        if (editIsFreeTrial && editTrialEndDate.getTime() <= Date.now()) {
-            Alert.alert('Error', 'The free-trial end date must be in the future');
-            return;
-        }
-
         setSaving(true);
         const trialEndIso = editIsFreeTrial ? editTrialEndDate.toISOString() : null;
-        const { error } = await supabase
-            .from('subscriptions')
-            .update({
-                name: merchant,
+        const editAccountName = shortAccountName(
+            bankAccounts.find(a => a.id === editSourceAccountId) ?? null,
+        );
+        // The write, the reminder re-key and the broadcast all live in
+        // lib/subscriptionEdit.ts so this editor and the one on Bills &
+        // Subscriptions can never disagree about what saving means.
+        const result = await saveSubscriptionEdit(
+            selectedSub.id!,
+            {
                 merchant,
                 amount: newAmount,
-                category: editCategory,
-                billing_day: billingDay,
                 cycle: editCycle,
-                next_billing_date: editNextDate.toISOString(),
-                is_free_trial: editIsFreeTrial,
-                trial_end_date: trialEndIso,
-                source_bank_account_id: editSourceAccountId,
-            })
-            .eq('id', selectedSub.id);
+                nextBillingDate: editNextDate,
+                category: editCategory,
+                freeTrial: { isFreeTrial: editIsFreeTrial, trialEndDate: editTrialEndDate },
+                sourceBankAccountId: editSourceAccountId,
+            },
+            { currencySymbol, accountLabel: editAccountName },
+        );
 
-        if (!error) {
+        if (!result.ok) {
+            setSaving(false);
+            Alert.alert('Error', result.message);
+            return;
+        }
+
+        {
             setSubscriptions(prev =>
                 prev.map(s => s.id === selectedSub.id ? {
                     ...s,
@@ -453,31 +439,6 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                     ),
                 } : s)
             );
-            const editAccountName = shortAccountName(
-                bankAccounts.find(a => a.id === editSourceAccountId) ?? null,
-            );
-            await scheduleSubscriptionReminder(
-                selectedSub.id,
-                merchant,
-                newAmount,
-                editNextDate.toISOString(),
-                currencySymbol,
-                editAccountName,
-            );
-            if (editIsFreeTrial) {
-                await scheduleFreeTrialEndingReminder(
-                    selectedSub.id,
-                    merchant,
-                    newAmount,
-                    editTrialEndDate.toISOString(),
-                    currencySymbol,
-                    editAccountName,
-                );
-            } else {
-                await cancelFreeTrialEndingReminder(selectedSub.id);
-            }
-            await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-            notifySubscriptionsChanged();
             onUpdate?.();
         }
         setSaving(false);
