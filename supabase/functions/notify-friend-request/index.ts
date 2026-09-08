@@ -142,7 +142,7 @@ Deno.serve(async (req: Request) => {
 
         const messages = (tokens ?? []).map((t: { token: string }) => ({
             to: t.token,
-            sound: 'default',
+            sound: 'default' as const,
             title: 'New friend request',
             body: `${senderName} wants to be friends on Stash AI.`,
             data: {
@@ -174,7 +174,8 @@ Deno.serve(async (req: Request) => {
             ? await emailFriendRequest(serviceClient, request.recipient_id, senderName, request.id)
             : 'skipped_push_delivered';
 
-        return json({ sent: sentCount, email: emailed }, 200, req);
+        console.log('[notify-friend-request] delivery', { sent: sentCount, email: emailed });
+        return json({ sent: sentCount }, 200, req);
     } catch (err) {
         if (err instanceof AuthError) return authErrorResponse(err, getCorsHeaders(req));
         console.error('notify-friend-request error:', err);

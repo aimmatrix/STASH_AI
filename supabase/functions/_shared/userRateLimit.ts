@@ -21,7 +21,7 @@ export interface RateWindow {
 }
 
 interface MinimalClient {
-    rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }>;
+    rpc: (fn: string, args: Record<string, unknown>) => PromiseLike<{ data: unknown; error: unknown }>;
 }
 
 /**
@@ -43,7 +43,7 @@ export async function assertUserRateLimit(
                 p_limit: w.limit,
                 p_window_secs: w.windowSecs,
             });
-            if (error) {
+            if (error || typeof data !== 'boolean') {
                 console.error('[rateLimit] limiter error — failing closed', { bucket: w.bucket, error });
                 return new Response(
                     JSON.stringify({ error: 'Service temporarily unavailable', code: 'rate_limit_unavailable' }),

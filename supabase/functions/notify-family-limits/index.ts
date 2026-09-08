@@ -163,8 +163,7 @@ async function fetchActiveLimits(serviceClient: SupabaseClient): Promise<LimitRo
     const { data, error } = await serviceClient
         .from('family_spending_limits')
         .select(
-            'id, link_id, category, period, limit_amount, currency_code, '
-            + 'family_links!inner(id, parent_id, member_id, status, monitoring_consented_at)',
+            'id, link_id, category, period, limit_amount, currency_code, family_links!inner(id, parent_id, member_id, status, monitoring_consented_at)',
         )
         .eq('family_links.status', 'active')
         .not('family_links.monitoring_consented_at', 'is', null);

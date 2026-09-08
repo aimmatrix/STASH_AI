@@ -7,7 +7,7 @@ import { AuthError, authErrorResponse, reconcileProEntitlement, requireAuthentic
 import { assertUserRateLimit } from '../_shared/userRateLimit.ts';
 import { executeNearbyFoodSearch, NEARBY_FOOD_TOOL, type NearbyPlacesData } from './nearby.ts';
 import { isNearbyFoodRequest, NEARBY_LOCATION_RULES } from '../_shared/nearbyIntent.ts';
-import { resolveNearbyHalal } from '../_shared/nearbyHalal.ts';
+import { resolveNearbyHalal, type HalalProfileReader } from '../_shared/nearbyHalal.ts';
 import { guardNearbyReply, type NearbyReplyState } from '../_shared/nearbyReplyGuard.ts';
 import { startNearbyToolTurn } from '../_shared/nearbyToolTurn.ts';
 import { BUDGET_MEALS_TOOL, executeBudgetMeals } from './budgetMeals.ts';
@@ -801,7 +801,9 @@ Deno.serve(async (req: Request) => {
         switch (action) {
             // ── Chat (Atlas simple coach — used by AIWhisper) ────────────────
             case 'chat': {
-                const { history, userContext, userMessage } = payload;
+                const { userContext } = payload;
+                const history = Array.isArray(payload.history) ? payload.history : [];
+                const userMessage = typeof payload.userMessage === 'string' ? payload.userMessage : '';
                 const chatRegion = await getProfileRegionCode();
                 const chatCurrency = await getProfileCurrency();
                 const chatCoachIntensity = await getProfileCoachIntensity();
@@ -854,11 +856,12 @@ RULES:
             // ── Group chat (@atlas / @solon in shared goal chats) ────────────
             case 'group_chat': {
                 const {
-                    persona: rawPersona, userContext, userMessage, transcript,
+                    persona: rawPersona, userContext, transcript,
                     nearby: rawGroupNearby, nearby_supported: groupNearbySupported, nearby_enabled: groupNearbyEnabled,
                     member_count: rawMemberCount, currency_symbol: rawGroupCurrency,
                     currency_code: rawGroupCurrencyCode, halal_only: rawGroupHalalOnly,
                 } = payload;
+                const userMessage = typeof payload.userMessage === 'string' ? payload.userMessage : '';
                 const persona = rawPersona === 'solon' ? 'solon' : rawPersona === 'simulator' ? 'simulator' : 'atlas';
                 const groupRegionCode = await getProfileRegionCode();
                 const replyRules =
@@ -913,7 +916,7 @@ RULES:
                 }
 
                 const groupHalalOnly = groupNearbyMode === 'on'
-                    ? await resolveNearbyHalal(authContext.serviceClient, authContext.user.id, rawGroupHalalOnly, userMessage)
+                    ? await resolveNearbyHalal(authContext.serviceClient as unknown as HalalProfileReader, authContext.user.id, rawGroupHalalOnly, userMessage)
                     : rawGroupHalalOnly === true;
                 if (groupHalalOnly == null) groupNearbyMode = 'unavailable';
 
@@ -1075,7 +1078,9 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
 
             // ── Atlas Unified Chat (structured JSON — used by chat tab) ──────
             case 'atlas_chat': {
-                const { history, contextJSON, userMessage, currencySymbol, exchangeRateNote, persona: rawPersona, affordability: affordabilityEnabled, nearby: rawNearby, nearby_supported: nearbySupported, nearby_enabled: nearbyEnabled, currency_code: rawAtlasCurrencyCode, halal_only: rawAtlasHalalOnly, roast_mode: rawRoastMode, roast_level: rawRoastLevel } = payload;
+                const { contextJSON, currencySymbol, exchangeRateNote, persona: rawPersona, affordability: affordabilityEnabled, nearby: rawNearby, nearby_supported: nearbySupported, nearby_enabled: nearbyEnabled, currency_code: rawAtlasCurrencyCode, halal_only: rawAtlasHalalOnly, roast_mode: rawRoastMode, roast_level: rawRoastLevel } = payload;
+                const history = Array.isArray(payload.history) ? payload.history : [];
+                const userMessage = typeof payload.userMessage === 'string' ? payload.userMessage : '';
                 const persona = rawPersona === 'solon' ? 'solon' : 'atlas';
                 atlasPersona = persona;
                 // Symbol for prompt examples, ISO code for the find_nearby_food
@@ -1122,7 +1127,7 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                     }
                 }
                 const atlasHalalOnly = nearbyMode === 'on'
-                    ? await resolveNearbyHalal(authContext.serviceClient, authContext.user.id, rawAtlasHalalOnly, userMessage)
+                    ? await resolveNearbyHalal(authContext.serviceClient as unknown as HalalProfileReader, authContext.user.id, rawAtlasHalalOnly, userMessage)
                     : rawAtlasHalalOnly === true;
                 if (atlasHalalOnly == null) nearbyMode = 'unavailable';
 
@@ -1656,7 +1661,7 @@ OUTPUT (always this exact shape):
                             if (nearbyReplyState) { nearbyReplyState.attempted = false; nearbyReplyState.failed = false; }
                             budgetMealsRan = false;
                             const turn = await withTimeout(
-                                startNearbyToolTurn(model, history ?? [], userMessage, nearbyToolOk && isNearbyFoodRequest(userMessage)),
+                                startNearbyToolTurn(model, history, userMessage, nearbyToolOk && isNearbyFoodRequest(userMessage)),
                                 GEMINI_CALL_TIMEOUT_MS, `${action}:tool`,
                             );
                             const chat = turn.chat;
