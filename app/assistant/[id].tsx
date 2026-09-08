@@ -610,6 +610,19 @@ export default function Chat() {
     const [contextError, setContextError] = useState(false);
     // Holds a pending ?ask= deep-link question until it's auto-sent exactly once.
     const autoAskRef = useRef<string | null>(null);
+    // Arm a one-shot auto-send. The text lives ONLY in queuedAsk (rendered as
+    // a pending user bubble + "Preparing…" footer) — never in the composer.
+    // "Discuss with Atlas" / a chip / a retry is a question the user already
+    // asked, not a draft they are still writing; parking it in the input box
+    // showed it twice (bubble + composer) until the context finished loading.
+    // The effect below hands it straight to sendMessage(text) once context is
+    // ready; "Keep as draft" is the only path that moves it into the composer.
+    const armAutoAsk = useCallback((text: string) => {
+        const trimmed = text.trim();
+        if (!trimmed) return;
+        autoAskRef.current = trimmed;
+        setQueuedAsk(trimmed);
+    }, []);
     // The composer, so a Solon starter chip can hand the user the keyboard.
     const composerRef = useRef<TextInput | null>(null);
     const [loading, setLoading] = useState(true);
@@ -3035,13 +3048,21 @@ export default function Chat() {
         user?.id, t, appendCheckinBubble, setInterviewCheckin, endCheckinInterview,
     ]);
 
-    const sendMessage = useCallback(async () => {
-        if (!inputText.trim() || sending || !context) return;
+    // `textOverride` is set by the one-shot auto-send (deep link / chip /
+    // retry); a typed send reads the composer. The Send button passes the
+    // press event here, hence the typeof guard rather than a truthiness check.
+    const sendMessage = useCallback(async (textOverride?: unknown) => {
+        const fromQueue = typeof textOverride === 'string';
+        const userMessage = (fromQueue ? textOverride : inputText).trim();
+        if (!userMessage || sending || !context) return;
         // Pre-flight connectivity check — a known-offline device gets a clear
         // answer with the draft intact, instead of a 30s spinner ending in a
         // string-sniffed network error. Debounced isOnline can read stale-true;
         // that case still lands in the existing error path unchanged.
         if (!isOnline) {
+            // A queued question never touched the composer — put it there so
+            // the alert's "still in the box" is true and nothing is lost.
+            if (fromQueue) setInputText(userMessage);
             Alert.alert(
                 translateUiString('No internet connection'),
                 translateUiString("Atlas needs a connection to reply. Your message is still in the box — send it once you're back online."),
@@ -3056,8 +3077,6 @@ export default function Chat() {
         isSendingRef.current = true;
 
         try {
-        const userMessage = inputText.trim();
-
         // Check-in interview — Atlas asked a question, so this message is the
         // ANSWER to it, not a chat turn: handled entirely locally (no Gemini
         // chat call, no free-tier message spent) and read from the ref twin
@@ -3093,6 +3112,9 @@ export default function Chat() {
             setPaywallVisible(true);
             setAtlasRemaining(0);
             isSendingRef.current = false;
+            // Abandoned send: a queued question becomes a draft, exactly as a
+            // typed one would have stayed in the composer.
+            if (fromQueue) setInputText(userMessage);
             // This send is abandoned, so the roast flag must not survive into
             // whatever the user types next.
             roastModeRef.current = false;
@@ -3105,6 +3127,9 @@ export default function Chat() {
             // Last message — show confirmation modal before sending
             if (remaining === 1 && !bypassLastMsgCheck.current) {
                 pendingLastMessage.current = userMessage;
+                // "Upgrade to Pro" dismisses without sending — keep the
+                // question as a draft like a typed message would be.
+                if (fromQueue) setInputText(userMessage);
                 setLastMessageConfirmVisible(true);
                 isSendingRef.current = false;
                 return;
@@ -3131,28 +3156,28 @@ export default function Chat() {
     }, [inputText, sending, context, user, messages, currentConversationId, createNewConversation, saveMessage, isOnline]);
 
     // Deep-link auto-ask. stashai://assistant/<persona>?ask=<question> (from an
-    // iOS Shortcut / Siri phrase) pre-fills the composer with the question, then
-    // sends it automatically — so "Ask Solon if I should buy this" lands as a
-    // real message instead of just opening an empty chat.
+    // iOS Shortcut / Siri phrase, "Discuss with Atlas" buttons) queues the
+    // question as a pending bubble, then sends it automatically — so "Ask
+    // Solon if I should buy this" lands as a real message instead of just
+    // opening an empty chat. The composer stays empty throughout.
     //
-    // Capture the param once, pre-fill, and clear it from the URL so navigating
-    // back doesn't re-send.
+    // Capture the param once and clear it from the URL so navigating back
+    // doesn't re-send.
     useEffect(() => {
         const ask = typeof params.ask === 'string' ? params.ask.trim() : '';
         if (ask && autoAskRef.current === null) {
-            autoAskRef.current = ask;
-            setQueuedAsk(ask);
-            setInputText(ask);
+            armAutoAsk(ask);
             try { router.setParams({ ask: '' } as never); } catch { /* non-fatal */ }
         }
-    }, [params.ask]);
+    }, [params.ask, armAutoAsk]);
 
-    // Fire the auto-ask exactly once, after the financial context is ready (which
-    // sendMessage requires) and the composer reflects the captured text.
-    // sendMessage applies the usual gating, so a free user over their limit sees
-    // the paywall rather than a silent send.
+    // Fire the auto-ask exactly once, after the financial context is ready
+    // (which sendMessage requires). The text goes to sendMessage directly —
+    // never via the composer. sendMessage applies the usual gating, so a free
+    // user over their limit sees the paywall rather than a silent send.
+    // queuedAsk is in the deps so arming (a ref write) re-runs this effect.
     useEffect(() => {
-        if (autoAskRef.current && context && isOnline && !sending && inputText.trim() === autoAskRef.current) {
+        if (autoAskRef.current && context && isOnline && !sending) {
             const firing = autoAskRef.current;
             autoAskRef.current = null;
             // Arm the roast flag in the SAME tick as the send it belongs to, and
@@ -3172,9 +3197,9 @@ export default function Chat() {
                 pendingRoastSeedRef.current = null;
                 pendingRoastLevelRef.current = null;
             }
-            void sendMessage();
+            void sendMessage(firing);
         }
-    }, [context, isOnline, sending, inputText, sendMessage]);
+    }, [context, isOnline, sending, queuedAsk, sendMessage]);
 
     // "Ask your coach" suggested prompts on the empty thread — the persistent
     // "ask AI for help" habit that keeps users coming back. Tapping one arms the
@@ -3191,9 +3216,8 @@ export default function Chat() {
     const handlePromptChip = useCallback((chipEn: string, index: number) => {
         const text = translateUiString(chipEn);
         try { Analytics.coachEmptyPromptTapped({ chip: chipEn, position: index + 1, persona: 'atlas' }); } catch { /* best-effort */ }
-        autoAskRef.current = text;
-        setInputText(text);
-    }, []);
+        armAutoAsk(text);
+    }, [armAutoAsk]);
 
     // Tap-to-retry on a failed AI turn. The user's question was already saved
     // before the model call failed, so a naive "put it back in the composer"
@@ -3209,9 +3233,8 @@ export default function Chat() {
         void supabase.from('chat_history').delete().eq('id', retry.userMessageId).then(({ error }) => {
             if (error && __DEV__) console.warn('[chat] could not delete orphaned user message', error.message);
         });
-        autoAskRef.current = retry.text;
-        setInputText(retry.text);
-    }, [sending, persona]);
+        armAutoAsk(retry.text);
+    }, [sending, persona, armAutoAsk]);
 
     // Solon's version of the strip. The persona's whole premise is "run a
     // spend past me", yet a fresh Solon thread used to offer no way to do that
@@ -3242,9 +3265,8 @@ export default function Chat() {
             requestAnimationFrame(() => composerRef.current?.focus());
             return;
         }
-        autoAskRef.current = text;
-        setInputText(text);
-    }, []);
+        armAutoAsk(text);
+    }, [armAutoAsk]);
 
     // ── "Find me money" quick action ────────────────────────────────────────
     //
@@ -3368,13 +3390,12 @@ export default function Chat() {
             const seed = translateUiString('Roast my spending');
             pendingRoastSeedRef.current = seed;
             pendingRoastLevelRef.current = level;
-            autoAskRef.current = seed;
-            setInputText(seed);
+            armAutoAsk(seed);
         } finally {
             roastPreparingRef.current = false;
             setRoastPreparing(false);
         }
-    }, [user?.id, startNewChatInternal]);
+    }, [user?.id, startNewChatInternal, armAutoAsk]);
 
     const handleRoast = useCallback(async (source: RoastSource, levelOverride?: RoastLevel) => {
         if (!user?.id || roastPreparingRef.current || roastPreparing || isSendingRef.current) return;
@@ -3524,9 +3545,8 @@ export default function Chat() {
         // Deliberately NOT a roast turn — the follow-up should be helpful, not
         // another beating.
         const text = translateUiString('Give me cheaper alternatives for my worst categories.');
-        autoAskRef.current = text;
-        setInputText(text);
-    }, [sending]);
+        armAutoAsk(text);
+    }, [sending, armAutoAsk]);
 
     const handleRoastScanCta = useCallback(() => {
         try { Analytics.roastScanCtaTapped(); } catch { /* best-effort */ }
@@ -4391,7 +4411,7 @@ export default function Chat() {
                         <View style={styles.olderLoadingRow}>
                             <Text>{!isOnline ? 'Your question is queued until you reconnect.' : contextError ? 'Could not load your money details.' : 'Preparing your question with your latest money details…'}</Text>
                             {contextError && <Pressable accessibilityRole="button" onPress={() => void fetchContext()}><Text>Retry</Text></Pressable>}
-                            <Pressable accessibilityRole="button" onPress={() => { autoAskRef.current = null; setQueuedAsk(null); }}><Text>Keep as draft</Text></Pressable>
+                            <Pressable accessibilityRole="button" onPress={() => { const draft = queuedAsk; autoAskRef.current = null; setQueuedAsk(null); if (draft) setInputText(draft); }}><Text>Keep as draft</Text></Pressable>
                         </View>
                     ) : loadingOlder ? (
                         <View style={styles.olderLoadingRow}>
