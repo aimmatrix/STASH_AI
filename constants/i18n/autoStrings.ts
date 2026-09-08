@@ -22,6 +22,7 @@
 // This is a pure startup-cost change — the merge order, precedence and resulting
 // contents are identical to the previous eager version.
 
+import { RELEASE_CHECK_TRANSLATIONS } from './releaseCheckStrings';
 import { LANGUAGES, type LanguageCode } from './languages';
 import { EN_STRINGS, STRINGS } from './strings';
 import { BULK_TRANSLATIONS } from './bulkStrings';
@@ -179,6 +180,7 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     const profileScreens = PROFILE_SCREENS_TRANSLATIONS[code];
     if (profileScreens) Object.assign(table, profileScreens);
 
+    Object.assign(table, RELEASE_CHECK_TRANSLATIONS[code]);
     return table;
 }
 

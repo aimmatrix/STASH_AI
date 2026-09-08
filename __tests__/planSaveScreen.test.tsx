@@ -1,6 +1,9 @@
 import React from 'react';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 
+const mockPending = jest.fn(async () => null as string | null);
+const mockCapture = jest.fn();
+jest.mock('../lib/referral', () => ({ getPendingReferralCode: (...args: unknown[]) => mockPending(), capturePendingReferralCode: (...args: unknown[]) => mockCapture(...args) }));
 const mockSocial = jest.fn();
 const mockResend = jest.fn();
 jest.mock('../lib/supabase', () => ({ supabase: { auth: { resend: (...args: unknown[]) => mockResend(...args) } } }));
@@ -47,4 +50,15 @@ test('a rejected Google request is caught and retries Google', async () => {
     await waitFor(() => expect(ui.getByText('Try Google again')).toBeTruthy());
     fireEvent.press(ui.getByText('Try Google again'));
     await waitFor(() => expect(mockSocial).toHaveBeenCalledTimes(2));
+});
+
+test('invalid typed invite code prevents signup without losing the plan', async () => {
+    const ui = render(<SavePlanScreen {...props()} />);
+    fireEvent.press(ui.getByLabelText("Yes, I'm 13 or over"));
+    fireEvent.press(ui.getByLabelText('I agree to the Terms of Service and Privacy Policy'));
+    fireEvent.press(ui.getByText('Have an invite code?'));
+    fireEvent.changeText(ui.getByLabelText('Invite code (optional)'), 'bad!');
+    fireEvent.press(ui.getByText('Continue with Google'));
+    await waitFor(() => expect(ui.getByText('Check your invite code, or leave it blank to continue.')).toBeTruthy());
+    expect(mockSocial).not.toHaveBeenCalled();
 });

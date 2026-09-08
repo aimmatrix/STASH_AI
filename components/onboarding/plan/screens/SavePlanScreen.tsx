@@ -39,6 +39,8 @@ import { StepHeader } from '../ui/StepHeader';
 import { tf } from '../ui/format';
 import { planStyles as p } from '../ui/planStyles';
 
+import { capturePendingReferralCode, getPendingReferralCode } from '../../../../lib/referral';
+
 import { Lock, Mail } from 'lucide-react-native';
 
 export interface SavePlanScreenProps {
@@ -98,6 +100,9 @@ export function SavePlanScreen({
     const insets = useSafeAreaInsets();
     const { signUp, signInWithApple, signInWithGoogle } = useAuth();
 
+    const [inviteCode, setInviteCode] = useState('');
+    const [showInviteCode, setShowInviteCode] = useState(false);
+    const [inviteError, setInviteError] = useState<string | null>(null);
     const [eligible, setEligible] = useState<'yes' | 'no' | null>(null);
     const [consent, setConsent] = useState(false);
     const [showEmailForm, setShowEmailForm] = useState(false);
@@ -115,6 +120,25 @@ export function SavePlanScreen({
     const gateOk = eligible === 'yes' && consent;
     const canSubmitEmail = gateOk && isValidEmail(email) && isValidPassword(password);
 
+    const captureInvite = async (): Promise<boolean> => {
+        if (!inviteCode.trim()) return true;
+        const code = inviteCode.trim().toUpperCase();
+        if (!/^[A-HJ-NP-Z2-9]{6,16}$/.test(code)) {
+            setInviteError('Check your invite code, or leave it blank to continue.');
+            return false;
+        }
+        // Preserve the first invitation, including an existing deep link.
+        const existing = await getPendingReferralCode();
+        if (existing) return true;
+        await capturePendingReferralCode(code, 'typed');
+        if (await getPendingReferralCode() !== code) {
+            setInviteError('Could not save your invite code. Try again or leave it blank.');
+            return false;
+        }
+        setInviteError(null);
+        return true;
+    };
+
     const handleSocial = async (provider: 'apple' | 'google') => {
         if (!gateOk || busy) return;
         setError(null);
@@ -122,6 +146,7 @@ export function SavePlanScreen({
         setBusy(provider);
         setFailedProvider(provider);
         try {
+            if (!await captureInvite()) return;
             await onBeforeAuth();
             const { error: socialError } = provider === 'apple'
                 ? await signInWithApple()
@@ -144,6 +169,7 @@ export function SavePlanScreen({
         setError(null);
         setBusy('email');
         try {
+            if (!await captureInvite()) return;
             await onBeforeAuth();
             const { error: signUpError } = await signUp(email.trim(), password);
             if (signUpError) {
@@ -335,6 +361,13 @@ export function SavePlanScreen({
                                         </AuthInlineLink>
                                     </AuthCheckbox>
 
+                                    <AuthInlineLink onPress={() => setShowInviteCode(!showInviteCode)}>Have an invite code?</AuthInlineLink>
+                                    {showInviteCode ? <View style={p.stack14}>
+                                        <AuthField label="Invite code (optional)" icon={Mail} value={inviteCode}
+                                            onChangeText={value => { setInviteCode(value); setInviteError(null); }}
+                                            autoCapitalize="characters" autoCorrect={false} maxLength={16} editable={!busy} />
+                                        {inviteError ? <AuthError message={inviteError} /> : null}
+                                    </View> : null}
                                     <View style={styles.methods} pointerEvents={gateOk ? 'auto' : 'none'}>
                                         <View style={!gateOk && styles.methodsOff}>
                                             <AuthSocialButtons
