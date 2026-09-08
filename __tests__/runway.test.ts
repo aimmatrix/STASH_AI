@@ -616,3 +616,12 @@ describe('remainingAmount', () => {
         expect(remainingAmount(runway, 0.1)).toBe(0.2);
     });
 });
+
+it('does not let an excluded transaction zero the stretch allowance', () => {
+    const now = at(2026, 7, 5);
+    const result = computeRunwayState({ runway: makeRunway(), now, transactions: [
+        spend(now, 500, 'Other', { exclude_from_budget: true }),
+    ] });
+    expect(result.spent).toBe(0);
+    expect(result.todaySafeToSpend).toBeGreaterThan(0);
+});

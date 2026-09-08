@@ -31,7 +31,7 @@ describe('planDraft', () => {
         expect(d.version).toBe(1);
         expect(d.screen).toBe('welcome');
         expect(d.endDate).toBe('2026-10-05');
-        expect(d.dateMode).toBe('date');
+        expect(d.dateMode).toBe('target');
         expect(d.paymentsMode).toBeNull();
         expect(d.payments).toEqual([]);
     });
@@ -73,4 +73,18 @@ describe('planDraft', () => {
         await clearPlanDraft();
         expect(await readPlanDraft()).toBeNull();
     });
+});
+
+test('rejects corrupt payment and input shapes before rendering', async () => {
+    for (const changes of [{ balanceText: null }, { screen: 'unknown' }, { endDate: '2026-02-31' }, { payments: [null] }]) {
+        mockMemoryStore.set(PLAN_DRAFT_KEY, JSON.stringify({ ...emptyDraft(defaults), ...changes }));
+        expect(await readPlanDraft()).toBeNull();
+    }
+});
+
+test('clearing waits for queued writes so the draft cannot reappear', async () => {
+    const writing = writePlanDraft(emptyDraft(defaults));
+    const clearing = clearPlanDraft();
+    await Promise.all([writing, clearing]);
+    expect(await readPlanDraft()).toBeNull();
 });

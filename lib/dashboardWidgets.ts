@@ -102,6 +102,8 @@ export interface DashboardWidgetMeta {
    * events. Do not delete the code before that evidence exists.
    */
   retired?: true;
+  /** Contextual alerts/setup steps shown automatically, outside the editor. */
+  automatic?: true;
   /**
    * true => the widget renders at a FIXED spot outside the customisable stack
    * and cannot be hidden or reordered (today: runway, the flagship hero card
@@ -150,6 +152,7 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
   },
   {
     id: 'habitChange',
+    automatic: true,
     title: 'Habit change alerts',
     description: 'A heads-up when food, going out or similar spend is running above your usual — not a one-off.',
     icon: Activity,
@@ -158,6 +161,7 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
   },
   {
     id: 'recalibrate',
+    automatic: true,
     // Appears only after 3+ consecutive days over the daily allowance —
     // "the plan is off, not you". Deliberately NOT Pro-gated: it replaces
     // the deleted overspend alert, and charging for the fix to a bad target
@@ -169,6 +173,7 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
   },
   {
     id: 'budgetRebalance',
+    automatic: true,
     title: 'Budget rebalance',
     description: 'A proposed budget that fits your real spending while protecting your bills and goals.',
     icon: Scale,
@@ -177,6 +182,7 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
   },
   {
     id: 'firstWins',
+    automatic: true,
     title: 'Getting started',
     description: 'Quick-start checklist to help you set up and get the most out of Stash.',
     icon: ListChecks,
@@ -184,6 +190,7 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
   },
   {
     id: 'incomeModeCatchUp',
+    automatic: true,
     title: 'How money reaches you',
     description: 'One-time question so Stash stops assuming you get a monthly paycheck.',
     icon: Wallet,
@@ -209,6 +216,7 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
   },
   {
     id: 'reviewTransactions',
+    automatic: true,
     title: 'Review transactions',
     description: 'Uncategorised or suspicious transactions that need your attention.',
     icon: Inbox,
@@ -310,7 +318,7 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
  * already-saved local AND remote layouts with no storage-version bump.
  */
 export function isLiveWidget(w: DashboardWidgetMeta): boolean {
-  return w.retired !== true && w.fixedHero !== true;
+  return w.retired !== true && w.fixedHero !== true && w.automatic !== true;
 }
 
 /** Widgets rendered at a fixed spot on the dashboard — hideable, never ordered. */
@@ -439,3 +447,5 @@ export function defaultHiddenWidgetsForIncomeMode(
 export function getWidgetMeta(id: DashboardWidgetId): DashboardWidgetMeta | undefined {
   return DASHBOARD_WIDGETS.find((w) => w.id === id);
 }
+
+export const AUTOMATIC_WIDGET_IDS = DASHBOARD_WIDGETS.filter(w => w.automatic && !w.retired).map(w => w.id);

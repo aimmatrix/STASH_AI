@@ -1,0 +1,133 @@
+// constants/faqContent.ts
+//
+// In-app FAQ, English source. Every question and answer is a plain string so
+// translateUiString can key on it — no template literals, no interpolation.
+// Answers are short on purpose: one idea, one action. Deep detail lives on the
+// screens the answers point at, not here.
+//
+// Rendered by app/profile/faq.tsx (Profile → Frequently asked questions).
+// Translations: constants/i18n/profileScreensStrings.ts.
+
+export type FaqEntry = { q: string; a: string };
+export type FaqSection = { title: string; entries: FaqEntry[] };
+
+export const FAQ_SECTIONS: FaqSection[] = [
+    {
+        title: 'Getting started',
+        entries: [
+            {
+                q: 'What does Stash actually do?',
+                a: 'Stash shows how much you can safely spend until your next payday, after bills, subscriptions and savings. Add your balance, income and payments once, then log what you spend and Stash keeps the number honest.',
+            },
+            {
+                q: 'Do I need to link my bank?',
+                a: 'No. Everything works with a manual balance. Linking a bank or scanning a statement just saves you typing. You can add accounts under Money tools > Connected accounts.',
+            },
+            {
+                q: 'Is Stash built for students?',
+                a: 'Yes. Weekly plans, loan drops, a student overdraft and a shared house all have a home here. You can set your plan to run until your next loan instalment instead of a payday.',
+            },
+        ],
+    },
+    {
+        title: 'Bills & subscriptions',
+        entries: [
+            {
+                q: 'Where do I see everything I pay each month?',
+                a: 'Money tools > Bills & obligations lists every subscription and bill with its next date and the total committed each month. Tap the plus button to add one.',
+            },
+            {
+                q: 'How do I edit or remove a subscription?',
+                a: 'Open the Subscriptions card on your dashboard and tap the subscription. From there you can change the amount or date, mark it paid, or remove it. Removing it in Stash does not cancel it with the company.',
+            },
+            {
+                q: 'A subscription was showing without a name. Why?',
+                a: 'Some imports saved the name in a different field. That is fixed: every subscription now shows its name, and you can rename any of them from the Subscriptions card.',
+            },
+            {
+                q: 'Can Stash find subscriptions for me?',
+                a: 'Yes. Scan a bank statement or link an account and Stash flags recurring charges. You confirm each one before it is tracked.',
+            },
+        ],
+    },
+    {
+        title: 'Debt & overdrafts',
+        entries: [
+            {
+                q: 'Where do I add a credit card, loan or overdraft?',
+                a: 'Money tools > Debts & overdraft, or the + Debt button on your dashboard. Choose the type, enter what you owe and the interest rate, and Stash puts it in your payoff order.',
+            },
+            {
+                q: 'How do I track my student overdraft?',
+                a: 'Add it as an overdraft under Debts & overdraft. Enter how far into it you are and the interest rate, usually 0% while you study. Stash treats it as money owed and shows what it costs once interest starts.',
+            },
+            {
+                q: 'What is the difference between avalanche and snowball?',
+                a: 'Avalanche pays the highest interest rate first and costs the least overall. Snowball clears the smallest balance first so you feel progress sooner. You can switch per debt at any time.',
+            },
+            {
+                q: 'How do I log a payment towards a debt?',
+                a: 'Open Debts & overdraft and tap Pay on the debt. Choose whether the money came from your wallet or a bank account. When a debt reaches zero Stash removes it and celebrates with you.',
+            },
+            {
+                q: 'I am struggling with debt. Is there free help?',
+                a: 'Yes. Money tools > Free money support lists free, confidential debt advice services for your country. Stash does not give regulated financial advice.',
+            },
+        ],
+    },
+    {
+        title: 'Friends & sharing',
+        entries: [
+            {
+                q: 'Can I use Stash with friends or housemates?',
+                a: 'Yes. Add friends from the Friends tab, then split bills, share a savings goal, or run a challenge together. Only what you choose to share is visible to them.',
+            },
+            {
+                q: 'How does splitting a bill work?',
+                a: 'Open Split bills, add the total and who was there, and Stash works out each share. Send a request to your friend and settle through your usual app or bank. Splitting is free; Pro adds receipt scanning.',
+            },
+            {
+                q: 'What do my friends see?',
+                a: 'Only what you share with them: a goal you invited them to, a bill you split, or a challenge you both joined. Your balance, transactions and plan stay private.',
+            },
+            {
+                q: 'How do I invite someone?',
+                a: 'Profile > Invite friends shows your code and a share button. When a friend joins with it you each get free Pro time.',
+            },
+        ],
+    },
+    {
+        title: 'Stash Pro',
+        entries: [
+            {
+                q: 'What is included in Stash Pro?',
+                a: 'Unlimited AI coaching with Solon, the debt payoff planner, receipt scanning for splits, extra challenges, and deeper insights. The core budget is free and stays free.',
+            },
+            {
+                q: 'How do I manage or cancel my subscription?',
+                a: 'Profile > Stash Pro > Manage subscription opens the store subscription page. Cancelling keeps Pro until the end of the period you already paid for.',
+            },
+            {
+                q: 'Is there a student price?',
+                a: 'Yes. The paywall shows the student annual plan where it is available. Your data and features are the same as on any other Pro plan.',
+            },
+        ],
+    },
+    {
+        title: 'Privacy & your data',
+        entries: [
+            {
+                q: 'Is my money data safe?',
+                a: 'Your data is stored encrypted and is never sold. Bank connections are read-only, so nothing in Stash can move money. You can export or delete everything from Profile.',
+            },
+            {
+                q: 'How do I delete my account?',
+                a: 'Profile > Delete account removes your profile and every record with it. This cannot be undone, so export your transactions first if you want a copy.',
+            },
+            {
+                q: 'How do I contact support?',
+                a: 'Profile > Help & feedback opens an email to the team. Include what you expected and what happened, and a screenshot if you have one.',
+            },
+        ],
+    },
+];

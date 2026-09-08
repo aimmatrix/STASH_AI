@@ -81,7 +81,7 @@ export interface PlanResult {
     days: number;
     /** days / 7, unrounded. */
     weeks: number;
-    /** Payments with today <= due <= endDate, sorted by due. */
+    /** Unpaid payments due by endDate, including overdue entries, sorted by due. */
     paymentsInPeriod: PlanPayment[];
     /** Sum of paymentsInPeriod (informational, even when not counted). */
     dueInPeriod: number;

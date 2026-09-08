@@ -1,3 +1,4 @@
+import { isGoalPastDue } from '../../../lib/goalDeadlines';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { useFocusEffect } from '@react-navigation/native';
@@ -277,6 +278,8 @@ export default function GoalsScreen() {
         );
     }, [refetch, router, user]);
 
+    const [showPastGoals, setShowPastGoals] = useState(false);
+    const pastGoalCount = goals.filter(g => isGoalPastDue(g)).length;
     const soloGoals = goals.filter((g) => !g.is_shared);
     const sharedGoals = goals.filter((g) => g.is_shared);
 
@@ -294,7 +297,9 @@ export default function GoalsScreen() {
     // "goals" and "events" would restore exactly the two-things-to-choose-between
     // model this change removes.
     const orderedGoals = useMemo(
-        () => [...goals].sort((a, b) => {
+        () => goals.filter(g => showPastGoals || !isGoalPastDue(g)).sort((a, b) => {
+            const pastOrder = Number(isGoalPastDue(a)) - Number(isGoalPastDue(b));
+            if (pastOrder) return pastOrder;
             const aDate = a.target_date ? new Date(a.target_date).getTime() : null;
             const bDate = b.target_date ? new Date(b.target_date).getTime() : null;
             const aDated = aDate !== null && Number.isFinite(aDate);
@@ -313,7 +318,7 @@ export default function GoalsScreen() {
             return compareGoalsByPriority(a.priority, b.priority)
                 || Number(!!b.is_top_goal) - Number(!!a.is_top_goal);
         }),
-        [goals]
+        [goals, showPastGoals]
     );
 
     // Drives the celebratory banner above the list. Uses the same
@@ -452,6 +457,11 @@ export default function GoalsScreen() {
                                     viewerUserId={user?.id}
                                     onArchived={refetch}
                                 />
+
+                                {pastGoalCount > 0 && <Pressable accessibilityRole="button" onPress={() => setShowPastGoals(value => !value)} style={{ padding: 16 }}>
+                                    <Text style={{ color: '#34D399' }}>{showPastGoals ? 'Hide past dates' : `Past dates (${pastGoalCount}) · review or reschedule`}</Text>
+                                    <Text style={{ color: '#94A3B8', marginTop: 6 }}>These goals are out of active planning. Your savings and history are still here.</Text>
+                                </Pressable>}
 
                                 {/* Deadline risk — a HIGH-priority goal that won't
                                     land on time at its current pace. Renders

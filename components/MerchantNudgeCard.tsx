@@ -10,6 +10,7 @@
  * the RN 0.81 Fabric style regression.
  */
 
+import { useRouter } from 'expo-router';
 import React, { useEffect } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Text } from './Text';
@@ -33,6 +34,7 @@ export function MerchantNudgeCard({
     onOptOut,
     onPress,
 }: MerchantNudgeCardProps) {
+    const router = useRouter();
     const {
         category,
         pricier,
@@ -75,13 +77,14 @@ export function MerchantNudgeCard({
 
     const handlePress = () => {
         Analytics.merchantNudgeClicked({ category });
-        onPress?.();
+        if (onPress) onPress();
+        else router.push({ pathname: '/assistant/atlas', params: { ask: `Help me assess this Smart Swap: ${summary} Explain how the estimate was calculated, whether different basket sizes could explain it, and suggest a realistic one-week experiment with an estimated saving. Do not assume these are like-for-like prices.` } } as never);
     };
 
     return (
         <Pressable
             style={styles.cardOuter}
-            onPress={onPress ? handlePress : undefined}
+            onPress={handlePress}
             accessibilityRole="button"
             accessibilityLabel={translateUiString('SMART SWAP')}
         >
@@ -107,6 +110,8 @@ export function MerchantNudgeCard({
 
                     {/* Summary */}
                     <Text style={styles.cardSummary} numberOfLines={5}>{summary}</Text>
+
+                    <Text style={styles.cardSummary}>Explore this swap with Atlas →</Text>
 
                     {/* Action row */}
                     <View style={styles.actionRow}>

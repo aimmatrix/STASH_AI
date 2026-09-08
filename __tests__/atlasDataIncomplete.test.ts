@@ -137,3 +137,26 @@ describe('buildAtlasContext — names what it could not read', () => {
         expect(ctx.data_incomplete_fields).toContain('all');
     });
 });
+
+it('forwards the exact spending-review breakdown and merchant evidence to Atlas', async () => {
+    const review = { period: 'trailing 30 days', start: '2026-08-08', end: '2026-09-07', currency: 'GBP', total: 30, excludedForeignCount: 0, categories: [{ category: 'Other', total: 30, transactionCount: 1, sharePercent: 100, merchants: [{ merchant: 'Cafe', total: 30 }] }] };
+    const parsed = await capturedContext(baseContext({ spending_review: review }));
+    expect(parsed.spending_review).toEqual(review);
+});
+
+it('replaces a breakdown introduction with the actual category and merchant amounts', async () => {
+    invokeMock.mockResolvedValue({ data: { result: JSON.stringify({ type: 'chat', text_reply: "Other is 74%. Here's how it breaks down:" }) }, error: null } as any);
+    const reply = await getAtlasResponse([], baseContext({ spending_review: {
+        period: 'trailing 30 days', start: '2026-08-08', end: '2026-09-07', currency: 'GBP', total: 500, excludedForeignCount: 0,
+        categories: [
+            { category: 'Other', total: 370, transactionCount: 3, sharePercent: 74, merchants: [{ merchant: 'ABC', total: 200 }, { merchant: 'Amarillo', total: 100 }, { merchant: 'Prisma', total: 70 }] },
+            { category: 'Food', total: 130, transactionCount: 2, sharePercent: 26, merchants: [] },
+        ],
+    } }), 'Break down my last 30 days by category');
+    if (!('text_reply' in reply)) throw new Error('Expected a spending breakdown');
+    expect(reply.text_reply).toContain('Other: £370.00 (74.0%)');
+    expect(reply.text_reply).toContain('Food: £130.00 (26.0%)');
+    expect(reply.text_reply).toContain('ABC: £200.00');
+    expect(reply.text_reply).toContain('Next step:');
+    expect(reply.text_reply).not.toMatch(/:\s*$/);
+});

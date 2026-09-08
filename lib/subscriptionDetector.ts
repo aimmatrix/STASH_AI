@@ -11,10 +11,24 @@ import { Analytics } from './analytics';
 export const SUBSCRIPTION_WITH_SOURCE_SELECT =
     '*, source_account:bank_accounts!source_bank_account_id(account_name, card_name)';
 
+/**
+ * The name a subscription row is shown under. `merchant` is the display and
+ * identity column, but some writers (statement imports, older onboarding
+ * flows) only populated `name`, which left blank rows in every list. Never
+ * render an empty name: merchant → name → "Subscription".
+ */
+export function subscriptionDisplayName(row: { merchant?: string | null; name?: string | null }): string {
+    const merchant = typeof row.merchant === 'string' ? row.merchant.trim() : '';
+    if (merchant) return merchant;
+    const name = typeof row.name === 'string' ? row.name.trim() : '';
+    return name || 'Subscription';
+}
+
 export function hydrateSubscriptionSource(row: Record<string, unknown>): Subscription {
     const source = unwrapEmbeddedAccount(row.source_account);
     return {
         ...(row as unknown as Subscription),
+        merchant: subscriptionDisplayName(row as { merchant?: string | null; name?: string | null }),
         source_bank_account_id: (row.source_bank_account_id as string | null | undefined) ?? null,
         source_account_name: shortAccountName(source),
     };
@@ -226,6 +240,11 @@ export async function confirmSubscription(
     bnpl?: ConfirmSubscriptionBnpl,
     sourceBankAccountId?: string | null,
 ): Promise<boolean> {
+    // A blank name renders as an empty row in every subscriptions list —
+    // refuse it here so no caller can write one.
+    merchant = (merchant ?? '').trim();
+    if (!merchant) return false;
+
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return false;
 

@@ -349,7 +349,7 @@ export async function loadActiveRunwayState(userId: string, strict = false): Pro
         const start = transactionWindowStart(active);
         const { data: txns, error } = await supabase
             .from('transactions')
-            .select('id, amount, category, created_at, currency_code, bank_account_id, merchant, description')
+            .select('id, amount, category, created_at, currency_code, bank_account_id, merchant, description, exclude_from_budget')
             .eq('user_id', userId)
             .gte('created_at', (start ?? new Date()).toISOString());
 

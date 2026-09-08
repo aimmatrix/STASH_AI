@@ -95,15 +95,11 @@ export function SimulationScreen() {
                 projection: raw.projection,
                 currency_code: raw.currency_code,
             });
-        } catch {
-            setResult({
-                is_affordable: false,
-                affordability_status: 'no',
-                impact_summary: ['Unable to run simulation at this time.'],
-                ai_whisper: 'Something went sideways. Your wallet is safe for now.',
-                projection: null,
-                currency_code: currencyCode,
-            });
+        } catch (error) {
+            // Keep the question editable; a missing date or failed data load is
+            // not a financial verdict and should never look like a shortfall.
+            setResult(null);
+            setInputError(error instanceof Error ? error.message : 'Could not load the forecast. Please try again.');
         } finally {
             setIsSimulating(false);
         }
@@ -131,7 +127,7 @@ export function SimulationScreen() {
 
     const getStatusTitle = (status: SimulationStatus) => {
         switch (status) {
-            case 'yes': return 'This fits.';
+            case 'yes': return 'Cash remains after bills.';
             case 'yes_but': return 'Possible, with a trade-off.';
             case 'no': return 'This creates a shortfall.';
             default: return 'Analysis Complete';
@@ -211,12 +207,17 @@ export function SimulationScreen() {
 
                         {result.projection && (
                             <View style={styles.projectionContainer}>
+                                <Text style={styles.projectionLabel}>Forecast {result.projection.scenario_label ?? 'today'}</Text>
+                                {!!result.projection.hypothetical_income && <View style={styles.projectionRow}>
+                                    <Text style={styles.projectionLabel}>Hypothetical income</Text>
+                                    <Text style={styles.projectionValue}>{formatMoneyAnyCurrency(result.projection.hypothetical_income, result.currency_code)}</Text>
+                                </View>}
                                 <View
                                     style={styles.projectionRow}
                                     accessible
                                     accessibilityLabel={`Purchase ${formatMoneyAnyCurrency(result.projection.purchase_amount, result.currency_code)}`}
                                 >
-                                    <Text style={styles.projectionLabel} numberOfLines={1}>Purchase</Text>
+                                    <Text style={styles.projectionLabel} numberOfLines={1}>Planned spending</Text>
                                     <Text style={styles.projectionValue} numberOfLines={1}>
                                         {formatMoneyAnyCurrency(result.projection.purchase_amount, result.currency_code)}
                                     </Text>
@@ -224,8 +225,8 @@ export function SimulationScreen() {
                                 <View style={[
                                     styles.projectionRow,
                                     result.projection.obligation_shortfall <= 0 && result.projection.unfunded_amount <= 0 && styles.projectionRowLast,
-                                ]} accessible accessibilityLabel={`Cash after if bought today ${formatMoneyAnyCurrency(result.projection.wallet_after_purchase, result.currency_code)}`}>
-                                    <Text style={styles.projectionLabel} numberOfLines={1}>Cash after if bought today</Text>
+                                ]} accessible accessibilityLabel={`Cash after this scenario ${formatMoneyAnyCurrency(result.projection.wallet_after_purchase, result.currency_code)}`}>
+                                    <Text style={styles.projectionLabel} numberOfLines={1}>Cash after this scenario</Text>
                                     <Text style={[
                                         styles.projectionValue,
                                         result.projection.wallet_after_purchase < 0 && styles.projectionValueNegative,

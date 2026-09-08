@@ -8,14 +8,20 @@
  */
 
 const mockProfile: { row: Record<string, unknown> | null } = { row: null };
-const mockRecurring: { rows: Record<string, unknown>[] } = { rows: [] };
+const mockRecurring: { rows: Record<string, unknown>[]; error: Error | null } = { rows: [], error: null };
+const mockPlanned = { rows: [] as Record<string, unknown>[] };
+jest.mock('../lib/plannedCashflowStore', () => ({ fetchPlannedCashflows: jest.fn(async () => mockPlanned.rows) }));
 
 jest.mock('../lib/supabase', () => ({
     supabase: {
         from: (table: string) => {
             const builder: Record<string, unknown> = {
                 select: () => builder,
-                eq: () => (table === 'profiles' ? builder : Promise.resolve({ data: mockRecurring.rows, error: null })),
+                update: (values: Record<string, unknown>) => {
+                    mockProfile.row = { ...mockProfile.row, ...values };
+                    return builder;
+                },
+                eq: () => (table === 'profiles' ? builder : Promise.resolve({ data: mockRecurring.rows, error: mockRecurring.error })),
                 maybeSingle: async () => ({ data: mockProfile.row, error: null }),
             };
             return builder;
@@ -26,19 +32,21 @@ jest.mock('../lib/supabase', () => ({
 const mockMarker: { value: unknown } = { value: null };
 jest.mock('../lib/plan/planHome', () => ({
     readPlanHome: jest.fn(async () => mockMarker.value),
+    markPlanHome: jest.fn(async (marker: unknown) => { mockMarker.value = marker; }),
 }));
 
-import { renderHook, waitFor } from '@testing-library/react-native';
+import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { usePlanWeek } from '../hooks/usePlanWeek';
 import { addDaysIso, todayIso } from '../lib/plan/planMath';
 
-const MARKER = { userId: 'user-1', endDate: '2026-10-05', dateMode: 'date', savedAt: '2026-09-07T00:00:00.000Z' };
+const MARKER = { userId: 'user-1', endDate: '2026-10-05', dateMode: 'date', savedAt: '2026-09-07T00:00:00.000Z', paymentsMode: 'none' };
 
 const profile = (over: Record<string, unknown> = {}) => ({
     manual_wallet_balance: 1200,
     next_payday: addDaysIso(todayIso(), 28),
     stretch_horizon_days: 28,
     currency_symbol: '£',
+    currency_code: 'GBP',
     income_mode: 'irregular',
     ...over,
 });
@@ -47,6 +55,8 @@ beforeEach(() => {
     mockMarker.value = MARKER;
     mockProfile.row = profile();
     mockRecurring.rows = [];
+    mockRecurring.error = null;
+    mockPlanned.rows = [];
 });
 
 async function load() {
@@ -174,4 +184,41 @@ describe('usePlanWeek', () => {
         expect(r.current.endDate).toBe(past);
         expect(r.current.weekly).toBeNull();
     });
+});
+
+test('failed payment reads show an unavailable state, never an inflated estimate', async () => {
+    mockRecurring.error = new Error('offline');
+    const r = await load();
+    expect(r.current.status).toBe('error');
+    expect(r.current.weekly).toBeNull();
+});
+
+test('skipped bills stay labelled before bills on home', async () => {
+    mockMarker.value = { ...MARKER, paymentsMode: 'later' };
+    const r = await load();
+    expect(r.current.weekly).toBe(300);
+    expect(r.current.supportLine.template).toContain('Before rent and bills');
+});
+
+test('dated commitments reserve overdue rent but release matched payments', async () => {
+    mockPlanned.rows = [
+        { id: '1', label: 'Rent', amount: 600, due_date: addDaysIso(todayIso(), -1), source: 'rent', direction: 'expense', currency_code: 'GBP', status: 'planned' },
+        { id: '2', label: 'Paid bill', amount: 80, due_date: addDaysIso(todayIso(), 1), source: 'bill', direction: 'expense', currency_code: 'GBP', status: 'recorded', transaction_id: 'tx-1' },
+    ];
+    const r = await load();
+    expect(r.current.weekly).toBe(150);
+    expect(r.current.nextPayment?.name).toBe('Rent');
+    expect(r.current.ticks).toEqual([0]);
+});
+
+test('an expired plan can be renewed to an explicit date', async () => {
+    mockProfile.row = profile({ next_payday: addDaysIso(todayIso(), -1) });
+    const r = await load();
+    expect(r.current.status).toBe('expired');
+    const newDate = addDaysIso(todayIso(), 14);
+    await act(async () => { await r.current.setEndDate?.(newDate); });
+    expect(r.current.status).toBe('ready');
+    expect(r.current.endDate).toBe(newDate);
+    expect(r.current.weekly).toBe(600);
+    expect(mockMarker.value).toMatchObject({ endDate: newDate, dateMode: 'target' });
 });

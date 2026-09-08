@@ -37,6 +37,8 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
     },
 }));
 
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
 import {
     buildKey,
     getCache,
@@ -131,5 +133,30 @@ describe('persistentCache', () => {
         const out = await hydrateCache('k-bad');
         expect(out).toBeNull();
         expect(asyncStore['k-bad']).toBeUndefined();
+    });
+});
+
+
+describe('disk read races', () => {
+    beforeEach(() => __resetMemoryCacheForTests());
+
+    it('keeps a network write that finishes before an older disk read', async () => {
+        let resolve!: (raw: string) => void;
+        (AsyncStorage.getItem as jest.Mock).mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+        const reading = hydrateCache<number>('race');
+        setCache('race', 20);
+        resolve(JSON.stringify({ v: 'v1', data: 10, timestamp: Date.now() - TTL }));
+        expect(await reading).toBe(20);
+        expect(getCache('race', TTL)?.data).toBe(20);
+    });
+
+    it('does not resurrect data invalidated during a disk read', async () => {
+        let resolve!: (raw: string) => void;
+        (AsyncStorage.getItem as jest.Mock).mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+        const reading = hydrateCache<number>('race');
+        await invalidate('race');
+        resolve(JSON.stringify({ v: 'v1', data: 10, timestamp: Date.now() }));
+        expect(await reading).toBeNull();
+        expect(getCache('race', TTL)).toBeNull();
     });
 });

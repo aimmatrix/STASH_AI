@@ -16,7 +16,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 import { supabase } from '../lib/supabase';
-import { readPlanHome } from '../lib/plan/planHome';
+import { fetchPlannedCashflows } from '../lib/plannedCashflowStore';
+import { pendingCashflows, planDate } from '../lib/plannedCashflows';
+import { readPlanHome, markPlanHome } from '../lib/plan/planHome';
 import {
     addDaysIso,
     computePlan,
@@ -27,7 +29,7 @@ import {
 import { formatMoney } from '../components/onboarding/plan/ui/format';
 import type { PlanPayment, PlanResult } from '../components/onboarding/plan/types';
 
-export type PlanWeekStatus = 'loading' | 'none' | 'ready' | 'expired';
+export type PlanWeekStatus = 'loading' | 'none' | 'ready' | 'expired' | 'error';
 
 export interface PlanWeekNextPayment {
     name: string;
@@ -56,6 +58,7 @@ export interface UsePlanWeek {
     ticks: number[];
     currencySymbol: string;
     refresh: () => Promise<void>;
+    setEndDate?: (date: string) => Promise<void>;
 }
 
 const EMPTY_TICKS: number[] = [];
@@ -78,6 +81,7 @@ interface ProfileRow {
     next_payday: string | null;
     stretch_horizon_days: number | null;
     currency_symbol: string | null;
+    currency_code: string | null;
     income_mode: string | null;
 }
 
@@ -125,17 +129,22 @@ export function usePlanWeek(
                 return;
             }
 
-            const [{ data: profile }, { data: recurring }] = await Promise.all([
+            const [profileResponse, recurringResponse, planned] = await Promise.all([
                 supabase
                     .from('profiles')
-                    .select('manual_wallet_balance, next_payday, stretch_horizon_days, currency_symbol, income_mode')
+                    .select('manual_wallet_balance, next_payday, stretch_horizon_days, currency_symbol, currency_code, income_mode')
                     .eq('id', userId)
                     .maybeSingle(),
                 supabase
                     .from('recurring_payments')
                     .select('name, amount, next_due_date')
                     .eq('user_id', userId),
+                fetchPlannedCashflows(userId),
             ]);
+            if (profileResponse.error) throw profileResponse.error;
+            if (recurringResponse.error) throw recurringResponse.error;
+            const { data: profile } = profileResponse;
+            const { data: recurring } = recurringResponse;
             if (gen !== genRef.current) return;
 
             const row = profile as ProfileRow | null;
@@ -194,13 +203,19 @@ export function usePlanWeek(
                     source: 'manual',
                 }));
 
+            payments.push(...pendingCashflows(planned, row.currency_code ?? 'GBP')
+                .filter(p => p.direction === 'expense')
+                .map(p => ({ id: p.id, name: p.label, amount: Number(p.amount), due: p.due_date,
+                    kind: 'other' as const, source: 'manual' as const })));
+            if (payments.some(p => !Number.isFinite(p.amount))) throw new Error('Invalid payment amount');
+            const paymentsMode = payments.length > 0 ? 'added' : marker.paymentsMode ?? 'later';
             const result = computePlan({
                 today,
                 balance: Number(row.manual_wallet_balance),
                 endDate,
                 dateMode: marker.dateMode,
                 payments,
-                paymentsMode: payments.length > 0 ? 'added' : 'none',
+                paymentsMode,
             });
 
             const symbol = row.currency_symbol ?? '£';
@@ -221,7 +236,9 @@ export function usePlanWeek(
                     ? { name: next.name, amount: next.amount, due: next.due }
                     : null,
                 supportLine:
-                    payments.length === 0
+                    result.beforeBills
+                        ? { template: 'Before rent and bills — add upcoming payments to complete your plan.', vars: {} }
+                        : payments.length === 0
                         ? {
                             template: 'You said nothing needs paying before {date}.',
                             vars: { '{date}': endShort },
@@ -243,12 +260,13 @@ export function usePlanWeek(
         } catch {
             // A failed load must not put a broken card on the dashboard.
             if (gen !== genRef.current) return;
-            setState({ ...IDLE, status: 'none' });
+            setState({ ...IDLE, status: 'error' });
         }
     }, [userId]);
 
     useEffect(() => {
         void load();
+        return () => { genRef.current += 1; };
         // refreshToken: the dashboard hands us its freshly fetched payload, so a
         // spend logged through the card's own "+" is reflected without a remount.
     }, [load, refreshToken]);
@@ -262,7 +280,20 @@ export function usePlanWeek(
         return () => { sub.remove(); };
     }, [load]);
 
-    return useMemo(() => ({ ...state, refresh: load }), [state, load]);
+    const setEndDate = useCallback(async (date: string) => {
+        const days = daysBetweenIso(todayIso(), date);
+        if (!userId || !planDate(date) || days <= 0) throw new Error('Choose a future date');
+        const marker = await readPlanHome();
+        if (!marker || marker.userId !== userId) throw new Error('Plan unavailable');
+        const { error } = await supabase.from('profiles').update({
+            next_payday: date, stretch_horizon_days: days,
+        }).eq('id', userId);
+        if (error) throw error;
+        await markPlanHome({ ...marker, endDate: date, dateMode: 'target' });
+        await load();
+    }, [userId, load]);
+
+    return useMemo(() => ({ ...state, refresh: load, setEndDate }), [state, load, setEndDate]);
 }
 
 export default usePlanWeek;

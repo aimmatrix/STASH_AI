@@ -35,8 +35,9 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
     },
 }));
 
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { act, renderHook, waitFor } from '@testing-library/react-native';
-import { useSWRQuery } from '../hooks/useSWRQuery';
+import { useSWRQuery, type UseSWRQueryResult } from '../hooks/useSWRQuery';
 import {
     setCache,
     getCache,
@@ -148,5 +149,80 @@ describe('useSWRQuery', () => {
         renderHook(() => useSWRQuery({ key: null, ttlMs: TTL, fetcher }));
         await act(async () => {});
         expect(fetcher).not.toHaveBeenCalled();
+    });
+});
+
+function deferred<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>(done => { resolve = done; });
+    return { promise, resolve };
+}
+
+describe('query concurrency', () => {
+    beforeEach(() => __resetMemoryCacheForTests());
+
+    it('does not replace fresh results with a late disk snapshot', async () => {
+        const disk = deferred<string>();
+        (AsyncStorage.getItem as jest.Mock).mockImplementationOnce(() => disk.promise);
+        const { result } = renderHook(() => useSWRQuery({ key: 'k', ttlMs: TTL, fetcher: async () => 20 }));
+        await act(async () => {});
+        expect(result.current.data).toBe(20);
+        await act(async () => {
+            disk.resolve(JSON.stringify({ v: 'v1', data: 10, timestamp: Date.now() - TTL }));
+        });
+        expect(result.current.data).toBe(20);
+        expect(result.current.isStale).toBe(false);
+    });
+
+    it('shares a pending fetch across repeated refresh taps', async () => {
+        const pending = deferred<number>();
+        const fetcher = jest.fn(() => pending.promise);
+        const { result } = renderHook(() => useSWRQuery({ key: 'k', ttlMs: TTL, fetcher }));
+        let first!: Promise<void>;
+        let second!: Promise<void>;
+        act(() => { first = result.current.refetch(); second = result.current.refetch(); });
+        await act(async () => { pending.resolve(12); await Promise.all([first, second]); });
+        expect(fetcher).toHaveBeenCalledTimes(1);
+        expect(result.current.data).toBe(12);
+        expect(result.current.isRefreshing).toBe(false);
+    });
+
+    it('clears the previous account while a new account loads', async () => {
+        setCache('a', 10);
+        const pending = deferred<number>();
+        const { result, rerender } = renderHook<UseSWRQueryResult<number>, { queryKey: string }>(({ queryKey }) =>
+            useSWRQuery({ key: queryKey, ttlMs: TTL, fetcher: () => pending.promise }),
+            { initialProps: { queryKey: 'a' } });
+        expect(result.current.data).toBe(10);
+        rerender({ queryKey: 'b' });
+        expect(result.current.data).toBeNull();
+        await act(async () => { pending.resolve(20); });
+        expect(result.current.data).toBe(20);
+    });
+
+    it('ignores an earlier request when returning to the same key', async () => {
+        const old = deferred<number>();
+        const fresh = deferred<number>();
+        const fetcher = jest.fn().mockImplementationOnce(() => old.promise).mockImplementation(() => fresh.promise);
+        const { result, rerender } = renderHook<UseSWRQueryResult<number>, { enabled: boolean }>(({ enabled }) =>
+            useSWRQuery<number>({ key: 'k', ttlMs: TTL, fetcher, enabled }),
+            { initialProps: { enabled: true } });
+        await act(async () => {});
+        rerender({ enabled: false });
+        await act(async () => { await result.current.refetch(); });
+        expect(fetcher).toHaveBeenCalledTimes(1);
+        rerender({ enabled: true });
+        await act(async () => { fresh.resolve(20); });
+        await act(async () => { old.resolve(10); });
+        expect(result.current.data).toBe(20);
+        expect(getCache('k', TTL)?.data).toBe(20);
+    });
+
+    it('does not publish or cache a request after unmount', async () => {
+        const pending = deferred<number>();
+        const { unmount } = renderHook(() => useSWRQuery({ key: 'k', ttlMs: TTL, fetcher: () => pending.promise }));
+        unmount();
+        await act(async () => { pending.resolve(10); });
+        expect(getCache('k', TTL)).toBeNull();
     });
 });

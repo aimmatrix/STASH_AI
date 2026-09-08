@@ -83,10 +83,10 @@ describe('computePlan', () => {
         expect(r.weekly).toBe(130);
     });
 
-    it('excludes payments already past', () => {
+    it('keeps unpaid overdue payments reserved', () => {
         const r = computePlan(base({ payments: [payment('5', 'Old', 100, '2026-09-01')] }));
-        expect(r.paymentsInPeriod).toHaveLength(0);
-        expect(r.dueCounted).toBe(0);
+        expect(r.paymentsInPeriod).toHaveLength(1);
+        expect(r.dueCounted).toBe(100);
     });
 
     it('returns kind missing when the balance was not answered', () => {
@@ -131,4 +131,13 @@ describe('periodLabel', () => {
     it('says days otherwise', () => {
         expect(periodLabel(computePlan(base({ endDate: '2026-10-03' })))).toBe('26 days');
     });
+});
+
+test('decimal pennies do not produce a false shortfall', () => {
+    const r = computePlan(base({ balance: 0.3, payments: [
+        payment('p1', 'One', 0.1, TODAY), payment('p2', 'Two', 0.2, TODAY),
+    ] }));
+    expect(r.kind).toBe('estimate');
+    expect(r.left).toBe(0);
+    expect(r.weekly).toBe(0);
 });

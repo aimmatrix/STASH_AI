@@ -1,3 +1,4 @@
+import { completeSpendingBreakdown, type SpendingReview } from './spendingReview';
 // lib/gemini_v2.ts
 // All Gemini calls routed through the Supabase Edge Function (gemini-proxy).
 // The API key lives server-side — never exposed to the client.
@@ -807,6 +808,7 @@ export interface AtlasResponse {
 }
 
 export interface AtlasFinancialContext {
+    spending_review?: SpendingReview;
     /**
      * True when at least one per-field lookup that builds this context failed
      * and was swallowed. The server reads this (plus the field list) and tells
@@ -1581,6 +1583,7 @@ export const getAtlasResponse = async (
         // month-by-month breakdown of the top categories. null = not computed
         // (older clients) — the system prompt treats null as "fall back to the
         // single-month figures" and is unaffected.
+        spending_review: context.spending_review ?? null,
         spending_history: context.category_spending_history
             ? {
                 window: `last ${context.category_spending_history.months} calendar months`,
@@ -1672,7 +1675,7 @@ export const getAtlasResponse = async (
             if (__DEV__) console.warn('[Atlas] JSON parse failed, raw:', raw.substring(0, 300));
             return {
                 type: 'chat',
-                text_reply: sanitizeReplyText(raw),
+                text_reply: completeSpendingBreakdown(sanitizeReplyText(raw), userMessage, persona === 'atlas' ? context.spending_review : undefined),
                 simulation_data: null,
                 action_proposal: null,
                 places_data: normalizeNearbyPlacesData(atlasChatData?.places_data),
@@ -1680,7 +1683,10 @@ export const getAtlasResponse = async (
         }
 
         // Guard against the AI nesting JSON inside text_reply itself
-        const cleanReply = sanitizeReplyText(String(parsed.text_reply ?? ''));
+        const cleanReply = completeSpendingBreakdown(
+            sanitizeReplyText(String(parsed.text_reply ?? '')), userMessage,
+            persona === 'atlas' && parsed.type === 'chat' ? context.spending_review : undefined,
+        );
 
         const responseType: AtlasResponse['type'] =
             parsed.type === 'simulation' ? 'simulation'

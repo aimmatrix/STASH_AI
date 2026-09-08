@@ -54,8 +54,8 @@ describe('resolveOrder', () => {
     // Existing ids must keep their original RELATIVE order (newer canonical
     // widgets may be inserted between them at their canonical position).
     expect(result[0]).toBe('aiWhisper');
-    expect(result.indexOf('aiWhisper')).toBeLessThan(result.indexOf('firstWins'));
-    expect(result.indexOf('firstWins')).toBeLessThan(result.indexOf('categoryBudgets'));
+    expect(result.indexOf('aiWhisper')).toBeLessThan(result.indexOf('categoryBudgets'));
+    expect(result).not.toContain('firstWins');
   });
 
   it('appends a single missing id in its canonical relative position', () => {
@@ -65,7 +65,8 @@ describe('resolveOrder', () => {
     ) as DashboardWidgetId[];
     const result = resolveOrder(withoutTopGoal);
     // topGoal should reappear right after reviewTransactions (its canonical predecessor)
-    const rtIdx = result.indexOf('reviewTransactions');
+    const predecessor = DEFAULT_WIDGET_ORDER[DEFAULT_WIDGET_ORDER.indexOf('topGoal') - 1];
+    const rtIdx = result.indexOf(predecessor);
     const tgIdx = result.indexOf('topGoal');
     expect(tgIdx).toBe(rtIdx + 1);
     expect(result.length).toBe(DEFAULT_WIDGET_ORDER.length);
@@ -139,7 +140,7 @@ describe('resolveOrder', () => {
 
 describe('sanitizeHidden', () => {
   it('passes through valid hidden ids unchanged', () => {
-    const input: DashboardWidgetId[] = ['categoryBudgets', 'topGoal', 'firstWins'];
+    const input: DashboardWidgetId[] = ['categoryBudgets', 'topGoal', 'solonCall'];
     const result = sanitizeHidden(input);
     expect(result).toEqual(input);
   });
@@ -226,4 +227,11 @@ describe('defaultLayout', () => {
     a.hidden.push('aiWhisper');
     expect(b.hidden).not.toContain('aiWhisper');
   });
+});
+
+it('keeps automatic interventions out of both ordering and hidden preferences', () => {
+    const ids: DashboardWidgetId[] = ['habitChange', 'budgetRebalance', 'recalibrate', 'firstWins', 'incomeModeCatchUp', 'reviewTransactions'];
+    const order = resolveOrder(ids);
+    for (const id of ids) expect(order).not.toContain(id);
+    expect(sanitizeHidden(ids)).toEqual([]);
 });

@@ -5,8 +5,6 @@ import PlanOnboardingFlow from '../../components/onboarding/plan/PlanOnboardingF
 import { useAuth } from '../../context/AuthContext';
 import { takePendingOnboardingInviteRoute } from '../../lib/inviteRedeem';
 import { markWhatsNewSeen } from '../../lib/whatsNew';
-import { supabase } from '../../lib/supabase';
-import { seedSampleSubscriptions } from '../../lib/onboardingSeed';
 
 const OnboardingScreen = () => {
     const router = useRouter();
@@ -28,15 +26,6 @@ const OnboardingScreen = () => {
             // into the join/accept screen.
             let inviteRoute: string | null = null;
             try { inviteRoute = await takePendingOnboardingInviteRoute(); } catch { /* noop */ }
-
-            // Seed clearly-flagged sample subscriptions so the billing calendar
-            // isn't empty on day one and Atlas is aware of some recurring costs.
-            // Balance-safe (subscriptions have no balance trigger) and auto-removed
-            // on first real activity. Best-effort, fire-and-forget.
-            try {
-                const { data: { user } } = await supabase.auth.getUser();
-                if (user) void seedSampleSubscriptions(user.id);
-            } catch { /* best-effort */ }
 
             setHasCompletedOnboarding(true);
             router.replace('/(tabs)');

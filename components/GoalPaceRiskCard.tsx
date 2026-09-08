@@ -57,7 +57,7 @@ export function GoalPaceRiskCard({ goals, currencyCode }: Props) {
 
     // Stable signal: re-evaluate when the set of goals or their saved totals
     // move, not on every parent render.
-    const goalsKey = goals.map((g) => `${g.id}:${g.current_amount}:${g.priority}`).join('|');
+    const goalsKey = goals.map((g) => `${g.id}:${g.current_amount}:${g.priority}:${g.target_date}:${g.target_amount}`).join('|');
 
     useEffect(() => {
         let cancelled = false;
@@ -131,6 +131,9 @@ export function GoalPaceRiskCard({ goals, currencyCode }: Props) {
                 {translateUiString('/week to land on time — or push the date.')}
             </Text>
 
+            <Pressable accessibilityRole="button" onPress={() => router.push({ pathname: '/assistant/atlas', params: { ask: `Help me get ${goal.name} back on track. My target is ${formatMoney(goal.target_amount, currency)}, saved ${formatMoney(goal.current_amount, currency)}, due ${goal.target_date}. The current pace is short by ${formatMoney(risk.shortfallPerWeek, currency)} per week. Suggest an affordable weekly contribution after bills, explain the impact on my daily allowance and offer a later date if that is more realistic.` } } as never)}>
+                <Text style={styles.body}>Work out a plan with Atlas →</Text>
+            </Pressable>
             <View style={styles.actions}>
                 <Pressable
                     style={({ pressed }) => [styles.primaryBtn, pressed && styles.btnPressed]}

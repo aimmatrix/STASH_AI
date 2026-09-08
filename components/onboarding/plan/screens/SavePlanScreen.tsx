@@ -44,6 +44,8 @@ import { Lock, Mail } from 'lucide-react-native';
 export interface SavePlanScreenProps {
     /** "£95" — already formatted and bidi-isolated. */
     weeklyLabel: string;
+    shortfall?: boolean;
+    beforeBills?: boolean;
     /** "5 October". */
     endShort: string;
     /** A real (non-anonymous) session already exists. */
@@ -75,6 +77,8 @@ export interface SavePlanScreenProps {
 
 export function SavePlanScreen({
     weeklyLabel,
+    shortfall = false,
+    beforeBills = false,
     endShort,
     signedIn,
     signedInEmail,
@@ -104,6 +108,8 @@ export function SavePlanScreen({
     const [busy, setBusy] = useState<null | 'email' | 'apple' | 'google'>(null);
     const [error, setError] = useState<string | null>(null);
     const [authFailed, setAuthFailed] = useState(false);
+    const [failedProvider, setFailedProvider] = useState<'apple' | 'google'>('apple');
+    const [resending, setResending] = useState(false);
     const [resent, setResent] = useState(false);
 
     const gateOk = eligible === 'yes' && consent;
@@ -114,6 +120,7 @@ export function SavePlanScreen({
         setError(null);
         setAuthFailed(false);
         setBusy(provider);
+        setFailedProvider(provider);
         try {
             await onBeforeAuth();
             const { error: socialError } = provider === 'apple'
@@ -124,6 +131,9 @@ export function SavePlanScreen({
                 setError(socialError.message || 'Sign-in failed. Please try again.');
             }
             // Success: the session lands via onAuthStateChange and the flow saves.
+        } catch {
+            setAuthFailed(true);
+            setError('Sign-in could not complete. Please try again.');
         } finally {
             setBusy(null);
         }
@@ -145,22 +155,31 @@ export function SavePlanScreen({
             // confirm card and let the deep link bring them back.
             onSignupEmailChange(email.trim());
             onAwaitingConfirmChange(true);
+        } catch {
+            setError('Could not create your account. Please try again.');
         } finally {
             setBusy(null);
         }
     };
 
     const handleResend = async () => {
-        if (resent) return;
+        if (resent || resending) return;
+        setResending(true);
+        setError(null);
         try {
-            await supabase.auth.resend({
+            const { error: resendError } = await supabase.auth.resend({
                 type: 'signup',
                 email: email.trim(),
                 options: { emailRedirectTo: 'stashai://confirm-email' },
             });
+            if (resendError) throw resendError;
             setResent(true);
             setTimeout(() => setResent(false), 8000);
-        } catch { /* best-effort */ }
+        } catch {
+            setError('Could not resend the confirmation email. Please try again.');
+        } finally {
+            setResending(false);
+        }
     };
 
     const busyOrSaving = busy !== null || saving;
@@ -168,7 +187,7 @@ export function SavePlanScreen({
     return (
         <View style={p.screen}>
             <View style={{ height: Math.max(insets.top, 20) }} />
-            <StepHeader onBack={onBack} />
+            <StepHeader onBack={() => { if (!busyOrSaving) onBack(); }} />
 
             <KeyboardAvoidingView
                 style={p.body}
@@ -187,11 +206,12 @@ export function SavePlanScreen({
                             <View style={p.rowBaseline}>
                                 <Text style={p.moneyMedium} translate={false}>{weeklyLabel}</Text>
                                 <Text style={[p.label, styles.summaryUnit]} translate={false}>
-                                    {tf('/ week until {date}', { '{date}': endShort })}
+                                    {shortfall ? tf('short by {date}', { '{date}': endShort }) : tf('/ week until {date}', { '{date}': endShort })}
                                 </Text>
                             </View>
+                            {beforeBills ? <Text style={p.labelAmber}>Before rent and bills</Text> : null}
                         </View>
-                        <Text style={p.labelAccent} onPress={onViewPlan} accessibilityRole="button">
+                        <Text style={p.labelAccent} onPress={() => { if (!busyOrSaving) onViewPlan(); }} accessibilityRole="button">
                             View
                         </Text>
                     </View>
@@ -226,8 +246,7 @@ export function SavePlanScreen({
 
                     {!signedIn && authFailed && !awaitingConfirm ? (
                         <AlertText tone="red">
-                            Sign-in with Apple didn&apos;t complete, so no account was created. Nothing was
-                            lost — your answers are still here.
+                            Sign-in didn&apos;t complete. Your answers are still here; try again or use another method.
                         </AlertText>
                     ) : null}
 
@@ -246,7 +265,8 @@ export function SavePlanScreen({
                                 </AlertText>
                             ) : null}
                             <PlanButton
-                                title="Resend email"
+                                title={resending ? "Sending…" : "Resend email"}
+                                disabled={resending || resent}
                                 onPress={() => void handleResend()}
                                 variant="grey"
                                 style={styles.confirmAction}
@@ -293,7 +313,7 @@ export function SavePlanScreen({
                                     </Text>
                                     <PlanButton
                                         title="Back to my week"
-                                        onPress={onViewPlan}
+                                        onPress={() => { if (!busyOrSaving) onViewPlan(); }}
                                         variant="quiet"
                                         style={styles.confirmQuiet}
                                     />
@@ -320,7 +340,7 @@ export function SavePlanScreen({
                                             <AuthSocialButtons
                                                 onApple={() => void handleSocial('apple')}
                                                 onGoogle={() => void handleSocial('google')}
-                                                disabled={busyOrSaving}
+                                                disabled={!gateOk || busyOrSaving}
                                             />
                                         </View>
                                     </View>
@@ -349,7 +369,7 @@ export function SavePlanScreen({
                                                     label="Email"
                                                     icon={Mail}
                                                     value={email}
-                                                    onChangeText={(v: string) => { setEmail(v); setError(null); }}
+                                                    onChangeText={(v: string) => { setEmail(v); onSignupEmailChange(v); setError(null); }}
                                                     keyboardType="email-address"
                                                     autoCapitalize="none"
                                                     autoCorrect={false}
@@ -402,8 +422,8 @@ export function SavePlanScreen({
                     {!signedIn && authFailed && !awaitingConfirm && !saveFailed ? (
                         <>
                             <PlanButton
-                                title={busy === 'apple' ? 'Opening Apple…' : 'Try Apple again'}
-                                onPress={() => void handleSocial('apple')}
+                                title={failedProvider === 'apple' ? 'Try Apple again' : 'Try Google again'}
+                                onPress={() => void handleSocial(failedProvider)}
                                 disabled={busyOrSaving}
                             />
                             <PlanButton
@@ -413,7 +433,7 @@ export function SavePlanScreen({
                             />
                         </>
                     ) : null}
-                    <Text style={[p.label, p.center]} onPress={onLogIn} accessibilityRole="link">
+                    <Text style={[p.label, p.center]} onPress={() => { if (!busyOrSaving) onLogIn(); }} accessibilityRole="link">
                         Already have an account? <Text style={p.labelAccent}>Log in</Text>
                     </Text>
                 </PlanFooter>

@@ -13,7 +13,7 @@
 // translate. Anything filled by tf() renders with translate={false} — it has
 // already been through the store.
 
-import React from 'react';
+import React, { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { CalendarDays, Plus } from 'lucide-react-native';
 import { useRouter, type Href } from 'expo-router';
@@ -23,7 +23,8 @@ import { Timeline } from '../onboarding/plan/ui/Timeline';
 import { planStyles as p } from '../onboarding/plan/ui/planStyles';
 import { formatMoney, t, tf } from '../onboarding/plan/ui/format';
 import { accent, border, control, moneyFont, radius, surface, text as textToken, type as typeToken } from '../../constants/designTokens';
-import { formatDayMonth } from '../../lib/plan/planMath';
+import { DateSheet } from '../onboarding/plan/sheets/DateSheet';
+import { todayIso, targetEndDate, daysBetweenIso, formatDayMonth } from '../../lib/plan/planMath';
 import type { UsePlanWeek } from '../../hooks/usePlanWeek';
 
 export interface PlanWeekCardProps {
@@ -37,9 +38,32 @@ const IMPROVE_ROUTE = '/money-plan' as Href;
 
 export function PlanWeekCard({ plan, onAddSpend }: PlanWeekCardProps) {
     const router = useRouter();
+    const [dateOpen, setDateOpen] = useState(false);
+    const [dateError, setDateError] = useState(false);
+    const [dateSaving, setDateSaving] = useState(false);
+    const dateSheet = <DateSheet visible={dateOpen} onClose={() => setDateOpen(false)}
+        today={todayIso()} endDate={targetEndDate(todayIso())}
+        formatLongDate={formatDayMonth} daysFromToday={date => daysBetweenIso(todayIso(), date)}
+        onSave={date => {
+            if (dateSaving || !plan.setEndDate) return;
+            setDateSaving(true);
+            void plan.setEndDate(date).then(() => { setDateOpen(false); setDateError(false); })
+                .catch(() => { setDateOpen(false); setDateError(true); })
+                .finally(() => setDateSaving(false));
+        }} />;
     const symbol = plan.currencySymbol;
     const endShort = formatDayMonth(plan.endDate);
     const shortfall = plan.kind === 'shortfall';
+
+    if (plan.status === 'error') {
+        return <View style={[p.card, styles.expired]}>
+            <Text style={p.bodyStrong}>Your weekly estimate is unavailable</Text>
+            <Text style={p.label}>We couldn't load your balance and payments. Try again to see your current plan.</Text>
+            <Pressable style={styles.secondary} onPress={() => void plan.refresh()} accessibilityRole="button">
+                <Text style={styles.secondaryText}>Try again</Text>
+            </Pressable>
+        </View>;
+    }
 
     // The period the student set has passed. Dividing what is left over zero
     // days would be a lie, so the card stops answering and asks for the next
@@ -53,13 +77,15 @@ export function PlanWeekCard({ plan, onAddSpend }: PlanWeekCardProps) {
                     </Text>
                     <Pressable
                         style={styles.secondary}
-                        onPress={() => { router.push(IMPROVE_ROUTE); }}
+                        onPress={() => setDateOpen(true)}
                         accessibilityRole="button"
                         accessibilityLabel={t('Set a new date')}
                     >
                         <Text style={styles.secondaryText}>Set a new date</Text>
                     </Pressable>
+                    {dateError ? <Text style={p.labelDanger}>Could not save the new date. Please try again.</Text> : null}
                 </View>
+                {dateSheet}
             </View>
         );
     }

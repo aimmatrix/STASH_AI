@@ -183,3 +183,11 @@ export function resolveInsightAction(input: InsightActionInput): InsightAction {
 
   return { type, label, askSeed };
 }
+
+export function buildInsightDiscussion(item: InsightActionInput, seed: string): string {
+  const detail = [item.title, item.summary, item.action].filter(Boolean).join(' — ').slice(0, 1600);
+  return `${seed}
+
+I opened this spending-review recommendation: ${detail}
+Explain this specific recommendation using my actual transactions. For a spending breakdown, give each category's amount and share, inspect the merchants within Other rather than only telling me to recategorise, identify a realistic saving opportunity, and suggest a concrete next step with an estimated weekly saving. Distinguish estimates from facts and tell me what data is missing. Do not change my budget without asking.`;
+}

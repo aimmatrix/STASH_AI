@@ -61,7 +61,7 @@ export function PlanHomeSection({ userId, onAddSpend, refreshToken, onReadyChang
         return () => { cancelled = true; };
     }, [viewerIsPro]);
 
-    const visible = plan.status === 'ready' || plan.status === 'expired';
+    const visible = plan.status === 'ready' || plan.status === 'expired' || plan.status === 'error';
 
     useEffect(() => {
         onReadyChange?.(visible);
@@ -72,11 +72,11 @@ export function PlanHomeSection({ userId, onAddSpend, refreshToken, onReadyChang
     return (
         <>
             <PlanWeekCard plan={plan} onAddSpend={onAddSpend} />
-            <PlanProCard
+            {plan.status === 'ready' ? <PlanProCard
                 isPro={viewerIsPro}
                 expiresAt={entitlement.expiresAt}
                 isTrial={entitlement.isTrial}
-            />
+            /> : null}
         </>
     );
 }

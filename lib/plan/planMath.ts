@@ -55,7 +55,7 @@ export function formatDayMonth(iso: string, locale = 'en-GB'): string {
     const d = parseLocalDate(iso);
     if (Number.isNaN(d.getTime())) return iso;
     try {
-        return new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long' }).format(d);
+        return new Intl.DateTimeFormat(locale === 'en' ? 'en-GB' : locale, { day: 'numeric', month: 'long' }).format(d);
     } catch {
         return iso;
     }
@@ -75,8 +75,8 @@ export function targetEndDate(today: string): string {
     return addDaysIso(today, PLAN_TARGET_DAYS);
 }
 
-function isInPeriod(due: string, today: string, endDate: string): boolean {
-    return due >= today && due <= endDate; // ISO dates sort lexically
+function isInPeriod(due: string, endDate: string): boolean {
+    return due <= endDate; // Unpaid overdue commitments remain reserved.
 }
 
 export function computePlan(input: PlanMathInput): PlanResult {
@@ -89,17 +89,18 @@ export function computePlan(input: PlanMathInput): PlanResult {
     const weeks = days / 7;
 
     const paymentsInPeriod: PlanPayment[] = payments
-        .filter((p) => isInPeriod(p.due, today, endDate))
+        .filter((p) => isInPeriod(p.due, endDate))
         .sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : 0));
 
-    const dueInPeriod = paymentsInPeriod.reduce((sum, p) => sum + p.amount, 0);
+    const dueMinor = paymentsInPeriod.reduce((sum, p) => sum + Math.round(p.amount * 100), 0);
+    const dueInPeriod = dueMinor / 100;
 
     // 'none' and 'later' both subtract nothing; only 'later' has to SAY so.
     const dueCounted = paymentsMode === 'added' && paymentsInPeriod.length > 0 ? dueInPeriod : 0;
     const beforeBills = paymentsMode === 'later';
     const nextPayment = dueCounted > 0 ? paymentsInPeriod[0] : null;
 
-    if (balance === null) {
+    if (balance === null || !Number.isFinite(balance)) {
         return {
             kind: 'missing',
             days,
@@ -115,7 +116,8 @@ export function computePlan(input: PlanMathInput): PlanResult {
         };
     }
 
-    const left = balance - dueCounted;
+    const leftMinor = Math.round(balance * 100) - Math.round(dueCounted * 100);
+    const left = leftMinor / 100;
 
     if (left < 0) {
         return {
@@ -144,7 +146,7 @@ export function computePlan(input: PlanMathInput): PlanResult {
         left,
         // floor, never round: a rounded-up weekly number runs the student out
         // of money before the date they told us about.
-        weekly: Math.floor(left / weeks),
+        weekly: Math.floor((leftMinor * 7) / (days * 100)),
         shortBy: 0,
         nextPayment,
     };

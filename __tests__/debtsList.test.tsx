@@ -1,0 +1,161 @@
+/**
+ * The debts surface a student actually reaches from Profile.
+ *
+ * Two things are load-bearing and easy to regress:
+ *   • the empty state has to TEACH (what to add, and what Stash does with it)
+ *     rather than shrug — it is the first thing a user with no debts sees;
+ *   • an overdraft saved as "Monzo" is indistinguishable from a bank in the
+ *     list, so the word has to survive into the stored name.
+ */
+
+import React from 'react';
+import { render } from '@testing-library/react-native';
+
+jest.mock('expo-linear-gradient', () => ({ LinearGradient: 'LinearGradient' }));
+
+jest.mock('lucide-react-native', () =>
+    new Proxy({}, { get: () => () => null }),
+);
+
+jest.mock('../lib/i18n/translationStore', () => ({
+    getActiveTranslationLanguage: () => 'en',
+    subscribeActiveLanguage: () => () => undefined,
+    translateUiString: (value: string) => value,
+}));
+
+// The payoff plan drags RevenueCat + Supabase in at import time; neither is
+// exercised by the list's own rendering.
+jest.mock('../context/ProStatusContext', () => ({
+    useProStatus: () => ({ isPro: true, proStatusLoading: false }),
+}));
+jest.mock('../components/ProGate', () => ({ ProGate: () => null }));
+jest.mock('../lib/supabase', () => ({
+    supabase: { functions: { invoke: jest.fn() }, from: jest.fn() },
+}));
+
+// Native edges (haptics, confetti, the payment sheet's gesture host) that the
+// list only mounts as inert siblings here.
+jest.mock('../components/DebtPaidCelebration', () => ({ DebtPaidCelebration: () => null }));
+jest.mock('../components/DebtPaymentSheet', () => ({ DebtPaymentSheet: () => null }));
+jest.mock('../components/EditDebtModal', () => ({ EditDebtModal: () => null }));
+
+import { DebtsList } from '../components/DebtsList';
+import { resolveDebtName } from '../lib/debtKinds';
+import type { DebtSummary } from '../hooks/useDashboardData';
+
+const emptySummary: DebtSummary = {
+    totalDebt: 0,
+    totalMinimums: 0,
+    debts: [],
+    weightedAvgApr: null,
+    totalPaidOff: 0,
+    paidThisMonth: 0,
+    overdraftCost: null,
+};
+
+describe('DebtsList empty state', () => {
+    it('teaches what to add instead of shrugging', () => {
+        const { getByText } = render(
+            <DebtsList
+                active
+                summary={emptySummary}
+                currencyCode="GBP"
+                onUpdate={jest.fn()}
+            />,
+        );
+        getByText('Nothing tracked yet');
+        getByText(
+            'Add a credit card, loan or overdraft and Stash puts it in payoff order and shows what it costs each month.',
+        );
+    });
+
+    it('renders the overdraft line when linked accounts are overdrawn', () => {
+        const { getByText } = render(
+            <DebtsList
+                active
+                summary={{
+                    ...emptySummary,
+                    overdraftCost: {
+                        currency: 'GBP',
+                        totalOverdrawnMinor: 25_000,
+                        totalMonthlyCostMinor: 381,
+                        overdrawnCount: 1,
+                        hasUnknownRate: false,
+                        skippedForeignCurrency: false,
+                    },
+                }}
+                currencyCode="GBP"
+                onUpdate={jest.fn()}
+            />,
+        );
+        getByText('Overdraft on linked accounts');
+        getByText(/£250\.00/);
+        getByText(/£3\.81/);
+    });
+
+    it('says the rate is not set rather than showing a fake zero cost', () => {
+        const { getByText, queryByText } = render(
+            <DebtsList
+                active
+                summary={{
+                    ...emptySummary,
+                    overdraftCost: {
+                        currency: 'GBP',
+                        totalOverdrawnMinor: 25_000,
+                        totalMonthlyCostMinor: 0,
+                        overdrawnCount: 1,
+                        hasUnknownRate: true,
+                        skippedForeignCurrency: false,
+                    },
+                }}
+                currencyCode="GBP"
+                onUpdate={jest.fn()}
+            />,
+        );
+        getByText('Overdraft rate not set');
+        // Never "£0.00 a month": claiming a free overdraft when the rate is
+        // simply absent is a factual error, not a rounding one.
+        expect(queryByText(' a month')).toBeNull();
+    });
+});
+
+describe('resolveDebtName', () => {
+    it('appends the word overdraft to a bare bank name', () => {
+        expect(resolveDebtName('overdraft', 'Monzo')).toBe('Monzo overdraft');
+    });
+
+    it('leaves a name that already says overdraft alone (any case)', () => {
+        expect(resolveDebtName('overdraft', 'Monzo Overdraft')).toBe('Monzo Overdraft');
+        expect(resolveDebtName('overdraft', '  student overdraft ')).toBe('student overdraft');
+    });
+
+    it('never touches the other kinds', () => {
+        expect(resolveDebtName('credit_card', ' Barclaycard ')).toBe('Barclaycard');
+        expect(resolveDebtName('loan', 'Car finance')).toBe('Car finance');
+        expect(resolveDebtName('other', 'Owed to Sam')).toBe('Owed to Sam');
+    });
+
+    it('keeps an empty name empty so the missing-name alert still fires', () => {
+        expect(resolveDebtName('overdraft', '   ')).toBe('');
+    });
+});
+
+describe('overdraft minimum payment', () => {
+    /**
+     * Mirrors DebtBottomSheet.handleSubmit: an overdraft has no contractual
+     * minimum, so a blank field is 0, not an alert the user cannot satisfy.
+     */
+    const minPaymentFor = (raw: string) => {
+        const trimmed = raw.trim();
+        return trimmed ? Number(trimmed) : 0;
+    };
+
+    it('defaults to 0 when left blank', () => {
+        expect(minPaymentFor('')).toBe(0);
+        expect(minPaymentFor('   ')).toBe(0);
+    });
+
+    it('still uses what was typed', () => {
+        expect(minPaymentFor('25')).toBe(25);
+    });
+});

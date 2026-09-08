@@ -1,3 +1,4 @@
+import { buildSpendingReview, type SpendingReview } from '../../lib/spendingReview';
 import { loadActiveRunwayState } from '../../lib/runwayStore';
 import { isFeatureAvailable } from '../../lib/featureGates';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -399,6 +400,7 @@ function checkinMoney(amount: number, currencyCode: string): string {
 }
 
 interface FinancialContext {
+    spendingReview?: SpendingReview;
     hasActiveRunway?: boolean;
     walletBalance: number;
     safeToSpend: number;
@@ -604,6 +606,8 @@ export default function Chat() {
     const { isOnline } = useNetwork();
     const [messages, setMessages] = useState<Message[]>([]);
     const [inputText, setInputText] = useState('');
+    const [queuedAsk, setQueuedAsk] = useState<string | null>(typeof params.ask === 'string' ? params.ask.trim() || null : null);
+    const [contextError, setContextError] = useState(false);
     // Holds a pending ?ask= deep-link question until it's auto-sent exactly once.
     const autoAskRef = useRef<string | null>(null);
     // The composer, so a Solon starter chip can hand the user the keyboard.
@@ -942,6 +946,7 @@ export default function Chat() {
     // Fetch financial context — called on focus and after mutations (e.g. adding a pot)
     const fetchContext = useCallback(async () => {
                 if (!user) return;
+                setContextError(false);
 
                 // Entitlement resolves independently of the context queries and
                 // gates visible chrome (the Nearby pin's lock). Run it
@@ -984,6 +989,15 @@ export default function Chat() {
                 })();
 
                 try {
+                    const historyStart = new Date();
+                    historyStart.setMonth(historyStart.getMonth() - 2, 1);
+                    const enrichment = Promise.all([
+                        fetchCashflowForChatContext(user.id),
+                        fetchNetWorthForChatContext(user.id),
+                        supabase.from('transactions')
+                            .select('amount, category, created_at, merchant, description, currency_code, bank_account_id, exclude_from_budget')
+                            .eq('user_id', user.id).lt('amount', 0).gte('created_at', historyStart.toISOString()),
+                    ]);
                     // Fetch all data in parallel
                     const fourteenDaysAgo = new Date();
                     fourteenDaysAgo.setDate(fourteenDaysAgo.getDate() - 14);
@@ -1469,7 +1483,7 @@ export default function Chat() {
 
                     // Cashflow Hub rollup — 60s cache. Atlas grounds
                     // "where is my money going" / "save more" answers here.
-                    const cashflow = await fetchCashflowForChatContext(user.id);
+                    const [cashflow, netWorth, historyResult] = await enrichment;
                     const cycleExpensesMinor = cashflow?.expenses.totalMinor ?? 0;
                     const cycleIncomeMinor = cashflow?.income.actualMinor ?? 0;
                     const cycleDaysRemaining = cashflow?.daysRemaining ?? 0;
@@ -1479,7 +1493,7 @@ export default function Chat() {
                     // Net Worth Hub rollup — 60s cache. Atlas grounds
                     // "how am I doing financially" / "what's my net worth"
                     // answers and reinforces / diagnoses 30d direction.
-                    const netWorth = await fetchNetWorthForChatContext(user.id);
+
                     const netWorthMinor = netWorth?.netWorthMinor ?? null;
                     const netWorthLiquidMinor = netWorth?.liquidMinor ?? null;
                     const netWorthDebtMinor = netWorth?.debtMinor ?? null;
@@ -1493,13 +1507,7 @@ export default function Chat() {
                     // math. This is what lets Atlas answer the Aggregation-to-
                     // Action insight seeds ("analyse my food spending over the
                     // last 3 months") instead of refusing for lack of history.
-                    const historyStart = new Date(now.getFullYear(), now.getMonth() - 2, 1);
-                    const { data: historyTx } = await supabase
-                        .from('transactions')
-                        .select('amount, category, created_at, merchant')
-                        .eq('user_id', user.id)
-                        .lt('amount', 0)
-                        .gte('created_at', historyStart.toISOString());
+                    const historyTx = historyResult.data;
                     const categorySpendingHistory = buildCategorySpendingHistory(
                         (historyTx ?? []) as Array<{ amount: number; category: string | null; created_at: string }>,
                         now,
@@ -1514,6 +1522,7 @@ export default function Chat() {
                     );
 
                     setContext({
+                        spendingReview: historyResult.error ? undefined : buildSpendingReview(historyTx ?? [], profile?.currency_code ?? 'USD', now),
                         hasActiveRunway: !!activeRunway,
                         walletBalance,
                         safeToSpend,
@@ -1572,6 +1581,7 @@ export default function Chat() {
                         merchantAverages,
                     });
                 } catch (error) {
+                    setContextError(true);
                     if (__DEV__) console.error('Error fetching context:', error);
                 }
 
@@ -2086,14 +2096,29 @@ export default function Chat() {
         const sendGen = loadGenRef.current;
         const stillCurrent = () => loadGenRef.current === sendGen;
 
-        await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+
+        const optimisticId = `pending-user-${Date.now()}`;
+        const optimisticMsg: Message = {
+            id: optimisticId,
+            role: 'user',
+            content: userMessage,
+            created_at: new Date().toISOString(),
+            conversation_id: currentConversationId ?? undefined,
+        };
+        if (stillCurrent()) setMessages(prev => [optimisticMsg, ...prev]);
+
+        setQueuedAsk(null);
 
         let convId = currentConversationId;
         let newlyCreatedConvId: string | null = null;
 
         if (!convId) {
             const newConv = await createNewConversation(userMessage);
-            if (!newConv) { setSending(false); isSendingRef.current = false; return; }
+            if (!newConv) {
+                if (stillCurrent()) { setMessages(prev => prev.filter(m => m.id !== optimisticId)); setInputText(userMessage); }
+                setSending(false); isSendingRef.current = false; return;
+            }
             convId = newConv.id;
             newlyCreatedConvId = convId;
         } else {
@@ -2103,16 +2128,6 @@ export default function Chat() {
                 setConversations(prev => prev.map(c => c.id === convId ? { ...c, title } : c));
             }
         }
-
-        const optimisticId = `pending-user-${Date.now()}`;
-        const optimisticMsg: Message = {
-            id: optimisticId,
-            role: 'user',
-            content: userMessage,
-            created_at: new Date().toISOString(),
-            conversation_id: convId ?? undefined,
-        };
-        if (stillCurrent()) setMessages(prev => [optimisticMsg, ...prev]);
 
         const savedUserMsg = await saveMessage('user', userMessage, convId!);
         if (!savedUserMsg) {
@@ -2236,6 +2251,7 @@ export default function Chat() {
                         debts: context!.debts,
                         debit_cards: context!.debitCards,
                         category_spending_history: context!.categorySpendingHistory,
+                        spending_review: context!.spendingReview,
                         merchant_averages: context!.merchantAverages,
                     },
                     userMessage,
@@ -3104,6 +3120,7 @@ export default function Chat() {
 
         await executeSend(userMessage);
         } finally {
+            setQueuedAsk(null);
             // A rejected RevenueCat sync / quota check above must never leave
             // the double-tap guard latched — that would silently block every
             // future send until remount. Redundant with executeSend's own
@@ -3124,6 +3141,7 @@ export default function Chat() {
         const ask = typeof params.ask === 'string' ? params.ask.trim() : '';
         if (ask && autoAskRef.current === null) {
             autoAskRef.current = ask;
+            setQueuedAsk(ask);
             setInputText(ask);
             try { router.setParams({ ask: '' } as never); } catch { /* non-fatal */ }
         }
@@ -3134,7 +3152,7 @@ export default function Chat() {
     // sendMessage applies the usual gating, so a free user over their limit sees
     // the paywall rather than a silent send.
     useEffect(() => {
-        if (autoAskRef.current && context && !sending && inputText.trim() === autoAskRef.current) {
+        if (autoAskRef.current && context && isOnline && !sending && inputText.trim() === autoAskRef.current) {
             const firing = autoAskRef.current;
             autoAskRef.current = null;
             // Arm the roast flag in the SAME tick as the send it belongs to, and
@@ -3156,7 +3174,7 @@ export default function Chat() {
             }
             void sendMessage();
         }
-    }, [context, sending, inputText, sendMessage]);
+    }, [context, isOnline, sending, inputText, sendMessage]);
 
     // "Ask your coach" suggested prompts on the empty thread — the persistent
     // "ask AI for help" habit that keeps users coming back. Tapping one arms the
@@ -3211,7 +3229,7 @@ export default function Chat() {
     // Starters live in the thread body, under the opener, as a quiet list —
     // not chips pinned to the keyboard. Same visibility rule the strip had:
     // fresh thread, nothing in flight, nothing typed.
-    const showStarters = messages.length <= 1 && !sending && !inputText.trim();
+    const showStarters = !queuedAsk && messages.length <= 1 && !sending && !inputText.trim();
     const handleSolonChip = useCallback((chip: { label: string; text: string; starter: boolean }, index: number) => {
         try {
             Analytics.coachEmptyPromptTapped({ chip: chip.label, position: index + 1, persona: 'solon' });
@@ -4344,7 +4362,7 @@ export default function Chat() {
 
             {/* Messages with inverted FlatList */}
             <FlatList
-                data={messages}
+                data={queuedAsk ? [{ id: 'queued-deep-link', role: 'user' as const, content: queuedAsk, created_at: new Date().toISOString(), localOnly: true }, ...messages] : messages}
                 // Stable key by id only — message ids are unique (DB UUIDs +
                 // unique opener-/err- prefixes, deduped on insert). The previous
                 // `${id}-${index}` re-keyed every row when a new message prepended
@@ -4369,7 +4387,13 @@ export default function Chat() {
                 onEndReached={loadOlderMessages}
                 onEndReachedThreshold={0.2}
                 ListFooterComponent={
-                    loadingOlder ? (
+                    queuedAsk ? (
+                        <View style={styles.olderLoadingRow}>
+                            <Text>{!isOnline ? 'Your question is queued until you reconnect.' : contextError ? 'Could not load your money details.' : 'Preparing your question with your latest money details…'}</Text>
+                            {contextError && <Pressable accessibilityRole="button" onPress={() => void fetchContext()}><Text>Retry</Text></Pressable>}
+                            <Pressable accessibilityRole="button" onPress={() => { autoAskRef.current = null; setQueuedAsk(null); }}><Text>Keep as draft</Text></Pressable>
+                        </View>
+                    ) : loadingOlder ? (
                         <View style={styles.olderLoadingRow}>
                             <ActivityIndicator size="small" color="#10B981" />
                         </View>

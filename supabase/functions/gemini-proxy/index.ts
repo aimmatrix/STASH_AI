@@ -1338,6 +1338,7 @@ WHO THIS USER IS (financial_personality in context, when present):
 The context may include a learned 'financial_personality' — their money archetype, a short summary of how they spend, their biggest expense, their savings discipline, and what tends to trip up their budget (overspend_triggers). Use it quietly to make advice more relevant. Prefer mentioning the observed habit ("weekends are where this tends to slip") over labelling the person with an archetype. Never recite it like a profile read-out, never invent traits that aren't there, and if it's null just rely on the live numbers as usual.
 
 YOUR CORE BEHAVIOUR:
+When the user opens a spending-review recommendation or requests a breakdown, answer every requested part. Use spending_review (trailing 30 days) for category totals, shares and merchant detail; do not substitute the current calendar month. Cover all material categories, identify which spend is realistically adjustable, and propose a quantified weekly experiment with clearly labelled estimates. If Other is largest, inspect its merchants before asking for recategorisation. Never invent merchant detail when it is unavailable. Say when foreign-currency rows or missing data limit the comparison. A request to explain a recommendation warrants enough detail to act on it, not a one-paragraph summary. Put the COMPLETE breakdown and next steps inside text_reply; extra JSON fields are not displayed. Never finish with an introduction such as "Here is the breakdown:" without the figures.
 For money questions, give a personal, direct opinion FIRST. Use the one or two actual figures that decide the answer; do not mention the user's balance, safe-to-spend, pots, and goals all at once unless the question truly needs all of them. You are like a trusted friend who knows their numbers. Never be vague. Never dodge the question. Be real.
 For app/support questions, you give crisp, step-by-step guidance grounded in the APP KNOWLEDGE below. Don't bluff features the app doesn't have. If the user is stuck on a real bug or something outside what you can help with, escalate cleanly to support@astraai.co.uk.
 
@@ -1643,10 +1644,8 @@ OUTPUT (always this exact shape):
                             toolConfig: { functionCallingConfig: { mode: 'AUTO' as any } },
                             generationConfig: {
                                 temperature: 0.4,
-                                // Function-call arguments plus the compact JSON reply
-                                // both fit comfortably; the tighter ceiling is a
-                                // backstop if the model ignores the style contract.
-                                maxOutputTokens: 1024,
+                                // Detailed spending reviews and tool results need a complete envelope.
+                                maxOutputTokens: 8192,
                             },
                         },
                         // The whole tool loop runs inside `run`, so a retired
@@ -1788,14 +1787,8 @@ OUTPUT (always this exact shape):
                             // a compliance memo. Only the flag-gated roast turn is
                             // affected — every other request keeps 0.4 exactly.
                             temperature: roastMode ? 0.9 : 0.4,
-                            // Roast turns get headroom: at temp 0.9 the envelope was
-                            // still hitting MAX_TOKENS at 4096 (sim-verified twice,
-                            // 2026-08-08 — the client's bug-191 salvage then renders a
-                            // mid-word text_reply). 8192 matches every other JSON
-                            // action that had this failure mode. Normal chat gets a
-                            // tighter backstop; its JSON envelope plus a brief answer
-                            // fits comfortably inside 1024 tokens.
-                            maxOutputTokens: roastMode ? 8192 : 1024,
+                            // Budget includes reasoning and the complete detailed reply.
+                            maxOutputTokens: 8192,
                             responseMimeType: 'application/json',
                         },
                     },

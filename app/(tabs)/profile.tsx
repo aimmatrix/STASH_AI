@@ -614,8 +614,17 @@ export default function Profile() {
                         testID="profile-row-income"
                     />
                     <Row label="Pay day" value={payDayValue} onPress={() => router.push('/profile/income' as any)} />
-                    {nextPaydayLabel ? <Row label="Next payday" value={nextPaydayLabel} last /> : null}
-                    {!nextPaydayLabel ? <View style={styles.rowFixLast} /> : null}
+                    {nextPaydayLabel ? <Row label="Next payday" value={nextPaydayLabel} /> : null}
+                    {/* Friends sit with money on purpose: shared goals and split
+                        bills are the reason to add one, and the tab is easy to miss. */}
+                    <Row
+                        label="Friends"
+                        value={translateUiString('Split bills & share goals')}
+                        onPress={() => router.push('/(tabs)/friends' as any)}
+                        accessibilityLabel="Friends: split bills and share goals"
+                        testID="profile-row-friends"
+                        last
+                    />
                 </Card>
 
                 {/* Stash Pro — one card whichever side of the paywall you're on.
@@ -682,6 +691,7 @@ export default function Profile() {
                     <Row label="Connected accounts" onPress={() => router.push('/connected-accounts')} />
                     {isFeatureInNav('splitBill') ? <Row label="Split bills" onPress={() => router.push('/split-bill')} /> : null}
                     <Row label="Bills & obligations" onPress={() => router.push('/obligations')} />
+                    <Row label="Debts & overdraft" onPress={() => router.push('/debts' as any)} testID="profile-row-debts" />
                     <Row label="Categorisation rules" onPress={() => router.push('/transaction-rules')} />
                     {isFeatureInNav('autoSave') ? <Row label="Auto-save & round-ups" onPress={() => router.push('/auto-save' as any)} /> : null}
                     {isFeatureAvailable('complaints') ? <Row label="Complaint assistant" onPress={() => router.push('/complaints' as any)} /> : null}
@@ -721,6 +731,10 @@ export default function Profile() {
 
                 {/* Footer — no card */}
                 <View style={styles.footer}>
+                    <Pressable style={[styles.footerRow, styles.footerDivider]} onPress={() => router.push('/profile/faq' as any)} accessibilityRole="button" accessibilityLabel="Frequently asked questions" testID="profile-row-faq">
+                        <Text style={styles.rowLabel}>Frequently asked questions</Text>
+                        <ChevronRight size={18} color={C.fainter} strokeWidth={2.5} />
+                    </Pressable>
                     <Pressable style={[styles.footerRow, styles.footerDivider]} onPress={() => Linking.openURL(LEGAL_URLS.support)} accessibilityRole="link" accessibilityLabel="Help and feedback">
                         <Text style={styles.rowLabel}>Help & feedback</Text>
                         <ChevronRight size={18} color={C.fainter} strokeWidth={2.5} />
@@ -919,7 +933,6 @@ const styles = StyleSheet.create({
     card: { backgroundColor: C.card, borderRadius: 16, paddingHorizontal: 16 },
     row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, minHeight: 52 },
     rowDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.divider },
-    rowFixLast: { height: 0 },
     rowLabel: { flexShrink: 1, fontSize: 14, color: C.label, fontFamily: 'Inter_400Regular' },
     rowFigure: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 },
     rowValue: { flexShrink: 1, fontSize: 16, color: C.text, fontFamily: 'Inter_600SemiBold', letterSpacing: -0.2 },

@@ -63,6 +63,7 @@ export interface RunwayRecord {
 
 /** The transaction shape the spend/income sums need. */
 export interface RunwayTxn {
+    exclude_from_budget?: boolean | null;
     id?: string;
     amount: number | string | null | undefined;
     category?: string | null;

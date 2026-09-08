@@ -252,7 +252,8 @@ export function RevealScreen({
             <PlanFooter>
                 {result.kind === 'shortfall' ? (
                     <>
-                        <PlanButton title="Review payments" onPress={onGoPayments} />
+                        <PlanButton title="Save my plan" onPress={onSave} />
+                        <PlanButton title="Review payments" onPress={onGoPayments} variant="quiet" />
                         <PlanButton
                             title="Student money support"
                             onPress={onMoneySupport}

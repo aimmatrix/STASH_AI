@@ -453,6 +453,11 @@ export async function scheduleSolonFlagNotification(params: {
  */
 export async function scheduleDailyCheckInReminder(): Promise<void> {
     try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (session?.user.id) {
+            const { loadLoggingReminder } = await import('./loggingReminder');
+            if (await loadLoggingReminder(session.user.id)) return;
+        }
         if (!(await hasPermission())) return;
 
         // Cancel any existing reminder before rescheduling

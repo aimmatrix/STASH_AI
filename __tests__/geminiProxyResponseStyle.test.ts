@@ -142,7 +142,27 @@ describe('conversational AI response style', () => {
 
     it('keeps structured and exceptional replies intact', () => {
         expect(proxySource).toContain('150 words TOTAL maximum');
-        expect(proxySource).toContain('maxOutputTokens: roastMode ? 8192 : 1024');
+        // Atlas chat's token budget, pinned at each call site so an 8192 that
+        // belongs to some other action can't satisfy this guard. 8192 exists
+        // because of a real truncation bug: at temp 0.9 the roast envelope was
+        // still hitting MAX_TOKENS at 4096 (sim-verified twice, 2026-08-08) and
+        // the client's bug-191 salvage then renders a mid-word text_reply.
+        // Normal chat now carries the same budget instead of the old 1024
+        // ceiling: detailed spending-review answers hit MAX_TOKENS the same way,
+        // and brevity is enforced by ATLAS_RESPONSE_STYLE, not by a ceiling that
+        // truncates mid-word. Dropping either call back to 1024 reopens the bug.
+        const atlasToolLoopConfig = proxySource.slice(
+            proxySource.lastIndexOf("toolConfig: { functionCallingConfig: { mode: 'AUTO' as any } },"),
+            proxySource.indexOf('// The whole tool loop runs inside'),
+        );
+        const atlasStrictJsonConfig = proxySource.slice(
+            proxySource.indexOf('temperature: roastMode ? 0.9 : 0.4,'),
+            proxySource.indexOf("responseMimeType: 'application/json',"),
+        );
+        expect(atlasToolLoopConfig).toContain('maxOutputTokens: 8192,');
+        expect(atlasToolLoopConfig).not.toContain('maxOutputTokens: 1024');
+        expect(atlasStrictJsonConfig).toContain('maxOutputTokens: 8192,');
+        expect(atlasStrictJsonConfig).not.toContain('maxOutputTokens: 1024');
         expect(ATLAS_RESPONSE_STYLE).toContain('safety, numeric-integrity, tool, and output-schema rules still win');
         expect(ATLAS_RESPONSE_STYLE).toContain('simulation, cascade, affordability, nearby places, complaint');
     });
@@ -184,8 +204,12 @@ describe('conversational AI response style', () => {
 
     it('gives a fresh Solon thread one-tap ways to run a spend past him', () => {
         // The starters are a quiet list in the thread body (same slot for both
-        // personas), shown only on a fresh thread with nothing in flight or typed.
-        expect(assistantSource).toContain("const showStarters = messages.length <= 1 && !sending && !inputText.trim();");
+        // personas), shown only on a fresh thread with nothing in flight or
+        // typed. A deep-linked ?ask= question counts as in flight while it waits
+        // for context to load (`queuedAsk`) — it is already rendered as a pending
+        // user row — so the starters stay hidden rather than appearing above a
+        // question the user has effectively already asked.
+        expect(assistantSource).toContain("const showStarters = !queuedAsk && messages.length <= 1 && !sending && !inputText.trim();");
         expect(assistantSource).toContain("testID={persona === 'solon' ? 'solon-prompt-strip' : 'atlas-prompt-strip'}");
         // Starters hand over the keyboard mid-sentence; questions auto-send.
         expect(assistantSource).toContain("{ label: 'Should I buy…', text: 'Should I buy ', starter: true }");

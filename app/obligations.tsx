@@ -43,7 +43,7 @@ import {
 } from '../hooks/useObligations';
 import { useCurrency } from '../context/CurrencyContext';
 import { translateUiString } from '../lib/i18n/translationStore';
-import { Subscription } from '../lib/subscriptionDetector';
+import { hydrateSubscriptionSource, Subscription } from '../lib/subscriptionDetector';
 import { monthlyTotalInDisplayCurrency } from '../lib/subscriptionMath';
 import { requestQuickSubscriptionOpen } from '../lib/quickSubscriptionEvents';
 import { DEMO_SUBSCRIPTIONS, USE_DEMO_DATA } from '../lib/demoData';
@@ -162,7 +162,7 @@ export default function ObligationsScreen() {
                 .eq('is_active', true)
                 .order('next_billing_date', { ascending: true });
             if (!fetchError && data) {
-                setSubscriptions(data as Subscription[]);
+                setSubscriptions((data as Record<string, unknown>[]).map(hydrateSubscriptionSource));
             }
         } catch {
             // best-effort

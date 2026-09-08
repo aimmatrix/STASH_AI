@@ -1,3 +1,4 @@
+import { useRouter } from 'expo-router';
 /**
  * GoalProgressCard — the goals-list card.
  *
@@ -106,6 +107,7 @@ export function GoalProgressCard({
 
     // Money is always formatted in the goal's OWN currency — a goal can be
     // denominated differently from the user's display currency.
+    const router = useRouter();
     const goalCurrency = (goal.currency_code ?? currencyCode) as CurrencyCode;
     const goalSymbol = SUPPORTED_CURRENCIES[goal.currency_code as CurrencyCode]?.symbol ?? currencySymbol;
 
@@ -249,13 +251,20 @@ export function GoalProgressCard({
                                 // Behind the line it was created on: name the new
                                 // number AND offer the other lever, so the card
                                 // isn't just telling them off.
-                                ? `${formatMoney(eventPace.perWeek, goalCurrency)}/${translateUiString('week now')} — ${translateUiString('bump it up or push the date')}`
+                                ? `${formatMoney(eventPace.perWeek, goalCurrency)}/${translateUiString('week now')} — ${translateUiString('needed to reach your target')}`
                                 : `${formatMoney(eventPace.perWeek, goalCurrency)}/${translateUiString("week — you're on it 🔥")}`)
                             // Inside the last week a per-week figure is theatre —
                             // it's just the remaining amount with extra steps.
                             : `${formatMoney(eventPace.remaining, goalCurrency)} ${translateUiString('to go before the day')}`}
                     </Text>
                 </View>
+            )}
+
+            {!completed && eventPace && (
+                <Pressable accessibilityRole="button" style={styles.paceRow} onPress={(event) => {
+                    event.stopPropagation();
+                    router.push({ pathname: '/assistant/atlas', params: { ask: `Help me make a realistic plan for my goal ${goal.name}. I have saved ${formatMoney(goal.current_amount, goalCurrency)} of ${formatMoney(goal.target_amount, goalCurrency)}, with target date ${goal.target_date}. ${eventPace.passed ? 'The date has passed; help me choose a new date or retire the goal without losing my savings.' : `It needs ${formatMoney(eventPace.perWeek, goalCurrency)} per week now.`} Compare that with what I can afford after bills and other goals. Suggest a specific weekly amount and an alternative date if needed; explain the trade-off and ask before changing anything.` } } as never);
+                }}><Text style={styles.paceText}>{eventPace.passed ? 'Date passed · discuss a new plan with Atlas' : 'Discuss this plan with Atlas →'}</Text></Pressable>
             )}
 
             {/* ---- Deadline · sub-goals ---- */}
@@ -285,7 +294,7 @@ export function GoalProgressCard({
             )}
 
             {/* ---- Quick add (active goals only) ---- */}
-            {!completed && (
+            {!completed && !eventPace?.passed && (
                 <View style={styles.actionRow}>
                     {QUICK_ADD_AMOUNTS.map((amount) => (
                         <Pressable

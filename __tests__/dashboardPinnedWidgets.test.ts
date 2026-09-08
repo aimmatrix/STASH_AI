@@ -12,6 +12,7 @@ jest.mock('../lib/supabase', () => ({ supabase: {} }));
 
 import {
   ALL_WIDGET_IDS,
+  AUTOMATIC_WIDGET_IDS,
   DASHBOARD_WIDGETS,
   DEFAULT_WIDGET_ORDER,
   PINNED_WIDGET_IDS,
@@ -42,11 +43,33 @@ describe('pinned widgets', () => {
       expect(ALL_WIDGET_IDS).toContain(id);
     }
     expect(ALL_WIDGET_IDS.length).toBe(DEFAULT_WIDGET_ORDER.length + PINNED_WIDGET_IDS.length);
-    // Retired + fixedHero widgets stay in DASHBOARD_WIDGETS but are excluded
-    // from ALL_WIDGET_IDS — that exclusion IS the collapse.
-    const live = DASHBOARD_WIDGETS.filter((w) => w.retired !== true && w.fixedHero !== true);
-    expect(ALL_WIDGET_IDS.length).toBe(live.length);
+    // Retired, fixedHero AND automatic widgets stay in DASHBOARD_WIDGETS but
+    // are excluded from ALL_WIDGET_IDS — that exclusion IS the collapse, and
+    // ALL_WIDGET_IDS therefore means "user-EDITABLE ids", not "all live ids".
+    // `automatic` joined the predicate on 2026-09-07: habit alerts,
+    // recalibration, budget rebalance, the two setup steps (firstWins,
+    // incomeModeCatchUp) and transaction review render themselves
+    // contextually above the stack, so they are live but never editable.
+    // The predicate is restated here on purpose instead of importing
+    // isLiveWidget — asserting against isLiveWidget would be a tautology.
+    // This line failing is the point: it forces a deliberate decision the
+    // next time an exclusion flag is added.
+    const editable = DASHBOARD_WIDGETS.filter(
+      (w) => w.retired !== true && w.fixedHero !== true && w.automatic !== true,
+    );
+    expect(ALL_WIDGET_IDS.length).toBe(editable.length);
     expect(ALL_WIDGET_IDS.length).toBeLessThan(DASHBOARD_WIDGETS.length);
+    // The automatic surfaces were DEMOTED out of the editor, not deleted:
+    // app/(tabs)/index.tsx:3054 renders AUTOMATIC_WIDGET_IDS directly whenever
+    // the dashboard is not in edit mode. So the list must stay non-empty (an
+    // empty one means the surfaces silently stopped rendering), every id must
+    // still resolve, and none may leak back into the editable/orderable lists.
+    expect(AUTOMATIC_WIDGET_IDS.length).toBeGreaterThan(0);
+    for (const id of AUTOMATIC_WIDGET_IDS) {
+      expect(getWidgetMeta(id)).toBeDefined();
+      expect(ALL_WIDGET_IDS).not.toContain(id);
+      expect(DEFAULT_WIDGET_ORDER).not.toContain(id);
+    }
   });
 
   it('never orders a pinned widget, in any income mode', () => {

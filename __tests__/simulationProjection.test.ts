@@ -92,3 +92,19 @@ describe('hypothetical spending projection', () => {
         });
     });
 });
+
+describe('natural scenario phrasing', () => {
+    it.each([
+        'If I get £30 and I buy something for £75 how will that affect me',
+        'If I get £30 and I buy something for £75',
+        'Can I spend £75 for the weekend?',
+        'Buy a jacket for £75 and show the impact',
+    ])('accepts conversational suffixes: %s', question => {
+        expect(extractHypotheticalAmount(question, '£', 'GBP')).toBe(75);
+    });
+});
+
+it('does not use a calendar date as the price', () => {
+    expect(extractHypotheticalAmount('buy a car on 3 September', '£', 'GBP')).toBeNull();
+    expect(extractHypotheticalAmount('buy a car on 2026-10-01', '£', 'GBP')).toBeNull();
+});

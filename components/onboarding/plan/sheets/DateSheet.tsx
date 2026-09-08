@@ -78,8 +78,8 @@ export function DateSheet({
             <View style={p.stack8}>
                 <PlanButton
                     title="Save"
-                    onPress={() => { if (picked) onSave(picked); }}
-                    disabled={!picked}
+                    onPress={() => { if (picked && daysFromToday(picked) > 0) onSave(picked); }}
+                    disabled={!picked || daysFromToday(picked) <= 0}
                 />
                 <PlanButton title="Cancel" onPress={onClose} variant="quiet" />
             </View>

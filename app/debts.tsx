@@ -1,0 +1,158 @@
+/**
+ * app/debts.tsx — Debts & overdraft.
+ *
+ * The place a student can actually enter what they owe, including an
+ * overdraft. Before this screen the only entry points were a dashboard FAB and
+ * a tile that appears only once a debt already exists — so a user with an
+ * overdraft and no tracked bank account had nowhere to start.
+ *
+ * Reached from Profile → Money tools. Registered as Stack.Screen name="debts"
+ * in app/_layout.tsx.
+ */
+
+import type BottomSheet from '@gorhom/bottom-sheet';
+import { Stack, router } from 'expo-router';
+import { ArrowLeft } from 'lucide-react-native';
+import React, { useCallback, useRef } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { DebtBottomSheet } from '../components/DebtBottomSheet';
+import { DebtsList } from '../components/DebtsList';
+import { Pressable } from '../components/Pressable';
+import { Text } from '../components/Text';
+import { useCurrency } from '../context/CurrencyContext';
+import { useDebtSummary } from '../hooks/useDebtSummary';
+import { isFeatureAvailable } from '../lib/featureGates';
+import { translateUiString } from '../lib/i18n/translationStore';
+import { HOME_ROUTE, safeGoBack } from '../lib/navigation';
+
+export default function DebtsScreen() {
+    const { currencyCode, currencySymbol } = useCurrency();
+    const { summary, refetch } = useDebtSummary(currencyCode);
+    const sheetRef = useRef<BottomSheet>(null);
+
+    const openSheet = useCallback(() => {
+        sheetRef.current?.expand();
+    }, []);
+
+    return (
+        <SafeAreaView style={styles.container} edges={['top']}>
+            <Stack.Screen options={{ headerShown: false }} />
+
+            <View style={styles.header}>
+                <Pressable
+                    onPress={() => safeGoBack(HOME_ROUTE)}
+                    hitSlop={10}
+                    style={styles.backBtn}
+                    accessibilityRole="button"
+                    accessibilityLabel="Go back"
+                >
+                    <ArrowLeft size={22} color="#F9FAFB" />
+                </Pressable>
+                <Text style={styles.headerTitle}>{translateUiString('Debts & overdraft')}</Text>
+                <View style={styles.backBtn} />
+            </View>
+
+            <View style={styles.body}>
+                <DebtsList
+                    active
+                    summary={summary}
+                    currencyCode={currencyCode}
+                    onUpdate={refetch}
+                />
+            </View>
+
+            {/* Rendered BEFORE the footer on purpose: the closed sheet's absolute-fill
+                container sits above later siblings and swallowed the button's
+                taps when it was mounted last. GestureHandlerRootView comes from
+                the app root; this is a plain (non-modal) BottomSheet. */}
+            <DebtBottomSheet
+                ref={sheetRef}
+                onDebtAdded={refetch}
+                currencySymbol={currencySymbol}
+            />
+            <View style={styles.footer}>
+                <Pressable
+                    onPress={openSheet}
+                    style={styles.primaryBtn}
+                    accessibilityRole="button"
+                    accessibilityLabel="Add debt or overdraft"
+                >
+                    <Text style={styles.primaryBtnText}>
+                        {translateUiString('Add debt or overdraft')}
+                    </Text>
+                </Pressable>
+
+                {isFeatureAvailable('debtHelp') ? (
+                    <Pressable
+                        onPress={() => router.push('/debt-help')}
+                        style={styles.secondaryLink}
+                        accessibilityRole="button"
+                        accessibilityLabel="Free money support"
+                    >
+                        <Text style={styles.secondaryLinkText}>
+                            {translateUiString('Free money support')}
+                        </Text>
+                    </Pressable>
+                ) : null}
+            </View>
+
+        </SafeAreaView>
+    );
+}
+
+const styles = StyleSheet.create({
+    container: { flex: 1, backgroundColor: '#0F1116' },
+    header: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 16,
+        paddingVertical: 14,
+        gap: 12,
+    },
+    backBtn: {
+        width: 40,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    headerTitle: {
+        flex: 1,
+        fontSize: 18,
+        fontWeight: '700',
+        color: '#F9FAFB',
+        fontFamily: 'Inter_700Bold',
+        textAlign: 'center',
+    },
+    body: { flex: 1 },
+    footer: {
+        paddingHorizontal: 16,
+        paddingTop: 12,
+        paddingBottom: 24,
+        gap: 6,
+        borderTopWidth: StyleSheet.hairlineWidth,
+        borderTopColor: '#1F2937',
+        backgroundColor: '#0F1116',
+    },
+    primaryBtn: {
+        backgroundColor: '#10B981',
+        borderRadius: 12,
+        paddingVertical: 16,
+        alignItems: 'center',
+    },
+    primaryBtnText: {
+        color: '#000000',
+        fontSize: 16,
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    secondaryLink: {
+        alignItems: 'center',
+        paddingVertical: 10,
+    },
+    secondaryLinkText: {
+        color: '#9CA3AF',
+        fontSize: 13,
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+    },
+});

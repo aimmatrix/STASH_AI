@@ -1,0 +1,46 @@
+import React from 'react';
+import { Alert } from 'react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
+const mockPush = jest.fn();
+const mockRouter = { push: mockPush };
+const mockUser = { id: 'a' };
+const mockDrifts = jest.fn();
+const mockRead = jest.fn().mockResolvedValue(null);
+const mockWrite = jest.fn().mockResolvedValue(undefined);
+jest.mock('@react-native-async-storage/async-storage', () => ({ __esModule: true, default: { getItem: (...args: any[]) => mockRead(...args), setItem: (...args: any[]) => mockWrite(...args) } }));
+jest.mock('expo-router', () => ({ useRouter: () => mockRouter, useFocusEffect: (callback: any) => require('react').useEffect(callback, [callback]) }));
+jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: mockUser }) }));
+jest.mock('../context/ProStatusContext', () => ({ useProStatus: () => ({ viewerIsPro: true }) }));
+jest.mock('../lib/financialPersonality', () => ({ fetchPersonalityDrift: () => mockDrifts(), setDriftStatus: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('../lib/analytics', () => ({ Analytics: { habitChangeShown: jest.fn(), habitChangeExplored: jest.fn(), habitChangeDismissed: jest.fn(), merchantNudgeShown: jest.fn(), merchantNudgeClicked: jest.fn(), merchantNudgeDismissed: jest.fn() } }));
+jest.mock('../lib/i18n/translationStore', () => ({ translateUiString: (value: string) => value }));
+jest.mock('../components/Pressable', () => ({ Pressable: require('react-native').Pressable }));
+jest.mock('../components/Text', () => ({ Text: require('react-native').Text }));
+import { HabitChangeCard } from '../components/HabitChangeCard';
+import { MerchantNudgeCard } from '../components/MerchantNudgeCard';
+const drift = { id: 'drift', category: 'Food', direction: 'up', severity: 'high', baseline_monthly: 100, projected_monthly: 400, status: 'new', pct_change: 300 };
+beforeEach(() => { jest.clearAllMocks(); mockDrifts.mockResolvedValue([drift]); jest.spyOn(Alert, 'alert').mockImplementation(() => {}); });
+it('shows an actionable alert for a severe drift that threatens remaining headroom', async () => {
+    const review = jest.fn();
+    render(<HabitChangeCard availablePerDay={5} daysRemaining={10} onOpenDetail={review} />);
+    await act(async () => {});
+    expect(Alert.alert).toHaveBeenCalledTimes(1);
+    const buttons = (Alert.alert as jest.Mock).mock.calls[0][2];
+    buttons.find((button: any) => button.text === 'Review budget').onPress();
+    expect(review).toHaveBeenCalledTimes(1);
+    expect(mockWrite).toHaveBeenCalledWith('habit-impact-shown:a:drift', '1');
+});
+it('does not interrupt for a harmless drift or one already shown', async () => {
+    const screen = render(<HabitChangeCard availablePerDay={100} daysRemaining={10} />);
+    await act(async () => {});
+    expect(Alert.alert).not.toHaveBeenCalled();
+    mockRead.mockResolvedValueOnce('1');
+    screen.rerender(<HabitChangeCard availablePerDay={1} daysRemaining={10} />);
+    await act(async () => {});
+    expect(Alert.alert).not.toHaveBeenCalled();
+});
+it('Smart Swap opens Atlas even when its parent supplies no tap handler', async () => {
+    const screen = render(<MerchantNudgeCard candidate={{ category: 'Food', pricier: 'Shop A', cheaper: 'Shop B', avgPricier: 20, avgCheaper: 10, estMonthlySaving: 40 } as any} currencySymbol="£" onDismiss={jest.fn()} onOptOut={jest.fn()} />);
+    fireEvent.press(screen.getByRole('button', { name: 'SMART SWAP' }));
+    expect(mockPush).toHaveBeenCalledWith(expect.objectContaining({ pathname: '/assistant/atlas', params: { ask: expect.stringContaining('Shop A') } }));
+});

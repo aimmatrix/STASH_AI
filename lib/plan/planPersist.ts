@@ -14,6 +14,7 @@ import { parseMoneyInput } from '../parseMoneyInput';
 import { supabase } from '../supabase';
 import type { PlanDraft } from '../../components/onboarding/plan/types';
 import { daysBetweenIso } from './planMath';
+import { planDate } from '../plannedCashflows';
 
 const STARTING_BALANCE_MERCHANT = 'Starting Balance';
 
@@ -21,29 +22,31 @@ export async function savePlan(
     userId: string,
     draft: PlanDraft,
     opts: { today: string },
-): Promise<void> {
+): Promise<boolean> {
     try {
         const { today } = opts;
         // Locale-aware: "1.234,56" is 1234.56, not 1. An unparseable non-empty
         // balance means the draft is corrupt — never flush a guessed wallet.
-        const balance = draft.balanceText.trim() === '' ? 0 : parseMoneyInput(draft.balanceText);
-        if (Number.isNaN(balance)) throw new Error('plan_save_failed');
-        const days = Math.max(1, daysBetweenIso(today, draft.endDate));
+        const balance = parseMoneyInput(draft.balanceText);
+        const days = daysBetweenIso(today, draft.endDate);
+        if (!draft.balanceText.trim() || !Number.isFinite(balance) ||
+            !planDate(draft.endDate) || !Number.isFinite(days) || days <= 0 ||
+            draft.paymentsMode === null) throw new Error('plan_save_failed');
+        for (const payment of draft.payments) {
+            if (!planDate(payment.due) || !payment.name.trim() || payment.name.trim().length > 120 ||
+                !Number.isFinite(payment.amount) || payment.amount <= 0 || payment.amount > 10000000) {
+                throw new Error('plan_save_failed');
+            }
+        }
 
         // ── Double-flush guard ────────────────────────────────────────────
         // Re-read server-side rather than trusting local state: flushing plan
         // answers onto a profile that already finished onboarding would
         // corrupt a live wallet with a second Starting Balance.
-        try {
-            const { data: existing } = await supabase
-                .from('profiles')
-                .select('has_completed_onboarding')
-                .eq('id', userId)
-                .single();
-            if (existing?.has_completed_onboarding === true) return;
-        } catch {
-            /* no profile row yet IS the new-user path */
-        }
+        const { data: existing, error: existingError } = await supabase
+            .from('profiles').select('has_completed_onboarding').eq('id', userId).maybeSingle();
+        if (existingError) throw existingError;
+        if (existing?.has_completed_onboarding === true) return false;
 
         // transactions.user_id FKs profiles(id); the auto-create trigger may
         // not have fired yet. ON CONFLICT DO NOTHING.
@@ -57,26 +60,62 @@ export async function savePlan(
         // balance, the profile seed trigger then reaffirms the same value
         // rather than doubling it) and MUST set `type` or the balance trigger
         // no-ops. Check-before-insert keeps a retry from doubling the wallet.
-        if (balance > 0) {
-            const { data: existingTx } = await supabase
-                .from('transactions')
-                .select('id')
-                .eq('user_id', userId)
-                .eq('merchant', STARTING_BALANCE_MERCHANT)
-                .limit(1);
-            if (!existingTx || existingTx.length === 0) {
-                const { error: txError } = await supabase.from('transactions').insert({
-                    user_id: userId,
-                    merchant: STARTING_BALANCE_MERCHANT,
-                    amount: balance,
-                    type: 'income',
-                    category: 'Initial Setup',
-                    is_verified: true,
-                });
-                if (txError) throw txError;
-            }
+        const { data: existingTx, error: balanceReadError } = await supabase
+            .from('transactions').select('id').eq('user_id', userId)
+            .eq('merchant', STARTING_BALANCE_MERCHANT).limit(1);
+        if (balanceReadError) throw balanceReadError;
+        const startingRow = {
+            amount: balance,
+            type: balance < 0 ? 'expense' : 'income',
+            category: 'Initial Setup',
+            is_verified: true,
+        };
+        if (existingTx?.[0]) {
+            // An edited balance on retry must agree with the ledger as well
+            // as the final profile. Zero is an explicit correction too.
+            const { error } = await supabase.from('transactions').update(startingRow)
+                .eq('user_id', userId).eq('id', existingTx[0].id);
+            if (error) throw error;
+        } else if (balance !== 0) {
+            const { error } = await supabase.from('transactions').insert({
+                ...startingRow, user_id: userId, merchant: STARTING_BALANCE_MERCHANT,
+            });
+            if (error) throw error;
         }
 
+        // Save dated commitments without inventing a monthly recurrence. The
+        // stable origin key makes retries safe, including same-name instalments.
+        const accepted = draft.paymentsMode === 'added' ? draft.payments : [];
+        const rows = accepted.map(p => ({
+            user_id: userId,
+            origin_key: `weekly-plan:${p.id}`,
+            label: p.name.trim(),
+            amount: p.amount,
+            currency_code: draft.currencyCode,
+            direction: 'expense',
+            source: p.kind,
+            due_date: p.due,
+            status: 'planned',
+        }));
+        if (rows.length) {
+            const { error } = await supabase.from('planned_cashflows')
+                .upsert(rows, { onConflict: 'user_id,origin_key' });
+            if (error) throw error;
+        }
+        // Remove only this unfinished onboarding's stale rows after an edit
+        // and retry. Never touch recorded payments or other money dates.
+        const { data: savedRows, error: savedReadError } = await supabase.from('planned_cashflows')
+            .select('id,origin_key').eq('user_id', userId).like('origin_key', 'weekly-plan:%').eq('status', 'planned');
+        if (savedReadError) throw savedReadError;
+        const wanted = new Set(rows.map(row => row.origin_key));
+        const stale = (savedRows ?? []).filter(row => !wanted.has(row.origin_key)).map(row => row.id);
+        if (stale.length) {
+            const { error } = await supabase.from('planned_cashflows').delete()
+                .eq('user_id', userId).in('id', stale).eq('status', 'planned');
+            if (error) throw error;
+        }
+
+        // Completion comes last, after every commitment is saved.
         // ── Profile ───────────────────────────────────────────────────────
         // income_mode / pay_frequency: this flow never asks about income, and
         // an unset income_mode resolves to 'salary' everywhere behaviour
@@ -106,52 +145,7 @@ export async function savePlan(
             .eq('id', userId);
         if (profileError) throw profileError;
 
-        // ── Payments ──────────────────────────────────────────────────────
-        // Only future-dated rows: a payment already gone is history, and
-        // recurring_payments.next_due_date must be a real next charge.
-        const upcoming = draft.payments.filter((p) => p.due >= today);
-        if (upcoming.length > 0) {
-            const recurringRows = upcoming.map((p) => ({
-                user_id: userId,
-                name: p.name,
-                amount: p.amount,
-                // A termly rent is one dated payment; 'monthly' is the closest
-                // supported cadence and next_due_date carries the real date.
-                frequency: 'monthly',
-                next_due_date: p.due,
-                source: p.source === 'statement' ? 'ai_detected' : 'manual',
-                source_bank_account_id: null,
-            }));
-
-            const { error: recurringError } = await supabase
-                .from('recurring_payments')
-                .upsert(recurringRows, { onConflict: 'user_id,name', ignoreDuplicates: true });
-            if (recurringError) throw recurringError;
-
-            // Mirror into subscriptions so the billing/audit tabs show them.
-            for (const p of upcoming) {
-                const { data: existingSub } = await supabase
-                    .from('subscriptions')
-                    .select('id')
-                    .eq('user_id', userId)
-                    .eq('merchant', p.name)
-                    .limit(1);
-                if (!existingSub || existingSub.length === 0) {
-                    await supabase.from('subscriptions').insert({
-                        user_id: userId,
-                        name: p.name,
-                        merchant: p.name,
-                        amount: p.amount,
-                        cycle: 'monthly',
-                        category: 'Subscriptions',
-                        billing_day: Number(p.due.slice(8, 10)),
-                        next_billing_date: p.due,
-                        is_active: true,
-                        source_bank_account_id: null,
-                    });
-                }
-            }
-        }
+        return true;
     } catch (err) {
         console.error('[planPersist] savePlan failed', err);
         throw new Error('plan_save_failed');

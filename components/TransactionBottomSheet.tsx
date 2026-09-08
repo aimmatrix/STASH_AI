@@ -1,6 +1,7 @@
-import BottomSheet, { BottomSheetScrollView } from '@gorhom/bottom-sheet';
+import BottomSheet, { BottomSheetFooter, BottomSheetScrollView, type BottomSheetFooterProps } from '@gorhom/bottom-sheet';
 import { BottomSheetTextInput } from './BottomSheetTextInput';
 import { useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { Check, ChevronRight, ScanLine, Users, WifiOff } from 'lucide-react-native';
 import { forwardRef, useCallback, useEffect, useState } from 'react';
@@ -55,6 +56,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
         const [accountsLoading, setAccountsLoading] = useState(false);
         const [selectedBankAccountId, setSelectedBankAccountId] = useState<string | null>(null);
         const router = useRouter();
+        const insets = useSafeAreaInsets();
         const { user } = useAuth();
         // Custom name for the manual balance ("Wallet" until the user names it).
         const walletLabel = getWalletDisplayName(useWalletDisplayName(user?.id));
@@ -105,14 +107,6 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                 return;
             }
 
-            // Re-validate that the session is still active before proceeding
-            const { data: { user: currentUser } } = await supabase.auth.getUser();
-            if (!currentUser || currentUser.id !== user.id) {
-                Alert.alert('Session Error', 'Your session has changed. Please try again.');
-                setLoading(false);
-                return;
-            }
-
             setLoading(true);
 
             // ONE idempotency key per submit attempt, minted before the first
@@ -148,7 +142,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                     };
                     await enqueue(offlineTxn);
                     await refreshPendingCount();
-                    await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
 
                     // Reset form
                     setAmount('');
@@ -162,6 +156,15 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                     if (ref && typeof ref !== 'function' && ref.current) {
                         ref.current.close();
                     }
+                    return;
+                }
+
+                // Online writes still revalidate the session. Offline writes are
+                // scoped to the current user and validated again by queue sync.
+                const { data: { user: currentUser } } = await supabase.auth.getUser();
+                if (!currentUser || currentUser.id !== user.id) {
+                    Alert.alert('Session Error', 'Your session has changed. Please try again.');
+                    setLoading(false);
                     return;
                 }
 
@@ -237,7 +240,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         const dupHandoffToSplit = splitWithOthers;
                         const dupHandoffMerchant = merchant.trim();
                         const dupHandoffAmount = amountValue;
-                        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
                         setAmount('');
                         setMerchant('');
                         setSelectedCategory('Food');
@@ -287,7 +290,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         };
                         await enqueue(offlineTxn);
                         await refreshPendingCount();
-                        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
                         setAmount('');
                         setMerchant('');
                         setSelectedCategory('Food');
@@ -362,10 +365,15 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                 void maybeSweepRoundup(user.id, amountValue, selectedCategory);
 
                 // Advance next_billing_date if merchant matches an existing subscription
-                await advanceSubscriptionIfMatch(user.id, merchant.trim());
+                // Bookkeeping must not delay a saved expense or turn its success
+                // into a retry prompt (which could create another expense).
+                const billingUpdate = advanceSubscriptionIfMatch(user.id, merchant.trim()).catch((error) => {
+                    if (__DEV__) console.warn('[TxnSheet] subscription date update failed', error);
+                });
 
                 // Auto-add to subscriptions if category is "Subscriptions"
                 if (selectedCategory === 'Subscriptions') {
+                    await billingUpdate;
                     if (__DEV__) console.log('[TxnSheet] Category is Subscriptions — adding to subscriptions table...');
                     try {
                         const today = new Date();
@@ -397,7 +405,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                 }
 
                 // Success Haptic
-                await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
 
                 // Capture pre-reset values for the optional split-bill handoff.
                 const handoffMerchant = merchant.trim();
@@ -450,11 +458,34 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
             }
         };
 
-        // Correctness layer for double-taps: `loading` is state AND is only set
-        // after an awaited auth call, so a second tap lands before it disables
-        // the button. The single-flight claim happens synchronously with the tap.
+        // Claim synchronously: React may not disable the button before a
+        // second tap lands, even with immediate loading feedback.
         const guardSubmit = useSingleFlight();
         const handleSubmit = () => guardSubmit(submitTransaction);
+
+        const parsedAmount = parseMoneyInput(amount);
+        const canSave = Number.isFinite(parsedAmount) && parsedAmount > 0 && !!merchant.trim();
+        const payingAccount = bankAccounts.find(account => account.id === selectedBankAccountId);
+        const payingFrom = payingAccount ? accountDisplayLabel(payingAccount) : walletLabel;
+        const renderFooter = (props: BottomSheetFooterProps) => (
+            <BottomSheetFooter {...props} bottomInset={insets.bottom}>
+                <View style={styles.footer}>
+                    <Text style={styles.saveSummary}>{selectedCategory} · {payingFrom}</Text>
+                    <Pressable
+                        style={[styles.button, (loading || !canSave) && styles.buttonDisabled]}
+                        onPress={handleSubmit}
+                        disabled={loading || !canSave}
+                        accessibilityRole="button"
+                        accessibilityState={{ disabled: loading || !canSave, busy: loading }}
+                        accessibilityLabel={isOnline ? 'Save expense' : 'Save expense offline'}
+                    >
+                        {loading ? <ActivityIndicator color="#000000" /> : (
+                            <Text style={styles.buttonText}>{isOnline ? 'Save expense' : 'Save offline'}</Text>
+                        )}
+                    </Pressable>
+                </View>
+            </BottomSheetFooter>
+        );
 
         return (
             <>
@@ -462,6 +493,8 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                 ref={ref}
                 index={-1}
                 snapPoints={['80%']}
+                enableDynamicSizing={false}
+                footerComponent={renderFooter}
                 enablePanDownToClose
                 backgroundStyle={styles.bottomSheetBackground}
                 handleIndicatorStyle={styles.handleIndicator}
@@ -469,44 +502,17 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                 keyboardBlurBehavior="restore"
                 android_keyboardInputMode="adjustResize"
             >
-                <BottomSheetScrollView style={styles.scrollContent} contentContainerStyle={styles.content}>
-                    {/* Screenshot-scan tip — adding several at once? Scan them
-                        instead. Shows once; suppresses the Siri tip so the two
-                        strips never stack. */}
-                    {scanNudge.visible && (
-                        <FeatureNudgeCard
-                            emoji="📸"
-                            body="Logging a whole day? Screenshot your bank app and scan everything at once instead"
-                            ctaLabel="Scan screenshots"
-                            onPressCta={() => {
-                                scanNudge.markActed();
-                                Keyboard.dismiss();
-                                if (ref && typeof ref !== 'function' && ref.current) ref.current.close();
-                                router.push('/scan-expenses' as never);
-                            }}
-                            onDismiss={scanNudge.dismiss}
-                            variant="inline-strip"
-                        />
-                    )}
-                    {/* Siri Shortcut tip — iOS only, dismissible, shows once */}
-                    {!scanNudge.visible && siriNudge.visible && (
-                        <FeatureNudgeCard
-                            emoji="💡"
-                            body="Say 'Hey Siri, log expense' from anywhere — set it up in 30 seconds"
-                            ctaLabel="Set up Siri Shortcut"
-                            onPressCta={() => {
-                                siriNudge.markActed();
-                                setSiriSheetOpen(true);
-                            }}
-                            onDismiss={siriNudge.dismiss}
-                            variant="inline-strip"
-                        />
-                    )}
+                <BottomSheetScrollView
+                    style={styles.scrollContent}
+                    contentContainerStyle={styles.content}
+                    keyboardShouldPersistTaps="handled"
+                    enableFooterMarginAdjustment
+                >
                     {/* Header with Done button */}
                     <View style={styles.header}>
-                        <Text style={styles.title}>Add Transaction</Text>
+                        <Text style={styles.title}>Log expense</Text>
                         <Pressable onPress={() => { Keyboard.dismiss(); if (ref && typeof ref !== 'function' && ref.current) ref.current.close(); }} style={styles.doneButton}>
-                            <Text style={styles.doneButtonText}>Done</Text>
+                            <Text style={styles.doneButtonText}>Close</Text>
                         </Pressable>
                     </View>
 
@@ -538,11 +544,11 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                     {/* Persistent "scan instead" CTA — once the one-time educational
                         nudge above has been seen, still offer scanning on every open
                         so it's always a faster alternative to typing. */}
-                    {!scanNudge.visible && (
+                    {(
                         <Pressable
                             style={styles.scanCta}
                             onPress={() => {
-                                try { Analytics.logSheetScanTapped(); } catch { /* best-effort */ }
+                                try { scanNudge.markActed(); Analytics.logSheetScanTapped(); } catch { /* best-effort */ }
                                 Keyboard.dismiss();
                                 if (ref && typeof ref !== 'function' && ref.current) ref.current.close();
                                 router.push('/scan-expenses' as never);
@@ -556,11 +562,79 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                             </View>
                             <View style={{ flex: 1 }}>
                                 <Text style={styles.scanCtaTitle}>Scan instead</Text>
-                                <Text style={styles.scanCtaBody}>Snap a receipt or bank statement — we&apos;ll log it for you</Text>
+                                <Text style={styles.scanCtaBody}>Upload transaction screenshots or a receipt. Review, then save.</Text>
                             </View>
                             <ChevronRight size={18} color="#6B7280" />
                         </Pressable>
                     )}
+
+                    <Pressable accessibilityRole="button" onPress={() => {
+                        Keyboard.dismiss();
+                        if (ref && typeof ref !== 'function' && ref.current) ref.current.close();
+                        router.push('/logging-reminder' as never);
+                    }}><Text style={styles.doneButtonText}>Set a daily logging reminder</Text></Pressable>
+
+                    {/* Amount Input */}
+                    <View style={styles.inputGroup}>
+                        <Text style={styles.label}>Amount</Text>
+                        <View style={styles.inputWithPrefix}>
+                            <Text style={styles.prefix}>{currencySymbol}</Text>
+                            <BottomSheetTextInput
+                                style={[styles.input, styles.inputWithPrefixField]}
+                                placeholder="0.00"
+                                accessibilityLabel="Expense amount"
+                                placeholderTextColor="#666666"
+                                value={amount}
+                                onChangeText={setAmount}
+                                keyboardType="decimal-pad"
+                                returnKeyType="done"
+                                onSubmitEditing={() => Keyboard.dismiss()}
+                            />
+                        </View>
+                    </View>
+
+                    {/* Merchant Input */}
+                    <View style={styles.inputGroup}>
+                        <Text style={styles.label}>Where or what?</Text>
+                        <BottomSheetTextInput
+                            style={styles.input}
+                            placeholder="e.g., Tesco or lunch"
+                            accessibilityLabel="Expense name"
+                            placeholderTextColor="#666666"
+                            value={merchant}
+                            onChangeText={setMerchant}
+                            returnKeyType="done"
+                            onSubmitEditing={() => Keyboard.dismiss()}
+                        />
+                    </View>
+
+                    {/* Category Selector */}
+                    <View style={styles.inputGroup}>
+                        <Text style={styles.label}>Category</Text>
+                        <View style={styles.categoryGrid}>
+                            {CATEGORIES.map((cat) => (
+                                <Pressable
+                                    key={cat.name}
+                                    style={[
+                                        styles.categoryChip,
+                                        selectedCategory === cat.name && styles.categoryChipSelected,
+                                    ]}
+                                    accessibilityRole="button"
+                                    accessibilityState={{ selected: selectedCategory === cat.name }}
+                                    onPress={() => setSelectedCategory(cat.name)}
+                                >
+                                    <Text
+                                        style={[
+                                            styles.categoryChipText,
+                                            selectedCategory === cat.name && styles.categoryChipTextSelected,
+                                        ]}
+                                    >
+                                        {cat.emoji} {cat.name}
+                                    </Text>
+                                </Pressable>
+                            ))}
+                        </View>
+                    </View>
 
                     {/* Account Selector */}
                     <View style={styles.inputGroup}>
@@ -623,64 +697,6 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         ) : null}
                     </View>
 
-                    {/* Amount Input */}
-                    <View style={styles.inputGroup}>
-                        <Text style={styles.label}>Amount</Text>
-                        <View style={styles.inputWithPrefix}>
-                            <Text style={styles.prefix}>{currencySymbol}</Text>
-                            <BottomSheetTextInput
-                                style={[styles.input, styles.inputWithPrefixField]}
-                                placeholder="0.00"
-                                placeholderTextColor="#666666"
-                                value={amount}
-                                onChangeText={setAmount}
-                                keyboardType="decimal-pad"
-                                returnKeyType="done"
-                                onSubmitEditing={() => Keyboard.dismiss()}
-                            />
-                        </View>
-                    </View>
-
-                    {/* Merchant Input */}
-                    <View style={styles.inputGroup}>
-                        <Text style={styles.label}>Merchant</Text>
-                        <BottomSheetTextInput
-                            style={styles.input}
-                            placeholder="e.g., Tesco"
-                            placeholderTextColor="#666666"
-                            value={merchant}
-                            onChangeText={setMerchant}
-                            returnKeyType="done"
-                            onSubmitEditing={() => Keyboard.dismiss()}
-                        />
-                    </View>
-
-                    {/* Category Selector */}
-                    <View style={styles.inputGroup}>
-                        <Text style={styles.label}>Category</Text>
-                        <View style={styles.categoryGrid}>
-                            {CATEGORIES.map((cat) => (
-                                <Pressable
-                                    key={cat.name}
-                                    style={[
-                                        styles.categoryChip,
-                                        selectedCategory === cat.name && styles.categoryChipSelected,
-                                    ]}
-                                    onPress={() => setSelectedCategory(cat.name)}
-                                >
-                                    <Text
-                                        style={[
-                                            styles.categoryChipText,
-                                            selectedCategory === cat.name && styles.categoryChipTextSelected,
-                                        ]}
-                                    >
-                                        {cat.emoji} {cat.name}
-                                    </Text>
-                                </Pressable>
-                            ))}
-                        </View>
-                    </View>
-
                     {/* Offline notice */}
                     {!isOnline && (
                         <View style={styles.offlineNotice}>
@@ -716,20 +732,20 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         </Pressable>
                     ) : null}
 
-                    {/* Submit Button */}
-                    <Pressable
-                        style={[styles.button, loading && styles.buttonDisabled]}
-                        onPress={handleSubmit}
-                        disabled={loading}
-                    >
-                        {loading ? (
-                            <ActivityIndicator color="#000000" />
-                        ) : (
-                            <Text style={styles.buttonText}>
-                                {isOnline ? 'Add Transaction' : 'Save Offline'}
-                            </Text>
-                        )}
-                    </Pressable>
+                    {/* Siri Shortcut tip — iOS only, dismissible, shows once */}
+                    {siriNudge.visible && (
+                        <FeatureNudgeCard
+                            emoji="💡"
+                            body="Say 'Hey Siri, log expense' from anywhere — set it up in 30 seconds"
+                            ctaLabel="Set up Siri Shortcut"
+                            onPressCta={() => {
+                                siriNudge.markActed();
+                                setSiriSheetOpen(true);
+                            }}
+                            onDismiss={siriNudge.dismiss}
+                            variant="inline-strip"
+                        />
+                    )}
 
                 </BottomSheetScrollView>
             </BottomSheet>
@@ -757,8 +773,8 @@ const styles = StyleSheet.create({
     },
     content: {
         padding: 20,
-        gap: 24,
-        paddingBottom: 40,
+        gap: 16,
+        paddingBottom: 24,
     },
     header: {
         flexDirection: 'row',
@@ -949,8 +965,21 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         marginTop: 8,
     },
+    saveSummary: {
+        color: '#D1D5DB',
+        fontSize: 12,
+        paddingTop: 10,
+        fontFamily: 'Inter_400Regular',
+    },
+    footer: {
+        backgroundColor: '#1F2937',
+        paddingHorizontal: 20,
+        paddingBottom: 12,
+        borderTopWidth: 1,
+        borderTopColor: '#374151',
+    },
     buttonDisabled: {
-        opacity: 0.7,
+        opacity: 0.5,
     },
     buttonText: {
         color: '#000000',

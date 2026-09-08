@@ -25,7 +25,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'expo-router';
-import { View } from 'react-native';
+import { AppState, View } from 'react-native';
 import { Analytics } from '../../../lib/analytics';
 import { detectDefaultCurrency } from '../../../lib/regionDetector';
 import {
@@ -103,15 +103,22 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
 
     /* ------------------------------------------------------------- draft */
 
+    const finished = useRef(false);
     const [draft, setDraft] = useState<PlanDraft | null>(null);
-    const [today] = useState(() => todayIso());
+    const [today, setToday] = useState(() => todayIso());
 
     useEffect(() => {
         let alive = true;
         void (async () => {
             const stored = await readPlanDraft().catch(() => null);
             if (!alive) return;
-            if (stored) { setDraft(stored); return; }
+            if (stored) {
+                if (isSupportedLanguage(stored.languageCode)) setActiveTranslationLanguage(stored.languageCode);
+                const expired = daysBetweenIso(todayIso(), stored.endDate) <= 0;
+                setDraft(expired && !['welcome', 'money'].includes(stored.screen)
+                    ? { ...stored, screen: 'date' } : stored);
+                return;
+            }
             // A fresh draft IS the start of the flow. Fired once (a resumed
             // draft has already counted) so the activation funnel has a top.
             try { Analytics.onboardingStarted(); } catch { /* best-effort */ }
@@ -126,14 +133,32 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
             }));
         })();
         return () => { alive = false; };
-    }, [today]);
+    // Hydrate once; foreground changes must not replace in-memory answers.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    useEffect(() => {
+        const sub = AppState.addEventListener('change', state => {
+            if (state === 'active') {
+                const currentDay = todayIso();
+                setToday(currentDay);
+                setDraft(prev => prev && daysBetweenIso(currentDay, prev.endDate) <= 0 &&
+                    !['welcome', 'money', 'date'].includes(prev.screen) ? { ...prev, screen: 'date' } : prev);
+            }
+        });
+        return () => sub.remove();
+    }, []);
 
     // Debounced persistence: every keystroke changes the draft, but the plan
     // only has to survive a crash, not every character.
     const writeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     useEffect(() => {
-        if (!draft) return;
+        if (!draft || finished.current) return;
         if (writeTimer.current) clearTimeout(writeTimer.current);
+        if (draft.screen === 'save') {
+            void writePlanDraft(draft);
+            return;
+        }
         writeTimer.current = setTimeout(() => {
             void writePlanDraft(draft).catch(() => { /* best-effort */ });
         }, DRAFT_WRITE_DEBOUNCE_MS);
@@ -169,6 +194,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     const [scanBusyMessage, setScanBusyMessage] = useState<string | null>(null);
 
     // Save
+    const saveInFlight = useRef(false);
     const [saving, setSaving] = useState(false);
     const [saveFailed, setSaveFailed] = useState(false);
     const saveAttempted = useRef(false);
@@ -180,7 +206,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     const balance = useMemo(() => {
         if (!draft || draft.balanceText.trim() === '') return null;
         const parsed = parseMoneyInput(draft.balanceText);
-        return Number.isNaN(parsed) ? null : parsed;
+        return Number.isFinite(parsed) ? parsed : null;
     }, [draft]);
 
     const result = useMemo(() => {
@@ -297,22 +323,27 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     /* -------------------------------------------------------------- saving */
 
     const runSave = useCallback(async (userId: string) => {
-        if (!draft || saving) return;
+        if (!draft || saveInFlight.current) return;
+        if (daysBetweenIso(todayIso(), draft.endDate) <= 0) { goTo('date'); return; }
+        saveInFlight.current = true;
         // Latch here, not at the call site: an early return on `saving` would
         // otherwise switch auto-save off for good.
         saveAttempted.current = true;
         setSaving(true);
         setSaveFailed(false);
         try {
-            await savePlan(userId, draft, { today });
+            const saved = await savePlan(userId, draft, { today: todayIso() });
+            finished.current = true;
+            if (writeTimer.current) clearTimeout(writeTimer.current);
             await clearPlanDraft().catch(() => { /* best-effort */ });
             // Mark this device as a plan account so Home can show the week card
             // (components/plan/PlanHomeSection). Best-effort: no marker just
             // means the standard dashboard.
-            await markPlanHome({
+            if (saved) await markPlanHome({
                 userId,
                 endDate: draft.endDate,
                 dateMode: draft.dateMode,
+                paymentsMode: draft.paymentsMode,
                 savedAt: new Date().toISOString(),
             }).catch(() => { /* best-effort */ });
             try { Analytics.onboardingCompleted(); } catch { /* best-effort */ }
@@ -320,9 +351,10 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
         } catch {
             setSaveFailed(true);
         } finally {
+            saveInFlight.current = false;
             setSaving(false);
         }
-    }, [draft, saving, today, onComplete]);
+    }, [draft, goTo, onComplete]);
 
     // A session landing on the save screen — from a social sign-in or from the
     // confirm-email deep link routing back here — is the trigger to save.
@@ -339,21 +371,25 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     }, [draft, userId, isAnonymous, runSave]);
 
     const handleBeforeAuth = useCallback(async () => {
+        // Persist before opening external auth; a fast background/kill must not
+        // outrun the debounced draft write.
+        if (draft) await writePlanDraft({ ...draft, screen: 'save' });
         pendingAutoSave.current = true;
         saveAttempted.current = false;
         // Drop the anonymous session the statement scan may have created —
         // signing up on top of it would attach the plan to the wrong identity.
         if (isAnonymous) {
-            await supabase.auth.signOut().catch(() => { /* best-effort */ });
+            const { error } = await supabase.auth.signOut({ scope: 'local' });
+            if (error) throw error;
         }
-    }, [isAnonymous]);
+    }, [isAnonymous, draft]);
 
     /* ------------------------------------------------------------ rendering */
 
     if (!draft || !result) return <View style={p.screen} />;
 
     const ticks = result.paymentsInPeriod.map((payment) =>
-        result.days > 0 ? daysBetweenIso(today, payment.due) / result.days : 0);
+        result.days > 0 ? Math.max(0, daysBetweenIso(today, payment.due)) / result.days : 0);
 
     const dueLabelFor = (payment: PlanPayment): string => {
         const when = formatDayMonth(payment.due, draft.languageCode);
@@ -446,7 +482,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                         endDate: targetEndDate(today),
                     })}
                     onBack={() => goTo('money')}
-                    onContinue={() => goTo('payments')}
+                    onContinue={() => { if (daysBetweenIso(todayIso(), draft.endDate) > 0) goTo('payments'); else setSheet('date'); }}
                 />
             ) : null}
 
@@ -505,7 +541,9 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
 
             {draft.screen === 'save' ? (
                 <SavePlanScreen
-                    weeklyLabel={weeklyLabel}
+                    weeklyLabel={result.kind === 'shortfall' ? formatMoney(result.shortBy, draft.currencySymbol) : weeklyLabel}
+                    shortfall={result.kind === 'shortfall'}
+                    beforeBills={result.beforeBills}
                     endShort={endShort}
                     signedIn={!!userId && !isAnonymous}
                     signedInEmail={session?.user.email ?? null}

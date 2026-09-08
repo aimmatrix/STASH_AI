@@ -2,6 +2,9 @@ import { formatMoneyAnyCurrency } from '../constants/Currencies';
 
 export interface HypotheticalProjection {
     purchase_amount: number;
+    hypothetical_income?: number;
+    scenario_label?: string;
+    bills_reserved?: number;
     wallet_after_purchase: number;
     safe_to_spend_after_purchase: number;
     /** Cash the user would need to find to make the purchase today. */
@@ -28,7 +31,7 @@ export function deriveSimulationStatus(isAffordable: boolean, aiWhisper: string)
 }
 
 export function isHypotheticalSpendQuestion(question: string): boolean {
-    return /\b(?:spend(?:ing)?|pay(?:ing)?|buy(?:ing)?|purchase|purchasing|rent(?:ing)?|book(?:ing)?|order(?:ing)?|cost(?:s|ing)?)\b/i.test(question);
+    return /\b(?:spend(?:ing)?|pay(?:ing)?|paid|buy(?:ing)?|bought|purchase|purchasing|rent(?:ing)?|book(?:ing)?|order(?:ing)?|cost(?:s|ing)?)\b/i.test(question);
 }
 
 /**
@@ -84,7 +87,7 @@ interface AmountCandidate {
     score: number;
 }
 
-const DURATION_AFTER_AMOUNT = /^\s*(?:days?|weeks?|months?|years?|instalments?|installments?|payments?|times?|people|members?)\b/i;
+const DURATION_AFTER_AMOUNT = /^\s*(?:days?|weeks?|months?|years?|january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|instalments?|installments?|payments?|times?|people|members?)\b/i;
 const KNOWN_CURRENCY_SYMBOLS = ['د.إ', 'ر.ع.', 'CA$', 'A$', '£', '$', '€', '¥', '₹', '₦', '₺'];
 
 function hasMismatchedCurrencyMarker(
@@ -100,7 +103,9 @@ function hasMismatchedCurrencyMarker(
     const beforeCode = before.match(/([A-Z]{3})\s*$/i)?.[1]?.toUpperCase();
     const afterCode = after.match(/^([A-Z]{3})\b/i)?.[1]?.toUpperCase();
     const configuredCode = currencyCode.toUpperCase();
-    if ((beforeCode && beforeCode !== configuredCode) || (afterCode && afterCode !== configuredCode)) return true;
+    const knownCodes = new Set(['GBP', 'USD', 'EUR', 'JPY', 'INR', 'AUD', 'CAD', 'NZD', 'NGN', 'AED', 'TRY', 'OMR', 'EGP', 'GMD']);
+    if ((beforeCode && knownCodes.has(beforeCode) && beforeCode !== configuredCode)
+        || (afterCode && knownCodes.has(afterCode) && afterCode !== configuredCode)) return true;
 
     const precedingSymbol = KNOWN_CURRENCY_SYMBOLS.find(symbol => before.endsWith(symbol));
     return Boolean(precedingSymbol && precedingSymbol !== currencySymbol);
@@ -140,6 +145,7 @@ export function extractHypotheticalAmount(
             const amountEnd = match.index + amountOffset + rawAmount.length + (match[2]?.length ?? 0);
             if (parsed !== null
                 && !DURATION_AFTER_AMOUNT.test(question.slice(amountEnd))
+                && !/^-\d{2}-\d{2}/.test(question.slice(amountEnd))
                 && !hasMismatchedCurrencyMarker(question, amountStart, amountEnd, currencySymbol, currencyCode)) {
                 candidates.push({ amount: parsed, index: amountStart, score });
             }
@@ -149,13 +155,13 @@ export function extractHypotheticalAmount(
 
     // Strongest signal: an amount grammatically attached to spending intent.
     collect(new RegExp(
-        String.raw`\b(?:spend(?:ing)?|pay(?:ing)?|budget(?:ing)?|cost(?:s|ing)?)\b(?:\s+me)?\s+(?:about\s+|roughly\s+|up\s+to\s+|for\s+)?(?:(?:${markers})\s*)?${amount}`,
+        String.raw`\b(?:spend(?:ing)?|pay(?:ing)?|paid|budget(?:ing)?|cost(?:s|ing)?)\b(?:\s+me)?\s+(?:about\s+|roughly\s+|up\s+to\s+|for\s+)?(?:(?:${markers})\s*)?${amount}`,
         'gi',
     ), 120);
 
     // Purchase verbs may have an object between the verb and price.
     collect(new RegExp(
-        String.raw`\b(?:buy(?:ing)?|purchase|purchasing|rent(?:ing)?|book(?:ing)?|order(?:ing)?)\b[^.!?\n]{0,60}?(?:(?:for|at|costing)\s+)?(?:(?:${markers})\s*)?${amount}`,
+        String.raw`\b(?:buy(?:ing)?|bought|purchase|purchasing|rent(?:ing)?|book(?:ing)?|order(?:ing)?)\b[^.!?\n]{0,60}?(?:(?:for|at|costing)\s+)?(?:(?:${markers})\s*)?${amount}`,
         'gi',
     ), 110);
 
@@ -185,4 +191,76 @@ export function calculateHypotheticalProjection(
         unfunded_amount: Math.max(0, -walletAfterPurchase),
         obligation_shortfall: Math.max(0, -safeAfterPurchase),
     };
+}
+
+/** Explicit income is hypothetical; never inferred from the salary on file. */
+export function extractHypotheticalIncome(question: string, symbol: string, code: string): number {
+    const marker = [symbol, code].filter(Boolean).map(escapeRegExp).join('|');
+    const pattern = new RegExp(String.raw`\b(?:get(?:\s+paid)?|receive[d]?|earn(?:ed)?|(?:am|was|be)\s+(?:paid|given))\s+(?:an?\s+extra\s+|another\s+|about\s+|an?\s+)?(?:(?:${marker})\s*)?([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*([kK])?`, 'gi');
+    let total = 0;
+    for (const match of question.matchAll(pattern)) {
+        const amount = parseAmount(match[1], match[2]);
+        const start = match.index! + match[0].indexOf(match[1]);
+        if (amount && !DURATION_AFTER_AMOUNT.test(question.slice(start + match[1].length))
+            && !hasMismatchedCurrencyMarker(question, start, start + match[1].length, symbol, code)) total += amount;
+    }
+    return Math.min(total, MAX_HYPOTHETICAL_AMOUNT);
+}
+
+/** Resolve common relative horizons using local calendar dates. */
+export function simulationHorizon(question: string, now = new Date()): { date: Date; label: string } {
+    const date = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    let days = 0;
+    const iso = question.match(/\b(20\d{2})-(\d{2})-(\d{2})\b/);
+    const named = question.match(/\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?:\s+(20\d{2}))?\b/i);
+    if (iso || named) {
+        const month = iso ? Number(iso[2]) - 1 : ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'].indexOf(named![2].slice(0, 3).toLowerCase());
+        const day = Number(iso?.[3] ?? named![1]);
+        let year = Number(iso?.[1] ?? named?.[3] ?? now.getFullYear());
+        let target = new Date(year, month, day);
+        if (named && !named[3] && target < date) target = new Date(++year, month, day);
+        if (target.getMonth() !== month || target.getDate() !== day || target < date) throw new Error('Choose a valid future date for this scenario.');
+        return { date: target, label: `by ${target.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}` };
+    }
+    if (/\b(?:this |the |next )?weekend\b/i.test(question)) {
+        days = (7 - date.getDay()) % 7;
+        if (/\bnext weekend\b/i.test(question) && days < 2) days += 7;
+    } else if (/\btomorrow\b/i.test(question)) days = 1;
+    else if (/\bnext week\b/i.test(question)) days = 7;
+    else if (/\bnext month\b/i.test(question)) {
+        const lastDay = new Date(date.getFullYear(), date.getMonth() + 2, 0).getDate();
+        date.setMonth(date.getMonth() + 1, Math.min(date.getDate(), lastDay));
+    }
+    else {
+        const weekday = question.match(/\b(?:(next|this|on)\s+)?(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i);
+        if (weekday) {
+            const day = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'].indexOf(weekday[2].toLowerCase());
+            days = (day - date.getDay() + 7) % 7;
+            if (weekday[1]?.toLowerCase() === 'next' && days === 0) days = 7;
+        }
+        const normalized = question.replace(/\b(one|two|three|four|a)\b/gi, word => ({ one: '1', two: '2', three: '3', four: '4', a: '1' }[word.toLowerCase()]!));
+        const relative = normalized.match(/\bin\s+(\d+)\s+(days?|weeks?|months?)\b/i);
+        if (relative) days = Math.min(365, Number(relative[1]) * (/week/i.test(relative[2]) ? 7 : /month/i.test(relative[2]) ? 30 : 1));
+    }
+    date.setDate(date.getDate() + days);
+    const today = date.toDateString() === now.toDateString();
+    return { date, label: today ? 'today' : `by ${date.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}` };
+}
+
+const HAS_SCENARIO_DATE = /\b(?:today|tomorrow|weekend|next week|next month|sunday|monday|tuesday|wednesday|thursday|friday|saturday|in \w+ (?:days?|weeks?|months?)|20\d{2}-\d{2}-\d{2}|\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)\b/i;
+
+/** Keep income arriving after the proposed purchase out of its available cash. */
+export function resolveSimulationScenario(question: string, symbol: string, code: string, now = new Date()) {
+    const clauses = question.split(/\b(?:and|then|but)\b/i);
+    const purchaseClause = clauses.find(clause => isHypotheticalSpendQuestion(clause));
+    const horizon = simulationHorizon(purchaseClause && HAS_SCENARIO_DATE.test(purchaseClause) ? purchaseClause : question, now);
+    let incomeBeforeSpend = 0;
+    let incomeAfterSpend = 0;
+    for (const clause of clauses) {
+        const amount = extractHypotheticalIncome(clause, symbol, code);
+        const incomeDate = HAS_SCENARIO_DATE.test(clause) ? simulationHorizon(clause, now).date : horizon.date;
+        if (incomeDate <= horizon.date) incomeBeforeSpend += amount;
+        else incomeAfterSpend += amount;
+    }
+    return { ...horizon, incomeBeforeSpend, incomeAfterSpend };
 }

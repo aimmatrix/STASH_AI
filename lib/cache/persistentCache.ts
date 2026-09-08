@@ -34,6 +34,7 @@ interface StoredEntry<T> {
 }
 
 const memory = new Map<string, CacheEntry<unknown>>();
+let invalidationVersion = 0;
 
 /**
  * Build a namespaced cache key. Callers pass the feature-specific suffix.
@@ -76,9 +77,14 @@ export function setCache<T>(key: string, data: T): void {
  * sync reads succeed. Returns `null` if no disk entry or schema mismatch.
  */
 export async function hydrateCache<T>(key: string): Promise<T | null> {
+    const version = invalidationVersion;
     try {
         const raw = await AsyncStorage.getItem(key);
-        if (!raw) return null;
+        // Network/optimistic writes are authoritative over a pending disk read.
+        const current = memory.get(key) as CacheEntry<T> | undefined;
+        if (current) return current.data;
+        // A logout or rollback while reading must not resurrect removed data.
+        if (version !== invalidationVersion || !raw) return null;
         const parsed = JSON.parse(raw) as StoredEntry<T>;
         if (parsed.v !== SCHEMA_VERSION) {
             await AsyncStorage.removeItem(key).catch(() => {});
@@ -108,6 +114,7 @@ export async function hydrateCacheEntry<T>(key: string, ttlMs: number): Promise<
  * background. Pass e.g. `swr:v1:<userId>:` to wipe a user on logout.
  */
 export async function invalidate(keyPrefix: string): Promise<void> {
+    invalidationVersion += 1;
     for (const k of Array.from(memory.keys())) {
         if (k.startsWith(keyPrefix)) memory.delete(k);
     }
@@ -135,6 +142,7 @@ export function snapshot<T>(key: string): CacheEntry<T> | null {
  */
 export function restore<T>(key: string, entry: CacheEntry<T> | null): void {
     if (entry === null) {
+        invalidationVersion += 1;
         memory.delete(key);
         AsyncStorage.removeItem(key).catch(() => {});
         return;
@@ -153,6 +161,7 @@ export function restore<T>(key: string, entry: CacheEntry<T> | null): void {
  * disk. In production, callers use `invalidate(prefix)` which returns a Promise.
  */
 export function __resetMemoryCacheForTests(): void {
+    invalidationVersion += 1;
     memory.clear();
     AsyncStorage.clear().catch(() => {});
 }

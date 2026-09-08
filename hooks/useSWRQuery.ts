@@ -9,11 +9,11 @@
  *   3. If no cache OR cache is stale, fires the fetcher in the background.
  *   4. On success: cache updated, `data` refreshed, `isRefreshing` false.
  *   5. On error: `data` preserved (last-good behavior), `error` set.
- *   6. `refetch()` always hits the network.
+ *   6. `refetch()` hits the network, sharing an already-running request.
  *
  * `enabled: false` (e.g. logged-out user) parks the hook in an idle state.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     getCache,
     hydrateCacheEntry,
@@ -49,88 +49,95 @@ export function useSWRQuery<TData>({
     fetcher,
     enabled = true,
 }: UseSWRQueryArgs<TData>): UseSWRQueryResult<TData> {
-    const [data, setData] = useState<TData | null>(() => {
-        if (!key || !enabled) return null;
-        const hit = getCache<TData>(key, ttlMs);
-        return hit?.data ?? null;
-    });
-    const [isStale, setIsStale] = useState<boolean>(() => {
-        if (!key || !enabled) return false;
-        const hit = getCache<TData>(key, ttlMs);
-        return hit ? hit.isStale : false;
-    });
-    const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
-    const [error, setError] = useState<string | null>(null);
-
-    // Guard against stale fetches resolving after the key changed.
-    const activeKeyRef = useRef<string | null>(key);
-    activeKeyRef.current = key;
-
+    // A new scope also distinguishes A → B → A and disable → enable, so an
+    // earlier request can never publish into a later visit to the same key.
+    const scope = useMemo(() => ({ key, enabled }), [key, enabled]);
+    const activeScope = useRef<typeof scope | null>(scope);
+    activeScope.current = scope;
+    const [state, setState] = useState<{
+        scope: typeof scope;
+        data: TData | null;
+        isStale: boolean;
+        isRefreshing: boolean;
+        error: string | null;
+    }>(() => ({
+        scope,
+        data: key && enabled ? getCache<TData>(key, ttlMs)?.data ?? null : null,
+        isStale: key && enabled ? getCache<TData>(key, ttlMs)?.isStale ?? false : false,
+        isRefreshing: false,
+        error: null as string | null,
+    }));
+    const lifecycleVersion = useRef(0);
+    const successfulFetches = useRef(0);
     const fetcherRef = useRef(fetcher);
     fetcherRef.current = fetcher;
+    const inFlight = useRef<{ scope: typeof scope; promise: Promise<void> } | null>(null);
 
-    const runFetch = useCallback(
-        async (forKey: string): Promise<void> => {
-            setIsRefreshing(true);
-            setError(null);
-            try {
-                const result = await fetcherRef.current();
-                if (activeKeyRef.current !== forKey) return;
-                setCache<TData>(forKey, result);
-                setData(result);
-                setIsStale(false);
-                setIsRefreshing(false);
-            } catch (err) {
-                if (activeKeyRef.current !== forKey) return;
-                setError(err instanceof Error ? err.message : 'Failed to load');
-                setIsRefreshing(false);
-            }
-        },
-        [],
-    );
+    const runFetch = useCallback((): Promise<void> => {
+        if (!key || !enabled || activeScope.current !== scope) return Promise.resolve();
+        if (inFlight.current?.scope === scope) return inFlight.current.promise;
+        setState(previous => ({ ...previous, isRefreshing: true, error: null }));
+        const currentFetcher = fetcherRef.current;
+        const version = lifecycleVersion.current;
+        const promise = Promise.resolve().then(currentFetcher).then(result => {
+            if (activeScope.current !== scope || lifecycleVersion.current !== version) return;
+            successfulFetches.current += 1;
+            setCache<TData>(key, result);
+            setState({ scope, data: result, isStale: false, isRefreshing: false, error: null });
+        }).catch(err => {
+            if (activeScope.current !== scope || lifecycleVersion.current !== version) return;
+            setState(previous => ({
+                ...previous,
+                isRefreshing: false,
+                error: err instanceof Error ? err.message : 'Failed to load',
+            }));
+        }).finally(() => {
+            if (inFlight.current?.promise === promise) inFlight.current = null;
+        });
+        inFlight.current = { scope, promise };
+        return promise;
+    }, [key, enabled, scope]);
 
     useEffect(() => {
-        if (!key || !enabled) {
-            setData(null);
-            setIsStale(false);
-            setIsRefreshing(false);
-            setError(null);
-            return;
-        }
-
-        const hit = getCache<TData>(key, ttlMs);
-        if (hit) {
-            setData(hit.data);
-            setIsStale(hit.isStale);
-            // Refresh in background if stale; otherwise nothing to do.
-            if (hit.isStale) void runFetch(key);
-            return;
-        }
-
-        // No memory hit. Try AsyncStorage in parallel with a fresh fetch.
+        activeScope.current = scope;
         let cancelled = false;
-        (async () => {
-            const disk = await hydrateCacheEntry<TData>(key, ttlMs);
-            if (cancelled || activeKeyRef.current !== key) return;
-            if (disk) {
-                setData(disk.data);
-                setIsStale(disk.isStale);
+        const hit = key && enabled ? getCache<TData>(key, ttlMs) : null;
+        setState({
+            scope,
+            data: hit?.data ?? null,
+            isStale: hit?.isStale ?? false,
+            isRefreshing: false,
+            error: null,
+        });
+        if (key && enabled) {
+            if (!hit) {
+                const successes = successfulFetches.current;
+                void hydrateCacheEntry<TData>(key, ttlMs).then(disk => {
+                    if (cancelled || activeScope.current !== scope || successfulFetches.current !== successes || !disk) return;
+                    setState(previous => ({ ...previous, data: disk.data, isStale: disk.isStale }));
+                });
             }
-        })();
-
-        void runFetch(key);
-
+            if (!hit || hit.isStale) void runFetch();
+        }
         return () => {
             cancelled = true;
+            lifecycleVersion.current += 1;
+            activeScope.current = null;
+            inFlight.current = null;
         };
-    }, [key, enabled, ttlMs, runFetch]);
+    }, [key, enabled, ttlMs, scope, runFetch]);
 
-    const refetch = useCallback(async (): Promise<void> => {
-        if (!key) return;
-        await runFetch(key);
-    }, [key, runFetch]);
-
-    const isInitialLoading = data === null && isRefreshing;
-
-    return { data, isStale, isRefreshing, isInitialLoading, error, refetch };
+    // Never render another user's or another filter's data, even during the
+    // render before the key-change effect runs.
+    const current = state.scope === scope && enabled && key ? state : null;
+    const data = current?.data ?? null;
+    const isRefreshing = current?.isRefreshing ?? false;
+    return {
+        data,
+        isStale: current?.isStale ?? false,
+        isRefreshing,
+        isInitialLoading: data === null && isRefreshing,
+        error: current?.error ?? null,
+        refetch: runFetch,
+    };
 }

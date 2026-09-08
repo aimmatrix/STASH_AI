@@ -18,6 +18,12 @@ import { Text } from './Text';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
+import {
+    DEBT_KINDS,
+    debtNamePlaceholder,
+    resolveDebtName,
+    type DebtKind,
+} from '../lib/debtKinds';
 
 interface DebtBottomSheetProps {
     onDebtAdded: () => void;
@@ -37,6 +43,7 @@ const PAYOFF_STRATEGIES: Array<{
 
 export const DebtBottomSheet = forwardRef<BottomSheet, DebtBottomSheetProps>(
     function DebtBottomSheet({ onDebtAdded, currencySymbol = '$' }, ref) {
+        const [kind, setKind] = useState<DebtKind>('credit_card');
         const [name, setName] = useState('');
         const [balance, setBalance] = useState('');
         const [interestRate, setInterestRate] = useState('');
@@ -45,7 +52,10 @@ export const DebtBottomSheet = forwardRef<BottomSheet, DebtBottomSheetProps>(
         const [loading, setLoading] = useState(false);
         const { user } = useAuth();
 
+        const isOverdraft = kind === 'overdraft';
+
         const reset = () => {
+            setKind('credit_card');
             setName('');
             setBalance('');
             setInterestRate('');
@@ -59,7 +69,7 @@ export const DebtBottomSheet = forwardRef<BottomSheet, DebtBottomSheetProps>(
                 return;
             }
 
-            const trimmedName = name.trim();
+            const trimmedName = resolveDebtName(kind, name);
             if (!trimmedName) {
                 Alert.alert('Missing name', 'Give this debt a name (e.g. "Barclaycard").');
                 return;
@@ -77,7 +87,11 @@ export const DebtBottomSheet = forwardRef<BottomSheet, DebtBottomSheetProps>(
                 return;
             }
 
-            const minPaymentValue = parseMoneyInput(minimumPayment);
+            // An overdraft has no contractual minimum — leaving it blank is the
+            // normal case, not an error, so an empty field means 0 rather than
+            // an alert the user cannot satisfy.
+            const rawMinPayment = minimumPayment.trim();
+            const minPaymentValue = rawMinPayment ? parseMoneyInput(minimumPayment) : 0;
             if (!Number.isFinite(minPaymentValue) || minPaymentValue < 0) {
                 Alert.alert('Invalid minimum payment', 'Minimum payment must be 0 or greater.');
                 return;
@@ -149,10 +163,42 @@ export const DebtBottomSheet = forwardRef<BottomSheet, DebtBottomSheetProps>(
                     </Text>
 
                     <View style={styles.inputGroup}>
-                        <Text style={styles.label}>Name</Text>
+                        <Text style={styles.label}>What is it?</Text>
+                        <View style={styles.strategyChipRow}>
+                            {DEBT_KINDS.map(item => {
+                                const active = kind === item.value;
+                                return (
+                                    <Pressable
+                                        key={item.value}
+                                        onPress={() => setKind(item.value)}
+                                        style={[
+                                            styles.strategyChip,
+                                            active && styles.strategyChipActive,
+                                        ]}
+                                        accessibilityRole="button"
+                                        accessibilityState={{ selected: active }}
+                                        accessibilityLabel={item.label}
+                                    >
+                                        {active ? <Check size={13} color="#FFFFFF" /> : null}
+                                        <Text
+                                            style={[
+                                                styles.strategyChipText,
+                                                active && styles.strategyChipTextActive,
+                                            ]}
+                                        >
+                                            {item.label}
+                                        </Text>
+                                    </Pressable>
+                                );
+                            })}
+                        </View>
+                    </View>
+
+                    <View style={styles.inputGroup}>
+                        <Text style={styles.label}>{isOverdraft ? 'Bank' : 'Name'}</Text>
                         <BottomSheetTextInput
                             style={styles.input}
-                            placeholder="e.g., Barclaycard, Student loan"
+                            placeholder={debtNamePlaceholder(kind)}
                             placeholderTextColor="#666666"
                             value={name}
                             onChangeText={setName}
@@ -161,7 +207,9 @@ export const DebtBottomSheet = forwardRef<BottomSheet, DebtBottomSheetProps>(
                     </View>
 
                     <View style={styles.inputGroup}>
-                        <Text style={styles.label}>Outstanding balance</Text>
+                        <Text style={styles.label}>
+                            {isOverdraft ? 'Amount overdrawn' : 'Outstanding balance'}
+                        </Text>
                         <View style={styles.inputWithPrefix}>
                             <Text style={styles.prefix}>{currencySymbol}</Text>
                             <BottomSheetTextInput
@@ -174,6 +222,11 @@ export const DebtBottomSheet = forwardRef<BottomSheet, DebtBottomSheetProps>(
                                 returnKeyType="next"
                             />
                         </View>
+                        {isOverdraft ? (
+                            <Text style={styles.helper}>
+                                How far into the overdraft you are right now, not the limit.
+                            </Text>
+                        ) : null}
                     </View>
 
                     <View style={styles.inputGroup}>
@@ -188,15 +241,19 @@ export const DebtBottomSheet = forwardRef<BottomSheet, DebtBottomSheetProps>(
                                 keyboardType="decimal-pad"
                                 returnKeyType="next"
                             />
-                            <Text style={styles.suffix}>% APR</Text>
+                            <Text style={styles.suffix}>{isOverdraft ? '% EAR' : '% APR'}</Text>
                         </View>
                         <Text style={styles.helper}>
-                            Your card or loan statement lists this — often called APR or representative rate.
+                            {isOverdraft
+                                ? 'Student overdrafts are usually 0% while you study. Enter 0 now and update it when interest starts.'
+                                : 'Your card or loan statement lists this — often called APR or representative rate.'}
                         </Text>
                     </View>
 
                     <View style={styles.inputGroup}>
-                        <Text style={styles.label}>Minimum monthly payment</Text>
+                        <Text style={styles.label}>
+                            {isOverdraft ? 'Monthly repayment (optional)' : 'Minimum monthly payment'}
+                        </Text>
                         <View style={styles.inputWithPrefix}>
                             <Text style={styles.prefix}>{currencySymbol}</Text>
                             <BottomSheetTextInput
@@ -211,7 +268,9 @@ export const DebtBottomSheet = forwardRef<BottomSheet, DebtBottomSheetProps>(
                             />
                         </View>
                         <Text style={styles.helper}>
-                            The lowest payment required to stay current. Stash uses this to schedule payoff.
+                            {isOverdraft
+                                ? 'What you plan to pay back each month. Leave blank if you are not sure yet.'
+                                : 'The lowest payment required to stay current. Stash uses this to schedule payoff.'}
                         </Text>
                     </View>
 

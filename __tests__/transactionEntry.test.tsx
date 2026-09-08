@@ -1,0 +1,99 @@
+import React from 'react';
+import { act, fireEvent, render } from '@testing-library/react-native';
+
+const mockEnqueue = jest.fn().mockResolvedValue(undefined);
+const mockGetUser = jest.fn();
+const mockRefreshPending = jest.fn().mockResolvedValue(undefined);
+const mockNotify = jest.fn().mockResolvedValue(undefined);
+let mockOnline = false;
+const mockBillingUpdate = jest.fn().mockResolvedValue(undefined);
+const mockInsert = jest.fn(() => ({ select: () => ({ single: async () => ({ data: { id: 'saved' }, error: null }) }) }));
+const mockRpc = jest.fn().mockResolvedValue({ error: null });
+
+jest.mock('@gorhom/bottom-sheet', () => {
+    const React = require('react');
+    const { View, ScrollView } = require('react-native');
+    return {
+        __esModule: true,
+        default: React.forwardRef(({ children, footerComponent: Footer }: any, ref: any) => (
+            <View>{children}{Footer ? <Footer /> : null}</View>
+        )),
+        BottomSheetScrollView: ScrollView,
+        BottomSheetFooter: View,
+    };
+});
+jest.mock('../components/BottomSheetTextInput', () => ({ BottomSheetTextInput: require('react-native').TextInput }));
+jest.mock('../components/Text', () => ({ Text: require('react-native').Text }));
+jest.mock('../components/Pressable', () => ({ Pressable: require('react-native').Pressable }));
+jest.mock('../components/FeatureNudgeCard', () => ({ FeatureNudgeCard: () => null }));
+jest.mock('../components/SiriShortcutSetupSheet', () => ({ SiriShortcutSetupSheet: () => null }));
+jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn() }) }));
+jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 20 }) }));
+jest.mock('expo-haptics', () => ({ notificationAsync: (...args: any[]) => mockNotify(...args), NotificationFeedbackType: { Success: 'success' } }));
+jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'user-1' } }) }));
+jest.mock('../context/NetworkContext', () => ({ useNetwork: () => ({ isOnline: mockOnline, refreshPendingCount: mockRefreshPending }) }));
+jest.mock('../hooks/useFeatureNudge', () => ({ useFeatureNudge: () => ({ visible: false }) }));
+jest.mock('../lib/accountOptions', () => ({ fetchBankAccountOptions: jest.fn().mockResolvedValue([]), accountDisplayLabel: jest.fn() }));
+jest.mock('../lib/subscriptionDetector', () => ({ confirmSubscription: jest.fn() }));
+jest.mock('../lib/subscriptionBilling', () => ({ advanceSubscriptionIfMatch: (...args: any[]) => mockBillingUpdate(...args) }));
+jest.mock('../lib/supabase', () => ({ supabase: { auth: { getUser: (...args: any[]) => mockGetUser(...args) }, from: () => ({ insert: mockInsert }), rpc: (...args: any[]) => mockRpc(...args) } }));
+jest.mock('../lib/wallet', () => ({ getManualWalletBalance: jest.fn().mockResolvedValue(100) }));
+jest.mock('../lib/offlineQueue', () => ({ enqueue: (...args: any[]) => mockEnqueue(...args) }));
+jest.mock('../lib/solonTrigger', () => ({ evaluateTransactionForSolon: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('../lib/analytics', () => ({ Analytics: { transactionLogged: jest.fn() }, markActivatedOnce: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('../lib/loggingStreak', () => ({ bumpLoggingStreak: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('../lib/referral', () => ({ redeemPendingReferral: jest.fn() }));
+jest.mock('../lib/roundupSweep', () => ({ maybeSweepRoundup: jest.fn() }));
+jest.mock('../lib/walletName', () => ({ getWalletDisplayName: () => 'Wallet', useWalletDisplayName: jest.fn() }));
+jest.mock('react-native-get-random-values', () => ({}));
+jest.mock('uuid', () => ({ v4: () => 'test-expense-id' }));
+
+import { TransactionBottomSheet } from '../components/TransactionBottomSheet';
+
+describe('expense entry', () => {
+    beforeEach(() => { jest.clearAllMocks(); mockOnline = false; mockGetUser.mockResolvedValue({ data: { user: { id: 'user-1' } } }); });
+
+    it('enables the visible save action only when amount and name are entered', async () => {
+        const screen = render(<TransactionBottomSheet onTransactionAdded={jest.fn()} />);
+        await act(async () => {});
+        const save = () => screen.getByRole('button', { name: 'Save expense offline' });
+        expect(save().props.accessibilityState.disabled).toBe(true);
+        fireEvent.changeText(screen.getByLabelText('Expense amount'), '12,50');
+        expect(save().props.accessibilityState.disabled).toBe(true);
+        fireEvent.changeText(screen.getByLabelText('Expense name'), 'Lunch');
+        expect(save().props.accessibilityState.disabled).toBe(false);
+    });
+
+    it('finishes an online expense while subscription bookkeeping is pending', async () => {
+        mockOnline = true;
+        mockBillingUpdate.mockReturnValueOnce(new Promise(() => {}));
+        const added = jest.fn();
+        const screen = render(<TransactionBottomSheet onTransactionAdded={added} />);
+        await act(async () => {});
+        fireEvent.changeText(screen.getByLabelText('Expense amount'), '12.50');
+        fireEvent.changeText(screen.getByLabelText('Expense name'), 'Lunch');
+        await act(async () => { fireEvent.press(screen.getByRole('button', { name: 'Save expense' })); });
+        expect(mockGetUser).toHaveBeenCalledTimes(1);
+        expect(mockInsert).toHaveBeenCalledTimes(1);
+        expect(mockRpc).toHaveBeenCalledWith('adjust_wallet_balance', { p_user_id: 'user-1', p_delta: -12.5 });
+        expect(mockBillingUpdate).toHaveBeenCalledWith('user-1', 'Lunch');
+        expect(added).toHaveBeenCalledTimes(1);
+    });
+
+    it('saves offline without a network auth call, even if haptics fail', async () => {
+        mockNotify.mockRejectedValueOnce(new Error('Haptics unavailable'));
+        const added = jest.fn();
+        const screen = render(<TransactionBottomSheet onTransactionAdded={added} />);
+        await act(async () => {});
+        fireEvent.changeText(screen.getByLabelText('Expense amount'), '12,50');
+        fireEvent.changeText(screen.getByLabelText('Expense name'), 'Lunch');
+        await act(async () => {
+            fireEvent.press(screen.getByRole('button', { name: 'Save expense offline' }));
+        });
+        expect(mockGetUser).not.toHaveBeenCalled();
+        expect(mockEnqueue).toHaveBeenCalledTimes(1);
+        expect(mockEnqueue).toHaveBeenCalledWith(expect.objectContaining({ user_id: 'user-1', merchant: 'Lunch', amount: -12.5 }));
+        expect(added).toHaveBeenCalledTimes(1);
+        expect(screen.getByLabelText('Expense amount').props.value).toBe('');
+    });
+});

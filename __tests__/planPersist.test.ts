@@ -9,24 +9,35 @@
 
 const inserted: Record<string, unknown>[] = [];
 const updated: Record<string, unknown>[] = [];
+const mockState = { paymentFailure: false, readFailure: false, completed: false, savedPayments: [] as Record<string, unknown>[] };
 
 jest.mock('../lib/supabase', () => {
     const chain = (table: string): Record<string, unknown> => {
         const builder: Record<string, unknown> = {
             select: () => builder,
             eq: () => builder,
-            limit: async () => ({ data: [], error: null }),
-            single: async () => ({ data: null, error: null }),
-            upsert: async () => ({ error: null }),
+            like: () => builder,
+            in: () => builder,
+            delete: () => builder,
+            limit: async () => ({ data: [], error: mockState.readFailure ? new Error('offline') : null }),
+            maybeSingle: async () => ({ data: { has_completed_onboarding: mockState.completed }, error: mockState.readFailure ? new Error('offline') : null }),
+            upsert: async (rows: unknown) => {
+                if (table === 'planned_cashflows') {
+                    if (mockState.paymentFailure) return { error: new Error('payment write failed') };
+                    mockState.savedPayments = rows as Record<string, unknown>[];
+                }
+                return { error: null };
+            },
             insert: async (row: Record<string, unknown>) => {
                 inserted.push({ table, ...row });
                 return { error: null };
             },
             update: (row: Record<string, unknown>) => {
                 updated.push({ table, ...row });
-                return { eq: async () => ({ error: null }) };
+                if (row.has_completed_onboarding) mockState.completed = true;
+                return builder;
             },
-            then: undefined,
+            then: (resolve: (v: unknown) => void) => resolve({ data: [], error: null }),
         };
         return builder;
     };
@@ -59,6 +70,10 @@ const draftWith = (balanceText: string): PlanDraft => ({
 beforeEach(() => {
     inserted.length = 0;
     updated.length = 0;
+    mockState.paymentFailure = false;
+    mockState.readFailure = false;
+    mockState.completed = false;
+    mockState.savedPayments = [];
 });
 
 describe('savePlan balance parsing', () => {
@@ -69,11 +84,11 @@ describe('savePlan balance parsing', () => {
         expect(updated[0]).toMatchObject({ table: 'profiles', manual_wallet_balance: 1234.56 });
     });
 
-    it('treats an empty balance as 0 and writes no starting-balance row', async () => {
-        await savePlan('user-1', draftWith(''), { today: TODAY });
+    it('rejects a missing balance instead of inventing zero', async () => {
+        await expect(savePlan('user-1', draftWith(''), { today: TODAY })).rejects.toThrow('plan_save_failed');
 
         expect(inserted).toHaveLength(0);
-        expect(updated[0]).toMatchObject({ manual_wallet_balance: 0 });
+        expect(updated).toHaveLength(0);
     });
 
     it('refuses a corrupt balance rather than seeding a guess', async () => {
@@ -82,4 +97,58 @@ describe('savePlan balance parsing', () => {
         expect(inserted).toHaveLength(0);
         expect(updated).toHaveLength(0);
     });
+});
+
+const rentDraft = (): PlanDraft => ({ ...draftWith('1200'), paymentsMode: 'added', payments: [
+    { id: 'rent-1', name: 'Rent', amount: 600, due: '2026-09-15', kind: 'rent', source: 'manual' },
+    { id: 'rent-2', name: 'Rent', amount: 300, due: '2026-10-01', kind: 'rent', source: 'manual' },
+] });
+
+test('payment failure leaves onboarding incomplete and retry saves both dated rent instalments', async () => {
+    mockState.paymentFailure = true;
+    await expect(savePlan('user-1', rentDraft(), { today: TODAY })).rejects.toThrow();
+    expect(mockState.completed).toBe(false);
+    mockState.paymentFailure = false;
+    await savePlan('user-1', rentDraft(), { today: TODAY });
+    expect(mockState.completed).toBe(true);
+    expect(mockState.savedPayments).toHaveLength(2);
+    expect(mockState.savedPayments[0]).toMatchObject({ origin_key: 'weekly-plan:rent-1', due_date: '2026-09-15', source: 'rent' });
+    expect(mockState.savedPayments[1]).toMatchObject({ origin_key: 'weekly-plan:rent-2', due_date: '2026-10-01' });
+    expect(inserted.every(row => row.table === 'transactions')).toBe(true);
+});
+
+test('an unreadable profile fails before any writes', async () => {
+    mockState.readFailure = true;
+    await expect(savePlan('user-1', rentDraft(), { today: TODAY })).rejects.toThrow();
+    expect(inserted).toHaveLength(0);
+    expect(updated).toHaveLength(0);
+});
+
+test('skipped payments are not silently persisted as commitments', async () => {
+    await savePlan('user-1', { ...rentDraft(), paymentsMode: 'later' }, { today: TODAY });
+    expect(mockState.savedPayments).toHaveLength(0);
+});
+
+test('expired dates fail before writes', async () => {
+    await expect(savePlan('user-1', { ...rentDraft(), endDate: TODAY }, { today: TODAY })).rejects.toThrow();
+    expect(inserted).toHaveLength(0);
+});
+
+test('zero is a valid explicit balance', async () => {
+    await savePlan('user-1', draftWith('0'), { today: TODAY });
+    expect(inserted).toHaveLength(0);
+    expect(updated[0]).toMatchObject({ manual_wallet_balance: 0 });
+});
+
+test('a negative balance preserves the signed starting ledger entry', async () => {
+    await savePlan('user-1', draftWith('-50'), { today: TODAY });
+    expect(inserted[0]).toMatchObject({ amount: -50, type: 'expense' });
+    expect(updated[0]).toMatchObject({ manual_wallet_balance: -50 });
+});
+
+test('an existing completed account is untouched and does not claim to save this draft', async () => {
+    mockState.completed = true;
+    expect(await savePlan('user-1', rentDraft(), { today: TODAY })).toBe(false);
+    expect(inserted).toHaveLength(0);
+    expect(updated).toHaveLength(0);
 });

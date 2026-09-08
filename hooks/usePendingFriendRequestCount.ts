@@ -6,6 +6,7 @@
 // request lands, without the user needing to open the Friends tab.
 
 import { useCallback, useEffect, useState } from 'react';
+import { AppState } from 'react-native';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
 
@@ -46,11 +47,18 @@ export function usePendingFriendRequestCount() {
                     void refresh();
                 },
             )
-            .subscribe();
+            .subscribe((status) => { if (status === 'SUBSCRIBED') void refresh(); });
         return () => {
             void supabase.removeChannel(channel);
         };
     }, [user?.id, refresh]);
+
+    useEffect(() => {
+        const subscription = AppState.addEventListener('change', state => {
+            if (state === 'active') void refresh();
+        });
+        return () => subscription.remove();
+    }, [refresh]);
 
     return { count, refresh };
 }

@@ -15,7 +15,7 @@ import { Dimensions, FlatList, StyleSheet, View } from 'react-native';
 import { Text } from './Text';
 import { Pressable } from './Pressable';
 import { ScoreRing } from './ScoreRing';
-import { resolveInsightAction } from '../lib/insightActions';
+import { buildInsightDiscussion, resolveInsightAction } from '../lib/insightActions';
 import { useInsightAction } from '../hooks/useInsightAction';
 import { translateUiString } from '../lib/i18n/translationStore';
 import type { AIAudit, AIInsight, InsightSeverity } from '../lib/gemini_v2';
@@ -144,7 +144,7 @@ function AIAuditCarousel({ audit, audits }: AIAuditCarouselProps) {
     const handleAction = useCallback(
         (item: AIInsight) => {
             const action = resolveInsightAction(item);
-            dispatch(action, 'audit_insight');
+            dispatch(action.type === 'ask_atlas' ? { ...action, askSeed: buildInsightDiscussion(item, action.askSeed ?? action.label) } : action, 'audit_insight');
         },
         [dispatch],
     );

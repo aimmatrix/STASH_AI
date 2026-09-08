@@ -274,12 +274,12 @@ export function PaymentsScreen({
                             style={styles.quietButton}
                         />
                     ) : null}
-                    <PlanButton
+                    {payments.length === 0 ? <PlanButton
                         title="I'll add these later"
                         onPress={onAddLater}
                         variant="quiet"
                         style={styles.quietButton}
-                    />
+                    /> : null}
                 </View>
             </PlanFooter>
         </View>

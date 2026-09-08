@@ -18,7 +18,7 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import type { DateMode } from '../../components/onboarding/plan/types';
+import type { DateMode, PaymentsMode } from '../../components/onboarding/plan/types';
 
 export const PLAN_HOME_KEY = 'plan_home_v1';
 
@@ -35,6 +35,7 @@ export interface PlanHomeMarker {
      * this field existed.
      */
     userId: string;
+    paymentsMode?: PaymentsMode;
     /** ISO YYYY-MM-DD the money has to reach. */
     endDate: string;
     /** How that date was chosen — 'target' is the "I'm not sure" 28 days. */
@@ -60,6 +61,7 @@ export async function readPlanHome(): Promise<PlanHomeMarker | null> {
         if (!parsed || typeof parsed.endDate !== 'string' || parsed.endDate === '') return null;
         if (parsed.dateMode !== 'date' && parsed.dateMode !== 'target') return null;
         return {
+            paymentsMode: ['added', 'none', 'later'].includes(parsed.paymentsMode ?? '') ? parsed.paymentsMode : undefined,
             userId: typeof parsed.userId === 'string' ? parsed.userId : '',
             endDate: parsed.endDate,
             dateMode: parsed.dateMode,

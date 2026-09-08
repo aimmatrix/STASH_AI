@@ -182,6 +182,7 @@ export interface SafeToSpendPage {
 
 interface BalanceHeaderProps {
     safeToSpend: number;
+    allowanceUnavailable?: boolean;
     walletBalance: number;
     walletName?: string;
     /** Shown in the muted "Total Balance" row — defaults to walletBalance */
@@ -223,6 +224,7 @@ interface BalanceHeaderProps {
 
 const BalanceHeaderImpl = ({
     safeToSpend,
+    allowanceUnavailable = false,
     walletBalance,
     walletName = 'Wallet',
     heroBalanceAmount,
@@ -247,7 +249,7 @@ const BalanceHeaderImpl = ({
     const [pageIdx, setPageIdx] = useState(0);
     const scrollRef = useRef<ScrollView | null>(null);
 
-    const pagerActive = safeToSpendPages != null && safeToSpendPages.length > 1;
+    const pagerActive = !allowanceUnavailable && safeToSpendPages != null && safeToSpendPages.length > 1;
     const pages = pagerActive ? safeToSpendPages : null;
 
     useEffect(() => {
@@ -416,6 +418,7 @@ const BalanceHeaderImpl = ({
     // it hidden: their per-day spread is a different envelope.
     const onEnvelopePage = !pagerActive || current?.kind === 'total';
     const showAdjustedNote =
+        !allowanceUnavailable &&
         !isBalanceHidden &&
         onEnvelopePage &&
         safeToSpend <= 0 &&
@@ -495,7 +498,12 @@ const BalanceHeaderImpl = ({
                 </View>
             </View>
 
-            {pagerActive && pages ? (
+            {allowanceUnavailable ? (
+                <SafeToSpendRing progress={0} tone="zero" ringRef={ringRef}>
+                    <Text style={styles.ringCaption} accessibilityRole="alert">Allowance unavailable</Text>
+                    <Text style={styles.ringCaption}>Pull down to retry</Text>
+                </SafeToSpendRing>
+            ) : pagerActive && pages ? (
                 <>
                     <SafeToSpendRing progress={ringProgress} tone={ringTone} solidColor={ringSolid} ringRef={ringRef}>
                         <ScrollView
@@ -665,7 +673,7 @@ const BalanceHeaderImpl = ({
                 </Animated.Text>
             ) : null}
 
-            {isStretchMode && (
+            {isStretchMode && !allowanceUnavailable && (
                 <Text style={styles.stretchSubtitle}>
                     {translateUiString('Spend this much today so the rest lasts {days} days.')
                         .replace('{days}', String(stretchHorizonDays))}
@@ -682,7 +690,7 @@ const BalanceHeaderImpl = ({
                 // TYPEFACE — mono-bold at the SAME tint as the prose — never by
                 // colour, per components/chat/chatTokens.ts. Mirrors the shipped
                 // progressLabel/progressFigure pair in chat/ChatHeader.tsx:184.
-                if (isBalanceHidden || isStretchMode) return null;
+                if (allowanceUnavailable || isBalanceHidden || isStretchMode) return null;
                 // ANY account page, not just credit cards: the reserve comes off
                 // the budget envelope, not off one account's balance-over-days
                 // figure, and an account page already renders its own centred

@@ -219,3 +219,10 @@ function isBehindEventPace(input: EventPaceInput, now: Date): boolean {
     const expectedFraction = Math.min(1, elapsed / (end - start));
     return current < target * expectedFraction * 0.98;
 }
+
+/** Past targets leave active planning, but their money/history remain recoverable. */
+export function isGoalPastDue(goal: { target_date?: string | null; target_amount: number; current_amount: number }, now = new Date()): boolean {
+    if (!goal.target_date || goal.current_amount >= goal.target_amount) return false;
+    const due = parseLocalDate(goal.target_date);
+    return Number.isFinite(due.getTime()) && due < new Date(now.getFullYear(), now.getMonth(), now.getDate());
+}

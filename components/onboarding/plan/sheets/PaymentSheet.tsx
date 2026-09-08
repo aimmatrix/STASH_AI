@@ -83,8 +83,8 @@ export function PaymentSheet({
     }, [visible, editing, today]);
 
     const parsedAmount = parseMoneyInput(amount);
-    const nameMissing = !name.trim();
-    const amountMissing = Number.isNaN(parsedAmount) || parsedAmount <= 0;
+    const nameMissing = !name.trim() || name.trim().length > 120;
+    const amountMissing = !Number.isFinite(parsedAmount) || parsedAmount <= 0 || parsedAmount > 10000000;
     const dueMissing = !due;
 
     // "Add a name, an amount and a due date to save this payment."
@@ -135,6 +135,7 @@ export function PaymentSheet({
                     <View style={[p.field, tried && nameMissing && p.fieldError]}>
                         <TextInput
                             style={[p.fieldInput, styles.nameInput]}
+                            maxLength={120}
                             value={name}
                             onChangeText={setName}
                             placeholder="Rent"

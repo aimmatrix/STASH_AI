@@ -1,3 +1,5 @@
+import { restoreLoggingReminder } from '../../lib/loggingReminder';
+import { isGoalPastDue } from '../../lib/goalDeadlines';
 import type { RunwayState } from '../../lib/runway';
 import { withDeadline } from '../../lib/withDeadline';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -26,9 +28,8 @@ import { AddCashModal } from '../../components/AddCashModal';
 import { useDashboardLayout } from '../../hooks/useDashboardLayout';
 import { useFeatureNudge } from '../../hooks/useFeatureNudge';
 import { NUDGE_KEYS } from '../../lib/featureNudges';
-import { getWidgetMeta } from '../../lib/dashboardWidgets';
+import { AUTOMATIC_WIDGET_IDS, getWidgetMeta } from '../../lib/dashboardWidgets';
 import type { DashboardWidgetId } from '../../lib/dashboardWidgets';
-import { hasRetiredFirstWins } from '../../lib/firstWins';
 import { hasStringKey, type StringKey } from '../../constants/i18n/strings';
 import { DashboardEditRow } from '../../components/DashboardEditRow';
 // NOTE (bug-244): a single GestureHandlerRootView already wraps the whole app
@@ -662,29 +663,8 @@ export default function DashboardScreen() {
     [coachSteps, whisperHidden],
   );
 
-  // First wins is PROMOTED to the head of the stack while the checklist is
-  // alive, then the user's own order resumes (tutorial redesign, artboard 7).
-  // At its canonical registry position the card lands ~1000px down the page, so
-  // a first-run user never sees the checklist without scrolling — which is the
-  // one thing the card exists to prevent. Defaults to "retired" so a slow read
-  // can never flash the card into the top slot and then yank it away.
-  const [firstWinsRetired, setFirstWinsRetired] = useState(true);
-  useEffect(() => {
-    const uid = user?.id;
-    if (!uid) { setFirstWinsRetired(true); return; }
-    let cancelled = false;
-    hasRetiredFirstWins(uid)
-      .then((retired) => { if (!cancelled) setFirstWinsRetired(retired); })
-      .catch(() => { /* leave it un-promoted rather than guess */ });
-    return () => { cancelled = true; };
-  }, [user?.id]);
-  // Non-edit stack only. Edit mode must always show the user's TRUE order, or
-  // drag-reorder would write back a position the user never chose.
-  const displayOrder = useMemo(() => {
-    const order = dashboardLayout.visibleOrder;
-    if (firstWinsRetired || !order.includes('firstWins')) return order;
-    return ['firstWins' as DashboardWidgetId, ...order.filter((id) => id !== 'firstWins')];
-  }, [dashboardLayout.visibleOrder, firstWinsRetired]);
+  // Automatic prompts have their own contextual slot; Edit only orders widgets.
+  const displayOrder = dashboardLayout.visibleOrder;
   // Pro state for edit-mode ghost widgets: a hidden Pro-gated widget shows a
   // lock badge (→ paywall) instead of a "+" add badge for free users, mirroring
   // DashboardCustomizeModal's gating.
@@ -1722,6 +1702,10 @@ export default function DashboardScreen() {
       void fetchPendingReviewCount();
     });
   }, [subscribeTransactionChanges, fetchPendingReviewCount]);
+  useFocusEffect(useCallback(() => {
+    if (user?.id) void restoreLoggingReminder(user.id).catch(() => {});
+  }, [user?.id]));
+
   useFocusEffect(useCallback(() => { Analytics.dashboardViewed(); }, []));
   // Trigger a TL sync on dashboard focus, throttled to once per 5 minutes.
   // The hourly cron is the safety net; this catches the "just opened the app
@@ -2012,7 +1996,7 @@ export default function DashboardScreen() {
   // "Top goal" star still wins, then the nearest deadline (pickSpareMoneyGoal),
   // then highest progress as the final tiebreak.
   const topGoal = useMemo(() => {
-    const incompleteGoals = goals.filter(g => g.percentage < 100);
+    const incompleteGoals = goals.filter(g => g.percentage < 100 && !isGoalPastDue(g));
     if (incompleteGoals.length === 0) return null;
 
     const bestBand = incompleteGoals.reduce<GoalPriority>(
@@ -2166,10 +2150,9 @@ export default function DashboardScreen() {
     router.push('/money-personality' as Href);
   }, [router]);
   const handleOpenHabitDetail = useCallback(() => {
-    if (!isFeatureInNav('moneyPersonality')) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    router.push('/money-personality' as Href);
-  }, [router]);
+    setBudgetModalVisible(true);
+  }, []);
   const handleReviewTransactionsPress = useCallback(() => setShowSwipeQueue(true), []);
   const handleWhisperWeeklyRecap = useCallback(() => openWeeklyRecap(), [openWeeklyRecap]);
   const handleRecalibrateEditBudget = useCallback(() => {
@@ -2645,7 +2628,7 @@ export default function DashboardScreen() {
         // Renders its own empty state (the setup entry point), so it always
         // mounts — the widget itself decides between "start one" and the live
         // daily number.
-        return user ? <RunwayWidget userId={user.id} onStateChange={setRunwaySnapshot} /> : null;
+        return user ? <RunwayWidget userId={user.id} onStateChange={setRunwaySnapshot} refreshToken={data} refreshing={refreshing} compact /> : null;
 
       case 'getMoney':
         // Self-hides for salaried/'unset' users and once dismissed — always
@@ -2725,6 +2708,9 @@ export default function DashboardScreen() {
         return (
           <HabitChangeCard
             onOpenDetail={handleOpenHabitDetail}
+            availablePerDay={runwayUnavailable ? undefined : heroSafeToSpend}
+            daysRemaining={activeRunwayState?.daysLeft ?? d.payCycleDaysRemaining ?? 30}
+            currencyCode={currencyCode}
           />
         );
 
@@ -2944,6 +2930,7 @@ export default function DashboardScreen() {
             <View ref={heroRef} collapsable={false} style={styles.hero}>
               {/* New Balance Header implementation */}
               <BalanceHeader
+                allowanceUnavailable={runwayUnavailable}
                 ringRef={ringRef}
                 safeToSpend={heroSafeToSpend}
                 walletBalance={data.walletBalance}
@@ -3027,7 +3014,7 @@ export default function DashboardScreen() {
                 which is what keeps it out of the order/hidden sets and drops it
                 from already-saved layouts.) The widget self-gates its own body:
                 no runway yet => the empty-state card that starts one. */}
-            {user ? <RunwayWidget userId={user.id} onStateChange={setRunwaySnapshot} /> : null}
+            {user ? <RunwayWidget userId={user.id} onStateChange={setRunwaySnapshot} refreshToken={data} refreshing={refreshing} compact /> : null}
 
             {/* Retention: the same number, on the Home Screen. Dismissable,
                 iOS 17+ only (the widget extension's floor), self-gating. */}
@@ -3044,6 +3031,7 @@ export default function DashboardScreen() {
               contentContainerStyle={styles.heroLinkRow}
             >
               {([
+                ['/(tabs)/audit', 'Spending review & swaps'],
                 ['/money-plan', 'Money dates'],
                 ['/split-bill', 'Split with housemates'],
                 ['/student-support', 'Student support'],
@@ -3062,6 +3050,8 @@ export default function DashboardScreen() {
                 </Pressable>
               ))}
             </ScrollView>
+
+            {!editMode && AUTOMATIC_WIDGET_IDS.map(id => <View key={id}>{renderDashboardWidget(id)}</View>)}
 
             {/* "Did you know?" one-shot hint (U1) — points at the edit-mode
                 flow below. Hidden while already editing so it never overlaps

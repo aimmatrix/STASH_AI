@@ -6,8 +6,12 @@
 // Renders nothing for free users or when there's no un-engaged drift.
 // Tapping opens the full profile; dismissing marks it dismissed.
 
-import React, { useEffect, useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useRouter, useFocusEffect } from 'expo-router';
+import { useAuth } from '../context/AuthContext';
+import { formatMoneyAnyCurrency } from '../constants/Currencies';
+import React, { useCallback, useState } from 'react';
+import { Alert, StyleSheet, View } from 'react-native';
 import { TrendingUp, X } from 'lucide-react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
@@ -18,6 +22,9 @@ import { translateUiString } from '../lib/i18n/translationStore';
 
 interface Props {
     onOpenDetail?: () => void;
+    availablePerDay?: number;
+    daysRemaining?: number;
+    currencyCode?: string;
 }
 
 function fill(template: string, vars: Record<string, string>): string {
@@ -27,16 +34,17 @@ function fill(template: string, vars: Record<string, string>): string {
     );
 }
 
-export const HabitChangeCard = React.memo(function HabitChangeCard({ onOpenDetail }: Props) {
+export const HabitChangeCard = React.memo(function HabitChangeCard({ onOpenDetail, availablePerDay = Infinity, daysRemaining = 30, currencyCode = 'GBP' }: Props) {
+    const router = useRouter();
+    const { user } = useAuth();
     const { viewerIsPro } = useProStatus();
     const [drift, setDrift] = useState<DriftEvent | null>(null);
-    const mounted = useRef(true);
 
-    useEffect(() => {
-        mounted.current = true;
-        if (!viewerIsPro) return () => { mounted.current = false; };
-        fetchPersonalityDrift().then((list) => {
-            if (!mounted.current || !list) return;
+    useFocusEffect(useCallback(() => {
+        let active = true;
+        if (!viewerIsPro) return () => { active = false; };
+        fetchPersonalityDrift().then(async (list) => {
+            if (!active || !list) return;
             // Highest-severity un-engaged UP-drift. Prefer 'high' over 'watch'
             // so a noisy 30% wobble doesn't hide a real 60% food spike.
             const top = list.find(
@@ -49,6 +57,18 @@ export const HabitChangeCard = React.memo(function HabitChangeCard({ onOpenDetai
                     && (d.status === 'new' || d.status === 'notified'),
             ) ?? null;
             setDrift(top);
+            const extra = top ? Math.max(0, top.projected_monthly - top.baseline_monthly) : 0;
+            if (top?.severity === 'high' && extra > Math.max(0, availablePerDay) * Math.max(1, daysRemaining) && user) {
+                const key = `habit-impact-shown:${user.id}:${top.id}`;
+                const seen = await AsyncStorage.getItem(key);
+                if (!seen && active) {
+                    await AsyncStorage.setItem(key, '1');
+                    if (!active) return;
+                    Alert.alert(`${top.category} could squeeze your plan`,
+                        `At this pace, ${top.category} is projected to cost ${formatMoneyAnyCurrency(extra, currencyCode)} more than usual this month. That could use up the room left in your plan. Review your budget or discuss a manageable change before it affects essentials.`,
+                        [{ text: 'Later', style: 'cancel' }, { text: 'Review budget', onPress: onOpenDetail }, { text: 'Discuss with Atlas', onPress: () => router.push({ pathname: '/assistant/atlas', params: { ask: `My ${top.category} spending is projected to be ${formatMoneyAnyCurrency(extra, currencyCode)} above my usual month. Explain the impact on my bills, daily allowance and goals, and suggest one achievable change. Ask about any missing context before recommending budget changes.` } } as never) }]);
+                }
+            }
             if (top) {
                 Analytics.habitChangeShown({
                     category: top.category,
@@ -57,9 +77,9 @@ export const HabitChangeCard = React.memo(function HabitChangeCard({ onOpenDetai
                     pct_change: top.pct_change,
                 });
             }
-        });
-        return () => { mounted.current = false; };
-    }, [viewerIsPro]);
+        }).catch(() => {});
+        return () => { active = false; };
+    }, [viewerIsPro, availablePerDay, daysRemaining, currencyCode, user, onOpenDetail, router]));
 
     if (!viewerIsPro || !drift) return null;
 
@@ -67,7 +87,7 @@ export const HabitChangeCard = React.memo(function HabitChangeCard({ onOpenDetai
     const tint = '#111827';
     const border = '#1F2937';
     const kicker = fill('{category} is up', { '{category}': drift.category });
-    const hint = translateUiString('See what to cut');
+    const hint = translateUiString('Review my budget');
 
     const handlePress = () => {
         Analytics.habitChangeExplored({ category: drift.category, severity: drift.severity });
