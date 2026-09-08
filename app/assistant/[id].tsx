@@ -401,6 +401,7 @@ function checkinMoney(amount: number, currencyCode: string): string {
 
 interface FinancialContext {
     spendingReview?: SpendingReview;
+    spendingReviewThreeMonths?: SpendingReview;
     hasActiveRunway?: boolean;
     walletBalance: number;
     safeToSpend: number;
@@ -1004,6 +1005,7 @@ export default function Chat() {
                 try {
                     const historyStart = new Date();
                     historyStart.setMonth(historyStart.getMonth() - 2, 1);
+                    historyStart.setHours(0, 0, 0, 0);
                     const enrichment = Promise.all([
                         fetchCashflowForChatContext(user.id),
                         fetchNetWorthForChatContext(user.id),
@@ -1535,6 +1537,7 @@ export default function Chat() {
                     );
 
                     setContext({
+                        spendingReviewThreeMonths: historyResult.error ? undefined : buildSpendingReview(historyTx ?? [], profile?.currency_code ?? 'USD', now, 3),
                         spendingReview: historyResult.error ? undefined : buildSpendingReview(historyTx ?? [], profile?.currency_code ?? 'USD', now),
                         hasActiveRunway: !!activeRunway,
                         walletBalance,
@@ -2265,6 +2268,7 @@ export default function Chat() {
                         debit_cards: context!.debitCards,
                         category_spending_history: context!.categorySpendingHistory,
                         spending_review: context!.spendingReview,
+                        spending_review_three_months: context!.spendingReviewThreeMonths,
                         merchant_averages: context!.merchantAverages,
                     },
                     userMessage,
