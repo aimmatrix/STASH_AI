@@ -8,12 +8,14 @@
 
 import { winbackSigningPayload } from './winbackCopy.ts';
 
-export async function signWinbackToken(userId: string, secret: string): Promise<string> {
+const TOKEN_LIFETIME_SECONDS = 30 * 24 * 60 * 60;
+
+async function signature(userId: string, secret: string, touchKey: string, expires: number): Promise<string> {
     const enc = new TextEncoder();
     const key = await crypto.subtle.importKey(
         'raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'],
     );
-    const sig = await crypto.subtle.sign('HMAC', key, enc.encode(winbackSigningPayload(userId)));
+    const sig = await crypto.subtle.sign('HMAC', key, enc.encode(`${winbackSigningPayload(userId)}:${touchKey}:${expires}`));
     return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
@@ -25,13 +27,19 @@ export function timingSafeEqualHex(a: string, b: string): boolean {
     return diff === 0;
 }
 
-export async function verifyWinbackToken(
-    userId: string,
-    sig: string,
-    secret: string,
-): Promise<boolean> {
-    const expected = await signWinbackToken(userId, secret);
-    return timingSafeEqualHex(expected, (sig ?? '').toLowerCase());
+/** New links expire in 30 days; the signed touch cannot be changed by the recipient. */
+export async function signWinbackToken(userId: string, secret: string, touchKey: string, now = Date.now()): Promise<string> {
+    const expires = Math.floor(now / 1000) + TOKEN_LIFETIME_SECONDS;
+    return `${expires}.${await signature(userId, secret, touchKey, expires)}`;
+}
+
+export async function verifyWinbackToken(userId: string, token: string, secret: string, touchKey: string, now = Date.now()): Promise<boolean> {
+    const match = /^(\d{10})\.([a-f0-9]{64})$/.exec(token);
+    if (!match || !/^winback_monthly:[123]$/.test(touchKey)) return false;
+    const expires = Number(match[1]);
+    const seconds = Math.floor(now / 1000);
+    if (expires <= seconds || expires > seconds + TOKEN_LIFETIME_SECONDS) return false;
+    return timingSafeEqualHex(await signature(userId, secret, touchKey, expires), match[2]);
 }
 
 export function buildWinbackUrl(

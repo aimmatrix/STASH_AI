@@ -57,7 +57,7 @@ export function getWinbackCopy(send: WinbackSend, name?: string | null): Winback
                 heading: 'We will stop asking.',
                 paragraphs: [
                     `${hi} this is the last time we will email you about this.`,
-                    'If you ever want to say what pushed you away, the link below still works — and so does the free month.',
+                    'The link below is open for 30 days if you want to tell us what pushed you away and claim your free month.',
                     'Either way, thanks for giving Stash a go.',
                 ],
                 cta: 'Tell us what went wrong',

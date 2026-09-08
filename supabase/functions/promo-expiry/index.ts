@@ -253,7 +253,7 @@ Deno.serve(async (req) => {
                 headers: { 'Content-Type': 'application/json' },
             });
         }
-        existing = (existingRow as typeof existing) ?? null;
+        existing = (existingRow as { id: string; sent_at: string; recipients: number } | null) ?? null;
     }
 
     const userIds = [...new Set(recipients.map((r) => r.userId).filter(Boolean))];

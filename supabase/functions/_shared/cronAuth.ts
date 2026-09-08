@@ -7,12 +7,8 @@
 // every job sent one identical secret, so one capture authorised promo-expiry,
 // payday-autosave, family-pro-reconcile and the mass email/push senders.
 //
-// The master is still accepted as a bearer. After the 2026-09-06 job migration
-// it is never transmitted, so holding it already implies env-var or database
-// access — which grants strictly more than any of these endpoints. Accepting it
-// is what makes the rollout safe in both directions: a function deployed before
-// or after the job migration authenticates either way, so no cron can 401
-// during the window.
+// Only the derived, function-scoped bearer is accepted. Retired environment
+// secrets and raw masters must not bypass rotation of the database master.
 //
 // SQL side: public.cron_bearer('<function-name>') builds the same value with
 // pgcrypto (migration 20260906130000). Keep the two in sync — if you change the
@@ -26,8 +22,7 @@
 // "succeeded". One source of truth removes that whole failure class, and makes
 // rotation a single UPDATE with nothing to copy by hand.
 //
-// CRON_MASTER_SECRET / TRUELAYER_CRON_SECRET remain accepted as a fallback for
-// the case where the database read itself fails.
+// A failed database read fails closed; it never resurrects a retired secret.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -38,7 +33,7 @@ const encoder = new TextEncoder();
 let cachedMaster: { value: string; at: number } | null = null;
 const MASTER_TTL_MS = 60_000;
 
-async function readMasterFromDb(): Promise<string | null> {
+export async function readMasterFromDb(): Promise<string | null> {
     if (cachedMaster && Date.now() - cachedMaster.at < MASTER_TTL_MS) return cachedMaster.value;
 
     const url = Deno.env.get('SUPABASE_URL');
@@ -95,24 +90,17 @@ const unauthorized = () =>
  * Returns null when the caller is an authorised cron invoker, or a 401 Response
  * to return as-is.
  *
- * @param primaryEnv  Per-function secret env var, checked if it is ever set.
+ * @param primaryEnv  Legacy argument retained for callers; no longer trusted.
  * @param fnName      This function's deployed name. Falls back to the last URL
- *                    path segment, which the platform controls, so a wrong name
- *                    can only fall through to the master — never open access.
+ *                    path segment, which the platform controls. Callers should pass it explicitly.
  */
 export async function assertCronAuth(
     req: Request,
-    primaryEnv: string,
+    _primaryEnv: string,
     fnName?: string,
 ): Promise<Response | null> {
-    // Database first: the same row public.cron_bearer() derives from, so the
-    // sender and the verifier cannot disagree. Env vars are the fallback.
-    const master = (await readMasterFromDb())
-        ?? Deno.env.get('CRON_MASTER_SECRET')
-        ?? Deno.env.get('TRUELAYER_CRON_SECRET');
-    const perFunction = Deno.env.get(primaryEnv);
-    // Fail closed: no secret configured means nobody is authorised.
-    if (!master && !perFunction) return unauthorized();
+    const master = await readMasterFromDb();
+    if (!master) return unauthorized();
 
     const token = (req.headers.get('Authorization') ?? '').match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
     if (!token) return unauthorized();
@@ -120,12 +108,6 @@ export async function assertCronAuth(
     // 1. Per-function derived token — what pg_cron sends.
     const name = fnName ?? new URL(req.url).pathname.split('/').filter(Boolean).pop() ?? '';
     if (master && name && timingSafeEqual(token, await deriveToken(master, name))) return null;
-
-    // 2. A dedicated per-function secret, if one is configured.
-    if (perFunction && timingSafeEqual(token, perFunction)) return null;
-
-    // 3. The master itself (not transmitted by cron; see header note).
-    if (master && timingSafeEqual(token, master)) return null;
 
     return unauthorized();
 }

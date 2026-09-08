@@ -11,7 +11,7 @@
 // GET would hand out Pro to everyone whose provider follows links, and would
 // log a "reason" nobody wrote.
 //
-// Security: ?sig is HMAC-SHA256 over `winback:<user_id>` — domain-separated
+// Security: ?sig carries an expiry and HMAC over user, touch and expiry, domain-separated
 // from lifecycle-unsubscribe's signature so an unsubscribe link cannot be
 // replayed here. Public endpoint by necessity (it is opened from an email, by
 // a logged-out browser), so it is deployed with verify_jwt = false and the
@@ -19,6 +19,8 @@
 
 import { createServiceClient } from '../_shared/email.ts';
 import { verifyWinbackToken } from '../_shared/winbackLink.ts';
+import { readMasterFromDb } from '../_shared/cronAuth.ts';
+import { fetchRevenueCatState } from '../_shared/revenueCatState.ts';
 
 const ACCENT = '#10B981';
 
@@ -66,7 +68,7 @@ function page(inner: string, status = 200): Response {
 <div class="brand">Stash AI</div>
 ${inner}
 </div></body></html>`,
-        { status, headers: { 'Content-Type': 'text/html; charset=utf-8' } },
+        { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } },
     );
 }
 
@@ -118,7 +120,7 @@ Deno.serve(async (req: Request) => {
         return new Response('Method not allowed', { status: 405 });
     }
 
-    const secret = optionalEnv('LIFECYCLE_UNSUB_SECRET') ?? optionalEnv('TRUELAYER_CRON_SECRET');
+    const secret = optionalEnv('LIFECYCLE_UNSUB_SECRET') ?? await readMasterFromDb();
     if (!secret) {
         console.error('[winback-feedback] no signing secret configured');
         return page('<h1>Something went wrong</h1><p>This link cannot be verified right now. Please try again later.</p>', 500);
@@ -130,7 +132,7 @@ Deno.serve(async (req: Request) => {
 
     let valid = false;
     try {
-        valid = await verifyWinbackToken(userId, sig, secret);
+        valid = await verifyWinbackToken(userId, sig, secret, touchKey);
     } catch (err) {
         console.error('[winback-feedback] verify failed:', err instanceof Error ? err.message : String(err));
     }
@@ -159,15 +161,25 @@ Deno.serve(async (req: Request) => {
     }
 
     const supabase = createServiceClient();
+    // A paid purchase can precede its webhook. Never grant over a live payer,
+    // and never interpret an unavailable RevenueCat lookup as a free account.
+    let paid: boolean;
+    try {
+        paid = (await fetchRevenueCatState(userId, Deno.env.get('REVENUECAT_SECRET_API_KEY'))).isPro;
+    } catch {
+        return page('<h1>Please try again shortly</h1><p>We could not check your Pro access. No changes were made.</p>', 503);
+    }
     const { data, error } = await supabase.rpc('submit_winback_feedback', {
         p_user_id: userId,
         p_reason: reason,
-        p_touch_key: touchKey || null,
+        p_touch_key: touchKey,
+        p_token: sig,
+        p_has_paid_entitlement: paid,
     });
 
     if (error) {
         console.error('[winback-feedback] submit failed:', error.message);
-        return page('<h1>We could not save that</h1><p>Please try again in a moment — your answer was not lost on our side, it just did not go through.</p>', 500);
+        return page('<h1>We could not save that</h1><p>Please try again in a moment — your answer has not been saved.</p>', 500);
     }
 
     return thanksPage((data as string | null) ?? null);

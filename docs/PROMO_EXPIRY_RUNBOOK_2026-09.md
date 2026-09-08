@@ -19,7 +19,7 @@ Analytics: `promo_expiry_banner_shown` / `promo_expiry_keep_pro_tapped` with `{ 
 
 ## Before 24 Sept (user-owned)
 
-1. **ASC intro offer.** Create the introductory price on the individual monthly (and/or annual) product in App Store Connect. The paywall and the banner read `product.introPrice` from RevenueCat automatically; nothing to change in code. Verify on a device with the demo account signed out (comped accounts never see the banner).
+1. **ASC offering.** Follow the current [Lifetime plan](LIFETIME_PLAN_2026-09.md), which supersedes the annual/student launch. Keep the chosen monthly free trial; do not replace it with a paid intro just to populate a banner. Lifetime has no trial. Verify the banner on an eligible test account (comped accounts never see it).
 2. **EAS build + release** containing this commit — the countdown is client code; the live store build will otherwise keep showing the green banner until 1 Oct and nothing after.
 3. **Deploy the edge function** (does nothing until fired):
    ```bash
@@ -29,7 +29,7 @@ Analytics: `promo_expiry_banner_shown` / `promo_expiry_keep_pro_tapped` with `{ 
 
 ## Fire the pushes (user-owned)
 
-Fire from SQL exactly like promo-announce: the secret is pulled from `cron.job`, never pasted.
+Fire from SQL with the endpoint-specific derived bearer. `cron_bearer()` includes the `Bearer ` prefix; do not scrape job commands or prepend another prefix.
 
 **Dry run first** (reports recipients, excluded subscribers, per-language counts; sends nothing):
 ```sql
@@ -37,7 +37,7 @@ select net.http_post(
   url := 'https://inilmwnucqhxdnznlidt.supabase.co/functions/v1/promo-expiry',
   headers := jsonb_build_object(
     'Content-Type', 'application/json',
-    'Authorization', 'Bearer ' || (select substring(command from 'Bearer ([^'']+)') from cron.job where jobname = 'lifecycle-push' limit 1)
+    'Authorization', public.cron_bearer('promo-expiry')
   ),
   body := '{"phase":"t3","dry_run":true}'::jsonb
 );

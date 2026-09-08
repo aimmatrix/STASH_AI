@@ -17,7 +17,7 @@
 // Auth: Bearer, per-function derived (see _shared/cronAuth.ts).
 // Deployed with verify_jwt = false — the bearer is a cron token, not a JWT.
 
-import { assertCronAuth } from '../_shared/cronAuth.ts';
+import { assertCronAuth, readMasterFromDb } from '../_shared/cronAuth.ts';
 import { createServiceClient, sendRawProductEmail, type SendResult } from '../_shared/email.ts';
 import { getWinbackCopy, winbackTouchKey, type WinbackSend } from '../_shared/winbackCopy.ts';
 import { buildWinbackUrl, signWinbackToken } from '../_shared/winbackLink.ts';
@@ -80,7 +80,7 @@ Deno.serve(async (req: Request) => {
 
     const cohort = (data ?? []) as CohortRow[];
 
-    const secret = optionalEnv('LIFECYCLE_UNSUB_SECRET') ?? optionalEnv('TRUELAYER_CRON_SECRET');
+    const secret = optionalEnv('LIFECYCLE_UNSUB_SECRET') ?? await readMasterFromDb();
     const supabaseUrl = optionalEnv('SUPABASE_URL');
     const functionsBase = optionalEnv('SUPABASE_FUNCTIONS_BASE_URL')
         ?? (supabaseUrl !== null ? `${supabaseUrl}/functions/v1` : null);
@@ -88,7 +88,7 @@ Deno.serve(async (req: Request) => {
     // No signable link means the CTA would lead nowhere and the grant could not
     // be claimed. Refuse the whole run rather than send 196 broken emails.
     if (!secret || !functionsBase) {
-        const missing = !secret ? 'LIFECYCLE_UNSUB_SECRET (or TRUELAYER_CRON_SECRET)' : 'SUPABASE_URL';
+        const missing = !secret ? 'LIFECYCLE_UNSUB_SECRET (or database cron_master)' : 'SUPABASE_URL';
         console.error(`[winback-monthly] refusing run: cannot sign feedback links — missing ${missing}`);
         return json({ error: 'no_signing_secret', missing }, 500);
     }
@@ -111,7 +111,7 @@ Deno.serve(async (req: Request) => {
 
         let sig: string;
         try {
-            sig = await signWinbackToken(row.user_id, secret);
+            sig = await signWinbackToken(row.user_id, secret, touchKey);
         } catch (err) {
             console.error('[winback-monthly] link signing failed:', err instanceof Error ? err.message : String(err));
             bump('sign_failed');
