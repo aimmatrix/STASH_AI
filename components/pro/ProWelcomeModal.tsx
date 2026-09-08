@@ -1,44 +1,29 @@
-// components/pro/ProWelcomeModal.tsx
-//
-// Full-screen Stash Pro welcome. Ported 1:1 from the Claude Design export
-// ("Stash Pro Welcome.dc.html"), following the house convention set by
-// components/animations/GoalReachedCelebration.tsx: ONE clamped linear master
-// clock, every element derived from it in a worklet, transform + opacity only.
-//
-// ~2.9s sequence: ambient glow blooms → three financial bars rise and converge
-// into the centre → the coin lands with a squash-and-settle → impact pulse →
-// the gold ring traces → the crown draws → a restrained fragment burst → the
-// copy and actions cascade in.
-//
-// Personalisation (differs from the source export): the coin's static "S" glyph
-// is replaced by the user's profile picture, so it reads as a medallion struck
-// for them — the emerald gradient becomes the bezel. Fallback chain is
-// avatar → first initial → "S", so a user with no photo and no name still gets
-// the original design rather than a broken image or avatarInitial's "?".
-//
-// Unlike the other one-shot celebrations this screen is INTERACTIVE (it owns the
-// primary CTA into the Pro features sheet), so it does not auto-dismiss.
+// A single emerald medallion turns in perspective, catches the light, and settles.
+// One finite UI-thread clock drives the reveal; reduced motion uses a static face.
 
 import React, { useId } from 'react';
 import { Image, Modal, StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated, {
     Easing,
     runOnJS,
-    useAnimatedProps,
+    cancelAnimation,
     useAnimatedStyle,
     useReducedMotion,
     useSharedValue,
     withTiming,
     type SharedValue,
 } from 'react-native-reanimated';
-import Svg, { Circle, Defs, Ellipse, Path, RadialGradient, Stop } from 'react-native-svg';
+import Svg, { Circle, Defs, Ellipse, RadialGradient, Stop } from 'react-native-svg';
 import {
     Activity,
+    Camera,
+    ClipboardList,
     Landmark,
     Mic,
     PhoneCall,
     Receipt,
     Sparkles,
+    Timer,
     TrendingUp,
     type LucideIcon,
 } from 'lucide-react-native';
@@ -49,67 +34,83 @@ import { Pressable } from '../Pressable';
 import { Text } from '../Text';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import type { ProWelcomePlan } from '../../lib/proWelcome';
+import { accent, surface, text as textTokens } from '../../constants/designTokens';
 import { getProFeatures } from '../../lib/proFeatures';
 
 /* ---------------------------------------------------------------- palette */
 
-const BG = '#111827';
-const MINT = '#34D8A4';
-const EM = '#10B981';
-const EM_D = '#059669';
-const GOLD = '#FBBF24';
-const GOLD_L = '#FCD34D';
-const CREAM = '#F3E4C0';
-const BLUE = '#60A5FA';
-const BLUE_L = '#93C5FD';
-const MUTED = '#9CA3AF';
-const SHEET_BG = '#1F2937';
-const CTA_LABEL = '#04241A';
+const BG = surface.screen;
+const MINT = accent.light;
+const EM = accent.base;
+const EM_D = accent.deep;
+const INK = textTokens.primary;
+const MUTED = textTokens.secondary;
+const SHEET_BG = surface.card;
+const CTA_LABEL = accent.onAccent;
+const RIM = '#065F46';        // the medallion's edge, one step darker than the deep accent
 
 /* -------------------------------------------------------------- geometry */
 
 const STAGE_W = 220;
-const STAGE_H = 250;
-const CLUSTER = 160;      // coin/ring cluster box
+const STAGE_H = 204;
+const CLUSTER = 160;      // medallion stage box
 const COIN = 116;
 const AVATAR = 92;        // leaves a ~12px bezel of coin gradient all round
-const RING_R = 66;
-const RING_C = 2 * Math.PI * RING_R;
+const SHADOW_W = 128;
+const SHADOW_H = 22;
 
-// Analytic length of the crown path below. react-native-svg has no
-// getTotalLength(), and the path is static, so it is computed once by hand:
-//   (6,40)→(18,15) √769 · →(30,31) 20 · →(36,8) √565 · →(42,31) √565
-//   · →(54,15) 20 · →(66,40) √769 · Z 60   =  203.0011…
-const CROWN_PATH = 'M6 40 L18 15 L30 31 L36 8 L42 31 L54 15 L66 40 Z';
-const CROWN_LEN = 203.002;
+/* ---------------------------------------------------------- celebration */
 
-const BARS = [
-    { left: 52, top: 40, h: 52, from: GOLD_L, to: GOLD, cx: 57.5 },
-    { left: 74, top: 28, h: 72, from: GOLD_L, to: GOLD, cx: 79.5 },
-    { left: 96, top: 48, h: 44, from: BLUE_L, to: BLUE, cx: 101.5 },
+// The medallion has landed by ~1050ms; the burst fires then and is gone by the
+// time the primary CTA settles, so it never competes with the copy.
+const BURST_AT = 1050;
+const BURST_DUR = 1500;
+const GOLD = '#FCD34D';
+const CREAM = '#F3E4C0';
+const MINT_L = '#A7F3D0';
+
+type Piece = {
+    a: number;     // launch angle, degrees (0 = right, -90 = up)
+    d: number;     // launch distance, px
+    w: number;     // width
+    h: number;     // height
+    c: string;     // colour
+    spin: number;  // total rotation, degrees
+    delay: number; // stagger, ms
+    r: number;     // corner radius
+};
+
+// Hand-laid rather than random: the same burst every time, weighted to the
+// upper half so it reads as "up and out" and doesn't cover the copy below.
+const PIECES: Piece[] = [
+    { a: -118, d: 118, w: 9, h: 5, c: GOLD, spin: 540, delay: 0, r: 1.5 },
+    { a: -96, d: 132, w: 6, h: 6, c: MINT_L, spin: -400, delay: 30, r: 3 },
+    { a: -70, d: 122, w: 9, h: 5, c: CREAM, spin: 620, delay: 10, r: 1.5 },
+    { a: -142, d: 104, w: 7, h: 7, c: MINT, spin: -360, delay: 45, r: 3.5 },
+    { a: -44, d: 110, w: 8, h: 4, c: GOLD, spin: -520, delay: 25, r: 1.5 },
+    { a: -160, d: 96, w: 9, h: 5, c: CREAM, spin: 460, delay: 60, r: 1.5 },
+    { a: -22, d: 100, w: 6, h: 6, c: EM, spin: 380, delay: 55, r: 3 },
+    { a: -84, d: 148, w: 5, h: 5, c: GOLD, spin: -700, delay: 70, r: 2.5 },
+    { a: -128, d: 138, w: 8, h: 4, c: MINT_L, spin: 500, delay: 85, r: 1.5 },
+    { a: -56, d: 140, w: 6, h: 6, c: CREAM, spin: -440, delay: 80, r: 3 },
+    { a: -178, d: 92, w: 8, h: 4, c: MINT, spin: 600, delay: 100, r: 1.5 },
+    { a: -4, d: 94, w: 9, h: 5, c: GOLD, spin: -480, delay: 95, r: 1.5 },
+    { a: -104, d: 88, w: 5, h: 5, c: MINT_L, spin: 720, delay: 120, r: 2.5 },
+    { a: -34, d: 126, w: 7, h: 7, c: CREAM, spin: 340, delay: 130, r: 3.5 },
+    { a: -150, d: 120, w: 6, h: 6, c: GOLD, spin: -560, delay: 140, r: 3 },
+    { a: 20, d: 84, w: 8, h: 4, c: MINT, spin: 420, delay: 150, r: 1.5 },
+    { a: -200, d: 86, w: 8, h: 4, c: CREAM, spin: -380, delay: 160, r: 1.5 },
+    { a: -76, d: 106, w: 6, h: 6, c: GOLD, spin: 640, delay: 175, r: 3 },
 ];
-// The first bar is emerald in the source export; kept distinct from the gold
-// middle bar so the trio reads as three different money streams.
-BARS[0].from = MINT;
-BARS[0].to = EM;
-
-const FRAGS = [
-    { dx: -46, dy: -58, s: 6, c: GOLD },
-    { dx: 42, dy: -64, s: 5, c: CREAM },
-    { dx: -66, dy: -16, s: 7, c: CREAM },
-    { dx: 64, dy: -6, s: 6, c: GOLD },
-    { dx: -30, dy: 46, s: 5, c: CREAM },
-    { dx: 34, dy: 42, s: 6, c: GOLD },
-    { dx: 2, dy: -80, s: 5, c: CREAM },
-];
-
+const GRAVITY = 58;   // px of fall over the burst, applied quadratically
 /* ------------------------------------------------- worklet easing helpers */
 
 function clamp(x: number, a: number, b: number) { 'worklet'; return Math.max(a, Math.min(b, x)); }
 function seg(t: number, s: number, d: number) { 'worklet'; return clamp((t - s) / d, 0, 1); }
 function lerp(a: number, b: number, p: number) { 'worklet'; return a + (b - a) * p; }
 function eOut(p: number) { 'worklet'; return 1 - Math.pow(1 - p, 3); }
-function eIn(p: number) { 'worklet'; return p * p * p; }
+/** Cubic ease-out with a mild overshoot, so the turn settles rather than stops. */
+function eBack(p: number) { 'worklet'; const c = 0.9; return 1 + (c + 1) * Math.pow(p - 1, 3) + c * Math.pow(p - 1, 2); }
 
 /* ------------------------------------------------------------ sheet data */
 
@@ -123,92 +124,10 @@ const MORE_COUNT = VISIBLE_FEATURES.length - SHEET_FEATURES.length;
 // Only the icons the top slice can currently use; anything else degrades to
 // Sparkles rather than crashing on a missing export.
 const ICONS: Record<string, LucideIcon> = {
-    Sparkles, Mic, PhoneCall, Landmark, Receipt, TrendingUp, Activity,
+    Timer, ClipboardList, Sparkles, Camera, Mic, PhoneCall, Landmark, Receipt, TrendingUp, Activity,
 };
 
 /* ------------------------------------------------------------ sub-pieces */
-
-const AnimatedCircle = Animated.createAnimatedComponent(Circle);
-const AnimatedPath = Animated.createAnimatedComponent(Path);
-
-function Bar({ t, i, reduced }: { t: SharedValue<number>; i: number; reduced: boolean }) {
-    const b = BARS[i];
-    const delay = 120 + i * 85;
-    const style = useAnimatedStyle(() => {
-        if (reduced) return { opacity: 0 };
-        const p = seg(t.value, delay, 980);
-        // rise (0→.24) · hold (→.5) · converge into the coin (→1)
-        if (p < 0.24) {
-            const e = eOut(p / 0.24);
-            return {
-                opacity: e,
-                transform: [{ translateY: lerp(14, 0, e) }, { scaleY: lerp(0.35, 1, e) }],
-            };
-        }
-        if (p < 0.5) return { opacity: 1, transform: [{ translateY: 0 }, { scaleY: 1 }] };
-        const e = eIn((p - 0.5) / 0.5);
-        return {
-            opacity: 1 - e,
-            transform: [
-                { translateX: lerp(0, 80 - b.cx, e) },
-                { translateY: lerp(0, -4, e) },
-                { scaleY: lerp(1, 0.2, e) },
-                { scaleX: lerp(1, 0.5, e) },
-            ],
-        };
-    });
-    return (
-        <Animated.View style={[{ position: 'absolute', left: b.left, top: b.top, width: 11, height: b.h }, style]}>
-            <LinearGradient colors={[b.from, b.to]} style={styles.barFill} />
-        </Animated.View>
-    );
-}
-
-function Frag({ t, i, reduced }: { t: SharedValue<number>; i: number; reduced: boolean }) {
-    const f = FRAGS[i];
-    const delay = 1760 + i * 18;
-    const style = useAnimatedStyle(() => {
-        if (reduced) return { opacity: 0 };
-        const p = seg(t.value, delay, 720);
-        if (p <= 0) return { opacity: 0, transform: [{ scale: 0.2 }] };
-        if (p < 0.55) {
-            const e = eOut(p / 0.55);
-            return {
-                opacity: clamp(p / 0.04, 0, 1),
-                transform: [
-                    { translateX: lerp(0, f.dx, e) },
-                    { translateY: lerp(0, f.dy, e) },
-                    { scale: lerp(0.2, 1, e) },
-                ],
-            };
-        }
-        const e = (p - 0.55) / 0.45;
-        return {
-            opacity: 1 - e,
-            transform: [
-                { translateX: lerp(f.dx, f.dx * 1.18, e) },
-                { translateY: lerp(f.dy, f.dy * 1.18, e) },
-                { scale: lerp(1, 0.5, e) },
-            ],
-        };
-    });
-    return (
-        <Animated.View
-            style={[
-                {
-                    position: 'absolute',
-                    left: CLUSTER / 2 - f.s / 2,
-                    top: CLUSTER / 2 - f.s / 2,
-                    width: f.s,
-                    height: f.s,
-                    borderRadius: f.s / 2,
-                    backgroundColor: f.c,
-                },
-                style,
-            ]}
-        />
-    );
-}
 
 /** The coin face: avatar → initial → "S". */
 function CoinFace({ avatarUrl, initial }: { avatarUrl: string | null; initial: string | null }) {
@@ -229,6 +148,64 @@ function CoinFace({ avatarUrl, initial }: { avatarUrl: string | null; initial: s
         <Text style={styles.coinGlyph} translate={false}>
             {initial ?? 'S'}
         </Text>
+    );
+}
+
+/** One confetti piece, radiating from the medallion centre on the master clock. */
+function Confetto({ t, i, reduced }: { t: SharedValue<number>; i: number; reduced: boolean }) {
+    const p = PIECES[i];
+    const rad = (p.a * Math.PI) / 180;
+    const dx = Math.cos(rad) * p.d;
+    const dy = Math.sin(rad) * p.d;
+    const style = useAnimatedStyle(() => {
+        if (reduced) return { opacity: 0 };
+        const q = seg(t.value, BURST_AT + p.delay, BURST_DUR);
+        if (q <= 0) return { opacity: 0 };
+        const e = eOut(q);
+        // Launch decelerates; gravity keeps pulling so the arc bends down.
+        const x = dx * e;
+        const y = dy * e + GRAVITY * q * q;
+        const fadeIn = clamp(q / 0.06, 0, 1);
+        const fadeOut = 1 - clamp((q - 0.55) / 0.45, 0, 1);
+        return {
+            opacity: fadeIn * fadeOut,
+            transform: [
+                { translateX: x },
+                { translateY: y },
+                { rotateZ: `${p.spin * q}deg` },
+                { scale: lerp(0.4, 1, clamp(q / 0.2, 0, 1)) },
+            ],
+        };
+    });
+    return (
+        <Animated.View
+            style={[
+                styles.confetto,
+                { width: p.w, height: p.h, borderRadius: p.r, backgroundColor: p.c, marginLeft: -p.w / 2, marginTop: -p.h / 2 },
+                style,
+            ]}
+        />
+    );
+}
+
+/** Filled emerald button shared by the welcome layer and the sheet. */
+function GradientCta({ label, onPress, style }: { label: string; onPress: () => void; style: object }) {
+    return (
+        <Pressable
+            onPress={onPress}
+            accessibilityRole="button"
+            accessibilityLabel={translateUiString(label)}
+            style={({ pressed }) => [style, pressed && styles.ctaPressed]}
+        >
+            <LinearGradient
+                colors={[MINT, EM, EM_D]}
+                locations={[0, 0.48, 1]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={StyleSheet.absoluteFill}
+            />
+            <Text style={styles.ctaText}>{label}</Text>
+        </Pressable>
     );
 }
 
@@ -269,9 +246,9 @@ export function ProWelcomeModal({
     // against a shared registry, so a static id can be captured by another
     // component's def. Same guard as components/ScoreRing.tsx:48.
     const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
-    const G1 = `pw1${uid}`, G2 = `pw2${uid}`, G3 = `pw3${uid}`, GCOIN = `pwc${uid}`;
+    const G1 = `pw1${uid}`, G2 = `pw2${uid}`, G3 = `pw3${uid}`, GCOIN = `pwc${uid}`, GSHADOW = `pws${uid}`;
 
-    const END = reduced ? 1100 : 2900;
+    const END = reduced ? 0 : 2625;
     const t = useSharedValue(0);
     const sheet = useSharedValue(0);   // 0 closed → 1 open
     const exit = useSharedValue(0);    // 0 present → 1 dismissed
@@ -289,99 +266,83 @@ export function ProWelcomeModal({
         setSheetOpen(false);
         actionRef.current = 'continued';
         t.value = withTiming(END, { duration: END, easing: Easing.linear });
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [visible]);
+        return () => { cancelAnimation(t); cancelAnimation(exit); cancelAnimation(sheet); };
+    }, [visible, END, t, exit, sheet]);
 
     /* --- timings (two variants; plain numbers so the worklets stay simple) */
-    const D_GLOW = 0,              U_GLOW = reduced ? 420 : 640;
-    const D_COIN = reduced ? 80 : 760,    U_COIN = reduced ? 360 : 660;
-    const D_IMPACT = 1220,         U_IMPACT = 560;
-    const D_RING = reduced ? 220 : 1260,  U_RING = reduced ? 300 : 640;
-    const D_CROWN = reduced ? 300 : 1560, U_CROWN = reduced ? 320 : 580;
-    const D_HEAD = reduced ? 500 : 1840;
-    const D_SUB = reduced ? 580 : 2000;
-    const D_BADGE = reduced ? 420 : 2140;
-    const D_CTA = reduced ? 660 : 2300;
-    const D_SEC = reduced ? 740 : 2460;
-    const U_SEC = reduced ? 340 : 420;
+    const D_HEAD = 1025, D_SUB = 1175, D_BADGE = 875;
+    const D_CTA = 1350, D_SEC = 1500, U_SEC = 525;
 
-    /* --------------------------------------------------------- animations */
-
-    const glowStyle = useAnimatedStyle(() => {
-        const e = eOut(seg(t.value, D_GLOW, U_GLOW));
-        return { opacity: e * 0.92, transform: [{ scale: lerp(0.9, 1, e) }] };
-    });
-
+    const glowStyle = useAnimatedStyle(() => ({
+        opacity: reduced ? 0.55 : eOut(seg(t.value, 0, 1125)) * 0.55,
+    }));
     const coinStyle = useAnimatedStyle(() => {
-        const p = seg(t.value, D_COIN, U_COIN);
-        if (reduced) {
-            return { opacity: p, transform: [{ scale: lerp(0.9, 1, eOut(p)) }] };
-        }
-        // land → squash → rebound → settle
-        let sx: number, sy: number;
-        if (p < 0.55) { const e = eOut(p / 0.55); sx = sy = lerp(0.2, 1.12, e); }
-        else if (p < 0.7) { const e = (p - 0.55) / 0.15; sx = lerp(1.12, 1.14, e); sy = lerp(1.12, 0.9, e); }
-        else if (p < 0.85) { const e = (p - 0.7) / 0.15; sx = lerp(1.14, 0.97, e); sy = lerp(0.9, 1.05, e); }
-        else { const e = (p - 0.85) / 0.15; sx = lerp(0.97, 1, e); sy = lerp(1.05, 1, e); }
-        return { opacity: clamp(p * 12, 0, 1), transform: [{ scaleX: sx }, { scaleY: sy }] };
+        const raw = reduced ? 1 : seg(t.value, 100, 1810);
+        const p = eOut(raw);
+        return {
+            opacity: reduced ? 1 : seg(t.value, 100, 300),
+            transform: [
+                { perspective: 700 },
+                { translateY: lerp(-24, 0, p) },
+                { rotateY: `${lerp(-64, -8, eBack(raw))}deg` },
+                { rotateX: `${lerp(18, 5, p)}deg` },
+                { scale: lerp(0.88, 1, p) },
+            ],
+        };
     });
-
-    const impactStyle = useAnimatedStyle(() => {
+    // The edge sits behind the face on the receding (left) side and thins out
+    // as the medallion turns to face the viewer.
+    const rimStyle = useAnimatedStyle(() => {
+        const p = reduced ? 1 : eOut(seg(t.value, 100, 1810));
+        return { transform: [{ translateX: lerp(-9, -3, p) }, { translateY: lerp(1, 3, p) }] };
+    });
+    const shadowStyle = useAnimatedStyle(() => {
+        const p = reduced ? 1 : eOut(seg(t.value, 100, 1810));
+        return { opacity: p, transform: [{ scaleX: lerp(0.55, 1, p) }] };
+    });
+    // A single ring expands from the medallion as it lands, right before the
+    // confetti leaves it: the "impact" the burst is a consequence of.
+    const pulseStyle = useAnimatedStyle(() => {
         if (reduced) return { opacity: 0 };
-        const p = seg(t.value, D_IMPACT, U_IMPACT);
-        if (p <= 0) return { opacity: 0, transform: [{ scale: 0.55 }] };
-        const e = eOut(p);
-        return { opacity: 0.55 * (1 - p), transform: [{ scale: lerp(0.55, 1.75, e) }] };
-    });
-
-    const ringProps = useAnimatedProps(() => {
-        const p = seg(t.value, D_RING, U_RING);
-        if (reduced) return { strokeDashoffset: 0, strokeOpacity: p };
+        const q = seg(t.value, BURST_AT - 80, 720);
+        const e = eOut(q);
         return {
-            strokeDashoffset: RING_C * (1 - eOut(clamp((p - 0.08) / 0.92, 0, 1))),
-            strokeOpacity: clamp(p / 0.08, 0, 1),
+            opacity: q <= 0 ? 0 : 0.55 * (1 - e),
+            transform: [{ scale: lerp(0.9, 2.3, e) }],
         };
     });
-
-    const crownProps = useAnimatedProps(() => {
-        const p = seg(t.value, D_CROWN, U_CROWN);
-        if (reduced) return { strokeDashoffset: 0, strokeOpacity: p };
+    const sheenStyle = useAnimatedStyle(() => {
+        const p = seg(t.value, 600, 1438);
         return {
-            strokeDashoffset: CROWN_LEN * (1 - eOut(clamp((p - 0.12) / 0.88, 0, 1))),
-            strokeOpacity: clamp(p / 0.12, 0, 1),
+            opacity: reduced ? 0 : Math.sin(p * Math.PI) * 0.42,
+            transform: [{ translateX: lerp(-120, 140, p) }, { rotateZ: '-22deg' }],
         };
-    });
-
-    const crownStyle = useAnimatedStyle(() => {
-        if (!reduced) return { opacity: 1, transform: [{ translateY: 0 }] };
-        const e = eOut(seg(t.value, D_CROWN, U_CROWN));
-        return { opacity: e, transform: [{ translateY: lerp(6, 0, e) }] };
     });
 
     // Written out rather than generated by a helper: useAnimatedStyle is a hook,
     // so calling it from a plain factory trips react-hooks/rules-of-hooks.
     const headStyle = useAnimatedStyle(() => {
-        const e = eOut(seg(t.value, D_HEAD, 520));
+        const e = reduced ? 1 : eOut(seg(t.value, D_HEAD, 520));
         return { opacity: e, transform: [{ translateY: lerp(18, 0, e) }] };
     });
     const subStyle = useAnimatedStyle(() => {
-        const e = eOut(seg(t.value, D_SUB, 520));
+        const e = reduced ? 1 : eOut(seg(t.value, D_SUB, 520));
         return { opacity: e, transform: [{ translateY: lerp(18, 0, e) }] };
     });
     const ctaStyle = useAnimatedStyle(() => {
-        const e = eOut(seg(t.value, D_CTA, 520));
+        const e = reduced ? 1 : eOut(seg(t.value, D_CTA, 520));
         return { opacity: e, transform: [{ translateY: lerp(18, 0, e) }] };
     });
     const badgeStyle = useAnimatedStyle(() => {
-        const e = eOut(seg(t.value, D_BADGE, 520));
+        const e = reduced ? 1 : eOut(seg(t.value, D_BADGE, 520));
         return { opacity: e, transform: [{ scale: lerp(0.86, 1, e) }, { translateY: lerp(8, 0, e) }] };
     });
-    const secStyle = useAnimatedStyle(() => ({ opacity: seg(t.value, D_SEC, U_SEC) }));
+    const secStyle = useAnimatedStyle(() => ({ opacity: reduced ? 1 : seg(t.value, D_SEC, U_SEC) }));
 
     // Exit: the whole welcome layer lifts and fades.
     const welcomeStyle = useAnimatedStyle(() => ({
         opacity: 1 - exit.value,
-        transform: [{ translateY: -10 * exit.value }],
+        transform: [{ translateY: reduced ? 0 : -10 * exit.value }],
     }));
 
     const backdropStyle = useAnimatedStyle(() => ({ opacity: sheet.value }));
@@ -405,7 +366,7 @@ export function ProWelcomeModal({
         actionRef.current = 'explored';
         onExplore?.();
         setSheetOpen(true);
-        sheet.value = withTiming(1, { duration: 380, easing: Easing.out(Easing.back(1.2)) });
+        sheet.value = withTiming(1, { duration: 380, easing: Easing.out(Easing.cubic) });
     }, [onExplore, sheet]);
 
     const closeSheet = React.useCallback((then?: () => void) => {
@@ -430,13 +391,13 @@ export function ProWelcomeModal({
         <>
             <Text translate={false} style={styles.h1}>{firstName}, </Text>
             <Text style={styles.h1}>you&rsquo;re now a Stash </Text>
-            <Text style={[styles.h1, styles.h1Gold]}>Pro</Text>
+            <Text style={[styles.h1, styles.h1Accent]}>Pro</Text>
             <Text style={styles.h1}> member</Text>
         </>
     ) : (
         <>
             <Text style={styles.h1}>You&rsquo;re now a Stash </Text>
-            <Text style={[styles.h1, styles.h1Gold]}>Pro</Text>
+            <Text style={[styles.h1, styles.h1Accent]}>Pro</Text>
             <Text style={styles.h1}> member</Text>
         </>
     );
@@ -478,60 +439,46 @@ export function ProWelcomeModal({
                 >
                     <View style={styles.stageWrap}>
                         <View style={styles.stage}>
-                            {/* crown */}
-                            <Animated.View style={[styles.crownWrap, crownStyle]}>
-                                <Svg width={82} height={52} viewBox="0 0 72 46">
-                                    <AnimatedPath
-                                        d={CROWN_PATH}
-                                        fill="rgba(251,191,36,0.06)"
-                                        stroke={GOLD}
-                                        strokeWidth={2.4}
-                                        strokeLinejoin="round"
-                                        strokeLinecap="round"
-                                        strokeDasharray={CROWN_LEN}
-                                        animatedProps={crownProps}
-                                    />
-                                    <Circle cx={36} cy={6} r={2.4} fill={GOLD} />
+                            <Animated.View style={[styles.groundShadow, shadowStyle]} pointerEvents="none">
+                                <Svg width={SHADOW_W} height={SHADOW_H}>
+                                    <Defs>
+                                        <RadialGradient id={GSHADOW} cx="50%" cy="50%" rx="50%" ry="50%">
+                                            <Stop offset="0%" stopColor="#000000" stopOpacity={0.62} />
+                                            <Stop offset="55%" stopColor="#000000" stopOpacity={0.24} />
+                                            <Stop offset="100%" stopColor="#000000" stopOpacity={0} />
+                                        </RadialGradient>
+                                    </Defs>
+                                    <Ellipse cx={SHADOW_W / 2} cy={SHADOW_H / 2} rx={SHADOW_W / 2} ry={SHADOW_H / 2} fill={`url(#${GSHADOW})`} />
                                 </Svg>
                             </Animated.View>
-
-                            {/* coin + ring cluster */}
-                            <View style={styles.cluster}>
-                                <Svg width={CLUSTER} height={CLUSTER} style={StyleSheet.absoluteFill}>
-                                    <AnimatedCircle
-                                        cx={80}
-                                        cy={80}
-                                        r={RING_R}
-                                        fill="none"
-                                        stroke={GOLD}
-                                        strokeWidth={2.2}
-                                        strokeLinecap="round"
-                                        strokeDasharray={RING_C}
-                                        animatedProps={ringProps}
-                                        transform="rotate(-90 80 80)"
-                                    />
-                                </Svg>
-
-                                <Animated.View style={[styles.impact, impactStyle]} pointerEvents="none" />
-
-                                {BARS.map((_, i) => <Bar key={`bar${i}`} t={t} i={i} reduced={reduced} />)}
-
+                            <View style={styles.cluster} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+                                <Animated.View style={[styles.pulse, pulseStyle]} />
+                                {/* Behind the medallion, so the burst leaves from it rather than covering the face. */}
+                                <View style={styles.burst}>
+                                    {PIECES.map((_, i) => <Confetto key={i} t={t} i={i} reduced={reduced} />)}
+                                </View>
                                 <Animated.View style={[styles.coin, coinStyle]}>
-                                    <Svg width={COIN} height={COIN} style={StyleSheet.absoluteFill}>
-                                        <Defs>
-                                            <RadialGradient id={GCOIN} cx="38%" cy="30%" r="72%">
-                                                <Stop offset="0%" stopColor={MINT} />
-                                                <Stop offset="46%" stopColor={EM} />
-                                                <Stop offset="100%" stopColor={EM_D} />
-                                            </RadialGradient>
-                                        </Defs>
-                                        <Circle cx={COIN / 2} cy={COIN / 2} r={COIN / 2} fill={`url(#${GCOIN})`} />
-                                    </Svg>
-                                    <CoinFace avatarUrl={avatarUrl} initial={initial} />
-                                    <View style={styles.coinHairline} pointerEvents="none" />
+                                    {/* A single offset rim reads as the medallion's edge. */}
+                                    <Animated.View style={[styles.coinRim, rimStyle]} />
+                                    <View style={styles.coinSurface}>
+                                        <Svg width={COIN} height={COIN} style={StyleSheet.absoluteFill}>
+                                            <Defs>
+                                                <RadialGradient id={GCOIN} cx="28%" cy="20%" r="85%">
+                                                    <Stop offset="0%" stopColor="#A7F3D0" />
+                                                    <Stop offset="38%" stopColor={MINT} />
+                                                    <Stop offset="75%" stopColor={EM} />
+                                                    <Stop offset="100%" stopColor="#047857" />
+                                                </RadialGradient>
+                                            </Defs>
+                                            <Circle cx={COIN / 2} cy={COIN / 2} r={COIN / 2} fill={`url(#${GCOIN})`} />
+                                        </Svg>
+                                        <CoinFace avatarUrl={avatarUrl} initial={initial} />
+                                        <View style={styles.coinHairline} />
+                                        <Animated.View style={[styles.sheen, sheenStyle]}>
+                                            <LinearGradient colors={['transparent', '#FFFFFF', 'transparent']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={StyleSheet.absoluteFill} />
+                                        </Animated.View>
+                                    </View>
                                 </Animated.View>
-
-                                {FRAGS.map((_, i) => <Frag key={`frag${i}`} t={t} i={i} reduced={reduced} />)}
                             </View>
                         </View>
                     </View>
@@ -557,21 +504,7 @@ export function ProWelcomeModal({
                     {/* actions */}
                     <View style={styles.actions}>
                         <Animated.View style={ctaStyle}>
-                            <Pressable
-                                onPress={openSheet}
-                                accessibilityRole="button"
-                                accessibilityLabel={translateUiString('Explore Stash Pro')}
-                                style={({ pressed }) => [styles.cta, pressed && styles.ctaPressed]}
-                            >
-                                <LinearGradient
-                                    colors={[MINT, EM, EM_D]}
-                                    locations={[0, 0.48, 1]}
-                                    start={{ x: 0, y: 0 }}
-                                    end={{ x: 1, y: 1 }}
-                                    style={StyleSheet.absoluteFill}
-                                />
-                                <Text style={styles.ctaText}>Explore Stash Pro</Text>
-                            </Pressable>
+                            <GradientCta label="Explore Stash Pro" onPress={openSheet} style={styles.cta} />
                         </Animated.View>
                         <Animated.View style={secStyle}>
                             <Pressable
@@ -612,10 +545,10 @@ export function ProWelcomeModal({
                             </Text>
 
                             <View style={styles.featureList}>
-                                {SHEET_FEATURES.map((f) => {
+                                {SHEET_FEATURES.map((f, i) => {
                                     const Icon = ICONS[f.icon] ?? Sparkles;
                                     return (
-                                        <View key={f.key} style={styles.featureRow}>
+                                        <View key={f.key} style={[styles.featureRow, i > 0 && styles.featureRowDivided]}>
                                             <View style={styles.featureIcon}>
                                                 <Icon size={17} color={MINT} strokeWidth={2} />
                                             </View>
@@ -633,21 +566,7 @@ export function ProWelcomeModal({
                                 )}
                             </View>
 
-                            <Pressable
-                                onPress={onContinue}
-                                accessibilityRole="button"
-                                accessibilityLabel={translateUiString('Continue to dashboard')}
-                                style={({ pressed }) => [styles.sheetCta, pressed && styles.ctaPressed]}
-                            >
-                                <LinearGradient
-                                    colors={[MINT, EM, EM_D]}
-                                    locations={[0, 0.48, 1]}
-                                    start={{ x: 0, y: 0 }}
-                                    end={{ x: 1, y: 1 }}
-                                    style={StyleSheet.absoluteFill}
-                                />
-                                <Text style={styles.ctaText}>Continue to dashboard</Text>
-                            </Pressable>
+                            <GradientCta label="Continue to dashboard" onPress={onContinue} style={styles.sheetCta} />
                         </Animated.View>
                     </View>
                 )}
@@ -665,21 +584,23 @@ const styles = StyleSheet.create({
     stageWrap: { flex: 1, alignItems: 'center', justifyContent: 'center' },
     stage: { width: STAGE_W, height: STAGE_H },
 
-    crownWrap: { position: 'absolute', top: 2, left: (STAGE_W - 82) / 2, width: 82, height: 52 },
-    cluster: { position: 'absolute', top: 74, left: (STAGE_W - CLUSTER) / 2, width: CLUSTER, height: CLUSTER },
-
-    barFill: { flex: 1, borderRadius: 6 },
-
-    impact: {
+    cluster: { position: 'absolute', top: 18, left: (STAGE_W - CLUSTER) / 2, width: CLUSTER, height: CLUSTER },
+    groundShadow: { position: 'absolute', bottom: 6, left: (STAGE_W - SHADOW_W) / 2, width: SHADOW_W, height: SHADOW_H },
+    coinRim: { ...StyleSheet.absoluteFillObject, borderRadius: COIN / 2, backgroundColor: RIM },
+    pulse: {
         position: 'absolute',
         left: (CLUSTER - COIN) / 2,
         top: (CLUSTER - COIN) / 2,
         width: COIN,
         height: COIN,
         borderRadius: COIN / 2,
-        borderWidth: 2,
-        borderColor: 'rgba(52,216,164,0.6)',
+        borderWidth: 1.5,
+        borderColor: MINT,
     },
+    burst: { position: 'absolute', left: CLUSTER / 2, top: CLUSTER / 2, width: 0, height: 0 },
+    confetto: { position: 'absolute', left: 0, top: 0 },
+    coinSurface: { width: COIN, height: COIN, borderRadius: COIN / 2, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(167,243,208,0.55)' },
+    sheen: { position: 'absolute', top: -20, bottom: -20, width: 52 },
     coin: {
         position: 'absolute',
         left: (CLUSTER - COIN) / 2,
@@ -687,13 +608,15 @@ const styles = StyleSheet.create({
         width: COIN,
         height: COIN,
         borderRadius: COIN / 2,
-        backgroundColor: EM,
+        // Opaque so iOS derives the shadow from the bounds, not the rasterised
+        // contents (which draws a large flat disc while the coin fades in).
+        backgroundColor: RIM,
         alignItems: 'center',
         justifyContent: 'center',
         shadowColor: EM_D,
-        shadowOpacity: 0.45,
-        shadowRadius: 22,
-        shadowOffset: { width: 0, height: 18 },
+        shadowOpacity: 0.4,
+        shadowRadius: 24,
+        shadowOffset: { width: 0, height: 16 },
         elevation: 12,
     },
     coinHairline: {
@@ -704,7 +627,7 @@ const styles = StyleSheet.create({
         bottom: 11,
         borderRadius: (COIN - 22) / 2,
         borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.16)',
+        borderColor: 'rgba(255,255,255,0.14)',
     },
     avatar: {
         width: AVATAR,
@@ -747,21 +670,21 @@ const styles = StyleSheet.create({
         fontSize: 27,
         lineHeight: 33,
         letterSpacing: -0.5,
-        color: '#FFFFFF',
+        color: INK,
         textAlign: 'center',
     },
-    h1Gold: { color: GOLD },
+    h1Accent: { color: MINT },
     sub: {
         fontFamily: 'Inter_400Regular',
         fontSize: 15,
         lineHeight: 23,
         color: MUTED,
         textAlign: 'center',
-        marginTop: 14,
+        marginTop: 12,
         maxWidth: 290,
     },
 
-    actions: { marginTop: 36, gap: 6 },
+    actions: { marginTop: 32, gap: 6 },
     cta: {
         height: 56,
         borderRadius: 16,
@@ -793,18 +716,18 @@ const styles = StyleSheet.create({
     },
     grabber: { width: 38, height: 4, borderRadius: 999, backgroundColor: 'rgba(156,163,175,0.4)', alignSelf: 'center', marginBottom: 20 },
     sheetTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 6 },
-    sheetTitle: { fontFamily: 'Inter_700Bold', fontWeight: '700', fontSize: 21, letterSpacing: -0.4, color: '#FFFFFF' },
+    sheetTitle: { fontFamily: 'Inter_700Bold', fontWeight: '700', fontSize: 21, letterSpacing: -0.4, color: INK },
     proPill: {
         height: 22,
         paddingHorizontal: 9,
         borderRadius: 999,
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: 'rgba(251,191,36,0.14)',
+        backgroundColor: 'rgba(16,185,129,0.13)',
         borderWidth: 1,
-        borderColor: 'rgba(251,191,36,0.4)',
+        borderColor: 'rgba(16,185,129,0.42)',
     },
-    proPillText: { fontFamily: 'Inter_700Bold', fontWeight: '700', fontSize: 10.5, letterSpacing: 1, color: GOLD },
+    proPillText: { fontFamily: 'Inter_700Bold', fontWeight: '700', fontSize: 10.5, letterSpacing: 1, color: MINT },
     sheetSub: { fontFamily: 'Inter_400Regular', fontSize: 13.5, lineHeight: 20, color: MUTED, marginBottom: 18 },
 
     featureList: { marginBottom: 22 },
@@ -813,9 +736,8 @@ const styles = StyleSheet.create({
         gap: 14,
         alignItems: 'flex-start',
         paddingVertical: 13,
-        borderTopWidth: 1,
-        borderTopColor: 'rgba(255,255,255,0.06)',
     },
+    featureRowDivided: { borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.06)' },
     featureIcon: {
         width: 38,
         height: 38,
@@ -827,7 +749,7 @@ const styles = StyleSheet.create({
         borderColor: 'rgba(16,185,129,0.3)',
     },
     featureBody: { flex: 1, minWidth: 0 },
-    featureTitle: { fontFamily: 'Inter_600SemiBold', fontWeight: '600', fontSize: 14.5, color: '#FFFFFF' },
+    featureTitle: { fontFamily: 'Inter_600SemiBold', fontWeight: '600', fontSize: 14.5, color: INK },
     featureDesc: { fontFamily: 'Inter_400Regular', fontSize: 12.5, lineHeight: 18, color: MUTED, marginTop: 2 },
     moreLine: {
         fontFamily: 'Inter_600SemiBold',
