@@ -26,6 +26,7 @@ import { redeemPendingReferral } from '../lib/referral';
 import {
     fetchRecentMerchants,
     filterRecentMerchants,
+    formatRecentAmount,
     rememberRecentMerchant,
     type RecentMerchant,
 } from '../lib/recentMerchants';
@@ -93,7 +94,8 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
     }, [visible, loadBankAccounts]);
 
     // One-tap chips of what the user logged recently (cached, so they show
-    // offline too). A tap fills the name AND the category it was last under.
+    // offline too). A tap fills the name, the category it was last under and
+    // — unless they've already typed one — the amount it was last logged for.
     useEffect(() => {
         if (!visible || !user?.id) return;
         let cancelled = false;
@@ -110,9 +112,17 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
     const pickRecentMerchant = (recent: RecentMerchant) => {
         setMerchant(recent.merchant);
         if (CATEGORIES.some((c) => c.name === recent.category)) setCategory(recent.category);
-        // Amount is the only thing left if it's still empty — send them there.
-        if (!amount.trim()) amountRef.current?.focus();
-        else Keyboard.dismiss();
+        const lastAmount = formatRecentAmount(recent.amount);
+        if (!amount.trim() && lastAmount) {
+            // Same place, same price: everything's filled, so clear the keyboard
+            // out of the way of Save.
+            setAmount(lastAmount);
+            Keyboard.dismiss();
+        } else if (!amount.trim()) {
+            amountRef.current?.focus();
+        } else {
+            Keyboard.dismiss();
+        }
     };
 
     const handleClose = () => {
@@ -164,7 +174,7 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
                 await enqueue(offlineTxn);
                 await refreshPendingCount();
                 await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-                setRecentMerchants(rememberRecentMerchant(user.id, merchant.trim(), category));
+                setRecentMerchants(rememberRecentMerchant(user.id, merchant.trim(), category, amountValue));
                 Analytics.transactionLogged({ category, amount: amountValue, currency: currencySymbol });
                 markActivatedOnce('transaction_logged').catch(() => {});
                 void bumpLoggingStreak(user?.id ?? '').catch(() => {});
@@ -188,7 +198,7 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         // Optimistic, like the close: a failed insert alerts the user to
         // retry, and the chip is exactly what they'd retry with.
-        setRecentMerchants(rememberRecentMerchant(user.id, expenseSnapshot.merchant, category));
+        setRecentMerchants(rememberRecentMerchant(user.id, expenseSnapshot.merchant, category, amountValue));
         handleClose();
 
         // Guarded region ends HERE (review F2): this modal mounts ONCE at the
@@ -444,6 +454,11 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
                                         <Text style={styles.accountChipText} numberOfLines={1}>
                                             {recent.merchant}
                                         </Text>
+                                        {formatRecentAmount(recent.amount) ? (
+                                            <Text style={styles.recentAmount}>
+                                                {currencySymbol}{formatRecentAmount(recent.amount)}
+                                            </Text>
+                                        ) : null}
                                     </Pressable>
                                 ))}
                             </ScrollView>
@@ -652,6 +667,12 @@ const styles = StyleSheet.create({
         gap: 8,
         paddingRight: 20,
         marginTop: 10,
+    },
+    recentAmount: {
+        color: '#6B7280',
+        fontSize: 13,
+        fontWeight: '600',
+        fontFamily: 'Inter_500Medium',
     },
     accountChip: {
         flexDirection: 'row',

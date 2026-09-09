@@ -4,9 +4,10 @@ import { buildKey, getCache, hydrateCacheEntry, setCache } from './cache/persist
 /**
  * Recent merchants for the Quick Expense sheet's one-tap chips: the user's
  * most recently logged expense names, deduped, each carrying the category it
- * was last logged under so a tap fills both fields.
+ * was last logged under and the amount it was last logged for, so a tap
+ * fills all three fields.
  */
-export type RecentMerchant = { merchant: string; category: string };
+export type RecentMerchant = { merchant: string; category: string; amount: number };
 
 export const RECENT_MERCHANTS_LIMIT = 6;
 // Re-query after this long; the local list is patched on every save anyway.
@@ -14,12 +15,13 @@ const TTL_MS = 10 * 60 * 1000;
 // Newest rows to scan before deduping — plenty for 6 unique names.
 const SCAN_ROWS = 60;
 
-type Row = { merchant: string | null; category: string | null };
+type Row = { merchant: string | null; category: string | null; amount: number | null };
 
-const cacheKey = (userId: string) => buildKey(userId, 'recent_merchants');
+// v2: entries carry the last amount; v1 caches (no amount) are simply orphaned.
+const cacheKey = (userId: string) => buildKey(userId, 'recent_merchants_v2');
 const normalise = (s: string) => s.trim().toLowerCase();
 
-/** Newest-first rows → unique merchants (case-insensitive), most recent category wins. */
+/** Newest-first rows → unique merchants (case-insensitive); the most recent row's category and amount win. */
 export function dedupeRecentMerchants(rows: Row[], limit = RECENT_MERCHANTS_LIMIT): RecentMerchant[] {
     const seen = new Set<string>();
     const out: RecentMerchant[] = [];
@@ -29,7 +31,7 @@ export function dedupeRecentMerchants(rows: Row[], limit = RECENT_MERCHANTS_LIMI
         const key = normalise(merchant);
         if (seen.has(key)) continue;
         seen.add(key);
-        out.push({ merchant, category: row.category ?? 'Other' });
+        out.push({ merchant, category: row.category ?? 'Other', amount: Math.abs(Number(row.amount) || 0) });
         if (out.length >= limit) break;
     }
     return out;
@@ -57,7 +59,7 @@ export async function fetchRecentMerchants(userId: string): Promise<RecentMercha
     try {
         const { data, error } = await supabase
             .from('transactions')
-            .select('merchant, category')
+            .select('merchant, category, amount')
             .eq('user_id', userId)
             .lt('amount', 0)
             .order('created_at', { ascending: false })
@@ -75,10 +77,17 @@ export async function fetchRecentMerchants(userId: string): Promise<RecentMercha
  * Move a just-saved merchant to the front of the cached list so the chips
  * reflect it immediately — including offline, where no refetch will run.
  */
-export function rememberRecentMerchant(userId: string, merchant: string, category: string): RecentMerchant[] {
+export function rememberRecentMerchant(userId: string, merchant: string, category: string, amount: number): RecentMerchant[] {
     const key = cacheKey(userId);
     const current = getCache<RecentMerchant[]>(key, Infinity)?.data ?? [];
-    const next = dedupeRecentMerchants([{ merchant, category }, ...current]);
+    const next = dedupeRecentMerchants([{ merchant, category, amount }, ...current]);
     setCache(key, next);
     return next;
+}
+
+/** Chip-friendly amount: 2 dp, with a bare ".00" dropped (3.40 → "3.40", 5 → "5"). */
+export function formatRecentAmount(amount: number): string {
+    if (!Number.isFinite(amount) || amount <= 0) return '';
+    const fixed = amount.toFixed(2);
+    return fixed.endsWith('.00') ? fixed.slice(0, -3) : fixed;
 }
