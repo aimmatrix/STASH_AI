@@ -31,7 +31,8 @@
 <!-- Apple smart banner -->
 <meta name="apple-itunes-app" content="app-id=6760971684" />
 
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%2310B981'/%3E%3Ctext x='32' y='44' font-family='Arial, sans-serif' font-size='36' font-weight='700' text-anchor='middle' fill='%23032b1d'%3ES%3C/text%3E%3C/svg%3E" />
+<link rel="icon" type="image/png" sizes="64x64" href="/img/favicon-64.png" />
+<link rel="apple-touch-icon" href="/img/logo-512.png" />
 
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -261,7 +262,7 @@ h1, h2, h3 { font-family: var(--display); font-weight: 600; letter-spacing: -0.0
 }
 .nav.scrolled { background: rgba(6,10,17,0.85); border-color: var(--line-2); box-shadow: 0 12px 40px rgba(0,0,0,0.45); }
 .nav-logo { display: inline-flex; align-items: center; gap: 10px; font-family: var(--display); font-weight: 600; font-size: 1.05rem; letter-spacing: -0.01em; white-space: nowrap; }
-.logo-mark { width: 26px; height: 26px; border-radius: 8px; background: var(--em); display: grid; place-items: center; color: var(--em-ink); font-weight: 700; font-size: 0.85rem; font-family: var(--display); box-shadow: 0 0 18px rgba(16,185,129,0.4); }
+.logo-mark { width: 26px; height: 26px; border-radius: 8px; display: block; object-fit: cover; box-shadow: 0 0 18px rgba(16,185,129,0.3); }
 .nav-links { display: flex; gap: 4px; }
 .nav-links a {
   padding: 8px 13px; border-radius: 999px; font-size: 0.9rem; color: var(--ink-2); white-space: nowrap;
@@ -388,7 +389,7 @@ h1, h2, h3 { font-family: var(--display); font-weight: 600; letter-spacing: -0.0
 .demo-core { padding: clamp(20px, 3.5vw, 34px); }
 .demo-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 12px; padding-bottom: 18px; border-bottom: 1px solid var(--line); margin-bottom: 22px; }
 .demo-brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 0.92rem; white-space: nowrap; }
-.demo-brand .logo-mark { width: 24px; height: 24px; font-size: 0.75rem; }
+.demo-brand .logo-mark { width: 24px; height: 24px; }
 .demo-tag { font-size: 0.68rem; letter-spacing: 0.16em; text-transform: uppercase; color: var(--ink-3); border: 1px dashed rgba(255,255,255,0.18); padding: 5px 11px; border-radius: 999px; white-space: nowrap; }
 .demo-q-label { font-size: 0.8rem; color: var(--ink-3); margin-bottom: 12px; }
 .demo-chips { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 26px; }
@@ -748,7 +749,7 @@ html.js img.is-loaded { opacity: 1; }
 
 <nav class="nav" aria-label="Main">
   <a class="nav-logo" href="/" aria-label="Stash AI home">
-    <span class="logo-mark" aria-hidden="true">S</span>
+    <img class="logo-mark" src="/img/logo-128.png" alt="" width="26" height="26" decoding="async" />
     Stash AI
   </a>
   <div class="nav-links">
@@ -843,7 +844,7 @@ html.js img.is-loaded { opacity: 1; }
       <div class="shell demo-shell rc-shell" data-reveal style="--d:240ms">
         <div class="core demo-core">
           <div class="demo-top">
-            <span class="demo-brand"><span class="logo-mark" aria-hidden="true">S</span> Stash · days of money left</span>
+            <span class="demo-brand"><img class="logo-mark" src="/img/logo-128.png" alt="" width="26" height="26" decoding="async" /> Stash · days of money left</span>
             <span class="demo-tag">Illustrative demo</span>
           </div>
           <form class="rc-form" id="rc-form" novalidate>
@@ -1217,7 +1218,7 @@ html.js img.is-loaded { opacity: 1; }
     <div class="footer-grid">
       <div class="footer-brand">
         <a class="nav-logo" href="/" aria-label="Stash AI home">
-          <span class="logo-mark" aria-hidden="true">S</span>
+          <img class="logo-mark" src="/img/logo-128.png" alt="" width="26" height="26" decoding="async" />
           Stash AI
         </a>
         <p>The anti-impulse money coach. Built in the UK by Stash AI Ltd, hosted in the EU.</p>
