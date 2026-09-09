@@ -23,6 +23,12 @@ import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { Analytics, markActivatedOnce } from '../lib/analytics';
 import { bumpLoggingStreak } from '../lib/loggingStreak';
 import { redeemPendingReferral } from '../lib/referral';
+import {
+    fetchRecentMerchants,
+    filterRecentMerchants,
+    rememberRecentMerchant,
+    type RecentMerchant,
+} from '../lib/recentMerchants';
 import { maybeSweepRoundup } from '../lib/roundupSweep';
 import { useSingleFlight } from '../lib/singleFlight';
 import { isDuplicateTxnInsertError, txnExternalIdForLocalId } from '../lib/txnIdempotency';
@@ -49,6 +55,7 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
     const [loading, setLoading] = useState(false);
     const [bankAccounts, setBankAccounts] = useState<BankAccountOption[]>([]);
     const [selectedBankAccountId, setSelectedBankAccountId] = useState<string | null>(null);
+    const [recentMerchants, setRecentMerchants] = useState<RecentMerchant[]>([]);
 
     const scanNudge = useFeatureNudge(NUDGE_KEYS.scanScreenshots, {
         surface: 'quick_expense_modal',
@@ -84,6 +91,29 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
     useEffect(() => {
         if (visible) void loadBankAccounts();
     }, [visible, loadBankAccounts]);
+
+    // One-tap chips of what the user logged recently (cached, so they show
+    // offline too). A tap fills the name AND the category it was last under.
+    useEffect(() => {
+        if (!visible || !user?.id) return;
+        let cancelled = false;
+        fetchRecentMerchants(user.id).then((list) => {
+            if (!cancelled) setRecentMerchants(list);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [visible, user?.id]);
+
+    const visibleRecents = filterRecentMerchants(recentMerchants, merchant);
+
+    const pickRecentMerchant = (recent: RecentMerchant) => {
+        setMerchant(recent.merchant);
+        if (CATEGORIES.some((c) => c.name === recent.category)) setCategory(recent.category);
+        // Amount is the only thing left if it's still empty — send them there.
+        if (!amount.trim()) amountRef.current?.focus();
+        else Keyboard.dismiss();
+    };
 
     const handleClose = () => {
         Keyboard.dismiss();
@@ -134,6 +164,7 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
                 await enqueue(offlineTxn);
                 await refreshPendingCount();
                 await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                setRecentMerchants(rememberRecentMerchant(user.id, merchant.trim(), category));
                 Analytics.transactionLogged({ category, amount: amountValue, currency: currencySymbol });
                 markActivatedOnce('transaction_logged').catch(() => {});
                 void bumpLoggingStreak(user?.id ?? '').catch(() => {});
@@ -155,6 +186,9 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
         // the new expense included. Failure → alert + restore caches.
         const expenseSnapshot = { merchant: merchant.trim(), amount, category, bankAccountId: selectedBankAccountId };
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        // Optimistic, like the close: a failed insert alerts the user to
+        // retry, and the chip is exactly what they'd retry with.
+        setRecentMerchants(rememberRecentMerchant(user.id, expenseSnapshot.merchant, category));
         handleClose();
 
         // Guarded region ends HERE (review F2): this modal mounts ONCE at the
@@ -391,6 +425,29 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
                             onSubmitEditing={handleSave}
                             maxLength={60}
                         />
+                        {visibleRecents.length > 0 && (
+                            <ScrollView
+                                horizontal
+                                directionalLockEnabled
+                                showsHorizontalScrollIndicator={false}
+                                keyboardShouldPersistTaps="handled"
+                                contentContainerStyle={styles.recentRow}
+                            >
+                                {visibleRecents.map((recent) => (
+                                    <Pressable
+                                        key={recent.merchant.toLowerCase()}
+                                        onPress={() => pickRecentMerchant(recent)}
+                                        style={styles.accountChip}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={recent.merchant}
+                                    >
+                                        <Text style={styles.accountChipText} numberOfLines={1}>
+                                            {recent.merchant}
+                                        </Text>
+                                    </Pressable>
+                                ))}
+                            </ScrollView>
+                        )}
                     </View>
 
                     {/* Pay from — wallet or a linked/manual account, matching
@@ -590,6 +647,11 @@ const styles = StyleSheet.create({
     accountChipRow: {
         gap: 8,
         paddingRight: 20,
+    },
+    recentRow: {
+        gap: 8,
+        paddingRight: 20,
+        marginTop: 10,
     },
     accountChip: {
         flexDirection: 'row',
