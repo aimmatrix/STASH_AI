@@ -355,8 +355,10 @@ describe('account pages + accent colour (widget "Account" picker, hero colour mi
         expect(accounts[2].safeRemainingCompact).not.toMatch(/[.,]\d/);
         expect(accounts[1].safeRemainingCompact).not.toMatch(/[.,]\d/);
         expect(stripIsolates(accounts[1].safeRemainingCompact)).toContain('12');
-        // Each account page carries the hero's resolved identity colour.
-        expect(accounts[1].color).toBe('#38BDF8');
+        // Each account page carries the hero's ring colour: the default
+        // emerald when nothing is picked (never the old per-type sky/violet/
+        // teal — that made the green swatch render blue on account pages).
+        expect(accounts[1].color).toBe('#10B981');
         expect(accounts[2].color).toBe('#F87171');
         expect(accounts[0].color).toBe('');
     });

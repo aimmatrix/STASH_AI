@@ -5,9 +5,9 @@ import { useEffect, useState } from 'react';
 // text). Same shape as lib/shakePrefs.ts: AsyncStorage + a listener set, plus
 // a hook so BalanceHeader re-renders the moment a swatch is tapped.
 //
-// The custom colour replaces the healthy emerald tone AND the per-account
-// identity ring colour (violet/sky/teal by account kind), so the hero is one
-// colour whichever page is showing. Amber (running low / at the line) and
+// The colour is the same on every page — the Total gauge's healthy tone and
+// every account ring / chip dot — and in the widget. Whatever swatch shows
+// the tick is the colour on the ring; nothing is page-dependent. Amber (running low / at the line) and
 // red (overspent / overdrawn) are warnings and stay as they are — a user who
 // picks pink must still be told when they're out of money.
 
@@ -27,22 +27,18 @@ export const SAFE_TO_SPEND_COLOR_SWATCHES: readonly { hex: string; label: string
 
 export const DEFAULT_SAFE_TO_SPEND_COLOR = '#10B981';
 
-// Per-account "identity" ring: a full, non-draining SOLID colour encoding
-// the account kind. Deliberately outside the emerald/amber/red gauge family
-// so a full account ring never reads as "100% good" or as an alarm.
-export const ACCOUNT_RING_COLORS: Record<string, string> = {
-    CREDIT_CARD: '#A78BFA', // violet
-    TRANSACTION: '#38BDF8', // sky
-    SAVINGS: '#2DD4BF', // teal
-};
-export const ACCOUNT_RING_FALLBACK = '#38BDF8';
 export const RING_OVERDRAWN = '#F87171';
 
-/** Solid colour for a non-overdrawn account identity ring / chip dot. A
- *  user-picked hero colour wins over the type colour — one colour across
- *  the hero and the widget, whichever page is showing. */
-export function accountIdentityColor(customColor: string | null, accountType: string | undefined): string {
-    return customColor ?? ACCOUNT_RING_COLORS[accountType ?? ''] ?? ACCOUNT_RING_FALLBACK;
+/** Solid colour for a non-overdrawn account ring / chip dot: the picked
+ *  swatch, else the same emerald the Total gauge uses.
+ *
+ *  Account rings used to fall back to a per-type "identity" colour
+ *  (sky/violet/teal) when nothing was picked. Once the picker existed that
+ *  made the default swatch a lie: a single-account dashboard only ever
+ *  shows the account page, so the tick sat on green while the ring stayed
+ *  sky-blue and tapping green visibly did nothing. */
+export function heroRingColor(customColor: string | null): string {
+    return customColor ?? DEFAULT_SAFE_TO_SPEND_COLOR;
 }
 
 export function isSafeToSpendSwatch(hex: unknown): hex is string {

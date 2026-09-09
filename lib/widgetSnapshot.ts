@@ -13,7 +13,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import { ExtensionStorage } from '@bacons/apple-targets';
 import { formatMoney, formatMoneyAnyCurrency, formatMoneyWhole, formatMoneyWholeAnyCurrency, type CurrencyCode } from '../constants/Currencies';
-import { RING_OVERDRAWN, accountIdentityColor, getSafeToSpendColorSync } from './safeToSpendColor';
+import { RING_OVERDRAWN, heroRingColor, getSafeToSpendColorSync } from './safeToSpendColor';
 import { formatIsolatedAmount } from './currencyBidi';
 import { getLoggingStreak } from './loggingStreak';
 import { getActiveTranslationLanguage, translateUiString } from './i18n/translationStore';
@@ -220,8 +220,8 @@ export async function buildWidgetSnapshot(
             safeRemainingCompact: balanceHidden ? '••' : formatMoneyWholeAnyCurrency(Math.trunc(display), p.currency),
             safeSubline: balanceHidden ? '' : subline,
             overdrawn,
-            // The hero's exact identity ring colour for this page (solid).
-            color: overdrawn ? RING_OVERDRAWN : accountIdentityColor(customColor, p.accountType),
+            // The hero's exact ring colour for this page (solid).
+            color: overdrawn ? RING_OVERDRAWN : heroRingColor(customColor),
         };
     });
 

@@ -7,7 +7,8 @@
  * components/BalanceHeader.tsx against a custom `okText`.
  */
 
-import { accountIdentityColor, totalTextColor } from '../components/BalanceHeader';
+import { heroRingColor, totalTextColor } from '../components/BalanceHeader';
+import { DEFAULT_SAFE_TO_SPEND_COLOR } from '../lib/safeToSpendColor';
 
 // Same isolation as balanceHeaderAccounts.test.tsx — the widget snapshot
 // module drags native Expo modules into the node test env.
@@ -40,18 +41,22 @@ describe('totalTextColor with a custom healthy colour', () => {
     });
 });
 
-describe('accountIdentityColor', () => {
-    it('keeps the type colour when no custom colour is set', () => {
-        expect(accountIdentityColor(null, 'CREDIT_CARD')).toBe('#A78BFA');
-        expect(accountIdentityColor(null, 'TRANSACTION')).toBe('#38BDF8');
-        expect(accountIdentityColor(null, 'SAVINGS')).toBe('#2DD4BF');
-        expect(accountIdentityColor(null, undefined)).toBe('#38BDF8');
+// Regression: the ticked swatch must be the colour on the ring. Account
+// rings used to fall back to a per-type identity colour (sky/violet/teal)
+// when nothing was picked, so on a single-account dashboard the default
+// swatch showed green while the ring stayed sky-blue.
+describe('heroRingColor — the ticked swatch is the colour on the ring', () => {
+    it('renders the default swatch as emerald on an account ring, not the old type colour', () => {
+        expect(heroRingColor(null)).toBe(DEFAULT_SAFE_TO_SPEND_COLOR);
+        expect(heroRingColor(null)).toBe('#10B981');
+        expect(heroRingColor(null)).not.toBe('#38BDF8');
     });
 
-    it('uses the custom colour for every account kind once set', () => {
-        expect(accountIdentityColor(CUSTOM, 'CREDIT_CARD')).toBe(CUSTOM);
-        expect(accountIdentityColor(CUSTOM, 'TRANSACTION')).toBe(CUSTOM);
-        expect(accountIdentityColor(CUSTOM, 'SAVINGS')).toBe(CUSTOM);
-        expect(accountIdentityColor(CUSTOM, undefined)).toBe(CUSTOM);
+    it('renders a picked swatch as itself', () => {
+        expect(heroRingColor(CUSTOM)).toBe(CUSTOM);
+    });
+
+    it('keeps the picker default identical to the Total gauge healthy tone', () => {
+        expect(totalTextColor(80, 100)).toBe(DEFAULT_SAFE_TO_SPEND_COLOR);
     });
 });

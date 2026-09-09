@@ -10,13 +10,13 @@ import { formatMoney, formatMoneyAnyCurrency, type CurrencyCode } from '../const
 import { formatIsolatedAmount, isolateName, stripIsolates } from '../lib/currencyBidi';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import { refreshWidgetSnapshot } from '../lib/widgetSnapshot';
-import { RING_OVERDRAWN, accountIdentityColor, safeToSpendTone, useSafeToSpendColor } from '../lib/safeToSpendColor';
+import { RING_OVERDRAWN, heroRingColor, safeToSpendTone, useSafeToSpendColor } from '../lib/safeToSpendColor';
 import { HiddenAmount } from './HiddenAmount';
 import type { GoalReserveLine } from '../lib/goalReserve';
 import { C, MONO } from './chat/chatTokens';
 
 // Re-exported for tests + widget parity (the source of truth is the lib).
-export { accountIdentityColor };
+export { heroRingColor };
 
 const BALANCE_HIDDEN_KEY = 'balance_hidden';
 
@@ -56,8 +56,8 @@ const RING_TONE_COLORS: Record<RingTone, ToneColors> = {
     zero: { from: '#4B5563', to: '#6B7280', text: '#9CA3AF' },
 };
 
-// Account identity ring colours + accountIdentityColor() live in
-// lib/safeToSpendColor.ts so the home-screen widget shares them exactly.
+// The account ring colour (heroRingColor) lives in lib/safeToSpendColor.ts
+// so the home-screen widget shares it exactly.
 const RING_HIDDEN = '#4B5563';
 
 const TYPE_WORD: Record<string, string> = {
@@ -337,7 +337,7 @@ const BalanceHeaderImpl = ({
         ringProgress = 1;
         ringSolid = current.isNegativeBalance
             ? RING_OVERDRAWN
-            : accountIdentityColor(customColor, current.accountType);
+            : heroRingColor(customColor);
     } else {
         // Total budget gauge (also the no-linked-accounts single view).
         // Stretch mode drains too: lib/safeToSpend derives the stretch
@@ -561,7 +561,7 @@ const BalanceHeaderImpl = ({
                                     : formatMoneyAnyCurrency(displayValue, p.currency);
                                 const chipColor = p.isNegativeBalance
                                     ? RING_OVERDRAWN
-                                    : accountIdentityColor(customColor, p.accountType);
+                                    : heroRingColor(customColor);
                                 return (
                                     <View
                                         key={p.id}
