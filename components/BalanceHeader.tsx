@@ -10,6 +10,7 @@ import { formatMoney, formatMoneyAnyCurrency, type CurrencyCode } from '../const
 import { formatIsolatedAmount, isolateName, stripIsolates } from '../lib/currencyBidi';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import { refreshWidgetSnapshot } from '../lib/widgetSnapshot';
+import { safeToSpendTone, useSafeToSpendColor } from '../lib/safeToSpendColor';
 import { HiddenAmount } from './HiddenAmount';
 import type { GoalReserveLine } from '../lib/goalReserve';
 import { C, MONO } from './chat/chatTokens';
@@ -38,8 +39,12 @@ const RING_WARN_BELOW = 0.4;
 const RING_LOW_BELOW = 0.15;
 
 type RingTone = 'ok' | 'warn' | 'low' | 'zero';
+type ToneColors = { from: string; to: string; text: string };
 
-const RING_TONE_COLORS: Record<RingTone, { from: string; to: string; text: string }> = {
+// `ok` is the DEFAULT healthy ramp. A user-picked hero colour
+// (lib/safeToSpendColor.ts) swaps only this entry at render time — the
+// warn/low/zero tones are warnings and never customisable.
+const RING_TONE_COLORS: Record<RingTone, ToneColors> = {
     ok: { from: '#0B8C63', to: '#34D8A4', text: '#10B981' },
     warn: { from: '#B45309', to: '#FBBF24', text: '#FBBF24' },
     low: { from: '#7F1D1D', to: '#EF4444', text: '#EF4444' },
@@ -75,13 +80,13 @@ function ringToneFor(progress: number, negative: boolean): RingTone {
 // Text colour for a Total (budget) figure, computed PER PAGE — never from the
 // live ring tone, so an off-screen Total page keeps its correct colour while an
 // account page is the active one (all pager pages render simultaneously).
-function totalTextColor(amount: number, dailyBudget: number): string {
+export function totalTextColor(amount: number, dailyBudget: number, okText: string = RING_TONE_COLORS.ok.text): string {
     if (amount < 0) return '#EF4444';
     if (amount === 0) return '#FBBF24';
     const p = dailyBudget > 0 ? amount / dailyBudget : 1;
     if (p < RING_LOW_BELOW) return '#EF4444';
     if (p < RING_WARN_BELOW) return '#FBBF24';
-    return '#10B981';
+    return okText;
 }
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
@@ -89,6 +94,7 @@ const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 function SafeToSpendRing({
     progress,
     tone,
+    okTone,
     solidColor,
     ringRef,
     children,
@@ -96,6 +102,9 @@ function SafeToSpendRing({
     /** 0..1 — fraction of the daily budget still left. */
     progress: number;
     tone: RingTone;
+    /** Healthy-tone colours — the user's picked hero colour, else emerald.
+     *  Required so a new call site can't silently render emerald. */
+    okTone: ToneColors;
     /** When set, the ring is a flat solid colour (account identity / hidden)
      *  instead of the draining tone gradient. */
     solidColor?: string;
@@ -126,18 +135,20 @@ function SafeToSpendRing({
         outputRange: [RING_CIRCUMFERENCE, 0],
     });
 
-    const stroke = solidColor ?? `url(#stsRingGrad-${tone})`;
+    const toneColors = tone === 'ok' ? okTone : RING_TONE_COLORS[tone];
+    // Keyed by tone AND colour so the gradient defs re-register when either
+    // changes — react-native-svg caches by id.
+    const gradId = `stsRingGrad-${tone}-${toneColors.to.replace('#', '')}`;
+    const stroke = solidColor ?? `url(#${gradId})`;
 
     return (
         <View ref={ringRef} collapsable={false} style={styles.ringWrap}>
             <Svg width={RING_SIZE} height={RING_SIZE} viewBox="0 0 160 160" style={styles.ringSvg}>
                 {solidColor ? null : (
                     <Defs>
-                        {/* Keyed by tone so the gradient defs re-register when the
-                            tier changes — react-native-svg caches by id. */}
-                        <SvgLinearGradient id={`stsRingGrad-${tone}`} x1="0" y1="0" x2="1" y2="1">
-                            <Stop offset="0" stopColor={RING_TONE_COLORS[tone].from} />
-                            <Stop offset="1" stopColor={RING_TONE_COLORS[tone].to} />
+                        <SvgLinearGradient id={gradId} x1="0" y1="0" x2="1" y2="1">
+                            <Stop offset="0" stopColor={toneColors.from} />
+                            <Stop offset="1" stopColor={toneColors.to} />
                         </SvgLinearGradient>
                     </Defs>
                 )}
@@ -295,6 +306,13 @@ const BalanceHeaderImpl = ({
 
     const heroDisplayed = heroBalanceAmount ?? walletBalance;
     const showTotal = heroDisplayed !== walletBalance;
+    // User-picked hero colour (device-local). Replaces ONLY the healthy
+    // emerald — warn/low/zero and account identity rings keep their meaning.
+    const customColor = useSafeToSpendColor();
+    const okTone = useMemo(
+        () => (customColor ? safeToSpendTone(customColor) : RING_TONE_COLORS.ok),
+        [customColor],
+    );
     const showPots = (lockedInPots ?? 0) > 0;
     // Pager pages live INSIDE the ring now, so the page width is the ring's
     // usable inner width rather than the container width.
@@ -347,7 +365,7 @@ const BalanceHeaderImpl = ({
             if (p.isNegativeBalance) return RING_OVERDRAWN;
             return p.amount === 0 ? '#9CA3AF' : '#E8EDF4';
         }
-        return totalTextColor(p.amount, dailyBudget ?? 0);
+        return totalTextColor(p.amount, dailyBudget ?? 0, okTone.text);
     };
 
     // Full spoken description of a page (audit F14): VoiceOver/TalkBack users
@@ -507,13 +525,13 @@ const BalanceHeaderImpl = ({
             </View>
 
             {allowanceUnavailable ? (
-                <SafeToSpendRing progress={0} tone="zero" ringRef={ringRef}>
+                <SafeToSpendRing progress={0} tone="zero" okTone={okTone} ringRef={ringRef}>
                     <Text style={styles.ringCaption} accessibilityRole="alert">Allowance unavailable</Text>
                     <Text style={styles.ringCaption}>Pull down to retry</Text>
                 </SafeToSpendRing>
             ) : pagerActive && pages ? (
                 <>
-                    <SafeToSpendRing progress={ringProgress} tone={ringTone} solidColor={ringSolid} ringRef={ringRef}>
+                    <SafeToSpendRing progress={ringProgress} tone={ringTone} okTone={okTone} solidColor={ringSolid} ringRef={ringRef}>
                         <ScrollView
                             ref={scrollRef}
                             horizontal
@@ -608,7 +626,7 @@ const BalanceHeaderImpl = ({
                                     hitSlop={8}
                                     accessibilityRole="button"
                                     accessibilityLabel={`Show ${p.label}`}
-                                    style={[styles.dot, idx === pageIdx ? styles.dotActive : null]}
+                                    style={[styles.dot, idx === pageIdx ? [styles.dotActive, { backgroundColor: okTone.text }] : null]}
                                 />
                             ))}
                         </View>
@@ -622,7 +640,7 @@ const BalanceHeaderImpl = ({
                     ) : null}
                 </>
             ) : (
-                <SafeToSpendRing progress={ringProgress} tone={ringTone} solidColor={ringSolid} ringRef={ringRef}>
+                <SafeToSpendRing progress={ringProgress} tone={ringTone} okTone={okTone} solidColor={ringSolid} ringRef={ringRef}>
                     {/* Stretch mode has no pager label above the amount, so
                         name what the number is — the pager's total page gets
                         the same three-line stack from its own caption. */}
@@ -644,7 +662,7 @@ const BalanceHeaderImpl = ({
                         <Animated.Text
                             style={[
                                 styles.safeToSpendAmount,
-                                { color: totalTextColor(displayedAmount, dailyBudget ?? 0) },
+                                { color: totalTextColor(displayedAmount, dailyBudget ?? 0, okTone.text) },
                             ]}
                             numberOfLines={1}
                             adjustsFontSizeToFit

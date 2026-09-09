@@ -9,6 +9,19 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    // Safe-to-spend colour picker — 2026-09-09
+    "Sets the colour of your daily safe-to-spend figure": "يحدّد لون رقم المبلغ الآمن للإنفاق اليومي",
+    "Safe-to-spend colour": "لون المبلغ الآمن للإنفاق",
+    "Pick the colour of your daily figure. It still turns amber and red when you’re running low.": "اختر لون رقمك اليومي. سيتحوّل إلى الكهرماني والأحمر عندما يوشك على النفاد.",
+    "Widgets": "الودجات",
+    "Emerald (default)": "زمردي (افتراضي)",
+    "Sky": "سماوي",
+    "Blue": "أزرق",
+    "Indigo": "نيلي",
+    "Violet": "بنفسجي",
+    "Pink": "وردي",
+    "Teal": "أزرق مخضر",
+    "Lime": "ليموني",
     // Shake-to-log copy rewrite — 2026-09-09
     "Shake your phone 3 times while the app is open to log an expense in seconds.": "هزّ هاتفك 3 مرات أثناء فتح التطبيق لتسجيل نفقة في ثوانٍ.",
     "Shake your phone 3 times while the app is open to log an expense in seconds. Turn this off anytime in your profile.": "هزّ هاتفك 3 مرات أثناء فتح التطبيق لتسجيل نفقة في ثوانٍ. يمكنك إيقاف هذا في أي وقت من ملفك الشخصي.",
@@ -3046,6 +3059,19 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · خلال {days} يومًا",
   },
   "de": {
+    // Safe-to-spend colour picker — 2026-09-09
+    "Sets the colour of your daily safe-to-spend figure": "Legt die Farbe deines täglichen „Frei verfügbar“-Betrags fest",
+    "Safe-to-spend colour": "Farbe für „Frei verfügbar“",
+    "Pick the colour of your daily figure. It still turns amber and red when you’re running low.": "Wähle die Farbe deines Tagesbetrags. Er wird weiterhin gelb und rot, wenn es knapp wird.",
+    "Widgets": "Widgets",
+    "Emerald (default)": "Smaragd (Standard)",
+    "Sky": "Himmelblau",
+    "Blue": "Blau",
+    "Indigo": "Indigo",
+    "Violet": "Violett",
+    "Pink": "Pink",
+    "Teal": "Petrol",
+    "Lime": "Limette",
     // Shake-to-log copy rewrite — 2026-09-09
     "Shake your phone 3 times while the app is open to log an expense in seconds.": "Schüttle dein Handy 3-mal, während die App geöffnet ist, um eine Ausgabe in Sekunden zu erfassen.",
     "Shake your phone 3 times while the app is open to log an expense in seconds. Turn this off anytime in your profile.": "Schüttle dein Handy 3-mal, während die App geöffnet ist, um eine Ausgabe in Sekunden zu erfassen. Du kannst das jederzeit in deinem Profil ausschalten.",
@@ -6088,6 +6114,19 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · in {days} Tagen",
   },
   "fr": {
+    // Safe-to-spend colour picker — 2026-09-09
+    "Sets the colour of your daily safe-to-spend figure": "Définit la couleur de votre montant « reste à dépenser » du jour",
+    "Safe-to-spend colour": "Couleur du « reste à dépenser »",
+    "Pick the colour of your daily figure. It still turns amber and red when you’re running low.": "Choisissez la couleur de votre montant du jour. Il passe toujours à l’orange et au rouge quand il ne reste plus grand-chose.",
+    "Widgets": "Widgets",
+    "Emerald (default)": "Émeraude (par défaut)",
+    "Sky": "Ciel",
+    "Blue": "Bleu",
+    "Indigo": "Indigo",
+    "Violet": "Violet",
+    "Pink": "Rose",
+    "Teal": "Bleu canard",
+    "Lime": "Citron vert",
     // Shake-to-log copy rewrite — 2026-09-09
     "Shake your phone 3 times while the app is open to log an expense in seconds.": "Secouez votre téléphone 3 fois pendant que l'app est ouverte pour enregistrer une dépense en quelques secondes.",
     "Shake your phone 3 times while the app is open to log an expense in seconds. Turn this off anytime in your profile.": "Secouez votre téléphone 3 fois pendant que l'app est ouverte pour enregistrer une dépense en quelques secondes. Vous pouvez désactiver cela à tout moment dans votre profil.",
@@ -9131,6 +9170,19 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · dans {days} jours",
   },
   "es": {
+    // Safe-to-spend colour picker — 2026-09-09
+    "Sets the colour of your daily safe-to-spend figure": "Define el color de tu cifra diaria disponible para gastar",
+    "Safe-to-spend colour": "Color de «disponible para gastar»",
+    "Pick the colour of your daily figure. It still turns amber and red when you’re running low.": "Elige el color de tu cifra diaria. Seguirá poniéndose ámbar y roja cuando te quede poco.",
+    "Widgets": "Widgets",
+    "Emerald (default)": "Esmeralda (predeterminado)",
+    "Sky": "Cielo",
+    "Blue": "Azul",
+    "Indigo": "Índigo",
+    "Violet": "Violeta",
+    "Pink": "Rosa",
+    "Teal": "Verde azulado",
+    "Lime": "Lima",
     // Shake-to-log copy rewrite — 2026-09-09
     "Shake your phone 3 times while the app is open to log an expense in seconds.": "Agita tu teléfono 3 veces con la app abierta para registrar un gasto en segundos.",
     "Shake your phone 3 times while the app is open to log an expense in seconds. Turn this off anytime in your profile.": "Agita tu teléfono 3 veces con la app abierta para registrar un gasto en segundos. Puedes desactivarlo en cualquier momento desde tu perfil.",
@@ -12174,6 +12226,19 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · en {days} días",
   },
   "it": {
+    // Safe-to-spend colour picker — 2026-09-09
+    "Sets the colour of your daily safe-to-spend figure": "Imposta il colore della tua cifra giornaliera disponibile da spendere",
+    "Safe-to-spend colour": "Colore di «disponibile da spendere»",
+    "Pick the colour of your daily figure. It still turns amber and red when you’re running low.": "Scegli il colore della tua cifra giornaliera. Diventa comunque ambra e rossa quando stai finendo i soldi.",
+    "Widgets": "Widget",
+    "Emerald (default)": "Smeraldo (predefinito)",
+    "Sky": "Cielo",
+    "Blue": "Blu",
+    "Indigo": "Indaco",
+    "Violet": "Viola",
+    "Pink": "Rosa",
+    "Teal": "Verde acqua",
+    "Lime": "Lime",
     // Shake-to-log copy rewrite — 2026-09-09
     "Shake your phone 3 times while the app is open to log an expense in seconds.": "Scuoti il telefono 3 volte mentre l'app è aperta per registrare una spesa in pochi secondi.",
     "Shake your phone 3 times while the app is open to log an expense in seconds. Turn this off anytime in your profile.": "Scuoti il telefono 3 volte mentre l'app è aperta per registrare una spesa in pochi secondi. Puoi disattivarlo in qualsiasi momento dal tuo profilo.",
@@ -15216,6 +15281,19 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · tra {days} giorni",
   },
   "nl": {
+    // Safe-to-spend colour picker — 2026-09-09
+    "Sets the colour of your daily safe-to-spend figure": "Bepaalt de kleur van je dagelijkse ‘vrij te besteden’-bedrag",
+    "Safe-to-spend colour": "Kleur van ‘vrij te besteden’",
+    "Pick the colour of your daily figure. It still turns amber and red when you’re running low.": "Kies de kleur van je dagbedrag. Het wordt nog steeds oranje en rood als het krap wordt.",
+    "Widgets": "Widgets",
+    "Emerald (default)": "Smaragd (standaard)",
+    "Sky": "Hemelsblauw",
+    "Blue": "Blauw",
+    "Indigo": "Indigo",
+    "Violet": "Violet",
+    "Pink": "Roze",
+    "Teal": "Blauwgroen",
+    "Lime": "Limoen",
     // Shake-to-log copy rewrite — 2026-09-09
     "Shake your phone 3 times while the app is open to log an expense in seconds.": "Schud je telefoon 3 keer terwijl de app open is om binnen enkele seconden een uitgave te registreren.",
     "Shake your phone 3 times while the app is open to log an expense in seconds. Turn this off anytime in your profile.": "Schud je telefoon 3 keer terwijl de app open is om binnen enkele seconden een uitgave te registreren. Je kunt dit altijd uitzetten in je profiel.",
@@ -18259,6 +18337,19 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · over {days} dagen",
   },
   "tr": {
+    // Safe-to-spend colour picker — 2026-09-09
+    "Sets the colour of your daily safe-to-spend figure": "Günlük harcanabilir tutarının rengini belirler",
+    "Safe-to-spend colour": "Harcanabilir tutar rengi",
+    "Pick the colour of your daily figure. It still turns amber and red when you’re running low.": "Günlük tutarının rengini seç. Paran azaldığında yine de sarı ve kırmızıya döner.",
+    "Widgets": "Widget’lar",
+    "Emerald (default)": "Zümrüt (varsayılan)",
+    "Sky": "Gök mavisi",
+    "Blue": "Mavi",
+    "Indigo": "İndigo",
+    "Violet": "Mor",
+    "Pink": "Pembe",
+    "Teal": "Deniz mavisi",
+    "Lime": "Limon yeşili",
     // Shake-to-log copy rewrite — 2026-09-09
     "Shake your phone 3 times while the app is open to log an expense in seconds.": "Uygulama açıkken telefonunu 3 kez salla, saniyeler içinde bir harcama kaydet.",
     "Shake your phone 3 times while the app is open to log an expense in seconds. Turn this off anytime in your profile.": "Uygulama açıkken telefonunu 3 kez salla, saniyeler içinde bir harcama kaydet. Bunu istediğin zaman profilinden kapatabilirsin.",
