@@ -68,7 +68,7 @@ Nav (floating glass pill, sentinel-driven scrolled state, hamburger → full-scr
 
 Same shell, single centered column (max 420px). **JS contracts are load-bearing — do not rename these IDs**: `headline subhead invite-code-display copy-btn open-app-btn preview-*` (join/goal), `active-state expired-state invite-code sender-name sender-username avatar-circle mutual-chip` (friend). The goal page's subhead `<p>` must remain the h1's *direct* next sibling (`h1.nextElementSibling` in JS). Tailwind-era JS compat shims kept in CSS: `.hidden{display:none!important}`, `.flex{display:flex}`, `.avatar-img`. Copy feedback = `.copied` class toggle (two inline SVGs), not icon-font text swap. Goal page's sunset ring is decorative-only (a partial fill would falsely imply the goal is X% funded).
 
-Preview cards start `hidden` and are populated by the live `invite-preview` Supabase edge function (anon key baked into each page); any fetch failure leaves the generic copy + download funnel intact — never a dead-end.
+Funnel pages share the home page's button sheen and cursor-glow ring, plus a CSS-only staggered entrance on `.stack > *` (`stackIn`, nth-child delays) — no JS was added to the load-bearing scripts; the glow listener lives in a separate `<script>` at the end of body. Preview cards start `hidden` and are populated by the live `invite-preview` Supabase edge function (anon key baked into each page); any fetch failure leaves the generic copy + download funnel intact — never a dead-end.
 
 ## Routing (Vercel + Netlify) — order matters
 
