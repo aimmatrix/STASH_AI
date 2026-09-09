@@ -552,3 +552,13 @@ entrypoint = "./functions/winback-monthly/index.ts"
 enabled = true
 verify_jwt = false
 entrypoint = "./functions/winback-feedback/index.ts"
+
+# One-shot "three things to try" broadcast (2026-09-10 13:00 BST). pg_cron sends
+# the per-function derived cron bearer, NOT a JWT, so verify_jwt MUST stay false
+# or the single scheduled run 401s — and a one-shot has no second chance to
+# notice. Declared here so a plain `supabase functions deploy` cannot
+# reintroduce the platform default.
+[functions.tips-announce-email]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/tips-announce-email/index.ts"
