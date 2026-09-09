@@ -19,6 +19,7 @@ import { Text } from '../../components/Text';
 import { Pressable, Pressable as StashPressable } from '../../components/Pressable';
 import { ScreenOverlay } from '../../components/ScreenOverlay';
 import { DashboardCustomizeModal } from '../../components/DashboardCustomizeModal';
+import { HeroColorRow } from '../../components/HeroColorRow';
 import { NudgeBanner } from '../../components/NudgeBanner';
 import { PromoBanner } from '../../components/PromoBanner';
 import { GiveawayEntryCard } from '../../components/giveaway/GiveawayEntryCard';
@@ -2937,6 +2938,8 @@ export default function DashboardScreen() {
               <BalanceHeader
                 allowanceUnavailable={runwayUnavailable}
                 ringRef={ringRef}
+                /* Edit mode: colour swatches right under the ring they recolour. */
+                belowRing={editMode ? <HeroColorRow /> : null}
                 safeToSpend={heroSafeToSpend}
                 walletBalance={data.walletBalance}
                 walletName={walletDisplayName}

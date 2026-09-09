@@ -13,12 +13,10 @@ import { SAFE_TO_SPEND_COLOR_SWATCHES } from '../lib/safeToSpendColor';
 
 const NON_ENGLISH = SUPPORTED_LANGUAGE_CODES.filter((c) => c !== 'en');
 
-// Literals rendered by components/DashboardCustomizeModal.tsx and
+// Literals rendered by components/HeroColorRow.tsx and
 // components/SafeToSpendColorPicker.tsx, verbatim.
 const SOURCE_STRINGS = [
     'Safe-to-spend colour',
-    'Pick the colour of your daily figure. It still turns amber and red when you’re running low.',
-    'Widgets',
     'Emerald (default)',
     'Sets the colour of your daily safe-to-spend figure',
     ...SAFE_TO_SPEND_COLOR_SWATCHES.map((s) => s.label),

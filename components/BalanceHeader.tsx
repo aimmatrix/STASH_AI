@@ -240,6 +240,9 @@ interface BalanceHeaderProps {
      *  figure, which over-reports whenever the cap binds and would then
      *  contradict the ring directly above. */
     goalReservePerDay?: number | null;
+    /** Rendered between the ring block and the wallet card — the dashboard's
+     *  edit-mode colour swatches live here so they sit under the ring. */
+    belowRing?: React.ReactNode;
 }
 
 const BalanceHeaderImpl = ({
@@ -264,6 +267,7 @@ const BalanceHeaderImpl = ({
     ringRef,
     goalReserveLines,
     goalReservePerDay,
+    belowRing,
 }: BalanceHeaderProps) => {
     const [isBalanceHidden, setIsBalanceHidden] = useState(false);
     const [pageIdx, setPageIdx] = useState(0);
@@ -791,6 +795,8 @@ const BalanceHeaderImpl = ({
                     </Text>
                 );
             })()}
+
+            {belowRing}
 
             {/* One quiet card on the dashboard's own surface: label left,
                 figure right, one hairline between rows. The wallet row is the

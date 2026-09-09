@@ -21,8 +21,6 @@ import type { UseDashboardLayout } from '../hooks/useDashboardLayout';
 import { getWidgetMeta, PINNED_WIDGET_IDS } from '../lib/dashboardWidgets';
 import type { DashboardWidgetId } from '../lib/dashboardWidgets';
 import { translateUiString } from '../lib/i18n/translationStore';
-import { setSafeToSpendColor, useSafeToSpendColor } from '../lib/safeToSpendColor';
-import { SafeToSpendColorPicker } from './SafeToSpendColorPicker';
 
 export interface DashboardCustomizeModalProps {
   visible: boolean;
@@ -37,12 +35,6 @@ export function DashboardCustomizeModal({
   layout,
 }: DashboardCustomizeModalProps): ReactElement {
   const { viewerIsPro, proStatusLoading, openPaywall } = useProStatus();
-  const safeToSpendColor = useSafeToSpendColor();
-
-  function handleSafeToSpendColor(hex: string | null) {
-    try { Haptics.selectionAsync().catch(() => {}); } catch {}
-    void setSafeToSpendColor(hex);
-  }
 
   function handleToggle(id: DashboardWidgetId) {
     try { Haptics.selectionAsync().catch(() => {}); } catch {}
@@ -112,24 +104,6 @@ export function DashboardCustomizeModal({
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
-          {/* Hero colour — device-local, swaps only the healthy emerald
-              (lib/safeToSpendColor.ts). Sits first because the Customize
-              button lives on the hero itself. */}
-          <View style={[styles.groupHeader, styles.groupHeaderFirst]}>
-            <Text style={styles.groupHeaderTitle}>
-              {translateUiString('Safe-to-spend colour')}
-            </Text>
-            <Text style={styles.groupHeaderHint}>
-              {translateUiString('Pick the colour of your daily figure. It still turns amber and red when you’re running low.')}
-            </Text>
-          </View>
-          <SafeToSpendColorPicker value={safeToSpendColor} onChange={handleSafeToSpendColor} />
-          <View style={styles.groupHeader}>
-            <Text style={styles.groupHeaderTitle}>
-              {translateUiString('Widgets')}
-            </Text>
-          </View>
-
           {/* Ordered stack, then the pinned group. `position` is null for a
               pinned widget — it lives at a fixed spot on the dashboard, so it
               gets the eye toggle and no move controls (see `pinnedSection` in
@@ -365,9 +339,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 22,
     paddingBottom: 10,
-  },
-  groupHeaderFirst: {
-    paddingTop: 4,
   },
   groupHeaderTitle: {
     fontSize: 12,

@@ -49,11 +49,12 @@ export function SafeToSpendColorPicker({ value, onChange }: SafeToSpendColorPick
 }
 
 const styles = StyleSheet.create({
-    row: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, paddingHorizontal: 16, paddingBottom: 6 },
+    // 8 swatches must fit one line inside the hero card on a 375pt phone.
+    row: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 16, paddingBottom: 6 },
     swatch: {
-        width: 36,
-        height: 36,
-        borderRadius: 18,
+        width: 32,
+        height: 32,
+        borderRadius: 16,
         alignItems: 'center',
         justifyContent: 'center',
         borderWidth: 1.5,
