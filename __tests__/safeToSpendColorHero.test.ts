@@ -7,7 +7,7 @@
  * components/BalanceHeader.tsx against a custom `okText`.
  */
 
-import { totalTextColor } from '../components/BalanceHeader';
+import { accountIdentityColor, totalTextColor } from '../components/BalanceHeader';
 
 // Same isolation as balanceHeaderAccounts.test.tsx — the widget snapshot
 // module drags native Expo modules into the node test env.
@@ -37,5 +37,21 @@ describe('totalTextColor with a custom healthy colour', () => {
 
     it('treats a missing daily budget as healthy (no denominator = no gauge)', () => {
         expect(totalTextColor(12, 0, CUSTOM)).toBe(CUSTOM);
+    });
+});
+
+describe('accountIdentityColor', () => {
+    it('keeps the type colour when no custom colour is set', () => {
+        expect(accountIdentityColor(null, 'CREDIT_CARD')).toBe('#A78BFA');
+        expect(accountIdentityColor(null, 'TRANSACTION')).toBe('#38BDF8');
+        expect(accountIdentityColor(null, 'SAVINGS')).toBe('#2DD4BF');
+        expect(accountIdentityColor(null, undefined)).toBe('#38BDF8');
+    });
+
+    it('uses the custom colour for every account kind once set', () => {
+        expect(accountIdentityColor(CUSTOM, 'CREDIT_CARD')).toBe(CUSTOM);
+        expect(accountIdentityColor(CUSTOM, 'TRANSACTION')).toBe(CUSTOM);
+        expect(accountIdentityColor(CUSTOM, 'SAVINGS')).toBe(CUSTOM);
+        expect(accountIdentityColor(CUSTOM, undefined)).toBe(CUSTOM);
     });
 });

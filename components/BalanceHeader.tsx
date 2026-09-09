@@ -56,12 +56,20 @@ const RING_TONE_COLORS: Record<RingTone, ToneColors> = {
 // Per-account "identity" ring: a full, non-draining ring whose SOLID colour
 // encodes the account kind. Deliberately outside the emerald/amber/red gauge
 // family so a full account ring never reads as "100% good" or as an alarm.
+// When the user has picked a hero colour (lib/safeToSpendColor.ts) it wins
+// over the type colour — they asked for ONE colour across the hero, and the
+// caption/chip text still names the account kind. Overdrawn stays red.
 const ACCOUNT_RING_COLORS: Record<string, string> = {
     CREDIT_CARD: '#A78BFA', // violet
     TRANSACTION: '#38BDF8', // sky
     SAVINGS: '#2DD4BF', // teal
 };
 const ACCOUNT_RING_FALLBACK = '#38BDF8';
+
+/** Solid colour for a non-overdrawn account identity ring / chip dot. */
+export function accountIdentityColor(customColor: string | null, accountType: string | undefined): string {
+    return customColor ?? ACCOUNT_RING_COLORS[accountType ?? ''] ?? ACCOUNT_RING_FALLBACK;
+}
 const RING_OVERDRAWN = '#F87171';
 const RING_HIDDEN = '#4B5563';
 
@@ -313,6 +321,7 @@ const BalanceHeaderImpl = ({
         () => (customColor ? safeToSpendTone(customColor) : RING_TONE_COLORS.ok),
         [customColor],
     );
+
     const showPots = (lockedInPots ?? 0) > 0;
     // Pager pages live INSIDE the ring now, so the page width is the ring's
     // usable inner width rather than the container width.
@@ -337,7 +346,7 @@ const BalanceHeaderImpl = ({
         ringProgress = 1;
         ringSolid = current.isNegativeBalance
             ? RING_OVERDRAWN
-            : (ACCOUNT_RING_COLORS[current.accountType ?? ''] ?? ACCOUNT_RING_FALLBACK);
+            : accountIdentityColor(customColor, current.accountType);
     } else {
         // Total budget gauge (also the no-linked-accounts single view).
         // Stretch mode drains too: lib/safeToSpend derives the stretch
@@ -561,7 +570,7 @@ const BalanceHeaderImpl = ({
                                     : formatMoneyAnyCurrency(displayValue, p.currency);
                                 const chipColor = p.isNegativeBalance
                                     ? RING_OVERDRAWN
-                                    : (ACCOUNT_RING_COLORS[p.accountType ?? ''] ?? ACCOUNT_RING_FALLBACK);
+                                    : accountIdentityColor(customColor, p.accountType);
                                 return (
                                     <View
                                         key={p.id}

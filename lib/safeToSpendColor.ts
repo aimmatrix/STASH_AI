@@ -5,12 +5,11 @@ import { useEffect, useState } from 'react';
 // text). Same shape as lib/shakePrefs.ts: AsyncStorage + a listener set, plus
 // a hook so BalanceHeader re-renders the moment a swatch is tapped.
 //
-// The custom colour ONLY replaces the healthy emerald tone. Amber (running
-// low / at the line) and red (overspent) are warnings and stay as they are —
-// a user who picks pink must still be told when they're out of money.
-// Account identity rings (violet/sky/teal by account kind) are untouched too:
-// they deliberately live outside the gauge family so a full account ring
-// never reads as "100% good" (see components/BalanceHeader.tsx).
+// The custom colour replaces the healthy emerald tone AND the per-account
+// identity ring colour (violet/sky/teal by account kind), so the hero is one
+// colour whichever page is showing. Amber (running low / at the line) and
+// red (overspent / overdrawn) are warnings and stay as they are — a user who
+// picks pink must still be told when they're out of money.
 
 const STORAGE_KEY = 'safe_to_spend_color';
 
