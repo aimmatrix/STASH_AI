@@ -1,4 +1,4 @@
-# Stash 2.2.3 — release notes (build 126 from main @ 63030a63, 2026-09-09)
+# Stash 2.2.3 — release notes (build 127 from main @ 711d4798, 2026-09-09)
 
 ## What's New (App Store, ≤4000 chars — paste as-is)
 Make it yours. Pick the colour of your daily safe-to-spend — the hero number, your account rings and the home-screen widget all follow it. Tap the hero in edit mode to choose.
@@ -25,13 +25,18 @@ Pots stays put in your navigation, and our support address is now support@stasha
 - [x] All work committed and pushed to main (@63030a63)
 - [x] gemini-proxy deployed and byte-verified (new support address live)
 - [x] No pending migrations (verified against live, not the ledger)
-- [ ] EAS build 2.2.3 (126) finished and uploaded to App Store Connect
-- [ ] ASC: What's New pasted, build 126 attached
+- [x] Hero colour fix: default swatch renders emerald on account pages (TestFlight 126 caught it)
+- [ ] EAS build 2.2.3 (127) finished and uploaded to App Store Connect
+- [x] ASC: 2.2.3 version created, What's New + reviewer notes saved
+- [ ] ASC: build 127 attached
 - [ ] ASC: App Store Version Release = **Automatically release this version**
 - [ ] ASC: Submit for Review (Add for Review only creates a draft)
 - [ ] Verify live via iTunes lookup
 
 ## Superseded
+Build 126 (@63030a63) went to TestFlight and exposed the hero colour bug: with one bank
+account the ring stayed the account-type blue whatever swatch was ticked. Do not attach it.
+
 Build 125 (@7151ec84) was built and uploaded to ASC earlier tonight, then parked: it predates the
 quick-expense, shake, hero-colour and expo-updates work, and — lacking expo-updates — could never
 receive an OTA fix. Do not attach it.
