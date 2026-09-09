@@ -1386,11 +1386,17 @@ html.js img.is-loaded { opacity: 1; }
   }
   function fmt(n) { return "£" + (Math.round(n * 100) / 100).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
   /* Tween a number into an element so the ring, days and £/day move together */
-  var tweens = {};
+  var tweens = { final: {} };
+  /* rAF pauses in background tabs — settle any in-flight tween on the final value */
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) return;
+    Object.keys(tweens.final).forEach(function (id) { if (tweens[id]) { cancelAnimationFrame(tweens[id]); tweens[id] = null; tweens.final[id](); } });
+  });
   function tween(el, to, render) {
     var from = el._val == null ? to : el._val; el._val = to;
-    if (reduceMotion || from === to) { el.textContent = render(to); return; }
+    if (reduceMotion || from === to || document.hidden) { el.textContent = render(to); return; }
     if (tweens[el.id]) cancelAnimationFrame(tweens[el.id]);
+    tweens.final[el.id] = function () { el.textContent = render(to); };
     var t0 = performance.now(), dur = 650;
     (function step(now) {
       var p = Math.min(1, (now - t0) / dur); p = 1 - Math.pow(1 - p, 3);
