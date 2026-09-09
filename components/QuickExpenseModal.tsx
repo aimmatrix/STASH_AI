@@ -55,9 +55,9 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
         enabled: visible,
     });
 
-    const merchantRef = useRef<TextInput>(null);
+    const amountRef = useRef<TextInput>(null);
 
-    // Reset form and focus merchant input whenever modal opens
+    // Reset form and focus the amount input whenever modal opens
     useEffect(() => {
         if (visible) {
             setMerchant('');
@@ -66,7 +66,7 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
             setSelectedBankAccountId(null);
             setLoading(false);
             // Give the modal animation time to finish before focusing
-            setTimeout(() => merchantRef.current?.focus(), 350);
+            setTimeout(() => amountRef.current?.focus(), 350);
         }
     }, [visible]);
 
@@ -358,35 +358,39 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
                         />
                     )}
 
-                    {/* Name */}
-                    <View style={styles.inputGroup}>
-                        <Text style={styles.label}>Name</Text>
-                        <TextInput
-                            ref={merchantRef}
-                            style={styles.input}
-                            placeholder="e.g. Coffee, Lunch, Gym…"
-                            placeholderTextColor="#555555"
-                            value={merchant}
-                            onChangeText={setMerchant}
-                            returnKeyType="next"                            maxLength={60}
-                        />
-                    </View>
-
-                    {/* Amount */}
+                    {/* Amount first — it's the one thing every quick log
+                        needs, and the decimal pad comes up the moment the
+                        sheet opens. Name follows (tap into it; the decimal
+                        pad has no return key on iOS). */}
                     <View style={styles.inputGroup}>
                         <Text style={styles.label}>Amount</Text>
                         <View style={styles.amountRow}>
                             <Text style={styles.currencyPrefix}>{currencySymbol}</Text>
                             <TextInput
+                                ref={amountRef}
                                 style={[styles.input, styles.amountInput]}
                                 placeholder="0.00"
                                 placeholderTextColor="#555555"
                                 value={amount}
                                 onChangeText={setAmount}
                                 keyboardType="decimal-pad"
-                                returnKeyType="done"
-                                onSubmitEditing={handleSave}                            />
+                            />
                         </View>
+                    </View>
+
+                    {/* Name */}
+                    <View style={styles.inputGroup}>
+                        <Text style={styles.label}>Name</Text>
+                        <TextInput
+                            style={styles.input}
+                            placeholder="e.g. Coffee, Lunch, Gym…"
+                            placeholderTextColor="#555555"
+                            value={merchant}
+                            onChangeText={setMerchant}
+                            returnKeyType="done"
+                            onSubmitEditing={handleSave}
+                            maxLength={60}
+                        />
                     </View>
 
                     {/* Pay from — wallet or a linked/manual account, matching
