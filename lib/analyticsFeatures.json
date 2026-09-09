@@ -90,6 +90,8 @@
     "transaction_logged": "transactions",
     "shake_to_log_toggled": "transactions",
     "shake_to_log_triggered": "transactions",
+    "quick_expense_recent_chip_tapped": "transactions",
+    "quick_expense_category_suggested": "transactions",
     "logging_streak_milestone": "transactions",
     "log_sheet_scan_tapped": "transactions",
     "bnpl_marked": "transactions",

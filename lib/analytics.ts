@@ -203,6 +203,11 @@ export const Analytics = {
   shakeToLogToggled: (props: { enabled: boolean; source: 'settings' | 'nudge' }) =>
     track('shake_to_log_toggled', props),
   shakeToLogTriggered: () => track('shake_to_log_triggered'),
+  // Quick Expense sheet: one-tap recent chips and auto-categorisation.
+  quickExpenseRecentChipTapped: (props: { filled_amount: boolean }) =>
+    track('quick_expense_recent_chip_tapped', props),
+  quickExpenseCategorySuggested: (props: { source: 'recent' | 'learned' | 'rule' }) =>
+    track('quick_expense_category_suggested', props),
   potDeposited: (props: { amount: number; pot_name: string }) =>
     track('pot_deposited', { amount_band: amountBand(props.amount) }),
   potWithdrawn: (props: { amount: number; pot_name: string; reason?: string }) =>

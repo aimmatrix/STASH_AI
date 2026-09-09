@@ -1,0 +1,149 @@
+import React from 'react';
+import { TextInput as RNTextInput } from 'react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { QuickExpenseModal } from '../components/QuickExpenseModal';
+import { Analytics } from '../lib/analytics';
+import { fetchRecentMerchants } from '../lib/recentMerchants';
+
+// jest.mock calls are hoisted above the imports by babel-jest.
+jest.mock('react-native-get-random-values', () => ({}));
+jest.mock('uuid', () => ({ v4: () => 'op-1' }));
+jest.mock('expo-haptics', () => ({
+    selectionAsync: jest.fn(() => Promise.resolve()),
+    notificationAsync: jest.fn(() => Promise.resolve()),
+    NotificationFeedbackType: { Success: 'success' },
+}));
+jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn() }) }));
+jest.mock('../components/Pressable', () => ({ Pressable: jest.requireActual('react-native').Pressable }));
+jest.mock('../components/Text', () => ({ Text: jest.requireActual('react-native').Text }));
+jest.mock('../components/TextInput', () => ({ TextInput: jest.requireActual('react-native').TextInput }));
+jest.mock('../components/FeatureNudgeCard', () => ({ FeatureNudgeCard: () => null }));
+jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u1', created_at: '2026-01-01T00:00:00Z' } }) }));
+jest.mock('../context/CurrencyContext', () => ({ useCurrency: () => ({ currencySymbol: '£' }) }));
+jest.mock('../context/NetworkContext', () => ({ useNetwork: () => ({ isOnline: true, refreshPendingCount: jest.fn() }) }));
+jest.mock('../hooks/useFeatureNudge', () => ({ useFeatureNudge: () => ({ visible: false, markActed: jest.fn(), dismiss: jest.fn() }) }));
+jest.mock('../lib/accountOptions', () => ({ fetchBankAccountOptions: jest.fn(async () => []), accountDisplayLabel: (a: { name: string }) => a.name }));
+jest.mock('../lib/featureNudges', () => ({ NUDGE_KEYS: { scanScreenshots: 'scan' } }));
+jest.mock('../lib/supabase', () => ({ supabase: {} }));
+jest.mock('../lib/notificationService', () => ({ cancelDailyCheckInReminder: jest.fn(async () => {}) }));
+jest.mock('../lib/offlineQueue', () => ({ enqueue: jest.fn(async () => {}) }));
+jest.mock('../lib/solonTrigger', () => ({ evaluateTransactionForSolon: jest.fn(async () => {}) }));
+jest.mock('../lib/cache/persistentCache', () => ({ invalidate: jest.fn(async () => {}), buildKey: (...p: string[]) => p.join(':') }));
+jest.mock('../lib/analytics', () => ({
+    Analytics: {
+        transactionLogged: jest.fn(),
+        quickExpenseRecentChipTapped: jest.fn(),
+        quickExpenseCategorySuggested: jest.fn(),
+    },
+    markActivatedOnce: jest.fn(async () => {}),
+}));
+jest.mock('../lib/loggingStreak', () => ({ bumpLoggingStreak: jest.fn(async () => {}) }));
+jest.mock('../lib/referral', () => ({ redeemPendingReferral: jest.fn(async () => {}) }));
+jest.mock('../lib/roundupSweep', () => ({ maybeSweepRoundup: jest.fn(async () => {}) }));
+jest.mock('../lib/singleFlight', () => ({ useSingleFlight: () => (fn: () => unknown) => fn() }));
+jest.mock('../lib/txnIdempotency', () => ({ isDuplicateTxnInsertError: () => false, txnExternalIdForLocalId: (id: string) => `ext-${id}` }));
+jest.mock('../lib/walletName', () => ({ getWalletDisplayName: () => 'Wallet', useWalletDisplayName: () => null }));
+jest.mock('../lib/merchantCategoryCache', () => ({ getCachedCategory: jest.fn(async () => null), cacheCategory: jest.fn(async () => {}) }));
+jest.mock('../lib/recentMerchants', () => {
+    const actual = jest.requireActual('../lib/recentMerchants');
+    return {
+        ...actual,
+        fetchRecentMerchants: jest.fn(async () => []),
+        rememberRecentMerchant: jest.fn(() => []),
+    };
+});
+
+const RECENTS = [
+    { merchant: 'Costa Coffee', category: 'Food', amount: 2.9 },
+    { merchant: 'Boots', category: 'Health', amount: 6.5 },
+];
+
+const inputs = () => screen.UNSAFE_getAllByType(RNTextInput);
+const amountInput = () => inputs().find((i) => i.props.keyboardType === 'decimal-pad')!;
+const nameInput = () => inputs().find((i) => i.props.keyboardType !== 'decimal-pad')!;
+
+/** Let the 250 ms suggestion debounce + its promise settle. */
+const settleSuggestion = async () => {
+    await act(async () => {
+        jest.advanceTimersByTime(300);
+        await Promise.resolve();
+    });
+};
+
+beforeEach(() => {
+    jest.useFakeTimers();
+    jest.clearAllMocks();
+    (fetchRecentMerchants as jest.Mock).mockResolvedValue(RECENTS);
+});
+
+afterEach(() => {
+    jest.useRealTimers();
+});
+
+async function open() {
+    render(<QuickExpenseModal visible onClose={jest.fn()} />);
+    await screen.findByText('Costa Coffee');
+}
+
+describe('QuickExpenseModal', () => {
+    it('puts Amount before Name', async () => {
+        await open();
+        const [first, second] = inputs();
+        expect(first.props.keyboardType).toBe('decimal-pad');
+        expect(second.props.placeholder).toMatch(/Coffee/);
+    });
+
+    it('shows recent chips with their last amount', async () => {
+        await open();
+        expect(screen.getByText('£2.90')).toBeTruthy();
+        expect(screen.getByText('Boots')).toBeTruthy();
+    });
+
+    it('a chip fills name, category and (when empty) amount', async () => {
+        await open();
+        fireEvent.press(screen.getByLabelText('Costa Coffee'));
+        expect(nameInput().props.value).toBe('Costa Coffee');
+        expect(amountInput().props.value).toBe('2.90');
+        expect(Analytics.quickExpenseRecentChipTapped).toHaveBeenCalledWith({ filled_amount: true });
+        // Exact match hides its own chip.
+        expect(screen.queryByLabelText('Costa Coffee')).toBeNull();
+    });
+
+    it('a chip never overwrites an amount the user already typed', async () => {
+        await open();
+        fireEvent.changeText(amountInput(), '4.10');
+        fireEvent.press(screen.getByLabelText('Boots'));
+        expect(amountInput().props.value).toBe('4.10');
+        expect(nameInput().props.value).toBe('Boots');
+        expect(Analytics.quickExpenseRecentChipTapped).toHaveBeenCalledWith({ filled_amount: false });
+    });
+
+    it('typing filters the chips', async () => {
+        await open();
+        fireEvent.changeText(nameInput(), 'boo');
+        expect(screen.queryByLabelText('Costa Coffee')).toBeNull();
+        expect(screen.getByLabelText('Boots')).toBeTruthy();
+    });
+
+    it('auto-suggests a category from the typed name', async () => {
+        await open();
+        fireEvent.changeText(nameInput(), 'uber');
+        await settleSuggestion();
+        expect(Analytics.quickExpenseCategorySuggested).toHaveBeenCalledWith({ source: 'rule' });
+    });
+
+    it('stops suggesting once the user picks a category themselves', async () => {
+        await open();
+        fireEvent.press(screen.getByText('Health'));
+        fireEvent.changeText(nameInput(), 'uber');
+        await settleSuggestion();
+        expect(Analytics.quickExpenseCategorySuggested).not.toHaveBeenCalled();
+    });
+
+    it('does not fire a suggestion for very short input', async () => {
+        await open();
+        fireEvent.changeText(nameInput(), 'ub');
+        await settleSuggestion();
+        await waitFor(() => expect(Analytics.quickExpenseCategorySuggested).not.toHaveBeenCalled());
+    });
+});

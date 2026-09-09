@@ -8,6 +8,8 @@ import { TextInput } from './TextInput';
 import { Text } from './Text';
 import { FeatureNudgeCard } from './FeatureNudgeCard';
 import { CATEGORIES } from '../constants/Categories';
+import { isKnownCategory, suggestCategory } from '../lib/categorySuggest';
+import { cacheCategory } from '../lib/merchantCategoryCache';
 import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
 import { useNetwork } from '../context/NetworkContext';
@@ -57,6 +59,8 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
     const [bankAccounts, setBankAccounts] = useState<BankAccountOption[]>([]);
     const [selectedBankAccountId, setSelectedBankAccountId] = useState<string | null>(null);
     const [recentMerchants, setRecentMerchants] = useState<RecentMerchant[]>([]);
+    // Once the user taps a category themselves, stop auto-suggesting one.
+    const [categoryTouched, setCategoryTouched] = useState(false);
 
     const scanNudge = useFeatureNudge(NUDGE_KEYS.scanScreenshots, {
         surface: 'quick_expense_modal',
@@ -72,6 +76,7 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
             setAmount('');
             setCategory('Food');
             setSelectedBankAccountId(null);
+            setCategoryTouched(false);
             setLoading(false);
             // Give the modal animation time to finish before focusing
             setTimeout(() => amountRef.current?.focus(), 350);
@@ -109,10 +114,33 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
 
     const visibleRecents = filterRecentMerchants(recentMerchants, merchant);
 
+    // Auto-pick a category from the typed name (recent history → what they
+    // chose for it before → keyword rules), debounced so it settles after
+    // typing stops. Stops the moment the user picks a category themselves.
+    const suggestSeq = useRef(0);
+    useEffect(() => {
+        if (!visible || categoryTouched) return;
+        const seq = ++suggestSeq.current;
+        const timer = setTimeout(() => {
+            suggestCategory(merchant, recentMerchants).then((suggestion) => {
+                if (!suggestion || seq !== suggestSeq.current) return;
+                setCategory((current) => {
+                    if (current !== suggestion.category) {
+                        Analytics.quickExpenseCategorySuggested({ source: suggestion.source });
+                    }
+                    return suggestion.category;
+                });
+            });
+        }, 250);
+        return () => clearTimeout(timer);
+    }, [merchant, recentMerchants, visible, categoryTouched]);
+
     const pickRecentMerchant = (recent: RecentMerchant) => {
+        Haptics.selectionAsync().catch(() => {});
         setMerchant(recent.merchant);
-        if (CATEGORIES.some((c) => c.name === recent.category)) setCategory(recent.category);
+        if (isKnownCategory(recent.category)) setCategory(recent.category);
         const lastAmount = formatRecentAmount(recent.amount);
+        Analytics.quickExpenseRecentChipTapped({ filled_amount: !amount.trim() && !!lastAmount });
         if (!amount.trim() && lastAmount) {
             // Same place, same price: everything's filled, so clear the keyboard
             // out of the way of Save.
@@ -175,6 +203,7 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
                 await refreshPendingCount();
                 await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
                 setRecentMerchants(rememberRecentMerchant(user.id, merchant.trim(), category, amountValue));
+                void cacheCategory(merchant.trim(), category);
                 Analytics.transactionLogged({ category, amount: amountValue, currency: currencySymbol });
                 markActivatedOnce('transaction_logged').catch(() => {});
                 void bumpLoggingStreak(user?.id ?? '').catch(() => {});
@@ -199,6 +228,8 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
         // Optimistic, like the close: a failed insert alerts the user to
         // retry, and the chip is exactly what they'd retry with.
         setRecentMerchants(rememberRecentMerchant(user.id, expenseSnapshot.merchant, category, amountValue));
+        // Teach the suggester: next time this name is typed, this category wins.
+        void cacheCategory(expenseSnapshot.merchant, category);
         handleClose();
 
         // Guarded region ends HERE (review F2): this modal mounts ONCE at the
@@ -527,7 +558,10 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
                                             styles.chip,
                                             active && { backgroundColor: cat.color + '22', borderColor: cat.color },
                                         ]}
-                                        onPress={() => setCategory(cat.name)}
+                                        onPress={() => {
+                                            setCategoryTouched(true);
+                                            setCategory(cat.name);
+                                        }}
                                     >
                                         <Text style={styles.chipEmoji}>{cat.emoji}</Text>
                                         <Text style={[styles.chipText, active && { color: cat.color }]}>
