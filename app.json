@@ -3,6 +3,13 @@
     "name": "Stash AI",
     "slug": "stash-ai",
     "version": "2.2.3",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/5c01fc7b-8dd4-4ca5-8a23-75d5762ec940",
+      "fallbackToCacheTimeout": 0
+    },
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "stashai",

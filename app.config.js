@@ -53,8 +53,25 @@ module.exports = {
     // this file and will fail the build if either is missing.
     appsflyerDevKey: process.env.APPSFLYER_DEV_KEY,
     appsflyerAppId: process.env.APPSFLYER_APP_ID,
-    // Feature flags. Each entry can be flipped here and pushed via `eas update`
-    // — no App Store resubmit required. Read via lib/featureFlags.ts.
+    // Feature flags, read via lib/featureFlags.ts.
+    //
+    // These CAN now be flipped with `eas update` instead of an App Store
+    // resubmit — expo-updates was wired up 2026-09-09 (app.json `updates` +
+    // `runtimeVersion`, channels in eas.json). Three rules, or the update
+    // silently reaches nobody:
+    //
+    //  1. OTA only reaches builds made AFTER that change — i.e. 2.2.4 and up.
+    //     Everyone on 2.2.3 or earlier has no updater in their binary and will
+    //     never receive one. Until 2.2.4 is in the store, a flag flip still
+    //     needs a build.
+    //  2. `runtimeVersion` policy is "appVersion", so an update targets
+    //     whatever app.json `version` currently says. BEFORE running
+    //     `eas update`, check that version matches the version actually live
+    //     on the App Store — if the repo has already been bumped ahead for the
+    //     next release, the update goes to a runtime nobody is running.
+    //  3. Never OTA JS that needs a native module the shipped binary lacks
+    //     (Stripe FC, AppsFlyer, widgets…). Adding native code always needs a
+    //     rebuild; an update cannot link it in.
     featureFlags: {
       // Bank linking gates the TrueLayer Connect-a-bank flow. Keep `false`
       // until TL has approved the AISP production application (otherwise
