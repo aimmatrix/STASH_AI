@@ -8,7 +8,7 @@ We are Stash AI Ltd ('Company', 'we', 'us', or 'our'), a private limited company
 
 We operate the mobile application Stash AI (the 'App') and any related services that link to these Terms (collectively, the 'Services').
 
-You can contact us by email at support@astraai.co.uk.
+You can contact us by email at support@stashai.co.uk.
 
 By downloading and using the App, you confirm that you have read, understood, and agreed to these Terms. **If you do not agree, please do not use the App.**
 
@@ -89,7 +89,7 @@ Stash AI offers a free tier and a paid Premium subscription. Premium features re
 
 **Cancellation:** You can cancel your subscription at any time from within the App. Your access to Premium features will continue until the end of your current billing period. We do not offer refunds for partially used billing periods.
 
-**Refunds:** As this is a digital service, we do not offer refunds except where required by UK consumer law. If you believe you are entitled to a refund, contact us at support@astraai.co.uk.
+**Refunds:** As this is a digital service, we do not offer refunds except where required by UK consumer law. If you believe you are entitled to a refund, contact us at support@stashai.co.uk.
 
 ---
 
@@ -136,7 +136,7 @@ We process your data solely to provide the App's features, as described in our P
 
 You are responsible for the accuracy of the data you enter. We are not liable for any decisions you make based on information displayed in the App.
 
-You can export or request deletion of your data at any time by contacting support@astraai.co.uk. Upon account deletion, your data will be removed from our active systems within 30 days.
+You can export or request deletion of your data at any time by contacting support@stashai.co.uk. Upon account deletion, your data will be removed from our active systems within 30 days.
 
 ---
 
@@ -218,7 +218,7 @@ If you are a consumer residing in the EU, you retain the benefit of any mandator
 
 ## 16. DISPUTE RESOLUTION
 
-We hope to resolve any issues informally first. If you have a complaint, please contact us at support@astraai.co.uk and we will try to resolve it within 30 days.
+We hope to resolve any issues informally first. If you have a complaint, please contact us at support@stashai.co.uk and we will try to resolve it within 30 days.
 
 If informal resolution fails, disputes will be resolved by binding arbitration in London, England, conducted in English under the rules of a mutually agreed arbitration body. Class action arbitration is not permitted.
 
@@ -253,4 +253,4 @@ These Terms, together with our Privacy Policy, constitute the entire agreement b
 
 **Stash AI Ltd**
 Registered in England and Wales, company number 17428170
-Email: support@astraai.co.uk
+Email: support@stashai.co.uk

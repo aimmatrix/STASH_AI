@@ -43,8 +43,8 @@ The audit found **3 critical issues** (2 of which the user resolved on 2026-05-2
 export const LEGAL_URLS = {
     terms: 'https://diamond-canid-0ba.notion.site/Terms-of-Service-33dde97f67178083bb28cef2b2ae5446?pvs=73',
     privacy: 'https://diamond-canid-0ba.notion.site/Stash-AI-Privacy-Policy-31ede97f6717809591a6c8130deef04a?pvs=73',
-    support: 'mailto:support@astraai.co.uk',
-    supportEmail: 'support@astraai.co.uk',
+    support: 'mailto:support@stashai.co.uk',
+    supportEmail: 'support@stashai.co.uk',
 } as const;
 ```
 
@@ -54,7 +54,7 @@ export const LEGAL_URLS = {
 |---|---|---|
 | Privacy (Notion) | HTTP 200 ✓ | **March 12, 2026** ❌ |
 | Terms (Notion) | HTTP 200 ✓ | **March 12, 2026** ❌ |
-| `mailto:support@astraai.co.uk` | n/a (mail scheme) | n/a |
+| `mailto:support@stashai.co.uk` | n/a (mail scheme) | n/a |
 | `https://stash.astraai.co.uk/privacy` | **HTTP 404** ❌ | — |
 | `https://stash.astraai.co.uk/terms` | **HTTP 404** ❌ | — |
 

@@ -11,6 +11,6 @@
 export const LEGAL_URLS = {
     terms: 'https://stashai.co.uk/terms',
     privacy: 'https://stashai.co.uk/privacy',
-    support: 'mailto:support@astraai.co.uk',
-    supportEmail: 'support@astraai.co.uk',
+    support: 'mailto:support@stashai.co.uk',
+    supportEmail: 'support@stashai.co.uk',
 } as const;

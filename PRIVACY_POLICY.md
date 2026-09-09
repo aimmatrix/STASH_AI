@@ -9,7 +9,7 @@ This Privacy Notice for Stash AI Ltd ('we', 'us', or 'our') describes how and wh
 
 **Who we are.** Stash AI Ltd is the data controller for the personal information described in this notice. We are a private limited company registered in England and Wales under company number 17428170.
 
-**Questions or concerns?** Contact us at support@astraai.co.uk.
+**Questions or concerns?** Contact us at support@stashai.co.uk.
 
 ---
 
@@ -27,7 +27,7 @@ This Privacy Notice for Stash AI Ltd ('we', 'us', or 'our') describes how and wh
 
 **How do we keep your data safe?** We use bank-grade encryption, biometric authentication (Face ID / Touch ID), and secure cloud infrastructure via Supabase.
 
-**What are your rights?** Under UK GDPR, you have the right to access, correct, or delete your data at any time. Contact us at support@astraai.co.uk.
+**What are your rights?** Under UK GDPR, you have the right to access, correct, or delete your data at any time. Contact us at support@stashai.co.uk.
 
 ---
 
@@ -188,7 +188,7 @@ Under UK GDPR, you have the right to:
 - **Object** — object to processing based on legitimate interests
 - **Withdraw consent** — where processing is based on consent, you may withdraw it at any time
 
-To exercise any of these rights, contact us at support@astraai.co.uk.
+To exercise any of these rights, contact us at support@stashai.co.uk.
 
 If you believe we are processing your data unlawfully, you have the right to complain to the **Information Commissioner's Office (ICO)**: https://ico.org.uk.
 
@@ -202,7 +202,7 @@ The App is not directed at, and we do not knowingly collect personal information
 
 For users in the EU/EEA, the GDPR age of digital consent varies by country (between 13 and 16). If you are below the digital-consent age in your country, a parent or guardian must consent on your behalf.
 
-If we become aware that we have inadvertently collected personal information from a child below the applicable minimum age, we will delete that data promptly. If you believe a child has provided us with personal information, please contact us at support@astraai.co.uk and we will take steps to remove the information from our systems.
+If we become aware that we have inadvertently collected personal information from a child below the applicable minimum age, we will delete that data promptly. If you believe a child has provided us with personal information, please contact us at support@stashai.co.uk and we will take steps to remove the information from our systems.
 
 We do not knowingly process the sensitive personal information of any user, of any age, beyond the limited financial data described in this notice. Stash AI does not run advertising and does not share data with advertising networks or data brokers.
 
@@ -218,10 +218,10 @@ Yes. We may update this Privacy Notice from time to time to reflect changes in t
 
 **Stash AI Ltd**
 Data controller — registered in England and Wales, company number 17428170
-Email: support@astraai.co.uk
+Email: support@stashai.co.uk
 
 ---
 
 ## 12. HOW CAN YOU REVIEW, UPDATE, OR DELETE YOUR DATA?
 
-You can review and update your account information at any time from within the app. To request full data deletion or a copy of your data, email us at support@astraai.co.uk and we will respond within 30 days in accordance with UK GDPR.
+You can review and update your account information at any time from within the app. To request full data deletion or a copy of your data, email us at support@stashai.co.uk and we will respond within 30 days in accordance with UK GDPR.

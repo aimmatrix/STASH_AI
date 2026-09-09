@@ -120,7 +120,7 @@ managed outside Vercel, configure the provider with Vercel's current values:
 Remove conflicting Squarespace web A/CNAME records, but preserve unrelated
 TXT/MX records. Vercel provisions TLS automatically after DNS validates.
 
-Customer support intentionally remains at `support@astraai.co.uk`, whose mail
+Customer support intentionally remains at `support@stashai.co.uk`, whose mail
 routing is managed separately from the Stash AI website domain.
 
 ## App Store / Play Store URLs
