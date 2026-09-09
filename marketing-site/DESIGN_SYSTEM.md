@@ -1,7 +1,7 @@
 # Stash AI Marketing Site — Design System v2
 
-> v2 "Ethereal Glass" redesign, 2026-07-27. Supersedes the Stitch-generated v1 (Tailwind CDN + Inter + Material Symbols).
-> All four pages are self-contained HTML — hand-written CSS in a `<style>` block per page, **no Tailwind, no icon fonts, no JS frameworks**. Icons are inline SVG, stroke 1.1–1.6.
+> v2 "Ethereal Glass" redesign, 2026-07-27. Supersedes the Stitch-generated v1 (Tailwind CDN + Inter + Material Symbols). Polish pass 2026-09-09: FAQ replaces the "Early days" placeholder, scroll-driven parallax, animated runway ring, cursor glow on cards, branded 404.
+> Every page (index, no-job, join, invite-goal, invite-friend, reset-password, 404) is self-contained HTML — hand-written CSS in a `<style>` block per page, **no Tailwind, no icon fonts, no JS frameworks**. Icons are inline SVG, stroke 1.1–1.6.
 
 ## Brand mood
 
@@ -48,14 +48,21 @@ Headlines: `letter-spacing -0.02em`, `line-height 1.04–1.15`, `text-wrap: bala
 
 - Scroll reveals: `[data-reveal]` fade-up 28px + blur(10px) → clear over 1s `--ease`, staggered via inline `--d`; driven by IntersectionObserver. **Hidden-tab loads reveal everything statically** (background-tab opens, prerender, crawlers).
 - Smooth anchor scrolling is enabled one frame AFTER load (`html.smooth`) so deep links jump instantly instead of animating from the top.
-- Ambient: phone float (9s), chip floats (7–8s, staggered), marquee (46s linear), Solon orb pulse, waveform bars.
+- Ambient: phone float (9s), chip floats (7–8s, staggered), marquee (46s linear, pauses on hover), Solon orb pulse, waveform bars.
+- Hero phone settles in from a 3D tilt on load (`.phone-tilt` → `phoneIn`); frame has CSS side buttons and a screen glare (`.phone::before/::after`, `.phone-screen::after`).
+- **Scroll-driven parallax** (progressive, `@supports (animation-timeline: view())`, ≥701px, no-preference motion only): hero aurora blobs and the how-it-works mini-phones carry class `px`; keyframes must restate the element's base transform because they replace it.
+- Cards: `.shell::after` is a masked hairline ring lit by a cursor-tracked radial gradient (`--mx/--my` set by one delegated `pointermove` listener, hover-capable devices only).
+- Primary buttons sweep a sheen across on hover (`.btn-primary::before`).
+- Runway ring: `--pct` is a registered `@property` so the conic arc tweens; days and £/day count up via `tween()` in the calculator script.
+- Lazy images fade in on load (`html.js img[loading=lazy]` → `.is-loaded`); the `js` class guards against invisible images without script.
+- Nav highlights the section in view (`.nav-links a.is-active`, IntersectionObserver over the anchored sections).
 - Everything transform/opacity only; full `prefers-reduced-motion` kill switch on every page.
 
 ## Index page structure
 
 > Repositioned 2026-09-05 ("cut to the spine"): student beachhead, runway ("days of money left") as the flagship number, Solon as the anti-impulse call. Split bills and every hidden app feature are gone from the page.
 
-Nav (floating glass pill, sentinel-driven scrolled state, hamburger → full-screen staggered overlay) → Hero ("Your loan just landed. Make it last." + real simulator screenshot `img/S_home_runway.jpg` (student demo account; `.rw-*` CSS mock kept but unused) + floating chips) → marquee band (student "moments Stash catches") → **interactive runway calculator** (`#demo`, `.rc-*`: what landed / rent & bills / next drop date → days left ring, £/day, RAG pill; impulse chips show what a purchase costs in days; `?demo=0|1|2` pre-selects an impulse; all maths local) → How it works (3 steps; tilted collage of `S_home_top.jpg` + `S_atlas.jpg`) → Solon (call card + real call screen `S_solon_call.jpg`) → Manifesto ("built around one number" / honest / UK) → Bento "Only what you'll use" (Atlas 7 + Receipt 5 / Weekly budgets 4 + Subs 4 + Goals 4) → Pricing → Trust → Early days → About/final CTA ("Next drop, don't wing it. Make it last.") → footer.
+Nav (floating glass pill, sentinel-driven scrolled state, hamburger → full-screen staggered overlay) → Hero ("Your loan just landed. Make it last." + real simulator screenshot `img/S_home_runway.jpg` (student demo account) + floating chips) → marquee band (student "moments Stash catches") → **interactive runway calculator** (`#demo`, `.rc-*`: what landed / rent & bills / next drop date → days left ring, £/day, RAG pill; impulse chips show what a purchase costs in days; `?demo=0|1|2` pre-selects an impulse; all maths local) → How it works (3 steps; tilted collage of `S_home_top.jpg` + `S_atlas.jpg`) → Solon (call card + real call screen `S_solon_call.jpg`) → Manifesto ("built around one number" / honest / works without a bank login) → Bento "Only what you'll use" (Atlas 7 + Receipt 5 / Weekly budgets 4 + Subs 4 + Goals 4) → Pricing → Trust → **FAQ** (`#faq`, five `button.faq-q` + `div.faq-a` accordions, grid-rows height transition, closed panels carry `inert`, `FAQPage` JSON-LD in the head — answers must only restate facts already on the page) → About/final CTA ("Next drop, don't wing it. Make it last.") → footer. Section heads share `.sec-head`; every `section[id]` gets `scroll-margin-top` from CSS.
 
 ## Funnel pages (join / invite-goal / invite-friend)
 
@@ -89,4 +96,4 @@ WCAG 2.2 AA contrast on `--bg`; visible `:focus-visible` rings everywhere; skip-
 
 ## Still-unbuilt pages
 
-Features / Atlas / Pricing / Trust / Support / About standalone pages, self-hosted Privacy + Terms (currently Notion links), and a 404. Build them from this file's tokens + components.
+Features / Atlas / Pricing / Trust / Support / About standalone pages. Privacy + Terms are self-hosted under `/privacy` and `/terms`; `404.html` exists (Vercel serves it for unmatched routes). Build the rest from this file's tokens + components.

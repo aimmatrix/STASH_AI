@@ -8,6 +8,7 @@
 <link rel="canonical" href="https://stashai.co.uk/" />
 <link rel="preload" as="image" href="img/S_home_runway.jpg" />
 <meta name="theme-color" content="#04070c" />
+<meta name="color-scheme" content="dark" />
 
 <!-- Open Graph -->
 <meta property="og:type" content="website" />
@@ -55,6 +56,19 @@
   "publisher": { "@type": "Organization", "name": "Stash AI Ltd", "legalName": "STASH AI LTD", "identifier": "17428170", "url": "https://stashai.co.uk/", "email": "support@stashai.co.uk" }
 }
 </script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    { "@type": "Question", "name": "Do I need to link my bank?", "acceptedAnswer": { "@type": "Answer", "text": "No. Screenshot your bank app or snap a receipt and Stash reads it. Your days-left number stays honest without handing over your login." } },
+    { "@type": "Question", "name": "Is Stash free?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. The free plan covers spending, weekly budgets, subscriptions, goals and receipt scan. Stash Pro adds affordability checks, Solon calls and save-plans — prices are in the app in your local currency, and cancelling is one tap." } },
+    { "@type": "Question", "name": "Is it only for students?", "acceptedAnswer": { "@type": "Answer", "text": "It's built around loan drops, but it works for anyone whose money arrives in lumps — gig cash, pocket money, a grant, a summer of shifts. Here's how it works without a payslip." } },
+    { "@type": "Question", "name": "Is there an Android app?", "acceptedAnswer": { "@type": "Answer", "text": "Stash is on the App Store today. Google Play is coming soon." } },
+    { "@type": "Question", "name": "Where does my data live?", "acceptedAnswer": { "@type": "Answer", "text": "Built in the UK, hosted in the EU under GDPR, encrypted in transit and at rest, and locked behind Face ID or Touch ID. Read the privacy policy." } }
+  ]
+}
+</script>
 
 <style>
 /* ============ Tokens ============ */
@@ -94,6 +108,7 @@ body {
   -webkit-font-smoothing: antialiased;
   overflow-x: hidden;
 }
+p { text-wrap: pretty; }
 img { max-width: 100%; height: auto; display: block; }
 a { color: inherit; text-decoration: none; }
 button { font: inherit; color: inherit; background: none; border: none; cursor: pointer; }
@@ -117,6 +132,9 @@ button { font: inherit; color: inherit; background: none; border: none; cursor: 
 .container { max-width: 1180px; margin-inline: auto; padding-inline: clamp(20px, 5vw, 40px); }
 
 section { position: relative; padding-block: clamp(96px, 11vw, 152px); }
+section[id] { scroll-margin-top: 90px; }
+.sec-head { text-align: center; max-width: 640px; margin: 0 auto clamp(40px, 5vw, 64px); }
+.sec-head .lead { margin-inline: auto; }
 
 /* ============ Type ============ */
 h1, h2, h3 { font-family: var(--display); font-weight: 600; letter-spacing: -0.02em; text-wrap: balance; }
@@ -156,7 +174,15 @@ h1, h2, h3 { font-family: var(--display); font-weight: 600; letter-spacing: -0.0
   background: var(--em); color: var(--em-ink);
   padding: 9px 9px 9px 26px;
   box-shadow: 0 10px 34px rgba(16,185,129,0.32), inset 0 1px 0 rgba(255,255,255,0.28);
+  position: relative; overflow: hidden; isolation: isolate;
 }
+.btn-primary::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: linear-gradient(105deg, transparent 35%, rgba(255,255,255,0.34) 50%, transparent 65%);
+  transform: translateX(-130%);
+  transition: transform 0s;
+}
+.btn-primary:hover::before { transform: translateX(130%); transition: transform 0.9s var(--ease-snap); }
 .btn-primary:hover { transform: translateY(-2px); box-shadow: 0 16px 44px rgba(16,185,129,0.42), inset 0 1px 0 rgba(255,255,255,0.28); }
 .btn-orb {
   width: 36px; height: 36px; border-radius: 50%; flex: none;
@@ -183,7 +209,19 @@ h1, h2, h3 { font-family: var(--display); font-weight: 600; letter-spacing: -0.0
   border: 1px solid var(--line);
   border-radius: var(--r-card);
   padding: 8px;
+  position: relative;
 }
+/* Cursor-tracked hairline glow — a masked ring so only the border lights up */
+.shell::after {
+  content: ""; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none;
+  padding: 1px; opacity: 0;
+  background: radial-gradient(340px circle at var(--mx, 50%) var(--my, 50%), rgba(67,229,160,0.55), rgba(67,229,160,0.08) 45%, transparent 70%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor; mask-composite: exclude;
+  transition: opacity 0.7s var(--ease);
+}
+@media (hover: hover) { .shell:hover::after { opacity: 1; } }
 .core {
   background: linear-gradient(180deg, rgba(14,20,31,0.92), rgba(7,11,18,0.96));
   border: 1px solid rgba(255,255,255,0.06);
@@ -230,7 +268,7 @@ h1, h2, h3 { font-family: var(--display); font-weight: 600; letter-spacing: -0.0
   transition: color 0.4s var(--ease-snap), background 0.4s var(--ease-snap);
 }
 .nav .btn-primary { white-space: nowrap; }
-.nav-links a:hover { color: var(--ink); background: var(--glass-2); }
+.nav-links a:hover, .nav-links a.is-active { color: var(--ink); background: var(--glass-2); }
 .nav .btn-primary { padding: 7px 7px 7px 18px; font-size: 0.88rem; }
 .nav .btn-orb { width: 30px; height: 30px; }
 
@@ -280,8 +318,10 @@ h1, h2, h3 { font-family: var(--display); font-weight: 600; letter-spacing: -0.0
 .hero-meta span { display: inline-flex; align-items: center; gap: 7px; }
 .hero-meta i { width: 4px; height: 4px; border-radius: 50%; background: var(--em); }
 
-.hero-visual { position: relative; display: flex; justify-content: center; }
+.hero-visual { position: relative; display: flex; justify-content: center; perspective: 1400px; }
+.phone-tilt { animation: phoneIn 1.8s var(--ease) 0.15s both; transform-style: preserve-3d; }
 .phone-float { animation: phoneFloat 9s ease-in-out infinite alternate; }
+@keyframes phoneIn { from { transform: rotateY(-16deg) rotateX(7deg) translateZ(-60px); } to { transform: none; } }
 .phone {
   width: clamp(250px, 24vw, 306px);
   border-radius: 54px;
@@ -292,7 +332,11 @@ h1, h2, h3 { font-family: var(--display); font-weight: 600; letter-spacing: -0.0
   transform: rotate(-4deg);
   position: relative; z-index: 2;
 }
+.phone::before, .phone::after { content: ""; position: absolute; width: 3px; border-radius: 2px; background: linear-gradient(180deg, #3a4452, #161c26); box-shadow: inset 0 1px 0 rgba(255,255,255,0.25); }
+.phone::before { left: -3px; top: 118px; height: 34px; }
+.phone::after { right: -3px; top: 150px; height: 68px; }
 .phone-screen { border-radius: 43px; overflow: hidden; position: relative; background: #0a0f17; }
+.phone-screen::after { content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 2; background: linear-gradient(118deg, rgba(255,255,255,0.09) 0%, rgba(255,255,255,0.02) 28%, transparent 46%); }
 .phone-island {
   position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
   width: 88px; height: 25px; border-radius: 999px; background: #000;
@@ -337,13 +381,13 @@ h1, h2, h3 { font-family: var(--display); font-weight: 600; letter-spacing: -0.0
 .marquee-track > span::after { content: ""; width: 4px; height: 4px; border-radius: 50%; background: rgba(16,185,129,0.5); }
 .marquee-track .mq-label { color: var(--em-bright); font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; font-size: 0.7rem; }
 @keyframes marquee { to { transform: translateX(-50%); } }
+.marquee:hover .marquee-track { animation-play-state: paused; }
 
 /* ============ Demo ============ */
-.demo-head { text-align: center; max-width: 640px; margin-inline: auto; margin-bottom: clamp(40px, 5vw, 64px); }
 .demo-shell { max-width: 720px; margin-inline: auto; }
 .demo-core { padding: clamp(20px, 3.5vw, 34px); }
-.demo-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 18px; border-bottom: 1px solid var(--line); margin-bottom: 22px; }
-.demo-brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 0.92rem; }
+.demo-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 12px; padding-bottom: 18px; border-bottom: 1px solid var(--line); margin-bottom: 22px; }
+.demo-brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 0.92rem; white-space: nowrap; }
 .demo-brand .logo-mark { width: 24px; height: 24px; font-size: 0.75rem; }
 .demo-tag { font-size: 0.68rem; letter-spacing: 0.16em; text-transform: uppercase; color: var(--ink-3); border: 1px dashed rgba(255,255,255,0.18); padding: 5px 11px; border-radius: 999px; white-space: nowrap; }
 .demo-q-label { font-size: 0.8rem; color: var(--ink-3); margin-bottom: 12px; }
@@ -421,7 +465,6 @@ h1, h2, h3 { font-family: var(--display); font-weight: 600; letter-spacing: -0.0
 .mini-b { transform: rotate(4deg) translateX(38%) translateY(9%); z-index: 2; }
 
 /* ============ Solon ============ */
-.solon-head { text-align: center; max-width: 660px; margin-inline: auto; margin-bottom: clamp(44px, 5vw, 70px); }
 .pull-quote { font-family: var(--serif); font-style: italic; font-size: clamp(1.25rem, 2.4vw, 1.6rem); color: var(--ink); margin-top: 1.4rem; }
 .pull-quote em { color: var(--em-bright); font-style: inherit; }
 .solon-grid { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(28px, 4vw, 48px); align-items: stretch; max-width: 980px; margin-inline: auto; }
@@ -476,7 +519,7 @@ h1, h2, h3 { font-family: var(--display); font-weight: 600; letter-spacing: -0.0
 .bento .core { padding: clamp(24px, 3vw, 34px); width: 100%; display: flex; flex-direction: column; position: relative; overflow: hidden; }
 .b-atlas { grid-column: span 7; }
 .b-receipt { grid-column: span 5; }
-.b-split { grid-column: span 4; }
+.b-budgets { grid-column: span 4; }
 .b-subs { grid-column: span 4; }
 .b-goals { grid-column: span 4; }
 .bento .shell { transition: transform 0.6s var(--ease), border-color 0.6s var(--ease); }
@@ -492,17 +535,6 @@ h1, h2, h3 { font-family: var(--display); font-weight: 600; letter-spacing: -0.0
 .mc-user { align-self: flex-end; background: rgba(16,185,129,0.13); border: 1px solid rgba(16,185,129,0.28); border-radius: 16px 16px 4px 16px; padding: 9px 15px; font-size: 0.85rem; color: #d9fff0; }
 .mc-atlas { align-self: flex-start; background: rgba(255,255,255,0.045); border: 1px solid var(--line); border-radius: 4px 16px 16px 16px; padding: 9px 15px; font-size: 0.85rem; color: var(--ink-2); }
 .receipt-img { margin: 26px auto -60px; width: 170px; border-radius: 22px 22px 0 0; border: 1px solid rgba(255,255,255,0.12); border-bottom: none; box-shadow: 0 -18px 50px rgba(0,0,0,0.4); }
-.split-row { display: flex; align-items: center; gap: 10px; margin-top: auto; padding-top: 22px; }
-.avatars { display: flex; }
-.avatars i {
-  width: 34px; height: 34px; border-radius: 50%; border: 2px solid #0a0f17;
-  display: grid; place-items: center; font-size: 0.72rem; font-weight: 600; font-style: normal;
-}
-.avatars i:nth-child(1) { background: #134e3a; color: #7ef0c0; }
-.avatars i:nth-child(2) { background: #3d3110; color: #ffd57a; margin-left: -9px; }
-.avatars i:nth-child(3) { background: #17263f; color: #9cc0ff; margin-left: -9px; }
-.split-amount { font-size: 0.86rem; color: var(--ink-2); }
-.split-amount b { color: var(--ink); font-variant-numeric: tabular-nums; }
 .sub-row { display: flex; justify-content: space-between; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 0.87rem; }
 .sub-rows { margin-top: auto; padding-top: 18px; }
 .sub-row:last-child { border-bottom: none; }
@@ -547,13 +579,28 @@ h1, h2, h3 { font-family: var(--display); font-weight: 600; letter-spacing: -0.0
 .legal-links a { color: var(--em-bright); font-size: 0.92rem; border-bottom: 1px solid rgba(67,229,160,0.35); padding-bottom: 2px; transition: border-color 0.4s var(--ease); }
 .legal-links a:hover { border-color: var(--em-bright); }
 
-/* ============ Early days ============ */
-.early-core { padding: clamp(30px, 4.5vw, 56px); display: grid; grid-template-columns: 1.1fr 0.9fr; gap: clamp(30px, 5vw, 64px); align-items: center; }
-.early-slot {
-  border: 1px dashed rgba(255,255,255,0.2); border-radius: 20px; padding: 28px;
-  color: var(--ink-3); font-size: 0.92rem;
+/* ============ FAQ ============ */
+.faq-list { max-width: 760px; margin-inline: auto; display: flex; flex-direction: column; gap: 10px; }
+.faq { --r-card: 1.25rem; padding: 6px; }
+.faq-q {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 18px;
+  padding: 18px 20px; border-radius: var(--r-core); text-align: left;
+  font-family: var(--display); font-weight: 600; font-size: 1.1rem; letter-spacing: -0.01em;
+  transition: background 0.5s var(--ease-snap);
 }
-.early-slot .serif-accent { color: var(--ink-2); font-size: 1.1rem; display: block; margin-bottom: 10px; }
+.faq-q:hover { background: var(--glass); }
+.faq-plus { flex: none; width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--line-2); display: grid; place-items: center; position: relative; transition: transform 0.6s var(--ease-snap), border-color 0.6s var(--ease-snap), background 0.6s var(--ease-snap); }
+.faq-plus::before, .faq-plus::after { content: ""; position: absolute; background: var(--ink-2); border-radius: 2px; transition: transform 0.6s var(--ease-snap), background 0.4s; }
+.faq-plus::before { width: 12px; height: 1.5px; }
+.faq-plus::after { width: 1.5px; height: 12px; }
+.faq-q[aria-expanded="true"] .faq-plus { transform: rotate(45deg); border-color: rgba(16,185,129,0.5); background: rgba(16,185,129,0.12); }
+.faq-q[aria-expanded="true"] .faq-plus::before, .faq-q[aria-expanded="true"] .faq-plus::after { background: var(--em-bright); }
+.faq-a { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.6s var(--ease); }
+.faq-a > div { overflow: hidden; }
+.faq-a p { padding: 0 20px 20px; color: var(--ink-2); font-size: 0.97rem; max-width: 62ch; opacity: 0; transform: translateY(-6px); transition: opacity 0.5s var(--ease), transform 0.5s var(--ease); }
+.faq-a p a { color: var(--em-bright); border-bottom: 1px solid rgba(67,229,160,0.35); }
+.faq-a.is-open { grid-template-rows: 1fr; }
+.faq-a.is-open p { opacity: 1; transform: none; transition-delay: 0.12s; }
 
 /* ============ Final CTA ============ */
 .cta-final { text-align: center; }
@@ -594,8 +641,8 @@ footer { border-top: 1px solid var(--line); position: relative; overflow: hidden
   .how-grid { grid-template-columns: 1fr; }
   .how-visual { min-height: 420px; }
   .solon-grid { grid-template-columns: 1fr; max-width: 560px; }
-  .b-atlas, .b-receipt, .b-split, .b-subs, .b-goals { grid-column: span 12; }
-  .b-split, .b-subs { grid-column: span 6; }
+  .b-atlas, .b-receipt, .b-budgets, .b-subs, .b-goals { grid-column: span 12; }
+  .b-budgets, .b-subs { grid-column: span 6; }
   .manifesto-row { grid-template-columns: 70px 1fr; }
   .manifesto-row p { grid-column: 2; }
   .footer-grid { grid-template-columns: 1fr 1fr; }
@@ -603,8 +650,7 @@ footer { border-top: 1px solid var(--line); position: relative; overflow: hidden
 @media (max-width: 700px) {
   .pricing-grid { grid-template-columns: 1fr; }
   .trust-grid { grid-template-columns: 1fr; }
-  .early-core { grid-template-columns: 1fr; }
-  .b-split, .b-subs { grid-column: span 12; }
+  .b-budgets, .b-subs { grid-column: span 12; }
   .hero-visual { flex-direction: column; align-items: center; }
   .verdict-chip { position: static; animation: none; }
   .hero-chips-mobile { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-top: 34px; width: 100%; }
@@ -627,36 +673,35 @@ footer { border-top: 1px solid var(--line); position: relative; overflow: hidden
     transition-duration: 0.01ms !important;
   }
   [data-reveal] { opacity: 1; transform: none; filter: none; }
-  .marquee-track { animation: none; }
+  .marquee-track, .phone-tilt, .px { animation: none; }
 }
 
-/* ============ Runway phone mock (hero) ============ */
-.rw-screen { padding: 46px 16px 18px; font-family: var(--body); color: var(--ink); background: linear-gradient(180deg, #0b1220, #070c14 60%); min-height: 560px; display: flex; flex-direction: column; gap: 10px; }
-.rw-top { display: flex; justify-content: space-between; font-size: 0.62rem; letter-spacing: 0.16em; color: var(--ink-3); }
-.rw-logo { font-family: var(--display); font-weight: 700; letter-spacing: 0.12em; color: var(--ink); }
-.rw-label { font-size: 0.7rem; color: var(--ink-3); margin-top: 6px; }
-.rw-amount { font-family: var(--display); font-weight: 600; font-size: 2.35rem; line-height: 1; color: var(--em-bright); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
-.rw-sub { font-size: 0.66rem; color: var(--ink-3); margin-bottom: 4px; }
-.rw-card { border-radius: 18px; padding: 13px 13px 12px; background: rgba(255,255,255,0.045); border: 1px solid rgba(16,185,129,0.22); box-shadow: inset 0 1px 0 rgba(255,255,255,0.08); }
-.rw-card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 0.68rem; font-weight: 600; white-space: nowrap; }
-.rw-pace { font-size: 0.58rem; letter-spacing: 0.14em; text-transform: uppercase; color: var(--em-bright); background: rgba(16,185,129,0.12); padding: 3px 8px; border-radius: 999px; }
-.rw-ring-row { display: flex; align-items: center; gap: 14px; margin-top: 12px; }
-.rw-ring, .rc-ring { --pct: 57; width: 76px; height: 76px; border-radius: 50%; flex: none; display: grid; place-items: center; background: conic-gradient(var(--em) calc(var(--pct) * 1%), rgba(255,255,255,0.08) 0); position: relative; }
-.rw-ring::before, .rc-ring::before { content: ""; position: absolute; inset: 7px; border-radius: 50%; background: #0c1320; }
-.rw-ring span, .rc-ring span { position: relative; text-align: center; line-height: 1; }
-.rw-ring b, .rc-ring b { display: block; font-family: var(--display); font-weight: 600; font-size: 1.5rem; font-variant-numeric: tabular-nums; }
-.rw-ring small, .rc-ring small { font-size: 0.58rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-3); }
-.rw-stats { display: flex; flex-direction: column; gap: 8px; }
-.rw-stats p { line-height: 1.15; }
-.rw-stats b { display: block; font-weight: 600; font-size: 0.95rem; font-variant-numeric: tabular-nums; }
-.rw-stats span { font-size: 0.62rem; color: var(--ink-3); }
-.rw-bar { height: 5px; border-radius: 99px; background: rgba(255,255,255,0.07); overflow: hidden; margin-top: 12px; }
-.rw-bar i { display: block; height: 100%; width: 43%; border-radius: 99px; background: linear-gradient(90deg, var(--em), var(--em-bright)); }
-.rw-line { margin-top: 10px; font-size: 0.7rem; color: var(--ink-2); line-height: 1.4; }
-.rw-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 11px 13px; border-radius: 14px; background: rgba(255,255,255,0.035); border: 1px solid var(--line); font-size: 0.7rem; white-space: nowrap; }
-.rw-row b { font-weight: 500; font-variant-numeric: tabular-nums; color: var(--ink-2); }
-.rw-row-solon { border-color: rgba(16,185,129,0.28); }
-.rw-tag { margin-top: auto; align-self: center; font-size: 0.55rem; letter-spacing: 0.18em; text-transform: uppercase; color: var(--ink-3); }
+/* ============ Scroll-driven parallax (progressive, transform-only) ============ */
+@supports (animation-timeline: view()) {
+  @media (min-width: 701px) and (prefers-reduced-motion: no-preference) {
+    .px { animation-timing-function: linear; animation-fill-mode: both; animation-timeline: view(); }
+    .hero .a1 { animation-name: pxDown; animation-range: entry 0% exit 100%; }
+    .hero .a2 { animation-name: pxUp; animation-range: entry 0% exit 100%; }
+    .mini-a { animation-name: pxMiniA; animation-range: entry 0% exit 100%; }
+    .mini-b { animation-name: pxMiniB; animation-range: entry 0% exit 100%; }
+  }
+}
+@keyframes pxDown { from { transform: translateY(-6vw); } to { transform: translateY(10vw); } }
+@keyframes pxUp { from { transform: translateY(6vw); } to { transform: translateY(-8vw); } }
+@keyframes pxMiniA { from { transform: rotate(-5deg) translateX(-56%) translateY(70px); } to { transform: rotate(-5deg) translateX(-56%) translateY(-50px); } }
+@keyframes pxMiniB { from { transform: rotate(4deg) translateX(38%) translateY(30%); } to { transform: rotate(4deg) translateX(38%) translateY(-12%); } }
+
+/* ============ Image settle ============ */
+html.js img[loading="lazy"] { opacity: 0; transition: opacity 0.9s var(--ease); }
+html.js img.is-loaded { opacity: 1; }
+
+/* ============ Runway ring ============ */
+@property --pct { syntax: "<number>"; inherits: false; initial-value: 100; }
+.rc-ring { width: 76px; height: 76px; border-radius: 50%; flex: none; display: grid; place-items: center; background: conic-gradient(var(--em) calc(var(--pct) * 1%), rgba(255,255,255,0.08) 0); position: relative; }
+.rc-ring::before { content: ""; position: absolute; inset: 7px; border-radius: 50%; background: #0c1320; }
+.rc-ring span { position: relative; text-align: center; line-height: 1; }
+.rc-ring b { display: block; font-family: var(--display); font-weight: 600; font-size: 1.5rem; font-variant-numeric: tabular-nums; }
+.rc-ring small { font-size: 0.58rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-3); }
 
 /* ============ Runway calculator ============ */
 .rc-shell { max-width: 820px; }
@@ -670,7 +715,7 @@ footer { border-top: 1px solid var(--line); position: relative; overflow: hidden
 .rc-quick { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 26px; }
 .rc-stage { display: grid; grid-template-columns: 1.1fr 1fr; gap: 22px; align-items: stretch; }
 .rc-hero { display: flex; align-items: center; gap: 22px; padding: 22px; border-radius: 20px; background: rgba(255,255,255,0.03); border: 1px solid var(--line); }
-.rc-ring { width: 118px; height: 118px; transition: background 0.8s var(--ease); }
+.rc-ring { width: 118px; height: 118px; transition: --pct 0.9s var(--ease); }
 .rc-ring::before { inset: 10px; background: #0b111c; }
 .rc-ring b { font-size: 2.3rem; }
 .rc-out { display: flex; flex-direction: column; gap: 8px; }
@@ -689,7 +734,6 @@ footer { border-top: 1px solid var(--line); position: relative; overflow: hidden
   .rc-stage { grid-template-columns: 1fr; }
   .rc-hero { flex-direction: column; text-align: center; }
   .rc-out { align-items: center; }
-  .rw-screen { min-height: 520px; }
 }
 </style>
 </head>
@@ -737,7 +781,7 @@ footer { border-top: 1px solid var(--line); position: relative; overflow: hidden
 
   <!-- ============ HERO ============ -->
   <section class="hero" aria-label="Introduction">
-    <div class="aurora" aria-hidden="true"><i class="a1"></i><i class="a2"></i><i class="a3"></i></div>
+    <div class="aurora" aria-hidden="true"><i class="a1 px"></i><i class="a2 px"></i><i class="a3"></i></div>
     <div class="container hero-grid">
       <div class="hero-copy">
         <span class="eyebrow" data-reveal>Built for students · UK</span>
@@ -757,14 +801,14 @@ footer { border-top: 1px solid var(--line); position: relative; overflow: hidden
         </div>
       </div>
       <div class="hero-visual" data-reveal style="--d:200ms">
-        <div class="phone-float">
+        <div class="phone-tilt"><div class="phone-float">
           <div class="phone">
             <div class="phone-island" aria-hidden="true"></div>
             <div class="phone-screen">
               <img src="img/S_home_runway.jpg" width="368" height="800" loading="eager" fetchpriority="high" decoding="async" alt="Stash home screen for a student: Days of money left card showing £12.74 to spend today, £1,326.10 left, 85 days left and £6.97 ahead of pace, above an AI Whisper summary of the week." />
             </div>
           </div>
-        </div>
+        </div></div>
         <div class="hero-chips-mobile">
           <div class="verdict-chip chip-green"><span class="chip-dot" aria-hidden="true"></span><span><b>85 days left</b><small>£12.74 today, ahead of pace</small></span></div>
           <div class="verdict-chip chip-amber"><span class="chip-dot" aria-hidden="true"></span><span><b>Rent out on the 12th</b><small>Already counted</small></span></div>
@@ -785,12 +829,12 @@ footer { border-top: 1px solid var(--line); position: relative; overflow: hidden
   </div>
 
   <!-- ============ DEMO (runway calculator) ============ -->
-  <section id="demo" style="scroll-margin-top: 90px;">
+  <section id="demo">
     <div class="container">
-      <div class="demo-head">
+      <div class="sec-head">
         <span class="eyebrow" data-reveal>Make it last</span>
         <h2 class="h-section" data-reveal style="--d:80ms">How long will <span class="serif-accent">yours</span> last?</h2>
-        <p class="lead" data-reveal style="--d:160ms; margin-inline:auto">Type what landed and when the next drop comes. This is the maths students do on the back of a receipt — Stash does it every morning.</p>
+        <p class="lead" data-reveal style="--d:160ms">Type what landed and when the next drop comes. This is the maths students do on the back of a receipt — Stash does it every morning.</p>
       </div>
       <div class="shell demo-shell rc-shell" data-reveal style="--d:240ms">
         <div class="core demo-core">
@@ -834,7 +878,7 @@ footer { border-top: 1px solid var(--line); position: relative; overflow: hidden
   </section>
 
   <!-- ============ HOW IT WORKS ============ -->
-  <section id="how" style="scroll-margin-top: 90px;">
+  <section id="how">
     <div class="container how-grid">
       <div>
         <span class="eyebrow" data-reveal>How it works</span>
@@ -860,11 +904,12 @@ footer { border-top: 1px solid var(--line); position: relative; overflow: hidden
             <p>A £145 impulse is ten days of money. Solon says so out loud — then gives you a way to get it properly: a save-plan, or a cheaper Green pick that fits.</p>
           </div>
         </div>
-        <div class="how-visual" data-reveal style="--d:200ms">
-        <div class="mini-phone mini-a">
+      </div>
+      <div class="how-visual" data-reveal style="--d:200ms">
+        <div class="mini-phone mini-a px">
           <img src="img/S_home_top.jpg" width="368" height="800" loading="lazy" decoding="async" alt="Stash home screen: Stretch per day ring showing £17.63 to spend today so the rest lasts 30 days, total balance £1,780.10 and £540 locked in pots." />
         </div>
-        <div class="mini-phone mini-b">
+        <div class="mini-phone mini-b px">
           <img src="img/S_atlas.jpg" width="368" height="800" loading="lazy" decoding="async" alt="Atlas chat: asked how much was spent on Deliveroo this month, Atlas answers £50.90; asked about £145 trainers, it returns a Green verdict with £12.05 a day left and cheaper options." />
         </div>
       </div>
@@ -872,13 +917,13 @@ footer { border-top: 1px solid var(--line); position: relative; overflow: hidden
   </section>
 
   <!-- ============ SOLON ============ -->
-  <section id="solon" style="scroll-margin-top: 90px;">
+  <section id="solon">
     <div class="aurora" aria-hidden="true"><i class="a2" style="left:auto; right:-18vw; bottom:auto; top:-10vw;"></i></div>
     <div class="container">
-      <div class="solon-head">
+      <div class="sec-head">
         <span class="eyebrow" data-reveal>Meet Solon</span>
         <h2 class="h-section" data-reveal style="--d:80ms">Two minutes a week, <span class="serif-accent">out loud.</span></h2>
-        <p class="lead" data-reveal style="--d:160ms; margin-inline:auto">Solon is the voice you call before you splurge. He knows your days-left number, your rent date and your goals — and once a week he calls you to walk the week ahead, out loud, in two minutes.</p>
+        <p class="lead" data-reveal style="--d:160ms">Solon is the voice you call before you splurge. He knows your days-left number, your rent date and your goals — and once a week he calls you to walk the week ahead, out loud, in two minutes.</p>
         <p class="pull-quote" data-reveal style="--d:240ms">"Cleo texts you. <em>Stash calls you.</em>"</p>
       </div>
       <div class="solon-grid">
@@ -929,20 +974,20 @@ footer { border-top: 1px solid var(--line); position: relative; overflow: hidden
         </div>
         <div class="manifesto-row" data-reveal style="--d:200ms">
           <span class="manifesto-num" aria-hidden="true">03</span>
-          <h3>British-built, EU-hosted</h3>
-          <p>Engineered in the UK with strict GDPR compliance, EU-hosted data and robust, bank-grade security.</p>
+          <h3>Works without a bank login</h3>
+          <p>You shouldn't have to hand over your bank password to know your number. Screenshot your banking app or snap a receipt — Stash reads it, and the number updates.</p>
         </div>
       </div>
     </div>
   </section>
 
   <!-- ============ BENTO ============ -->
-  <section id="features" style="scroll-margin-top: 90px;">
+  <section id="features">
     <div class="container">
-      <div style="text-align:center; max-width: 620px; margin: 0 auto clamp(40px, 5vw, 64px);">
+      <div class="sec-head">
         <span class="eyebrow" data-reveal>Only what you'll use</span>
         <h2 class="h-section" data-reveal style="--d:80ms">Fewer features. <span class="serif-accent">The right ones.</span></h2>
-        <p class="lead" data-reveal style="--d:160ms; margin-inline:auto">We cut Stash back to what students actually open. Everything here earns its place on the home screen — nothing is there to pad a feature list.</p>
+        <p class="lead" data-reveal style="--d:160ms">We cut Stash back to what students actually open. Everything here earns its place on the home screen — nothing is there to pad a feature list.</p>
       </div>
       <div class="bento">
         <div class="shell b-atlas" data-reveal>
@@ -968,7 +1013,7 @@ footer { border-top: 1px solid var(--line); position: relative; overflow: hidden
             <img class="receipt-img" src="img/S_scan.jpg" width="368" height="800" loading="lazy" decoding="async" alt="Stash Scan Transactions screen: catch up in one scan by uploading screenshots of your bank app, or photograph a paper statement." />
           </div>
         </div>
-        <div class="shell b-split" data-reveal>
+        <div class="shell b-budgets" data-reveal>
           <div class="core">
             <span class="b-icon" aria-hidden="true">
               <svg width="20" height="20" viewBox="0 0 20 20" fill="none"><rect x="3" y="4.5" width="14" height="12" rx="3" stroke="currentColor" stroke-width="1.3"/><path d="M3 8.5H17M7 3V6M13 3V6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
@@ -1014,12 +1059,12 @@ footer { border-top: 1px solid var(--line); position: relative; overflow: hidden
   </section>
 
   <!-- ============ PRICING ============ -->
-  <section id="pricing" style="scroll-margin-top: 90px;">
+  <section id="pricing">
     <div class="container">
-      <div style="text-align:center; max-width: 600px; margin: 0 auto clamp(40px, 5vw, 64px);">
+      <div class="sec-head">
         <span class="eyebrow" data-reveal>Pricing</span>
         <h2 class="h-section" data-reveal style="--d:80ms">Free to start.</h2>
-        <p class="lead" data-reveal style="--d:160ms; margin-inline:auto">Download free and get the essentials. Upgrade to Stash Pro when you want the coach that talks you out of it.</p>
+        <p class="lead" data-reveal style="--d:160ms">Download free and get the essentials. Upgrade to Stash Pro when you want the coach that talks you out of it.</p>
       </div>
       <div class="pricing-grid">
         <div class="shell" data-reveal>
@@ -1028,7 +1073,7 @@ footer { border-top: 1px solid var(--line); position: relative; overflow: hidden
             <h3>Free</h3>
             <p class="plan-sub">Everything you need to start tracking and saving.</p>
             <ul class="plan-list">
-              <li><span class="check" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M2 6.5L4.5 9L10 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span>Track spending, split bills and manage subscriptions</span></li>
+              <li><span class="check" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M2 6.5L4.5 9L10 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span>Track spending, weekly budgets and subscriptions</span></li>
               <li><span class="check" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M2 6.5L4.5 9L10 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span>Savings goals and pots</span></li>
               <li><span class="check" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M2 6.5L4.5 9L10 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span>Receipt scan to log purchases</span></li>
             </ul>
@@ -1036,7 +1081,7 @@ footer { border-top: 1px solid var(--line); position: relative; overflow: hidden
         </div>
         <div class="shell pro-shell" data-reveal style="--d:120ms">
           <div class="core price-core">
-            <span class="plan-tag pro">The wedge</span>
+            <span class="plan-tag pro">Pro</span>
             <h3>Stash Pro</h3>
             <p class="plan-sub">The coach that calls you before you overspend.</p>
             <ul class="plan-list">
@@ -1061,12 +1106,12 @@ footer { border-top: 1px solid var(--line); position: relative; overflow: hidden
   </section>
 
   <!-- ============ TRUST ============ -->
-  <section id="trust" style="scroll-margin-top: 90px;">
+  <section id="trust">
     <div class="container">
-      <div style="text-align:center; max-width: 600px; margin: 0 auto clamp(40px, 5vw, 64px);">
+      <div class="sec-head">
         <span class="eyebrow" data-reveal>Trust</span>
         <h2 class="h-section" data-reveal style="--d:80ms">Built to be trusted.</h2>
-        <p class="lead" data-reveal style="--d:160ms; margin-inline:auto">Your money is sensitive. Stash is engineered — and priced — so its incentives stay aligned with yours.</p>
+        <p class="lead" data-reveal style="--d:160ms">Your money is sensitive. Stash is engineered — and priced — so its incentives stay aligned with yours.</p>
       </div>
       <div class="trust-grid">
         <div class="shell" data-reveal>
@@ -1093,7 +1138,7 @@ footer { border-top: 1px solid var(--line); position: relative; overflow: hidden
               <svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M10 17C10 17 3.5 13.2 3.5 8.5C3.5 6 5.5 4.5 7.25 4.5C8.5 4.5 9.5 5.2 10 6C10.5 5.2 11.5 4.5 12.75 4.5C14.5 4.5 16.5 6 16.5 8.5C16.5 13.2 10 17 10 17Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
             </span>
             <h3>Honest by design</h3>
-            <p>One-tap cancellation, no surprise charges, and an AI that never upsells you mid-chat. Some competitors get this so wrong it cost one of them a $17M FTC settlement over hard-to-cancel subscriptions. We built the opposite.</p>
+            <p>One-tap cancellation, no surprise charges, and an AI that never pivots to selling you something. If you ever leave, leaving is one tap — not a maze.</p>
           </div>
         </div>
       </div>
@@ -1104,32 +1149,45 @@ footer { border-top: 1px solid var(--line); position: relative; overflow: hidden
     </div>
   </section>
 
-  <!-- ============ EARLY DAYS ============ -->
-  <section aria-labelledby="early-heading">
+  <!-- ============ FAQ ============ -->
+  <section id="faq" aria-labelledby="faq-heading">
     <div class="container">
-      <div class="shell" data-reveal>
-        <div class="core early-core">
-          <div>
-            <span class="eyebrow">Early days, on purpose</span>
-            <h2 class="h-section" id="early-heading" style="font-size: clamp(1.7rem, 3vw, 2.4rem);">Join the early members building a better money habit.</h2>
-            <p class="muted">Stash is new, and we're growing it with the people who use it. Be one of the first to let the app talk you out of a purchase you'd have regretted.</p>
-          </div>
-          <div class="early-slot">
-            <span class="serif-accent">Reserved for real stories.</span>
-            We only publish verified quotes from people who actually use Stash — no invented praise. This spot is waiting for yours.
-          </div>
+      <div class="sec-head">
+        <span class="eyebrow" data-reveal>Straight answers</span>
+        <h2 class="h-section" id="faq-heading" data-reveal style="--d:80ms">Before you <span class="serif-accent">download.</span></h2>
+      </div>
+      <div class="faq-list">
+        <div class="shell faq" data-reveal>
+          <button class="faq-q" type="button" aria-expanded="false" aria-controls="faq-a1" id="faq-q1">Do I need to link my bank?<span class="faq-plus" aria-hidden="true"></span></button>
+          <div class="faq-a" id="faq-a1" inert><div><p>No. Screenshot your bank app or snap a receipt and Stash reads it. Your days-left number stays honest without handing over your login.</p></div></div>
+        </div>
+        <div class="shell faq" data-reveal style="--d:60ms">
+          <button class="faq-q" type="button" aria-expanded="false" aria-controls="faq-a2" id="faq-q2">Is Stash free?<span class="faq-plus" aria-hidden="true"></span></button>
+          <div class="faq-a" id="faq-a2" inert><div><p>Yes. The free plan covers spending, weekly budgets, subscriptions, goals and receipt scan. Stash Pro adds affordability checks, Solon calls and save-plans — prices are in the app in your local currency, and cancelling is one tap.</p></div></div>
+        </div>
+        <div class="shell faq" data-reveal style="--d:120ms">
+          <button class="faq-q" type="button" aria-expanded="false" aria-controls="faq-a3" id="faq-q3">Is it only for students?<span class="faq-plus" aria-hidden="true"></span></button>
+          <div class="faq-a" id="faq-a3" inert><div><p>It's built around loan drops, but it works for anyone whose money arrives in lumps — gig cash, pocket money, a grant, a summer of shifts. <a href="/no-job">Here's how it works without a payslip.</a></p></div></div>
+        </div>
+        <div class="shell faq" data-reveal style="--d:180ms">
+          <button class="faq-q" type="button" aria-expanded="false" aria-controls="faq-a4" id="faq-q4">Is there an Android app?<span class="faq-plus" aria-hidden="true"></span></button>
+          <div class="faq-a" id="faq-a4" inert><div><p>Stash is on the App Store today. Google Play is coming soon.</p></div></div>
+        </div>
+        <div class="shell faq" data-reveal style="--d:240ms">
+          <button class="faq-q" type="button" aria-expanded="false" aria-controls="faq-a5" id="faq-q5">Where does my data live?<span class="faq-plus" aria-hidden="true"></span></button>
+          <div class="faq-a" id="faq-a5" inert><div><p>Built in the UK, hosted in the EU under GDPR, encrypted in transit and at rest, and locked behind Face ID or Touch ID. <a href="/privacy">Read the privacy policy.</a></p></div></div>
         </div>
       </div>
     </div>
   </section>
 
   <!-- ============ ABOUT + FINAL CTA ============ -->
-  <section id="about" class="cta-final" style="scroll-margin-top: 90px;">
+  <section id="about" class="cta-final">
     <div class="aurora" aria-hidden="true"><i class="a1" style="top:auto; bottom:-30vw; right:20vw;"></i></div>
     <div class="container">
       <span class="eyebrow" data-reveal>About Stash AI</span>
       <h2 class="h-section" data-reveal style="--d:80ms">Next drop, don't wing it. <span class="serif-accent">Make it last.</span></h2>
-      <p class="lead" data-reveal style="--d:160ms; margin-inline:auto">Stash AI is built by <strong style="color:var(--ink)">Stash AI Ltd</strong> in the United Kingdom, company number 17428170. Every other money app waits until <em>after</em> you've spent to tell you off. We built the opposite: a coach that steps in at the only moment that changes the outcome — the second before you tap buy.</p>
+      <p class="lead" data-reveal style="--d:160ms">Stash AI is built by <strong style="color:var(--ink)">Stash AI Ltd</strong> in the United Kingdom, company number 17428170. Every other money app waits until <em>after</em> you've spent to tell you off. We built the opposite: a coach that steps in at the only moment that changes the outcome — the second before you tap buy.</p>
       <div class="cta-buttons" data-reveal style="--d:240ms">
         <a href="https://apps.apple.com/app/id6760971684" rel="noopener" class="btn btn-primary">
           Download on the App Store
@@ -1173,6 +1231,7 @@ footer { border-top: 1px solid var(--line); position: relative; overflow: hidden
         <h4>Company</h4>
         <a href="#about">About</a>
         <a href="#trust">Trust</a>
+        <a href="#faq">FAQ</a>
         <a href="mailto:support@stashai.co.uk">Support</a>
       </div>
       <div class="footer-col">
@@ -1192,6 +1251,36 @@ footer { border-top: 1px solid var(--line); position: relative; overflow: hidden
 <script>
 (function () {
   var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  document.documentElement.classList.add("js");
+
+  /* Images settle in instead of popping */
+  document.querySelectorAll("img").forEach(function (img) {
+    if (img.complete) { img.classList.add("is-loaded"); return; }
+    img.addEventListener("load", function () { img.classList.add("is-loaded"); }, { once: true });
+    img.addEventListener("error", function () { img.classList.add("is-loaded"); }, { once: true });
+  });
+
+  /* Cursor-tracked glow on cards (pointer devices only) */
+  if (window.matchMedia("(hover: hover)").matches) {
+    document.addEventListener("pointermove", function (e) {
+      var shell = e.target.closest && e.target.closest(".shell");
+      if (!shell) return;
+      var r = shell.getBoundingClientRect();
+      shell.style.setProperty("--mx", (e.clientX - r.left) + "px");
+      shell.style.setProperty("--my", (e.clientY - r.top) + "px");
+    }, { passive: true });
+  }
+
+  /* FAQ accordion */
+  document.querySelectorAll(".faq-q").forEach(function (q) {
+    var a = document.getElementById(q.getAttribute("aria-controls"));
+    q.addEventListener("click", function () {
+      var open = q.getAttribute("aria-expanded") !== "true";
+      q.setAttribute("aria-expanded", String(open));
+      a.classList.toggle("is-open", open);
+      a.toggleAttribute("inert", !open);
+    });
+  });
 
   /* Smooth anchor scrolling only after the initial hash jump has settled */
   requestAnimationFrame(function () { document.documentElement.classList.add("smooth"); });
@@ -1203,6 +1292,25 @@ footer { border-top: 1px solid var(--line); position: relative; overflow: hidden
     new IntersectionObserver(function (entries) {
       nav.classList.toggle("scrolled", !entries[0].isIntersecting);
     }).observe(sentinel);
+  }
+
+  /* Active section in the nav */
+  var navLinks = Array.prototype.slice.call(document.querySelectorAll(".nav-links a[href^='#']"));
+  if ("IntersectionObserver" in window && navLinks.length) {
+    var inView = {};
+    var targets = navLinks.map(function (a) { return document.querySelector(a.getAttribute("href")); }).filter(Boolean)
+      .sort(function (x, y) { return x.compareDocumentPosition(y) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1; });
+    var so = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) { inView[en.target.id] = en.isIntersecting; });
+      var current = null;
+      targets.forEach(function (t) { if (current === null && inView[t.id]) current = t.id; });
+      navLinks.forEach(function (a) {
+        var on = a.getAttribute("href") === "#" + current;
+        a.classList.toggle("is-active", on);
+        if (on) a.setAttribute("aria-current", "true"); else a.removeAttribute("aria-current");
+      });
+    }, { rootMargin: "-35% 0px -55% 0px" });
+    targets.forEach(function (t) { so.observe(t); });
   }
 
   /* Mobile menu */
@@ -1272,6 +1380,19 @@ footer { border-top: 1px solid var(--line); position: relative; overflow: hidden
     return m >= 9 || m < 1 ? nextDrop(1) : m >= 4 ? nextDrop(9) : nextDrop(4);
   }
   function fmt(n) { return "£" + (Math.round(n * 100) / 100).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  /* Tween a number into an element so the ring, days and £/day move together */
+  var tweens = {};
+  function tween(el, to, render) {
+    var from = el._val == null ? to : el._val; el._val = to;
+    if (reduceMotion || from === to) { el.textContent = render(to); return; }
+    if (tweens[el.id]) cancelAnimationFrame(tweens[el.id]);
+    var t0 = performance.now(), dur = 650;
+    (function step(now) {
+      var p = Math.min(1, (now - t0) / dur); p = 1 - Math.pow(1 - p, 3);
+      el.textContent = render(from + (to - from) * p);
+      if (p < 1) tweens[el.id] = requestAnimationFrame(step);
+    })(t0);
+  }
   function fmt0(n) { return "£" + Math.round(n).toLocaleString("en-GB"); }
   function compute() {
     if (!landedEl || !dateEl) return;
@@ -1281,24 +1402,25 @@ footer { border-top: 1px solid var(--line); position: relative; overflow: hidden
     var today = new Date(); today.setHours(0, 0, 0, 0);
     var days = target ? Math.round((target - today) / 86400000) : 0;
     if (!target || days < 1) {
+      [daysEl, perdayEl].forEach(function (el) { if (tweens[el.id]) cancelAnimationFrame(tweens[el.id]); el._val = null; });
       daysEl.textContent = "—"; perdayEl.textContent = "£—"; lineEl.textContent = "Pick a date after today to see your number.";
       pillEl.className = "verdict-pill vp-amber"; pillEl.textContent = "Needs a date"; ringEl.style.setProperty("--pct", 100); return;
     }
     var spendable = landed - fixed;
     var perDay = spendable / days;
-    daysEl.textContent = String(days);
+    tween(daysEl, days, function (v) { return String(Math.round(v)); });
     ringEl.style.setProperty("--pct", Math.max(4, Math.min(100, Math.round((Math.min(days, 140) / 140) * 100))));
     if (spendable <= 0) {
-      perdayEl.textContent = "£0"; pillEl.className = "verdict-pill vp-red"; pillEl.textContent = "Red — it's already gone";
+      tween(perdayEl, 0, function (v) { return fmt(v); }); pillEl.className = "verdict-pill vp-red"; pillEl.textContent = "Red — it's already gone";
       lineEl.textContent = "Rent and bills eat the whole drop. Stash would push the shifts-and-grants conversation first, not a budget.";
     } else if (perDay >= 15) {
-      perdayEl.textContent = fmt(perDay); pillEl.className = "verdict-pill vp-green"; pillEl.textContent = "Green — on pace";
+      tween(perdayEl, perDay, fmt); pillEl.className = "verdict-pill vp-green"; pillEl.textContent = "Green — on pace";
       lineEl.textContent = fmt0(spendable) + " to make last " + days + " days. Comfortable, if the weeks stay boring.";
     } else if (perDay >= 8) {
-      perdayEl.textContent = fmt(perDay); pillEl.className = "verdict-pill vp-amber"; pillEl.textContent = "Amber — tight";
+      tween(perdayEl, perDay, fmt); pillEl.className = "verdict-pill vp-amber"; pillEl.textContent = "Amber — tight";
       lineEl.textContent = fmt0(spendable) + " over " + days + " days. Doable — one big night a week and it isn't.";
     } else {
-      perdayEl.textContent = fmt(perDay); pillEl.className = "verdict-pill vp-red"; pillEl.textContent = "Red — this won't stretch";
+      tween(perdayEl, perDay, fmt); pillEl.className = "verdict-pill vp-red"; pillEl.textContent = "Red — this won't stretch";
       lineEl.textContent = fmt0(spendable) + " over " + days + " days is under a tenner a day. Stash would call this early, not in week nine.";
     }
     if (impulse && perDay > 0) {
@@ -1307,7 +1429,7 @@ footer { border-top: 1px solid var(--line); position: relative; overflow: hidden
       var cls = costDays >= 7 ? "is-red" : costDays >= 3 ? "is-amber" : "is-green";
       var verdict = costDays >= 7 ? "Solon would say wait — and offer a save-plan." : costDays >= 3 ? "Solon would ask if it's worth " + Math.round(costDays) + " days." : "Solon would say go — it barely dents the number.";
       impOut.className = "rc-impulse-out " + cls;
-      impOut.innerHTML = "That's <b>" + (costDays < 1 ? "under a day" : Math.round(costDays * 10) / 10 + " days") + "</b> of money" + (after > 0 ? ", and you drop to <b>" + fmt(after) + "</b> a day. " : ". ") + verdict;
+      impOut.innerHTML = "That's <b>" + (costDays < 1 ? "under a day" : Math.round(costDays * 10) / 10 === 1 ? "a day" : Math.round(costDays * 10) / 10 + " days") + "</b> of money" + (after > 0 ? ", and you drop to <b>" + fmt(after) + "</b> a day. " : ". ") + verdict;
     } else if (impulse) {
       impOut.className = "rc-impulse-out is-red";
       impOut.innerHTML = "There isn't a day to give. Solon would say <b>not this one</b>.";

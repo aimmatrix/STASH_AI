@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Page not found — Stash AI</title>
+<meta name="robots" content="noindex" />
+<meta name="theme-color" content="#04070c" />
+<meta name="color-scheme" content="dark" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%2310B981'/%3E%3Ctext x='32' y='44' font-family='Arial, sans-serif' font-size='36' font-weight='700' text-anchor='middle' fill='%23032b1d'%3ES%3C/text%3E%3C/svg%3E" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link rel="preconnect" href="https://api.fontshare.com" />
+<link rel="preconnect" href="https://cdn.fontshare.com" crossorigin />
+<link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=clash-display@500,600&display=swap" />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Instrument+Serif:ital@1&display=swap" />
+<style>
+:root {
+  --bg: #04070c; --ink: #f2f6fb; --ink-2: #a4b0c0; --ink-3: #667183;
+  --line: rgba(255,255,255,0.08); --line-2: rgba(255,255,255,0.14);
+  --glass: rgba(255,255,255,0.035); --glass-2: rgba(255,255,255,0.06);
+  --em: #10B981; --em-bright: #43e5a0; --em-ink: #03291c;
+  --display: "Clash Display", "Geist", system-ui, sans-serif;
+  --body: "Geist", -apple-system, "SF Pro Text", system-ui, sans-serif;
+  --serif: "Instrument Serif", Georgia, serif;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1); --ease-snap: cubic-bezier(0.32, 0.72, 0, 1);
+}
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--ink); font-family: var(--body); font-size: 1.0625rem; line-height: 1.65; -webkit-font-smoothing: antialiased; min-height: 100dvh; display: grid; place-items: center; padding: 24px; overflow-x: hidden; position: relative; }
+a { color: inherit; text-decoration: none; }
+:focus-visible { outline: 2px solid var(--em); outline-offset: 3px; border-radius: 6px; }
+.grain { position: fixed; inset: 0; z-index: 90; pointer-events: none; opacity: 0.05; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E"); }
+.aurora { position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; }
+.aurora i { position: absolute; border-radius: 50%; }
+.aurora .a1 { width: 60vw; height: 60vw; top: -22vw; right: -18vw; background: radial-gradient(circle, rgba(16,185,129,0.16) 0%, transparent 62%); }
+.aurora .a2 { width: 46vw; height: 46vw; bottom: -20vw; left: -16vw; background: radial-gradient(circle, rgba(20,120,110,0.13) 0%, transparent 60%); }
+main { position: relative; z-index: 1; text-align: center; max-width: 560px; }
+.logo { display: inline-flex; align-items: center; gap: 10px; font-family: var(--display); font-weight: 600; font-size: 1.05rem; margin-bottom: 48px; }
+.logo-mark { width: 26px; height: 26px; border-radius: 8px; background: var(--em); display: grid; place-items: center; color: var(--em-ink); font-weight: 700; font-size: 0.85rem; font-family: var(--display); box-shadow: 0 0 18px rgba(16,185,129,0.4); }
+.eyebrow { display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--glass); font-size: 0.68rem; font-weight: 600; letter-spacing: 0.22em; text-transform: uppercase; color: var(--em-bright); margin-bottom: 1.5rem; }
+.eyebrow::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--em); box-shadow: 0 0 8px var(--em); }
+h1 { font-family: var(--display); font-weight: 600; letter-spacing: -0.02em; font-size: clamp(2.4rem, 6vw, 4rem); line-height: 1.04; text-wrap: balance; }
+.serif-accent { font-family: var(--serif); font-style: italic; font-weight: 400; letter-spacing: 0; color: var(--em-bright); }
+p { color: var(--ink-2); margin: 1.4rem auto 2.4rem; max-width: 40ch; text-wrap: pretty; }
+.ctas { display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; }
+.btn { display: inline-flex; align-items: center; gap: 12px; border-radius: 999px; font-weight: 600; font-size: 0.98rem; transition: transform 0.5s var(--ease-snap), background 0.5s var(--ease-snap), border-color 0.5s var(--ease-snap), box-shadow 0.5s var(--ease-snap); }
+.btn:active { transform: scale(0.97); }
+.btn-primary { background: var(--em); color: var(--em-ink); padding: 9px 9px 9px 26px; box-shadow: 0 10px 34px rgba(16,185,129,0.32), inset 0 1px 0 rgba(255,255,255,0.28); }
+.btn-primary:hover { transform: translateY(-2px); box-shadow: 0 16px 44px rgba(16,185,129,0.42), inset 0 1px 0 rgba(255,255,255,0.28); }
+.btn-orb { width: 36px; height: 36px; border-radius: 50%; flex: none; background: rgba(3,41,28,0.22); display: grid; place-items: center; transition: transform 0.5s var(--ease-snap); }
+.btn-primary:hover .btn-orb { transform: translate(2px, -2px) scale(1.06); }
+.btn-ghost { background: var(--glass); border: 1px solid var(--line-2); color: var(--ink); padding: 14px 28px; }
+.btn-ghost:hover { background: var(--glass-2); border-color: rgba(255,255,255,0.24); transform: translateY(-2px); }
+.ghost { position: fixed; bottom: -4vw; left: 50%; transform: translateX(-50%); font-family: var(--display); font-weight: 700; font-size: clamp(140px, 26vw, 360px); line-height: 1; color: transparent; -webkit-text-stroke: 1px rgba(255,255,255,0.05); pointer-events: none; user-select: none; z-index: 0; }
+[data-reveal] { opacity: 0; transform: translateY(24px); filter: blur(10px); animation: in 1s var(--ease) forwards; animation-delay: var(--d, 0ms); }
+@keyframes in { to { opacity: 1; transform: none; filter: blur(0); } }
+@media (prefers-reduced-motion: reduce) { [data-reveal] { animation: none; opacity: 1; transform: none; filter: none; } .btn { transition: none; } }
+</style>
+</head>
+<body>
+<div class="grain" aria-hidden="true"></div>
+<div class="aurora" aria-hidden="true"><i class="a1"></i><i class="a2"></i></div>
+<main>
+  <a class="logo" href="/" aria-label="Stash AI home" data-reveal><span class="logo-mark" aria-hidden="true">S</span>Stash AI</a>
+  <div><span class="eyebrow" data-reveal style="--d:60ms">404 · Not found</span></div>
+  <h1 data-reveal style="--d:120ms">This page ran out of <span class="serif-accent">days.</span></h1>
+  <p data-reveal style="--d:200ms">The link is wrong or the page moved. Your money is fine — this one's on us.</p>
+  <div class="ctas" data-reveal style="--d:280ms">
+    <a href="/" class="btn btn-primary">Back to Stash AI<span class="btn-orb" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 14 14" fill="none"><path d="M3 11L11 3M11 3H4.5M11 3V9.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span></a>
+    <a href="mailto:support@stashai.co.uk" class="btn btn-ghost">Email support</a>
+  </div>
+</main>
+<span class="ghost" aria-hidden="true">404</span>
+</body>
+</html>
