@@ -1,5 +1,5 @@
 -- One-shot schedule for tips-announce-email: the "three things to try"
--- broadcast, 2026-09-10 12:00Z (13:00 BST).
+-- broadcast, 2026-09-09 12:00Z (13:00 BST).
 --
 -- Deliberately a dated cron entry rather than a hand-fired curl: the send has a
 -- time it must happen at, and a job row is the only version of that which does
@@ -8,8 +8,8 @@
 --
 -- pg_cron runs in UTC on Supabase. 12:00Z = 13:00 British Summer Time.
 --
--- Why it is safe to leave behind: '0 12 10 9 *' comes round again on
--- 2026-09-10... and 2027-09-10. The second firing is a no-op — the function's
+-- Why it is safe to leave behind: '0 12 9 9 *' comes round again on
+-- 2027-09-09. The second firing is a no-op — the function's
 -- broadcast guard (promo_announce_log row 'email_tips_sep2026_three_things')
 -- answers 409 already_sent, and per-user dedupe in lifecycle_messages backs it
 -- up. Unschedule it after the send anyway:
@@ -22,7 +22,7 @@
 
 select cron.schedule(
     'tips-announce-email-oneshot',
-    '0 12 10 9 *',
+    '0 12 9 9 *',
     $cron$
     select net.http_post(
         url := 'https://inilmwnucqhxdnznlidt.supabase.co/functions/v1/tips-announce-email',
