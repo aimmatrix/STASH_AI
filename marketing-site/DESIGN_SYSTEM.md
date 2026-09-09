@@ -96,4 +96,8 @@ WCAG 2.2 AA contrast on `--bg`; visible `:focus-visible` rings everywhere; skip-
 
 ## Still-unbuilt pages
 
-Features / Atlas / Pricing / Trust / Support / About standalone pages. Privacy + Terms are self-hosted under `/privacy` and `/terms`; `404.html` exists (Vercel serves it for unmatched routes). Build the rest from this file's tokens + components.
+Features / Atlas / Pricing / Trust / Support / About standalone pages. `404.html` exists (Vercel serves it for unmatched routes). Build the rest from this file's tokens + components.
+
+## Legal pages (privacy / terms)
+
+Self-hosted at `/privacy` and `/terms`, on the same tokens: floating nav (Privacy / Terms / Support + Download), eyebrow + display h1 with serif accent, a `doc-meta` strip (last updated, company no.), a sticky "On this page" sidebar (≥901px) that highlights the section in view, the article column, and the funnel-page footer. Headings are sentence-cased with `id`s; the in-document Table of Contents is a grid of anchor cards. **The legal wording is byte-identical to the previous versions** (verified by diffing the extracted paragraph text) — only headings were re-cased and `<hr>` separators replaced by section spacing. To update the legal text, edit the `<article>` content only and keep the h2 `id`s in step with the sidebar links.
