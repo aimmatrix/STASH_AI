@@ -20,6 +20,7 @@ import { Pressable, Pressable as StashPressable } from '../../components/Pressab
 import { ScreenOverlay } from '../../components/ScreenOverlay';
 import { DashboardCustomizeModal } from '../../components/DashboardCustomizeModal';
 import { HeroColorRow } from '../../components/HeroColorRow';
+import { useSafeToSpendColor } from '../../lib/safeToSpendColor';
 import { NudgeBanner } from '../../components/NudgeBanner';
 import { PromoBanner } from '../../components/PromoBanner';
 import { GiveawayEntryCard } from '../../components/giveaway/GiveawayEntryCard';
@@ -853,6 +854,20 @@ export default function DashboardScreen() {
   const dashboardEditNudge = useFeatureNudge(NUDGE_KEYS.dashboardEditHint, {
     surface: 'dashboard_edit_hint',
   });
+  // "Make it yours" — the sliders button is the door to the colour swatches
+  // and widget editing; nobody finds a door with no sign. Off once a colour
+  // is picked (they found it) and never shown over the older edit hint.
+  const heroColor = useSafeToSpendColor();
+  const heroColourNudge = useFeatureNudge(NUDGE_KEYS.heroColourHintV1, {
+    surface: 'hero_colour_hint',
+    // A plan student has no hero (planHomeReady) — no ring, no sliders.
+    enabled: heroColor === null && !planHomeReady,
+  });
+  // Picking a colour by any route counts as "found it": retire the hint so
+  // it can't come back when they later reset to the default.
+  useEffect(() => {
+    if (heroColor !== null && heroColourNudge.shouldShow) heroColourNudge.markActed();
+  }, [heroColor, heroColourNudge]);
   // "New layout tuned for you — try it?" — the ONLY way a non-salary user with a
   // saved layout ever gets the mode-aware order. Enabled only when the hook says
   // the offer would actually change something, so it can't show a no-op card.
@@ -2929,6 +2944,26 @@ export default function DashboardScreen() {
             ) : null}
 
             <PromoBanner />
+
+            {/* "Make it yours" — sits directly above the sliders button it
+                points at, so the sign is next to the door. */}
+            {heroColourNudge.shouldShow && !dashboardEditNudge.shouldShow && !editMode && !planHomeReady && (
+              <View style={styles.dashboardEditHintWrap}>
+                <NudgeBanner
+                  emoji="🎨"
+                  title={translateUiString('Make it yours')}
+                  body={translateUiString('Tap the sliders above your ring to pick its colour and arrange your widgets.')}
+                  ctaLabel={translateUiString('Pick a colour')}
+                  onPressCta={() => {
+                    heroColourNudge.markActed();
+                    try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); } catch {}
+                    setEditMode(true);
+                  }}
+                  onDismiss={heroColourNudge.dismiss}
+                  testID="hero-colour-hint-banner"
+                />
+              </View>
+            )}
 
             {/* Hero Section — Wallet Balance + Safe-to-Spend */}
             {/* A plan student sees their week card instead of a second money headline. */}

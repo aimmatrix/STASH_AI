@@ -898,15 +898,8 @@ export function useDashboardData() {
             // generation guard as the cache write below (line ~1217): a
             // superseded in-flight fetch for the PREVIOUS account must not
             // stamp its figures onto the new account's widget.
-            if (currentUserIdRef.current === user.id && isCurrent()) void writeWidgetSnapshot({
-                userId: user.id,
-                safeToSpend,
-                dailyAllowance,
-                projectedTomorrowAllowance: sts.projectedTomorrowAllowance,
-                isStretchMode,
-                currencyCode,
-                subscriptions: activeSubsRaw ?? [],
-            });
+            // (Written below, once the account pages exist — the widget's
+            // "Account" picker mirrors the hero pager.)
 
             const daysDivSts = isStretchMode ? Math.max(1, stretchHorizonDays) : Math.max(1, daysRemaining);
             // Account pages: one per credit card first, then linked cash
@@ -1031,6 +1024,17 @@ export function useDashboardData() {
                 accountPages.length > 1
                     ? [{ id: 'total', kind: 'total', label: 'All accounts', amount: safeToSpendDisplayTotal, currency: currencyCode }, ...accountPages]
                     : accountPages.length === 1 ? accountPages : undefined;
+
+            if (currentUserIdRef.current === user.id && isCurrent()) void writeWidgetSnapshot({
+                userId: user.id,
+                safeToSpend,
+                dailyAllowance,
+                projectedTomorrowAllowance: sts.projectedTomorrowAllowance,
+                isStretchMode,
+                currencyCode,
+                subscriptions: activeSubsRaw ?? [],
+                accounts: safeToSpendPages,
+            });
 
             // Yesterday's Safe to Spend — used to show a trend arrow on the dashboard
             const yesterday = new Date(today);

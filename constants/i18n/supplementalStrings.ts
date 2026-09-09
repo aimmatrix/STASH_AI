@@ -9,6 +9,12 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    // Hero colour nudge + widget account pages — 2026-09-09
+    "Tap the sliders above your ring to pick its colour and arrange your widgets.": "اضغط على أزرار الضبط فوق الحلقة لاختيار لونها وترتيب الودجات.",
+    "Pick a colour": "اختر لونًا",
+    "All accounts": "كل الحسابات",
+    "Credit you can borrow": "ائتمان يمكنك اقتراضه",
+    "÷ {days} days": "÷ {days} يومًا",
     // Safe-to-spend colour picker — 2026-09-09
     "Sets the colour of your daily safe-to-spend figure": "يحدّد لون رقم المبلغ الآمن للإنفاق اليومي",
     "Safe-to-spend colour": "لون المبلغ الآمن للإنفاق",
@@ -3057,6 +3063,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · خلال {days} يومًا",
   },
   "de": {
+    // Hero colour nudge + widget account pages — 2026-09-09
+    "Tap the sliders above your ring to pick its colour and arrange your widgets.": "Tippe auf die Regler über deinem Ring, um seine Farbe zu wählen und deine Widgets anzuordnen.",
+    "Pick a colour": "Farbe wählen",
+    "All accounts": "Alle Konten",
+    "Credit you can borrow": "Verfügbarer Kreditrahmen",
+    "÷ {days} days": "÷ {days} Tage",
     // Safe-to-spend colour picker — 2026-09-09
     "Sets the colour of your daily safe-to-spend figure": "Legt die Farbe deines täglichen „Frei verfügbar“-Betrags fest",
     "Safe-to-spend colour": "Farbe für „Frei verfügbar“",
@@ -6110,6 +6122,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · in {days} Tagen",
   },
   "fr": {
+    // Hero colour nudge + widget account pages — 2026-09-09
+    "Tap the sliders above your ring to pick its colour and arrange your widgets.": "Touchez les curseurs au-dessus de votre anneau pour choisir sa couleur et organiser vos widgets.",
+    "Pick a colour": "Choisir une couleur",
+    "All accounts": "Tous les comptes",
+    "Credit you can borrow": "Crédit disponible",
+    "÷ {days} days": "÷ {days} jours",
     // Safe-to-spend colour picker — 2026-09-09
     "Sets the colour of your daily safe-to-spend figure": "Définit la couleur de votre montant « reste à dépenser » du jour",
     "Safe-to-spend colour": "Couleur du « reste à dépenser »",
@@ -9164,6 +9182,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · dans {days} jours",
   },
   "es": {
+    // Hero colour nudge + widget account pages — 2026-09-09
+    "Tap the sliders above your ring to pick its colour and arrange your widgets.": "Toca los controles sobre tu anillo para elegir su color y ordenar tus widgets.",
+    "Pick a colour": "Elegir un color",
+    "All accounts": "Todas las cuentas",
+    "Credit you can borrow": "Crédito disponible",
+    "÷ {days} days": "÷ {days} días",
     // Safe-to-spend colour picker — 2026-09-09
     "Sets the colour of your daily safe-to-spend figure": "Define el color de tu cifra diaria disponible para gastar",
     "Safe-to-spend colour": "Color de «disponible para gastar»",
@@ -12218,6 +12242,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · en {days} días",
   },
   "it": {
+    // Hero colour nudge + widget account pages — 2026-09-09
+    "Tap the sliders above your ring to pick its colour and arrange your widgets.": "Tocca i cursori sopra l’anello per scegliere il colore e sistemare i widget.",
+    "Pick a colour": "Scegli un colore",
+    "All accounts": "Tutti i conti",
+    "Credit you can borrow": "Credito disponibile",
+    "÷ {days} days": "÷ {days} giorni",
     // Safe-to-spend colour picker — 2026-09-09
     "Sets the colour of your daily safe-to-spend figure": "Imposta il colore della tua cifra giornaliera disponibile da spendere",
     "Safe-to-spend colour": "Colore di «disponibile da spendere»",
@@ -15271,6 +15301,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · tra {days} giorni",
   },
   "nl": {
+    // Hero colour nudge + widget account pages — 2026-09-09
+    "Tap the sliders above your ring to pick its colour and arrange your widgets.": "Tik op de schuifjes boven je ring om de kleur te kiezen en je widgets te ordenen.",
+    "Pick a colour": "Kies een kleur",
+    "All accounts": "Alle rekeningen",
+    "Credit you can borrow": "Beschikbaar krediet",
+    "÷ {days} days": "÷ {days} dagen",
     // Safe-to-spend colour picker — 2026-09-09
     "Sets the colour of your daily safe-to-spend figure": "Bepaalt de kleur van je dagelijkse ‘vrij te besteden’-bedrag",
     "Safe-to-spend colour": "Kleur van ‘vrij te besteden’",
@@ -18325,6 +18361,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · over {days} dagen",
   },
   "tr": {
+    // Hero colour nudge + widget account pages — 2026-09-09
+    "Tap the sliders above your ring to pick its colour and arrange your widgets.": "Halkanın üstündeki kaydırıcılara dokunarak rengini seç ve widget’larını düzenle.",
+    "Pick a colour": "Renk seç",
+    "All accounts": "Tüm hesaplar",
+    "Credit you can borrow": "Kullanılabilir kredi",
+    "÷ {days} days": "÷ {days} gün",
     // Safe-to-spend colour picker — 2026-09-09
     "Sets the colour of your daily safe-to-spend figure": "Günlük harcanabilir tutarının rengini belirler",
     "Safe-to-spend colour": "Harcanabilir tutar rengi",

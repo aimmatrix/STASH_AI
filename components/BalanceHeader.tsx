@@ -10,7 +10,10 @@ import { formatMoney, formatMoneyAnyCurrency, type CurrencyCode } from '../const
 import { formatIsolatedAmount, isolateName, stripIsolates } from '../lib/currencyBidi';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import { refreshWidgetSnapshot } from '../lib/widgetSnapshot';
-import { safeToSpendTone, useSafeToSpendColor } from '../lib/safeToSpendColor';
+import { RING_OVERDRAWN, accountIdentityColor, safeToSpendTone, useSafeToSpendColor } from '../lib/safeToSpendColor';
+
+// Re-exported for tests + widget parity (the source of truth is the lib).
+export { accountIdentityColor };
 import { HiddenAmount } from './HiddenAmount';
 import type { GoalReserveLine } from '../lib/goalReserve';
 import { C, MONO } from './chat/chatTokens';
@@ -53,24 +56,8 @@ const RING_TONE_COLORS: Record<RingTone, ToneColors> = {
     zero: { from: '#4B5563', to: '#6B7280', text: '#9CA3AF' },
 };
 
-// Per-account "identity" ring: a full, non-draining ring whose SOLID colour
-// encodes the account kind. Deliberately outside the emerald/amber/red gauge
-// family so a full account ring never reads as "100% good" or as an alarm.
-// When the user has picked a hero colour (lib/safeToSpendColor.ts) it wins
-// over the type colour — they asked for ONE colour across the hero, and the
-// caption/chip text still names the account kind. Overdrawn stays red.
-const ACCOUNT_RING_COLORS: Record<string, string> = {
-    CREDIT_CARD: '#A78BFA', // violet
-    TRANSACTION: '#38BDF8', // sky
-    SAVINGS: '#2DD4BF', // teal
-};
-const ACCOUNT_RING_FALLBACK = '#38BDF8';
-
-/** Solid colour for a non-overdrawn account identity ring / chip dot. */
-export function accountIdentityColor(customColor: string | null, accountType: string | undefined): string {
-    return customColor ?? ACCOUNT_RING_COLORS[accountType ?? ''] ?? ACCOUNT_RING_FALLBACK;
-}
-const RING_OVERDRAWN = '#F87171';
+// Account identity ring colours + accountIdentityColor() live in
+// lib/safeToSpendColor.ts so the home-screen widget shares them exactly.
 const RING_HIDDEN = '#4B5563';
 
 const TYPE_WORD: Record<string, string> = {

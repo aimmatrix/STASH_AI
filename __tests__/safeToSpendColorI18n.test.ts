@@ -19,6 +19,16 @@ const SOURCE_STRINGS = [
     'Safe-to-spend colour',
     'Emerald (default)',
     'Sets the colour of your daily safe-to-spend figure',
+    // Home "Make it yours" nudge (app/(tabs)/index.tsx)
+    'Make it yours',
+    'Tap the sliders above your ring to pick its colour and arrange your widgets.',
+    'Pick a colour',
+    // Widget account pages (lib/widgetSnapshot.ts)
+    'All accounts',
+    'Credit you can borrow',
+    '÷ {days} days',
+    'Overdrawn',
+    'Over limit',
     ...SAFE_TO_SPEND_COLOR_SWATCHES.map((s) => s.label),
 ];
 

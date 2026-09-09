@@ -57,11 +57,29 @@ private struct Tone {
     /// The hero's exact ladder: amber below 0.4, red below 0.15, and a
     /// distinct grey "you're at the line" state at zero — never red for
     /// merely reaching the limit.
-    static func forProgress(_ p: Double) -> Tone {
+    /// `accent` is the user's picked hero colour (lib/safeToSpendColor.ts),
+    /// 0 = default. It replaces ONLY the healthy emerald — amber/red/grey
+    /// are warnings and never customisable, exactly as in BalanceHeader.
+    static func forProgress(_ p: Double, accent: UInt32 = 0) -> Tone {
         if p <= 0 { return Tone(from: Color(rgb: 0x4B5563), to: Color(rgb: 0x6B7280), text: Color(rgb: 0x9CA3AF)) }
         if p < 0.15 { return Tone(from: Color(rgb: 0x7F1D1D), to: Color(rgb: 0xEF4444), text: Color(rgb: 0xEF4444)) }
         if p < 0.40 { return Tone(from: Color(rgb: 0xB45309), to: Color(rgb: 0xFBBF24), text: Color(rgb: 0xFBBF24)) }
+        if accent != 0 { return Tone(from: Color(rgb: darken(accent, 0.6)), to: Color(rgb: accent), text: Color(rgb: accent)) }
         return Tone(from: Color(rgb: 0x0B8C63), to: Color(rgb: 0x34D8A4), text: Color(rgb: 0x10B981))
+    }
+
+    /// Full, non-draining SOLID identity ring for a single account — the
+    /// exact colour the hero resolved for that page (JS writes it: type
+    /// colour, the user's accent, or red when overdrawn).
+    static func account(_ a: WidgetAccount) -> Tone {
+        let c: UInt32 = a.color != 0 ? a.color : (a.overdrawn ? 0xF87171 : 0x38BDF8)
+        return Tone(from: Color(rgb: c), to: Color(rgb: c), text: Color(rgb: a.overdrawn ? 0xF87171 : 0xE8EDF4))
+    }
+
+    /// Same channel scaling as lib/safeToSpendColor.ts darkenHex.
+    private static func darken(_ rgb: UInt32, _ f: Double) -> UInt32 {
+        func ch(_ shift: UInt32) -> UInt32 { UInt32((Double((rgb >> shift) & 0xFF) * f).rounded()) }
+        return (ch(16) << 16) | (ch(8) << 8) | ch(0)
     }
 
     /// Sky, not emerald: a score is not spendable money, and the colour is
@@ -72,6 +90,17 @@ private struct Tone {
 }
 
 // MARK: - Snapshot (written by lib/widgetSnapshot.ts)
+
+/// One linked account's daily figure — the hero pager's account page.
+struct WidgetAccount {
+    var id: String
+    var label: String
+    var safeRemaining: String
+    var safeRemainingCompact: String
+    var safeSubline: String
+    var overdrawn: Bool
+    var color: UInt32                // 0xRRGGBB identity ring; 0 = fallback
+}
 
 struct WidgetSnapshot {
     var safeRemaining: String        // "£38.20"
@@ -98,7 +127,24 @@ struct WidgetSnapshot {
     var labelNoneTracked = "None tracked"
     var labelOpenStash = "Open Stash"
     var labelOpenStashSub = "to refresh today's number"
+    var labelAllAccounts = "All accounts"
+    /// User-picked hero colour as 0xRRGGBB; 0 = default emerald.
+    var accent: UInt32 = 0
+    /// Per-account pages (empty when no bank is linked). "total" is the
+    /// budget figure and is always listed first by JS when present.
+    var accounts: [WidgetAccount] = []
     var updatedAt: Double            // epoch seconds
+
+    func account(_ id: String?) -> WidgetAccount? {
+        guard let id, id != "total" else { return nil }
+        return accounts.first { $0.id == id }
+    }
+
+    /// "#RRGGBB" → 0xRRGGBB; anything else → 0 (= use the default).
+    static func hex(_ raw: String) -> UInt32 {
+        let h = raw.replacingOccurrences(of: "#", with: "")
+        return h.count == 6 ? (UInt32(h, radix: 16) ?? 0) : 0
+    }
 
     static func load() -> WidgetSnapshot? {
         // The JS side writes ONE JSON STRING (ExtensionStorage.setString) —
@@ -140,6 +186,19 @@ struct WidgetSnapshot {
             labelNoneTracked: t("labelNoneTracked", "None tracked"),
             labelOpenStash: t("labelOpenStash", "Open Stash"),
             labelOpenStashSub: t("labelOpenStashSub", "to refresh today's number"),
+            labelAllAccounts: t("labelAllAccounts", "All accounts"),
+            accent: hex(s("accentColor")),
+            accounts: ((dict["accounts"] as? [[String: Any]]) ?? []).compactMap { a in
+                guard let id = a["id"] as? String, let label = a["label"] as? String else { return nil }
+                return WidgetAccount(
+                    id: id,
+                    label: label,
+                    safeRemaining: a["safeRemaining"] as? String ?? "",
+                    safeRemainingCompact: a["safeRemainingCompact"] as? String ?? "",
+                    safeSubline: a["safeSubline"] as? String ?? "",
+                    overdrawn: (a["overdrawn"] as? Bool) ?? false,
+                    color: WidgetSnapshot.hex(a["color"] as? String ?? ""))
+            },
             updatedAt: n("updatedAt")
         )
     }
@@ -172,12 +231,58 @@ enum StashMetric: String, AppEnum {
     ]
 }
 
+/// A linked account the "Safe to spend today" metric can be scoped to.
+/// Options come from the snapshot the app wrote, so the Edit Widget picker
+/// lists exactly the accounts the hero pager shows. "total" = the budget.
+struct StashAccountEntity: AppEntity {
+    let id: String
+    let label: String
+
+    static var typeDisplayRepresentation = TypeDisplayRepresentation(name: "Account")
+    static var defaultQuery = StashAccountQuery()
+
+    var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(label)") }
+
+    static func total(_ snap: WidgetSnapshot?) -> StashAccountEntity {
+        StashAccountEntity(id: "total", label: snap?.labelAllAccounts ?? "All accounts")
+    }
+
+    static func all() -> [StashAccountEntity] {
+        let snap = WidgetSnapshot.load()
+        let accounts = (snap?.accounts ?? []).map { StashAccountEntity(id: $0.id, label: $0.label) }
+        // JS lists "total" first when there are 2+ pages; a single linked
+        // account has no total page, so add one so the budget stays pickable.
+        return accounts.contains { $0.id == "total" } ? accounts : [total(snap)] + accounts
+    }
+}
+
+struct StashAccountQuery: EntityQuery {
+    func entities(for identifiers: [String]) async throws -> [StashAccountEntity] {
+        StashAccountEntity.all().filter { identifiers.contains($0.id) }
+    }
+    func suggestedEntities() async throws -> [StashAccountEntity] { StashAccountEntity.all() }
+    func defaultResult() async -> StashAccountEntity? { StashAccountEntity.total(WidgetSnapshot.load()) }
+}
+
 struct StashWidgetConfigIntent: WidgetConfigurationIntent {
     static var title: LocalizedStringResource = "Stash Widget"
     static var description = IntentDescription("Choose what this widget shows.")
 
     @Parameter(title: "Shows", default: .safeToSpend)
     var metric: StashMetric
+
+    /// Only read by the safe-to-spend metric. nil / "total" = the budget.
+    @Parameter(title: "Account")
+    var account: StashAccountEntity?
+
+    /// The Account row only appears in Edit Widget when it applies.
+    static var parameterSummary: some ParameterSummary {
+        When(\.$metric, .equalTo, StashMetric.safeToSpend) {
+            Summary { \.$metric; \.$account }
+        } otherwise: {
+            Summary { \.$metric }
+        }
+    }
 }
 
 // MARK: - Timeline
@@ -186,6 +291,12 @@ struct StashEntry: TimelineEntry {
     let date: Date
     let metric: StashMetric
     let snapshot: WidgetSnapshot?
+    var accountId: String? = nil
+
+    /// The picked account's page, or nil for the budget total (also nil when
+    /// the account has since been unlinked — the widget falls back to total
+    /// rather than showing a stale figure).
+    var account: WidgetAccount? { snapshot?.account(accountId) }
 }
 
 struct StashProvider: AppIntentTimelineProvider {
@@ -198,11 +309,11 @@ struct StashProvider: AppIntentTimelineProvider {
     }
 
     func snapshot(for configuration: StashWidgetConfigIntent, in context: Context) async -> StashEntry {
-        StashEntry(date: Date(), metric: configuration.metric, snapshot: WidgetSnapshot.load())
+        StashEntry(date: Date(), metric: configuration.metric, snapshot: WidgetSnapshot.load(), accountId: configuration.account?.id)
     }
 
     func timeline(for configuration: StashWidgetConfigIntent, in context: Context) async -> Timeline<StashEntry> {
-        let entry = StashEntry(date: Date(), metric: configuration.metric, snapshot: WidgetSnapshot.load())
+        let entry = StashEntry(date: Date(), metric: configuration.metric, snapshot: WidgetSnapshot.load(), accountId: configuration.account?.id)
         // Data changes only when the app writes (it calls reloadWidget then);
         // the 4h refresh exists purely to re-evaluate staleness.
         let next = Calendar.current.date(byAdding: .hour, value: 4, to: Date()) ?? Date().addingTimeInterval(4 * 3600)
@@ -354,10 +465,11 @@ struct StashWidgetView: View {
     private func circular(_ snap: WidgetSnapshot) -> some View {
         switch entry.metric {
         case .safeToSpend:
-            Gauge(value: snap.isHidden ? 0 : snap.ringFraction) {
+            let acc = entry.account
+            Gauge(value: snap.isHidden ? 0 : (acc != nil ? 1 : snap.ringFraction)) {
                 Text("SAFE")
             } currentValueLabel: {
-                Text(snap.safeRemainingCompact)
+                Text(acc?.safeRemainingCompact ?? snap.safeRemainingCompact)
                     .font(.system(size: 15, weight: .semibold))
                     .minimumScaleFactor(0.5)
                     .lineLimit(1)
@@ -399,23 +511,29 @@ struct StashWidgetView: View {
     private func small(_ snap: WidgetSnapshot) -> some View {
         switch entry.metric {
         case .safeToSpend:
-            let tone = snap.isHidden ? Tone.hidden : Tone.forProgress(snap.ringFraction)
-            Dial(progress: snap.isHidden ? 1 : snap.ringFraction, tone: tone) {
+            let acc = entry.account
+            let tone = snap.isHidden ? Tone.hidden
+                : acc.map { Tone.account($0) }
+                    ?? Tone.forProgress(snap.ringFraction, accent: snap.accent)
+            // An account page is a full identity ring (no budget to drain).
+            let progress = snap.isHidden || acc != nil ? 1 : snap.ringFraction
+            let subline = acc?.safeSubline ?? snap.safeSubline
+            Dial(progress: progress, tone: tone) {
                 VStack(spacing: 1) {
-                    MicroLabel(text: snap.labelLeftToday)
-                    Text(snap.safeRemaining)
+                    MicroLabel(text: acc?.label ?? snap.labelLeftToday)
+                    Text(acc?.safeRemaining ?? snap.safeRemaining)
                         .font(.system(size: 28, weight: .bold))
                         .foregroundStyle(tone.text)
                         .minimumScaleFactor(0.45)
                         .lineLimit(1)
-                    if !snap.safeSubline.isEmpty {
-                        Text(snap.safeSubline)
+                    if !subline.isEmpty {
+                        Text(subline)
                             .font(.system(size: 10, weight: .medium))
                             // The spent-out subline is the rebased plan
                             // ("From tomorrow: £39/day") — sky, matching the
                             // hero's note, because it is information about
                             // tomorrow and not a verdict on today.
-                            .foregroundStyle(snap.ringFraction <= 0 ? Color(rgb: 0x38BDF8) : TEXT_MUTED)
+                            .foregroundStyle(acc == nil && snap.ringFraction <= 0 ? Color(rgb: 0x38BDF8) : TEXT_MUTED)
                             .multilineTextAlignment(.center)
                             .minimumScaleFactor(0.6)
                             .lineLimit(2)

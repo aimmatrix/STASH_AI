@@ -27,6 +27,24 @@ export const SAFE_TO_SPEND_COLOR_SWATCHES: readonly { hex: string; label: string
 
 export const DEFAULT_SAFE_TO_SPEND_COLOR = '#10B981';
 
+// Per-account "identity" ring: a full, non-draining SOLID colour encoding
+// the account kind. Deliberately outside the emerald/amber/red gauge family
+// so a full account ring never reads as "100% good" or as an alarm.
+export const ACCOUNT_RING_COLORS: Record<string, string> = {
+    CREDIT_CARD: '#A78BFA', // violet
+    TRANSACTION: '#38BDF8', // sky
+    SAVINGS: '#2DD4BF', // teal
+};
+export const ACCOUNT_RING_FALLBACK = '#38BDF8';
+export const RING_OVERDRAWN = '#F87171';
+
+/** Solid colour for a non-overdrawn account identity ring / chip dot. A
+ *  user-picked hero colour wins over the type colour — one colour across
+ *  the hero and the widget, whichever page is showing. */
+export function accountIdentityColor(customColor: string | null, accountType: string | undefined): string {
+    return customColor ?? ACCOUNT_RING_COLORS[accountType ?? ''] ?? ACCOUNT_RING_FALLBACK;
+}
+
 export function isSafeToSpendSwatch(hex: unknown): hex is string {
     return typeof hex === 'string' && SAFE_TO_SPEND_COLOR_SWATCHES.some((s) => s.hex === hex);
 }

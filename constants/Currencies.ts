@@ -248,6 +248,32 @@ export const formatMoneyWhole = (amount: number, currencyCode: CurrencyCode) => 
  * Pro can be billed in any storefront currency). Falls back to a generic
  * Intl formatter, then to "<amount> CODE" if the engine rejects the code.
  */
+/** Whole-unit variant of formatMoneyAnyCurrency for the 76pt Lock Screen
+ *  ring: no minor units at all ("£12", "OMR 12"). Callers TRUNCATE before
+ *  passing — this only formats. */
+export const formatMoneyWholeAnyCurrency = (amount: number, code: string) => {
+    const safeAmount = Number.isFinite(amount) ? Math.trunc(amount) : 0;
+    const normalized = (code || '').toUpperCase();
+    const config = SUPPORTED_CURRENCIES[normalized as CurrencyCode];
+    const locale = config ? config.locale : 'en';
+    const key = `${locale}|${normalized}|whole`;
+    let formatter = _formatterCache.get(key);
+    if (!formatter) {
+        try {
+            formatter = new Intl.NumberFormat(locale, {
+                style: 'currency',
+                currency: normalized,
+                minimumFractionDigits: 0,
+                maximumFractionDigits: 0,
+            });
+        } catch {
+            return `${safeAmount} ${normalized}`;
+        }
+        _formatterCache.set(key, formatter);
+    }
+    return formatter.format(safeAmount);
+};
+
 export const formatMoneyAnyCurrency = (amount: number, code: string) => {
     const safeAmount = Number.isFinite(amount) ? amount : 0;
     const normalized = (code || '').toUpperCase();

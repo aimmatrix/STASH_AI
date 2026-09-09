@@ -251,7 +251,8 @@ describe('widget chrome localization (audit R4)', () => {
         for (const field of ['labelLeftToday', 'labelMoneyHealth', 'labelNextBill', 'labelNoneTracked']) {
             expect(swift).toContain(`snap.${field}`);
         }
-        expect(swift).toContain('MicroLabel(text: snap.labelLeftToday)');
+        // The picked account's name replaces "Left today" on an account page.
+        expect(swift).toMatch(/MicroLabel\(text: (acc\?\.label \?\? )?snap\.labelLeftToday\)/);
     });
 
     it('the extension ships a String Catalog for the system-facing strings', () => {
@@ -317,5 +318,86 @@ describe('key sync with notificationService', () => {
         expect(nativeModule).not.toMatch(/^\s*Function\("reloadWidget"\)/m);
         // Reads stay synchronous because callers need the returned value.
         expect(nativeModule).toMatch(/^\s*Function\("get"\)/m);
+    });
+});
+
+describe('account pages + accent colour (widget "Account" picker, hero colour mirror)', () => {
+    const { __resetSafeToSpendColorCache, setSafeToSpendColor } = jest.requireActual('../lib/safeToSpendColor');
+    beforeEach(async () => {
+        __resetSafeToSpendColorCache();
+        await AsyncStorage.clear();
+    });
+
+    const pages = [
+        { id: 'total', kind: 'total', label: 'All accounts', amount: 26.71, currency: 'GBP' },
+        { id: 'acc-1', kind: 'account', label: 'Monzo', amount: 12.5, currency: 'GBP', accountType: 'TRANSACTION', balanceMajor: 375, isNegativeBalance: false, spreadDays: 30 },
+        { id: 'acc-2', kind: 'account', label: 'Amex', amount: 0, currency: 'USD', accountType: 'CREDIT_CARD', balanceMajor: -42.25, isNegativeBalance: true },
+    ];
+
+    it('emits one entry per hero page in the page currency, total first', async () => {
+        const snap = await buildWidgetSnapshot({ ...baseInputs, accounts: pages }, NOW);
+        const accounts = snap.accounts as any[];
+        expect(accounts.map((a) => a.id)).toEqual(['total', 'acc-1', 'acc-2']);
+        expect(accounts[0].safeRemaining).toBe(snap.safeRemaining);
+        expect(accounts[0].overdrawn).toBe(false);
+        expect(stripIsolates(accounts[1].safeRemaining)).toContain('12.50');
+        expect(accounts[1].safeSubline).toBe('÷ 30 days');
+        expect(accounts[1].overdrawn).toBe(false);
+        // Overdrawn card shows its SIGNED balance and the over-limit caption.
+        expect(accounts[2].overdrawn).toBe(true);
+        expect(stripIsolates(accounts[2].safeRemaining)).toContain('42.25');
+        expect(stripIsolates(accounts[2].safeRemaining)).toMatch(/-|−/);
+        expect(accounts[2].safeSubline).toBe('Over limit');
+        // Compact is WHOLE units, truncated towards zero — never overstates
+        // an overdraft, never renders fake pence at 76pt.
+        expect(stripIsolates(accounts[2].safeRemainingCompact)).toContain('42');
+        expect(stripIsolates(accounts[2].safeRemainingCompact)).not.toContain('43');
+        expect(accounts[2].safeRemainingCompact).not.toMatch(/[.,]\d/);
+        expect(accounts[1].safeRemainingCompact).not.toMatch(/[.,]\d/);
+        expect(stripIsolates(accounts[1].safeRemainingCompact)).toContain('12');
+        // Each account page carries the hero's resolved identity colour.
+        expect(accounts[1].color).toBe('#38BDF8');
+        expect(accounts[2].color).toBe('#F87171');
+        expect(accounts[0].color).toBe('');
+    });
+
+    it('is an empty list with no pager, so the widget offers only the total', async () => {
+        const snap = await buildWidgetSnapshot(baseInputs, NOW);
+        expect(snap.accounts).toEqual([]);
+    });
+
+    it('masks every account money field when balances are hidden', async () => {
+        await AsyncStorage.setItem('balance_hidden', 'true');
+        const snap = await buildWidgetSnapshot({ ...baseInputs, accounts: pages }, NOW);
+        for (const a of snap.accounts as any[]) {
+            expect(a.safeRemaining).toBe('••••');
+            expect(a.safeRemainingCompact).toBe('••');
+            expect(a.safeSubline).toBe('');
+        }
+    });
+
+    it('carries the picked hero colour, empty when default', async () => {
+        expect((await buildWidgetSnapshot(baseInputs, NOW)).accentColor).toBe('');
+        await setSafeToSpendColor('#F472B6');
+        expect((await buildWidgetSnapshot(baseInputs, NOW)).accentColor).toBe('#F472B6');
+        // …and the picked colour drives non-overdrawn account rings too.
+        const snap = await buildWidgetSnapshot({ ...baseInputs, accounts: pages }, NOW);
+        const accounts = snap.accounts as any[];
+        expect(accounts[1].color).toBe('#F472B6');
+        expect(accounts[2].color).toBe('#F87171');
+    });
+
+    it('the Swift widget keeps the warning tones fixed and reads the accent only for the healthy tone', () => {
+        const swift = fs.readFileSync(path.join(__dirname, '..', 'targets', 'widget', 'index.swift'), 'utf8');
+        // Warn / low / zero ramps are byte-identical to the hero's.
+        expect(swift).toContain('if p < 0.15 { return Tone(from: Color(rgb: 0x7F1D1D), to: Color(rgb: 0xEF4444), text: Color(rgb: 0xEF4444)) }');
+        expect(swift).toContain('if p < 0.40 { return Tone(from: Color(rgb: 0xB45309), to: Color(rgb: 0xFBBF24), text: Color(rgb: 0xFBBF24)) }');
+        expect(swift).toContain('if p <= 0 { return Tone(from: Color(rgb: 0x4B5563), to: Color(rgb: 0x6B7280), text: Color(rgb: 0x9CA3AF)) }');
+        // The accent is consulted in exactly the two safe-to-spend call sites.
+        expect(swift.match(/snap\.accent/g)?.length).toBe(1);
+        // Existing placed widgets (account = nil) and "total" both mean the budget.
+        expect(swift).toContain('guard let id, id != "total" else { return nil }');
+        // The Account row is hidden for metrics that ignore it.
+        expect(swift).toContain('When(\\.$metric, .equalTo, StashMetric.safeToSpend)');
     });
 });

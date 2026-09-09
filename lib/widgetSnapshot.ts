@@ -12,7 +12,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import { ExtensionStorage } from '@bacons/apple-targets';
-import { formatMoney, formatMoneyWhole, type CurrencyCode } from '../constants/Currencies';
+import { formatMoney, formatMoneyAnyCurrency, formatMoneyWhole, formatMoneyWholeAnyCurrency, type CurrencyCode } from '../constants/Currencies';
+import { RING_OVERDRAWN, accountIdentityColor, getSafeToSpendColorSync } from './safeToSpendColor';
 import { formatIsolatedAmount } from './currencyBidi';
 import { getLoggingStreak } from './loggingStreak';
 import { getActiveTranslationLanguage, translateUiString } from './i18n/translationStore';
@@ -58,6 +59,20 @@ export interface WidgetSubscription {
     is_active?: boolean | null;
 }
 
+/** One hero pager page (hooks/useDashboardData SafeToSpendPagerPage) — the
+ *  widget's "Account" picker offers exactly these. */
+export interface WidgetAccountInput {
+    id: string;
+    label: string;
+    amount: number;
+    kind?: string;
+    currency: string;
+    accountType?: string;
+    balanceMajor?: number;
+    isNegativeBalance?: boolean;
+    spreadDays?: number;
+}
+
 export interface WidgetSnapshotInputs {
     userId: string;
     safeToSpend: number;
@@ -68,6 +83,8 @@ export interface WidgetSnapshotInputs {
     isStretchMode?: boolean;
     currencyCode: string;
     subscriptions?: WidgetSubscription[];
+    /** Hero pager pages (Total + linked accounts); undefined = no pager. */
+    accounts?: WidgetAccountInput[];
 }
 
 /** Soonest upcoming tracked bill, or null. Exported for tests. Merchant and
@@ -118,7 +135,7 @@ export function pickNextBill(
 export async function buildWidgetSnapshot(
     inputs: WidgetSnapshotInputs,
     now: Date = new Date(),
-): Promise<Record<string, string | number>> {
+): Promise<Record<string, unknown>> {
     const { safeToSpend, dailyAllowance, projectedTomorrowAllowance, currencyCode } = inputs;
 
     const { isStretchMode } = inputs;
@@ -159,19 +176,68 @@ export async function buildWidgetSnapshot(
         balanceHidden = (await AsyncStorage.getItem(BALANCE_HIDDEN_KEY)) === 'true';
     } catch { /* treat as visible */ }
 
+    const safeRemaining = balanceHidden
+        ? '••••'
+        : formatMoney(Math.max(0, safeToSpend), currencyCode as CurrencyCode);
+    const safeRemainingCompact = balanceHidden
+        ? '••'
+        : formatMoneyWhole(Math.floor(Math.max(0, safeToSpend)), currencyCode as CurrencyCode);
+
+    // Per-account pages for the widget's "Account" picker — the hero pager's
+    // exact figures and captions (account pages format in their OWN
+    // currency, only the total in the home currency). Overdrawn shows the
+    // signed balance, as the hero does. Hidden masks every money field.
+    const customColor = getSafeToSpendColorSync();
+    const accounts = (inputs.accounts ?? []).map((p) => {
+        if (p.kind === 'total' || p.id === 'total') {
+            return {
+                id: 'total',
+                label: translateUiString('All accounts'),
+                safeRemaining,
+                safeRemainingCompact,
+                safeSubline: balanceHidden ? '' : safeSubline,
+                overdrawn: false,
+                color: '',
+            };
+        }
+        const overdrawn = !!p.isNegativeBalance;
+        const isCard = p.accountType === 'CREDIT_CARD';
+        const display = overdrawn ? (p.balanceMajor ?? 0) : p.amount;
+        const subline = overdrawn
+            ? translateUiString(isCard ? 'Over limit' : 'Overdrawn')
+            : isCard
+                ? translateUiString('Credit you can borrow')
+                : (p.spreadDays ?? 0) > 0
+                    ? translateUiString('÷ {days} days').replace('{days}', String(p.spreadDays))
+                    : '';
+        return {
+            id: p.id,
+            label: p.label,
+            safeRemaining: balanceHidden ? '••••' : formatMoneyAnyCurrency(display, p.currency),
+            // Whole units only at 76pt (the ring carries the precision);
+            // trunc, not floor — flooring a negative balance would overstate
+            // the overdraft.
+            safeRemainingCompact: balanceHidden ? '••' : formatMoneyWholeAnyCurrency(Math.trunc(display), p.currency),
+            safeSubline: balanceHidden ? '' : subline,
+            overdrawn,
+            // The hero's exact identity ring colour for this page (solid).
+            color: overdrawn ? RING_OVERDRAWN : accountIdentityColor(customColor, p.accountType),
+        };
+    });
+
     return {
-        safeRemaining: balanceHidden
-            ? '••••'
-            : formatMoney(Math.max(0, safeToSpend), currencyCode as CurrencyCode),
+        safeRemaining,
         // Lock Screen figure: at 76pt across, pence are unreadable and the ring
         // already carries the precision. FLOORED, never rounded —
         // formatMoneyWhole's own contract forbids dropping minor units on a
         // real balance because it misstates the figure; flooring can only ever
         // understate spendable money, which is the safe direction.
-        safeRemainingCompact: balanceHidden
-            ? '••'
-            : formatMoneyWhole(Math.floor(Math.max(0, safeToSpend)), currencyCode as CurrencyCode),
+        safeRemainingCompact,
         safeSubline: balanceHidden ? '' : safeSubline,
+        // User-picked hero colour (lib/safeToSpendColor.ts); '' = default.
+        // Swift swaps only the healthy tone, never the warning tones.
+        accentColor: customColor ?? '',
+        accounts,
         // No daily budget → full ring, matching the hero (audit R2), not the
         // grey at-the-line state. The grey state stays reserved for a real
         // spent-out day.
@@ -202,6 +268,7 @@ export async function buildWidgetSnapshot(
         labelNoneTracked: translateUiString('None tracked'),
         labelOpenStash: translateUiString('Open Stash'),
         labelOpenStashSub: translateUiString("to refresh today's number"),
+        labelAllAccounts: translateUiString('All accounts'),
         updatedAt: Math.round(now.getTime() / 1000),
     };
 }
