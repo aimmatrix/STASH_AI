@@ -1,25 +1,37 @@
-# Stash 2.2.3 — release notes (build from main @ 7151ec84, 2026-09-09)
+# Stash 2.2.3 — release notes (build 126 from main @ 63030a63, 2026-09-09)
 
 ## What's New (App Store, ≤4000 chars — paste as-is)
-A clearer balance card. With one account linked, Stash now shows that account on its own instead of an identical "All accounts" page beside it.
+Make it yours. Pick the colour of your daily safe-to-spend — the hero number, your account rings and the home-screen widget all follow it. Tap the hero in edit mode to choose.
 
-Pots, always where you left them. Pots stays in your navigation regardless of which other features you have switched on.
+Log a spend in seconds. The quick-expense sheet opens on the amount with the number pad already up, suggests merchants you actually use, remembers what you last spent at each, and categorises typed names for you.
 
-Better answers about the last 3 months. Ask Atlas to break down your spending over three months and you get a real three-month report — categories, shares and merchants for the period you actually asked about, not the last 30 days.
+Shake to log, properly. Shake-to-log now works reliably across devices instead of only some of the time.
+
+A clearer balance card. With one account linked, Stash shows that account on its own instead of an identical "All accounts" page beside it.
+
+Better answers about the last 3 months. Ask Atlas to break down three months of spending and you get a real three-month report — categories, shares and merchants for the period you asked about, not the last 30 days.
 
 Mention anyone in a shared goal. Type @ in a goal chat to tag the people you're saving with, not just Atlas and Solon — including members who haven't posted yet.
 
+Pots stays put in your navigation, and our support address is now support@stashai.co.uk.
+
 ## Reviewer notes (App Review "Notes" field)
 - Demo account: use the one on file. Pro features are free for all users until 30 Sept 2026 (in-app promo); a countdown banner appears from 24 Sept.
-- No new permissions, no new capabilities, no native changes since 2.2.2.
+- No new permissions and no new entitlements. This build adds expo-updates (JS-only over-the-air fixes) and updates the widget extension to follow the user's chosen colour.
+- Support address changed from support@astraai.co.uk to support@stashai.co.uk across the app, website and in-app assistant.
 
 ## Ship checklist
-- [x] Gate green — tsc 0, lint 0, jest 5957/5957
-- [x] Commits pushed to main (4 fixes + 2 release)
-- [x] gemini-proxy deployed and byte-verified against repo
+- [x] Gate green — tsc 0, lint 0, jest 6135/6135 (338 suites)
+- [x] All work committed and pushed to main (@63030a63)
+- [x] gemini-proxy deployed and byte-verified (new support address live)
 - [x] No pending migrations (verified against live, not the ledger)
-- [x] EAS build 2.2.3 (125), uploaded to App Store Connect
-- [ ] ASC: What's New pasted, build 125 attached
+- [ ] EAS build 2.2.3 (126) finished and uploaded to App Store Connect
+- [ ] ASC: What's New pasted, build 126 attached
 - [ ] ASC: App Store Version Release = **Automatically release this version**
 - [ ] ASC: Submit for Review (Add for Review only creates a draft)
 - [ ] Verify live via iTunes lookup
+
+## Superseded
+Build 125 (@7151ec84) was built and uploaded to ASC earlier tonight, then parked: it predates the
+quick-expense, shake, hero-colour and expo-updates work, and — lacking expo-updates — could never
+receive an OTA fix. Do not attach it.
