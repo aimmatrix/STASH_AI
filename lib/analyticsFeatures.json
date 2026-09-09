@@ -88,6 +88,8 @@
     "aha_cta_shown": "dashboard",
     "aha_cta_tapped": "dashboard",
     "transaction_logged": "transactions",
+    "shake_to_log_toggled": "transactions",
+    "shake_to_log_triggered": "transactions",
     "logging_streak_milestone": "transactions",
     "log_sheet_scan_tapped": "transactions",
     "bnpl_marked": "transactions",

@@ -3684,12 +3684,13 @@ export default function DashboardScreen() {
               <Text style={styles.nudgeEmoji}>📳</Text>
               <Text style={styles.nudgeTitle}>Enable shake to add?</Text>
               <Text style={styles.nudgeBody}>
-                Shake your phone 3 times to instantly log an expense. Works whenever the app is open — and sends you a notification if you shake while it's in the background. Turn this off anytime in your profile.
+                Shake your phone 3 times while the app is open to log an expense in seconds. Turn this off anytime in your profile.
               </Text>
               <Pressable
                 style={styles.nudgeUpgradeBtn}
                 onPress={async () => {
                   await setShakeEnabled(true);
+                  Analytics.shakeToLogToggled({ enabled: true, source: 'nudge' });
                   setShakePromptVisible(false);
                 }}
               >

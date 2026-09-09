@@ -28,6 +28,7 @@ import { Text } from '../../components/Text';
 import { FeatureTourModal } from '../../components/FeatureTourModal';
 import { SiriShortcutSetupSheet } from '../../components/SiriShortcutSetupSheet';
 import { useAuth } from '../../context/AuthContext';
+import { Analytics } from '../../lib/analytics';
 import { getBiometricLockEnabled, setBiometricLockEnabled } from '../../lib/biometricPrefs';
 import { resetAllNudges } from '../../lib/featureNudges';
 import { fetchHalalPreference, updateHalalPreference } from '../../lib/halalPreference';
@@ -101,6 +102,7 @@ export default function AppSecurityScreen() {
     const handleToggleShake = async (value: boolean) => {
         setShakeToLogEnabled(value);
         await setShakeEnabled(value);
+        Analytics.shakeToLogToggled({ enabled: value, source: 'settings' });
         Haptics.selectionAsync().catch(() => {});
     };
 
@@ -192,7 +194,7 @@ export default function AppSecurityScreen() {
                         <View style={styles.rowMain}>
                             <Text style={styles.rowLabel}>Shake to Log Expense</Text>
                             <Text style={styles.rowHint}>
-                                Shake your phone to instantly log an expense. Turn off if you don't want notifications when moving your phone.
+                                Shake your phone 3 times while the app is open to log an expense in seconds.
                             </Text>
                         </View>
                         <Switch

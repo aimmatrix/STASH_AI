@@ -64,7 +64,7 @@ import { maybeRequestReview, openReviewFlow } from '../lib/reviewPrompt';
 import { redeemPendingReferral, captureReferralFromDeepLink } from '../lib/referral';
 import { syncProfileTimezone } from '../lib/timezoneSync';
 import { supabase } from '../lib/supabase';
-import { canUseSolonCall, getSubscriptionStatus } from '../lib/subscription';
+import { canUseSolonCall } from '../lib/subscription';
 import { Analytics, screen as trackScreen } from '../lib/analytics';
 import { emitHourlyHoursPrompt } from '../lib/hourlyPayPromptEvents';
 import "../global.css";
@@ -749,10 +749,12 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
       if (enabled) {
         startShakeDetector();
         if (!unsubShake) {
-          unsubShake = onShake(async () => {
+          unsubShake = onShake(() => {
+            // Not Pro-gated: Quick Expense isn't in the Pro catalog and the
+            // Siri/widget entry points never were. The old isPro check here
+            // made the gesture silently dead for free users.
             if (quickExpenseVisibleRef.current) return;
-            const { isPro } = await getSubscriptionStatus().catch(() => ({ isPro: false }));
-            if (!isPro) return;
+            Analytics.shakeToLogTriggered();
             setQuickExpenseVisible(true);
           });
         }

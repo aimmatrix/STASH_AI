@@ -9,6 +9,9 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    // Shake-to-log copy rewrite — 2026-09-09
+    "Shake your phone 3 times while the app is open to log an expense in seconds.": "هزّ هاتفك 3 مرات أثناء فتح التطبيق لتسجيل نفقة في ثوانٍ.",
+    "Shake your phone 3 times while the app is open to log an expense in seconds. Turn this off anytime in your profile.": "هزّ هاتفك 3 مرات أثناء فتح التطبيق لتسجيل نفقة في ثوانٍ. يمكنك إيقاف هذا في أي وقت من ملفك الشخصي.",
     // Paywall redesign — 2026-09-07
     "Know how many days your money lasts.": "اعرف كم يومًا سيدوم مالك.",
     "Every morning: what is safe to spend today, and how many days you have left.": "كل صباح: ما الذي يمكنك إنفاقه بأمان اليوم، وكم يومًا تبقّى لك.",
@@ -3043,6 +3046,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · خلال {days} يومًا",
   },
   "de": {
+    // Shake-to-log copy rewrite — 2026-09-09
+    "Shake your phone 3 times while the app is open to log an expense in seconds.": "Schüttle dein Handy 3-mal, während die App geöffnet ist, um eine Ausgabe in Sekunden zu erfassen.",
+    "Shake your phone 3 times while the app is open to log an expense in seconds. Turn this off anytime in your profile.": "Schüttle dein Handy 3-mal, während die App geöffnet ist, um eine Ausgabe in Sekunden zu erfassen. Du kannst das jederzeit in deinem Profil ausschalten.",
     // Paywall redesign — 2026-09-07
     "Know how many days your money lasts.": "Wisse, wie viele Tage dein Geld reicht.",
     "Every morning: what is safe to spend today, and how many days you have left.": "Jeden Morgen: was du heute sicher ausgeben kannst und wie viele Tage dir bleiben.",
@@ -6082,6 +6088,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · in {days} Tagen",
   },
   "fr": {
+    // Shake-to-log copy rewrite — 2026-09-09
+    "Shake your phone 3 times while the app is open to log an expense in seconds.": "Secouez votre téléphone 3 fois pendant que l'app est ouverte pour enregistrer une dépense en quelques secondes.",
+    "Shake your phone 3 times while the app is open to log an expense in seconds. Turn this off anytime in your profile.": "Secouez votre téléphone 3 fois pendant que l'app est ouverte pour enregistrer une dépense en quelques secondes. Vous pouvez désactiver cela à tout moment dans votre profil.",
     // Paywall redesign — 2026-09-07
     "Know how many days your money lasts.": "Sache combien de jours ton argent va durer.",
     "Every morning: what is safe to spend today, and how many days you have left.": "Chaque matin : ce que tu peux dépenser sans risque aujourd’hui, et combien de jours il te reste.",
@@ -9122,6 +9131,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · dans {days} jours",
   },
   "es": {
+    // Shake-to-log copy rewrite — 2026-09-09
+    "Shake your phone 3 times while the app is open to log an expense in seconds.": "Agita tu teléfono 3 veces con la app abierta para registrar un gasto en segundos.",
+    "Shake your phone 3 times while the app is open to log an expense in seconds. Turn this off anytime in your profile.": "Agita tu teléfono 3 veces con la app abierta para registrar un gasto en segundos. Puedes desactivarlo en cualquier momento desde tu perfil.",
     // Paywall redesign — 2026-09-07
     "Know how many days your money lasts.": "Sabe cuántos días te dura el dinero.",
     "Every morning: what is safe to spend today, and how many days you have left.": "Cada mañana: qué puedes gastar hoy sin riesgo y cuántos días te quedan.",
@@ -12162,6 +12174,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · en {days} días",
   },
   "it": {
+    // Shake-to-log copy rewrite — 2026-09-09
+    "Shake your phone 3 times while the app is open to log an expense in seconds.": "Scuoti il telefono 3 volte mentre l'app è aperta per registrare una spesa in pochi secondi.",
+    "Shake your phone 3 times while the app is open to log an expense in seconds. Turn this off anytime in your profile.": "Scuoti il telefono 3 volte mentre l'app è aperta per registrare una spesa in pochi secondi. Puoi disattivarlo in qualsiasi momento dal tuo profilo.",
     // Paywall redesign — 2026-09-07
     "Know how many days your money lasts.": "Sai quanti giorni durano i tuoi soldi.",
     "Every morning: what is safe to spend today, and how many days you have left.": "Ogni mattina: cosa puoi spendere oggi senza rischi e quanti giorni ti restano.",
@@ -15201,6 +15216,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · tra {days} giorni",
   },
   "nl": {
+    // Shake-to-log copy rewrite — 2026-09-09
+    "Shake your phone 3 times while the app is open to log an expense in seconds.": "Schud je telefoon 3 keer terwijl de app open is om binnen enkele seconden een uitgave te registreren.",
+    "Shake your phone 3 times while the app is open to log an expense in seconds. Turn this off anytime in your profile.": "Schud je telefoon 3 keer terwijl de app open is om binnen enkele seconden een uitgave te registreren. Je kunt dit altijd uitzetten in je profiel.",
     // Paywall redesign — 2026-09-07
     "Know how many days your money lasts.": "Weet hoeveel dagen je geld nog duurt.",
     "Every morning: what is safe to spend today, and how many days you have left.": "Elke ochtend: wat je vandaag veilig kunt uitgeven en hoeveel dagen je nog hebt.",
@@ -18241,6 +18259,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · over {days} dagen",
   },
   "tr": {
+    // Shake-to-log copy rewrite — 2026-09-09
+    "Shake your phone 3 times while the app is open to log an expense in seconds.": "Uygulama açıkken telefonunu 3 kez salla, saniyeler içinde bir harcama kaydet.",
+    "Shake your phone 3 times while the app is open to log an expense in seconds. Turn this off anytime in your profile.": "Uygulama açıkken telefonunu 3 kez salla, saniyeler içinde bir harcama kaydet. Bunu istediğin zaman profilinden kapatabilirsin.",
     // Paywall redesign — 2026-09-07
     "Know how many days your money lasts.": "Paranın kaç gün yeteceğini bil.",
     "Every morning: what is safe to spend today, and how many days you have left.": "Her sabah: bugün güvenle ne harcayabilirsin ve kaç günün kaldı.",

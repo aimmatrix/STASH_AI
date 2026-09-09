@@ -198,6 +198,11 @@ export const Analytics = {
       currency: props.currency ?? null,
     }),
   potCreated: () => track('pot_created'),
+  // Shake-to-log gesture: opt-in toggles and each recognised shake that opened
+  // the Quick Expense sheet (fires before the sheet, so it counts attempts).
+  shakeToLogToggled: (props: { enabled: boolean; source: 'settings' | 'nudge' }) =>
+    track('shake_to_log_toggled', props),
+  shakeToLogTriggered: () => track('shake_to_log_triggered'),
   potDeposited: (props: { amount: number; pot_name: string }) =>
     track('pot_deposited', { amount_band: amountBand(props.amount) }),
   potWithdrawn: (props: { amount: number; pot_name: string; reason?: string }) =>
