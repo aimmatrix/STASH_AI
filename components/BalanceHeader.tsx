@@ -11,12 +11,12 @@ import { formatIsolatedAmount, isolateName, stripIsolates } from '../lib/currenc
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
 import { refreshWidgetSnapshot } from '../lib/widgetSnapshot';
 import { RING_OVERDRAWN, accountIdentityColor, safeToSpendTone, useSafeToSpendColor } from '../lib/safeToSpendColor';
-
-// Re-exported for tests + widget parity (the source of truth is the lib).
-export { accountIdentityColor };
 import { HiddenAmount } from './HiddenAmount';
 import type { GoalReserveLine } from '../lib/goalReserve';
 import { C, MONO } from './chat/chatTokens';
+
+// Re-exported for tests + widget parity (the source of truth is the lib).
+export { accountIdentityColor };
 
 const BALANCE_HIDDEN_KEY = 'balance_hidden';
 
