@@ -26,11 +26,11 @@ Pots stays put in your navigation, and our support address is now support@stasha
 - [x] gemini-proxy deployed and byte-verified (new support address live)
 - [x] No pending migrations (verified against live, not the ledger)
 - [x] Hero colour fix: default swatch renders emerald on account pages (TestFlight 126 caught it)
-- [ ] EAS build 2.2.3 (127) finished and uploaded to App Store Connect
+- [x] EAS build 2.2.3 (127) finished and uploaded to App Store Connect (processingState VALID)
 - [x] ASC: 2.2.3 version created, What's New + reviewer notes saved
-- [ ] ASC: build 127 attached
-- [ ] ASC: App Store Version Release = **Automatically release this version**
-- [ ] ASC: Submit for Review (Add for Review only creates a draft)
+- [x] ASC: build 127 attached (Build section reads 127 / 2.2.3, no 126)
+- [x] ASC: App Store Version Release = **Automatically release this version** (verified after reload)
+- [x] ASC: Submitted for Review 2026-09-09 ~04:00 — "1 Item Submitted", version state **Waiting for Review**
 - [ ] Verify live via iTunes lookup
 
 ## Superseded
