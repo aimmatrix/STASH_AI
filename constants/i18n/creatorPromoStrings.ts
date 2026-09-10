@@ -42,6 +42,7 @@ export const CREATOR_PROMO_UI_STRINGS = [
   'Continue without this offer',
   'The renewal price changed since you last checked. The updated terms are shown above — review them, then start your free month.',
   'A creator offer is already linked to this account, so the code you entered was not applied. Only one creator offer can be used per account.',
+  'Already finished in your store? You can continue now. Your offer confirms in the background and will show under Creator offer in your profile.',
   // app/profile/creator-offer.tsx + Profile row + SavePlanScreen footer
   'Your creator offer',
   'Enter a creator code, finish a redemption, or check when your free access ends.',
@@ -52,6 +53,7 @@ export const CREATOR_PROMO_UI_STRINGS = [
   'Update Stash to review this subscription offer.',
   'Check the code from your creator and try again.',
   'This creator code is not active right now.',
+  'This creator code becomes available on {date}, after the current free-Pro promotion ends.',
   'This creator code has reached its redemption limit.',
   'Too many attempts. Please try again in 15 minutes.',
   'Creator offers are available during your first 30 days with Stash.',
@@ -132,6 +134,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
       'تغيّر سعر التجديد منذ آخر مرة تحققت فيها. الشروط المحدّثة موضحة أعلاه — راجعها، ثم ابدأ شهرك المجاني.',
     'A creator offer is already linked to this account, so the code you entered was not applied. Only one creator offer can be used per account.':
       'يوجد عرض منشئ محتوى مرتبط بهذا الحساب بالفعل، لذلك لم يُطبّق الرمز الذي أدخلته. يمكن استخدام عرض منشئ محتوى واحد فقط لكل حساب.',
+    'Already finished in your store? You can continue now. Your offer confirms in the background and will show under Creator offer in your profile.':
+      'هل أكملت العملية في متجرك؟ يمكنك المتابعة الآن. سيتم تأكيد عرضك في الخلفية وسيظهر ضمن "عرض منشئ المحتوى" في ملفك الشخصي.',
     'Your creator offer': 'عرض منشئ المحتوى الخاص بك',
     'Enter a creator code, finish a redemption, or check when your free access ends.':
       'أدخل رمز منشئ محتوى أو أكمل عملية الاسترداد أو تحقق من موعد انتهاء وصولك المجاني.',
@@ -143,6 +147,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Check the code from your creator and try again.':
       'تحقق من الرمز الذي حصلت عليه من منشئ المحتوى وحاول مرة أخرى.',
     'This creator code is not active right now.': 'هذا الرمز غير نشط حاليًا.',
+    'This creator code becomes available on {date}, after the current free-Pro promotion ends.':
+      'يصبح رمز منشئ المحتوى هذا متاحًا في {date}، بعد انتهاء عرض Pro المجاني الحالي.',
     'This creator code has reached its redemption limit.': 'وصل هذا الرمز إلى حد الاسترداد الخاص به.',
     'Too many attempts. Please try again in 15 minutes.':
       'عدد كبير جدًا من المحاولات. يرجى المحاولة مرة أخرى خلال 15 دقيقة.',
@@ -237,6 +243,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
       'Der Verlängerungspreis hat sich seit deiner letzten Prüfung geändert. Die aktualisierten Bedingungen stehen oben — prüfe sie und starte dann deinen Gratismonat.',
     'A creator offer is already linked to this account, so the code you entered was not applied. Only one creator offer can be used per account.':
       'Mit diesem Konto ist bereits ein Creator-Angebot verknüpft, daher wurde dein eingegebener Code nicht angewendet. Pro Konto kann nur ein Creator-Angebot genutzt werden.',
+    'Already finished in your store? You can continue now. Your offer confirms in the background and will show under Creator offer in your profile.':
+      'Im Store schon abgeschlossen? Du kannst jetzt fortfahren. Dein Angebot wird im Hintergrund bestätigt und erscheint unter „Creator-Angebot“ in deinem Profil.',
     'Your creator offer': 'Dein Creator-Angebot',
     'Enter a creator code, finish a redemption, or check when your free access ends.':
       'Gib einen Creator-Code ein, schließe eine Einlösung ab oder prüfe, wann dein kostenloser Zugang endet.',
@@ -247,6 +255,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Update Stash to review this subscription offer.': 'Aktualisiere Stash, um dieses Abo-Angebot zu überprüfen.',
     'Check the code from your creator and try again.': 'Überprüfe den Code deines Creators und versuche es erneut.',
     'This creator code is not active right now.': 'Dieser Creator-Code ist derzeit nicht aktiv.',
+    'This creator code becomes available on {date}, after the current free-Pro promotion ends.':
+      'Dieser Creator-Code ist ab dem {date} verfügbar, nachdem die aktuelle kostenlose Pro-Aktion endet.',
     'This creator code has reached its redemption limit.': 'Dieser Creator-Code hat sein Einlöselimit erreicht.',
     'Too many attempts. Please try again in 15 minutes.': 'Zu viele Versuche. Bitte versuche es in 15 Minuten erneut.',
     'Creator offers are available during your first 30 days with Stash.':
@@ -340,6 +350,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
       'Le prix de renouvellement a changé depuis votre dernière vérification. Les conditions mises à jour sont affichées ci-dessus — consultez-les, puis démarrez votre mois gratuit.',
     'A creator offer is already linked to this account, so the code you entered was not applied. Only one creator offer can be used per account.':
       'Une offre créateur est déjà liée à ce compte ; le code saisi n’a donc pas été appliqué. Une seule offre créateur peut être utilisée par compte.',
+    'Already finished in your store? You can continue now. Your offer confirms in the background and will show under Creator offer in your profile.':
+      'Déjà terminé dans votre store ? Vous pouvez continuer dès maintenant. Votre offre sera confirmée en arrière-plan et apparaîtra sous « Offre créateur » dans votre profil.',
     'Your creator offer': 'Votre offre créateur',
     'Enter a creator code, finish a redemption, or check when your free access ends.':
       'Saisissez un code créateur, terminez une utilisation ou vérifiez quand votre accès gratuit se termine.',
@@ -350,6 +362,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Update Stash to review this subscription offer.': "Mettez à jour Stash pour consulter cette offre d'abonnement.",
     'Check the code from your creator and try again.': 'Vérifiez le code de votre créateur et réessayez.',
     'This creator code is not active right now.': "Ce code créateur n'est pas actif pour le moment.",
+    'This creator code becomes available on {date}, after the current free-Pro promotion ends.':
+      'Ce code créateur sera disponible le {date}, après la fin de la promotion Pro gratuite actuelle.',
     'This creator code has reached its redemption limit.': "Ce code créateur a atteint sa limite d'utilisation.",
     'Too many attempts. Please try again in 15 minutes.': 'Trop de tentatives. Veuillez réessayer dans 15 minutes.',
     'Creator offers are available during your first 30 days with Stash.':
@@ -442,6 +456,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
       'El precio de renovación ha cambiado desde la última vez que lo comprobaste. Las condiciones actualizadas aparecen arriba — revísalas y después inicia tu mes gratis.',
     'A creator offer is already linked to this account, so the code you entered was not applied. Only one creator offer can be used per account.':
       'Ya hay una oferta de creador vinculada a esta cuenta, por lo que no se aplicó el código que introdujiste. Solo se puede usar una oferta de creador por cuenta.',
+    'Already finished in your store? You can continue now. Your offer confirms in the background and will show under Creator offer in your profile.':
+      '¿Ya lo has completado en tu tienda? Puedes continuar ahora. Tu oferta se confirmará en segundo plano y aparecerá en «Oferta de creador» en tu perfil.',
     'Your creator offer': 'Tu oferta de creador',
     'Enter a creator code, finish a redemption, or check when your free access ends.':
       'Introduce un código de creador, termina un canje o comprueba cuándo finaliza tu acceso gratuito.',
@@ -452,6 +468,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Update Stash to review this subscription offer.': 'Actualiza Stash para revisar esta oferta de suscripción.',
     'Check the code from your creator and try again.': 'Comprueba el código de tu creador e inténtalo de nuevo.',
     'This creator code is not active right now.': 'Este código de creador no está activo en este momento.',
+    'This creator code becomes available on {date}, after the current free-Pro promotion ends.':
+      'Este código de creador estará disponible el {date}, cuando termine la promoción Pro gratuita actual.',
     'This creator code has reached its redemption limit.': 'Este código de creador ha alcanzado su límite de canjes.',
     'Too many attempts. Please try again in 15 minutes.': 'Demasiados intentos. Vuelve a intentarlo en 15 minutos.',
     'Creator offers are available during your first 30 days with Stash.':
@@ -543,6 +561,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
       'Il prezzo di rinnovo è cambiato dall’ultima verifica. I termini aggiornati sono mostrati sopra — controllali, quindi avvia il tuo mese gratuito.',
     'A creator offer is already linked to this account, so the code you entered was not applied. Only one creator offer can be used per account.':
       'A questo account è già collegata un’offerta creator, quindi il codice inserito non è stato applicato. È possibile usare una sola offerta creator per account.',
+    'Already finished in your store? You can continue now. Your offer confirms in the background and will show under Creator offer in your profile.':
+      'Hai già completato nello store? Puoi continuare ora. La tua offerta verrà confermata in background e comparirà in “Offerta creator” nel tuo profilo.',
     'Your creator offer': 'La tua offerta creator',
     'Enter a creator code, finish a redemption, or check when your free access ends.':
       'Inserisci un codice creator, completa un riscatto o controlla quando termina il tuo accesso gratuito.',
@@ -553,6 +573,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Update Stash to review this subscription offer.': 'Aggiorna Stash per rivedere questa offerta di abbonamento.',
     'Check the code from your creator and try again.': 'Controlla il codice del tuo creator e riprova.',
     'This creator code is not active right now.': 'Questo codice creator non è attivo al momento.',
+    'This creator code becomes available on {date}, after the current free-Pro promotion ends.':
+      'Questo codice creator sarà disponibile dal {date}, dopo la fine dell’attuale promozione Pro gratuita.',
     'This creator code has reached its redemption limit.': 'Questo codice creator ha raggiunto il proprio limite di riscatto.',
     'Too many attempts. Please try again in 15 minutes.': 'Troppi tentativi. Riprova tra 15 minuti.',
     'Creator offers are available during your first 30 days with Stash.':
@@ -644,6 +666,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
       'De verlengingsprijs is gewijzigd sinds je laatste controle. De bijgewerkte voorwaarden staan hierboven — bekijk ze en start daarna je gratis maand.',
     'A creator offer is already linked to this account, so the code you entered was not applied. Only one creator offer can be used per account.':
       'Er is al een creator-aanbieding aan dit account gekoppeld, dus de ingevoerde code is niet toegepast. Per account kan maar één creator-aanbieding worden gebruikt.',
+    'Already finished in your store? You can continue now. Your offer confirms in the background and will show under Creator offer in your profile.':
+      'Al afgerond in je store? Je kunt nu doorgaan. Je aanbieding wordt op de achtergrond bevestigd en verschijnt onder ‘Creator-aanbieding’ in je profiel.',
     'Your creator offer': 'Je creator-aanbieding',
     'Enter a creator code, finish a redemption, or check when your free access ends.':
       'Voer een creator-code in, rond een verzilvering af of controleer wanneer je gratis toegang eindigt.',
@@ -654,6 +678,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Update Stash to review this subscription offer.': 'Werk Stash bij om deze abonnementsaanbieding te bekijken.',
     'Check the code from your creator and try again.': 'Controleer de code van je creator en probeer het opnieuw.',
     'This creator code is not active right now.': 'Deze creator-code is momenteel niet actief.',
+    'This creator code becomes available on {date}, after the current free-Pro promotion ends.':
+      'Deze creator-code is beschikbaar vanaf {date}, nadat de huidige gratis Pro-actie is afgelopen.',
     'This creator code has reached its redemption limit.': 'Deze creator-code heeft de verzilveringslimiet bereikt.',
     'Too many attempts. Please try again in 15 minutes.': 'Te veel pogingen. Probeer het over 15 minuten opnieuw.',
     'Creator offers are available during your first 30 days with Stash.':
@@ -747,6 +773,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
       'Yenileme fiyatı son kontrolünden bu yana değişti. Güncel koşullar yukarıda gösteriliyor — koşulları inceleyip ücretsiz ayını başlat.',
     'A creator offer is already linked to this account, so the code you entered was not applied. Only one creator offer can be used per account.':
       'Bu hesaba zaten bir yaratıcı teklifi bağlı olduğu için girdiğin kod uygulanmadı. Her hesapta yalnızca bir yaratıcı teklifi kullanılabilir.',
+    'Already finished in your store? You can continue now. Your offer confirms in the background and will show under Creator offer in your profile.':
+      'Mağazada işlemi tamamladın mı? Şimdi devam edebilirsin. Teklifin arka planda onaylanır ve profilindeki “Yaratıcı teklifi” bölümünde görünür.',
     'Your creator offer': 'Yaratıcı teklifin',
     'Enter a creator code, finish a redemption, or check when your free access ends.':
       'Bir yaratıcı kodu gir, kullanımı tamamla veya ücretsiz erişiminin ne zaman sona ereceğini kontrol et.',
@@ -757,6 +785,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Update Stash to review this subscription offer.': "Bu abonelik teklifini incelemek için Stash'i güncelle.",
     'Check the code from your creator and try again.': 'Yaratıcından aldığın kodu kontrol et ve tekrar dene.',
     'This creator code is not active right now.': 'Bu yaratıcı kodu şu anda aktif değil.',
+    'This creator code becomes available on {date}, after the current free-Pro promotion ends.':
+      'Bu yaratıcı kodu, mevcut ücretsiz Pro kampanyası sona erdikten sonra {date} tarihinde kullanılabilir.',
     'This creator code has reached its redemption limit.': 'Bu yaratıcı kodu kullanım sınırına ulaştı.',
     'Too many attempts. Please try again in 15 minutes.': 'Çok fazla deneme yapıldı. Lütfen 15 dakika sonra tekrar dene.',
     'Creator offers are available during your first 30 days with Stash.':

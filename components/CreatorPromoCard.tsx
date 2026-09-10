@@ -20,6 +20,26 @@ const TERMS_CHANGED_NOTICE =
   'The renewal price changed since you last checked. The updated terms are shown above — review them, then start your free month.';
 const ALREADY_LINKED_NOTICE =
   'A creator offer is already linked to this account, so the code you entered was not applied. Only one creator offer can be used per account.';
+/**
+ * Shown once the store hand-off has begun. The claim is server-owned and the
+ * webhook confirms it whether or not this card is still mounted, so a customer
+ * waiting on a slow confirmation is not giving anything up by moving on — but
+ * "Continue without this offer" alone reads as exactly that.
+ */
+const SAFE_TO_CONTINUE_NOTICE =
+  'Already finished in your store? You can continue now. Your offer confirms in the background and will show under Creator offer in your profile.';
+
+function resultError(next: CreatorPromoResult): string {
+  const template = creatorPromoError(next.status);
+  if (next.status !== 'not_started') return template;
+  const startsAt = next.starts_at ? Date.parse(next.starts_at) : NaN;
+  if (!Number.isFinite(startsAt)) return creatorPromoError('unavailable');
+  return tf(template, {
+    '{date}': new Date(startsAt).toLocaleDateString(getActiveTranslationLanguage(), {
+      day: 'numeric', month: 'long', year: 'numeric',
+    }),
+  });
+}
 
 type Props = {
   code: string;
@@ -74,7 +94,7 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
     // user's real state, it carries the code the field shows and the delivery
     // the Check button needs. The error is shown ALONGSIDE it.
     if (next.status === 'none') { setResult(null); return; }
-    setError(creatorPromoError(next.status));
+    setError(resultError(next));
     setResult(previous => previous?.status === 'pending' ? previous : next);
   }, []);
 
@@ -199,6 +219,7 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
       {error ? <AuthError message={error} /> : null}
       {/* The escape hatch is local state, never a network call: a store sheet that
           never settles must not be able to take it away. */}
+      {onSkip && code && checkoutStarted && pending ? <Text style={p.label}>{SAFE_TO_CONTINUE_NOTICE}</Text> : null}
       {onSkip && code ? <PlanButton title="Continue without this offer" variant="quiet" onPress={onSkip} disabled={disabled} /> : null}
     </>}
   </View>;

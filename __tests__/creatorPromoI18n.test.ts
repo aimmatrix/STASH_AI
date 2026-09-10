@@ -81,7 +81,7 @@ describe.each(NON_ENGLISH)('creator promo copy is translated in %s', lang => {
 test('the source list covers the disclosure template and every status message', () => {
   const strings = new Set<string>(CREATOR_PROMO_UI_STRINGS);
   expect(strings.has(CREATOR_RENEWAL_TERMS_TEMPLATE)).toBe(true);
-  for (const status of ['update_required','invalid_code','unavailable','exhausted','rate_limited','not_eligible',
+  for (const status of ['update_required','invalid_code','unavailable','not_started','exhausted','rate_limited','not_eligible',
     'already_pro','already_claimed','delivery_mismatch','platform_unavailable','unauthenticated','profile_pending','anything_else']) {
     expect(strings.has(creatorPromoError(status))).toBe(true);
   }

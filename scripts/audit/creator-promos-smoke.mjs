@@ -45,6 +45,36 @@ try {
     await query('insert into profiles(id) values($1)', [uid(n)]);
   }
 
+  // ── Program launch: creator offers cannot overlap the all-Pro promo ─────
+  const launch = await gift('LAUNCH');
+  const launchRow = (await query('select starts_at from creator_promo_codes where id=$1', [launch.code_id]))[0];
+  assert.equal(new Date(launchRow.starts_at).toISOString(), '2026-10-01T00:00:00.000Z',
+    'creator codes start when the all-Pro promotion ends');
+  assert.equal((await query(
+    "select starts_at > timestamptz '2026-09-30 23:59:59+00' and starts_at <= timestamptz '2026-10-01 00:00:00+00' ok from creator_promo_codes where id=$1",
+    [launch.code_id],
+  ))[0].ok, true, 'the launch boundary is exactly 1 October UTC');
+  await asUser(1);
+  const beforeLaunch = await redeem('LAUNCH');
+  assert.equal(beforeLaunch.status, 'not_started');
+  assert.equal(new Date(beforeLaunch.starts_at).toISOString(), '2026-10-01T00:00:00.000Z');
+  await asService();
+  assert.equal((await query('select count(*)::int n from creator_promo_redemptions'))[0].n, 0,
+    'checking early never reserves a seat or grants Pro');
+  const clamped = await gift('EARLY', { starts_at: '2026-09-30T23:59:59Z' });
+  assert.equal(new Date((await query(
+    'select starts_at from creator_promo_codes where id=$1', [clamped.code_id],
+  ))[0].starts_at).toISOString(), '2026-10-01T00:00:00.000Z',
+  'the server clamps a trusted RPC call that asks for an early start');
+  await assert.rejects(query(
+    "update creator_promo_codes set starts_at=timestamptz '2026-09-30 23:59:59+00' where id=$1",
+    [clamped.code_id],
+  ), /creator_program_launch/, 'the table constraint rejects direct early writes');
+  // The rest of this end-to-end rehearsal exercises post-launch behavior.
+  await db.exec(`reset role;
+    create or replace function public.creator_promos_launch_at() returns timestamptz
+    language sql immutable set search_path = '' as 'select timestamptz ''2000-01-01 00:00:00+00''';`);
+
   // ── Gifts: one calendar month, one per account, capped, private ──────────
   const code = await gift('MAYA', { redemption_limit: 1 });
   assert.equal(code.offer_mode, 'gift');
@@ -124,6 +154,16 @@ try {
   await asUser(20);
   assert.equal((await redeem('CAPPED', 'app_store')).status, 'exhausted',
     'an unconfirmed reservation consumes the cap, so a viral code cannot overshoot it');
+  await asUser(19);
+  assert.equal((await redeem('CAPPED', 'app_store')).status, 'pending',
+    'the seat holder can re-check their own claim at a full cap instead of being told exhausted');
+  // Eligibility is settled at the first claim: finishing a store hand-off after
+  // day 30 re-checks the same claim and must not be refused as not_eligible.
+  await db.exec('reset role');
+  await query("update auth.users set created_at=now()-interval '31 days' where id=$1", [uid(19)]);
+  await asUser(19);
+  assert.equal((await redeem('CAPPED', 'app_store')).status, 'pending', 'a claim made in time can be finished after day 30');
+  assert.equal((await redeem('MORE')).status, 'already_claimed', 'but no new code can be started');
 
   // ── Native gift (App Store offer with auto-renew disabled) ───────────────
   await db.exec('reset role');
@@ -193,13 +233,22 @@ try {
   const t13 = [uid(13), 'CREATOR1M', 'pro_monthly', 'ev-13', 'tx-13', at(0), at(31 * DAY), 'APP_STORE', 'orig-13', false];
   assert.equal(await confirm(t13.map((v, i) => i === 7 ? 'PLAY_STORE' : v)), null, 'App Store claim rejects Play receipts');
   assert.equal(await confirm(t13), 'renewing_trial', 'a trial reports its mode, so the webhook keeps sending its purchase email');
-  const t14 = [uid(14), 'creator-1m', 'pro_monthly', 'ev-14', 'tx-14', at(0), at(30 * DAY), 'PLAY_STORE', 'orig-14', false];
-  assert.equal(await confirm(t14.map((v, i) => i === 1 ? 'CREATOR1M' : v)), null, 'Play claim requires the Play offer id');
-  assert.equal(await confirm(t14), 'renewing_trial');
+  // What RevenueCat really sends for a Play SubscriptionOption purchase: the
+  // product as `<subscription_id>:<base_plan_id>` and NO offer code (that field
+  // is a Play promotion code). Both must still confirm the Android trial.
+  const t14 = [uid(14), null, 'pro_monthly:monthly-base', 'ev-14', 'tx-14', at(0), at(30 * DAY), 'PLAY_STORE', 'orig-14', false];
+  assert.equal(await confirm(t14.map((v, i) => i === 1 ? 'CREATOR1M' : v)), null, 'a present Play code must still match the offer id');
+  assert.equal(await confirm(t14.map((v, i) => i === 2 ? 'pro_yearly:annual' : v)), null, 'a different Play subscription never confirms');
+  assert.equal(await confirm(t14.map((v, i) => i === 1 ? 'Creator-1M' : v)), 'renewing_trial', 'matching offer id (case-free) confirms');
+  await query("update creator_promo_redemptions set confirmed_at=null, starts_at=null, pro_until=null, store_event_id=null, store_transaction_id=null, original_transaction_id=null where user_id=$1", [uid(14)]);
+  assert.equal(await confirm(t14), 'renewing_trial', 'a base-plan product id with no offer code confirms');
+  assert.equal(await confirm([uid(14), null, 'pro_monthly', 'ev-14b', 'tx-14', at(0), at(30 * DAY), 'PLAY_STORE', 'orig-14', false]),
+    'renewing_trial', 'a retry with the bare subscription id is the same idempotent confirmation');
   const record = (values) => query('select record_creator_subscription_event($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ok', values);
   assert.equal((await record([uid(13), 'ev-13', 'APP_STORE', 'orig-13', 'pro_monthly', 'INITIAL_PURCHASE', at(0), at(0), 0, null]))[0].ok, true);
   assert.equal((await record([uid(13), 'ev-13-cancel', 'APP_STORE', 'orig-13', 'pro_monthly', 'CANCELLATION', at(3 * DAY), at(0), 0, 'UNSUBSCRIBE']))[0].ok, true);
-  assert.equal((await record([uid(14), 'ev-14-renew', 'PLAY_STORE', 'orig-14', 'pro_monthly', 'RENEWAL', at(30 * DAY), at(30 * DAY), 6.99, null]))[0].ok, true);
+  assert.equal((await record([uid(14), 'ev-14-renew', 'PLAY_STORE', 'orig-14', 'pro_monthly:monthly-base', 'RENEWAL', at(30 * DAY), at(30 * DAY), 6.99, null]))[0].ok, true,
+    'Play lifecycle events carry the base-plan product id and are still retained');
   assert.equal((await record([uid(15), 'ev-15', 'APP_STORE', 'orig-15', 'pro_monthly', 'RENEWAL', at(0), at(0), 6.99, null]))[0].ok, false, 'events from non-trial users are not retained');
   assert.equal((await record([uid(9), 'ev-9', 'APP_STORE', 'orig-1', 'pro_monthly', 'RENEWAL', at(0), at(0), 6.99, null]))[0].ok, false, 'gift claims produce no trial events');
   const report = (await query("select * from creator_trial_report where code='JSMCC'"))[0];
@@ -244,7 +293,7 @@ try {
   await gift('FUTURE', { starts_at: at(DAY) });
   await gift('EXPIRED', { starts_at: at(-2 * DAY), expires_at: at(-DAY) });
   await asUser(11);
-  assert.equal((await redeem('FUTURE')).status, 'unavailable');
+  assert.equal((await redeem('FUTURE')).status, 'not_started');
   assert.equal((await redeem('EXPIRED')).status, 'unavailable');
   await db.exec('reset role');
   const before = (await query('select count(*)::int n from creator_partners'))[0].n;
@@ -254,5 +303,5 @@ try {
   const promoReport = (await query('select * from creator_promo_report where id=$1', [code.code_id]))[0];
   assert.equal(Number(promoReport.redeemed), 1);
   assert.equal(promoReport.offer_mode, 'gift');
-  console.log('PASS: creator issuance, one-month gifts, renewing trials (App Store + Play), terms gate, replay, limits, private tables/RPCs/views, rate limiting, account age, anonymous denial, offer dates, existing promo stacking, paid/lifetime protection, webhook protection, month-length + sandbox confirmation rules, frozen claimed terms, trial reporting, account isolation and atomic rollback.');
+  console.log('PASS: 1 October launch boundary/no early claims, creator issuance, one-month gifts, renewing trials (App Store + Play), terms gate, replay, limits, private tables/RPCs/views, rate limiting, account age, anonymous denial, offer dates, existing promo stacking, paid/lifetime protection, webhook protection, month-length + sandbox confirmation rules, frozen claimed terms, trial reporting, account isolation and atomic rollback.');
 } finally { await db.close(); }

@@ -4,6 +4,9 @@
 import { parseArgs } from 'node:util';
 import { createClient } from '@supabase/supabase-js';
 
+const CREATOR_PROMOS_LAUNCH_ISO = '2026-10-01T00:00:00Z';
+const CREATOR_PROMOS_LAUNCH_MS = Date.parse(CREATOR_PROMOS_LAUNCH_ISO);
+
 const { values: flags, positionals } = parseArgs({ allowPositionals: true, options: {
   name: { type: 'string' }, code: { type: 'string' }, contact: { type: 'string' },
   'creator-id': { type: 'string' }, mode: { type: 'string' }, limit: { type: 'string' },
@@ -21,7 +24,7 @@ Renewing trial (default; store-billed, renews at the store price unless cancelle
   issue --name "JSMCC" --code JSMCC --contact "@jsmcc" \\
     --apple-code JSMCC --apple-offer CREATOR1M --apple-product stash_ai_pro_monthly --apple-trial-verified \\
     --play-product stash_ai_pro_monthly --play-option creator-trial --play-offer creator-1m --play-trial-verified \\
-    --limit 1000 --expires 2026-12-31T00:00:00Z --activate --apply
+    --starts-at 2026-10-01T00:00:00Z --limit 1000 --expires 2026-12-31T00:00:00Z --activate --apply
 
 Gift (no store billing, ends automatically, never charges):
   issue --name "Maya" --code MAYA --mode gift --gift --activate --apply
@@ -34,7 +37,8 @@ Gift (no store billing, ends automatically, never charges):
 
 Optional: --creator-id UUID (add a code to an existing agreed partner), --contact handle/email,
 --limit 1000 (default), --expires ISO_DATE, --starts-at ISO_DATE. Issue creates a draft
-unless --activate is supplied.
+unless --activate is supplied. Creator offers cannot start before 2026-10-01T00:00:00Z,
+when the current all-Pro promotion ends.
 
 Trial mode: App Store codes must FIRST exist under a FREE, 1 MONTH, auto-renewing
 introductory/offer-code offer in App Store Connect; --apple-trial-verified attests an
@@ -68,11 +72,16 @@ function issueOptions() {
   for (const key of ['expires', 'starts-at']) {
     if (flags[key] && !Number.isFinite(Date.parse(flags[key]))) throw new Error(`Invalid --${key} date.`);
   }
+  if (flags['starts-at'] && Date.parse(flags['starts-at']) < CREATOR_PROMOS_LAUNCH_MS) {
+    throw new Error(`--starts-at cannot be before ${CREATOR_PROMOS_LAUNCH_ISO}; the all-Pro promotion is still active.`);
+  }
+  const startsAt = flags['starts-at'] ??
+    new Date(Math.max(Date.now(), CREATOR_PROMOS_LAUNCH_MS)).toISOString();
   const options = {
     creator_id: flags['creator-id'], contact: flags.contact,
     status: flags.activate ? 'active' : 'draft',
     offer_mode: mode === 'trial' ? 'renewing_trial' : 'gift',
-    redemption_limit: limit, expires_at: flags.expires, starts_at: flags['starts-at'],
+    redemption_limit: limit, expires_at: flags.expires, starts_at: startsAt,
     apple_code: flags['apple-code']?.toUpperCase(),
     apple_offer_reference: flags['apple-offer'] ?? envDefault('CREATOR_APPLE_OFFER_REFERENCE', 'apple-offer'),
     apple_product_id: flags['apple-product'] ?? envDefault('CREATOR_APPLE_PRODUCT_ID', 'apple-product'),
@@ -113,7 +122,10 @@ function handoff(code, mode, options, status) {
         ? ' Android users confirm the offer in Google Play. This code does not work on iPhone yet.'
         : ' This code works on Android and the web. It does not work on iPhone yet.')
     : ' WARNING: no store is verified for this code yet, so nobody can redeem it.';
-  return `\nCreator handoff draft:\nYour Stash code is ${code}. Your audience enters it in the Creator code field while signing up. ${terms}${where} Other promotions may overlap.\nStatus: ${status}. Share only after activation and a tested redemption.`;
+  const starts = new Date(options.starts_at).toLocaleDateString('en-GB', {
+    day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
+  });
+  return `\nCreator handoff draft:\nYour Stash code is ${code}. It becomes available on ${starts}, after the current all-Pro promotion ends. Your audience enters it in the Creator code field while signing up. ${terms}${where}\nStatus: ${status}. Share only after activation and a tested redemption.`;
 }
 
 async function main() {

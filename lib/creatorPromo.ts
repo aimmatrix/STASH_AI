@@ -155,6 +155,7 @@ export function creatorPromoError(status: string): string {
     update_required: 'Update Stash to review this subscription offer.',
     invalid_code: 'Check the code from your creator and try again.',
     unavailable: 'This creator code is not active right now.',
+    not_started: 'This creator code becomes available on {date}, after the current free-Pro promotion ends.',
     exhausted: 'This creator code has reached its redemption limit.',
     rate_limited: 'Too many attempts. Please try again in 15 minutes.',
     not_eligible: 'Creator offers are available during your first 30 days with Stash.',

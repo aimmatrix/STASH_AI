@@ -18,6 +18,18 @@ test.each([28, 29, 30, 31])('%s-day months are accepted (February through 31-day
 test('Play Store trials confirm with the same rules', () => {
   expect(creatorPromoConfirmation({...event, store:'PLAY_STORE', expiration_at_ms:start+30*DAY})).toMatchObject({ p_store:'PLAY_STORE' });
 });
+test('a Play SubscriptionOption purchase carries no offer_code and a base-plan product id, and still confirms', () => {
+  // RevenueCat's offer_code is a Play PROMOTION code, not the subscription
+  // offer id, so it is null for the creator trial. Requiring it stranded every
+  // Android redeemer as permanently pending while Google had granted the trial.
+  const play = {...event, store:'PLAY_STORE', offer_code:null, product_id:'stash_ai_pro_monthly:monthly-base', expiration_at_ms:start+30*DAY};
+  expect(creatorPromoConfirmation(play)).toMatchObject({ p_store:'PLAY_STORE', p_offer:null, p_product:'stash_ai_pro_monthly:monthly-base' });
+  expect(creatorPromoConfirmation({...play, offer_code:undefined})).toMatchObject({ p_offer:null });
+  // A present code is forwarded so the ledger can reject a stray promotion code.
+  expect(creatorPromoConfirmation({...play, offer_code:'SOMEPROMO'})).toMatchObject({ p_offer:'SOMEPROMO' });
+  // Apple always reports the offerIdentifier, so a missing one still means "not our offer".
+  expect(creatorPromoConfirmation({...event, offer_code:null})).toBeNull();
+});
 test('sandbox confirmations are available only with an explicit staging opt-in, and are flagged', () => {
   const sandbox = {...event, environment:'SANDBOX', expiration_at_ms:start+5*60000};
   expect(creatorPromoConfirmation(sandbox)).toBeNull();

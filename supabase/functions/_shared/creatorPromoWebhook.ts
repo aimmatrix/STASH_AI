@@ -20,12 +20,27 @@ function isFreeReceipt(event: Record<string, unknown>): boolean {
   return (event.price === null || event.price === undefined) && local === 0;
 }
 
+/**
+ * RevenueCat's `offer_code` is the App Store `offerIdentifier` (the offer
+ * reference name or the custom code), but on Google Play it is the Play
+ * *promotion code* — NOT the subscription offer id. A creator trial bought as a
+ * `SubscriptionOption` therefore arrives with `offer_code: null`, and requiring
+ * it stranded every Android redeemer as permanently pending. For Play the
+ * ledger proves the redemption from the pending claim, the free receipt, the
+ * product and the one-month window instead; a code is only forwarded if present.
+ */
+function offerCode(event: Record<string, unknown>): string | null | undefined {
+  if (typeof event.offer_code === 'string' && event.offer_code) return event.offer_code;
+  return event.store === 'PLAY_STORE' ? null : undefined;
+}
+
 export function creatorPromoConfirmation(event: Record<string, unknown>, allowSandbox = false) {
   const sandbox = event.environment === 'SANDBOX' && allowSandbox;
+  const offer = offerCode(event);
   if (!['APP_STORE','PLAY_STORE'].includes(String(event.store)) ||
       (event.environment !== 'PRODUCTION' && !sandbox) ||
       !['INITIAL_PURCHASE', 'NON_RENEWING_PURCHASE', 'RENEWAL'].includes(String(event.type)) ||
-      !isFreeReceipt(event) || typeof event.offer_code !== 'string' || !event.offer_code ||
+      !isFreeReceipt(event) || offer === undefined ||
       typeof event.product_id !== 'string' || typeof event.id !== 'string' ||
       typeof event.transaction_id !== 'string' || typeof event.app_user_id !== 'string' ||
       // Required, not optional-with-a-fallback: the ledger stores this id and the
@@ -46,7 +61,9 @@ export function creatorPromoConfirmation(event: Record<string, unknown>, allowSa
     p_store: String(event.store),
     p_original_transaction_id: event.original_transaction_id,
     p_user_id: event.app_user_id,
-    p_offer: event.offer_code,
+    p_offer: offer,
+    // Play products arrive as `<subscription_id>:<base_plan_id>`; the ledger
+    // matches either that or the bare subscription id.
     p_product: event.product_id,
     p_event_id: event.id,
     p_transaction_id: event.transaction_id,

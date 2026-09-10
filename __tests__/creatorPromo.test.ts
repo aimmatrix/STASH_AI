@@ -1,6 +1,6 @@
 import { Linking, Platform } from 'react-native';
 import {
-  clampCreatorCode, CREATOR_TRIAL_TERMS_VERSION, creatorOfferUrl, getCreatorPromo, normalizeCreatorCode,
+  clampCreatorCode, CREATOR_TRIAL_TERMS_VERSION, creatorOfferUrl, creatorPromoError, getCreatorPromo, normalizeCreatorCode,
   redeemCreatorPromo, refreshCreatorPromo, renewalTerms, startCreatorTrial,
 } from '../lib/creatorPromo';
 const mockRpc = jest.fn();
@@ -59,6 +59,11 @@ test('creator codes accept all letters/digits, normalize case and reject malform
 test('the renewal disclosure promises exactly one free month', () => {
   expect(renewalTerms('£6.99', 'month')).toBe(EXPECTED_TERMS);
   expect(EXPECTED_TERMS).not.toMatch(/14|week/i);
+});
+test('a creator code checked before launch explains the 1 October start', () => {
+  expect(creatorPromoError('not_started')).toBe(
+    'This creator code becomes available on {date}, after the current free-Pro promotion ends.',
+  );
 });
 test('checking a gift code reserves attribution only; the App Store opens on an explicit start', async () => {
   mockRpc.mockResolvedValue({ data: { status: 'pending', delivery: 'app_store', offer_mode: 'gift', apple_code: 'JSMCC' } });

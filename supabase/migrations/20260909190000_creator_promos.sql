@@ -10,6 +10,16 @@
 -- scoped to the caller's own row; everything else is service_role only.
 begin;
 
+-- Creator offers launch only after the all-Pro promotion ends. Keeping the
+-- boundary in one function makes the table default, constraint and issuance
+-- RPC agree, so an operator cannot accidentally start JSMCC early.
+create function public.creator_promos_launch_at() returns timestamptz
+language sql immutable set search_path = '' as $$
+  select timestamptz '2026-10-01 00:00:00+00';
+$$;
+revoke all on function public.creator_promos_launch_at() from public, anon, authenticated;
+grant execute on function public.creator_promos_launch_at() to service_role;
+
 create table public.creator_partners (
   id uuid primary key default gen_random_uuid(),
   name text not null check (length(trim(name)) between 1 and 120),
@@ -24,7 +34,7 @@ create table public.creator_promo_codes (
   code text not null unique check (code ~ '^[A-Z0-9]{4,32}$'),
   status text not null default 'draft' check (status in ('draft','active','paused')),
   offer_mode text not null default 'renewing_trial' check (offer_mode in ('gift','renewing_trial')),
-  starts_at timestamptz not null default now(),
+  starts_at timestamptz not null default greatest(now(), public.creator_promos_launch_at()),
   expires_at timestamptz,
   redemption_limit integer not null default 1000 check (redemption_limit between 1 and 1000000),
   -- App Store: the custom offer code created under the 1-MONTH offer in ASC.
@@ -43,6 +53,7 @@ create table public.creator_promo_codes (
   -- gift mode: Android/web server gift enabled.
   gift_enabled boolean not null default false,
   created_at timestamptz not null default now(),
+  constraint creator_program_launch check (starts_at >= public.creator_promos_launch_at()),
   check (expires_at is null or expires_at > starts_at),
   constraint creator_gift_apple_config check (not apple_no_renew_verified or
     (offer_mode = 'gift' and apple_code is not null and apple_offer_reference is not null and
@@ -202,16 +213,26 @@ begin
     p_code is null or upper(trim(p_code)) !~ '^[A-Z0-9]{4,32}$' then
     return jsonb_build_object('status','invalid_code');
   end if;
-  -- auth.users is authoritative; profiles.created_at is not trusted.
-  if not exists (select 1 from auth.users where id = v_user and created_at >= now() - interval '30 days') then
+  -- auth.users is authoritative; profiles.created_at is not trusted. Eligibility
+  -- is settled at the FIRST claim: a user who reserved a seat on day 29 and comes
+  -- back on day 31 to finish the store hand-off is re-checking their own claim,
+  -- not starting a new one, and must not be turned away as not_eligible.
+  if v_existing.user_id is null and
+    not exists (select 1 from auth.users where id = v_user and created_at >= now() - interval '30 days') then
     return jsonb_build_object('status','not_eligible');
   end if;
   select c.* into v_code from public.creator_promo_codes c where c.code = upper(trim(p_code)) for update;
   if not found then return jsonb_build_object('status','invalid_code'); end if;
   if v_code.status <> 'active' or
     not exists (select 1 from public.creator_partners where id = v_code.creator_id and status = 'agreed') or
-    v_code.starts_at > now() or v_code.expires_at <= now() then
+    v_code.expires_at <= now() then
     return jsonb_build_object('status','unavailable');
+  end if;
+  -- Do not reserve a seat or open native checkout before launch. App Store and
+  -- Play trials begin immediately when redeemed and cannot be safely queued,
+  -- so this hard boundary prevents overlap with the all-Pro promotion.
+  if v_code.starts_at > now() then
+    return jsonb_build_object('status','not_started', 'starts_at', v_code.starts_at);
   end if;
   -- A renewing trial is only offered to clients that display the renewal terms.
   if v_code.offer_mode = 'renewing_trial' and p_terms_version is distinct from 'creator-trial-v1' then
@@ -230,8 +251,11 @@ begin
   -- cap inert for store deliveries: reservations were unlimited and uncounted,
   -- so a code that went viral could confirm far past its limit. Abandoned
   -- hand-offs release their seat after a day so the cap cannot silently rot.
+  -- The caller's own reservation is excluded: it already holds a seat, and
+  -- counting it turned "Check creator code" into `exhausted` for exactly the
+  -- users who filled the last seats and were mid-checkout.
   select count(*) into v_count from public.creator_promo_redemptions
-    where code_id = v_code.id
+    where code_id = v_code.id and user_id <> v_user
       and (confirmed_at is not null or claimed_at > now() - interval '24 hours');
   if v_count >= v_code.redemption_limit then return jsonb_build_object('status','exhausted'); end if;
 
@@ -276,6 +300,16 @@ begin
     'play_option_id', v_code.play_option_id);
 end $$;
 
+-- Google Play product ids reach the webhook as `<subscription_id>:<base_plan_id>`
+-- (RevenueCat, products set up after Feb 2023). Operators may store either the
+-- bare subscription id or the full form; a receipt matches both. NULL never matches.
+create function public.creator_play_product_matches(p_product text, p_configured text)
+returns boolean language sql immutable set search_path = '' as $$
+  select p_product is not null and p_configured is not null and
+    (p_product = p_configured or split_part(p_product, ':', 1) = p_configured);
+$$;
+revoke all on function public.creator_play_product_matches(text, text) from public, anon, authenticated;
+
 -- Called by the RevenueCat webhook (service_role) with a receipt-backed, free,
 -- offer-tagged store transaction. p_sandbox may only be true for SANDBOX events
 -- on a staging project: store sandboxes compress a month into minutes, so the
@@ -307,13 +341,24 @@ begin
   if p_start < v_claim.claimed_at - interval '5 minutes' then return null; end if;
   select * into v_code from public.creator_promo_codes where id = v_claim.code_id;
   if v_claim.delivery = 'app_store' then
+    -- RevenueCat forwards Apple's offerIdentifier: the offer reference name or
+    -- the custom code. Reference names are operator-typed, so compare case-free.
     if p_store <> 'APP_STORE' or not (case when v_claim.offer_mode = 'renewing_trial'
       then v_code.apple_trial_verified else v_code.apple_no_renew_verified end) or
       p_product is distinct from v_code.apple_product_id or p_offer is null or
-      p_offer not in (v_code.apple_offer_reference, v_code.apple_code) then return null; end if;
+      upper(p_offer) not in (upper(v_code.apple_offer_reference), v_code.apple_code) then return null; end if;
   else
+    -- Google Play: RevenueCat reports the product as `<subscription_id>:<base_plan_id>`
+    -- (either form is accepted), and its `offer_code` is a Play PROMOTION code,
+    -- not the subscription offer id — so a creator trial bought as a
+    -- SubscriptionOption arrives with no offer at all. Requiring one stranded
+    -- every Android redeemer as pending. Proof here is the pending play_store
+    -- claim this account opened, a free receipt on the verified product, the
+    -- one-month window and the claim-time check above; a present code must
+    -- still match, so a stray Play promotion code confirms nothing.
     if p_store <> 'PLAY_STORE' or not v_code.play_trial_verified or
-      p_product is distinct from v_code.play_product_id or p_offer is distinct from v_code.play_offer_id then return null; end if;
+      not public.creator_play_product_matches(p_product, v_code.play_product_id) or
+      (p_offer is not null and upper(p_offer) is distinct from upper(v_code.play_offer_id)) then return null; end if;
   end if;
   -- A retry of the SAME transaction is idempotent and re-reports its mode; a
   -- DIFFERENT transaction on an already-confirmed claim confirms nothing.
@@ -348,7 +393,7 @@ begin
   if not exists (select 1 from public.creator_promo_redemptions r join public.creator_promo_codes c on c.id = r.code_id
     where r.user_id = p_user_id and r.offer_mode = 'renewing_trial' and p_at >= r.claimed_at - interval '5 minutes' and
     ((r.delivery = 'app_store' and p_store = 'APP_STORE' and c.apple_product_id = p_product) or
-     (r.delivery = 'play_store' and p_store = 'PLAY_STORE' and c.play_product_id = p_product))) then
+     (r.delivery = 'play_store' and p_store = 'PLAY_STORE' and public.creator_play_product_matches(p_product, c.play_product_id)))) then
     return false;
   end if;
   insert into public.creator_subscription_events(event_id, user_id, store, original_transaction_id, product_id,
@@ -375,7 +420,8 @@ begin
     play_product_id, play_option_id, play_offer_id, play_trial_verified, gift_enabled)
   values (v_creator, upper(trim(p_code)), coalesce(p_options->>'status', 'draft'),
     coalesce(p_options->>'offer_mode', 'renewing_trial'),
-    coalesce((p_options->>'starts_at')::timestamptz, now()), (p_options->>'expires_at')::timestamptz,
+    greatest(coalesce((p_options->>'starts_at')::timestamptz, now()), public.creator_promos_launch_at()),
+    (p_options->>'expires_at')::timestamptz,
     coalesce((p_options->>'redemption_limit')::integer, 1000), upper(p_options->>'apple_code'),
     p_options->>'apple_offer_reference', p_options->>'apple_product_id',
     coalesce((p_options->>'apple_no_renew_verified')::boolean, false),
