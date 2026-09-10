@@ -419,6 +419,15 @@ describe('scanReceipt', () => {
         await expect(scanReceipt(IMG, 'GBP')).rejects.toThrow(RECEIPT_UNREADABLE_MSG);
     });
 
+    it('ignores malformed line-item entries instead of crashing the review flow', async () => {
+        proxy.mockResolvedValue(
+            '{"merchant":"Cafe","total":12.5,"currency":"GBP","line_items":[null,42,"bad",{"name":"Tea","qty":1,"unit_price":12.5,"line_total":12.5}]}',
+        );
+        const r = await scanReceipt(IMG, 'GBP');
+        expect(r.lineItems).toHaveLength(1);
+        expect(r.lineItems[0]).toMatchObject({ name: 'Tea', lineTotal: 12.5, kind: 'item' });
+    });
+
     it('still accepts a receipt with a total but no readable rows', async () => {
         proxy.mockResolvedValue('{"merchant":"Cafe","total":12.5,"currency":"GBP","line_items":[]}');
         const r = await scanReceipt(IMG, 'GBP');

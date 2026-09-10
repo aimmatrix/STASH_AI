@@ -397,17 +397,18 @@ export async function scanReceipt(
     });
 
     // invokeGeminiProxy returns the raw JSON string from the proxy.
+    type RawReceiptLineItem = {
+        name?: string;
+        qty?: number;
+        unit_price?: number;
+        line_total?: number;
+    };
     let parsed: {
         merchant?: string;
         total?: number;
         currency?: string;
         date?: string | null;
-        line_items?: {
-            name?: string;
-            qty?: number;
-            unit_price?: number;
-            line_total?: number;
-        }[];
+        line_items?: unknown[];
         tax?: number;
         service?: number;
         discount?: number;
@@ -430,7 +431,12 @@ export async function scanReceipt(
     // which parses fine — so JSON.parse succeeding is not evidence of a read.
     // Without this the "unreadable" path lands on an empty review screen with
     // no explanation, which is exactly what RECEIPT_UNREADABLE_MSG exists for.
-    const rawLineItems = Array.isArray(parsed.line_items) ? parsed.line_items : [];
+    const rawLineItems = Array.isArray(parsed.line_items)
+        ? parsed.line_items.filter(
+            (item): item is RawReceiptLineItem =>
+                item !== null && typeof item === 'object' && !Array.isArray(item),
+        )
+        : [];
     if (rawLineItems.length === 0 && !(typeof parsed.total === 'number' && parsed.total > 0)) {
         throw new Error(RECEIPT_UNREADABLE_MSG);
     }
