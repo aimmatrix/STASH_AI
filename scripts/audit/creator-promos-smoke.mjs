@@ -40,10 +40,30 @@ try {
       end if; return new; end$$;
     create trigger trg_guard_profile_entitlement before update on profiles for each row execute function guard_existing();`);
   await db.exec(await readFile(new URL('../../supabase/migrations/20260909190000_creator_promos.sql', import.meta.url), 'utf8'));
-  for (let n = 1; n <= 20; n++) {
+  for (let n = 1; n <= 24; n++) {
     await query('insert into auth.users(id) values($1)', [uid(n)]);
     await query('insert into profiles(id) values($1)', [uid(n)]);
   }
+
+  // ── Launch gate: nothing before 2026-10-01 00:00 UTC ─────────────────────
+  const launch = (await query('select creator_promos_launch_at() t'))[0].t;
+  assert.equal(new Date(launch).toISOString(), '2026-10-01T00:00:00.000Z');
+  await assert.rejects(gift('AUGUST', { starts_at: '2026-08-01T00:00:00Z' }), /cannot start before/);
+  await gift('LAUNCH');
+  const launchStart = (await query("select starts_at from creator_promo_codes where code='LAUNCH'"))[0].starts_at;
+  assert.equal(new Date(launchStart).toISOString(), '2026-10-01T00:00:00.000Z', 'issued codes default to the launch instant');
+  await asUser(1);
+  assert.equal((await redeem('LAUNCH')).status, 'not_started', 'cannot claim before the all-Pro window ends');
+  assert.equal((await query('select my_creator_promo() r'))[0].r.status, 'not_started');
+  // The rest of the suite needs a launch instant in the past so codes issued
+  // with the default starts_at are immediately redeemable.
+  await db.exec('reset role');
+  await db.exec(`create or replace function public.creator_promos_launch_at() returns timestamptz
+    language sql immutable parallel safe set search_path = '' as $$
+    select timestamptz '2000-01-01 00:00:00+00'; $$;`);
+  assert.equal((await query("select creator_play_product_matches('pro_monthly','pro_monthly') ok"))[0].ok, true);
+  assert.equal((await query("select creator_play_product_matches('pro_monthly:p1m','pro_monthly') ok"))[0].ok, true);
+  assert.equal((await query("select creator_play_product_matches('other:p1m','pro_monthly') ok"))[0].ok, false);
 
   // ── Gifts: one calendar month, one per account, capped, private ──────────
   const code = await gift('MAYA', { redemption_limit: 1 });
@@ -121,6 +141,8 @@ try {
     apple_product_id: 'pro_monthly', apple_no_renew_verified: true, redemption_limit: 1 });
   await asUser(19);
   assert.equal((await redeem('CAPPED', 'app_store')).status, 'pending');
+  assert.equal((await redeem('CAPPED', 'app_store')).status, 'pending',
+    'the caller\'s own reservation does not count against the cap when they check or start');
   await asUser(20);
   assert.equal((await redeem('CAPPED', 'app_store')).status, 'exhausted',
     'an unconfirmed reservation consumes the cap, so a viral code cannot overshoot it');
@@ -194,8 +216,9 @@ try {
   assert.equal(await confirm(t13.map((v, i) => i === 7 ? 'PLAY_STORE' : v)), null, 'App Store claim rejects Play receipts');
   assert.equal(await confirm(t13), 'renewing_trial', 'a trial reports its mode, so the webhook keeps sending its purchase email');
   const t14 = [uid(14), 'creator-1m', 'pro_monthly', 'ev-14', 'tx-14', at(0), at(30 * DAY), 'PLAY_STORE', 'orig-14', false];
-  assert.equal(await confirm(t14.map((v, i) => i === 1 ? 'CREATOR1M' : v)), null, 'Play claim requires the Play offer id');
-  assert.equal(await confirm(t14), 'renewing_trial');
+  assert.equal(await confirm(t14.map((v, i) => i === 1 ? 'CREATOR1M' : v)), null, 'a Play offer_code that is present must still match');
+  assert.equal(await confirm(t14.map((v, i) => i === 1 ? null : i === 2 ? 'pro_monthly:monthly' : v)), 'renewing_trial',
+    'Play confirms without offer_code when the product matches as subscription_id:base_plan_id');
   const record = (values) => query('select record_creator_subscription_event($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ok', values);
   assert.equal((await record([uid(13), 'ev-13', 'APP_STORE', 'orig-13', 'pro_monthly', 'INITIAL_PURCHASE', at(0), at(0), 0, null]))[0].ok, true);
   assert.equal((await record([uid(13), 'ev-13-cancel', 'APP_STORE', 'orig-13', 'pro_monthly', 'CANCELLATION', at(3 * DAY), at(0), 0, 'UNSUBSCRIBE']))[0].ok, true);
@@ -232,6 +255,22 @@ try {
   await query("update creator_promo_codes set status='paused', redemption_limit=5 where code='JSMCC'");
   await asUser(16); assert.equal((await redeem('JSMCC', 'app_store')).status, 'unavailable', 'paused codes stop new claims');
 
+  // Eligibility is settled at first claim. Aging the account afterwards must
+  // not lock a pending reservation the user already holds.
+  await db.exec('reset role');
+  await gift('ELIG', { gift_enabled: false, apple_code: 'ELIG', apple_offer_reference: 'GIFT1M',
+    apple_product_id: 'pro_monthly', apple_no_renew_verified: true });
+  await asUser(21);
+  assert.equal((await redeem('ELIG', 'app_store')).status, 'pending');
+  await db.exec('reset role');
+  await query("update auth.users set created_at=now()-interval '31 days' where id=$1", [uid(21)]);
+  await asUser(21);
+  assert.equal((await redeem('ELIG', 'app_store')).status, 'pending',
+    're-checking a pending claim does not re-apply the 30-day window');
+  await asUser(22);
+  assert.equal((await redeem('ELIG', 'app_store')).status, 'not_eligible',
+    'a first claim after day 30 is still refused');
+
   // ── Atomicity, offer dates, issuance rollback ────────────────────────────
   await db.exec('reset role');
   await db.exec(`create function fail_grant() returns trigger language plpgsql as $$begin
@@ -254,5 +293,5 @@ try {
   const promoReport = (await query('select * from creator_promo_report where id=$1', [code.code_id]))[0];
   assert.equal(Number(promoReport.redeemed), 1);
   assert.equal(promoReport.offer_mode, 'gift');
-  console.log('PASS: creator issuance, one-month gifts, renewing trials (App Store + Play), terms gate, replay, limits, private tables/RPCs/views, rate limiting, account age, anonymous denial, offer dates, existing promo stacking, paid/lifetime protection, webhook protection, month-length + sandbox confirmation rules, frozen claimed terms, trial reporting, account isolation and atomic rollback.');
+  console.log('PASS: creator issuance, launch gate (2026-10-01), one-month gifts, renewing trials (App Store + Play without offer_code), Play product matching, terms gate, replay, limits, own-reservation cap, first-claim eligibility, private tables/RPCs/views, rate limiting, account age, anonymous denial, offer dates, existing promo stacking, paid/lifetime protection, webhook protection, month-length + sandbox confirmation rules, frozen claimed terms, trial reporting, account isolation and atomic rollback.');
 } finally { await db.close(); }

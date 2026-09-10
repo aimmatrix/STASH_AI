@@ -74,6 +74,10 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
     // user's real state, it carries the code the field shows and the delivery
     // the Check button needs. The error is shown ALONGSIDE it.
     if (next.status === 'none') { setResult(null); return; }
+    // Before 1 Oct 2026 the check RPC reports not_started with no claim. Treat
+    // that as empty on mount so every onboarding user is not greeted with an
+    // error; redeem still surfaces it when they tap Check.
+    if (next.status === 'not_started' && source === 'mount') { setResult(null); return; }
     setError(creatorPromoError(next.status));
     setResult(previous => previous?.status === 'pending' ? previous : next);
   }, []);
@@ -189,7 +193,10 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
         {result?.renewal_price && result.renewal_period ? <Text style={p.bodyStrong} accessibilityLiveRegion="polite" translate={false}>{tf(CREATOR_RENEWAL_TERMS_TEMPLATE, {
           '{price}': result.renewal_price, '{period}': t(result.renewal_period),
         })}</Text> : null}
-        {checkoutStarted && pending ? <Text style={p.label}>Waiting for your store to confirm the offer. Confirmation can take a moment.</Text> : null}
+        {checkoutStarted && pending ? <>
+          <Text style={p.label}>Waiting for your store to confirm the offer. Confirmation can take a moment.</Text>
+          <Text style={p.label}>You can continue — this is safe. Your offer stays on this account and you can finish it under Profile → Creator offer.</Text>
+        </> : null}
         {notice ? <Text style={p.labelAmber} accessibilityLiveRegion="polite">{notice}</Text> : null}
         <PlanButton title={busy ? 'Checking your offer…' : ready ? startTitle : 'Check creator code'}
           onPress={() => void perform(false, !!ready)} disabled={busy || disabled || !(result?.code ?? code).trim()} />
@@ -199,7 +206,9 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
       {error ? <AuthError message={error} /> : null}
       {/* The escape hatch is local state, never a network call: a store sheet that
           never settles must not be able to take it away. */}
-      {onSkip && code ? <PlanButton title="Continue without this offer" variant="quiet" onPress={onSkip} disabled={disabled} /> : null}
+      {onSkip && code ? <PlanButton
+        title={checkoutStarted && pending ? 'Continue — finish later in Profile' : 'Continue without this offer'}
+        variant="quiet" onPress={onSkip} disabled={disabled} /> : null}
     </>}
   </View>;
 }

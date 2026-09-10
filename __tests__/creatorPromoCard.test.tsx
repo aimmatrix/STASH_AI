@@ -54,6 +54,22 @@ test('a gift hand-off stays pending until a verified confirmation arrives', asyn
   expect(onConfirmed).toHaveBeenCalledTimes(1);
   expect(ui.queryByText('Check redemption')).toBeNull();
 });
+
+test('after store hand-off, continuing is described as safe rather than abandoning the offer', async () => {
+  const onSkip = jest.fn();
+  mockRedeem.mockResolvedValue(PENDING_GIFT);
+  const ui = render(<CreatorPromoCard code="JSMCC" onChangeCode={jest.fn()} userId="user1" onSkip={onSkip} />);
+  await waitFor(() => expect(mockGet).toHaveBeenCalled());
+  fireEvent.press(ui.getByText('Check creator code'));
+  await waitFor(() => expect(ui.getByText('Redeem gift in App Store')).toBeTruthy());
+  expect(ui.getByText('Continue without this offer')).toBeTruthy();
+  fireEvent.press(ui.getByText('Redeem gift in App Store'));
+  await waitFor(() => expect(ui.getByText(/You can continue — this is safe/)).toBeTruthy());
+  expect(ui.getByText(/Profile → Creator offer/)).toBeTruthy();
+  expect(ui.queryByText('Continue without this offer')).toBeNull();
+  fireEvent.press(ui.getByText('Continue — finish later in Profile'));
+  expect(onSkip).toHaveBeenCalledTimes(1);
+});
 test('a renewing trial shows the one-month terms and price before checkout can start', async () => {
   mockRedeem.mockResolvedValue({ status:'pending', code:'JSMCC', delivery:'app_store', offer_mode:'renewing_trial',
     apple_code:'JSMCC', renewal_terms:SHOWN_TERMS, renewal_price:'£6.99', renewal_period:'month' });
@@ -152,7 +168,7 @@ test('DEFECT 1: busy always returns to false — on unmount and on a purchase th
   await waitFor(() => expect(onBusyChange).toHaveBeenCalledWith(true));
   expect(onBusyChange).not.toHaveBeenCalledWith(false);
   // The escape hatch is local state, so a wedged purchase must not disable it.
-  expect(ui.getByText('Continue without this offer').props.accessibilityState?.disabled).toBeFalsy();
+  expect(ui.getByText('Continue — finish later in Profile').props.accessibilityState?.disabled).toBeFalsy();
   ui.unmount();
   expect(onBusyChange).toHaveBeenLastCalledWith(false);
 });

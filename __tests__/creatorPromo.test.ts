@@ -112,6 +112,17 @@ test('Google Play trial checks out only a one-month free phase and never opens a
   expect(mockPurchaseOption).toHaveBeenCalledWith(expect.objectContaining({ id: 'creator-trial' }));
   expect(Linking.openURL).not.toHaveBeenCalled();
 });
+test('Play product lookup accepts RevenueCat subscription_id:base_plan_id identifiers', async () => {
+  Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+  mockGetProducts.mockResolvedValue([{
+    ...MONTHLY, identifier: 'stash_ai_pro_monthly:monthly', subscriptionOptions: [playOption('P1M')],
+  }]);
+  mockRpc.mockResolvedValue({ data: { status: 'pending', delivery: 'play_store', offer_mode: 'renewing_trial',
+    product_id: 'stash_ai_pro_monthly', play_option_id: 'creator-trial' } });
+  const result = await redeemCreatorPromo('JSMCC','user1');
+  expect(result.renewal_terms).toBe(EXPECTED_TERMS);
+  expect(mockPurchaseOption).not.toHaveBeenCalled();
+});
 test.each(['P2W', 'P14D', 'P1W', 'P3M'])('a Google Play offer with a %s trial phase is not sold as a free month', async period => {
   Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
   mockGetProducts.mockResolvedValue([{ ...MONTHLY, subscriptionOptions: [playOption(period)] }]);

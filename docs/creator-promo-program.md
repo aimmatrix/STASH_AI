@@ -11,6 +11,16 @@ migration is **not applied to production**, the webhook is **not redeployed**,
 no App Store / Play offer exists yet and no real code has been issued. The
 launch checklist below is the order to do those in.
 
+**Launch date: 1 October 2026, 00:00 UTC.** That is the instant the September
+all-Pro promotion ends (`docs/PROMO_EXPIRY_RUNBOOK_2026-09.md`). A single
+function, `creator_promos_launch_at()`, returns that timestamptz. Code
+`starts_at` defaults to it and cannot be earlier (`starts_at >= launch_at`).
+`redeem_creator_promo` and `my_creator_promo` return `not_started` until then,
+so JSMCC and every other creator code cannot be claimed while everything is
+still free. Gifts still stack after any remaining free access (referral windows,
+a leftover all-Pro sliver on 1 Oct) and still never shorten a longer
+entitlement or touch paid/lifetime/unlimited accounts.
+
 ## Offer modes
 
 Every code has one `offer_mode`, fixed once anyone has claimed it.
@@ -22,13 +32,14 @@ Every code has one `offer_mode`, fixed once anyone has claimed it.
 | iPhone | App Store offer-code redemption page, code prefilled | App Store offer with **auto-renew disabled**, code prefilled |
 | Android | Play subscription option with a 1-month free phase, native checkout | Server gift, no checkout |
 | Web / other | Not available | Server gift |
-| Proof of redemption | RevenueCat webhook: free, offer-tagged, one-month receipt | Immediate server grant (gift) or the same webhook (App Store) |
+| Proof of redemption | RevenueCat webhook: free, one-month receipt (App Store offer-tagged; Play may omit offer_code) | Immediate server grant (gift) or the same webhook (App Store) |
 | Conversion reporting | `creator_trial_report` (cancelled / converted / expired) | `creator_promo_report` only |
 
 Rules shared by both modes:
 
 - **Eligibility**: signed-in, non-anonymous Stash accounts created within 30
-  days. Apple and Google additionally enforce new-subscriber eligibility.
+  days **at first claim**. Re-checking a pending reservation does not re-apply
+  that window. Apple and Google additionally enforce new-subscriber eligibility.
 - **One creator offer per account**, ever. A second code on the same account
   returns `already_claimed`; a confirmed offer is returned as-is.
 - **Codes** are case-insensitive A–Z/0–9, 4–32 characters.
@@ -42,17 +53,32 @@ Rules shared by both modes:
 - **Entering a code never starts a purchase.** Opening the App Store, an
   existing `is_pro` flag or a screenshot are never treated as proof. The app
   syncs purchases on return and waits for the verified webhook confirmation.
-- **Gift safety**: a gift is added after any current free access (so during the
-  September all-Pro promotion it extends past 1 October by one month), and it
-  never shortens a longer stored entitlement. It never changes an existing paid,
-  lifetime or unlimited subscription (`already_pro`). A payer is recognised by
-  `profiles.pro_plan` **or** a managed `recurring_payments` row with
-  `source='stash_pro'`: `pro_plan` alone is not enough, because it shipped on
-  2026-09-07 without a backfill and is null for almost every existing Pro
+- **Gift safety**: a gift is added after any current free access (so a leftover
+  all-Pro sliver on 1 October, or any other free window, extends by one month),
+  and it never shortens a longer stored entitlement. It never changes an
+  existing paid, lifetime or unlimited subscription (`already_pro`). A payer is
+  recognised by `profiles.pro_plan` **or** a managed `recurring_payments` row
+  with `source='stash_pro'`: `pro_plan` alone is not enough, because it shipped
+  on 2026-09-07 without a backfill and is null for almost every existing Pro
   account. This matters because a granted window is re-asserted by
   `trg_protect_creator_pro_window` against every writer, so one granted in error
   outlives a refund. Billing webhooks cannot erase an active gift window and an
   expired window cannot revive access.
+- **Launch gate**: `creator_promos_launch_at()` is `timestamptz '2026-10-01
+  00:00:00+00'`. Issuing a code with `starts_at` before that instant is
+  rejected. Claiming or checking before that instant returns `not_started`.
+  Do not bring this forward into August or September: that would overlap the
+  all-Pro window.
+- **Play confirmation**: RevenueCat Play events usually have `offer_code` null
+  (a Play promotion code is not the subscription offer id). Confirmation does
+  not require `offer_code` for Play; it is proved by a pending `play_store`
+  claim, a free receipt, `creator_play_product_matches` (bare product id or
+  `<subscription_id>:<base_plan_id>`), a one-month window and the claim-time
+  check. If `offer_code` **is** present it must still match `play_offer_id`.
+  App Store events still require a matching offer code.
+- **Cap**: a pending store hand-off holds a seat against `redemption_limit` for
+  24 hours, but the caller's own reservation is not counted when they check or
+  start checkout, so a limit of 1 cannot lock the person who already holds it.
 - **A month is a calendar month.** Gifts use Postgres `interval '1 month'`;
   store receipts must span 28–31 days (±2h, so a month across a
   daylight-saving shift still passes) or they are rejected. Store
@@ -94,9 +120,10 @@ Rules shared by both modes:
    migration lands no redemption can be confirmed. `CREATOR_PROMOS_ENABLED=false`
    turns the creator work off without redeploying. Confirm the RevenueCat
    In-App Purchase key and App Store server notifications are configured so
-   events carry `offer_code`, product id, transaction ids, price, entitlement
-   ids and period dates. Sandbox-only: set `CREATOR_PROMOS_ALLOW_SANDBOX=true`
-   on the staging project.
+   events carry `offer_code` (App Store), product id, transaction ids, price,
+   entitlement ids and period dates. Play events often omit `offer_code`; the
+   webhook still confirms those when the other receipt checks pass. Sandbox-only:
+   set `CREATOR_PROMOS_ALLOW_SANDBOX=true` on the staging project.
 5. **Issue JSMCC** from a trusted operator terminal (see below), first as a dry
    run, then `--apply`, then `activate`.
 6. **App build** — the creator field, profile recovery screen and one-month
@@ -153,7 +180,8 @@ distributed code: terms are frozen once claimed, so create a new code instead.
 > field when signing up. Eligible new users get **one month of Stash Pro free**.
 > It renews at the price shown in their store unless they cancel before the
 > month ends. On iPhone, they confirm the free month in the App Store. Existing
-> promotions may overlap. The code is valid until [date], subject to
+> promotions may overlap after 1 October 2026; the code cannot be claimed during
+> the September all-Pro window. The code is valid until [date], subject to
 > availability. Please test it before your post goes live.
 
 Share the normal app download link plus the code and where to type it. Sharing
@@ -176,7 +204,8 @@ set up creator commissions, payouts or a public creator dashboard.
   Account age comes from `auth.users`. A transaction, profile lock, code lock
   and a unique per-user ledger prevent duplicate grants. A pending store
   hand-off holds a seat against `redemption_limit` for 24 hours, so a code
-  cannot confirm far past its cap while checkouts are in flight; store-side
+  cannot confirm far past its cap while checkouts are in flight; the holder of
+  that seat is not counted against the cap when they check or start. Store-side
   limits remain authoritative for redemptions made straight from a store URL.
 - Receipts are rejected when paid, sandbox (production), wrong product, wrong
   offer, wrong store, wrong length, or already credited to another account.
@@ -190,7 +219,9 @@ Support:
   grant.
 - **Store succeeded, still pending** — Check redemption; inspect the RevenueCat
   receipt and webhook deliveries. Ledger failures return 503 so RevenueCat
-  retries. Never confirm success from a screenshot.
+  retries. Never confirm success from a screenshot. After handing off to the
+  store you can continue in the app: that is safe, and the offer lives under
+  Profile → Creator offer.
 - **Already paid / unlimited** — the gift does not change that subscription;
   the stores decline ineligible accounts for trials.
 - **After the month** — a trial renews at the store price unless cancelled in

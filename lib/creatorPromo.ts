@@ -164,6 +164,7 @@ export function creatorPromoError(status: string): string {
     platform_unavailable: 'This code is not available on your device yet.',
     unauthenticated: 'Sign in to redeem your creator code.',
     profile_pending: 'Your account is still being set up. Please try again shortly.',
+    not_started: 'Creator offers start on 1 October 2026, after the current free Pro period.',
   };
   return messages[status] ?? 'Could not redeem your creator offer. Please try again.';
 }

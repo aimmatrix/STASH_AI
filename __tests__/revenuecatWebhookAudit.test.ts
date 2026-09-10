@@ -110,6 +110,19 @@ test('creator confirmation is receipt-backed and persistence failures request a 
     expect((await handleRevenueCatWebhook(request(creatorPurchase))).status).toBe(503);
 });
 
+test('Play creator confirmations reach the ledger without an offer_code', async () => {
+    mockState.mockResolvedValue({ isPro: true, productId: 'stash_ai_pro_monthly', expiresAt: new Date(START + MONTH_MS).toISOString() });
+    mockRpc.mockResolvedValue({ data: 'renewing_trial', error: null });
+    const play = {
+        ...creatorPurchase, store: 'PLAY_STORE', offer_code: null,
+        product_id: 'stash_ai_pro_monthly:monthly',
+    };
+    expect((await handleRevenueCatWebhook(request(play))).status).toBe(200);
+    expect(mockRpc).toHaveBeenCalledWith('confirm_creator_store_promo', expect.objectContaining({
+        p_store: 'PLAY_STORE', p_offer: null, p_product: 'stash_ai_pro_monthly:monthly',
+    }));
+});
+
 test('a real payer keeps working when the creator migration has not been applied yet', async () => {
     // The creator RPCs live in a migration that must land BEFORE this function is
     // deployed. Inverting that order used to 503 every billing event in the

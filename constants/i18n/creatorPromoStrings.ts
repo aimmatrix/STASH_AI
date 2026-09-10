@@ -32,6 +32,7 @@ export const CREATOR_PROMO_UI_STRINGS = [
   'Available to eligible new subscribers. Your store checks eligibility. Entering a code alone does not start a subscription.',
   '1 month free, then {price} per {period}. Renews automatically until cancelled. Cancel in your store subscription settings before the trial ends to avoid a charge.',
   'Waiting for your store to confirm the offer. Confirmation can take a moment.',
+  'You can continue — this is safe. Your offer stays on this account and you can finish it under Profile → Creator offer.',
   'Checking your offer…',
   'Start your free month',
   'Redeem gift in App Store',
@@ -40,6 +41,7 @@ export const CREATOR_PROMO_UI_STRINGS = [
   'Refresh offer terms',
   "We'll keep this code with your plan while you create your account.",
   'Continue without this offer',
+  'Continue — finish later in Profile',
   'The renewal price changed since you last checked. The updated terms are shown above — review them, then start your free month.',
   'A creator offer is already linked to this account, so the code you entered was not applied. Only one creator offer can be used per account.',
   // app/profile/creator-offer.tsx + Profile row + SavePlanScreen footer
@@ -61,6 +63,7 @@ export const CREATOR_PROMO_UI_STRINGS = [
   'This code is not available on your device yet.',
   'Sign in to redeem your creator code.',
   'Your account is still being set up. Please try again shortly.',
+  'Creator offers start on 1 October 2026, after the current free Pro period.',
   'Could not redeem your creator offer. Please try again.',
   'Please check your connection and try again.',
   'Could not check your creator offer. Please try again.',
@@ -119,6 +122,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
       'شهر واحد مجانًا، ثم {price} لكل {period}. يتجدد تلقائيًا حتى الإلغاء. ألغِ من إعدادات الاشتراك في متجرك قبل انتهاء الفترة التجريبية لتجنب أي رسوم.',
     'Waiting for your store to confirm the offer. Confirmation can take a moment.':
       'في انتظار تأكيد المتجر للعرض. قد يستغرق التأكيد بعض الوقت.',
+    'You can continue — this is safe. Your offer stays on this account and you can finish it under Profile → Creator offer.':
+      'يمكنك المتابعة — هذا آمن. يبقى عرضك على هذا الحساب ويمكنك إكماله من الملف الشخصي ← عرض منشئ المحتوى.',
     'Checking your offer…': 'جارٍ التحقق من عرضك…',
     'Start your free month': 'ابدأ شهرك المجاني',
     'Redeem gift in App Store': 'استرد الهدية في App Store',
@@ -128,6 +133,7 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     "We'll keep this code with your plan while you create your account.":
       'سنحتفظ بهذا الرمز مع خطتك أثناء إنشاء حسابك.',
     'Continue without this offer': 'المتابعة بدون هذا العرض',
+    'Continue — finish later in Profile': 'متابعة — أنهِ لاحقًا من الملف الشخصي',
     'The renewal price changed since you last checked. The updated terms are shown above — review them, then start your free month.':
       'تغيّر سعر التجديد منذ آخر مرة تحققت فيها. الشروط المحدّثة موضحة أعلاه — راجعها، ثم ابدأ شهرك المجاني.',
     'A creator offer is already linked to this account, so the code you entered was not applied. Only one creator offer can be used per account.':
@@ -158,6 +164,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Sign in to redeem your creator code.': 'سجّل الدخول لاسترداد رمز منشئ المحتوى الخاص بك.',
     'Your account is still being set up. Please try again shortly.':
       'لا يزال يتم إعداد حسابك. يرجى المحاولة مرة أخرى بعد قليل.',
+    'Creator offers start on 1 October 2026, after the current free Pro period.':
+      'تبدأ عروض منشئي المحتوى في 1 أكتوبر 2026، بعد انتهاء فترة Pro المجانية الحالية.',
     'Could not redeem your creator offer. Please try again.':
       'تعذّر استرداد عرض منشئ المحتوى الخاص بك. يرجى المحاولة مرة أخرى.',
     'Please check your connection and try again.': 'يرجى التحقق من اتصالك والمحاولة مرة أخرى.',
@@ -224,6 +232,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
       '1 Monat gratis, danach {price} pro {period}. Verlängert sich automatisch bis zur Kündigung. Kündige in deinen Store-Abo-Einstellungen, bevor die Testphase endet, um Kosten zu vermeiden.',
     'Waiting for your store to confirm the offer. Confirmation can take a moment.':
       'Warte auf die Bestätigung des Angebots durch deinen Store. Die Bestätigung kann einen Moment dauern.',
+    'You can continue — this is safe. Your offer stays on this account and you can finish it under Profile → Creator offer.':
+      'Du kannst fortfahren — das ist sicher. Dein Angebot bleibt auf diesem Konto und du kannst es unter Profil → Creator-Angebot abschließen.',
     'Checking your offer…': 'Dein Angebot wird geprüft…',
     'Start your free month': 'Starte deinen Gratismonat',
     'Redeem gift in App Store': 'Geschenk im App Store einlösen',
@@ -233,6 +243,7 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     "We'll keep this code with your plan while you create your account.":
       'Wir bewahren diesen Code bei deinem Plan auf, während du dein Konto erstellst.',
     'Continue without this offer': 'Ohne dieses Angebot fortfahren',
+    'Continue — finish later in Profile': 'Fortfahren — später im Profil abschließen',
     'The renewal price changed since you last checked. The updated terms are shown above — review them, then start your free month.':
       'Der Verlängerungspreis hat sich seit deiner letzten Prüfung geändert. Die aktualisierten Bedingungen stehen oben — prüfe sie und starte dann deinen Gratismonat.',
     'A creator offer is already linked to this account, so the code you entered was not applied. Only one creator offer can be used per account.':
@@ -261,6 +272,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Sign in to redeem your creator code.': 'Melde dich an, um deinen Creator-Code einzulösen.',
     'Your account is still being set up. Please try again shortly.':
       'Dein Konto wird noch eingerichtet. Bitte versuche es in Kürze erneut.',
+    'Creator offers start on 1 October 2026, after the current free Pro period.':
+      'Creator-Angebote starten am 1. Oktober 2026, nach dem aktuellen kostenlosen Pro-Zeitraum.',
     'Could not redeem your creator offer. Please try again.':
       'Dein Creator-Angebot konnte nicht eingelöst werden. Bitte versuche es erneut.',
     'Please check your connection and try again.': 'Bitte überprüfe deine Verbindung und versuche es erneut.',
@@ -327,6 +340,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
       "1 mois gratuit, puis {price} par {period}. Renouvellement automatique jusqu'à annulation. Annulez dans les paramètres d'abonnement de votre store avant la fin de l'essai pour éviter des frais.",
     'Waiting for your store to confirm the offer. Confirmation can take a moment.':
       'En attente de la confirmation de l’offre par votre store. La confirmation peut prendre un moment.',
+    'You can continue — this is safe. Your offer stays on this account and you can finish it under Profile → Creator offer.':
+      'Vous pouvez continuer — c’est sans risque. Votre offre reste sur ce compte et vous pouvez la terminer dans Profil → Offre créateur.',
     'Checking your offer…': 'Vérification de votre offre…',
     'Start your free month': 'Démarrer votre mois gratuit',
     'Redeem gift in App Store': "Utiliser le cadeau dans l'App Store",
@@ -336,6 +351,7 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     "We'll keep this code with your plan while you create your account.":
       'Nous conserverons ce code avec votre plan pendant que vous créez votre compte.',
     'Continue without this offer': 'Continuer sans cette offre',
+    'Continue — finish later in Profile': 'Continuer — terminer plus tard dans le Profil',
     'The renewal price changed since you last checked. The updated terms are shown above — review them, then start your free month.':
       'Le prix de renouvellement a changé depuis votre dernière vérification. Les conditions mises à jour sont affichées ci-dessus — consultez-les, puis démarrez votre mois gratuit.',
     'A creator offer is already linked to this account, so the code you entered was not applied. Only one creator offer can be used per account.':
@@ -364,6 +380,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Sign in to redeem your creator code.': 'Connectez-vous pour utiliser votre code créateur.',
     'Your account is still being set up. Please try again shortly.':
       'Votre compte est encore en cours de configuration. Veuillez réessayer sous peu.',
+    'Creator offers start on 1 October 2026, after the current free Pro period.':
+      'Les offres créateurs commencent le 1er octobre 2026, après la période Pro gratuite actuelle.',
     'Could not redeem your creator offer. Please try again.': 'Impossible d’utiliser votre offre créateur. Veuillez réessayer.',
     'Please check your connection and try again.': 'Veuillez vérifier votre connexion et réessayer.',
     'Could not check your creator offer. Please try again.': 'Impossible de vérifier votre offre créateur. Veuillez réessayer.',
@@ -429,6 +447,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
       '1 mes gratis, luego {price} por {period}. Se renueva automáticamente hasta que lo canceles. Cancela en la configuración de suscripciones de tu tienda antes de que termine la prueba para evitar un cargo.',
     'Waiting for your store to confirm the offer. Confirmation can take a moment.':
       'Esperando a que tu tienda confirme la oferta. La confirmación puede tardar un momento.',
+    'You can continue — this is safe. Your offer stays on this account and you can finish it under Profile → Creator offer.':
+      'Puedes continuar — es seguro. Tu oferta permanece en esta cuenta y puedes terminarla en Perfil → Oferta de creador.',
     'Checking your offer…': 'Comprobando tu oferta…',
     'Start your free month': 'Inicia tu mes gratis',
     'Redeem gift in App Store': 'Canjear el regalo en App Store',
@@ -438,6 +458,7 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     "We'll keep this code with your plan while you create your account.":
       'Guardaremos este código con tu plan mientras creas tu cuenta.',
     'Continue without this offer': 'Continuar sin esta oferta',
+    'Continue — finish later in Profile': 'Continuar — terminar más tarde en Perfil',
     'The renewal price changed since you last checked. The updated terms are shown above — review them, then start your free month.':
       'El precio de renovación ha cambiado desde la última vez que lo comprobaste. Las condiciones actualizadas aparecen arriba — revísalas y después inicia tu mes gratis.',
     'A creator offer is already linked to this account, so the code you entered was not applied. Only one creator offer can be used per account.':
@@ -466,6 +487,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Sign in to redeem your creator code.': 'Inicia sesión para canjear tu código de creador.',
     'Your account is still being set up. Please try again shortly.':
       'Tu cuenta todavía se está configurando. Vuelve a intentarlo en breve.',
+    'Creator offers start on 1 October 2026, after the current free Pro period.':
+      'Las ofertas de creador empiezan el 1 de octubre de 2026, después del periodo actual de Pro gratis.',
     'Could not redeem your creator offer. Please try again.': 'No se pudo canjear tu oferta de creador. Inténtalo de nuevo.',
     'Please check your connection and try again.': 'Comprueba tu conexión e inténtalo de nuevo.',
     'Could not check your creator offer. Please try again.': 'No se pudo comprobar tu oferta de creador. Inténtalo de nuevo.',
@@ -530,6 +553,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
       "1 mese gratis, poi {price} ogni {period}. Si rinnova automaticamente fino alla disdetta. Disdici nelle impostazioni degli abbonamenti del tuo store prima della fine della prova per evitare un addebito.",
     'Waiting for your store to confirm the offer. Confirmation can take a moment.':
       'In attesa che il tuo store confermi l’offerta. La conferma può richiedere qualche istante.',
+    'You can continue — this is safe. Your offer stays on this account and you can finish it under Profile → Creator offer.':
+      'Puoi continuare — è sicuro. L’offerta resta su questo account e puoi completarla in Profilo → Offerta creator.',
     'Checking your offer…': 'Verifica della tua offerta in corso…',
     'Start your free month': 'Avvia il tuo mese gratuito',
     'Redeem gift in App Store': 'Riscatta il regalo su App Store',
@@ -539,6 +564,7 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     "We'll keep this code with your plan while you create your account.":
       'Conserveremo questo codice con il tuo piano mentre crei il tuo account.',
     'Continue without this offer': 'Continua senza questa offerta',
+    'Continue — finish later in Profile': 'Continua — completa più tardi nel Profilo',
     'The renewal price changed since you last checked. The updated terms are shown above — review them, then start your free month.':
       'Il prezzo di rinnovo è cambiato dall’ultima verifica. I termini aggiornati sono mostrati sopra — controllali, quindi avvia il tuo mese gratuito.',
     'A creator offer is already linked to this account, so the code you entered was not applied. Only one creator offer can be used per account.':
@@ -567,6 +593,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Sign in to redeem your creator code.': 'Accedi per riscattare il tuo codice creator.',
     'Your account is still being set up. Please try again shortly.':
       'Il tuo account è ancora in fase di configurazione. Riprova a breve.',
+    'Creator offers start on 1 October 2026, after the current free Pro period.':
+      'Le offerte creator iniziano il 1° ottobre 2026, dopo l’attuale periodo Pro gratuito.',
     'Could not redeem your creator offer. Please try again.': 'Impossibile riscattare la tua offerta creator. Riprova.',
     'Please check your connection and try again.': 'Controlla la tua connessione e riprova.',
     'Could not check your creator offer. Please try again.': 'Impossibile controllare la tua offerta creator. Riprova.',
@@ -631,6 +659,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
       '1 maand gratis, daarna {price} per {period}. Wordt automatisch verlengd tot opzegging. Zeg op in de abonnementsinstellingen van je store voordat de proefperiode eindigt om kosten te vermijden.',
     'Waiting for your store to confirm the offer. Confirmation can take a moment.':
       'Wachten tot je store de aanbieding bevestigt. Bevestigen kan even duren.',
+    'You can continue — this is safe. Your offer stays on this account and you can finish it under Profile → Creator offer.':
+      'Je kunt doorgaan — dat is veilig. Je aanbieding blijft op dit account en je kunt deze afronden onder Profiel → Creator-aanbieding.',
     'Checking your offer…': 'Je aanbieding wordt gecontroleerd…',
     'Start your free month': 'Start je gratis maand',
     'Redeem gift in App Store': 'Cadeau inwisselen in de App Store',
@@ -640,6 +670,7 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     "We'll keep this code with your plan while you create your account.":
       'We bewaren deze code bij je plan terwijl je je account aanmaakt.',
     'Continue without this offer': 'Doorgaan zonder deze aanbieding',
+    'Continue — finish later in Profile': 'Doorgaan — later afronden in Profiel',
     'The renewal price changed since you last checked. The updated terms are shown above — review them, then start your free month.':
       'De verlengingsprijs is gewijzigd sinds je laatste controle. De bijgewerkte voorwaarden staan hierboven — bekijk ze en start daarna je gratis maand.',
     'A creator offer is already linked to this account, so the code you entered was not applied. Only one creator offer can be used per account.':
@@ -668,6 +699,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Sign in to redeem your creator code.': 'Log in om je creator-code te verzilveren.',
     'Your account is still being set up. Please try again shortly.':
       'Je account wordt nog ingesteld. Probeer het straks opnieuw.',
+    'Creator offers start on 1 October 2026, after the current free Pro period.':
+      'Creator-aanbiedingen starten op 1 oktober 2026, na de huidige gratis Pro-periode.',
     'Could not redeem your creator offer. Please try again.':
       'Je creator-aanbieding kon niet worden verzilverd. Probeer het opnieuw.',
     'Please check your connection and try again.': 'Controleer je verbinding en probeer het opnieuw.',
@@ -734,6 +767,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
       "1 ay ücretsiz, ardından {period} başına {price}. İptal edilene kadar otomatik olarak yenilenir. Ücretlendirmeyi önlemek için deneme süresi bitmeden mağaza abonelik ayarlarından iptal et.",
     'Waiting for your store to confirm the offer. Confirmation can take a moment.':
       'Mağazanın teklifi onaylaması bekleniyor. Onay biraz zaman alabilir.',
+    'You can continue — this is safe. Your offer stays on this account and you can finish it under Profile → Creator offer.':
+      'Devam edebilirsin — bu güvenli. Teklifin bu hesapta kalır ve Profil → Yaratıcı teklifi altından tamamlayabilirsin.',
     'Checking your offer…': 'Teklifin kontrol ediliyor…',
     'Start your free month': 'Ücretsiz ayını başlat',
     'Redeem gift in App Store': "Hediyeyi App Store'da kullan",
@@ -743,6 +778,7 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     "We'll keep this code with your plan while you create your account.":
       'Hesabını oluştururken bu kodu planınla birlikte saklayacağız.',
     'Continue without this offer': 'Bu teklif olmadan devam et',
+    'Continue — finish later in Profile': 'Devam et — daha sonra Profil’den tamamla',
     'The renewal price changed since you last checked. The updated terms are shown above — review them, then start your free month.':
       'Yenileme fiyatı son kontrolünden bu yana değişti. Güncel koşullar yukarıda gösteriliyor — koşulları inceleyip ücretsiz ayını başlat.',
     'A creator offer is already linked to this account, so the code you entered was not applied. Only one creator offer can be used per account.':
@@ -771,6 +807,8 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Sign in to redeem your creator code.': 'Yaratıcı kodunu kullanmak için giriş yap.',
     'Your account is still being set up. Please try again shortly.':
       'Hesabın hâlâ ayarlanıyor. Lütfen kısa süre sonra tekrar dene.',
+    'Creator offers start on 1 October 2026, after the current free Pro period.':
+      'Yaratıcı teklifleri, mevcut ücretsiz Pro döneminden sonra 1 Ekim 2026’da başlar.',
     'Could not redeem your creator offer. Please try again.': 'Yaratıcı teklifin kullanılamadı. Lütfen tekrar dene.',
     'Please check your connection and try again.': 'Lütfen bağlantını kontrol edip tekrar dene.',
     'Could not check your creator offer. Please try again.': 'Yaratıcı teklifin kontrol edilemedi. Lütfen tekrar dene.',

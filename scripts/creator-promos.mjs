@@ -34,7 +34,8 @@ Gift (no store billing, ends automatically, never charges):
 
 Optional: --creator-id UUID (add a code to an existing agreed partner), --contact handle/email,
 --limit 1000 (default), --expires ISO_DATE, --starts-at ISO_DATE. Issue creates a draft
-unless --activate is supplied.
+unless --activate is supplied. starts_at cannot be before 2026-10-01 00:00 UTC
+(the end of the September all-Pro promotion); omit it to use that launch instant.
 
 Trial mode: App Store codes must FIRST exist under a FREE, 1 MONTH, auto-renewing
 introductory/offer-code offer in App Store Connect; --apple-trial-verified attests an
@@ -113,7 +114,7 @@ function handoff(code, mode, options, status) {
         ? ' Android users confirm the offer in Google Play. This code does not work on iPhone yet.'
         : ' This code works on Android and the web. It does not work on iPhone yet.')
     : ' WARNING: no store is verified for this code yet, so nobody can redeem it.';
-  return `\nCreator handoff draft:\nYour Stash code is ${code}. Your audience enters it in the Creator code field while signing up. ${terms}${where} Other promotions may overlap.\nStatus: ${status}. Share only after activation and a tested redemption.`;
+  return `\nCreator handoff draft:\nYour Stash code is ${code}. Your audience enters it in the Creator code field while signing up. ${terms}${where} Creator offers launch 1 October 2026 after the all-Pro promotion; they cannot be claimed before then.\nStatus: ${status}. Share only after activation and a tested redemption.`;
 }
 
 async function main() {

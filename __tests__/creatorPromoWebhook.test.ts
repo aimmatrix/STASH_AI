@@ -15,8 +15,17 @@ test('a receipt-backed free calendar month produces server confirmation argument
 test.each([28, 29, 30, 31])('%s-day months are accepted (February through 31-day months)', days => {
   expect(creatorPromoConfirmation({...event, expiration_at_ms:start+days*DAY})).not.toBeNull();
 });
-test('Play Store trials confirm with the same rules', () => {
+test('Play Store trials confirm with the same rules, and do not require offer_code', () => {
   expect(creatorPromoConfirmation({...event, store:'PLAY_STORE', expiration_at_ms:start+30*DAY})).toMatchObject({ p_store:'PLAY_STORE' });
+  expect(creatorPromoConfirmation({...event, store:'PLAY_STORE', offer_code:null, expiration_at_ms:start+30*DAY}))
+    .toMatchObject({ p_store:'PLAY_STORE', p_offer:null, p_product:'stash_ai_pro_monthly' });
+  expect(creatorPromoConfirmation({...event, store:'PLAY_STORE', offer_code:undefined, expiration_at_ms:start+30*DAY}))
+    .toMatchObject({ p_offer:null });
+  expect(creatorPromoConfirmation({...event, store:'PLAY_STORE', offer_code:'', expiration_at_ms:start+30*DAY}))
+    .toMatchObject({ p_offer:null });
+  // If Play DOES send an offer id, pass it through so SQL can still match.
+  expect(creatorPromoConfirmation({...event, store:'PLAY_STORE', offer_code:'creator-1m', expiration_at_ms:start+30*DAY}))
+    .toMatchObject({ p_offer:'creator-1m' });
 });
 test('sandbox confirmations are available only with an explicit staging opt-in, and are flagged', () => {
   const sandbox = {...event, environment:'SANDBOX', expiration_at_ms:start+5*60000};

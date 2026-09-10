@@ -25,7 +25,7 @@ export function creatorPromoConfirmation(event: Record<string, unknown>, allowSa
   if (!['APP_STORE','PLAY_STORE'].includes(String(event.store)) ||
       (event.environment !== 'PRODUCTION' && !sandbox) ||
       !['INITIAL_PURCHASE', 'NON_RENEWING_PURCHASE', 'RENEWAL'].includes(String(event.type)) ||
-      !isFreeReceipt(event) || typeof event.offer_code !== 'string' || !event.offer_code ||
+      !isFreeReceipt(event) ||
       typeof event.product_id !== 'string' || typeof event.id !== 'string' ||
       typeof event.transaction_id !== 'string' || typeof event.app_user_id !== 'string' ||
       // Required, not optional-with-a-fallback: the ledger stores this id and the
@@ -35,6 +35,12 @@ export function creatorPromoConfirmation(event: Record<string, unknown>, allowSa
       typeof event.purchased_at_ms !== 'number' || typeof event.expiration_at_ms !== 'number' ||
       !Number.isFinite(event.purchased_at_ms) || !Number.isFinite(event.expiration_at_ms) ||
       !Array.isArray(event.entitlement_ids) || !event.entitlement_ids.includes('stash_ai_pro')) return null;
+  // App Store offer codes are the proof of which custom code was redeemed.
+  // Play promotion codes are NOT the subscription offer id: RevenueCat's
+  // Play events usually have offer_code null. Do not require it for Play;
+  // if it IS present, pass it through so the ledger can still match.
+  const offer = typeof event.offer_code === 'string' && event.offer_code ? event.offer_code : null;
+  if (event.store === 'APP_STORE' && !offer) return null;
   const duration = event.expiration_at_ms - event.purchased_at_ms;
   if (duration <= 0) return null;
   // Store sandboxes compress a month into minutes; production must be a real month.
@@ -46,7 +52,7 @@ export function creatorPromoConfirmation(event: Record<string, unknown>, allowSa
     p_store: String(event.store),
     p_original_transaction_id: event.original_transaction_id,
     p_user_id: event.app_user_id,
-    p_offer: event.offer_code,
+    p_offer: offer,
     p_product: event.product_id,
     p_event_id: event.id,
     p_transaction_id: event.transaction_id,
