@@ -775,6 +775,10 @@ export const Analytics = {
     track('split_bill_created', p),
   receiptScanned: (p: { items: number }) =>
     track('receipt_scanned', p),
+  receiptTaxHeuristic: (p: { direction: 'dropped' | 'missing'; currency: string; items: number }) =>
+    track('receipt_tax_heuristic', p),
+  receiptTaxCorrected: (p: { direction: 'dropped' | 'missing'; currency: string }) =>
+    track('receipt_tax_corrected', p),
   splitItemsCreated: (p: { count: number }) =>
     track('split_items_created', p),
   // `item` is a user/receipt-derived free-text line-item name — never sent to

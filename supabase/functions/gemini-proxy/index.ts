@@ -2,6 +2,8 @@
 // Supabase Edge Function — Deno Runtime
 // Single proxy for all Gemini AI calls. Keeps the API key server-side.
 
+// Deno resolves npm: specifiers; the Node ESLint resolver does not.
+// eslint-disable-next-line import/no-unresolved
 import { GoogleGenerativeAI } from "npm:@google/generative-ai";
 import { AuthError, authErrorResponse, reconcileProEntitlement, requireAuthenticatedUser } from '../_shared/auth.ts';
 import { assertUserRateLimit } from '../_shared/userRateLimit.ts';
@@ -3134,6 +3136,11 @@ Return ONLY a JSON object — no markdown fences, no commentary before or after:
                 const MAX_SCAN_IMAGES = 6;
                 // ~5 MB binary per image once base64-decoded (base64 inflates 4/3).
                 const MAX_SCAN_IMAGE_B64_CHARS = 7_000_000;
+                // The per-image cap alone permits 6 × 7M ≈ 31MB of body, which the
+                // edge runtime answers with an OOM or a timeout rather than a 400.
+                // Cap the run as well so an oversized batch fails cleanly.
+                // Mirrors MAX_RUN_B64_CHARS in lib/receiptScan.ts.
+                const MAX_SCAN_RUN_B64_CHARS = 12_000_000;
 
                 if (!Array.isArray(images) || images.length === 0) {
                     return json({ error: 'No images provided' }, 400, req);
@@ -3143,6 +3150,7 @@ Return ONLY a JSON object — no markdown fences, no commentary before or after:
                 }
 
                 const imageParts: { inlineData: { mimeType: string; data: string } }[] = [];
+                let scanRunB64Chars = 0;
                 for (const img of images) {
                     const mime = (img?.mimeType ?? '').toLowerCase().trim();
                     // Strip a data-URL prefix if the client passed one.
@@ -3153,13 +3161,28 @@ Return ONLY a JSON object — no markdown fences, no commentary before or after:
                     if (!data || data.length > MAX_SCAN_IMAGE_B64_CHARS) {
                         return json({ error: 'Image missing or too large (max ~5MB each)' }, 400, req);
                     }
+                    scanRunB64Chars += data.length;
+                    if (scanRunB64Chars > MAX_SCAN_RUN_B64_CHARS) {
+                        return json({ error: 'Images too large together (max ~9MB per scan)' }, 400, req);
+                    }
                     imageParts.push({ inlineData: { mimeType: mime, data } });
                 }
 
                 const receiptResolved = await resolveCurrency(undefined, rawReceiptCurrencyCode);
                 const receiptCurrency = receiptResolved.code ?? '';
 
-                const receiptPrompt = `You are a precise receipt OCR engine. Extract the itemized receipt from the image(s). USER CURRENCY: ${receiptCurrency || 'unknown'}.${currencyNote(receiptResolved.known)} Return ONLY JSON: {"merchant":string,"total":number,"currency":string(ISO),"date":"YYYY-MM-DD"|null,"line_items":[{"name":string,"qty":number,"unit_price":number,"line_total":number}],"tax":number,"service":number,"discount":number}. Rules: qty defaults to 1 if not shown; line_total = qty×unit_price (use the printed line total if present); tax=sum of taxes/VAT shown (0 if none); service=service charge/gratuity (0 if none); discount=sum of discounts as a POSITIVE number (0 if none); total = the FINAL amount charged printed on the receipt (source of truth); amounts are numbers, no currency symbols; omit non-item lines (subtotal, change, card info) from line_items. If unreadable, return line_items:[] with total:0.`;
+                // ⚠️ DEPLOY ORDER — DO NOT DEPLOY THIS FUNCTION AHEAD OF THE APP BUILD.
+                // The `tax=0 when prices are VAT-inclusive` rule below moves a
+                // money decision from the client to the model. The client-side
+                // counterweight is detectMissingTax() in lib/receiptScan.ts,
+                // which spots "no tax line but the rows fall short" and offers to
+                // add it back. Every shipped install predates that guard and this
+                // project has no OTA channel for shipped binaries
+                // (env_no_ota_channel_configured), so deploying the prompt first
+                // makes existing users silently absorb US-style added sales tax
+                // with no affordance to correct it. Ship the app build carrying
+                // resolveAddedTax/detectMissingTax FIRST, then deploy this.
+                const receiptPrompt = `You are a precise receipt OCR engine. Extract the itemized receipt from the image(s). Multiple images are photos/pages of ONE receipt (they may not be in order) — merge them by content into a single item list, never duplicate an item that appears in the overlap between two photos, and take merchant/total from wherever they are printed. USER CURRENCY: ${receiptCurrency || 'unknown'}.${currencyNote(receiptResolved.known)} Return ONLY JSON: {"merchant":string,"total":number,"currency":string(ISO),"date":"YYYY-MM-DD"|null,"line_items":[{"name":string,"qty":number,"unit_price":number,"line_total":number}],"tax":number,"service":number,"discount":number}. Rules: qty defaults to 1 if not shown; line_total = qty×unit_price (use the printed line total if present); tax=ONLY tax/VAT that is ADDED ON TOP of the item prices to reach the total (i.e. subtotal + tax = total); if the receipt shows VAT-inclusive prices and merely prints the VAT amount for information (common in the UK/EU: "VAT @20% included", "of which VAT", "incl. VAT", a VAT breakdown box), the total already contains it, so tax=0; service=service charge/gratuity (0 if none); discount=sum of discounts as a POSITIVE number (0 if none); total = the FINAL amount charged printed on the receipt (source of truth); amounts are numbers, no currency symbols; omit non-item lines (subtotal, change, card info) from line_items. If unreadable, return line_items:[] with total:0.`;
 
                 const receiptRes = await runModel(
                     DEFAULT_GEMINI_MODEL,

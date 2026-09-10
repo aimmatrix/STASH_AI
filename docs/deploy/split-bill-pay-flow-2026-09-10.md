@@ -91,6 +91,17 @@ affects self-claim bills mid-flight during the window. Acceptable; ships with th
 - Payment methods surfaced: Profile → Money tools → "How people pay you"; split hub row;
   bill screen; share step. `app/payment-methods.tsx` gains "Make preferred".
 
+## Receipt OCR deployment order
+
+Do **not** deploy `gemini-proxy`'s VAT-inclusive receipt prompt before the EAS
+app build carrying `resolveAddedTax` and `detectMissingTax` has shipped. The
+function is live for every installed version and this app has no OTA update
+channel. Deploying the prompt first can make old clients receive `tax: 0` for a
+US receipt without the new missing-tax warning and correction action.
+
+Safe order: ship the EAS build first, wait until it is available to users, then
+deploy `gemini-proxy`.
+
 ## Resend (account action, not code)
 
 Daily quota was exhausted on 2026-09-09 by the 243-recipient tips blast, which then blocked

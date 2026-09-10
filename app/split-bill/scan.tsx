@@ -43,7 +43,7 @@ import {
     Users,
 } from 'lucide-react-native';
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { roundMoney } from '../../constants/Currencies';
+import { currencyFractionDigits, formatMoneyAnyCurrency, roundMoney } from '../../constants/Currencies';
 import { FriendPicker } from '../../components/FriendPicker';
 import { ProGate } from '../../components/ProGate';
 import { ReceiptScanBeam } from '../../components/animations/ReceiptScanBeam';
@@ -57,7 +57,7 @@ import { invokeAuthedFunction } from '../../lib/functionAuth';
 import { Analytics, track } from '../../lib/analytics';
 import { buildInviteUrl, buildShareMessage } from '../../lib/inviteLinks';
 import { createSplitBill } from '../../lib/splitBill';
-import { captureReceiptImage, readCapturedReceiptImages, scanReceipt, type PickedReceiptImage, MAX_RECEIPT_PAGES } from '../../lib/receiptScan';
+import { captureReceiptImage, createTaxCorrectionApplier, makeLocalId, readCapturedReceiptImages, scanReceipt, type PickedReceiptImage, MAX_RECEIPT_PAGES } from '../../lib/receiptScan';
 import { useStashCamera } from '../../components/StashCamera';
 import {
     computeSplit,
@@ -160,6 +160,16 @@ export default function ScanReceiptScreen() {
     const [statedTotal, setStatedTotal] = useState('');
     const [billCurrency, setBillCurrency] = useState<string>(currencyCode ?? 'GBP');
     const [items, setItems] = useState<SplitLineItem[]>([]);
+    // VAT the scan judged to be already included in the prices (not added as a
+    // row). Shown on review with an "add it back" escape hatch, because a
+    // subtotal mis-read as the total looks identical to inclusive VAT.
+    const [droppedTax, setDroppedTax] = useState(0);
+    // The mirror: no tax line was printed but the rows fall short of the total.
+    // Without this the organiser silently eats US-style added sales tax.
+    const [missingTax, setMissingTax] = useState(0);
+    // Synchronous closure: two taps in one frame cannot append the same tax
+    // twice while React is still waiting to commit state.
+    const applyTaxOnceRef = useRef(createTaxCorrectionApplier());
 
     // ── Participants step state ────────────────────────────────────────────────
     // Organizer ("You") is always index 0.
@@ -187,6 +197,7 @@ export default function ScanReceiptScreen() {
 
     const statedTotalNum = parseMoneyInput(statedTotal) || 0;
     const symbol = useMemo(() => currencySymbolFrom(billCurrency), [billCurrency]);
+    const billDigits = currencyFractionDigits(billCurrency);
     const reconcile = useMemo(
         () => (items.length > 0 ? reconcileReceipt(items, statedTotalNum, billCurrency) : null),
         [items, statedTotalNum, billCurrency],
@@ -258,7 +269,8 @@ export default function ScanReceiptScreen() {
         async (mode: 'camera' | 'library') => {
             try {
                 // 'camera' opens the in-app camera so a multi-page receipt can be
-                // shot in one run; 'library' keeps the single-image picker path.
+                // shot in one run; 'library' lets the user pick up to
+                // MAX_RECEIPT_PAGES photos of one receipt.
                 let images: PickedReceiptImage[];
                 if (mode === 'camera') {
                     const shots = await openCamera({
@@ -283,13 +295,28 @@ export default function ScanReceiptScreen() {
                 const receipt = await scanReceipt(images, currencyCode ?? 'GBP');
 
                 // Populate review step with scan results.
+                const scanCurrency = receipt.currency || currencyCode || 'GBP';
                 setMerchant(receipt.merchant);
-                setStatedTotal(receipt.total > 0 ? receipt.total.toFixed(2) : '');
-                setBillCurrency(receipt.currency || currencyCode || 'GBP');
+                setStatedTotal(
+                    receipt.total > 0 ? receipt.total.toFixed(currencyFractionDigits(scanCurrency)) : '',
+                );
+                setBillCurrency(scanCurrency);
                 setItems(receipt.lineItems);
+                setDroppedTax(receipt.droppedTax);
+                setMissingTax(receipt.missingTax);
+                applyTaxOnceRef.current = createTaxCorrectionApplier();
 
                 const itemCount = receipt.lineItems.filter((li) => li.kind === 'item').length;
                 Analytics.receiptScanned({ items: itemCount });
+                // A heuristic that moves real money needs a production signal.
+                // No amounts or merchant names leave the device.
+                if (receipt.droppedTax > 0 || receipt.missingTax > 0) {
+                    Analytics.receiptTaxHeuristic({
+                        direction: receipt.droppedTax > 0 ? 'dropped' : 'missing',
+                        currency: scanCurrency,
+                        items: itemCount,
+                    });
+                }
 
                 // Let the scan animation play its full transform→beam sequence even
                 // when OCR returns quickly (~1s), so it isn't cut short.
@@ -302,7 +329,11 @@ export default function ScanReceiptScreen() {
                 goNext();
             } catch (err) {
                 const msg = err instanceof Error ? err.message : String(err);
-                Alert.alert(translateUiString('Scan failed'), msg);
+                // lib/receiptScan.ts throws source-keyed English literals
+                // (RECEIPT_UNREADABLE_MSG and friends) precisely so they can be
+                // translated here; alerting err.message raw left seven locales
+                // of translation dead. Anything else falls through unchanged.
+                Alert.alert(translateUiString('Scan failed'), translateUiString(msg));
             } finally {
                 setScanning(false);
             }
@@ -333,7 +364,10 @@ export default function ScanReceiptScreen() {
 
     const addManualItem = useCallback(() => {
         const newItem: SplitLineItem = {
-            id: `manual-${Date.now()}`,
+            // makeLocalId, not `manual-${Date.now()}` — two taps inside the same
+            // millisecond produced two rows sharing one React key and one id,
+            // so editing or claiming either one hit both.
+            id: makeLocalId(),
             name: '',
             quantity: 1,
             unitPrice: 0,
@@ -342,6 +376,41 @@ export default function ScanReceiptScreen() {
         };
         setItems((prev) => [...prev, newItem]);
     }, []);
+
+    /**
+     * The escape hatch for both tax heuristics, in both directions.
+     *
+     * 'dropped': the scan judged a printed VAT line to be informational and left
+     * it off; the user is asserting the printed figure was really a SUBTOTAL, so
+     * the true total is subtotal + VAT and the Total field moves with the row.
+     * Without that move the new row would immediately show as unreconciled.
+     * 'missing': no tax was printed but the rows fall short of the total, so the
+     * total is already correct and only the row is added.
+     *
+     * The total is only rewritten when it currently parses to a real amount: the
+     * old code did `parseMoneyInput(statedTotal) || 0`, so tapping this while
+     * the field was cleared mid-retype recorded a £60 bill as £10 of VAT.
+     */
+    const applyTaxCorrection = useCallback(
+        (direction: 'dropped' | 'missing') => {
+            const amount = direction === 'dropped' ? droppedTax : missingTax;
+            const correction = applyTaxOnceRef.current({
+                parsedTotal: parseMoneyInput(statedTotal),
+                amount,
+                direction,
+                currency: billCurrency,
+            });
+            if (!correction) return;
+
+            setItems((prev) => [...prev, correction.row]);
+            if (correction.nextTotal !== null) setStatedTotal(correction.nextTotal);
+
+            setDroppedTax(0);
+            setMissingTax(0);
+            Analytics.receiptTaxCorrected({ direction, currency: billCurrency });
+        },
+        [billCurrency, droppedTax, missingTax, statedTotal],
+    );
 
     // ─── Participants step handlers ────────────────────────────────────────────
 
@@ -706,7 +775,7 @@ export default function ScanReceiptScreen() {
                     <ReceiptText size={64} color={C.emerald} style={{ marginBottom: 24 }} />
                     <Text style={styles.captureTitle}>{translateUiString('Scan a receipt')}</Text>
                     <Text style={styles.captureSubtitle}>
-                        {translateUiString("Take a photo or choose from your library — we'll read the items and split them for you. Long receipt? Add up to 5 photos and we'll read them as one bill.")}
+                        {translateUiString("Take a photo or choose from your library — we'll read the items and split them for you. Long receipt? Add up to 2 photos and we'll read them as one bill.")}
                     </Text>
 
                     {capturedUri && !scanning && (
@@ -792,6 +861,45 @@ export default function ScanReceiptScreen() {
                             </View>
                         </View>
 
+                        {/* Tax warnings — deliberately ABOVE the item list and
+                            styled as a warning, not a hint. On a 40-row till
+                            roll (exactly the receipt these exist for) anything
+                            below the rows is off-screen, and muted grey read as
+                            a disabled note rather than money the user may be
+                            about to mis-split. */}
+                        {droppedTax > 0 && (
+                            <View style={styles.taxWarning}>
+                                <Text style={styles.taxWarningText}>
+                                    {translateUiString('VAT looked already included in the prices, so it was not added on top.')}{' '}
+                                    {formatMoneyAnyCurrency(droppedTax, billCurrency)}
+                                </Text>
+                                <Pressable
+                                    onPress={() => applyTaxCorrection('dropped')}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={translateUiString('Add it back')}
+                                    hitSlop={8}
+                                >
+                                    <Text style={styles.taxWarningAction}>{translateUiString('Add it back')}</Text>
+                                </Pressable>
+                            </View>
+                        )}
+                        {missingTax > 0 && (
+                            <View style={styles.taxWarning}>
+                                <Text style={styles.taxWarningText}>
+                                    {translateUiString('The items add up to less than the total. The difference is probably tax.')}{' '}
+                                    {formatMoneyAnyCurrency(missingTax, billCurrency)}
+                                </Text>
+                                <Pressable
+                                    onPress={() => applyTaxCorrection('missing')}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={translateUiString('Add as tax')}
+                                    hitSlop={8}
+                                >
+                                    <Text style={styles.taxWarningAction}>{translateUiString('Add as tax')}</Text>
+                                </Pressable>
+                            </View>
+                        )}
+
                         {/* Line items */}
                         <Text style={[styles.label, { marginTop: 16 }]}>{translateUiString('Line items')}</Text>
                         {items.map((item) => (
@@ -820,7 +928,7 @@ export default function ScanReceiptScreen() {
                                         <Text style={styles.itemMetaSep}>{'×'}</Text>
                                         <TextInput
                                             style={styles.itemSmallInput}
-                                            value={item.unitPrice.toFixed(2)}
+                                            value={item.unitPrice.toFixed(billDigits)}
                                             onChangeText={(v) => {
                                                 const n = parseMoneyInput(v);
                                                 if (n !== null) updateItem(item.id, { unitPrice: n });
@@ -830,7 +938,7 @@ export default function ScanReceiptScreen() {
                                             keyboardType="decimal-pad"
                                         />
                                         <Text style={styles.itemTotal}>
-                                            {symbol}{item.lineTotal.toFixed(2)}
+                                            {symbol}{item.lineTotal.toFixed(billDigits)}
                                         </Text>
                                     </View>
                                 </View>
@@ -856,7 +964,7 @@ export default function ScanReceiptScreen() {
                             <View style={styles.reconcileBanner}>
                                 <Text style={styles.reconcileText}>
                                     {translateUiString('Unreconciled')}{' '}
-                                    {symbol}{Math.abs(reconcile.remainder).toFixed(2)}
+                                    {symbol}{Math.abs(reconcile.remainder).toFixed(billDigits)}
                                     {reconcile.remainder > 0
                                         ? ` — ${translateUiString('the total is higher than items; add a row if needed.')}`
                                         : ` — ${translateUiString('items exceed the stated total.')}`}
@@ -1061,7 +1169,7 @@ export default function ScanReceiptScreen() {
                                             {item.name}
                                         </Text>
                                         <Text style={styles.mineMeta}>
-                                            {symbol}{item.unitPrice.toFixed(2)}
+                                            {symbol}{item.unitPrice.toFixed(billDigits)}
                                             {item.quantity > 1 ? `  ·  ${remaining} ${translateUiString('left')}` : ''}
                                         </Text>
                                     </View>
@@ -1097,7 +1205,7 @@ export default function ScanReceiptScreen() {
                                     )}
 
                                     <Text style={styles.mineAmount}>
-                                        {symbol}{roundMoney(qty * item.unitPrice, billCurrency).toFixed(2)}
+                                        {symbol}{roundMoney(qty * item.unitPrice, billCurrency).toFixed(billDigits)}
                                     </Text>
                                 </Pressable>
                             );
@@ -1109,7 +1217,7 @@ export default function ScanReceiptScreen() {
                             <View style={styles.totalRow}>
                                 <Text style={styles.totalName}>{translateUiString('Your items')}</Text>
                                 <Text style={styles.totalAmount}>
-                                    {symbol}{mineSubtotal.toFixed(2)}
+                                    {symbol}{mineSubtotal.toFixed(billDigits)}
                                 </Text>
                             </View>
                         </View>
@@ -1148,7 +1256,7 @@ export default function ScanReceiptScreen() {
                             <SplitSquareHorizontal size={16} color={C.amber} />
                             <Text style={styles.unassignedText}>
                                 {translateUiString('Unassigned')}{' '}
-                                {symbol}{splitResult.unclaimedAmount.toFixed(2)}
+                                {symbol}{splitResult.unclaimedAmount.toFixed(billDigits)}
                             </Text>
                         </View>
                     )}
@@ -1164,7 +1272,7 @@ export default function ScanReceiptScreen() {
                                         {item.name}
                                     </Text>
                                     <Text style={styles.claimItemPrice}>
-                                        {symbol}{item.lineTotal.toFixed(2)}
+                                        {symbol}{item.lineTotal.toFixed(billDigits)}
                                         {item.quantity > 1 ? ` (×${item.quantity})` : ''}
                                     </Text>
                                 </View>
@@ -1248,7 +1356,7 @@ export default function ScanReceiptScreen() {
                                                     </Pressable>
                                                 </View>
                                                 <Text style={styles.claimAmount}>
-                                                    {symbol}{roundMoney(myQty * item.unitPrice, billCurrency).toFixed(2)}
+                                                    {symbol}{roundMoney(myQty * item.unitPrice, billCurrency).toFixed(billDigits)}
                                                 </Text>
                                             </View>
                                         );
@@ -1276,7 +1384,7 @@ export default function ScanReceiptScreen() {
                                             {p.name}
                                         </Text>
                                         <Text style={styles.totalAmount}>
-                                            {symbol}{pt.total.toFixed(2)}
+                                            {symbol}{pt.total.toFixed(billDigits)}
                                         </Text>
                                     </View>
                                 );
@@ -1295,7 +1403,7 @@ export default function ScanReceiptScreen() {
                 <ScrollView contentContainerStyle={styles.body}>
                     <Text style={styles.stepHeading}>{translateUiString('Confirm split')}</Text>
                     <Text style={styles.stepSubheading}>
-                        {merchant || translateUiString('Receipt')} · {symbol}{statedTotalNum.toFixed(2)}
+                        {merchant || translateUiString('Receipt')} · {symbol}{statedTotalNum.toFixed(billDigits)}
                     </Text>
 
                     {splitResult.participantTotals
@@ -1311,13 +1419,13 @@ export default function ScanReceiptScreen() {
                                     <View style={{ flex: 1 }}>
                                         <Text style={styles.confirmName}>{p.name}</Text>
                                         <Text style={styles.confirmSub}>
-                                            {translateUiString('Items')} {symbol}{pt.itemsSubtotal.toFixed(2)}
-                                            {pt.taxShare > 0 ? ` + ${translateUiString('tax')} ${symbol}${pt.taxShare.toFixed(2)}` : ''}
-                                            {pt.serviceShare > 0 ? ` + ${translateUiString('service')} ${symbol}${pt.serviceShare.toFixed(2)}` : ''}
-                                            {pt.discountShare > 0 ? ` − ${translateUiString('discount')} ${symbol}${pt.discountShare.toFixed(2)}` : ''}
+                                            {translateUiString('Items')} {symbol}{pt.itemsSubtotal.toFixed(billDigits)}
+                                            {pt.taxShare > 0 ? ` + ${translateUiString('tax')} ${symbol}${pt.taxShare.toFixed(billDigits)}` : ''}
+                                            {pt.serviceShare > 0 ? ` + ${translateUiString('service')} ${symbol}${pt.serviceShare.toFixed(billDigits)}` : ''}
+                                            {pt.discountShare > 0 ? ` − ${translateUiString('discount')} ${symbol}${pt.discountShare.toFixed(billDigits)}` : ''}
                                         </Text>
                                     </View>
-                                    <Text style={styles.confirmAmount}>{symbol}{pt.total.toFixed(2)}</Text>
+                                    <Text style={styles.confirmAmount}>{symbol}{pt.total.toFixed(billDigits)}</Text>
                                     {p.isSelf && (
                                         <View style={styles.youPill}>
                                             <Text style={styles.youPillText}>{translateUiString('You')}</Text>
@@ -1330,7 +1438,7 @@ export default function ScanReceiptScreen() {
                     {splitResult.unclaimedAmount > 0 && (
                         <View style={styles.unassignedChip}>
                             <Text style={styles.unassignedText}>
-                                {symbol}{splitResult.unclaimedAmount.toFixed(2)} {translateUiString('unassigned — not included in the bill')}
+                                {symbol}{splitResult.unclaimedAmount.toFixed(billDigits)} {translateUiString('unassigned — not included in the bill')}
                             </Text>
                         </View>
                     )}
@@ -1591,6 +1699,19 @@ const styles = StyleSheet.create({
         borderColor: C.rose,
     },
     reconcileText: { color: C.rose, fontSize: 13, lineHeight: 18 },
+    // Amber, matching the reconcile banner's weight: this is money that may be
+    // mis-split, not a passive hint.
+    taxWarning: {
+        marginTop: 16,
+        backgroundColor: 'rgba(245,158,11,0.10)',
+        borderRadius: 10,
+        padding: 12,
+        borderWidth: 1,
+        borderColor: 'rgba(245,158,11,0.45)',
+        gap: 6,
+    },
+    taxWarningText: { color: C.amber, fontSize: 13, lineHeight: 18 },
+    taxWarningAction: { color: C.amber, fontSize: 13, fontWeight: '700', textDecorationLine: 'underline' },
     nextBtn: {
         flexDirection: 'row',
         alignItems: 'center',
