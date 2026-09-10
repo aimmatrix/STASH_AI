@@ -690,6 +690,7 @@ export default function Profile() {
                 <Card>
                     <Row label="Connected accounts" onPress={() => router.push('/connected-accounts')} />
                     {isFeatureInNav('splitBill') ? <Row label="Split bills" onPress={() => router.push('/split-bill')} /> : null}
+                    <Row label="How people pay you" onPress={() => router.push('/payment-methods' as any)} />
                     <Row label="Bills & obligations" onPress={() => router.push('/obligations')} />
                     <Row label="Debts & overdraft" onPress={() => router.push('/debts' as any)} testID="profile-row-debts" />
                     <Row label="Categorisation rules" onPress={() => router.push('/transaction-rules')} />

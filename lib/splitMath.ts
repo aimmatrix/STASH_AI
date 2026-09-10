@@ -46,7 +46,14 @@ export interface ParticipantTotal {
 
 export interface SplitResult {
     participantTotals: ParticipantTotal[];
+    /** Value of the unclaimed ITEM quantities only — no tax/service/discount. */
     unclaimedAmount: number;
+    /**
+     * Everything the organizer covers for the unclaimed items: their item value
+     * PLUS their pro-rata slice of tax/service/discount.
+     * = round2(unclaimedAmount + extras × (1 − claimedFrac)); 0 when itemsTotal is 0.
+     */
+    unclaimedTotal: number;
     billTotal: number;
     itemsTotal: number;
     reconciled: boolean;
@@ -135,12 +142,36 @@ export function remainingQtyForItem(item: SplitLineItem, claims: SplitClaim[]): 
 /**
  * Computes each participant's share of the bill given their item claims.
  *
+ * PRO-RATA BASIS — a participant's share of tax/service/discount is their own
+ * claimed item value over the WHOLE receipt's item value (`itemsTotal`), NOT
+ * over the value claimed so far. Participants pay as soon as they claim, before
+ * anyone else has claimed, so a person's total must never move when someone
+ * else claims later. Unclaimed items AND their proportional slice of
+ * tax/service/discount stay with the organizer (see `unclaimedTotal`).
+ *
  * Algorithm:
  * 1. Compute each participant's itemsSubtotal from their claims on 'item' rows.
- * 2. Compute their pro-rata share of tax/service/discount based on fraction of
- *    total claimed item value (guard divide-by-zero → shares = 0).
- * 3. Reconciliation: after rounding, assign any leftover penny to the organizer
- *    so that Σ participantTotals.total + unclaimedAmount === billTotal EXACTLY.
+ * 2. frac = itemsSubtotal / itemsTotal (guard divide-by-zero → shares = 0);
+ *    taxShare / serviceShare / discountShare = that total × frac.
+ * 3. Reconciliation: after rounding, assign the leftover minor unit to the
+ *    organizer so Σ participantTotals.total lands on `claimedTarget` EXACTLY.
+ *
+ * INVARIANTS (locked by __tests__/splitMath.test.ts):
+ * - Σ participantTotals.total === claimedTarget EXACTLY, where
+ *   · every item claimed → claimedTarget = billTotal, so
+ *     Σ totals + unclaimedTotal === billTotal EXACTLY (unclaimedTotal is 0, and
+ *     the organizer still absorbs any stated-total discrepancy + the residue);
+ *   · partially claimed  → claimedTarget = round2(claimedItemsValue +
+ *     extras × claimedFrac), and
+ *     Σ totals + unclaimedTotal === round2(itemsTotal + tax + service −
+ *     discount) EXACTLY — the receipt's COMPUTED total, which equals billTotal
+ *     precisely when `reconciled`. A stated-total discrepancy is deliberately
+ *     NOT loaded onto whoever happened to claim first;
+ *   · nothing claimed    → every total is 0 and unclaimedTotal is that same
+ *     computed total.
+ * - A participant's own total depends only on their own claims and itemsTotal,
+ *   so it never changes when someone else claims. (The organizer's can, since
+ *   it carries the rounding residue.)
  */
 export function computeSplit(
     items: SplitLineItem[],
@@ -195,16 +226,34 @@ export function computeSplit(
     // unclaimedAmount = value of unclaimed item quantities (≥ 0)
     const unclaimedAmount = round2(Math.max(0, itemsTotal - claimedItemsValue), currency);
 
+    // extras = the non-item money on the receipt, divided between the claimed
+    // and unclaimed halves in proportion to item value. claimedFrac is clamped
+    // to 1 so an over-claim can't hand the organizer a negative unclaimedTotal.
+    // extrasUnclaimed is the EXACT complement of extrasClaimed rather than a
+    // second (1 − claimedFrac) computation: recomputing can double-round a
+    // half-minor-unit and invent or lose a penny, breaking the invariant.
+    const extras = round2(taxTotal + serviceTotal - discountTotal, currency);
+    const claimedFrac = itemsTotal > 0 ? Math.min(1, claimedItemsValue / itemsTotal) : 0;
+    const extrasClaimed = round2(extras * claimedFrac, currency);
+    const extrasUnclaimed = round2(extras - extrasClaimed, currency);
+
+    // unclaimedTotal = the whole amount the organizer covers for unclaimed
+    // items: their item value + their pro-rata slice of tax/service/discount.
+    const unclaimedTotal = itemsTotal > 0 ? round2(unclaimedAmount + extrasUnclaimed, currency) : 0;
+
     // billTotal
     const billTotal =
         statedTotal !== undefined
             ? statedTotal
             : round2(itemsTotal + taxTotal + serviceTotal - discountTotal, currency);
 
-    // Build participant totals with pro-rata shares
+    // Build participant totals with pro-rata shares.
+    // Basis is the WHOLE receipt's item value, never claimedItemsValue: a
+    // participant pays right after claiming, so their number must not move when
+    // someone else claims later.
     const participantTotals: ParticipantTotal[] = participants.map((p) => {
         const itemsSubtotal = subtotals.get(p.id) ?? 0;
-        const frac = claimedItemsValue > 0 ? itemsSubtotal / claimedItemsValue : 0;
+        const frac = itemsTotal > 0 ? itemsSubtotal / itemsTotal : 0;
         const taxShare = round2(taxTotal * frac, currency);
         const serviceShare = round2(serviceTotal * frac, currency);
         const discountShare = round2(discountTotal * frac, currency);
@@ -213,17 +262,25 @@ export function computeSplit(
     });
 
     // ── Rounding reconciliation ──────────────────────────────────────────────
-    // When there are claims, the claimed portion of the bill (billTotal −
-    // unclaimedAmount) must be distributed across participants exactly. Rounding
-    // can leave a residue of ±0.01. Assign the diff to the organizer so:
-    //   Σ participantTotals.total + unclaimedAmount === billTotal EXACTLY.
+    // The claimed side of the receipt is claimedItemsValue plus its pro-rata
+    // slice of the extras. Rounding the per-participant shares can leave a
+    // residue of one minor unit; assign it to the organizer so Σ totals lands on
+    // claimedTarget EXACTLY.
     //
-    // Only apply when claimedItemsValue > 0 (i.e. somebody actually claimed
-    // something). If no one claimed anything, all participant totals stay 0 and
-    // the unclaimedAmount represents the item value only — the caller handles
-    // the unclaimed tax/service/discount as part of the unreconciled remainder.
+    // · Fully claimed (unclaimedAmount === 0) → claimedTarget is billTotal, so
+    //   the organizer also absorbs any stated-total discrepancy, as before.
+    // · Partially claimed → claimedTarget covers ONLY the claimed items + their
+    //   extras. The rest stays with the organizer as unclaimedTotal, and a
+    //   stated-total discrepancy is left unallocated rather than loaded onto
+    //   whoever happened to claim first (their total must not depend on others).
+    // · Nothing claimed → every total stays 0 and diff is 0.
     const assignedSum = participantTotals.reduce((s, pt) => s + pt.total, 0);
-    const claimedTarget = claimedItemsValue > 0 ? round2(billTotal - unclaimedAmount, currency) : 0;
+    const claimedTarget =
+        claimedItemsValue <= 0
+            ? 0
+            : unclaimedAmount === 0
+              ? billTotal
+              : round2(claimedItemsValue + extrasClaimed, currency);
     const diff = claimedItemsValue > 0 ? round2(claimedTarget - assignedSum, currency) : 0;
 
     if (diff !== 0) {
@@ -247,6 +304,7 @@ export function computeSplit(
     return {
         participantTotals,
         unclaimedAmount,
+        unclaimedTotal,
         billTotal,
         itemsTotal,
         reconciled,

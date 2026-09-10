@@ -1,10 +1,11 @@
 // supabase/functions/notify-friend-request/index.ts
 //
-// Notifies the recipient of a friend_requests row — push first, email only if
-// push did not land. Called by the client immediately after
-// `send_friend_request` returns ok. Idempotent for a given request_id: only
-// notifies if the row is still `pending` and the caller is the sender, and the
-// email arm dedupes on the request id as well.
+// Notifies the recipient of a friend_requests row on BOTH channels — push and
+// email — regardless of whether the push landed. Called by the client
+// immediately after `send_friend_request` returns ok. Idempotent for a given
+// request_id: only notifies if the row is still `pending` and the caller is the
+// sender, and the email arm dedupes on the request id (once: true) so a retry
+// never sends twice.
 
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { AuthError, authErrorResponse, requireAuthenticatedUser } from '../_shared/auth.ts';
@@ -39,9 +40,8 @@ interface NotifyPayload {
 
 /**
  * Sends the friend-request notification by email. Returns why it did not send
- * rather than throwing: this is a best-effort second channel, and a mail
- * failure must never turn a successful friend request into a 500 for the
- * sender's client.
+ * rather than throwing: this is a best-effort channel, and a mail failure must
+ * never turn a successful friend request into a 500 for the sender's client.
  *
  * Classed 'transactional' — a named human asked to connect with this specific
  * account, which is service correspondence, not a campaign, and it carries no
@@ -90,7 +90,11 @@ async function emailFriendRequest(
                 'Friends can share goals, split bills and run savings challenges together — and see nothing about your balances or transactions unless you choose to share them.',
             ],
             cta: 'Open Stash to accept',
-            ctaUrl: 'https://stashai.co.uk',
+            // /add-friend is a real route: it is in the AASA paths and the
+            // marketing site rewrites it to invite-friend.html, so an
+            // installed app opens directly and everyone else gets a landing
+            // page instead of the generic homepage.
+            ctaUrl: 'https://stashai.co.uk/add-friend',
             // Keyed on the request id: a retry from the client, or a second
             // call for the same request, must not send a second email.
             touchKey: `friend_request:${requestId}`,
@@ -165,16 +169,15 @@ Deno.serve(async (req: Request) => {
             }
         }
 
-        // Email fallback — ONLY when push did not land. A recipient with a live
-        // device already has the notification; mailing them as well is two
-        // pings for one event. This covers the case that actually loses the
-        // request: someone who has drifted away from the app, has no token or
-        // only dead ones, and would otherwise never learn a friend asked.
-        const emailed = sentCount === 0
-            ? await emailFriendRequest(serviceClient, request.recipient_id, senderName, request.id)
-            : 'skipped_push_delivered';
+        // Email ALWAYS, not just when push missed. A friend request is the one
+        // notification a recipient has to act on for the other person to get
+        // anything, and a push that lands on a locked phone is routinely swiped
+        // away unseen. The opt-out check, the `once`/touchKey dedupe and the
+        // suppression list inside sendRawProductEmail are what keep this from
+        // becoming noise — not the push outcome.
+        const emailed = await emailFriendRequest(serviceClient, request.recipient_id, senderName, request.id);
 
-        console.log('[notify-friend-request] delivery', { sent: sentCount, email: emailed });
+        console.log('[notify-friend-request] delivery', { sent: sentCount, email: emailed, emailAlways: true });
         return json({ sent: sentCount }, 200, req);
     } catch (err) {
         if (err instanceof AuthError) return authErrorResponse(err, getCorsHeaders(req));

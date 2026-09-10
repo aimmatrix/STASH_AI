@@ -31,6 +31,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
 import { TextInput } from '../../components/TextInput';
+import PayMeCard from '../../components/PayMeCard';
 import { useAuth } from '../../context/AuthContext';
 import { useCurrency } from '../../context/CurrencyContext';
 import { useProStatus } from '../../context/ProStatusContext';
@@ -409,6 +410,8 @@ export default function SplitBillsHubScreen() {
                 </View>
                 <ChevronRight size={16} color={C.emerald} />
             </Pressable>
+
+            <PayMeCard variant="row" />
 
             <View style={styles.joinRow}>
                 <Text style={styles.joinLabel}>Have an invite code?</Text>

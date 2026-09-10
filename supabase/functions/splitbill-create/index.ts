@@ -25,6 +25,10 @@
 //     claimedQty: number;
 //     claimedAmount: number;
 //   }>,
+//   // NOTE: claims are accepted in BOTH claim modes. On claimMode:'self' the
+//   // organizer sends their OWN picks here (made on the "what did you have"
+//   // step) and they must all name the is_self participant — see the
+//   // self-claim guard in the claims validation below.
 // }
 // Returns: { billId, inviteCode }
 
@@ -248,6 +252,8 @@ Deno.serve(async (req: Request) => {
 
         if (hasClaims) {
             const lineItemRefSet = new Set((lineItems ?? []).map((li) => li.ref));
+            const quantityByRef = new Map((lineItems ?? []).map((li) => [li.ref, Number(li.quantity)]));
+            const claimedByRef = new Map<number, number>();
             const participantNameSet = new Set(participants.map((p) => p.contactName.trim()));
             for (const c of claims!) {
                 if (!Number.isFinite(c.lineItemRef) || !lineItemRefSet.has(c.lineItemRef)) {
@@ -261,6 +267,45 @@ Deno.serve(async (req: Request) => {
                 }
                 if (!Number.isFinite(c.claimedAmount) || c.claimedAmount < 0) {
                     return jsonError(400, 'claimedAmount must be a non-negative finite number.', 'validation_failed', cors);
+                }
+                // Aggregate cap per line: the organizer's mine-step picks ride
+                // along at creation, and nothing downstream re-checks them —
+                // over-claiming here would zero out `remaining` for everyone else
+                // and inflate the tax share past the tax line itself.
+                const running = (claimedByRef.get(c.lineItemRef) ?? 0) + c.claimedQty;
+                claimedByRef.set(c.lineItemRef, running);
+                const lineQty = quantityByRef.get(c.lineItemRef) ?? 0;
+                if (running > lineQty + 1e-9) {
+                    return jsonError(400, `Claims for lineItemRef ${c.lineItemRef} exceed its quantity (${lineQty}).`, 'validation_failed', cors);
+                }
+            }
+
+            // Self-claim bills: every OTHER participant picks their own items later
+            // via splitbill-self-claim (which caps each pick at what is left and
+            // prices it server-side). The only claims that may ride along at
+            // creation are the organizer's own, on their is_self slot — anything
+            // else would let the creator pre-assign items to someone who has not
+            // agreed to them.
+            if (isSelfClaim) {
+                const selfSlots = participants.filter((p) => p.isSelf === true);
+                if (selfSlots.length !== 1) {
+                    return jsonError(
+                        400,
+                        'Self-claim bills need exactly one is_self participant to attach claims to.',
+                        'validation_failed',
+                        cors,
+                    );
+                }
+                const selfName = selfSlots[0].contactName.trim();
+                for (const c of claims!) {
+                    if (c.participantName.trim() !== selfName) {
+                        return jsonError(
+                            400,
+                            'On a self-claim bill only the organizer can send claims at creation — everyone else claims their own items.',
+                            'validation_failed',
+                            cors,
+                        );
+                    }
                 }
             }
         }

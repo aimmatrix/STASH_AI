@@ -26,6 +26,8 @@ const C = { bg: '#111827', surface: '#1F2937', border: '#374151', text: '#F9FAFB
 export interface SettleMethod {
     id: string; kind: SettleRail; label: string; handle: string | null;
     bankCountry: string | null; bankFields: Partial<Record<BankFieldKey, string>> | null; currencyCode: string | null;
+    /** The creditor's preferred rail. Sorted first and badged "Preferred". */
+    isDefault?: boolean;
 }
 const RAIL_META: Record<Exclude<SettleRail, 'bank'>, { cta: string }> = {
     paypal: { cta: 'Pay with PayPal' }, monzo: { cta: 'Pay with Monzo' }, revolut: { cta: 'Pay with Revolut' },
@@ -51,6 +53,12 @@ interface Props {
     /** Set false to hide the amount field entirely (forces a full settle). */
     allowPartial?: boolean;
     /**
+     * Who the money is going to. When present the sheet says "Pay Alex £24.50"
+     * instead of a bare figure — a name makes the transfer concrete and stops
+     * the debtor paying the wrong person out of a payments app.
+     */
+    creditorName?: string;
+    /**
      * `amountLocal` is what the user chose to pay, in `currency`. It is
      * undefined when they're settling the whole remainder, which keeps the
      * legacy full-settle call shape intact.
@@ -66,7 +74,7 @@ interface Props {
 
 export const SettleUpSheet = forwardRef<SettleUpSheetRef, Props>(function SettleUpSheet(
     { methods, amount, currency, billCurrency, fxRateLocked, reference, totalOwed, alreadyPaid,
-      allowPartial = true, onPaid, onPickProof, submitting }, ref) {
+      allowPartial = true, creditorName, onPaid, onPickProof, submitting }, ref) {
     const sheetRef = useRef<BottomSheet>(null);
     const [chosenRail, setChosenRail] = useState<SettleRail | null>(null);
     const [proof, setProof] = useState<{ uri: string; mime: string } | null>(null);
@@ -171,15 +179,30 @@ export const SettleUpSheet = forwardRef<SettleUpSheetRef, Props>(function Settle
         onPaid(chosenRail ?? 'bank', proof ?? undefined, isPartial ? payNow : undefined);
     }, [chosenRail, proof, onPaid, amountInvalid, isPartial, payNow]);
 
-    const linkMethods = methods.filter((m) => m.kind !== 'bank') as (SettleMethod & { kind: Exclude<SettleRail, 'bank'> })[];
-    const bankMethods = methods.filter((m) => m.kind === 'bank');
+    // Preferred rail first. The creditor's default is the one most likely to
+    // land, so it shouldn't sit under three others the debtor has to read past.
+    // Array.sort is stable, so everything else keeps the server's order.
+    const linkMethods = ([...methods].filter((m) => m.kind !== 'bank') as (SettleMethod & { kind: Exclude<SettleRail, 'bank'> })[])
+        .sort((a, b) => Number(!!b.isDefault) - Number(!!a.isDefault));
+    const bankMethods = [...methods].filter((m) => m.kind === 'bank')
+        .sort((a, b) => Number(!!b.isDefault) - Number(!!a.isDefault));
 
     return (
         <BottomSheet ref={sheetRef} index={-1} snapPoints={snapPoints} enablePanDownToClose
             backdropComponent={renderBackdrop} handleIndicatorStyle={{ backgroundColor: '#4B5563' }} backgroundStyle={{ backgroundColor: C.bg }}>
             <BottomSheetScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
                 <Text style={styles.title}>{translateUiString('Settle up')}</Text>
-                <Text style={styles.amount} translate={false}>{formatSplitAmount(payNow, currency)}</Text>
+                {/* The name sits inline with the figure, so the amount goes
+                    through formatSplitAmountIsolated — an un-isolated
+                    symbol+number next to Arabic text reads backwards. */}
+                <Text style={[styles.amount, !!creditorName && styles.amountWithName]} translate={false}>
+                    {creditorName
+                        ? fillTokens(translateUiString('Pay {name} {amount}'), {
+                            '{name}': creditorName,
+                            '{amount}': formatSplitAmountIsolated(payNow, currency),
+                        })
+                        : formatSplitAmount(payNow, currency)}
+                </Text>
                 {/* Every figure below sits inline with words, so each one goes
                     through formatSplitAmountIsolated — an un-isolated symbol+
                     number next to Arabic text reorders and reads backwards. */}
@@ -261,11 +284,24 @@ export const SettleUpSheet = forwardRef<SettleUpSheetRef, Props>(function Settle
                 {railWarning ? <Text style={styles.warning}>{railWarning}</Text> : null}
                 {equivalentNote ? <Text style={styles.equivNote} translate={false}>{equivalentNote}</Text> : null}
                 {linkMethods.map((m) => (
-                    <Pressable key={m.id} onPress={() => openRail(m)} style={({ pressed }) => [styles.methodWrap, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel={RAIL_META[m.kind].cta}>
+                    <Pressable
+                        key={m.id}
+                        onPress={() => openRail(m)}
+                        style={({ pressed }) => [styles.methodWrap, pressed && styles.pressed]}
+                        accessibilityRole="button"
+                        accessibilityLabel={m.isDefault ? `${RAIL_META[m.kind].cta} · ${translateUiString('Preferred')}` : RAIL_META[m.kind].cta}
+                    >
                         <View style={styles.method}>
                             <ExternalLink size={18} color={C.emerald} />
                             <View style={{ flex: 1 }}>
-                                <Text style={styles.methodName}>{RAIL_META[m.kind].cta}</Text>
+                                <View style={styles.methodNameRow}>
+                                    <Text style={styles.methodName}>{RAIL_META[m.kind].cta}</Text>
+                                    {m.isDefault && (
+                                        <View style={styles.preferredPill}>
+                                            <Text style={styles.preferredPillText}>{translateUiString('Preferred')}</Text>
+                                        </View>
+                                    )}
+                                </View>
                                 <Text style={styles.methodSub} translate={false}>{m.label}{m.currencyCode ? ` · ${m.currencyCode}` : ''}</Text>
                             </View>
                         </View>
@@ -276,6 +312,11 @@ export const SettleUpSheet = forwardRef<SettleUpSheetRef, Props>(function Settle
                         <View style={styles.bankHeader}>
                             <Banknote size={18} color={C.emerald} />
                             <Text style={styles.methodName} translate={false}>Bank transfer{m.label ? ` · ${m.label}` : ''}</Text>
+                            {m.isDefault && (
+                                <View style={styles.preferredPill}>
+                                    <Text style={styles.preferredPillText}>{translateUiString('Preferred')}</Text>
+                                </View>
+                            )}
                         </View>
                         {bankFieldsForCountry(m.bankCountry).map((spec) => {
                             const val = m.bankFields?.[spec.key] ?? '';
@@ -330,6 +371,9 @@ const styles = StyleSheet.create({
     body: { paddingHorizontal: 20, paddingTop: 4, paddingBottom: 28 },
     title: { fontSize: 13, color: C.muted, textTransform: 'uppercase', letterSpacing: 0.5, fontWeight: '600' },
     amount: { fontSize: 32, color: C.text, fontWeight: '800', marginTop: 2, marginBottom: 14 },
+    // "Pay Alex Carter £24.50" is a sentence, not a figure — it needs room to
+    // sit on one or two lines without the 32px figure size forcing a wrap.
+    amountWithName: { fontSize: 24, lineHeight: 30 },
     refRow: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: C.surface, borderRadius: 12, padding: 14, borderWidth: 1, borderColor: C.border, marginBottom: 14 },
     refLabel: { fontSize: 11, color: C.muted },
     refValue: { fontSize: 16, color: C.text, fontWeight: '700', letterSpacing: 1, marginTop: 2 },
@@ -351,6 +395,9 @@ const styles = StyleSheet.create({
     methodWrap: { marginBottom: 10 },
     method: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: C.surface, borderRadius: 12, padding: 14, borderWidth: 1, borderColor: C.border },
     methodName: { fontSize: 15, color: C.text, fontWeight: '600' },
+    methodNameRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+    preferredPill: { borderWidth: 1, borderColor: C.emerald, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 1 },
+    preferredPillText: { color: C.emerald, fontSize: 10, fontWeight: '700', letterSpacing: 0.3 },
     methodSub: { fontSize: 12, color: C.muted, marginTop: 2 },
     bankCard: { backgroundColor: C.surface, borderRadius: 12, padding: 14, borderWidth: 1, borderColor: C.border, marginBottom: 10, gap: 2 },
     bankHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 6 },

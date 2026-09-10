@@ -387,19 +387,38 @@ export interface SplitBillItem {
  * owns an existing accepted slot (`participantId`) or self-adds as a new
  * participant (`addMeAsNew`). `claimedQty: 0` rows un-claim that item. The
  * server computes the owed amount from unit_price — the client never sends money
- * figures. Returns the resolved participant id + bill id.
+ * figures. Returns the resolved participant id + bill id, plus the caller's
+ * provisional share (written server-side so they can pay straight away):
+ * `amountOwed` in the BILL currency and `amountOwedLocal` in `currencyCode`,
+ * the participant's own locked currency. A 409 means someone else already took
+ * the units they picked — its `message` is written to be shown verbatim.
  */
 export async function submitSelfClaim(input: {
     inviteCode: string;
     participantId?: string;
     addMeAsNew?: { contactName: string };
-    claims: Array<{ lineItemId: string; claimedQty: number }>;
-}): Promise<{ participantId: string; billId: string }> {
-    const res = await invoke<{ participantId: string; billId: string }>(
-        'splitbill-self-claim',
-        input,
-    );
-    return { participantId: res.participantId, billId: res.billId };
+    claims: { lineItemId: string; claimedQty: number }[];
+}): Promise<{
+    participantId: string;
+    billId: string;
+    amountOwed: number;
+    amountOwedLocal: number;
+    currencyCode: string;
+}> {
+    const res = await invoke<{
+        participantId: string;
+        billId: string;
+        amountOwed?: number;
+        amountOwedLocal?: number;
+        currencyCode?: string;
+    }>('splitbill-self-claim', input);
+    return {
+        participantId: res.participantId,
+        billId: res.billId,
+        amountOwed: Number(res.amountOwed ?? 0),
+        amountOwedLocal: Number(res.amountOwedLocal ?? 0),
+        currencyCode: String(res.currencyCode ?? ''),
+    };
 }
 
 /**
@@ -409,12 +428,17 @@ export async function submitSelfClaim(input: {
  */
 export async function finalizeSplitBill(
     billId: string,
-): Promise<{ ok: boolean; unclaimedAmount: number }> {
-    const res = await invoke<{ ok: boolean; unclaimedAmount: number }>(
+): Promise<{ ok: boolean; unclaimedAmount: number; unclaimedTotal: number }> {
+    const res = await invoke<{ ok: boolean; unclaimedAmount: number; unclaimedTotal?: number }>(
         'splitbill-finalize',
         { billId },
     );
-    return { ok: res.ok, unclaimedAmount: res.unclaimedAmount };
+    return {
+        ok: res.ok,
+        unclaimedAmount: res.unclaimedAmount,
+        // Older deploys omit unclaimedTotal; fall back to the item-only figure.
+        unclaimedTotal: typeof res.unclaimedTotal === 'number' ? res.unclaimedTotal : res.unclaimedAmount,
+    };
 }
 
 /**

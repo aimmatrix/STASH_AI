@@ -150,6 +150,9 @@ type NotificationData =
   | { type: 'goal_payout'; request_id: string; goal_id: string }
   | { type: 'goal_payout_cancelled'; request_id: string; goal_id: string }
   | { type: 'goal_invite'; invite_id: string; goal_id: string }
+  // Sent by notify-split-bill-invite. `invite_code` is the bill's join code —
+  // optional because pushes queued by older function versions omitted it.
+  | { type: 'split_bill_invite'; bill_id: string; invite_code?: string }
   | { type: 'friend_request'; request_id: string }
   | { type: 'friend_accepted'; request_id: string }
   | { type: 'goal_chat_message'; goal_id: string }
@@ -295,6 +298,23 @@ function handleTypedNotificationTap(data: unknown): void {
     // card's own fetch-then-filter logic silently no-ops when the invite is
     // no longer pending instead of navigating to a broken state.
     presentGoalInviteCard((data as { invite_id: string }).invite_id);
+    return;
+  }
+  if (data.type === 'split_bill_invite') {
+    // Prefer the join route: a freshly invited participant still has to
+    // accept or decline, and /split-bill/<id> has no accept affordance —
+    // /join-split/<code> is the screen that owns that decision. Fall back to
+    // the bill detail screen for pushes sent before invite_code was included.
+    const d = data as { bill_id?: unknown; invite_code?: unknown };
+    const code = typeof d.invite_code === 'string' ? d.invite_code.trim() : '';
+    const billId = typeof d.bill_id === 'string' ? d.bill_id.trim() : '';
+    if (code) {
+      const safe = encodeURIComponent(code);
+      pushRoute(`/join-split/${safe}` as Href, `stashai:///join-split/${safe}`);
+    } else if (billId) {
+      const safe = encodeURIComponent(billId);
+      pushRoute(`/split-bill/${safe}` as Href, `stashai:///split-bill/${safe}`);
+    }
     return;
   }
   if (data.type === 'goal_chat_message' && typeof (data as { goal_id?: unknown }).goal_id === 'string') {

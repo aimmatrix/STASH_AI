@@ -79,7 +79,17 @@ async function markIdsSeen(key: string, ids: string[]): Promise<void> {
 }
 
 type BannerContent =
-    | { kind: 'split'; count: number; firstSenderLabel: string; firstBillTitle: string; firstBillId: string }
+    | {
+        kind: 'split';
+        count: number;
+        firstSenderLabel: string;
+        firstBillTitle: string;
+        firstBillId: string;
+        // Join code for the bill, when the joined row exposed one. Tapping
+        // routes to /join-split/<code> so the invite can actually be
+        // accepted; without it we fall back to the read-only detail screen.
+        firstBillInviteCode: string | null;
+    }
     | { kind: 'family'; count: number; firstSenderName: string };
 
 export function InvitesBanner() {
@@ -116,7 +126,7 @@ export function InvitesBanner() {
                 fetchPendingFamilyLinks().catch(() => []),
                 supabase
                     .from('split_bill_participants')
-                    .select('split_bill_id, status, split_bills:split_bill_id(id, title, creator_id, status)')
+                    .select('split_bill_id, status, split_bills:split_bill_id(id, title, creator_id, status, invite_code)')
                     .eq('user_id', user.id)
                     .eq('status', 'pending')
                     .order('created_at', { ascending: false })
@@ -164,22 +174,39 @@ export function InvitesBanner() {
                 // PostgREST returns the related row as either an object or an
                 // array depending on the join shape — normalise and keep only
                 // open bills I didn't create.
+                type JoinedBill = {
+                    id: string;
+                    title: string;
+                    creator_id: string;
+                    status: string;
+                    invite_code: string | null;
+                };
                 type Joined = {
                     split_bill_id: string;
-                    split_bills:
-                        | { id: string; title: string; creator_id: string; status: string }
-                        | { id: string; title: string; creator_id: string; status: string }[]
-                        | null;
+                    split_bills: JoinedBill | JoinedBill[] | null;
+                };
+                type SplitRow = {
+                    bill_id: string;
+                    title: string;
+                    creator_id: string;
+                    status: string;
+                    invite_code: string | null;
                 };
                 const normalised = (parts as unknown as Joined[])
                     .map((p) => {
                         const bill = Array.isArray(p.split_bills) ? p.split_bills[0] : p.split_bills;
                         return bill
-                            ? { bill_id: bill.id, title: bill.title, creator_id: bill.creator_id, status: bill.status }
+                            ? {
+                                bill_id: bill.id,
+                                title: bill.title,
+                                creator_id: bill.creator_id,
+                                status: bill.status,
+                                invite_code: bill.invite_code ?? null,
+                            }
                             : null;
                     })
                     .filter(
-                        (row): row is { bill_id: string; title: string; creator_id: string; status: string } =>
+                        (row): row is SplitRow =>
                             !!row && row.creator_id !== user.id && row.status === 'open',
                     );
 
@@ -207,6 +234,7 @@ export function InvitesBanner() {
                         firstSenderLabel: senderLabel,
                         firstBillTitle: first.title,
                         firstBillId: first.bill_id,
+                        firstBillInviteCode: (first.invite_code ?? '').trim() || null,
                     });
                     // Mark them surfaced so the banner won't re-pop; the dashboard
                     // SplitBillCard badge keeps reminding them to join or decline.
@@ -298,6 +326,12 @@ export function InvitesBanner() {
 
     const handleTap = () => {
         dismiss();
+        // The banner fires on a PENDING invite, so send the user where they can
+        // accept or decline it. /split-bill/<id> only shows the bill.
+        if (banner.firstBillInviteCode) {
+            router.push(`/join-split/${encodeURIComponent(banner.firstBillInviteCode)}` as never);
+            return;
+        }
         router.push(`/split-bill/${banner.firstBillId}` as never);
     };
 

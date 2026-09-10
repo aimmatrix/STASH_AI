@@ -46,6 +46,7 @@ import { resolveDisplayName } from '../../lib/userDisplay';
 import { SettleUpSheet, type SettleUpSheetRef, type SettleMethod } from '../../components/SettleUpSheet';
 import { paymentReference, railDisplayName } from '../../lib/settleRails';
 import { fetchCreditorMethods, type RevealedMethod } from '../../lib/paymentHandles';
+import PayMeCard from '../../components/PayMeCard';
 
 const C = {
     bg: '#111827', surface: '#1F2937', border: '#374151',
@@ -54,11 +55,16 @@ const C = {
 
 export default function SplitBillDetailScreen() {
     const router = useRouter();
-    const { id } = useLocalSearchParams<{ id: string }>();
+    // `settle=1` is the hand-off from the claim flow: land here with the
+    // settle sheet already open on the viewer's own row.
+    const { id, settle } = useLocalSearchParams<{ id: string; settle?: string }>();
     const { bills, participantsByBill, loading, refreshing, refresh } = useSplitBills();
     const [viewerId, setViewerId] = useState<string | null>(null);
     const [actingId, setActingId] = useState<string | null>(null);
     const settleSheetRef = useRef<SettleUpSheetRef>(null);
+    // One-shot latch for the ?settle=1 auto-open. Without it every refresh
+    // (and the focus refetch) would re-open a sheet the user just dismissed.
+    const autoSettleOpenedRef = useRef(false);
     const [settleTarget, setSettleTarget] = useState<SplitBillParticipant | null>(null);
     const [creditorMethods, setCreditorMethods] = useState<RevealedMethod[]>([]);
     const [settleSubmitting, setSettleSubmitting] = useState(false);
@@ -99,6 +105,11 @@ export default function SplitBillDetailScreen() {
     const isCreator = !!viewerId && bill?.creator_id === viewerId;
     const isSelfClaim = bill?.claim_mode === 'self';
     const isSelfClaimFinalized = isSelfClaim && !!bill?.finalized_at;
+    // Self-claim bills used to hide EVERY settle action until the organizer
+    // finalized. The server now writes a provisional amount_owed the moment a
+    // participant submits their picks, so a debtor can pay their own row right
+    // away; only the creator-side actions on OTHER people's rows still wait,
+    // because those figures are live and can still move.
     const hideSettleBeforeFinalize = isSelfClaim && !bill?.finalized_at;
 
     // Live receipt items + claims for self-claim bills (realtime-subscribed).
@@ -186,6 +197,17 @@ export default function SplitBillDetailScreen() {
         },
         [participantProfiles],
     );
+
+    // Who the money actually goes to, for the settle sheet's heading:
+    // the off-app payee on an `i_owe_them` bill, otherwise the organizer
+    // (the bill's is_self participant). Empty string = no name to show.
+    const creditorName = useMemo(() => {
+        if (bill?.direction === 'i_owe_them' && bill.payee_contact_name) {
+            return bill.payee_contact_name;
+        }
+        const organizer = participants.find((p) => p.is_self);
+        return organizer ? resolveParticipantName(organizer) : '';
+    }, [bill, participants, resolveParticipantName]);
 
     const sharingPayload = bill
         ? buildShareMessage({ kind: 'split', code: bill.invite_code, title: bill.title })
@@ -494,6 +516,21 @@ export default function SplitBillDetailScreen() {
         settleSheetRef.current?.open();
     }, [bill]);
 
+    // Deep link `/split-bill/<id>?settle=1` — open the sheet on the viewer's
+    // own row as soon as the bill and participants are in. If there's nothing
+    // outstanding on that row we do nothing: no sheet, no error.
+    useEffect(() => {
+        if (settle !== '1' || autoSettleOpenedRef.current) return;
+        if (!bill || !viewerId || participants.length === 0) return;
+        const ownRow = participants.find((p) => p.user_id === viewerId);
+        if (!ownRow || remainingOwedLocal(ownRow) <= 0) return;
+        // Same exclusion every other settle entry point applies: the organizer's
+        // own share on an owed_to_me bill is never a debt to settle.
+        if (bill.direction === 'owed_to_me' && ownRow.is_self === true) return;
+        autoSettleOpenedRef.current = true;
+        void handleOpenSettle(ownRow);
+    }, [settle, bill, viewerId, participants, handleOpenSettle]);
+
     const handleSettlePaid = useCallback(async (
         rail: SettleMethod['kind'],
         proof?: { uri: string; mime: string },
@@ -530,7 +567,7 @@ export default function SplitBillDetailScreen() {
         setFinalizing(true);
         try {
             const r = await finalizeSplitBill(bill.id);
-            track('selfclaim_finalized', { unclaimed: r.unclaimedAmount });
+            track('selfclaim_finalized', { unclaimed: r.unclaimedAmount, unclaimed_total: r.unclaimedTotal });
             await refresh();
             Alert.alert(
                 translateUiString('Split finalized'),
@@ -548,7 +585,9 @@ export default function SplitBillDetailScreen() {
 
     const handleFinalize = useCallback(() => {
         if (!bill) return;
-        const unclaimed = split?.unclaimedAmount ?? 0;
+        // Items nobody claimed PLUS their share of tax/service — the full
+        // amount that stays on the organizer, not just the item value.
+        const unclaimed = split?.unclaimedTotal ?? split?.unclaimedAmount ?? 0;
         if (unclaimed > 0) {
             const amount = formatSplitAmount(unclaimed, bill.currency);
             confirmAction(
@@ -699,6 +738,11 @@ export default function SplitBillDetailScreen() {
                     </Text>
                 </View>
 
+                {/* Nobody can pay an organizer who hasn't said how. This sits
+                    directly under the total so it's the first thing the
+                    creator sees while the bill is still collecting. */}
+                {isCreator && bill.status === 'open' && <PayMeCard />}
+
                 <View style={styles.inviteCard}>
                     <Text style={styles.inviteLabel}>Invite code · share to let people join</Text>
                     <View style={styles.inviteCodeRow}>
@@ -749,12 +793,24 @@ export default function SplitBillDetailScreen() {
                 {participants.map((p) => {
                     const isMine = p.user_id === viewerId;
                     const isLoading = actingId === p.id;
+                    // Pre-finalize escape hatch: the viewer's OWN row has a
+                    // provisional amount_owed written server-side the moment
+                    // they submitted picks, so they can pay it now instead of
+                    // waiting on the organizer to finalize.
+                    const canSettleOwnRowEarly = isMine && remainingOwedLocal(p) > 0;
                     // For owed_to_me bills, the user's own (is_self) row is
                     // just their share they covered themselves — never a
                     // debt to settle. Hide the Mark-paid actions entirely.
                     const hideActions =
                         (bill.direction === 'owed_to_me' && p.is_self === true)
-                        || hideSettleBeforeFinalize;
+                        || (hideSettleBeforeFinalize && !canSettleOwnRowEarly);
+                    // Before finalize the row figure is the LIVE computed share
+                    // — except on the viewer's own row once the server has
+                    // written a provisional amount_owed, which is the
+                    // authoritative figure they're about to pay.
+                    const preFinalize = isSelfClaim && !bill.finalized_at;
+                    const useOwnProvisional = preFinalize && isMine && Number(p.amount_owed) > 0;
+                    const showLiveFigure = preFinalize && !useOwnProvisional;
                     const displayName = resolveParticipantName(p);
                     const pendingProof = p.proof_status === 'submitted' && p.status !== 'paid';
                     const rejectedProof = p.proof_status === 'rejected' && p.status !== 'paid';
@@ -766,12 +822,12 @@ export default function SplitBillDetailScreen() {
                                     <Text style={styles.partName}>{displayName}</Text>
                                     <Text style={styles.partMeta}>
                                         {formatSplitAmount(
-                                            isSelfClaim && !bill.finalized_at
+                                            showLiveFigure
                                                 ? (shareByParticipant[p.id] ?? 0)
                                                 : p.amount_owed,
                                             bill.currency,
                                         )}
-                                        {isSelfClaim && !bill.finalized_at && (
+                                        {showLiveFigure && (
                                             <Text style={styles.partMetaLive}> {translateUiString('· live')}</Text>
                                         )}
                                         {' '}·{' '}<Text style={statusColor(p.status)}>{p.status}</Text>
@@ -989,6 +1045,7 @@ export default function SplitBillDetailScreen() {
                 billCurrency={bill.currency}
                 fxRateLocked={settleTarget?.fx_rate_locked ?? 1}
                 reference={settleTarget ? (settleTarget.payment_reference ?? paymentReference(bill.id, settleTarget.id)) : ''}
+                creditorName={creditorName || undefined}
                 onPaid={handleSettlePaid}
                 onPickProof={pickProofScreenshot}
                 submitting={settleSubmitting}

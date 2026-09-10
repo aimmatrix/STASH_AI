@@ -9,13 +9,18 @@
  *  5. remainingQtyForItem — no claims → quantity unchanged
  *  6. computeSplit — simple single-item full claim (wings: qty=10 @ £4, claimant owes £40)
  *  7. computeSplit — per-item partial claims + unclaimed remainder
- *  8. computeSplit — tax pro-rated by claimed subtotal
+ *  8. computeSplit — tax pro-rated by share of itemsTotal
  *  9. computeSplit — discount pro-rated
  * 10. computeSplit — rounding reconciliation: 3-way split of £100 (£33.33 residue → organizer)
  * 11. computeSplit — unclaimed item amounts when items left unclaimed
  * 12. computeSplit — even-split via fractional qty = lineTotal / n
  * 13. computeSplit — divide-by-zero guard (no claims → all zero, unclaimed = itemsTotal)
- * 14. computeSplit — Σ participantTotals.total + unclaimedAmount === billTotal EXACTLY (invariant)
+ * 14. computeSplit — global invariant under the itemsTotal pro-rata basis:
+ *     Σ participantTotals.total + unclaimedTotal === the receipt's computed total
+ * 15. computeSplit — a participant's total is identical before and after another
+ *     participant claims (the whole reason the basis is itemsTotal)
+ * 16. computeSplit — unclaimedTotal on a partially-claimed receipt with tax
+ * 17. OMR (3dp) threading — unaffected by the basis change
  */
 
 import {
@@ -122,11 +127,12 @@ describe('computeSplit — wings example', () => {
         expect(res.participantTotals).toHaveLength(1);
         expect(res.participantTotals[0].total).toBe(40);
         expect(res.unclaimedAmount).toBe(0);
+        expect(res.unclaimedTotal).toBe(0);
         expect(res.billTotal).toBe(40);
         expect(res.itemsTotal).toBe(40);
         expect(res.reconciled).toBe(true);
         // Invariant
-        expect(round2(res.participantTotals[0].total + res.unclaimedAmount)).toBe(res.billTotal);
+        expect(round2(res.participantTotals[0].total + res.unclaimedTotal)).toBe(res.billTotal);
     });
 });
 
@@ -143,17 +149,18 @@ describe('computeSplit — partial claims', () => {
 
         expect(res.participantTotals[0].itemsSubtotal).toBe(24); // 6 × 4
         expect(res.unclaimedAmount).toBe(16);                    // 4 × 4
+        expect(res.unclaimedTotal).toBe(16);                     // no extras → same as unclaimedAmount
         // Invariant
-        expect(round2(res.participantTotals[0].total + res.unclaimedAmount)).toBe(res.billTotal);
+        expect(round2(res.participantTotals[0].total + res.unclaimedTotal)).toBe(res.billTotal);
     });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 8. Tax pro-rata by claimed subtotal
+// 8. Tax pro-rata by share of itemsTotal
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('computeSplit — tax pro-rata', () => {
-    test('tax split proportionally: alice claims 3×£10, bob claims 1×£10, tax £4 → alice gets £3, bob £1', () => {
+    test('tax split by share of itemsTotal: alice claims 3×£10, bob 1×£10, tax £4 → £3 / £1', () => {
         const items: SplitLineItem[] = [
             makeItem('burger', 'Burger', 4, 10),
             { id: 'vat', name: 'VAT', quantity: 1, unitPrice: 4, lineTotal: 4, kind: 'tax' },
@@ -170,10 +177,13 @@ describe('computeSplit — tax pro-rata', () => {
 
         expect(alice.itemsSubtotal).toBe(30); // 3 × 10
         expect(bob.itemsSubtotal).toBe(10);   // 1 × 10
-        expect(alice.taxShare).toBe(3);        // 4 × 0.75
-        expect(bob.taxShare).toBe(1);          // 4 × 0.25
+        // Basis is itemsTotal (£40). Every item is claimed here, so these numbers
+        // are unchanged from the old claimedItemsValue basis.
+        expect(alice.taxShare).toBe(3);        // 4 × (30/40)
+        expect(bob.taxShare).toBe(1);          // 4 × (10/40)
+        expect(res.unclaimedTotal).toBe(0);
         // Invariant
-        const total = round2(alice.total + bob.total + res.unclaimedAmount);
+        const total = round2(alice.total + bob.total + res.unclaimedTotal);
         expect(total).toBe(res.billTotal);
     });
 });
@@ -199,14 +209,15 @@ describe('computeSplit — discount pro-rata', () => {
         const alice = res.participantTotals.find((pt) => pt.participantId === 'alice')!;
         const bob = res.participantTotals.find((pt) => pt.participantId === 'bob')!;
 
-        // Each pays 20 − 10 discount share = 10
+        // Each pays 20 − 10 discount share = 10 (20/40 of the £20 discount each;
+        // itemsTotal === claimedItemsValue here, so the basis change is a no-op)
         expect(alice.discountShare).toBe(10);
         expect(bob.discountShare).toBe(10);
         expect(alice.total).toBe(10);
         expect(bob.total).toBe(10);
 
         // Invariant
-        expect(round2(alice.total + bob.total + res.unclaimedAmount)).toBe(res.billTotal);
+        expect(round2(alice.total + bob.total + res.unclaimedTotal)).toBe(res.billTotal);
     });
 });
 
@@ -236,10 +247,11 @@ describe('computeSplit — rounding reconciliation', () => {
 
         // The invariant MUST hold exactly
         const sumTotals = res.participantTotals.reduce((s, pt) => s + pt.total, 0);
-        expect(round2(sumTotals + res.unclaimedAmount)).toBe(100);
+        expect(round2(sumTotals + res.unclaimedTotal)).toBe(100);
 
-        // No unclaimed item quantity
+        // No unclaimed item quantity (and so nothing extra for the organizer)
         expect(res.unclaimedAmount).toBe(0);
+        expect(res.unclaimedTotal).toBe(0);
 
         // Σ totals == 100 exactly (penny goes to organizer)
         expect(round2(sumTotals)).toBe(100);
@@ -270,9 +282,10 @@ describe('computeSplit — unclaimed remainder', () => {
         const res = computeSplit(items, claims, participants, 'alice', 50);
 
         expect(res.unclaimedAmount).toBe(10);          // the 2 salads unclaimed
+        expect(res.unclaimedTotal).toBe(10);           // no extras on this receipt
         expect(res.participantTotals[0].total).toBe(40);
         // Invariant
-        expect(round2(res.participantTotals[0].total + res.unclaimedAmount)).toBe(res.billTotal);
+        expect(round2(res.participantTotals[0].total + res.unclaimedTotal)).toBe(res.billTotal);
     });
 });
 
@@ -296,8 +309,9 @@ describe('computeSplit — even-split via fractional qty', () => {
         expect(alice.total).toBe(15);
         expect(bob.total).toBe(15);
         expect(res.unclaimedAmount).toBe(0);
+        expect(res.unclaimedTotal).toBe(0);
         // Invariant
-        expect(round2(alice.total + bob.total + res.unclaimedAmount)).toBe(res.billTotal);
+        expect(round2(alice.total + bob.total + res.unclaimedTotal)).toBe(res.billTotal);
     });
 });
 
@@ -327,6 +341,7 @@ describe('computeSplit — divide-by-zero guard', () => {
         }
         // All item value is unclaimed
         expect(res.unclaimedAmount).toBe(30); // itemsTotal = 30 (all unclaimed)
+        expect(res.unclaimedTotal).toBe(30);  // no extras → same figure
     });
 
     test('no claims with tax: unclaimedAmount = itemsTotal (tax not in unclaimed)', () => {
@@ -344,6 +359,9 @@ describe('computeSplit — divide-by-zero guard', () => {
         }
         // unclaimedAmount = itemsTotal = 20 (tax not counted in unclaimed)
         expect(res.unclaimedAmount).toBe(20);
+        // unclaimedTotal DOES carry the tax: nothing is claimed, so all £4 of VAT
+        // rides along with the unclaimed items → the organizer covers £24.
+        expect(res.unclaimedTotal).toBe(24);
     });
 });
 
@@ -352,37 +370,138 @@ describe('computeSplit — divide-by-zero guard', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('computeSplit — global invariant', () => {
-    test('Σ participantTotals.total + unclaimedAmount === billTotal for mixed scenario', () => {
-        const items: SplitLineItem[] = [
-            makeItem('a', 'Wings', 10, 4),   // 40
-            makeItem('b', 'Pizza', 1, 22),   // 22
-            makeItem('c', 'Garlic Bread', 2, 3.5), // 7
-            { id: 'vat', name: 'VAT', quantity: 1, unitPrice: 5, lineTotal: 5, kind: 'tax' },
-            { id: 'disc', name: '10% off', quantity: 1, unitPrice: 6.9, lineTotal: 6.9, kind: 'discount' },
-        ];
-        const participants = [p('alice', 'Alice'), p('bob', 'Bob'), p('carol', 'Carol')];
-        const claims = [
-            claim('a', 'alice', 4),
-            claim('a', 'bob', 3),
-            claim('a', 'carol', 2),
-            // 1 wing unclaimed
-            claim('b', 'alice', 1),
-            // garlic bread entirely unclaimed
-        ];
-        const statedTotal = 75;
-        const res = computeSplit(items, claims, participants, 'alice', statedTotal);
+    // Wings 10×£4 = 40, Pizza £22, Garlic bread 2×£3.50 = 7 → itemsTotal £69.
+    // VAT £5 and 10% off £6.90 → extras = −£1.90, computed total = £67.10.
+    const items: SplitLineItem[] = [
+        makeItem('a', 'Wings', 10, 4),   // 40
+        makeItem('b', 'Pizza', 1, 22),   // 22
+        makeItem('c', 'Garlic Bread', 2, 3.5), // 7
+        { id: 'vat', name: 'VAT', quantity: 1, unitPrice: 5, lineTotal: 5, kind: 'tax' },
+        { id: 'disc', name: '10% off', quantity: 1, unitPrice: 6.9, lineTotal: 6.9, kind: 'discount' },
+    ];
+    const participants = [p('alice', 'Alice'), p('bob', 'Bob'), p('carol', 'Carol')];
+    const claims = [
+        claim('a', 'alice', 4),
+        claim('a', 'bob', 3),
+        claim('a', 'carol', 2),
+        // 1 wing unclaimed
+        claim('b', 'alice', 1),
+        // garlic bread entirely unclaimed
+    ];
+    const computedTotal = 67.1; // 69 + 5 − 6.9
+
+    test('partially claimed: Σ totals + unclaimedTotal === the receipt computed total', () => {
+        // CHANGED: previously asserted `Σ totals + unclaimedAmount === 75`. Under
+        // the old claimedItemsValue basis the claimants absorbed the whole stated
+        // total minus the unclaimed item value, so a £7.90 discrepancy the lines
+        // never explained was silently loaded onto them. Pro-rating over
+        // itemsTotal means a claimant owes exactly their own items + their slice
+        // of the extras, so the discrepancy is left unallocated and `reconciled`
+        // is what flags it.
+        const res = computeSplit(items, claims, participants, 'alice', 75);
+        expect(res.reconciled).toBe(false);
 
         const sumTotals = res.participantTotals.reduce((s, pt) => s + pt.total, 0);
-        expect(round2(sumTotals + res.unclaimedAmount)).toBe(statedTotal);
+        expect(round2(sumTotals + res.unclaimedTotal)).toBe(computedTotal);
+
+        expect(res.unclaimedAmount).toBe(11);  // 1 wing (£4) + all garlic bread (£7)
+        expect(res.unclaimedTotal).toBe(10.7); // £11 of items − £0.30 of net extras
         // Validate no NaN
         for (const pt of res.participantTotals) {
             expect(isNaN(pt.total)).toBe(false);
         }
     });
+
+    test('partially claimed + a stated total that reconciles: Σ totals + unclaimedTotal === billTotal', () => {
+        const res = computeSplit(items, claims, participants, 'alice', computedTotal);
+        expect(res.reconciled).toBe(true);
+        const sumTotals = res.participantTotals.reduce((s, pt) => s + pt.total, 0);
+        expect(round2(sumTotals + res.unclaimedTotal)).toBe(res.billTotal);
+    });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 15. OMR (3dp / baisa) threading — currency param preserves the 3rd decimal
+// 15. A participant's total does not move when someone ELSE claims
+//     (the reason the pro-rata basis is itemsTotal, not claimedItemsValue)
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('computeSplit — a total never changes when another participant claims', () => {
+    // Item A £20 + Item B £30 → itemsTotal £50. VAT £5, service £4, discount £3
+    // → extras £6, so the receipt totals £56.
+    const items: SplitLineItem[] = [
+        makeItem('a', 'Item A', 1, 20),
+        makeItem('b', 'Item B', 1, 30),
+        { id: 'vat', name: 'VAT', quantity: 1, unitPrice: 5, lineTotal: 5, kind: 'tax' },
+        { id: 'svc', name: 'Service', quantity: 1, unitPrice: 4, lineTotal: 4, kind: 'service' },
+        { id: 'disc', name: 'Discount', quantity: 1, unitPrice: 3, lineTotal: 3, kind: 'discount' },
+    ];
+    // 'org' is the organizer and claims nothing, so the rounding residue can
+    // never land on alice or bob.
+    const participants = [p('org', 'Organizer'), p('alice', 'Alice'), p('bob', 'Bob')];
+    const statedTotal = 56;
+
+    test('alice pays the same whether or not bob has claimed yet', () => {
+        const before = computeSplit(items, [claim('a', 'alice', 1)], participants, 'org', statedTotal);
+        const after = computeSplit(
+            items,
+            [claim('a', 'alice', 1), claim('b', 'bob', 1)],
+            participants,
+            'org',
+            statedTotal,
+        );
+
+        const aliceBefore = before.participantTotals.find((pt) => pt.participantId === 'alice')!;
+        const aliceAfter = after.participantTotals.find((pt) => pt.participantId === 'alice')!;
+
+        // 20 + 5×(20/50) + 4×(20/50) − 3×(20/50) = 20 + 2 + 1.60 − 1.20 = £22.40.
+        // The old basis charged her 20 + 5 + 4 − 3 = £26 while she was the only
+        // claimant, then dropped her to £22.40 the moment bob claimed — the exact
+        // bug this change removes, since she has already paid by then.
+        expect(aliceBefore.total).toBe(22.4);
+        expect(aliceAfter.total).toBe(22.4);
+        expect(aliceAfter).toEqual(aliceBefore); // every share line identical too
+
+        const bobAfter = after.participantTotals.find((pt) => pt.participantId === 'bob')!;
+        expect(bobAfter.total).toBe(33.6); // 30 + 3 + 2.40 − 1.80
+
+        // Only alice claimed → the organizer carries item B plus its extras.
+        expect(before.unclaimedAmount).toBe(30);
+        expect(before.unclaimedTotal).toBe(33.6);
+        expect(round2(aliceBefore.total + before.unclaimedTotal)).toBe(statedTotal);
+
+        // Everything claimed → nothing is left with the organizer.
+        expect(after.unclaimedTotal).toBe(0);
+        expect(round2(aliceAfter.total + bobAfter.total + after.unclaimedTotal)).toBe(statedTotal);
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 16. unclaimedTotal on a partially-claimed receipt with tax
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('computeSplit — unclaimedTotal carries the unclaimed items extras', () => {
+    test('organizer covers the unclaimed salad AND the salad share of the VAT', () => {
+        // Steak £20 + Salad £8 → itemsTotal £28; VAT £2.80 → stated total £30.80.
+        const items: SplitLineItem[] = [
+            makeItem('steak', 'Steak', 1, 20),
+            makeItem('salad', 'Salad', 1, 8),
+            { id: 'vat', name: 'VAT', quantity: 1, unitPrice: 2.8, lineTotal: 2.8, kind: 'tax' },
+        ];
+        const participants = [p('org', 'Organizer'), p('alice', 'Alice')];
+        const res = computeSplit(items, [claim('steak', 'alice', 1)], participants, 'org', 30.8);
+
+        const alice = res.participantTotals.find((pt) => pt.participantId === 'alice')!;
+        expect(alice.taxShare).toBe(2); // 2.80 × (20/28) — NOT the whole £2.80
+        expect(alice.total).toBe(22);
+
+        expect(res.unclaimedAmount).toBe(8);  // salad item value only
+        expect(res.unclaimedTotal).toBe(8.8); // salad + its £0.80 slice of the VAT
+        expect(round2(alice.total + res.unclaimedTotal)).toBe(res.billTotal);
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 17. OMR (3dp / baisa) threading — currency param preserves the 3rd decimal
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('reconcileReceipt / computeSplit — OMR (3dp) currency threading', () => {

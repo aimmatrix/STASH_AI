@@ -12,13 +12,21 @@
  * If these assertions change, the Deno port in _shared/splitMath.ts must change
  * identically (and vice-versa).
  *
+ * Pro-rata basis: tax/service/discount are shared out by each participant's
+ * claimed item value over the WHOLE receipt's itemsTotal, so an amount_owed
+ * written at claim time stays valid no matter who claims afterwards. Whatever is
+ * unclaimed — items plus their slice of the extras — is `unclaimedTotal`.
+ *
  * Scenarios:
  *  1. Self-claim happy path — 3 participants each claim distinct items + share a
- *     tax line → Σ participant totals + unclaimed === billTotal EXACTLY.
+ *     tax line → Σ participant totals + unclaimedTotal === billTotal EXACTLY.
  *  2. An unclaimed item is reflected in unclaimedAmount (organizer covers it).
  *  3. Organizer absorbs the rounding residue (penny) so the invariant holds.
  *  4. Finalize "owed amount" per participant == computeSplit total (the value the
  *     edge fn writes to split_bill_participants.amount_owed).
+ *  5. OMR (3dp) threading.
+ *  6. amount_owed is stable: a participant's total is byte-identical before and
+ *     after another participant claims.
  */
 
 import {
@@ -57,7 +65,7 @@ function claim(lineItemId: string, participantId: string, claimedQty: number): S
 describe('finalize parity — 3 participants claim distinct items + shared tax', () => {
     // org (is_self) claims the burger, alice the salad, bob the steak.
     // Items: burger £10, salad £8, steak £20 → itemsTotal £38.
-    // Tax £3.80 (10%) shared pro-rata by claimed item value.
+    // Tax £3.80 (10%) shared pro-rata by each claim's share of itemsTotal.
     // Stated total = £41.80.
     const items: SplitLineItem[] = [
         makeItem('burger', 'Burger', 1, 10),
@@ -74,20 +82,22 @@ describe('finalize parity — 3 participants claim distinct items + shared tax',
     const statedTotal = 41.8;
     const res = computeSplit(items, claims, participants, 'org', statedTotal);
 
-    test('every item is claimed → unclaimedAmount is 0', () => {
+    test('every item is claimed → unclaimedAmount and unclaimedTotal are 0', () => {
         expect(res.unclaimedAmount).toBe(0);
+        expect(res.unclaimedTotal).toBe(0);
     });
 
-    test('Σ participant totals + unclaimed === billTotal EXACTLY', () => {
+    test('Σ participant totals + unclaimedTotal === billTotal EXACTLY', () => {
         const sum = res.participantTotals.reduce((s, pt) => s + pt.total, 0);
-        expect(round2(sum + res.unclaimedAmount)).toBe(statedTotal);
+        expect(round2(sum + res.unclaimedTotal)).toBe(statedTotal);
     });
 
     test('each share = item + pro-rata tax (finalize writes these to amount_owed)', () => {
         const org = res.participantTotals.find((pt) => pt.participantId === 'org')!;
         const alice = res.participantTotals.find((pt) => pt.participantId === 'alice')!;
         const bob = res.participantTotals.find((pt) => pt.participantId === 'bob')!;
-        // claimed item value total = 38; tax 3.8 shared by fraction.
+        // itemsTotal = 38 and everything is claimed; tax 3.8 shared by fraction of
+        // itemsTotal (identical numbers to the old claimedItemsValue basis here).
         // org: 10 + 3.8*(10/38) = 10 + 1.00 = 11.00
         // alice: 8 + 3.8*(8/38) = 8 + 0.80 = 8.80
         // bob: 20 + 3.8*(20/38) = 20 + 2.00 = 22.00
@@ -117,6 +127,7 @@ describe('finalize parity — an unclaimed item surfaces in unclaimedAmount', ()
         const res = computeSplit(items, claims, participants, 'org', statedTotal);
 
         expect(res.unclaimedAmount).toBe(8); // the salad nobody claimed
+        expect(res.unclaimedTotal).toBe(8); // no extras on this receipt
         const alice = res.participantTotals.find((pt) => pt.participantId === 'alice')!;
         expect(alice.total).toBe(20);
         // org claimed nothing → owes 0
@@ -124,7 +135,7 @@ describe('finalize parity — an unclaimed item surfaces in unclaimedAmount', ()
         expect(org.total).toBe(0);
         // Invariant
         const sum = res.participantTotals.reduce((s, pt) => s + pt.total, 0);
-        expect(round2(sum + res.unclaimedAmount)).toBe(statedTotal);
+        expect(round2(sum + res.unclaimedTotal)).toBe(statedTotal);
     });
 });
 
@@ -159,7 +170,8 @@ describe('finalize parity — organizer absorbs the rounding penny', () => {
 
         const sum = res.participantTotals.reduce((s, pt) => s + pt.total, 0);
         expect(round2(sum)).toBe(100);
-        expect(round2(sum + res.unclaimedAmount)).toBe(100);
+        expect(res.unclaimedTotal).toBe(0);
+        expect(round2(sum + res.unclaimedTotal)).toBe(100);
     });
 });
 
@@ -168,7 +180,7 @@ describe('finalize parity — organizer absorbs the rounding penny', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('finalize parity — mixed claimed/unclaimed with tax + discount', () => {
-    test('Σ totals + unclaimed === billTotal exactly, no NaN', () => {
+    test('Σ totals + unclaimedTotal === the receipt computed total exactly, no NaN', () => {
         const items: SplitLineItem[] = [
             makeItem('a', 'Wings', 10, 4), // 40
             makeItem('b', 'Pizza', 1, 22), // 22
@@ -187,13 +199,32 @@ describe('finalize parity — mixed claimed/unclaimed with tax + discount', () =
         const statedTotal = 75;
         const res = computeSplit(items, claims, participants, 'org', statedTotal);
 
+        // itemsTotal £69, VAT £5, 10% off £6.90 → extras −£1.90, computed £67.10.
+        // CHANGED: previously `Σ totals + unclaimedAmount === 75`. The old basis
+        // made the claimants swallow the whole stated total minus the unclaimed
+        // item value, including the £7.90 the receipt lines never explain. On the
+        // itemsTotal basis each claimant owes only their own items + their slice
+        // of the extras, so that discrepancy stays unallocated (reconciled=false).
+        expect(res.reconciled).toBe(false);
         const sum = res.participantTotals.reduce((s, pt) => s + pt.total, 0);
-        expect(round2(sum + res.unclaimedAmount)).toBe(statedTotal);
+        expect(round2(sum + res.unclaimedTotal)).toBe(67.1);
+
+        const org = res.participantTotals.find((pt) => pt.participantId === 'org')!;
+        const alice = res.participantTotals.find((pt) => pt.participantId === 'alice')!;
+        const bob = res.participantTotals.find((pt) => pt.participantId === 'bob')!;
+        // These are the amount_owed values finalize writes. Each = own items +
+        // (5 − 6.9) × ownItems/69.
+        expect(org.total).toBe(15.56);   // 16 + 1.16 − 1.60
+        expect(alice.total).toBe(33.06); // 34 + 2.46 − 3.40
+        expect(bob.total).toBe(7.78);    // 8 + 0.58 − 0.80
+
         for (const pt of res.participantTotals) {
             expect(isNaN(pt.total)).toBe(false);
         }
         // The unclaimed garlic bread (£7) + 1 unclaimed wing (£4) = £11 of items.
         expect(res.unclaimedAmount).toBe(11);
+        // …plus their −£0.30 slice of the net extras → £10.70 for the organizer.
+        expect(res.unclaimedTotal).toBe(10.7);
     });
 });
 
@@ -216,8 +247,9 @@ describe('finalize parity — OMR (3dp) currency threading', () => {
         const statedTotal = 3.937;
         const res = computeSplit(items, claims, participants, 'org', statedTotal, 'OMR');
 
-        // itemsTotal = 3.579 claimed in full → unclaimedAmount is 0.
+        // itemsTotal = 3.579 claimed in full → nothing is left unclaimed.
         expect(res.unclaimedAmount).toBe(0);
+        expect(res.unclaimedTotal).toBe(0);
 
         // org: 1.234 + 0.358*(1.234/3.579) ≈ 1.234 + 0.12345... → rounds to 3dp.
         // alice: 2.345 + 0.358*(2.345/3.579) ≈ 2.345 + 0.23455... → rounds to 3dp.
@@ -260,5 +292,81 @@ describe('finalize parity — OMR (3dp) currency threading', () => {
 
         const sum = org.total + alice.total + bob.total;
         expect(Math.round((sum + Number.EPSILON) * 1000) / 1000).toBe(statedTotal);
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 6. amount_owed is stable — the number finalize writes for a participant does
+//    not move when a later participant claims. Participants pay on claim, so a
+//    total that shifts afterwards is money taken or refunded behind their back.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('finalize parity — amount_owed does not move when someone else claims', () => {
+    test('alice total is identical before and after bob claims', () => {
+        // Item A £20 + Item B £30 → itemsTotal £50; VAT £5, service £4 → £59.
+        const items: SplitLineItem[] = [
+            makeItem('a', 'Item A', 1, 20),
+            makeItem('b', 'Item B', 1, 30),
+            { id: 'vat', name: 'VAT', quantity: 1, unitPrice: 5, lineTotal: 5, kind: 'tax' },
+            { id: 'svc', name: 'Service', quantity: 1, unitPrice: 4, lineTotal: 4, kind: 'service' },
+        ];
+        // 'org' claims nothing, so the residue never lands on alice or bob.
+        const participants = [p('org', 'Organizer'), p('alice', 'Alice'), p('bob', 'Bob')];
+        const statedTotal = 59;
+
+        const before = computeSplit(items, [claim('a', 'alice', 1)], participants, 'org', statedTotal);
+        const after = computeSplit(
+            items,
+            [claim('a', 'alice', 1), claim('b', 'bob', 1)],
+            participants,
+            'org',
+            statedTotal,
+        );
+
+        const aliceBefore = before.participantTotals.find((pt) => pt.participantId === 'alice')!;
+        const aliceAfter = after.participantTotals.find((pt) => pt.participantId === 'alice')!;
+        // 20 + (5 + 4) × 20/50 = 20 + 3.60 = £23.60, both times.
+        expect(aliceBefore.total).toBe(23.6);
+        expect(aliceAfter).toEqual(aliceBefore);
+
+        // Before bob claims, item B + its £5.40 of extras sits with the organizer.
+        expect(before.unclaimedAmount).toBe(30);
+        expect(before.unclaimedTotal).toBe(35.4);
+        expect(round2(aliceBefore.total + before.unclaimedTotal)).toBe(statedTotal);
+
+        const bobAfter = after.participantTotals.find((pt) => pt.participantId === 'bob')!;
+        expect(bobAfter.total).toBe(35.4); // 30 + 9 × 30/50
+        expect(after.unclaimedTotal).toBe(0);
+        expect(round2(aliceAfter.total + bobAfter.total)).toBe(statedTotal);
+    });
+});
+
+
+// The design depends on the two copies being IDENTICAL, not merely agreeing on
+// the fixtures above: a participant pays the provisional figure the server
+// writes at claim time and reads the live figure the client computes. Compare
+// the function bodies as text so any drift fails here, not in production.
+describe('client/server computeSplit source parity', () => {
+    const fs = require('fs') as typeof import('fs');
+    const path = require('path') as typeof import('path');
+    const read = (rel: string) => fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
+    // `function name(` matches both the exported and the module-private form —
+    // lib/ keeps round2 private while _shared/ exports it for the edge functions.
+    const body = (src: string, fn: string) => {
+        const start = src.indexOf(`function ${fn}(`);
+        expect(start).toBeGreaterThan(-1);
+        const end = src.indexOf('\n}\n', start);
+        expect(end).toBeGreaterThan(start);
+        return src.slice(start, end + 2);
+    };
+    const client = read('lib/splitMath.ts');
+    const server = read('supabase/functions/_shared/splitMath.ts');
+
+    it('computeSplit is byte-identical in lib/ and _shared/', () => {
+        expect(body(server, 'computeSplit')).toBe(body(client, 'computeSplit'));
+    });
+
+    it('round2 is byte-identical in lib/ and _shared/', () => {
+        expect(body(server, 'round2')).toBe(body(client, 'round2'));
     });
 });

@@ -46,6 +46,7 @@ import { ONBOARDING_STATEMENT_TRANSLATIONS } from './onboardingStatementStrings'
 import { GIVEAWAY_TRANSLATIONS } from './giveawayStrings';
 import { CREDIT_HEALTH_TRANSLATIONS } from './creditHealthStrings';
 import { PROFILE_SCREENS_TRANSLATIONS } from './profileScreensStrings';
+import { SPLIT_PAY_TRANSLATIONS } from './splitPayStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -179,6 +180,13 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // above.
     const profileScreens = PROFILE_SCREENS_TRANSLATIONS[code];
     if (profileScreens) Object.assign(table, profileScreens);
+
+    // 23. Split Pay screen copy (2026-09-10): the restaurant-receipt split
+    // flow's item claiming, cost breakdown (Items/Tax/Service/Discount), the
+    // "who pays whom" payment-method picker, and the preferred-rail setting —
+    // own module, same reason as the modules above.
+    const splitPay = SPLIT_PAY_TRANSLATIONS[code];
+    if (splitPay) Object.assign(table, splitPay);
 
     Object.assign(table, RELEASE_CHECK_TRANSLATIONS[code]);
     return table;

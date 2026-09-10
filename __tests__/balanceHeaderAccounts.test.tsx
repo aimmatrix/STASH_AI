@@ -46,7 +46,7 @@ it('adds the combined view only after another account is added and removes it ag
 // showed green ticked while the ring stayed blue and tapping green did nothing.
 it('draws the single account ring in the default emerald, not the account-type colour', () => {
     const screen = render(<BalanceHeader {...props} safeToSpendPages={[account]} />);
-    const strokes = screen.UNSAFE_root.findAll((n) => typeof n.props.stroke === 'string').map((n) => n.props.stroke as string);
+    const strokes = screen.UNSAFE_root.findAll((n: { props: { stroke?: unknown } }) => typeof n.props.stroke === 'string').map((n: { props: { stroke?: unknown } }) => n.props.stroke as string);
     expect(strokes).toContain('#10B981');
     expect(strokes).not.toContain('#38BDF8');
 });

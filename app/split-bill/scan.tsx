@@ -21,6 +21,7 @@ import {
     Switch,
     View,
 } from 'react-native';
+import PayMeCard from '../../components/PayMeCard';
 import { Pressable } from '../../components/Pressable';
 import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
@@ -56,7 +57,7 @@ import { invokeAuthedFunction } from '../../lib/functionAuth';
 import { Analytics, track } from '../../lib/analytics';
 import { buildInviteUrl, buildShareMessage } from '../../lib/inviteLinks';
 import { createSplitBill } from '../../lib/splitBill';
-import { captureReceiptImage, readCapturedReceiptImages, scanReceipt, type PickedReceiptImage } from '../../lib/receiptScan';
+import { captureReceiptImage, readCapturedReceiptImages, scanReceipt, type PickedReceiptImage, MAX_RECEIPT_PAGES } from '../../lib/receiptScan';
 import { useStashCamera } from '../../components/StashCamera';
 import {
     computeSplit,
@@ -84,21 +85,19 @@ const C = {
     amber: '#F59E0B',
 };
 
-/** Pages one receipt run may capture — long till rolls need more than one. */
-const MAX_RECEIPT_PAGES = 5;
-
 // ─── Step type ────────────────────────────────────────────────────────────────
 
 // The flow forks after 'participants':
 //   creator-assigns → … participants → mode → claim → confirm
-//   self-claim       → … participants → mode → share (organizer shares; friends
-//                       tap their own items on the join screen)
-type Step = 'capture' | 'review' | 'participants' | 'mode' | 'claim' | 'confirm' | 'share';
+//   self-claim       → … participants → mode → mine → share (organizer picks
+//                       their OWN items first so friends can't claim them, then
+//                       shares; friends tap what's left on the join screen)
+type Step = 'capture' | 'review' | 'participants' | 'mode' | 'claim' | 'confirm' | 'mine' | 'share';
 
 type ClaimMode = 'creator' | 'self';
 
 const CREATOR_STEPS: Step[] = ['capture', 'review', 'participants', 'mode', 'claim', 'confirm'];
-const SELF_STEPS: Step[] = ['capture', 'review', 'participants', 'mode', 'share'];
+const SELF_STEPS: Step[] = ['capture', 'review', 'participants', 'mode', 'mine', 'share'];
 
 function stepsForMode(mode: ClaimMode): Step[] {
     return mode === 'self' ? SELF_STEPS : CREATOR_STEPS;
@@ -142,9 +141,10 @@ export default function ScanReceiptScreen() {
 
     // ── Stepper ────────────────────────────────────────────────────────────────
     const [step, setStep] = useState<Step>('capture');
-    // 'creator' → organizer assigns items (existing flow).
-    // 'self'    → friends pick their own items on the join screen.
-    const [claimMode, setClaimMode] = useState<ClaimMode>('creator');
+    // 'self'    → organizer taps their own items, then friends pick theirs on the
+    //             join screen (default — least work for the organizer).
+    // 'creator' → organizer assigns every item themselves (original flow).
+    const [claimMode, setClaimMode] = useState<ClaimMode>('self');
     const activeSteps = useMemo(() => stepsForMode(claimMode), [claimMode]);
 
     // ── Share step state (self-claim, after create) ──────────────────────────
@@ -169,6 +169,11 @@ export default function ScanReceiptScreen() {
     const [participants, setParticipants] = useState<ParticipantDraft[]>([
         { id: organizerId, name: translateUiString('You'), isSelf: true },
     ]);
+
+    // ── 'mine' step state (self-claim: the organizer's own picks) ─────────────
+    // Kept separate from `claims` so the creator-assign flow is untouched.
+    // Map of line-item id → quantity the organizer had.
+    const [mineQtyById, setMineQtyById] = useState<Record<string, number>>({});
 
     // ── Claim step state ───────────────────────────────────────────────────────
     const [claims, setClaims] = useState<SplitClaim[]>([]);
@@ -198,6 +203,36 @@ export default function ScanReceiptScreen() {
             ),
         [items, claims, participants, organizerId, statedTotalNum, billCurrency],
     );
+
+    // ─── 'mine' step derived (self-claim: organizer's own picks) ──────────────
+
+    // Only `kind === 'item'` rows are claimable — tax / service / discount lines
+    // are shared out by computeSplit when the bill is finalized.
+    const claimableItems = useMemo(() => items.filter((it) => it.kind === 'item'), [items]);
+
+    const mineSubtotal = useMemo(
+        () =>
+            roundMoney(
+                claimableItems.reduce((sum, it) => sum + (mineQtyById[it.id] ?? 0) * it.unitPrice, 0),
+                billCurrency,
+            ),
+        [claimableItems, mineQtyById, billCurrency],
+    );
+
+    const minePickedCount = useMemo(
+        () => claimableItems.reduce((n, it) => n + ((mineQtyById[it.id] ?? 0) > 0 ? 1 : 0), 0),
+        [claimableItems, mineQtyById],
+    );
+
+    /** Set the organizer's own claimed qty for a line item (0 clears it). */
+    const setMineQty = useCallback((lineItemId: string, qty: number) => {
+        setMineQtyById((prev) => {
+            const next = { ...prev };
+            if (qty <= 0) delete next[lineItemId];
+            else next[lineItemId] = qty;
+            return next;
+        });
+    }, []);
 
     // ─── Step navigation ───────────────────────────────────────────────────────
 
@@ -491,9 +526,11 @@ export default function ScanReceiptScreen() {
     ]);
 
     // ─── Self-claim create ───────────────────────────────────────────────────────
-    // Friends pick their own items on the join screen, so we skip the per-item
-    // assignment step entirely: create the bill with claimMode:'self', no claims,
-    // then drop the organizer onto the Share screen.
+    // Friends pick their own items on the join screen, so there is no per-item
+    // assignment step for THEM. The organizer still taps what they had on the
+    // 'mine' step first, so those items are already claimed and can't be taken by
+    // a friend by accident. Create the bill with claimMode:'self' + the
+    // organizer's claims, then drop the organizer onto the Share screen.
 
     const handleCreateSelfClaim = useCallback(async () => {
         if (submitting) return;
@@ -521,6 +558,26 @@ export default function ScanReceiptScreen() {
                     userId: p.userId ?? null,
                 }));
 
+            // The organizer's own picks, keyed by the SAME contactName that went
+            // into participantPayload above and the SAME ref index as
+            // lineItemsPayload, so the server can join them up.
+            const selfParticipant = participants.find((p) => p.isSelf);
+            const selfContactName = selfParticipant
+                ? (selfParticipant.name.trim() || translateUiString('You'))
+                : translateUiString('You');
+
+            const selfClaimsPayload = items.flatMap((it, idx) => {
+                if (it.kind !== 'item') return [];
+                const qty = mineQtyById[it.id] ?? 0;
+                if (qty <= 0) return [];
+                return [{
+                    lineItemRef: idx,
+                    participantName: selfContactName,
+                    claimedQty: qty,
+                    claimedAmount: roundMoney(qty * it.unitPrice, billCurrency),
+                }];
+            });
+
             const result = await createSplitBill({
                 title: merchant.trim() || translateUiString('Receipt'),
                 totalAmount: statedTotalNum,
@@ -529,7 +586,7 @@ export default function ScanReceiptScreen() {
                 direction: 'owed_to_me',
                 participants: participantPayload,
                 lineItems: lineItemsPayload,
-                claims: [],
+                claims: selfClaimsPayload,
                 claimMode: 'self',
             });
 
@@ -540,6 +597,7 @@ export default function ScanReceiptScreen() {
             track('selfclaim_bill_created', {
                 items: items.filter((it) => it.kind === 'item').length,
                 participants: participantPayload.length,
+                organizer_claims: selfClaimsPayload.length,
             });
 
             // Best-effort push to any friend-participants seeded via the picker.
@@ -560,6 +618,7 @@ export default function ScanReceiptScreen() {
     }, [
         submitting,
         items,
+        mineQtyById,
         participants,
         merchant,
         statedTotalNum,
@@ -647,7 +706,7 @@ export default function ScanReceiptScreen() {
                     <ReceiptText size={64} color={C.emerald} style={{ marginBottom: 24 }} />
                     <Text style={styles.captureTitle}>{translateUiString('Scan a receipt')}</Text>
                     <Text style={styles.captureSubtitle}>
-                        {translateUiString("Take a photo or choose from your library — we'll read the items and split them for you.")}
+                        {translateUiString("Take a photo or choose from your library — we'll read the items and split them for you. Long receipt? Add up to 5 photos and we'll read them as one bill.")}
                     </Text>
 
                     {capturedUri && !scanning && (
@@ -917,6 +976,24 @@ export default function ScanReceiptScreen() {
                     </Text>
 
                     <Pressable
+                        style={[styles.modeCard, claimMode === 'self' && styles.modeCardActive]}
+                        onPress={() => setClaimMode('self')}
+                        accessibilityRole="button"
+                        accessibilityLabel={translateUiString('Let everyone pick their own')}
+                    >
+                        <View style={styles.modeIcon}>
+                            <Hand size={22} color={C.emerald} />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.modeTitle}>{translateUiString('Let everyone pick their own')}</Text>
+                            <Text style={styles.modeDesc}>
+                                {translateUiString('You tap what you had, then friends tap theirs — totals update live.')}
+                            </Text>
+                        </View>
+                        {claimMode === 'self' && <Check size={20} color={C.emerald} />}
+                    </Pressable>
+
+                    <Pressable
                         style={[styles.modeCard, claimMode === 'creator' && styles.modeCardActive]}
                         onPress={() => setClaimMode('creator')}
                         accessibilityRole="button"
@@ -934,43 +1011,127 @@ export default function ScanReceiptScreen() {
                         {claimMode === 'creator' && <Check size={20} color={C.emerald} />}
                     </Pressable>
 
-                    <Pressable
-                        style={[styles.modeCard, claimMode === 'self' && styles.modeCardActive]}
-                        onPress={() => setClaimMode('self')}
-                        accessibilityRole="button"
-                        accessibilityLabel={translateUiString('Let everyone pick their own')}
-                    >
-                        <View style={styles.modeIcon}>
-                            <Hand size={22} color={C.emerald} />
-                        </View>
-                        <View style={{ flex: 1 }}>
-                            <Text style={styles.modeTitle}>{translateUiString('Let everyone pick their own')}</Text>
-                            <Text style={styles.modeDesc}>
-                                {translateUiString('Share a link — friends tap their own items and your totals update live.')}
-                            </Text>
-                        </View>
-                        {claimMode === 'self' && <Check size={20} color={C.emerald} />}
+                    <Pressable style={styles.nextBtn} onPress={goNext}>
+                        <Text style={styles.nextBtnText}>
+                            {claimMode === 'self'
+                                ? translateUiString('Next')
+                                : translateUiString('Next — assign items')}
+                        </Text>
                     </Pressable>
+                </ScrollView>
+            )}
+
+            {/* ── Step: mine (self-claim — organizer picks their OWN items) ─── */}
+            {step === 'mine' && (
+                <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+                    <Text style={styles.stepHeading}>{translateUiString('Tap what you had')}</Text>
+                    <Text style={styles.stepSubheading}>
+                        {translateUiString("Friends will only see what's left.")}
+                    </Text>
+
+                    {claimableItems.length === 0 ? (
+                        <Text style={styles.mineHint}>
+                            {translateUiString('No items to pick on this receipt.')}
+                        </Text>
+                    ) : (
+                        claimableItems.map((item) => {
+                            const qty = mineQtyById[item.id] ?? 0;
+                            const picked = qty > 0;
+                            const canAdd = qty < item.quantity;
+                            // Nobody else can have claimed yet — the bill does not
+                            // exist until this step's button fires.
+                            const remaining = round2(item.quantity - qty);
+                            return (
+                                <Pressable
+                                    key={item.id}
+                                    style={[styles.mineRow, picked && styles.mineRowActive]}
+                                    onPress={() => {
+                                        // Tap = claim one. A second tap only un-claims a
+                                        // single-quantity item; for multiples the +/- stepper
+                                        // owns the count so a stray tap never wipes a 2 to 0.
+                                        if (!picked) setMineQty(item.id, 1);
+                                        else if (item.quantity <= 1) setMineQty(item.id, 0);
+                                    }}
+                                    accessibilityRole="button"
+                                    accessibilityState={{ selected: picked }}
+                                    accessibilityLabel={item.name || translateUiString('Item')}
+                                >
+                                    <View style={{ flex: 1 }}>
+                                        <Text style={styles.mineName} numberOfLines={1}>
+                                            {item.name}
+                                        </Text>
+                                        <Text style={styles.mineMeta}>
+                                            {symbol}{item.unitPrice.toFixed(2)}
+                                            {item.quantity > 1 ? `  ·  ${remaining} ${translateUiString('left')}` : ''}
+                                        </Text>
+                                    </View>
+
+                                    {item.quantity > 1 ? (
+                                        <View style={styles.qtyControl}>
+                                            <Pressable
+                                                onPress={() => setMineQty(item.id, Math.max(0, round2(qty - 1)))}
+                                                style={styles.qtyBtn}
+                                                disabled={qty <= 0}
+                                                accessibilityRole="button"
+                                                accessibilityLabel={translateUiString('Remove one')}
+                                            >
+                                                <Minus size={14} color={qty <= 0 ? C.border : C.text} />
+                                            </Pressable>
+                                            <Text style={styles.qtyText}>{qty}</Text>
+                                            <Pressable
+                                                onPress={() => {
+                                                    if (canAdd) setMineQty(item.id, round2(qty + 1));
+                                                }}
+                                                style={styles.qtyBtn}
+                                                disabled={!canAdd}
+                                                accessibilityRole="button"
+                                                accessibilityLabel={translateUiString('Add one')}
+                                            >
+                                                <Plus size={14} color={!canAdd ? C.border : C.text} />
+                                            </Pressable>
+                                        </View>
+                                    ) : (
+                                        <View style={[styles.mineCheck, picked && styles.mineCheckOn]}>
+                                            {picked && <Check size={16} color={C.bg} />}
+                                        </View>
+                                    )}
+
+                                    <Text style={styles.mineAmount}>
+                                        {symbol}{roundMoney(qty * item.unitPrice, billCurrency).toFixed(2)}
+                                    </Text>
+                                </Pressable>
+                            );
+                        })
+                    )}
+
+                    {claimableItems.length > 0 && (
+                        <View style={styles.totalsCard}>
+                            <View style={styles.totalRow}>
+                                <Text style={styles.totalName}>{translateUiString('Your items')}</Text>
+                                <Text style={styles.totalAmount}>
+                                    {symbol}{mineSubtotal.toFixed(2)}
+                                </Text>
+                            </View>
+                        </View>
+                    )}
+
+                    {claimableItems.length > 0 && minePickedCount === 0 && (
+                        <Text style={styles.mineHint}>
+                            {translateUiString("Nothing picked yet — that's fine if you paid but had nothing.")}
+                        </Text>
+                    )}
 
                     <Pressable
                         style={[styles.nextBtn, submitting && { opacity: 0.6 }]}
                         onPress={() => {
-                            if (claimMode === 'self') {
-                                void handleCreateSelfClaim();
-                            } else {
-                                goNext();
-                            }
+                            void handleCreateSelfClaim();
                         }}
                         disabled={submitting}
                     >
-                        {submitting && claimMode === 'self' ? (
+                        {submitting ? (
                             <ActivityIndicator color={C.bg} />
                         ) : (
-                            <Text style={styles.nextBtnText}>
-                                {claimMode === 'self'
-                                    ? translateUiString('Create & share')
-                                    : translateUiString('Next — assign items')}
-                            </Text>
+                            <Text style={styles.nextBtnText}>{translateUiString('Create & share')}</Text>
                         )}
                     </Pressable>
                 </ScrollView>
@@ -1201,7 +1362,7 @@ export default function ScanReceiptScreen() {
                         {translateUiString('Bill created — now share it')}
                     </Text>
                     <Text style={[styles.stepSubheading, { textAlign: 'center' }]}>
-                        {translateUiString("Friends tap what they ordered; you'll see it update live.")}
+                        {translateUiString('Friends tap what they ordered and pay you straight away.')}
                     </Text>
 
                     {/* Invite link card */}
@@ -1211,6 +1372,9 @@ export default function ScanReceiptScreen() {
                             {shareUrl}
                         </Text>
                     </View>
+
+                    {/* How friends actually pay the organizer back. */}
+                    <PayMeCard />
 
                     <Pressable style={styles.nextBtn} onPress={handleShareSheet}>
                         <Share2 size={18} color={C.bg} />
@@ -1507,6 +1671,33 @@ const styles = StyleSheet.create({
         gap: 8,
     },
     totalsTitle: { color: C.muted, fontSize: 12, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.5 },
+    // 'mine' step (self-claim: organizer picks their own items)
+    mineRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        backgroundColor: C.surface,
+        borderRadius: 12,
+        padding: 14,
+        borderWidth: 1,
+        borderColor: C.border,
+    },
+    mineRowActive: { borderColor: C.emerald, backgroundColor: 'rgba(16,185,129,0.08)' },
+    mineName: { color: C.text, fontSize: 15, fontWeight: '600' },
+    mineMeta: { color: C.muted, fontSize: 12, marginTop: 3 },
+    mineCheck: {
+        width: 30,
+        height: 30,
+        borderRadius: 15,
+        backgroundColor: C.surfaceAlt,
+        borderWidth: 1,
+        borderColor: C.border,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    mineCheckOn: { backgroundColor: C.emerald, borderColor: C.emerald },
+    mineAmount: { color: C.emerald, fontSize: 13, fontWeight: '600', minWidth: 60, textAlign: 'right' },
+    mineHint: { color: C.muted, fontSize: 13, lineHeight: 19 },
     totalRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
     totalName: { color: C.text, fontSize: 14, flex: 1 },
     totalAmount: { color: C.emerald, fontSize: 15, fontWeight: '700' },

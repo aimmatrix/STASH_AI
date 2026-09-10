@@ -6,7 +6,7 @@
 // writes amount_owed / amount_owed_local onto each participant row.
 //
 // Body: { billId: string }
-// Returns: { ok: true, billId, totals: [{ participantId, amountOwed }], unclaimedAmount }
+// Returns: { ok: true, billId, totals: [{ participantId, amountOwed }], unclaimedAmount, unclaimedTotal }
 //
 // SECURITY MODEL
 //   * Creator-only: REQUIRE bill.creator_id === auth.uid(). A non-creator gets 403.
@@ -195,7 +195,9 @@ Deno.serve(async (req: Request) => {
                 totals.push({ participantId: p.id, amountOwed: round2(Number(p.amount_owed), billCurrency) });
                 continue;
             }
-            const amountOwed = round2(totalById.get(p.id) ?? 0, billCurrency);
+            // Clamp: an under-reconciled receipt can park a negative residue on
+            // the organizer, and amount_owed has CHECK (>= 0).
+            const amountOwed = Math.max(0, round2(totalById.get(p.id) ?? 0, billCurrency));
             const rate = Number.isFinite(Number(p.fx_rate_locked)) ? Number(p.fx_rate_locked) : 1;
             const participantCurrency = String(p.currency_code ?? billCurrency).trim().toUpperCase() || billCurrency;
             const amountOwedLocal = roundMoney(amountOwed * rate, participantCurrency);
@@ -226,6 +228,9 @@ Deno.serve(async (req: Request) => {
                 billId: bill.id,
                 totals,
                 unclaimedAmount: result.unclaimedAmount,
+                // Items nobody claimed plus their share of tax/service — what the
+                // organizer actually covers.
+                unclaimedTotal: result.unclaimedTotal,
             }),
             { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } },
         );

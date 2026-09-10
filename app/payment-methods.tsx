@@ -12,7 +12,8 @@ import { safeGoBack } from '../lib/navigation';
 import { supabase } from '../lib/supabase';
 import { countryByValue, COUNTRIES, CURRENCY_LIST } from '../constants/Currencies';
 import { bankFieldsForCountry, validateBankFields, type SettleRail, type BankFieldKey } from '../lib/settleRails';
-import { listPaymentHandles, upsertPaymentHandle, deletePaymentHandle, type PaymentHandle } from '../lib/paymentHandles';
+import { listPaymentHandles, upsertPaymentHandle, deletePaymentHandle, setPreferredPaymentHandle, type PaymentHandle } from '../lib/paymentHandles';
+import { translateUiString } from '../lib/i18n/translationStore';
 
 const C = { bg: '#111827', surface: '#1F2937', border: '#374151', text: '#F9FAFB', muted: '#9CA3AF', emerald: '#10B981', rose: '#EF4444' };
 const LINK_KINDS: { kind: Exclude<SettleRail, 'bank'>; label: string; hint: string }[] = [
@@ -32,6 +33,7 @@ export default function PaymentMethodsScreen() {
     const [defaultCountry, setDefaultCountry] = useState('GB');
     const [draft, setDraft] = useState<Draft | null>(null);
     const [saving, setSaving] = useState(false);
+    const [settingDefaultId, setSettingDefaultId] = useState<string | null>(null);
 
     const load = useCallback(async () => {
         setLoading(true);
@@ -77,6 +79,13 @@ export default function PaymentMethodsScreen() {
         finally { setSaving(false); }
     }, [draft, load]);
 
+    const makePreferred = useCallback(async (h: PaymentHandle) => {
+        setSettingDefaultId(h.id);
+        try { await setPreferredPaymentHandle(h.id); await load(); }
+        catch (err) { Alert.alert('Could not update', err instanceof Error ? err.message : 'Try again.'); }
+        finally { setSettingDefaultId(null); }
+    }, [load]);
+
     const remove = (h: PaymentHandle) => {
         Alert.alert('Remove this method?', `Friends will no longer see "${h.label ?? h.kind}".`, [
             { text: 'Cancel', style: 'cancel' },
@@ -105,15 +114,40 @@ export default function PaymentMethodsScreen() {
                 }
             >
                 <Text style={styles.intro}>Save the ways your friends can pay you back. We never move money — these just pre-fill the right app when someone settles a split bill.</Text>
-                {loading ? <ActivityIndicator color={C.emerald} style={{ marginTop: 24 }} /> : handles.map((h) => (
+                <Text style={styles.subIntro}>Your preferred one shows first when a friend settles up.</Text>
+                {loading ? <ActivityIndicator color={C.emerald} style={{ marginTop: 24 }} /> : (handles.length === 0 ? (
+                    <Text style={styles.emptyState}>Add a link or bank details so friends can pay you in one tap.</Text>
+                ) : handles.map((h) => (
                     <View key={h.id} style={styles.savedRow}>
                         {h.kind === 'bank' ? <Banknote size={18} color={C.emerald} /> : <Link2 size={18} color={C.emerald} />}
                         <View style={{ flex: 1 }}>
-                            <Text style={styles.savedLabel} translate={false}>{h.label ?? h.kind}</Text>
+                            <View style={styles.savedLabelRow}>
+                                <Text style={styles.savedLabel} translate={false}>{h.label ?? h.kind}</Text>
+                                {h.is_default && (
+                                    <View style={styles.preferredPill}>
+                                        <Text style={styles.preferredPillText}>Preferred</Text>
+                                    </View>
+                                )}
+                            </View>
                             <Text style={styles.savedSub} translate={false}>
                                 {h.kind === 'bank' ? `${countryByValue(h.bank_country ?? '')?.value ?? h.bank_country} bank transfer` : `${h.kind} · ${h.handle}`}
                                 {h.currency_code ? ` · ${h.currency_code}` : ''}
                             </Text>
+                            {!h.is_default && (
+                                <Pressable
+                                    onPress={() => makePreferred(h)}
+                                    disabled={settingDefaultId === h.id}
+                                    hitSlop={8}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={translateUiString('Make {label} preferred').replace('{label}', h.label ?? h.kind)}
+                                >
+                                    {settingDefaultId === h.id ? (
+                                        <ActivityIndicator color={C.emerald} size="small" style={styles.makePreferredSpinner} />
+                                    ) : (
+                                        <Text style={styles.makePreferredText}>Make preferred</Text>
+                                    )}
+                                </Pressable>
+                            )}
                         </View>
                         <DeleteButton
                             onPress={() => remove(h)}
@@ -122,7 +156,7 @@ export default function PaymentMethodsScreen() {
                             accessibilityLabel={`Remove ${h.label ?? h.kind}`}
                         />
                     </View>
-                ))}
+                )))}
                 {!draft && (
                     <View style={styles.addBlock}>
                         <Text style={styles.addTitle}>Add a method</Text>
@@ -204,9 +238,16 @@ const styles = StyleSheet.create({
     headerTitle: { color: C.text, fontSize: 17, fontWeight: '600', flex: 1 },
     body: { padding: 16, gap: 12, paddingBottom: 48 },
     intro: { color: C.muted, fontSize: 13, lineHeight: 19 },
+    subIntro: { color: C.muted, fontSize: 12, lineHeight: 17, marginTop: -4 },
+    emptyState: { color: C.muted, fontSize: 13, lineHeight: 19, marginTop: 24, textAlign: 'center' },
     savedRow: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: C.surface, borderRadius: 12, padding: 14, borderWidth: 1, borderColor: C.border },
+    savedLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     savedLabel: { color: C.text, fontSize: 15, fontWeight: '600' },
     savedSub: { color: C.muted, fontSize: 12, marginTop: 2 },
+    preferredPill: { backgroundColor: 'rgba(16,185,129,0.15)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2 },
+    preferredPillText: { color: C.emerald, fontSize: 10, fontWeight: '800', letterSpacing: 0.3 },
+    makePreferredText: { color: C.emerald, fontSize: 12, fontWeight: '600', marginTop: 6 },
+    makePreferredSpinner: { alignSelf: 'flex-start', marginTop: 6 },
     addBlock: { marginTop: 8, gap: 10 },
     addTitle: { color: C.muted, fontSize: 12, textTransform: 'uppercase', letterSpacing: 0.5 },
     kindGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },

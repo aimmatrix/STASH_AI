@@ -4,7 +4,7 @@
 // never returns ciphertext (re-enter on edit). Reveal returns decrypted methods.
 import { supabase } from './supabase';
 import { invoke } from './splitBill';
-import type { SettleRail, BankFieldKey } from './settleRails';
+import { railDisplayName, type SettleRail, type BankFieldKey } from './settleRails';
 
 export interface PaymentHandle {
     id: string;
@@ -58,6 +58,66 @@ export async function upsertPaymentHandle(input: {
 export async function deletePaymentHandle(id: string): Promise<void> {
     const { error } = await supabase.from('payment_handles').delete().eq('id', id);
     if (error) throw error;
+}
+
+/**
+ * Marks `id` as the caller's preferred payment method: clears `is_default` on
+ * whichever of their rows currently carries it, then sets it on `id`. Two
+ * client updates under owner RLS (`payment_handles_owner_update`) rather than
+ * one RPC. Gets the user id the same way listPaymentHandles does.
+ */
+export async function setPreferredPaymentHandle(id: string): Promise<void> {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) throw new Error('Not signed in');
+    // Set the target FIRST and require it to match a row — a bad or just-deleted
+    // id must not silently clear the previous default and leave nothing
+    // preferred. Only then demote the others.
+    const { data: setRows, error: setError } = await supabase
+        .from('payment_handles')
+        .update({ is_default: true })
+        .eq('id', id)
+        .eq('user_id', user.id)
+        .select('id');
+    if (setError) throw setError;
+    if (!setRows || setRows.length === 0) throw new Error('Payment method not found');
+    const { error: clearError } = await supabase
+        .from('payment_handles')
+        .update({ is_default: false })
+        .eq('user_id', user.id)
+        .eq('is_default', true)
+        .neq('id', id);
+    if (clearError) throw clearError;
+}
+
+/**
+ * Rail label for the "Monzo.me"/"PayPal.Me" style used across settle-up UI —
+ * bespoke overrides where the generic railDisplayName (lib/settleRails) reads
+ * too plain; everything else falls back to that export.
+ */
+const RAIL_LABELS: Partial<Record<Exclude<SettleRail, 'bank'>, string>> = {
+    paypal: 'PayPal.Me',
+    monzo: 'Monzo.me',
+};
+const HANDLE_PREFIX: Partial<Record<Exclude<SettleRail, 'bank'>, string>> = {
+    monzo: '@',
+    cashapp: '$',
+};
+
+/**
+ * One-line "how friends pay you" description — e.g. "Monzo.me · @ammad",
+ * "PayPal.Me · ammad", "Bank transfer · GB". Pure, no IO.
+ */
+export function describePaymentHandle(
+    h: Pick<PaymentHandle, 'kind' | 'label' | 'handle' | 'bank_country'>,
+): string {
+    if (h.kind === 'bank') {
+        const title = h.label?.trim() || 'Bank transfer';
+        return h.bank_country ? `${title} · ${h.bank_country}` : title;
+    }
+    const railLabel = RAIL_LABELS[h.kind] ?? railDisplayName(h.kind);
+    if (!h.handle) return railLabel;
+    const prefix = HANDLE_PREFIX[h.kind] ?? '';
+    return `${railLabel} · ${prefix}${h.handle}`;
 }
 
 /** Debtor-side: reveal the bill creditor's decrypted payable methods. */
