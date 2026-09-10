@@ -275,6 +275,7 @@
     "iou_created": "split_bill",
     "selfclaim_bill_created": "split_bill",
     "selfclaim_finalized": "split_bill",
+    "splitbill_assignments_edited": "split_bill",
     "selfclaim_item_claimed": "split_bill",
     "selfclaim_self_added": "split_bill",
     "push_token_register_failed": "profile",

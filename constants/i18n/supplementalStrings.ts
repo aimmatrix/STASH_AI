@@ -9,6 +9,15 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    // Split-bill assignments + per-person breakdown — 2026-09-10
+    "Nobody yet": "لا أحد بعد",
+    "Edit who had what": "تعديل من طلب ماذا",
+    "Tax & service share": "حصة الضريبة والخدمة",
+    "Hasn't picked yet": "لم يختر بعد",
+    "No items assigned": "لا توجد أصناف معيَّنة",
+    "Tap + and − to change who pays for each item.": "اضغط على + و− لتغيير من يدفع مقابل كل صنف.",
+    "No receipt items on this bill.": "لا توجد أصناف إيصال في هذه الفاتورة.",
+    "This bill is closed, so assignments can no longer be changed.": "هذه الفاتورة مغلقة، ولم يعد بالإمكان تغيير التعيينات.",
     // Hero colour nudge + widget account pages — 2026-09-09
     "Tap the sliders above your ring to pick its colour and arrange your widgets.": "اضغط على أزرار الضبط فوق الحلقة لاختيار لونها وترتيب الودجات.",
     "Pick a colour": "اختر لونًا",
@@ -3073,6 +3082,15 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · خلال {days} يومًا",
   },
   "de": {
+    // Split-bill assignments + per-person breakdown — 2026-09-10
+    "Nobody yet": "Noch niemand",
+    "Edit who had what": "Wer hatte was bearbeiten",
+    "Tax & service share": "Anteil an Steuer und Service",
+    "Hasn't picked yet": "Hat noch nichts ausgewählt",
+    "No items assigned": "Keine Artikel zugewiesen",
+    "Tap + and − to change who pays for each item.": "Tippe auf + und −, um zu ändern, wer für jeden Artikel bezahlt.",
+    "No receipt items on this bill.": "Keine Kassenbon-Artikel für diese Rechnung.",
+    "This bill is closed, so assignments can no longer be changed.": "Diese Rechnung ist geschlossen, daher können Zuweisungen nicht mehr geändert werden.",
     // Hero colour nudge + widget account pages — 2026-09-09
     "Tap the sliders above your ring to pick its colour and arrange your widgets.": "Tippe auf die Regler über deinem Ring, um seine Farbe zu wählen und deine Widgets anzuordnen.",
     "Pick a colour": "Farbe wählen",
@@ -6142,6 +6160,15 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · in {days} Tagen",
   },
   "fr": {
+    // Split-bill assignments + per-person breakdown — 2026-09-10
+    "Nobody yet": "Personne pour l'instant",
+    "Edit who had what": "Modifier qui a eu quoi",
+    "Tax & service share": "Part de taxe et de service",
+    "Hasn't picked yet": "N'a encore rien choisi",
+    "No items assigned": "Aucun article attribué",
+    "Tap + and − to change who pays for each item.": "Appuyez sur + et − pour changer qui paie pour chaque article.",
+    "No receipt items on this bill.": "Aucun article de reçu sur cette facture.",
+    "This bill is closed, so assignments can no longer be changed.": "Cette facture est clôturée, les attributions ne peuvent donc plus être modifiées.",
     // Hero colour nudge + widget account pages — 2026-09-09
     "Tap the sliders above your ring to pick its colour and arrange your widgets.": "Touchez les curseurs au-dessus de votre anneau pour choisir sa couleur et organiser vos widgets.",
     "Pick a colour": "Choisir une couleur",
@@ -9212,6 +9239,15 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · dans {days} jours",
   },
   "es": {
+    // Split-bill assignments + per-person breakdown — 2026-09-10
+    "Nobody yet": "Nadie todavía",
+    "Edit who had what": "Editar quién tomó qué",
+    "Tax & service share": "Parte de impuestos y servicio",
+    "Hasn't picked yet": "Aún no ha elegido",
+    "No items assigned": "Sin artículos asignados",
+    "Tap + and − to change who pays for each item.": "Toca + y − para cambiar quién paga cada artículo.",
+    "No receipt items on this bill.": "No hay artículos en este recibo.",
+    "This bill is closed, so assignments can no longer be changed.": "Este recibo está cerrado, por lo que las asignaciones ya no se pueden cambiar.",
     // Hero colour nudge + widget account pages — 2026-09-09
     "Tap the sliders above your ring to pick its colour and arrange your widgets.": "Toca los controles sobre tu anillo para elegir su color y ordenar tus widgets.",
     "Pick a colour": "Elegir un color",
@@ -12282,6 +12318,15 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · en {days} días",
   },
   "it": {
+    // Split-bill assignments + per-person breakdown — 2026-09-10
+    "Nobody yet": "Nessuno ancora",
+    "Edit who had what": "Modifica chi ha avuto cosa",
+    "Tax & service share": "Quota di tasse e servizio",
+    "Hasn't picked yet": "Non ha ancora scelto",
+    "No items assigned": "Nessun articolo assegnato",
+    "Tap + and − to change who pays for each item.": "Tocca + e − per cambiare chi paga ogni articolo.",
+    "No receipt items on this bill.": "Nessun articolo dello scontrino su questa bolletta.",
+    "This bill is closed, so assignments can no longer be changed.": "Questa bolletta è chiusa, quindi le assegnazioni non possono più essere modificate.",
     // Hero colour nudge + widget account pages — 2026-09-09
     "Tap the sliders above your ring to pick its colour and arrange your widgets.": "Tocca i cursori sopra l’anello per scegliere il colore e sistemare i widget.",
     "Pick a colour": "Scegli un colore",
@@ -15351,6 +15396,15 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · tra {days} giorni",
   },
   "nl": {
+    // Split-bill assignments + per-person breakdown — 2026-09-10
+    "Nobody yet": "Nog niemand",
+    "Edit who had what": "Wie had wat bewerken",
+    "Tax & service share": "Aandeel in belasting en service",
+    "Hasn't picked yet": "Heeft nog niet gekozen",
+    "No items assigned": "Geen items toegewezen",
+    "Tap + and − to change who pays for each item.": "Tik op + en − om te wijzigen wie voor elk item betaalt.",
+    "No receipt items on this bill.": "Geen artikelen van de bon voor deze rekening.",
+    "This bill is closed, so assignments can no longer be changed.": "Deze rekening is gesloten, dus toewijzingen kunnen niet meer worden gewijzigd.",
     // Hero colour nudge + widget account pages — 2026-09-09
     "Tap the sliders above your ring to pick its colour and arrange your widgets.": "Tik op de schuifjes boven je ring om de kleur te kiezen en je widgets te ordenen.",
     "Pick a colour": "Kies een kleur",
@@ -18421,6 +18475,15 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · over {days} dagen",
   },
   "tr": {
+    // Split-bill assignments + per-person breakdown — 2026-09-10
+    "Nobody yet": "Henüz kimse yok",
+    "Edit who had what": "Kim ne aldığını düzenle",
+    "Tax & service share": "Vergi ve hizmet payı",
+    "Hasn't picked yet": "Henüz seçim yapmadı",
+    "No items assigned": "Hiçbir ürün atanmadı",
+    "Tap + and − to change who pays for each item.": "Her ürün için kimin ödediğini değiştirmek için + ve −'ye dokun.",
+    "No receipt items on this bill.": "Bu faturada fiş kalemi yok.",
+    "This bill is closed, so assignments can no longer be changed.": "Bu fatura kapalı, bu yüzden atamalar artık değiştirilemez.",
     // Hero colour nudge + widget account pages — 2026-09-09
     "Tap the sliders above your ring to pick its colour and arrange your widgets.": "Halkanın üstündeki kaydırıcılara dokunarak rengini seç ve widget’larını düzenle.",
     "Pick a colour": "Renk seç",

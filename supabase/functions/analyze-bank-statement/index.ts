@@ -12,7 +12,7 @@ import {
     shouldKeepAiSubscription,
     type ChargeRow,
 } from '../_shared/subscriptionDetection.ts';
-import { DEFAULT_GEMINI_MODEL } from '../_shared/geminiModel.ts';
+import { DEFAULT_GEMINI_MODEL, GEMINI_VISION_TIMEOUT_MS } from '../_shared/geminiModel.ts';
 import { generateWithModelFallback } from '../_shared/geminiCall.ts';
 import { languageDirective, makeProfileLanguageGetter } from '../_shared/language.ts';
 import { regionAdviceFor } from '../_shared/regionAdvice.ts';
@@ -246,6 +246,9 @@ async function callGemini(
                 promptChars: prompt.length,
                 fallbackUsed: ctx.fallbackUsed ?? false,
             },
+            // Statement PDFs + up to six screenshots: the 25s chat budget
+            // is too short for a multi-page document.
+            GEMINI_VISION_TIMEOUT_MS,
         );
 
         const text = result.response.text();

@@ -362,6 +362,11 @@ enabled = true
 verify_jwt = true
 entrypoint = "./functions/solon-bench-openai/index.ts"
 
+[functions.splitbill-assign]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/splitbill-assign/index.ts"
+
 [functions.splitbill-create]
 enabled = true
 verify_jwt = true

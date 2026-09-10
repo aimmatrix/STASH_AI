@@ -57,6 +57,7 @@ import { invokeAuthedFunction } from '../../lib/functionAuth';
 import { Analytics, track } from '../../lib/analytics';
 import { buildInviteUrl, buildShareMessage } from '../../lib/inviteLinks';
 import { createSplitBill } from '../../lib/splitBill';
+import { evenShares } from '../../lib/splitBreakdown';
 import { captureReceiptImage, createTaxCorrectionApplier, makeLocalId, readCapturedReceiptImages, scanReceipt, type PickedReceiptImage, MAX_RECEIPT_PAGES } from '../../lib/receiptScan';
 import { useStashCamera } from '../../components/StashCamera';
 import {
@@ -474,15 +475,18 @@ export default function ScanReceiptScreen() {
                     // Remove even-split claims for this item.
                     setClaims((c) => c.filter((x) => x.lineItemId !== itemId));
                 } else {
+                    // Issue fractional claims per participant. They sum to EXACTLY
+                    // the line quantity: qty/n per head rounds up (2 ÷ 3 × 3 = 2.01)
+                    // and splitbill-create rejects the overshoot at creation.
+                    const shares = evenShares(item.quantity, n);
+                    if (shares.length !== n) return prev;
                     next.add(itemId);
-                    // Issue fractional claims qty/n per participant.
-                    const fracQty = round2(item.quantity / n);
                     setClaims((prev2) => {
                         const without = prev2.filter((c) => c.lineItemId !== itemId);
-                        const newClaims = participants.map((p) => ({
+                        const newClaims = participants.map((p, i) => ({
                             lineItemId: itemId,
                             participantId: p.id,
-                            claimedQty: fracQty,
+                            claimedQty: shares[i],
                         }));
                         return [...without, ...newClaims];
                     });

@@ -65,3 +65,16 @@ export const GEMINI_SAFETY_SETTINGS = [
 
 /** Wall-clock budget for a single generateContent call. */
 export const GEMINI_CALL_TIMEOUT_MS = 25_000;
+
+/**
+ * Budget for the vision / large-document actions (receipt pages, bank-app
+ * screenshots, statement PDFs). Two 12MP receipt photos routinely take the
+ * model 30-40s, so the 25s chat budget 500'd every multi-page scan
+ * ("scan_receipt_items timed out after 25000ms", 2026-09-09/10).
+ *
+ * Capped BELOW 60s on purpose: iOS's NSURLSession gives up when no bytes
+ * arrive for 60s (timeoutIntervalForRequest is an inactivity timer, and the
+ * proxy sends nothing until the model returns), so a longer server budget
+ * would only move the failure to the client.
+ */
+export const GEMINI_VISION_TIMEOUT_MS = 55_000;

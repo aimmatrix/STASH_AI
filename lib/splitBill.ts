@@ -258,7 +258,7 @@ export async function createSplitBill(input: {
     totalAmount: number;
     currency: string;
     payeeBankAccountId: string | null;
-    participants: Array<{
+    participants: {
         contactName: string;
         amountOwed: number;
         isSelf?: boolean;
@@ -266,7 +266,7 @@ export async function createSplitBill(input: {
          *  The edge function writes this onto split_bill_participants.user_id
          *  so the notify edge fn can push a notification to that user. */
         userId?: string | null;
-    }>;
+    }[];
     /** Defaults to 'owed_to_me' server-side for backwards compatibility. */
     direction?: SplitBillDirection;
     /** Required when direction='i_owe_them' — the person who fronted the cost. */
@@ -275,24 +275,24 @@ export async function createSplitBill(input: {
      * Receipt line items for itemised bills. Only used when present; otherwise
      * the bill is a plain even/manual split.
      */
-    lineItems?: Array<{
+    lineItems?: {
         ref: number;
         name: string;
         quantity: number;
         unitPrice: number;
         lineTotal: number;
         kind: 'item' | 'tax' | 'service' | 'discount';
-    }>;
+    }[];
     /**
      * Pre-assigned item claims (creator-assigns flow). On self-claim bills this
      * may be empty/omitted — participants claim their own items afterwards.
      */
-    claims?: Array<{
+    claims?: {
         lineItemRef: number;
         participantName: string;
         claimedQty: number;
         claimedAmount: number;
-    }>;
+    }[];
     /**
      * 'creator' (default) — the organizer assigns items.
      * 'self' — friends tap their own items via submitSelfClaim, and the organizer
@@ -432,6 +432,40 @@ export async function finalizeSplitBill(
     const res = await invoke<{ ok: boolean; unclaimedAmount: number; unclaimedTotal?: number }>(
         'splitbill-finalize',
         { billId },
+    );
+    return {
+        ok: res.ok,
+        unclaimedAmount: res.unclaimedAmount,
+        // Older deploys omit unclaimedTotal; fall back to the item-only figure.
+        unclaimedTotal: typeof res.unclaimedTotal === 'number' ? res.unclaimedTotal : res.unclaimedAmount,
+    };
+}
+
+/**
+ * Organizer-only. Re-assigns the receipt items after the bill exists: the claims
+ * passed here REPLACE the bill's item claims wholesale, then every unpaid
+ * participant's owed amount is recomputed server-side with the same math
+ * finalizeSplitBill uses. Participants already marked 'paid' are frozen — their
+ * picks are carried forward and any claim aimed at them is ignored.
+ *
+ * The client never sends money figures: only (item, participant, qty). Drop a
+ * pair to a qty of 0 (or omit it) to unassign it. A 409 means either the picks
+ * exceed what the receipt has left, or `expected` no longer matches the bill —
+ * its `message` is written to be shown to the user (behind the `splitbill-assign: `
+ * prefix EdgeFunctionError adds).
+ *
+ * `expected` is optimistic concurrency: pass the non-frozen claim set the screen
+ * was loaded with and the server refuses the save when someone else's pick has
+ * moved since, rather than silently overwriting it. Omit it to skip the check.
+ */
+export async function assignSplitBillItems(input: {
+    billId: string;
+    claims: { lineItemId: string; participantId: string; claimedQty: number }[];
+    expected?: { lineItemId: string; participantId: string; claimedQty: number }[];
+}): Promise<{ ok: boolean; unclaimedAmount: number; unclaimedTotal: number }> {
+    const res = await invoke<{ ok: boolean; unclaimedAmount: number; unclaimedTotal?: number }>(
+        'splitbill-assign',
+        input,
     );
     return {
         ok: res.ok,

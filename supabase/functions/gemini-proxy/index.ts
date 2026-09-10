@@ -32,6 +32,7 @@ import {
 import {
     DEFAULT_GEMINI_MODEL,
     GEMINI_CALL_TIMEOUT_MS,
+    GEMINI_VISION_TIMEOUT_MS,
     LITE_GEMINI_MODEL,
 } from '../_shared/geminiModel.ts';
 import { generateWithModelFallback, type GeminiCallResult } from '../_shared/geminiCall.ts';
@@ -785,7 +786,7 @@ Deno.serve(async (req: Request) => {
             modelId: string,
             modelOpts: Record<string, unknown>,
             run: (model: any) => Promise<GeminiCallResult>,
-            opts: { promptChars?: number; timeout?: boolean } = {},
+            opts: { promptChars?: number; timeout?: boolean | number } = {},
         ): Promise<GeminiCallResult> => generateWithModelFallback(
             genAI,
             modelId,
@@ -797,7 +798,7 @@ Deno.serve(async (req: Request) => {
                 action,
                 promptChars: opts.promptChars ?? null,
             },
-            opts.timeout !== false,
+            opts.timeout ?? true,
         );
 
         switch (action) {
@@ -2488,7 +2489,8 @@ Rules:
                         },
                     },
                     (model) => model.generateContent([...imageParts, { text: scanPrompt }]),
-                    { promptChars: scanPrompt.length },
+                    // Up to six screenshots — the 25s chat budget is not enough.
+                    { promptChars: scanPrompt.length, timeout: GEMINI_VISION_TIMEOUT_MS },
                 );
                 let scanRaw = scanRes.response.text()?.trim() ?? '';
                 scanRaw = scanRaw.replace(/```json?\s*/g, '').replace(/```/g, '').trim();
@@ -3194,7 +3196,9 @@ Return ONLY a JSON object — no markdown fences, no commentary before or after:
                         },
                     },
                     (model) => model.generateContent([...imageParts, { text: receiptPrompt }]),
-                    { promptChars: receiptPrompt.length },
+                    // Two full-res receipt photos take the model 30-40s; the
+                    // default 25s budget 500'd every multi-page scan.
+                    { promptChars: receiptPrompt.length, timeout: GEMINI_VISION_TIMEOUT_MS },
                 );
                 let receiptRaw = receiptRes.response.text()?.trim() ?? '';
                 receiptRaw = receiptRaw.replace(/```json?\s*/g, '').replace(/```/g, '').trim();

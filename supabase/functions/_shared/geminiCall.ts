@@ -64,7 +64,9 @@ export interface GenAiClient {
  * the fallback rather than replayed against a dead handle.
  *
  * `timeout` defaults to a single GEMINI_CALL_TIMEOUT_MS deadline around the
- * whole of `run`; tool loops pass false and put a deadline on each round.
+ * whole of `run`; a number is an explicit budget in ms (vision actions pass
+ * GEMINI_VISION_TIMEOUT_MS); tool loops pass false and put a deadline on each
+ * round.
  */
 export async function generateWithModelFallback(
     genAI: GenAiClient,
@@ -72,8 +74,9 @@ export async function generateWithModelFallback(
     modelOpts: Record<string, unknown>,
     run: (model: any) => Promise<GeminiCallResult>,
     tel: ModelCallTelemetry,
-    timeout = true,
+    timeout: boolean | number = true,
 ): Promise<GeminiCallResult> {
+    const budgetMs = typeof timeout === 'number' ? timeout : GEMINI_CALL_TIMEOUT_MS;
     const attempt = (modelId: string, fallbackUsed: boolean) => {
         const generationConfig = modelOpts.generationConfig as Record<string, unknown> | undefined;
         const model = genAI.getGenerativeModel({
@@ -99,7 +102,11 @@ export async function generateWithModelFallback(
                 fallbackUsed: fallbackUsed || tel.fallbackUsed === true,
                 meta: fallbackUsed ? { retried_from: primaryModelId } : null,
             },
-            () => (timeout ? withTimeout(run(model), GEMINI_CALL_TIMEOUT_MS, tel.action) : run(model)),
+            // A non-positive budget would abort the call the moment it starts,
+            // so it means "no deadline" — the same as timeout: false.
+            () => (timeout !== false && budgetMs > 0
+                ? withTimeout(run(model), budgetMs, tel.action)
+                : run(model)),
         );
     };
 
