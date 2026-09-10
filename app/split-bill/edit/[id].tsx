@@ -13,7 +13,7 @@
 //     shrink below the already-paid sum.
 
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import { ArrowLeft, Plus, Users } from 'lucide-react-native';
+import { ArrowLeft, Link2, Plus, Users } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { Pressable } from '../../../components/Pressable';
@@ -26,6 +26,10 @@ import { supabase } from '../../../lib/supabase';
 import { SplitBillParticipant } from '../../../lib/splitBill';
 import { parseMoneyInput } from '../../../lib/parseMoneyInput';
 import { computeParticipantLocalAmounts } from '../../../lib/splitBillConversion';
+import { FriendPicker } from '../../../components/FriendPicker';
+import { useFriends } from '../../../hooks/useFriends';
+import { resolveDisplayName } from '../../../lib/userDisplay';
+import { invokeAuthedFunction } from '../../../lib/functionAuth';
 
 const C = {
     bg: '#111827', surface: '#1F2937', surfaceAlt: '#0B1220', border: '#374151',
@@ -47,6 +51,10 @@ interface ParticipantDraft {
     key: string;
     /** FX rate bill.currency → this participant's currency_code, locked at accept time (1 for pending/same-currency rows). */
     fxRateLocked: number;
+    /** Linked account. Set from the FriendPicker for new rows, or loaded from
+     *  the server row's user_id — linked people get the push + email and see
+     *  the bill without typing the invite code. */
+    friendUserId?: string | null;
 }
 
 export default function EditSplitBillScreen() {
@@ -62,6 +70,10 @@ export default function EditSplitBillScreen() {
     const [direction, setDirection] = useState<'owed_to_me' | 'i_owe_them'>('owed_to_me');
     const [payeeName, setPayeeName] = useState('');
     const [evenSplit, setEvenSplit] = useState(false);
+    /** Everyone-picks bills: amounts are written by the server as people claim,
+     *  so this screen only edits names/links and never amount_owed. */
+    const [isSelfClaim, setIsSelfClaim] = useState(false);
+    const { data: friendsData } = useFriends();
     const [participants, setParticipants] = useState<ParticipantDraft[]>([]);
     /** ids of rows that existed on load — used to compute deletes on save. */
     const [originalIds, setOriginalIds] = useState<string[]>([]);
@@ -74,7 +86,7 @@ export default function EditSplitBillScreen() {
             if (!user) { setNotFound(true); setLoading(false); return; }
             const { data: bill } = await supabase
                 .from('split_bills')
-                .select('id, creator_id, title, total_amount, currency, status, direction, payee_contact_name')
+                .select('id, creator_id, title, total_amount, currency, status, direction, payee_contact_name, claim_mode')
                 .eq('id', id)
                 .maybeSingle();
             if (!bill || bill.creator_id !== user.id) {
@@ -82,7 +94,7 @@ export default function EditSplitBillScreen() {
             }
             const { data: parts } = await supabase
                 .from('split_bill_participants')
-                .select('id, contact_name, amount_owed, status, is_self, fx_rate_locked')
+                .select('id, contact_name, amount_owed, status, is_self, fx_rate_locked, user_id')
                 .eq('split_bill_id', id)
                 .order('created_at', { ascending: true });
             setTitle(bill.title);
@@ -90,6 +102,7 @@ export default function EditSplitBillScreen() {
             setCurrency(bill.currency);
             setDirection((bill.direction as 'owed_to_me' | 'i_owe_them') ?? 'owed_to_me');
             setPayeeName(bill.payee_contact_name ?? '');
+            setIsSelfClaim((bill as { claim_mode?: string }).claim_mode === 'self');
             const partRows = (parts ?? []).map((p: any) => ({
                 id: p.id as string,
                 contactName: p.contact_name as string,
@@ -100,6 +113,7 @@ export default function EditSplitBillScreen() {
                 fxRateLocked: Number.isFinite(Number(p.fx_rate_locked)) && Number(p.fx_rate_locked) > 0
                     ? Number(p.fx_rate_locked)
                     : 1,
+                friendUserId: (p.user_id as string | null) ?? null,
             }));
             setParticipants(partRows);
             setOriginalIds(partRows.map((p) => p.id!));
@@ -173,6 +187,38 @@ export default function EditSplitBillScreen() {
         }]);
     };
 
+    /** FriendPicker toggle: on → add a row pre-linked to the friend (reusing an
+     *  empty manual row if there is one); off → remove that NEW row. Rows that
+     *  already exist on the server are never unlinked from here — the trash
+     *  icon removes them. */
+    const toggleFriend = (uid: string) => {
+        setParticipants((prev) => {
+            const existingIdx = prev.findIndex((p) => p.friendUserId === uid);
+            if (existingIdx >= 0) {
+                if (prev[existingIdx].id) return prev;
+                return prev.filter((_, i) => i !== existingIdx);
+            }
+            const friend = friendsData.friends.find((f) => f.user_id === uid);
+            const resolved = friend ? resolveDisplayName(friend, '').trim() : '';
+            const label = resolved || (friend?.username ? `@${friend.username}` : 'Friend');
+            const emptyIdx = prev.findIndex(
+                (p) => !p.id && !p.isSelf && !p.friendUserId && p.contactName.trim() === '',
+            );
+            if (emptyIdx >= 0) {
+                return prev.map((p, i) => (i === emptyIdx ? { ...p, contactName: label, friendUserId: uid } : p));
+            }
+            setCounter((c) => c + 1);
+            return [...prev, {
+                contactName: label,
+                amount: '',
+                status: 'pending',
+                key: `new-${counter}-${uid.slice(0, 8)}`,
+                fxRateLocked: 1,
+                friendUserId: uid,
+            }];
+        });
+    };
+
     const removeParticipant = (key: string) => {
         const row = participants.find((p) => p.key === key);
         if (row?.status === 'paid') {
@@ -200,11 +246,13 @@ export default function EditSplitBillScreen() {
             .filter((p) => p.contactName || p.id); // keep server rows even if name temporarily empty
         if (clean.length === 0) { Alert.alert('No participants', 'Add at least one person.'); return; }
         if (clean.some((p) => !p.contactName)) { Alert.alert('Missing name', 'Every participant needs a name.'); return; }
-        if (clean.some((p) => p.amountNum <= 0)) { Alert.alert('Invalid amount', 'Each participant must owe more than 0.'); return; }
-        const sum = clean.reduce((s, p) => s + p.amountNum, 0);
-        if (Math.abs(sum - totalNum) > 0.01) {
-            Alert.alert('Amounts don\'t match', `Participants total ${sum.toFixed(2)} but the bill is ${totalNum.toFixed(2)}.`);
-            return;
+        if (!isSelfClaim) {
+            if (clean.some((p) => p.amountNum <= 0)) { Alert.alert('Invalid amount', 'Each participant must owe more than 0.'); return; }
+            const sum = clean.reduce((s, p) => s + p.amountNum, 0);
+            if (Math.abs(sum - totalNum) > 0.01) {
+                Alert.alert('Amounts don\'t match', `Participants total ${sum.toFixed(2)} but the bill is ${totalNum.toFixed(2)}.`);
+                return;
+            }
         }
 
         if (direction === 'i_owe_them' && !payeeName.trim()) {
@@ -250,11 +298,25 @@ export default function EditSplitBillScreen() {
             }
 
             const billCurrency = currency.trim().toUpperCase();
+            // New rows linked to a friend account — they get the push + email
+            // after the save lands, and only they (not everyone already on
+            // the bill again).
+            const newLinkedIds: string[] = [];
 
             for (const p of clean) {
                 const isSelfFinal = direction === 'i_owe_them' && p.isSelf === true;
                 if (p.id) {
                     if (p.status === 'paid') continue;
+                    if (isSelfClaim) {
+                        // Everyone-picks: amount_owed belongs to the server
+                        // (self-claim / finalize). Only the name is ours.
+                        const { error: nameErr } = await supabase
+                            .from('split_bill_participants')
+                            .update({ contact_name: p.contactName })
+                            .eq('id', p.id);
+                        if (nameErr) throw nameErr;
+                        continue;
+                    }
                     // Keep amount_owed_local consistent with whatever FX rate is
                     // already locked for this participant (1 for pending/same-
                     // currency rows; their own accept-time rate otherwise) — see
@@ -274,21 +336,38 @@ export default function EditSplitBillScreen() {
                     // New rows have no locked FX yet — seed at the bill currency,
                     // rate 1, exactly like splitbill-create. splitbill-respond
                     // re-locks these to the participant's own currency on accept.
-                    const { amountOwedLocal, fxRateLocked } = computeParticipantLocalAmounts(p.amountNum, 1, billCurrency);
-                    const { error: insErr } = await supabase
+                    const owed = isSelfClaim ? 0 : p.amountNum;
+                    const { amountOwedLocal, fxRateLocked } = computeParticipantLocalAmounts(owed, 1, billCurrency);
+                    const { data: insRow, error: insErr } = await supabase
                         .from('split_bill_participants')
                         .insert({
                             split_bill_id: id,
                             contact_name: p.contactName,
-                            amount_owed: p.amountNum,
+                            amount_owed: owed,
                             amount_owed_local: amountOwedLocal,
                             currency_code: billCurrency,
                             fx_rate_locked: fxRateLocked,
                             status: 'pending',
                             is_self: isSelfFinal,
-                        });
+                            // Same pre-link splitbill-create does for picker
+                            // friends: the row is theirs the moment they open
+                            // the app — no invite code needed.
+                            user_id: p.friendUserId ?? null,
+                        })
+                        .select('id')
+                        .single();
                     if (insErr) throw insErr;
+                    if (p.friendUserId && insRow?.id) newLinkedIds.push(insRow.id);
                 }
+            }
+
+            if (newLinkedIds.length > 0) {
+                // Fire-and-forget, scoped to the people just added — the edge
+                // function re-pushes everyone it is given, so never send it the
+                // whole bill from here.
+                void invokeAuthedFunction('notify-split-bill-invite', {
+                    body: { bill_id: id, participant_ids: newLinkedIds },
+                }).catch((e) => console.warn('[split-bill] notify after edit failed:', e));
             }
         })();
 
@@ -404,6 +483,7 @@ export default function EditSplitBillScreen() {
                         </View>
                     </View>
 
+                    {!isSelfClaim && (
                     <View style={styles.evenRow}>
                         <Text style={styles.label}>Re-split evenly among unpaid</Text>
                         <Switch
@@ -413,6 +493,7 @@ export default function EditSplitBillScreen() {
                             thumbColor={C.text}
                         />
                     </View>
+                    )}
 
                     <View style={styles.sectionHeader}>
                         <Users size={16} color={C.emerald} />
@@ -420,28 +501,54 @@ export default function EditSplitBillScreen() {
                             {direction === 'i_owe_them' ? 'Who owes them' : 'Participants'}
                         </Text>
                     </View>
+                    {isSelfClaim && (
+                        <Text style={styles.hint}>
+                            Everyone taps what they had, so amounts fill in on their own here.
+                        </Text>
+                    )}
+
+                    {/* Friends first — a linked friend gets the push + email and
+                        sees the bill without typing the code. */}
+                    <FriendPicker
+                        label="Add friends"
+                        selectedUserIds={participants.map((p) => p.friendUserId).filter((u): u is string => !!u)}
+                        disabledUserIds={participants.filter((p) => p.id && p.friendUserId).map((p) => p.friendUserId as string)}
+                        disabledTag="Already added"
+                        onToggle={toggleFriend}
+                        emptyHint="No friends yet — type names below, or add friends from the Friends tab so they can join with one tap."
+                    />
                     {computed.map((p) => {
                         const nameLocked = p.status === 'paid' || p.isSelf === true;
                         const removeDisabled = p.status === 'paid' || p.isSelf === true;
                         return (
                             <View key={p.key} style={styles.partRow}>
-                                <TextInput
-                                    style={[styles.input, { flex: 2 }, nameLocked && styles.locked]}
-                                    value={p.contactName}
-                                    onChangeText={(v) => updateParticipant(p.key, { contactName: v })}
-                                    placeholder="Name"
-                                    placeholderTextColor="#6B7280"
-                                    editable={!nameLocked}
-                                />
-                                <TextInput
-                                    style={[styles.input, { flex: 1 }, (p.status === 'paid' || evenSplit) && styles.locked]}
-                                    value={p.amount}
-                                    onChangeText={(v) => updateParticipant(p.key, { amount: v })}
-                                    placeholder="0.00"
-                                    placeholderTextColor="#6B7280"
-                                    keyboardType="decimal-pad"
-                                    editable={p.status !== 'paid' && !evenSplit}
-                                />
+                                <View style={{ flex: 2 }}>
+                                    <TextInput
+                                        style={[styles.input, nameLocked && styles.locked]}
+                                        value={p.contactName}
+                                        onChangeText={(v) => updateParticipant(p.key, { contactName: v })}
+                                        placeholder="Name"
+                                        placeholderTextColor="#6B7280"
+                                        editable={!nameLocked}
+                                    />
+                                    {p.friendUserId && !p.isSelf ? (
+                                        <View style={styles.linkedTag}>
+                                            <Link2 size={11} color={C.emerald} />
+                                            <Text style={styles.linkedTagText}>Friend — gets a notification</Text>
+                                        </View>
+                                    ) : null}
+                                </View>
+                                {!isSelfClaim && (
+                                    <TextInput
+                                        style={[styles.input, { flex: 1 }, (p.status === 'paid' || evenSplit) && styles.locked]}
+                                        value={p.amount}
+                                        onChangeText={(v) => updateParticipant(p.key, { amount: v })}
+                                        placeholder="0.00"
+                                        placeholderTextColor="#6B7280"
+                                        keyboardType="decimal-pad"
+                                        editable={p.status !== 'paid' && !evenSplit}
+                                    />
+                                )}
                                 <DeleteButton
                                     onPress={() => removeParticipant(p.key)}
                                     disabled={removeDisabled}
@@ -500,6 +607,9 @@ const styles = StyleSheet.create({
     partRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     addBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', paddingVertical: 8 },
     addBtnText: { color: C.emerald, fontSize: 13, fontWeight: '500' },
+    hint: { color: C.muted, fontSize: 12, marginTop: 6 },
+    linkedTag: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4 },
+    linkedTagText: { color: C.emerald, fontSize: 11, fontWeight: '500' },
     submitBtn: {
         backgroundColor: C.emerald, padding: 16, borderRadius: 12, alignItems: 'center',
         marginTop: 24,

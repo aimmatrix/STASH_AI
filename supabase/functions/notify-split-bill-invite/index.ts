@@ -153,6 +153,17 @@ Deno.serve(async (req: Request) => {
         const body = await req.json();
         const billId: string | undefined = body?.bill_id?.trim();
         if (!billId) return json({ error: 'Missing bill_id' }, 400, req);
+        // Optional: only these participant rows. The edit screen passes the
+        // people it just added so existing invitees are not pushed again
+        // (the email arm is already once-per-participant either way).
+        const onlyParticipantIds: string[] | null = Array.isArray(body?.participant_ids)
+            ? (body.participant_ids as unknown[])
+                .filter((v): v is string => typeof v === 'string' && v.length > 0)
+                .slice(0, 50)
+            : null;
+        if (onlyParticipantIds && onlyParticipantIds.length === 0) {
+            return json({ sent: 0, emailed: { sent: 0, skipped: 0, failed: 0 } }, 200, req);
+        }
 
         const { data: bill } = await serviceClient
             .from('split_bills')
@@ -166,11 +177,13 @@ Deno.serve(async (req: Request) => {
         // Participants tied to real user accounts (not contact-only entries).
         // NB: the FK column is `split_bill_id` (not `bill_id`) — querying the
         // wrong name returned zero rows, so split-bill invites never pushed.
-        const { data: parts } = await serviceClient
+        let partsQuery = serviceClient
             .from('split_bill_participants')
             .select('id, user_id, contact_name, amount_owed')
             .eq('split_bill_id', billId)
-            .not('user_id', 'is', null)
+            .not('user_id', 'is', null);
+        if (onlyParticipantIds) partsQuery = partsQuery.in('id', onlyParticipantIds);
+        const { data: parts } = await partsQuery
             .neq('user_id', user.id);
 
         type Participant = { id: string; user_id: string; contact_name: string | null; amount_owed: number | string | null };

@@ -115,3 +115,14 @@ limit, or keep announce blasts under the daily cap minus headroom for transactio
 - Invitee-side "Pay {amount}" → settle sheet was verified by code review + tsc only; the
   simulator run covered the organiser path (claim → total → done). Verify with a second
   account after deploy.
+
+## Follow-up 2026-09-10: add friends to an existing bill
+
+- `app/split-bill/edit/[id].tsx`: FriendPicker (already-linked people disabled as "Already added"),
+  new rows insert `user_id`, linked rows tagged; everyone-picks bills hide amounts and only
+  edit names (amount_owed stays server-owned). After save, `notify-split-bill-invite` is
+  called with `participant_ids` = the rows just added.
+- `notify-split-bill-invite` accepts optional `participant_ids: string[]` (max 50) and
+  notifies only those rows — REDEPLOYED 2026-09-10, boot-probed 401. Omitting the field keeps
+  the old behaviour (everyone with a user_id).
+
