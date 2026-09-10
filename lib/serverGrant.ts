@@ -34,7 +34,8 @@ export async function readServerGrantedProWindow(userId: string | null): Promise
   if (!userId) return { isPro: false, expiresAt: null };
 
   const c = _cache;
-  if (c && c.userId === userId && Date.now() - c.at < TTL_MS) return c.value;
+  if (c && c.userId === userId && Date.now() - c.at < TTL_MS &&
+      (!c.value.expiresAt || c.value.expiresAt.getTime() > Date.now())) return c.value;
 
   try {
     const { data } = await supabase

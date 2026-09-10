@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { sendProductEmail } from '../_shared/email.ts';
 import { fetchRevenueCatState } from '../_shared/revenueCatState.ts';
+import { creatorPromoConfirmation, creatorLifecycleEvent } from '../_shared/creatorPromoWebhook.ts';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -291,8 +292,21 @@ export async function handleRevenueCatWebhook(req: Request): Promise<Response> {
             for (const id of new Set(ids)) {
                 if (typeof id !== 'string' || !isSupabaseUserId(id)) continue;
                 const state = await syncCurrentEntitlement(supabase, id, eventPayload);
+                const creatorConfirmation = creatorPromoConfirmation(eventPayload,
+                    Deno.env.get('CREATOR_PROMOS_ALLOW_SANDBOX') === 'true');
+                let creatorGiftConfirmed = false;
+                if (creatorConfirmation && id === creatorConfirmation.p_user_id) {
+                    // Database failure must return 503 so RevenueCat retries.
+                    // The unique transaction and per-user ledger make retries safe.
+                    const { data } = await supabase.rpc('confirm_creator_store_promo', creatorConfirmation).throwOnError();
+                    creatorGiftConfirmed = data === true;
+                }
+                const creatorEvent = creatorLifecycleEvent(eventPayload, Deno.env.get('CREATOR_PROMOS_ALLOW_SANDBOX') === 'true');
+                if (creatorEvent && id === creatorEvent.p_user_id) {
+                    await supabase.rpc('record_creator_subscription_event', creatorEvent).throwOnError();
+                }
                 await fireSubscriptionAnalytics(eventType, id, eventPayload);
-                if ((eventType === 'INITIAL_PURCHASE' || eventType === 'NON_RENEWING_PURCHASE') && state.isPro) {
+                if ((eventType === 'INITIAL_PURCHASE' || eventType === 'NON_RENEWING_PURCHASE') && state.isPro && !creatorGiftConfirmed) {
                     await sendSubscriptionEmail(supabase, id, 'pro_thanks', state.expiresAt);
                 } else if (eventType === 'CANCELLATION' && !isLifetimeProduct(productIdOf(eventPayload)) &&
                     state.productId === productIdOf(eventPayload)) {

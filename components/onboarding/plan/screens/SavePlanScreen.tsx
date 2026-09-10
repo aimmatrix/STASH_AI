@@ -62,6 +62,8 @@ export interface SavePlanScreenProps {
     onSignupEmailChange: (email: string) => void;
     /** The flow is calling savePlan right now. */
     saving: boolean;
+    creatorOffer?: React.ReactNode;
+    creatorOfferNeedsAction?: boolean;
     /** savePlan failed after the account landed — the draft is retained. */
     saveFailed: boolean;
     onRetrySave: () => void;
@@ -89,6 +91,8 @@ export function SavePlanScreen({
     signupEmail,
     onSignupEmailChange,
     saving,
+    creatorOffer,
+    creatorOfferNeedsAction = false,
     saveFailed,
     onRetrySave,
     onSaveDirect,
@@ -257,6 +261,8 @@ export function SavePlanScreen({
                             </Text>
                         )}
                     </View>
+
+                    {creatorOffer}
 
                     {saveFailed ? (
                         <PlanAlert tone="red">
@@ -440,9 +446,9 @@ export function SavePlanScreen({
                 <PlanFooter>
                     {signedIn ? (
                         <PlanButton
-                            title={saving ? 'Saving your plan…' : 'Save my plan'}
+                            title={saving ? 'Saving your plan…' : creatorOfferNeedsAction ? 'Redeem or skip your creator offer' : 'Save my plan'}
                             onPress={onSaveDirect}
-                            disabled={saving}
+                            disabled={saving || creatorOfferNeedsAction}
                         />
                     ) : null}
                     {!signedIn && saveFailed ? (

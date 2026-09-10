@@ -38,6 +38,7 @@ export function emptyDraft(defaults: {
         statement: null,
         signupAwaitingConfirm: false,
         signupEmail: '',
+        creatorCode: '',
         updatedAt: new Date().toISOString(),
     };
 }
@@ -48,6 +49,8 @@ export async function readPlanDraft(): Promise<PlanDraft | null> {
         if (!raw) return null;
         const parsed = JSON.parse(raw) as PlanDraft;
         if (parsed?.version !== 1) return null;
+        if (parsed.creatorCode !== undefined &&
+            (typeof parsed.creatorCode !== 'string' || parsed.creatorCode.length > 32)) return null;
         // Two fields every screen dereferences without checking.
         if (typeof parsed.screen !== 'string' || typeof parsed.endDate !== 'string') return null;
         if (!['welcome', 'money', 'date', 'payments', 'reveal', 'save'].includes(parsed.screen) ||

@@ -79,6 +79,7 @@ import { PaymentSheet, type PaymentDraft } from './sheets/PaymentSheet';
 import { ScanSheet } from './sheets/ScanSheet';
 import { NO_VALUE, formatMoney, formatNegativeMoney, t, tf } from './ui/format';
 import { planStyles as p } from './ui/planStyles';
+import { CreatorPromoCard } from '../../CreatorPromoCard';
 
 const DRAFT_WRITE_DEBOUNCE_MS = 400;
 
@@ -197,6 +198,8 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     const saveInFlight = useRef(false);
     const [saving, setSaving] = useState(false);
     const [saveFailed, setSaveFailed] = useState(false);
+    const [creatorOfferConfirmedFor, setCreatorOfferConfirmedFor] = useState<string | null>(null);
+    const [creatorOfferBusy, setCreatorOfferBusy] = useState(false);
     const saveAttempted = useRef(false);
     /** Set when a sign-up method is invoked, so the resulting session auto-saves. */
     const pendingAutoSave = useRef(false);
@@ -325,10 +328,13 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     const runSave = useCallback(async (userId: string) => {
         if (!draft || saveInFlight.current) return;
         if (daysBetweenIso(todayIso(), draft.endDate) <= 0) { goTo('date'); return; }
-        saveInFlight.current = true;
         // Latch here, not at the call site: an early return on `saving` would
         // otherwise switch auto-save off for good.
         saveAttempted.current = true;
+        // Account creation must not silently skip a code or mistake opening the
+        // App Store for redemption. Let the user redeem, retry or explicitly skip.
+        if (creatorOfferBusy || (draft.creatorCode?.trim() && creatorOfferConfirmedFor !== userId)) return;
+        saveInFlight.current = true;
         setSaving(true);
         setSaveFailed(false);
         try {
@@ -354,7 +360,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
             saveInFlight.current = false;
             setSaving(false);
         }
-    }, [draft, goTo, onComplete]);
+    }, [draft, goTo, onComplete, creatorOfferBusy, creatorOfferConfirmedFor]);
 
     // A session landing on the save screen — from a social sign-in or from the
     // confirm-email deep link routing back here — is the trigger to save.
@@ -550,6 +556,16 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                     awaitingConfirm={draft.signupAwaitingConfirm}
                     onAwaitingConfirmChange={(awaiting) => patch({ signupAwaitingConfirm: awaiting })}
                     saving={saving}
+                    creatorOfferNeedsAction={creatorOfferBusy || (!!draft.creatorCode?.trim() && creatorOfferConfirmedFor !== userId)}
+                    creatorOffer={<CreatorPromoCard
+                        code={draft.creatorCode ?? ''}
+                        onChangeCode={value => { patch({ creatorCode: value }); setCreatorOfferConfirmedFor(null); }}
+                        userId={!isAnonymous ? userId : null}
+                        disabled={saving}
+                        onBusyChange={setCreatorOfferBusy}
+                        onConfirmed={() => setCreatorOfferConfirmedFor(userId)}
+                        onSkip={() => { patch({ creatorCode: '' }); setCreatorOfferConfirmedFor(null); }}
+                    />}
                     saveFailed={saveFailed}
                     signupEmail={draft.signupEmail}
                     onSignupEmailChange={(value) => patch({ signupEmail: value })}

@@ -91,7 +91,9 @@ jest.mock('../lib/functionAuth', () => ({
 
 // require (not import) so the mock* consts above are initialised before importing
 // the module under test triggers the react-native-purchases mock factory.
-const { getSubscriptionStatus } = require('../lib/subscription') as typeof import('../lib/subscription');
+const { getSubscriptionStatus, resetProSyncState } = require('../lib/subscription') as typeof import('../lib/subscription');
+const storageModule = require('@react-native-async-storage/async-storage');
+const AsyncStorage = storageModule.default ?? storageModule;
 
 const PRO_ENTITLEMENT = {
   stash_ai_pro: {
@@ -113,6 +115,7 @@ beforeEach(() => {
   mockGetOfferings.mockReset();
   mockUpdate.mockReset();
   mockUpsert.mockReset();
+  resetProSyncState();
 });
 
 afterEach(() => {
@@ -146,3 +149,38 @@ test('forceSync resolves to Pro even when a Supabase write never settles', async
 
   expect(status.isPro).toBe(true);
 }, 20000);
+
+test('non-renewing Pro gift grants access without creating a recurring payment', async () => {
+  mockGetCustomerInfo.mockResolvedValue({ entitlements: { active: {
+    stash_ai_pro: { ...PRO_ENTITLEMENT.stash_ai_pro, willRenew: false, periodType: 'TRIAL' },
+  } } });
+  mockUpdate.mockImplementation(okWrite);
+  const task = getSubscriptionStatus({ forceSync: true });
+  await jest.advanceTimersByTimeAsync(1000);
+  expect((await task).isPro).toBe(true);
+  expect(mockUpsert).not.toHaveBeenCalled();
+  expect(mockGetOfferings).not.toHaveBeenCalled();
+  expect(mockUpdate).toHaveBeenCalledWith({ is_active: false });
+});
+
+test('offline cache for a finite gift stops unlocking Pro at expiry', async () => {
+  const expiresAt = new Date(Date.now() + 10000).toISOString();
+  mockGetCustomerInfo.mockResolvedValue({ entitlements: { active: {
+    stash_ai_pro: { ...PRO_ENTITLEMENT.stash_ai_pro, expirationDate: expiresAt, willRenew: false },
+  } } });
+  mockUpdate.mockImplementation(okWrite);
+  const online = getSubscriptionStatus({ forceSync: true });
+  await jest.advanceTimersByTimeAsync(1000);
+  expect((await online).isPro).toBe(true);
+  expect(JSON.parse(await AsyncStorage.getItem('@stashai:last_known_pro:u1'))).toEqual({ expiresAt });
+  mockGetCustomerInfo.mockRejectedValue(new Error('offline'));
+  expect((await getSubscriptionStatus()).isPro).toBe(true);
+  await jest.advanceTimersByTimeAsync(10000);
+  expect((await getSubscriptionStatus()).isPro).toBe(false);
+  // Some offline SDK responses still contain the old active entry. Its finite
+  // non-renewing receipt must also be checked against the current clock.
+  mockGetCustomerInfo.mockResolvedValue({ entitlements: { active: {
+    stash_ai_pro: { ...PRO_ENTITLEMENT.stash_ai_pro, expirationDate: expiresAt, willRenew: false },
+  } } });
+  expect((await getSubscriptionStatus({ forceSync: true })).isPro).toBe(false);
+});

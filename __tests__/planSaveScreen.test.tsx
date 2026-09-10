@@ -22,6 +22,16 @@ const props = (): SavePlanScreenProps => ({
 
 beforeEach(() => { jest.clearAllMocks(); });
 
+test('signed-in user must redeem or explicitly skip their creator offer before saving', () => {
+    const input = props();
+    const ui = render(<SavePlanScreen {...input} signedIn creatorOfferNeedsAction />);
+    fireEvent.press(ui.getByText('Redeem or skip your creator offer'));
+    expect(input.onSaveDirect).not.toHaveBeenCalled();
+    ui.rerender(<SavePlanScreen {...input} signedIn creatorOfferNeedsAction={false} />);
+    fireEvent.press(ui.getByText('Save my plan'));
+    expect(input.onSaveDirect).toHaveBeenCalledTimes(1);
+});
+
 test('resend errors do not claim another confirmation email was sent', async () => {
     mockResend.mockResolvedValue({ error: new Error('rate limited') });
     const ui = render(<SavePlanScreen {...props()} awaitingConfirm />);

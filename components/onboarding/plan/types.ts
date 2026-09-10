@@ -61,6 +61,8 @@ export interface PlanDraft {
     signupAwaitingConfirm: boolean;
     /** Address the confirmation link was sent to, so a kill/resume can resend. '' = none. */
     signupEmail: string;
+    /** Optional creator offer, kept through signup/email confirmation. */
+    creatorCode?: string;
     updatedAt: string; // ISO timestamp
 }
 

@@ -88,3 +88,11 @@ test('clearing waits for queued writes so the draft cannot reappear', async () =
     await Promise.all([writing, clearing]);
     expect(await readPlanDraft()).toBeNull();
 });
+
+test('creator code survives email confirmation and old drafts remain readable', async () => {
+    const draft = { ...emptyDraft(defaults), creatorCode: 'OLIVIA14', signupAwaitingConfirm: true };
+    await writePlanDraft(draft);
+    expect((await readPlanDraft())?.creatorCode).toBe('OLIVIA14');
+    await writePlanDraft({ ...draft, creatorCode: undefined });
+    expect(await readPlanDraft()).not.toBeNull();
+});

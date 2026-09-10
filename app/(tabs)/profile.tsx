@@ -721,6 +721,10 @@ export default function Profile() {
                         onPress={() => router.push('/profile/referrals' as any)}
                     />
                     <Row
+                        label="Creator offer"
+                        onPress={() => router.push('/profile/creator-offer' as any)}
+                    />
+                    <Row
                         label="Achievements"
                         value={translateUiString('{n} of {total}')
                             .replace('{n}', String(unlockedCount))

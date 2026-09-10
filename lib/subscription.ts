@@ -80,6 +80,7 @@ type ProSyncState = {
   userId: string;
   isPro: boolean;
   cycle: ProCycle;
+  willRenew?: boolean;
 };
 
 type SubscriptionStatusSource = 'revenuecat' | 'profile' | 'cache' | 'unavailable';
@@ -239,13 +240,16 @@ const SUBSCRIPTION_STATUS_TIMEOUT_MS = 5000;
 // as a frozen phone. Previously ONLY getCustomerInfo() was timeout-wrapped.
 const SYNC_NETWORK_TIMEOUT_MS = 8000;
 
-export function withTimeout<T>(promise: PromiseLike<T>, timeoutMs: number, label: string): Promise<T> {
-  return Promise.race([
-    Promise.resolve(promise),
-    new Promise<never>((_, reject) => {
-      setTimeout(() => reject(new Error(`${label} timeout`)), timeoutMs);
-    }),
-  ]);
+export async function withTimeout<T>(promise: PromiseLike<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      Promise.resolve(promise),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} timeout`)), timeoutMs);
+      }),
+    ]);
+  } finally { if (timer) clearTimeout(timer); }
 }
 
 // Run a Supabase write with a hard timeout. A stalled write resolves to an error
@@ -324,10 +328,12 @@ async function getCurrentUserId(): Promise<string | null> {
   return null;
 }
 
-async function setCachedProStatus(userId: string, isPro: boolean): Promise<void> {
+async function setCachedProStatus(userId: string, isPro: boolean, expiresAt?: string | null): Promise<void> {
   const userKey = getUserProCacheKey(userId);
   if (isPro) {
-    await AsyncStorage.setItem(userKey, '1');
+    // Finite gifts/trials must expire offline too. Keep the legacy marker only
+    // for genuinely open-ended access (e.g. Lifetime).
+    await AsyncStorage.setItem(userKey, expiresAt ? JSON.stringify({ expiresAt }) : '1');
     return;
   }
 
@@ -357,7 +363,7 @@ async function readFallbackSubscriptionStatus(): Promise<SubscriptionStatus> {
           ? new Date(data.subscription_current_period_end)
           : null;
         const isPro = !!data.is_pro && (!periodEnd || periodEnd.getTime() > Date.now());
-        await setCachedProStatus(userId, isPro).catch(() => {});
+        await setCachedProStatus(userId, isPro, data.subscription_current_period_end).catch(() => {});
         return {
           isPro,
           expiresAt: periodEnd,
@@ -374,8 +380,9 @@ async function readFallbackSubscriptionStatus(): Promise<SubscriptionStatus> {
 
     try {
       const cached = await AsyncStorage.getItem(getUserProCacheKey(userId));
-      if (cached === '1') {
-        return { isPro: true, expiresAt: null, customerInfo: null, source: 'cache', familyPlan: false, lifetime: false };
+      const cachedExpiry = cached && cached !== '1' ? new Date(JSON.parse(cached).expiresAt) : null;
+      if (cached === '1' || (cachedExpiry && cachedExpiry.getTime() > Date.now())) {
+        return { isPro: true, expiresAt: cachedExpiry, customerInfo: null, source: 'cache', familyPlan: false, lifetime: false };
       }
     } catch {
       // ignore cache failures
@@ -423,14 +430,16 @@ async function resolveSubscriptionStatus(options: SubscriptionStatusOptions = {}
       'RevenueCat'
     );
     const entitlement = customerInfo.entitlements.active[ENTITLEMENT_ID];
-    const isPro = !!entitlement;
     const expiresAt = entitlement?.expirationDate
       ? new Date(entitlement.expirationDate)
       : null;
+    // A cached non-renewing gift cannot outlive its receipt expiry. Renewing
+    // subscriptions retain RevenueCat's active/grace-period decision.
+    const isPro = !!entitlement && !(entitlement.willRenew === false && expiresAt && expiresAt.getTime() <= Date.now());
 
     const userId = await getCurrentUserId();
     if (userId) {
-      await setCachedProStatus(userId, isPro).catch(() => {});
+      await setCachedProStatus(userId, isPro, entitlement?.expirationDate).catch(() => {});
 
       // RevenueCat says Pro but profiles.is_pro is server-owned — prime it via
       // the sync-entitlement function so the server-side gates (and the SQL Pro
@@ -446,9 +455,11 @@ async function resolveSubscriptionStatus(options: SubscriptionStatusOptions = {}
         _lastProfileSyncState?.userId !== userId ||
         _lastProfileSyncState?.isPro !== isPro ||
         _lastProfileSyncState?.cycle !== currentCycle ||
+        _lastProfileSyncState?.willRenew !== entitlement?.willRenew ||
         _lastSyncedProState?.userId !== userId ||
         _lastSyncedProState?.isPro !== isPro ||
-        _lastSyncedProState?.cycle !== currentCycle;
+        _lastSyncedProState?.cycle !== currentCycle ||
+        _lastSyncedProState?.willRenew !== entitlement?.willRenew;
 
       if (needsSync) {
         await syncToSupabase(customerInfo);
@@ -460,10 +471,9 @@ async function resolveSubscriptionStatus(options: SubscriptionStatusOptions = {}
     // it never downgrades a real subscriber. Guarded by the period end inside
     // readServerGrantedProWindow so a stale is_pro flag never unlocks Pro.
     //
-    // We deliberately do NOT write the offline AsyncStorage cache here: that
-    // cache stores a bare flag with no expiry, so seeding it from a finite
-    // server grant would keep unlocking Pro offline after the grant lapsed.
-    // Only genuine, auto-refreshing RC entitlements belong in that cache.
+    // This additive lookup does not overwrite the RC cache. The profile
+    // fallback also caches its expiry, so finite grants cannot persist forever
+    // when the network is unavailable.
     if (!isPro && userId) {
       const grant = await readServerGrantedProWindow(userId);
       if (grant.isPro) {
@@ -769,8 +779,8 @@ async function syncToSupabase(customerInfo: CustomerInfo): Promise<boolean> {
     if (!userId) return false;
 
     const entitlement = customerInfo.entitlements.active[ENTITLEMENT_ID];
-    const isPro = !!entitlement;
     const expiresAt = entitlement?.expirationDate ?? null;
+    const isPro = !!entitlement && !(entitlement.willRenew === false && expiresAt && Date.parse(expiresAt) <= Date.now());
     const cycle = isPro
       ? detectCycle((entitlement as any)?.productIdentifier ?? '')
       : 'monthly';
@@ -813,11 +823,11 @@ async function syncToSupabase(customerInfo: CustomerInfo): Promise<boolean> {
       }
     }
 
-    _lastProfileSyncState = { userId, isPro, cycle };
+    _lastProfileSyncState = { userId, isPro, cycle, willRenew: entitlement?.willRenew };
 
     // 2. Auto-manage "Stash AI Pro" in recurring_payments
     await syncStashProSubscription(userId, isPro, customerInfo);
-    await setCachedProStatus(userId, isPro).catch(() => {});
+    await setCachedProStatus(userId, isPro, entitlement?.expirationDate).catch(() => {});
     return true;
   } catch (e) {
     console.error('[subscription-sync-failed] syncToSupabase threw:', (e as Error)?.message ?? e);
@@ -870,7 +880,8 @@ export async function syncStashProSubscription(
       if (
         _lastSyncedProState?.userId === userId &&
         _lastSyncedProState.isPro === isPro &&
-        _lastSyncedProState.cycle === cycle
+        _lastSyncedProState.cycle === cycle &&
+        _lastSyncedProState.willRenew === entitlement?.willRenew
       ) {
         return;
       }
@@ -886,7 +897,9 @@ export async function syncStashProSubscription(
       // not be bookkept as a monthly bill (that row feeds safe-to-spend and the
       // subscriptions total). It takes the "not subscribed" branch below, which
       // removes any Stash Pro rows left from an earlier monthly/annual plan.
-      if (isPro && cycle !== 'lifetime') {
+      // Non-renewing gifts and cancelled subscriptions likewise have no next
+      // charge, even while their current access window is still active.
+      if (isPro && cycle !== 'lifetime' && entitlement?.willRenew !== false) {
         const isAnnual = cycle === 'yearly';
         const frequency = cycle;   // 'monthly' | 'yearly' — no 'annual' remap.
 
@@ -1032,7 +1045,7 @@ export async function syncStashProSubscription(
       // next call retries (which is the only way to recover from a transient
       // failure without an app restart).
       if (allWritesOk) {
-        _lastSyncedProState = { userId, isPro, cycle };
+        _lastSyncedProState = { userId, isPro, cycle, willRenew: entitlement?.willRenew };
         // Broadcast so the SubscriptionCarousel (and any other listener)
         // refetches and shows / hides Stash AI Pro immediately. Without this
         // event, the carousel only ever picks up the new row when its parent

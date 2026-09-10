@@ -1,10 +1,12 @@
 const mockState = jest.fn();
+const mockCreatorConfirm = jest.fn();
 const mockWrites: { table: string; value: unknown }[] = [];
 let mockDbFailure = false;
 jest.mock('../supabase/functions/_shared/revenueCatState', () => ({ fetchRevenueCatState: (...args: unknown[]) => mockState(...args) }));
 jest.mock('../supabase/functions/_shared/email', () => ({ sendProductEmail: jest.fn() }));
 jest.mock('https://esm.sh/@supabase/supabase-js@2', () => ({
     createClient: () => ({
+        rpc: (...args: unknown[]) => ({ throwOnError: () => mockCreatorConfirm(...args) }),
         from: (table: string) => {
             const q: any = {
                 update: (value: unknown) => { mockWrites.push({ table, value }); return q; },
@@ -23,7 +25,7 @@ const { handleRevenueCatWebhook } = require('../supabase/functions/revenuecat-we
 const from = '11111111-1111-4111-8111-111111111111';
 const to = '22222222-2222-4222-8222-222222222222';
 const request = (event: object) => new Request('https://example.com', { method: 'POST', headers: { Authorization: 'Bearer secret' }, body: JSON.stringify({ event }) });
-beforeEach(() => { mockWrites.length = 0; mockState.mockReset(); mockDbFailure = false; });
+beforeEach(() => { mockWrites.length = 0; mockState.mockReset(); mockCreatorConfirm.mockReset(); mockCreatorConfirm.mockResolvedValue({data:true}); mockDbFailure = false; });
 
 test('old monthly expiration cannot revoke a currently owned lifetime purchase', async () => {
     mockState.mockResolvedValue({ isPro: true, productId: 'stash_ai_pro_lifetime', expiresAt: null });
@@ -65,4 +67,17 @@ test('wrong bearer never reads RevenueCat or changes data', async () => {
     expect((await handleRevenueCatWebhook(new Request('https://example.com', { method: 'POST', body: '{}' }))).status).toBe(401);
     expect(mockState).not.toHaveBeenCalled();
     expect(mockWrites).toEqual([]);
+});
+
+test('creator confirmation is receipt-backed and persistence failures request a webhook retry', async () => {
+    const start = Date.now();
+    mockState.mockResolvedValue({ isPro:true, productId:'stash_ai_pro_monthly', expiresAt:new Date(start+30*86400000).toISOString() });
+    const event = { type:'INITIAL_PURCHASE',app_user_id:from, product_id:'stash_ai_pro_monthly',
+        environment:'PRODUCTION',store:'APP_STORE',price:0,offer_code:'CREATOR1M',
+        id:'event1',transaction_id:'tx1',purchased_at_ms:start,expiration_at_ms:start+30*86400000,
+        entitlement_ids:['stash_ai_pro'] };
+    expect((await handleRevenueCatWebhook(request(event))).status).toBe(200);
+    expect(mockCreatorConfirm).toHaveBeenCalledWith('confirm_creator_store_promo', expect.objectContaining({p_user_id:from,p_offer:'CREATOR1M'}));
+    mockCreatorConfirm.mockRejectedValueOnce(new Error('ledger unavailable'));
+    expect((await handleRevenueCatWebhook(request(event))).status).toBe(503);
 });

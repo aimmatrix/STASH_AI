@@ -47,6 +47,7 @@ import { GIVEAWAY_TRANSLATIONS } from './giveawayStrings';
 import { CREDIT_HEALTH_TRANSLATIONS } from './creditHealthStrings';
 import { PROFILE_SCREENS_TRANSLATIONS } from './profileScreensStrings';
 import { SPLIT_PAY_TRANSLATIONS } from './splitPayStrings';
+import { CREATOR_PROMO_TRANSLATIONS } from './creatorPromoStrings';
 
 /**
  * Build ONE language's source→translation table. Precedence, lowest to highest:
@@ -188,6 +189,8 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     const splitPay = SPLIT_PAY_TRANSLATIONS[code];
     if (splitPay) Object.assign(table, splitPay);
 
+    // Creator promo program (2026-09-10): CreatorPromoCard, profile creator-offer screen, lib/creatorPromo errors.
+    Object.assign(table, CREATOR_PROMO_TRANSLATIONS[code]);
     Object.assign(table, RELEASE_CHECK_TRANSLATIONS[code]);
     return table;
 }
