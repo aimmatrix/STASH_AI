@@ -328,12 +328,16 @@ async function getCurrentUserId(): Promise<string | null> {
   return null;
 }
 
-async function setCachedProStatus(userId: string, isPro: boolean, expiresAt?: string | null): Promise<void> {
+async function setCachedProStatus(userId: string, isPro: boolean, expiresAt?: string | null,
+  finite = false): Promise<void> {
   const userKey = getUserProCacheKey(userId);
   if (isPro) {
-    // Finite gifts/trials must expire offline too. Keep the legacy marker only
-    // for genuinely open-ended access (e.g. Lifetime).
-    await AsyncStorage.setItem(userKey, expiresAt ? JSON.stringify({ expiresAt }) : '1');
+    // Only a FINITE, non-renewing window (a creator gift, a server grant) gets a
+    // stored expiry. An auto-renewing subscription's expirationDate is just the
+    // end of the current billing period: storing it here would turn this cache —
+    // whose entire job is "never downgrade a real subscriber while offline" —
+    // into a device-clock kill switch that fires on their renewal date.
+    await AsyncStorage.setItem(userKey, finite && expiresAt ? JSON.stringify({ expiresAt }) : '1');
     return;
   }
 
@@ -363,7 +367,8 @@ async function readFallbackSubscriptionStatus(): Promise<SubscriptionStatus> {
           ? new Date(data.subscription_current_period_end)
           : null;
         const isPro = !!data.is_pro && (!periodEnd || periodEnd.getTime() > Date.now());
-        await setCachedProStatus(userId, isPro, data.subscription_current_period_end).catch(() => {});
+        // A server-granted window (promo, creator gift) is finite and never renews.
+        await setCachedProStatus(userId, isPro, data.subscription_current_period_end, true).catch(() => {});
         return {
           isPro,
           expiresAt: periodEnd,
@@ -439,7 +444,7 @@ async function resolveSubscriptionStatus(options: SubscriptionStatusOptions = {}
 
     const userId = await getCurrentUserId();
     if (userId) {
-      await setCachedProStatus(userId, isPro, entitlement?.expirationDate).catch(() => {});
+      await setCachedProStatus(userId, isPro, entitlement?.expirationDate, entitlement?.willRenew === false).catch(() => {});
 
       // RevenueCat says Pro but profiles.is_pro is server-owned — prime it via
       // the sync-entitlement function so the server-side gates (and the SQL Pro
@@ -827,7 +832,7 @@ async function syncToSupabase(customerInfo: CustomerInfo): Promise<boolean> {
 
     // 2. Auto-manage "Stash AI Pro" in recurring_payments
     await syncStashProSubscription(userId, isPro, customerInfo);
-    await setCachedProStatus(userId, isPro, entitlement?.expirationDate).catch(() => {});
+    await setCachedProStatus(userId, isPro, entitlement?.expirationDate, entitlement?.willRenew === false).catch(() => {});
     return true;
   } catch (e) {
     console.error('[subscription-sync-failed] syncToSupabase threw:', (e as Error)?.message ?? e);

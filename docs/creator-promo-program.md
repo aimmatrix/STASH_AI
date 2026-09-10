@@ -43,16 +43,26 @@ Rules shared by both modes:
   existing `is_pro` flag or a screenshot are never treated as proof. The app
   syncs purchases on return and waits for the verified webhook confirmation.
 - **Gift safety**: a gift is added after any current free access (so during the
-  September all-Pro promotion it extends past 1 October by one month). It never
-  changes an existing paid, lifetime or unlimited subscription
-  (`already_pro`). Billing webhooks cannot erase an active gift window and an
+  September all-Pro promotion it extends past 1 October by one month), and it
+  never shortens a longer stored entitlement. It never changes an existing paid,
+  lifetime or unlimited subscription (`already_pro`). A payer is recognised by
+  `profiles.pro_plan` **or** a managed `recurring_payments` row with
+  `source='stash_pro'`: `pro_plan` alone is not enough, because it shipped on
+  2026-09-07 without a backfill and is null for almost every existing Pro
+  account. This matters because a granted window is re-asserted by
+  `trg_protect_creator_pro_window` against every writer, so one granted in error
+  outlives a refund. Billing webhooks cannot erase an active gift window and an
   expired window cannot revive access.
 - **A month is a calendar month.** Gifts use Postgres `interval '1 month'`;
-  store receipts must span 28–31 days (±1h) or they are rejected. Store
+  store receipts must span 28–31 days (±2h, so a month across a
+  daylight-saving shift still passes) or they are rejected. Store
   sandboxes compress a month into minutes, so a staging project may set the
-  webhook secret `CREATOR_PROMOS_ALLOW_SANDBOX=true`, which passes
-  `p_sandbox=true` to the ledger and skips only the length check. Never set it
-  in production; production rejects sandbox events outright.
+  webhook secret `CREATOR_PROMOS_ALLOW_SANDBOX=true`. That does two things:
+  it accepts SANDBOX events at all, and it passes `p_sandbox=true` so the ledger
+  skips the length check for them. Never set it in production. TestFlight and
+  any Apple sandbox account produce sandbox events against the production
+  RevenueCat project, so with the flag on a tester could consume a real
+  redemption seat with a five-minute "month".
 
 ## Launch checklist (in order)
 
@@ -77,7 +87,12 @@ Rules shared by both modes:
      node scripts/audit/creator-promos-smoke.mjs
    ```
 4. **Webhook** — deploy `revenuecat-webhook` **after** the migration
-   (`supabase functions deploy revenuecat-webhook`). Confirm the RevenueCat
+   (`supabase functions deploy revenuecat-webhook`). Order still matters: every
+   real subscription event runs through this function, and the creator ledger
+   calls sit on that path. A missing RPC is now tolerated (logged and skipped)
+   so an inverted deploy cannot 503 the estate's billing traffic, but until the
+   migration lands no redemption can be confirmed. `CREATOR_PROMOS_ENABLED=false`
+   turns the creator work off without redeploying. Confirm the RevenueCat
    In-App Purchase key and App Store server notifications are configured so
    events carry `offer_code`, product id, transaction ids, price, entitlement
    ids and period dates. Sandbox-only: set `CREATOR_PROMOS_ALLOW_SANDBOX=true`
@@ -119,6 +134,9 @@ node scripts/creator-promos.mjs report --apply
 node scripts/creator-promos.mjs pause --code JSMCC --apply
 ```
 
+The CLI spells the default mode `--mode trial`; `renewing_trial` is the value
+stored in the database, not a flag value.
+
 Gift codes: `--mode gift --gift` (server gift on Android/web) and/or
 `--apple-code … --apple-offer … --apple-product … --no-renew-verified` for an
 App Store offer with auto-renewal disabled.
@@ -153,9 +171,13 @@ set up creator commissions, payouts or a public creator dashboard.
   trial users only; they are not revenue or commission figures.
 - All program tables and views are private (service role only). Users can only
   call `redeem_creator_promo` and `my_creator_promo` for their own account.
-  Invalid attempts are limited to 10 per 15-minute window per account. Account
-  age comes from `auth.users`. A transaction, profile lock, code lock and a
-  unique per-user ledger prevent duplicate grants and overspending a cap.
+  Redemption calls are limited to 10 per 15-minute window per account. Every
+  call counts, not just invalid ones, and a success does not reset the counter.
+  Account age comes from `auth.users`. A transaction, profile lock, code lock
+  and a unique per-user ledger prevent duplicate grants. A pending store
+  hand-off holds a seat against `redemption_limit` for 24 hours, so a code
+  cannot confirm far past its cap while checkouts are in flight; store-side
+  limits remain authoritative for redemptions made straight from a store URL.
 - Receipts are rejected when paid, sandbox (production), wrong product, wrong
   offer, wrong store, wrong length, or already credited to another account.
 

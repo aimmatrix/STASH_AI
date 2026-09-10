@@ -64,6 +64,8 @@ export interface SavePlanScreenProps {
     saving: boolean;
     creatorOffer?: React.ReactNode;
     creatorOfferNeedsAction?: boolean;
+    /** A save was asked for and the creator gate refused it — say so, don't just sit there. */
+    creatorOfferBlockedSave?: boolean;
     /** savePlan failed after the account landed — the draft is retained. */
     saveFailed: boolean;
     onRetrySave: () => void;
@@ -93,6 +95,7 @@ export function SavePlanScreen({
     saving,
     creatorOffer,
     creatorOfferNeedsAction = false,
+    creatorOfferBlockedSave = false,
     saveFailed,
     onRetrySave,
     onSaveDirect,
@@ -263,6 +266,12 @@ export function SavePlanScreen({
                     </View>
 
                     {creatorOffer}
+
+                    {creatorOfferBlockedSave && creatorOfferNeedsAction ? (
+                        <AlertText tone="amber">
+                            Your plan isn&apos;t saved yet. Finish your creator code above, or choose &quot;Continue without this offer&quot;.
+                        </AlertText>
+                    ) : null}
 
                     {saveFailed ? (
                         <PlanAlert tone="red">

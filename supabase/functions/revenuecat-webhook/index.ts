@@ -1,3 +1,5 @@
+// Deno resolves URL imports; the Node ESLint resolver does not.
+// eslint-disable-next-line import/no-unresolved
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { sendProductEmail } from '../_shared/email.ts';
 import { fetchRevenueCatState } from '../_shared/revenueCatState.ts';
@@ -244,6 +246,36 @@ async function sendSubscriptionEmail(
     }
 }
 
+/**
+ * Calls a creator-promo ledger RPC without ever taking billing down with it.
+ *
+ * These functions ship in a migration that MUST be applied before this function
+ * is deployed. If that order is inverted, the migration is rolled back, or
+ * PostgREST has not reloaded its schema cache yet, the RPC is simply missing —
+ * and EVERY real subscription event flows through this handler, so letting that
+ * throw would 503 the whole estate's billing traffic. RevenueCat then retries
+ * for roughly two and a half hours and drops the event, losing its analytics and
+ * receipt emails permanently. A missing function is therefore logged and
+ * skipped, while a genuine transient database error still throws so the event is
+ * retried. CREATOR_PROMOS_ENABLED=false disables the feature without a redeploy.
+ */
+async function callCreatorLedger<T>(
+    supabase: SupabaseClient,
+    fn: 'confirm_creator_store_promo' | 'record_creator_subscription_event',
+    args: Record<string, unknown>,
+): Promise<T | null> {
+    if (Deno.env.get('CREATOR_PROMOS_ENABLED') === 'false') return null;
+    const { data, error } = await supabase.rpc(fn, args);
+    if (!error) return data as T;
+    const missing = error.code === 'PGRST202' ||
+        /could not find the function|does not exist/i.test(error.message ?? '');
+    if (missing) {
+        console.warn(`[creator-promo] ${fn} is not deployed; skipping. Apply the creator_promos migration.`);
+        return null;
+    }
+    throw error;
+}
+
 export async function handleRevenueCatWebhook(req: Request): Promise<Response> {
     try {
         const authHeader = req.headers.get('Authorization');
@@ -292,18 +324,20 @@ export async function handleRevenueCatWebhook(req: Request): Promise<Response> {
             for (const id of new Set(ids)) {
                 if (typeof id !== 'string' || !isSupabaseUserId(id)) continue;
                 const state = await syncCurrentEntitlement(supabase, id, eventPayload);
-                const creatorConfirmation = creatorPromoConfirmation(eventPayload,
-                    Deno.env.get('CREATOR_PROMOS_ALLOW_SANDBOX') === 'true');
+                const allowSandbox = Deno.env.get('CREATOR_PROMOS_ALLOW_SANDBOX') === 'true';
+                const creatorConfirmation = creatorPromoConfirmation(eventPayload, allowSandbox);
                 let creatorGiftConfirmed = false;
                 if (creatorConfirmation && id === creatorConfirmation.p_user_id) {
-                    // Database failure must return 503 so RevenueCat retries.
-                    // The unique transaction and per-user ledger make retries safe.
-                    const { data } = await supabase.rpc('confirm_creator_store_promo', creatorConfirmation).throwOnError();
-                    creatorGiftConfirmed = data === true;
+                    // A real DB failure still returns 503 so RevenueCat retries;
+                    // the unique transaction and per-user ledger make retries safe.
+                    const mode = await callCreatorLedger<string | null>(supabase, 'confirm_creator_store_promo', creatorConfirmation);
+                    // Only a gift is "not a purchase". A renewing trial IS the start
+                    // of a subscription and keeps its normal purchase email.
+                    creatorGiftConfirmed = mode === 'gift';
                 }
-                const creatorEvent = creatorLifecycleEvent(eventPayload, Deno.env.get('CREATOR_PROMOS_ALLOW_SANDBOX') === 'true');
+                const creatorEvent = creatorLifecycleEvent(eventPayload, allowSandbox);
                 if (creatorEvent && id === creatorEvent.p_user_id) {
-                    await supabase.rpc('record_creator_subscription_event', creatorEvent).throwOnError();
+                    await callCreatorLedger(supabase, 'record_creator_subscription_event', creatorEvent);
                 }
                 await fireSubscriptionAnalytics(eventType, id, eventPayload);
                 if ((eventType === 'INITIAL_PURCHASE' || eventType === 'NON_RENEWING_PURCHASE') && state.isPro && !creatorGiftConfirmed) {

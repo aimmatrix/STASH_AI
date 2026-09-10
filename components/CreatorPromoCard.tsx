@@ -6,10 +6,20 @@ import { AuthError, AuthField } from './auth/AuthUI';
 import { PlanButton } from './onboarding/plan/ui/PlanFooter';
 import { planStyles as p } from './onboarding/plan/ui/planStyles';
 import { t, tf } from './onboarding/plan/ui/format';
+import { getActiveTranslationLanguage } from '../lib/i18n/translationStore';
 import {
-  CREATOR_RENEWAL_TERMS_TEMPLATE, creatorPromoError, getCreatorPromo, redeemCreatorPromo,
+  clampCreatorCode, CREATOR_RENEWAL_TERMS_TEMPLATE, creatorPromoError, getCreatorPromo, redeemCreatorPromo,
   refreshCreatorPromo, startCreatorTrial, type CreatorPromoResult,
 } from '../lib/creatorPromo';
+
+/** ~30s of polling. Past that the AppState listener and the Check button remain. */
+const MAX_RECOVERY_POLLS = 6;
+const POLL_INTERVAL_MS = 5000;
+
+const TERMS_CHANGED_NOTICE =
+  'The renewal price changed since you last checked. The updated terms are shown above — review them, then start your free month.';
+const ALREADY_LINKED_NOTICE =
+  'A creator offer is already linked to this account, so the code you entered was not applied. Only one creator offer can be used per account.';
 
 type Props = {
   code: string;
@@ -27,25 +37,56 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
   const [checkoutStarted, setCheckoutStarted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Non-failure things the user still has to be told about. Never overwritten by `error`. */
+  const [notice, setNotice] = useState<string | null>(null);
   const inFlight = useRef(false);
   const owner = useRef(userId);
   owner.current = userId;
+  const typed = useRef(code);
+  typed.current = code;
   const callbacks = useRef({ onConfirmed, onBusyChange });
   callbacks.current = { onConfirmed, onBusyChange };
 
-  const accept = useCallback((next: CreatorPromoResult) => {
-    setResult(previous => next.status === 'pending' && previous?.code === next.code ? { ...previous, ...next } : next);
-    if (next.status === 'confirmed') callbacks.current.onConfirmed?.();
-    else if (!['none', 'pending'].includes(next.status)) setError(creatorPromoError(next.status));
+  // A hung store sheet must not outlive the card: whatever happens, the flow's
+  // busy flag goes back to false when this unmounts, or the Save button and the
+  // skip escape hatch stay disabled forever.
+  useEffect(() => () => { callbacks.current.onBusyChange?.(false); }, []);
+
+  const accept = useCallback((next: CreatorPromoResult, source: 'mount' | 'action' = 'action') => {
+    if (next.status === 'confirmed') {
+      setResult(next);
+      setError(null);
+      // The account already owned an offer before this card loaded. The code the
+      // user typed can never be applied on top of it, so say so rather than
+      // silently swallowing it behind the confirmed panel.
+      const entered = clampCreatorCode(typed.current);
+      setNotice(source === 'mount' && !!entered && entered !== next.code ? ALREADY_LINKED_NOTICE : null);
+      callbacks.current.onConfirmed?.();
+      return;
+    }
+    if (next.status === 'pending') {
+      setResult(previous => previous?.code === next.code ? { ...previous, ...next } : next);
+      setError(null);
+      return;
+    }
+    // 'none' is the server saying there is no claim, so it clears. Every ERROR
+    // status must leave an already-recovered pending claim alone: it is the
+    // user's real state, it carries the code the field shows and the delivery
+    // the Check button needs. The error is shown ALONGSIDE it.
+    if (next.status === 'none') { setResult(null); return; }
+    setError(creatorPromoError(next.status));
+    setResult(previous => previous?.status === 'pending' ? previous : next);
   }, []);
 
   useEffect(() => {
     setResult(null);
     setCheckoutStarted(false);
     setError(null);
+    setNotice(null);
     if (!userId) return;
     let alive = true;
-    void getCreatorPromo().then(next => { if (alive) accept(next); }).catch(() => { /* manual retry remains available */ });
+    void getCreatorPromo().then(next => { if (alive) accept(next, 'mount'); })
+      .catch(() => { /* manual retry remains available */ });
     return () => { alive = false; };
   }, [userId, accept]);
 
@@ -57,12 +98,25 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
     setError(null);
     try {
       if (start && result) {
-        await startCreatorTrial(result, userId);
-        if (owner.current === userId) setCheckoutStarted(true);
+        const outcome = await startCreatorTrial(result, userId);
+        if (owner.current !== userId) return;
+        if (outcome.outcome === 'started') setCheckoutStarted(true);
+        else if (outcome.outcome === 'terms_changed') {
+          // Re-display the live terms in place. No server call, so the mismatch
+          // cannot loop and no redemption attempt is spent on it.
+          setResult(previous => previous
+            ? { ...previous, renewal_terms: outcome.terms, renewal_price: outcome.price, renewal_period: outcome.period }
+            : previous);
+          setNotice(TERMS_CHANGED_NOTICE);
+        }
+        // 'cancelled': the customer backed out of the store sheet. Not a failure.
         return;
       }
+      // A pending claim is bound to the store it was opened on; re-redeeming it
+      // from the other store cannot succeed (see redeemCreatorPromo).
+      const claimed = result?.status === 'pending' ? result.delivery : undefined;
       const next = refresh ? await refreshCreatorPromo(userId)
-        : await redeemCreatorPromo(result?.code ?? code, userId);
+        : await redeemCreatorPromo(result?.code ?? code, userId, claimed);
       if (owner.current === userId) accept(next);
     } catch (e) {
       if (owner.current === userId) setError(e instanceof Error ? e.message : 'Please try again.');
@@ -73,23 +127,30 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
     }
   }, [userId, disabled, code, result, accept]);
 
+  const performRef = useRef(perform);
+  performRef.current = perform;
+  const polls = useRef(0);
+  const pending = result?.status === 'pending';
+
   useEffect(() => {
-    if (!userId || result?.status !== 'pending' || !checkoutStarted) return;
+    if (!userId || !pending || !checkoutStarted) return;
     // Recover a store hand-off after foregrounding or an app restart. Bounded
     // polling handles webhook delay; there is always an explicit Check button.
     const sub = AppState.addEventListener('change', state => {
-      if (state === 'active') void perform(true);
+      if (state === 'active') void performRef.current(true);
     });
-    let checks = 0;
+    // The counter lives in a ref and `perform` is reached through a ref: every
+    // poll produces a new `result`, and depending on `perform` would tear the
+    // interval down and rebuild it with a fresh budget — polling forever.
+    polls.current = 0;
     const timer = setInterval(() => {
-      if (++checks > 6) { clearInterval(timer); return; }
-      if (AppState.currentState === 'active') void perform(true);
-    }, 5000);
+      if (++polls.current > MAX_RECOVERY_POLLS) { clearInterval(timer); return; }
+      if (AppState.currentState === 'active') void performRef.current(true);
+    }, POLL_INTERVAL_MS);
     return () => { sub.remove(); clearInterval(timer); };
-  }, [result?.status, userId, checkoutStarted, perform]);
+  }, [pending, userId, checkoutStarted]);
 
   const confirmed = result?.status === 'confirmed';
-  const pending = result?.status === 'pending';
   const renewing = result?.offer_mode !== 'gift';
   // A renewing trial needs the store's terms on screen before checkout can start.
   const ready = pending && (renewing
@@ -97,6 +158,9 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
     : !!result.apple_code);
   const expired = confirmed && Date.parse(result.pro_until!) <= Date.now();
   const startTitle = renewing ? 'Start your free month' : 'Redeem gift in App Store';
+  const endsTemplate = renewing
+    ? (expired ? 'Your free month ended {date}.' : 'Your free month ends {date}.')
+    : (expired ? 'Offer access ended {date}.' : 'Offer access ends {date}.');
   return <View style={[p.panel, p.stack14, { padding: 18 }]}>
     <Text style={p.bodyStrong}>{confirmed ? (expired ? 'Your creator offer has ended' : 'Your creator offer is confirmed') : 'Have a creator code?'}</Text>
     <Text style={p.label}>{renewing
@@ -106,30 +170,36 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
       <Text style={p.labelAccent} translate={false}>{tf('From {creator} · {code}', {
         '{creator}': result.creator ?? '', '{code}': result.code ?? '',
       })}</Text>
-      <Text style={p.label} translate={false}>{tf(renewing ? 'Your free month ends {date}.' : 'Offer access ends {date}.', {
-        '{date}': new Date(result.pro_until!).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }),
+      <Text style={p.label} translate={false}>{tf(endsTemplate, {
+        // The app language, not the device locale: the rest of the card is
+        // translated, so a device-locale date would be the odd one out.
+        '{date}': new Date(result.pro_until!).toLocaleDateString(getActiveTranslationLanguage(), { day: 'numeric', month: 'long', year: 'numeric' }),
       })}</Text>
       <Text style={p.label}>{renewing
         ? 'Your subscription renews at the price confirmed in the store unless cancelled. Manage or cancel it in your store subscription settings.'
         : 'Keeping Pro afterward is your choice. Any existing subscription keeps its own terms.'}</Text>
+      {notice ? <Text style={p.labelAmber} accessibilityLiveRegion="polite">{notice}</Text> : null}
     </View> : <>
       <AuthField label="Creator code (optional)" icon={Gift} value={result?.code ?? code}
         placeholder="e.g. JSMCC" autoCapitalize="characters" autoCorrect={false} maxLength={32}
         editable={!busy && !disabled && !pending}
-        onChangeText={value => { onChangeCode(value.toUpperCase()); setError(null); }} />
+        onChangeText={value => { onChangeCode(clampCreatorCode(value)); setError(null); }} />
       <Text style={p.meta}>Available to eligible new subscribers. Your store checks eligibility. Entering a code alone does not start a subscription.</Text>
       {userId ? <>
         {result?.renewal_price && result.renewal_period ? <Text style={p.bodyStrong} accessibilityLiveRegion="polite" translate={false}>{tf(CREATOR_RENEWAL_TERMS_TEMPLATE, {
           '{price}': result.renewal_price, '{period}': t(result.renewal_period),
         })}</Text> : null}
         {checkoutStarted && pending ? <Text style={p.label}>Waiting for your store to confirm the offer. Confirmation can take a moment.</Text> : null}
+        {notice ? <Text style={p.labelAmber} accessibilityLiveRegion="polite">{notice}</Text> : null}
         <PlanButton title={busy ? 'Checking your offer…' : ready ? startTitle : 'Check creator code'}
           onPress={() => void perform(false, !!ready)} disabled={busy || disabled || !(result?.code ?? code).trim()} />
         {pending ? <PlanButton title="Check redemption" variant="grey" onPress={() => void perform(true)} disabled={busy || disabled} /> : null}
         {ready ? <PlanButton title="Refresh offer terms" variant="quiet" onPress={() => void perform(false)} disabled={busy || disabled} /> : null}
       </> : <Text style={p.label}>We&apos;ll keep this code with your plan while you create your account.</Text>}
       {error ? <AuthError message={error} /> : null}
-      {onSkip && code ? <PlanButton title="Continue without this offer" variant="quiet" onPress={onSkip} disabled={busy || disabled} /> : null}
+      {/* The escape hatch is local state, never a network call: a store sheet that
+          never settles must not be able to take it away. */}
+      {onSkip && code ? <PlanButton title="Continue without this offer" variant="quiet" onPress={onSkip} disabled={disabled} /> : null}
     </>}
   </View>;
 }

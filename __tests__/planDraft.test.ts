@@ -96,3 +96,33 @@ test('creator code survives email confirmation and old drafts remain readable', 
     await writePlanDraft({ ...draft, creatorCode: undefined });
     expect(await readPlanDraft()).not.toBeNull();
 });
+
+test('a bad creator code is clamped, never a reason to discard the whole draft', async () => {
+    // 'ß'.toUpperCase() is 'SS', so 32 typed characters become 64 — reachable
+    // despite maxLength={32} on the field.
+    const long = 'ß'.repeat(32).toUpperCase();
+    expect(long.length).toBe(64);
+    const draft = {
+        ...emptyDraft(defaults),
+        balanceText: '420',
+        payments: [{ id: 'p1', name: 'Rent', amount: 500, due: '2026-09-20', kind: 'rent', source: 'manual' }],
+        creatorCode: long,
+    } as never;
+    await writePlanDraft(draft);
+    const read = await readPlanDraft();
+    // Everything the student typed survives; only the cosmetic field is clamped.
+    expect(read).not.toBeNull();
+    expect(read?.balanceText).toBe('420');
+    expect(read?.payments).toHaveLength(1);
+    expect(read?.creatorCode?.length).toBeLessThanOrEqual(32);
+
+    // Same again for a blob that reached storage before the write-side clamp.
+    mockMemoryStore.set(PLAN_DRAFT_KEY, JSON.stringify({ ...emptyDraft(defaults), balanceText: '420', creatorCode: long }));
+    const recovered = await readPlanDraft();
+    expect(recovered?.balanceText).toBe('420');
+    expect(recovered?.creatorCode?.length).toBeLessThanOrEqual(32);
+
+    // A non-string is coerced away rather than nulling the draft.
+    mockMemoryStore.set(PLAN_DRAFT_KEY, JSON.stringify({ ...emptyDraft(defaults), balanceText: '420', creatorCode: { evil: true } }));
+    expect((await readPlanDraft())?.balanceText).toBe('420');
+});

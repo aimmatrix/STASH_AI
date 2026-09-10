@@ -1,7 +1,7 @@
 import { Linking, Platform } from 'react-native';
 import {
-  CREATOR_TRIAL_TERMS_VERSION, creatorOfferUrl, getCreatorPromo, normalizeCreatorCode, redeemCreatorPromo,
-  refreshCreatorPromo, renewalTerms, startCreatorTrial,
+  clampCreatorCode, CREATOR_TRIAL_TERMS_VERSION, creatorOfferUrl, getCreatorPromo, normalizeCreatorCode,
+  redeemCreatorPromo, refreshCreatorPromo, renewalTerms, startCreatorTrial,
 } from '../lib/creatorPromo';
 const mockRpc = jest.fn();
 const mockGetSession = jest.fn();
@@ -19,6 +19,9 @@ jest.mock('../lib/subscriptionEvents', () => ({ notifySubscriptionsChanged: () =
 jest.mock('react-native-purchases', () => ({
   __esModule: true,
   PRODUCT_CATEGORY: { SUBSCRIPTION: 'SUBSCRIPTION' },
+  // The REAL enum: mapping store errors to app copy is only worth anything if
+  // the codes we key on are the codes the SDK actually emits.
+  PURCHASES_ERROR_CODE: jest.requireActual('@revenuecat/purchases-typescript-internal').PURCHASES_ERROR_CODE,
   default: {
     getAppUserID: () => mockAppUser(), syncPurchases: () => mockSync(),
     getProducts: (...args: unknown[]) => mockGetProducts(...args),
@@ -81,14 +84,20 @@ test('a renewing trial shows the store price for one free month before the App S
   await startCreatorTrial(result, 'user1');
   expect(Linking.openURL).toHaveBeenCalledWith(creatorOfferUrl('JSMCC'));
 });
-test('checkout refuses to start when the store terms differ from the ones shown', async () => {
+test('changed store terms hand back the live disclosure instead of starting checkout', async () => {
   mockRpc.mockResolvedValue({ data: { status: 'pending', delivery: 'app_store', offer_mode: 'renewing_trial',
     apple_code: 'JSMCC', product_id: 'stash_ai_pro_monthly' } });
   const result = await redeemCreatorPromo('JSMCC','user1');
   mockGetProducts.mockResolvedValue([{ ...MONTHLY, priceString: '£7.99' }]);
-  await expect(startCreatorTrial(result, 'user1')).rejects.toThrow('terms changed');
+  const changed = await startCreatorTrial(result, 'user1');
+  // The fresh terms come back as a value so the card can re-display them without
+  // spending one of the server's ten redemption attempts per 15 minutes.
+  expect(changed).toEqual({ outcome: 'terms_changed', terms: renewalTerms('£7.99','month'), price: '£7.99', period: 'month' });
+  expect(mockRpc).toHaveBeenCalledTimes(1);
   expect(Linking.openURL).not.toHaveBeenCalled();
-  await expect(startCreatorTrial({ ...result, renewal_terms: undefined }, 'user1')).rejects.toThrow('terms changed');
+  expect(await startCreatorTrial({ ...result, renewal_terms: undefined }, 'user1'))
+    .toEqual(expect.objectContaining({ outcome: 'terms_changed' }));
+  expect(Linking.openURL).not.toHaveBeenCalled();
 });
 test('Google Play trial checks out only a one-month free phase and never opens a URL', async () => {
   Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
@@ -153,5 +162,66 @@ test('stalled redemption times out so onboarding can retry or skip', async () =>
   mockRpc.mockImplementation(() => new Promise(() => {}));
   const task = expect(getCreatorPromo()).rejects.toThrow('connection');
   await jest.advanceTimersByTimeAsync(15001);
+  await task;
+});
+
+test('a code that expands when upper-cased is clamped, never stored over-length', () => {
+  // 'ß'.toUpperCase() is 'SS': 32 typed characters can become 64 unless the
+  // clamp happens after the upper-casing, not before it.
+  expect(clampCreatorCode('ß'.repeat(32))).toHaveLength(32);
+  expect(clampCreatorCode(' js-mcc ')).toBe('JSMCC');
+  expect(clampCreatorCode('')).toBe('');
+});
+
+test('an invalid store code fails with app copy, not an internal message', () => {
+  expect(() => creatorOfferUrl('JSMCC&code=EVIL')).toThrow(/check your code/i);
+  expect(() => creatorOfferUrl('JSMCC&code=EVIL')).not.toThrow(/invalid store code/i);
+});
+
+test('a claim opened on another store is answered locally without spending an attempt', async () => {
+  Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+  const result = await redeemCreatorPromo('JSMCC', 'user1', 'app_store');
+  expect(result).toEqual({ status: 'delivery_mismatch', code: 'JSMCC', delivery: 'app_store' });
+  expect(mockRpc).not.toHaveBeenCalled();
+  // Same store: the redemption goes through as normal.
+  mockRpc.mockResolvedValue({ data: { status: 'pending', delivery: 'play_store', offer_mode: 'gift' } });
+  expect((await redeemCreatorPromo('JSMCC', 'user1', 'play_store')).status).toBe('pending');
+  expect(mockRpc).toHaveBeenCalledTimes(1);
+});
+
+const playPending = () => {
+  Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+  mockGetProducts.mockResolvedValue([{ ...MONTHLY, subscriptionOptions: [playOption('P1M')] }]);
+  return { status: 'pending', delivery: 'play_store', offer_mode: 'renewing_trial',
+    product_id: 'stash_ai_pro_monthly', play_option_id: 'creator-trial', renewal_terms: EXPECTED_TERMS } as const;
+};
+
+test('backing out of the Play sheet is a cancellation, not an error', async () => {
+  const pending = playPending();
+  mockPurchaseOption.mockRejectedValue({ code: '1', userCancelled: true, message: 'Purchase was cancelled.' });
+  expect(await startCreatorTrial(pending, 'user1')).toEqual({ outcome: 'cancelled' });
+});
+
+test('store SDK errors are translated into app copy before they can reach a user', async () => {
+  const pending = playPending();
+  mockPurchaseOption.mockRejectedValue({ code: '2', message: 'There was a problem with the App Store.' });
+  await expect(startCreatorTrial(pending, 'user1')).rejects.toThrow('No charge was made');
+  mockPurchaseOption.mockRejectedValue({ code: '3', message: 'The device or user is not allowed to make the purchase.' });
+  await expect(startCreatorTrial(pending, 'user1')).rejects.toThrow(/not allowed on this device/);
+  // Whatever the SDK says, its own English never becomes app copy.
+  mockPurchaseOption.mockRejectedValue({ code: '99', message: 'RCPurchasesErrorDomain Code=99' });
+  await expect(startCreatorTrial(pending, 'user1')).rejects.not.toThrow(/RCPurchasesErrorDomain/);
+});
+
+test('a Play sheet that never settles is bounded so the UI cannot be stranded', async () => {
+  jest.useFakeTimers();
+  const pending = playPending();
+  mockPurchaseOption.mockImplementation(() => new Promise(() => {}));
+  const task = expect(startCreatorTrial(pending, 'user1')).rejects.toThrow(/No charge was made/);
+  // Well past a real password entry: the bound exists to release the UI, not to
+  // abandon a purchase the customer is still completing.
+  await jest.advanceTimersByTimeAsync(120_000);
+  expect(mockPurchaseOption).toHaveBeenCalledTimes(1);
+  await jest.advanceTimersByTimeAsync(181_000);
   await task;
 });

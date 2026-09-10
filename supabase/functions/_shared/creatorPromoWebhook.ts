@@ -2,19 +2,36 @@
 // offers. Subscriber attributes are user editable, so never use them as proof.
 const DAY_MS = 86400000;
 const HOUR_MS = 3600000;
-// One calendar month: 28 to 31 days, with an hour of clock/DST tolerance.
-export const CREATOR_OFFER_MIN_MS = 28 * DAY_MS - HOUR_MS;
-export const CREATOR_OFFER_MAX_MS = 31 * DAY_MS + HOUR_MS;
+// One calendar month: 28 to 31 days. Two hours of slack, not one — a February
+// month spanning a daylight-saving shift is exactly 27d23h, which a 1h
+// tolerance accepts with no margin at all and any store rounding then rejects.
+export const CREATOR_OFFER_MIN_MS = 28 * DAY_MS - 2 * HOUR_MS;
+export const CREATOR_OFFER_MAX_MS = 31 * DAY_MS + 2 * HOUR_MS;
+
+// RevenueCat sends `price: 0` for a free redemption, but documents the field as
+// nullable ("can be null if unknown"). Confirmation is one-shot — there is no
+// later event that can confirm the same claim — so a null price with an
+// explicit zero in the purchased currency is treated as free rather than
+// stranding a real redeemer as permanently pending. Anything non-zero is paid.
+function isFreeReceipt(event: Record<string, unknown>): boolean {
+  const local = event.price_in_purchased_currency;
+  if (typeof local === 'number' && local !== 0) return false;
+  if (event.price === 0) return true;
+  return (event.price === null || event.price === undefined) && local === 0;
+}
 
 export function creatorPromoConfirmation(event: Record<string, unknown>, allowSandbox = false) {
   const sandbox = event.environment === 'SANDBOX' && allowSandbox;
   if (!['APP_STORE','PLAY_STORE'].includes(String(event.store)) ||
       (event.environment !== 'PRODUCTION' && !sandbox) ||
       !['INITIAL_PURCHASE', 'NON_RENEWING_PURCHASE', 'RENEWAL'].includes(String(event.type)) ||
-      event.price !== 0 || typeof event.offer_code !== 'string' || !event.offer_code ||
-      (typeof event.price_in_purchased_currency === 'number' && event.price_in_purchased_currency !== 0) ||
+      !isFreeReceipt(event) || typeof event.offer_code !== 'string' || !event.offer_code ||
       typeof event.product_id !== 'string' || typeof event.id !== 'string' ||
       typeof event.transaction_id !== 'string' || typeof event.app_user_id !== 'string' ||
+      // Required, not optional-with-a-fallback: the ledger stores this id and the
+      // conversion views join on it, so accepting a transaction_id here instead
+      // would silently never match the lifecycle events that follow.
+      typeof event.original_transaction_id !== 'string' || !event.original_transaction_id ||
       typeof event.purchased_at_ms !== 'number' || typeof event.expiration_at_ms !== 'number' ||
       !Number.isFinite(event.purchased_at_ms) || !Number.isFinite(event.expiration_at_ms) ||
       !Array.isArray(event.entitlement_ids) || !event.entitlement_ids.includes('stash_ai_pro')) return null;
@@ -27,7 +44,7 @@ export function creatorPromoConfirmation(event: Record<string, unknown>, allowSa
   if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime())) return null;
   return {
     p_store: String(event.store),
-    p_original_transaction_id: typeof event.original_transaction_id === 'string' ? event.original_transaction_id : event.transaction_id,
+    p_original_transaction_id: event.original_transaction_id,
     p_user_id: event.app_user_id,
     p_offer: event.offer_code,
     p_product: event.product_id,

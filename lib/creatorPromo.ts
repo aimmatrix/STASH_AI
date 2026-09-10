@@ -1,5 +1,5 @@
 import { Linking, Platform } from 'react-native';
-import Purchases, { PRODUCT_CATEGORY, type SubscriptionOption } from 'react-native-purchases';
+import Purchases, { PRODUCT_CATEGORY, PURCHASES_ERROR_CODE, type SubscriptionOption } from 'react-native-purchases';
 import { supabase } from './supabase';
 import { initRevenueCat, isExpoGo } from './subscription';
 import { invalidateServerGrantCache } from './serverGrant';
@@ -15,6 +15,14 @@ export const CREATOR_TRIAL_TERMS_VERSION = 'creator-trial-v1';
 /** Source key for the renewal disclosure; the card fills {price}/{period} after translation. */
 export const CREATOR_RENEWAL_TERMS_TEMPLATE =
   '1 month free, then {price} per {period}. Renews automatically until cancelled. Cancel in your store subscription settings before the trial ends to avoid a charge.';
+
+/**
+ * Store checkout gets a far longer leash than a network call: the Play/App Store
+ * sheet legitimately sits open while the customer types a password or completes
+ * an SCA challenge, and cutting that short would abandon a real purchase. The
+ * bound exists only so a sheet that never returns cannot strand the UI forever.
+ */
+const CHECKOUT_TIMEOUT_MS = 300_000;
 
 export type CreatorPromoResult = {
   status: string;
@@ -39,16 +47,27 @@ export function normalizeCreatorCode(raw: string): string | null {
   return /^[A-Z0-9]{4,32}$/.test(code) ? code : null;
 }
 
+/**
+ * Coerce anything typed into a storable creator code. Deliberately total: the
+ * code is a cosmetic, optional field, so a bad value is clamped rather than
+ * rejected. Upper-casing FIRST matters — `'ß'.toUpperCase()` is two characters,
+ * so 32 typed characters can become 64 unless the clamp happens afterwards.
+ */
+export function clampCreatorCode(raw: string): string {
+  return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 32);
+}
+
 export function creatorOfferUrl(code: string): string {
-  if (!/^[A-Z0-9]{4,64}$/.test(code)) throw new Error('Invalid store code');
+  // Reachable through the card's catch, so it has to read as app copy.
+  if (!/^[A-Z0-9]{4,64}$/.test(code)) throw new Error('This offer link is not valid. Please check your code and try again.');
   return `https://apps.apple.com/redeem?ctx=offercodes&id=${APP_STORE_ID}&code=${encodeURIComponent(code)}`;
 }
 
-async function bounded<T>(task: PromiseLike<T>): Promise<T> {
+async function bounded<T>(task: PromiseLike<T>, timeoutMs = 15000): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([Promise.resolve(task), new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error('Please check your connection and try again.')), 15000);
+      timer = setTimeout(() => reject(new Error('Please check your connection and try again.')), timeoutMs);
     })]);
   } finally { if (timer) clearTimeout(timer); }
 }
@@ -80,9 +99,26 @@ async function assertNativeIdentity(userId: string, message: string): Promise<vo
   if (await bounded(Purchases.getAppUserID()) !== userId) throw new Error(message);
 }
 
-export async function redeemCreatorPromo(raw: string, userId: string): Promise<CreatorPromoResult> {
+/** Which store this device can actually complete a redemption on. */
+function platformDelivery(): NonNullable<CreatorPromoResult['delivery']> {
+  return Platform.OS === 'ios' ? 'app_store' : Platform.OS === 'android' ? 'play_store' : 'gift';
+}
+
+/**
+ * `existingDelivery` is the delivery of a pending claim already recovered from
+ * the server. Re-redeeming from a device that cannot finish it would only earn
+ * an `already_claimed` reply — and spend one of the server's ten attempts per
+ * fifteen minutes — so that case is answered locally instead.
+ */
+export async function redeemCreatorPromo(
+  raw: string, userId: string, existingDelivery?: CreatorPromoResult['delivery'],
+): Promise<CreatorPromoResult> {
   const code = normalizeCreatorCode(raw);
   if (!code) return { status: 'invalid_code' };
+  const delivery = platformDelivery();
+  if (existingDelivery && existingDelivery !== delivery) {
+    return { status: 'delivery_mismatch', code, delivery: existingDelivery };
+  }
   const { data: { session } } = await bounded(supabase.auth.getSession());
   if (session?.user.id !== userId || session.user.is_anonymous) return { status: 'unauthenticated' };
   if (Platform.OS === 'ios' || Platform.OS === 'android') {
@@ -90,7 +126,7 @@ export async function redeemCreatorPromo(raw: string, userId: string): Promise<C
   }
   const { data, error } = await bounded(supabase.rpc('redeem_creator_promo', {
     p_code: code,
-    p_delivery: Platform.OS === 'ios' ? 'app_store' : Platform.OS === 'android' ? 'play_store' : 'gift',
+    p_delivery: delivery,
     p_terms_version: CREATOR_TRIAL_TERMS_VERSION,
   }));
   if (error) throw new Error('Could not redeem your code. Please try again.');
@@ -123,7 +159,8 @@ export function creatorPromoError(status: string): string {
     rate_limited: 'Too many attempts. Please try again in 15 minutes.',
     not_eligible: 'Creator offers are available during your first 30 days with Stash.',
     already_pro: 'You already have paid or unlimited Pro access. This offer does not change your billing.',
-    already_claimed: 'Another creator offer is already linked to this account. Open Creator offer in your profile to finish it.',
+    already_claimed: 'A creator offer is already linked to this account. Only one creator code can be used per account.',
+    delivery_mismatch: 'You started this creator offer on another device. Open Stash on that device to finish it — an Apple offer cannot be completed on Google Play, or the other way round.',
     platform_unavailable: 'This code is not available on your device yet.',
     unauthenticated: 'Sign in to redeem your creator code.',
     profile_pending: 'Your account is still being set up. Please try again shortly.',
@@ -168,20 +205,62 @@ async function trialProduct(result: CreatorPromoResult): Promise<{ terms: string
   return { terms: renewalTerms(price, label), price, period: label, option };
 }
 
-export async function startCreatorTrial(result: CreatorPromoResult, userId: string): Promise<void> {
+/**
+ * Everything that is not a failure is a value, not an exception: backing out of
+ * the store sheet is a normal choice, and stale terms are a normal race. Only
+ * genuine faults throw, so the card can show an error for exactly those.
+ */
+export type CreatorTrialOutcome =
+  | { outcome: 'started' }
+  | { outcome: 'cancelled' }
+  /** The store's live disclosure differs from the one on screen; these are the live ones. */
+  | { outcome: 'terms_changed'; terms: string; price: string; period: string };
+
+function isUserCancellation(e: unknown): boolean {
+  const error = e as { code?: string; userCancelled?: boolean | null } | null;
+  return error?.userCancelled === true || error?.code === PURCHASES_ERROR_CODE.PURCHASE_CANCELLED_ERROR;
+}
+
+/** Store SDK messages are English developer strings; never show them as app copy. */
+function storeCheckoutMessage(e: unknown): string {
+  const generic = 'Your store could not complete this purchase. No charge was made — please try again.';
+  const code = (e as { code?: string } | null)?.code;
+  const messages: Record<string, string> = {
+    [PURCHASES_ERROR_CODE.NETWORK_ERROR]: 'Please check your connection and try again.',
+    [PURCHASES_ERROR_CODE.OFFLINE_CONNECTION_ERROR]: 'Please check your connection and try again.',
+    [PURCHASES_ERROR_CODE.PURCHASE_NOT_ALLOWED_ERROR]: 'Purchases are not allowed on this device. Check your store account settings and try again.',
+    [PURCHASES_ERROR_CODE.PURCHASE_INVALID_ERROR]: 'Your store could not accept this payment method. No charge was made.',
+    [PURCHASES_ERROR_CODE.PRODUCT_NOT_AVAILABLE_FOR_PURCHASE_ERROR]: 'This subscription is unavailable in your store.',
+    [PURCHASES_ERROR_CODE.PRODUCT_ALREADY_PURCHASED_ERROR]: 'You already have this subscription. Open Creator offer in your profile to check it.',
+    [PURCHASES_ERROR_CODE.INELIGIBLE_ERROR]: 'Your store account is not eligible for this free month.',
+    [PURCHASES_ERROR_CODE.PAYMENT_PENDING_ERROR]: 'Your store is still processing this purchase. Check back in a few minutes.',
+  };
+  return (code && messages[code]) || generic;
+}
+
+export async function startCreatorTrial(result: CreatorPromoResult, userId: string): Promise<CreatorTrialOutcome> {
   const session = await bounded(supabase.auth.getSession());
   if (session.data.session?.user.id !== userId || session.data.session.user.is_anonymous) throw new Error('Please sign in again.');
   await assertNativeIdentity(userId, 'Please sign in again.');
   if (result.status !== 'pending') throw new Error('Check your creator code first.');
   if (result.offer_mode === 'renewing_trial') {
-    const { terms, option } = await trialProduct(result);
-    if (!result.renewal_terms || terms !== result.renewal_terms) throw new Error('Subscription terms changed. Check your code again to review them.');
+    const { terms, price, period, option } = await trialProduct(result);
+    // Never buy against a disclosure the customer has not read. Hand the live
+    // terms back instead of erroring so the card can re-display them without
+    // spending one of the server's ten redemption attempts per 15 minutes.
+    if (!result.renewal_terms || terms !== result.renewal_terms) return { outcome: 'terms_changed', terms, price, period };
     if (result.delivery === 'play_store' && Platform.OS === 'android' && option) {
       // Native checkout requires the customer's explicit approval; never purchase on code entry.
-      await Purchases.purchaseSubscriptionOption(option);
-      return;
+      try {
+        await bounded(Purchases.purchaseSubscriptionOption(option), CHECKOUT_TIMEOUT_MS);
+      } catch (e) {
+        if (isUserCancellation(e)) return { outcome: 'cancelled' };
+        throw new Error(storeCheckoutMessage(e));
+      }
+      return { outcome: 'started' };
     }
   }
   if (result.delivery !== 'app_store' || Platform.OS !== 'ios' || !result.apple_code) throw new Error('This offer is unavailable on your device.');
   await bounded(Linking.openURL(creatorOfferUrl(result.apple_code)));
+  return { outcome: 'started' };
 }

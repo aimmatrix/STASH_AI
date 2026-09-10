@@ -226,14 +226,31 @@ begin
   if v_existing.code_id is not null and (v_existing.code_id <> v_code.id or v_existing.delivery <> p_delivery) then
     return jsonb_build_object('status','already_claimed');
   end if;
+  -- A pending store hand-off holds a seat. Counting only confirmed rows made the
+  -- cap inert for store deliveries: reservations were unlimited and uncounted,
+  -- so a code that went viral could confirm far past its limit. Abandoned
+  -- hand-offs release their seat after a day so the cap cannot silently rot.
   select count(*) into v_count from public.creator_promo_redemptions
-    where code_id = v_code.id and confirmed_at is not null;
+    where code_id = v_code.id
+      and (confirmed_at is not null or claimed_at > now() - interval '24 hours');
   if v_count >= v_code.redemption_limit then return jsonb_build_object('status','exhausted'); end if;
 
   if p_delivery = 'gift' then
-    -- A gift never shifts an existing paying customer's renewal date.
-    if v_profile.is_pro and (v_profile.subscription_current_period_end is null or
-      (v_profile.subscription_current_period_end > now() and v_profile.pro_plan is not null)) then
+    -- A gift never touches a paying customer. `profiles.pro_plan` alone is NOT
+    -- that signal: it shipped 2026-09-07 with no backfill, so it is null for
+    -- almost every existing Pro account, and during the all-Pro promotion no
+    -- other profiles column separates a payer from a comped user. A managed
+    -- `recurring_payments` row with source='stash_pro' is what the subscription
+    -- sync writes for a genuinely billed plan, so either signal blocks. This
+    -- matters because the gift below writes creator_pro_until, which
+    -- trg_protect_creator_pro_window then re-asserts against EVERY writer,
+    -- including the RevenueCat webhook — so a wrongly granted window survives a
+    -- refund or a cancellation for its whole length.
+    if v_profile.is_pro and (
+      v_profile.subscription_current_period_end is null or
+      v_profile.pro_plan is not null or
+      exists (select 1 from public.recurring_payments
+              where user_id = v_user and source = 'stash_pro')) then
       return jsonb_build_object('status','already_pro');
     end if;
     -- One calendar month, added after any current free access.
@@ -241,9 +258,12 @@ begin
     v_until := v_start + interval '1 month';
     insert into public.creator_promo_redemptions(user_id, code_id, delivery, offer_mode, confirmed_at, starts_at, pro_until)
       values (v_user, v_code.id, 'gift', 'gift', now(), v_start, v_until);
+    -- greatest() so a stored entitlement further in the future is never shortened
+    -- (greatest(x, null) is x, so a null period end still takes the gift window).
     update public.profiles set creator_pro_until = v_until, is_pro = true,
       subscription_tier = 'pro', subscription_status = 'active',
-      subscription_current_period_end = v_until where id = v_user;
+      subscription_current_period_end = greatest(v_until, subscription_current_period_end)
+      where id = v_user;
     return public.my_creator_promo();
   end if;
 
@@ -260,36 +280,46 @@ end $$;
 -- offer-tagged store transaction. p_sandbox may only be true for SANDBOX events
 -- on a staging project: store sandboxes compress a month into minutes, so the
 -- duration window is skipped there and nowhere else.
+-- Returns the confirmed offer_mode ('gift' | 'renewing_trial'), or NULL when the
+-- event does not confirm anything. The caller needs the mode: a gift is not a
+-- purchase and must not trigger a purchase receipt email, whereas a renewing
+-- trial genuinely is the start of a subscription.
 create function public.confirm_creator_store_promo(
   p_user_id uuid, p_offer text, p_product text, p_event_id text,
   p_transaction_id text, p_start timestamptz, p_until timestamptz,
   p_store text default 'APP_STORE', p_original_transaction_id text default null,
   p_sandbox boolean default false
-) returns boolean language plpgsql security definer set search_path = '' as $$
+) returns text language plpgsql security definer set search_path = '' as $$
 declare v_claim public.creator_promo_redemptions%rowtype; v_code public.creator_promo_codes%rowtype;
 begin
   if p_event_id is null or p_transaction_id is null or p_start is null or p_until is null or p_until <= p_start then
-    return false;
+    return null;
   end if;
-  -- One calendar month: 28 to 31 days, with an hour of clock/DST tolerance.
+  -- One calendar month: 28 to 31 days. Two hours of slack, not one: a February
+  -- month spanning a daylight-saving shift is exactly 27d23h, which a 1h
+  -- tolerance accepts with zero margin and any store rounding then rejects.
   if not coalesce(p_sandbox, false) and
-    (p_until - p_start < interval '27 days 23 hours' or p_until - p_start > interval '31 days 1 hour') then
-    return false;
+    (p_until - p_start < interval '27 days 22 hours' or p_until - p_start > interval '31 days 2 hours') then
+    return null;
   end if;
   select * into v_claim from public.creator_promo_redemptions where user_id = p_user_id for update;
-  if not found or v_claim.delivery not in ('app_store','play_store') then return false; end if;
-  if p_start < v_claim.claimed_at - interval '5 minutes' then return false; end if;
+  if not found or v_claim.delivery not in ('app_store','play_store') then return null; end if;
+  if p_start < v_claim.claimed_at - interval '5 minutes' then return null; end if;
   select * into v_code from public.creator_promo_codes where id = v_claim.code_id;
   if v_claim.delivery = 'app_store' then
     if p_store <> 'APP_STORE' or not (case when v_claim.offer_mode = 'renewing_trial'
       then v_code.apple_trial_verified else v_code.apple_no_renew_verified end) or
       p_product is distinct from v_code.apple_product_id or p_offer is null or
-      p_offer not in (v_code.apple_offer_reference, v_code.apple_code) then return false; end if;
+      p_offer not in (v_code.apple_offer_reference, v_code.apple_code) then return null; end if;
   else
     if p_store <> 'PLAY_STORE' or not v_code.play_trial_verified or
-      p_product is distinct from v_code.play_product_id or p_offer is distinct from v_code.play_offer_id then return false; end if;
+      p_product is distinct from v_code.play_product_id or p_offer is distinct from v_code.play_offer_id then return null; end if;
   end if;
-  if v_claim.confirmed_at is not null then return v_claim.store_transaction_id = p_transaction_id; end if;
+  -- A retry of the SAME transaction is idempotent and re-reports its mode; a
+  -- DIFFERENT transaction on an already-confirmed claim confirms nothing.
+  if v_claim.confirmed_at is not null then
+    return case when v_claim.store_transaction_id = p_transaction_id then v_claim.offer_mode end;
+  end if;
   -- Accept late confirmations after pause/expiry: the store already accepted
   -- the transaction. Store-side limits are authoritative for native codes.
   begin
@@ -300,9 +330,9 @@ begin
   exception when unique_violation then
     -- Restoring the same store transaction onto another Stash account must not
     -- double-credit a creator or poison the webhook retry queue forever.
-    return false;
+    return null;
   end;
-  return true;
+  return v_claim.offer_mode;
 end $$;
 
 create function public.record_creator_subscription_event(p_user_id uuid, p_event_id text, p_store text,
@@ -385,15 +415,15 @@ create view public.creator_trial_outcomes with (security_invoker = true) as
 select r.user_id, r.code_id, r.starts_at, r.pro_until,
   exists (select 1 from public.creator_subscription_events e
     where e.store = case r.delivery when 'app_store' then 'APP_STORE' else 'PLAY_STORE' end
-    and e.original_transaction_id = r.original_transaction_id and e.event_type = 'CANCELLATION'
+    and e.user_id = r.user_id and e.original_transaction_id = r.original_transaction_id and e.event_type = 'CANCELLATION'
     and e.cancel_reason = 'UNSUBSCRIBE' and e.event_at >= r.starts_at and e.event_at < r.pro_until) as cancelled_during_trial,
   exists (select 1 from public.creator_subscription_events e
     where e.store = case r.delivery when 'app_store' then 'APP_STORE' else 'PLAY_STORE' end
-    and e.original_transaction_id = r.original_transaction_id and e.event_type = 'RENEWAL' and e.price > 0
+    and e.user_id = r.user_id and e.original_transaction_id = r.original_transaction_id and e.event_type = 'RENEWAL' and e.price > 0
     and e.purchased_at >= r.pro_until - interval '1 hour') as converted_to_paid,
   exists (select 1 from public.creator_subscription_events e
     where e.store = case r.delivery when 'app_store' then 'APP_STORE' else 'PLAY_STORE' end
-    and e.original_transaction_id = r.original_transaction_id and e.event_type = 'EXPIRATION'
+    and e.user_id = r.user_id and e.original_transaction_id = r.original_transaction_id and e.event_type = 'EXPIRATION'
     and e.event_at >= r.pro_until) as expiration_observed
 from public.creator_promo_redemptions r where r.offer_mode = 'renewing_trial' and r.confirmed_at is not null;
 

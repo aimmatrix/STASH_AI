@@ -200,6 +200,8 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     const [saveFailed, setSaveFailed] = useState(false);
     const [creatorOfferConfirmedFor, setCreatorOfferConfirmedFor] = useState<string | null>(null);
     const [creatorOfferBusy, setCreatorOfferBusy] = useState(false);
+    /** A save was asked for and refused by the creator gate — shown, not swallowed. */
+    const [creatorGateBlocked, setCreatorGateBlocked] = useState(false);
     const saveAttempted = useRef(false);
     /** Set when a sign-up method is invoked, so the resulting session auto-saves. */
     const pendingAutoSave = useRef(false);
@@ -328,12 +330,19 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     const runSave = useCallback(async (userId: string) => {
         if (!draft || saveInFlight.current) return;
         if (daysBetweenIso(todayIso(), draft.endDate) <= 0) { goTo('date'); return; }
-        // Latch here, not at the call site: an early return on `saving` would
-        // otherwise switch auto-save off for good.
-        saveAttempted.current = true;
         // Account creation must not silently skip a code or mistake opening the
-        // App Store for redemption. Let the user redeem, retry or explicitly skip.
-        if (creatorOfferBusy || (draft.creatorCode?.trim() && creatorOfferConfirmedFor !== userId)) return;
+        // App Store for redemption. Let the user redeem, retry or explicitly skip
+        // — and SAY so, or the footer button just looks dead.
+        if (creatorOfferBusy || (draft.creatorCode?.trim() && creatorOfferConfirmedFor !== userId)) {
+            setCreatorGateBlocked(true);
+            return;
+        }
+        setCreatorGateBlocked(false);
+        // Latch here, not at the call site and not before the gate above: an
+        // early return (a save already running, or an unfinished creator offer)
+        // must not switch auto-save off for good. By this line the save is
+        // genuinely being attempted.
+        saveAttempted.current = true;
         saveInFlight.current = true;
         setSaving(true);
         setSaveFailed(false);
@@ -557,14 +566,15 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                     onAwaitingConfirmChange={(awaiting) => patch({ signupAwaitingConfirm: awaiting })}
                     saving={saving}
                     creatorOfferNeedsAction={creatorOfferBusy || (!!draft.creatorCode?.trim() && creatorOfferConfirmedFor !== userId)}
+                    creatorOfferBlockedSave={creatorGateBlocked}
                     creatorOffer={<CreatorPromoCard
                         code={draft.creatorCode ?? ''}
                         onChangeCode={value => { patch({ creatorCode: value }); setCreatorOfferConfirmedFor(null); }}
                         userId={!isAnonymous ? userId : null}
                         disabled={saving}
                         onBusyChange={setCreatorOfferBusy}
-                        onConfirmed={() => setCreatorOfferConfirmedFor(userId)}
-                        onSkip={() => { patch({ creatorCode: '' }); setCreatorOfferConfirmedFor(null); }}
+                        onConfirmed={() => { setCreatorOfferConfirmedFor(userId); setCreatorGateBlocked(false); }}
+                        onSkip={() => { patch({ creatorCode: '' }); setCreatorOfferConfirmedFor(null); setCreatorGateBlocked(false); }}
                     />}
                     saveFailed={saveFailed}
                     signupEmail={draft.signupEmail}

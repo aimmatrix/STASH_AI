@@ -50,6 +50,15 @@ Optional defaults: CREATOR_APPLE_OFFER_REFERENCE, CREATOR_APPLE_PRODUCT_ID.
 Pausing here stops in-app claims. Also deactivate the code in App Store Connect / Play.
 This tool never sends outreach, changes store billing, or creates store codes.`;
 
+/** Reusable defaults are a footgun when they are stale: say so out loud. */
+function envDefault(name, flag) {
+  // Operator flags intentionally select from named environment defaults.
+  // eslint-disable-next-line expo/no-dynamic-env-var
+  const value = process.env[name];
+  if (value) console.warn(`Using ${name}="${value}" from the environment for --${flag}.`);
+  return value;
+}
+
 function issueOptions() {
   if (!flags.name?.trim() && !flags['creator-id']) throw new Error('--name or --creator-id is required.');
   const mode = flags.mode ?? 'trial';
@@ -65,8 +74,8 @@ function issueOptions() {
     offer_mode: mode === 'trial' ? 'renewing_trial' : 'gift',
     redemption_limit: limit, expires_at: flags.expires, starts_at: flags['starts-at'],
     apple_code: flags['apple-code']?.toUpperCase(),
-    apple_offer_reference: flags['apple-offer'] ?? process.env.CREATOR_APPLE_OFFER_REFERENCE,
-    apple_product_id: flags['apple-product'] ?? process.env.CREATOR_APPLE_PRODUCT_ID,
+    apple_offer_reference: flags['apple-offer'] ?? envDefault('CREATOR_APPLE_OFFER_REFERENCE', 'apple-offer'),
+    apple_product_id: flags['apple-product'] ?? envDefault('CREATOR_APPLE_PRODUCT_ID', 'apple-product'),
     apple_trial_verified: !!flags['apple-trial-verified'],
     apple_no_renew_verified: !!flags['no-renew-verified'],
     gift_enabled: !!flags.gift,
@@ -88,11 +97,23 @@ function issueOptions() {
   return options;
 }
 
-function handoff(code, mode, status) {
+function handoff(code, mode, options, status) {
   const terms = mode === 'trial'
     ? 'Eligible new users get one month of Stash Pro free. It renews at the price shown in their store unless they cancel before the month ends.'
     : 'Eligible new users get one month of Stash Pro free, with no automatic charge.';
-  return `\nCreator handoff draft:\nYour Stash code is ${code}. Your audience enters it in the Creator code field while signing up. ${terms} iPhone users confirm the offer in the App Store. Other promotions may overlap.\nStatus: ${status}. Share only after activation and a tested redemption.`;
+  // Only promise the platforms this code can actually serve. A trial verified on
+  // one store only, or a gift with no Apple offer, would otherwise hand the
+  // creator copy telling their audience to redeem somewhere that returns
+  // "not available on your device".
+  const apple = mode === 'trial' ? options.apple_trial_verified : options.apple_no_renew_verified;
+  const play = mode === 'trial' ? options.play_trial_verified : options.gift_enabled;
+  const where = apple && play ? ' iPhone users confirm the offer in the App Store; Android users confirm it in Google Play.'
+    : apple ? ' iPhone users confirm the offer in the App Store. This code does not work on Android yet.'
+    : play ? (mode === 'trial'
+        ? ' Android users confirm the offer in Google Play. This code does not work on iPhone yet.'
+        : ' This code works on Android and the web. It does not work on iPhone yet.')
+    : ' WARNING: no store is verified for this code yet, so nobody can redeem it.';
+  return `\nCreator handoff draft:\nYour Stash code is ${code}. Your audience enters it in the Creator code field while signing up. ${terms}${where} Other promotions may overlap.\nStatus: ${status}. Share only after activation and a tested redemption.`;
 }
 
 async function main() {
@@ -103,7 +124,8 @@ async function main() {
   const options = command === 'issue' ? issueOptions() : undefined;
   if (!flags.apply) {
     console.log(JSON.stringify({ dry_run: true, command, name: flags.name, code, options }, null, 2));
-    console.log('Review the details, then add --apply to execute.');
+    if (command === 'issue') console.log(handoff(code, flags.mode ?? 'trial', options, options.status));
+    console.log('\nReview the details, then add --apply to execute.');
     return;
   }
   const url = process.env.SUPABASE_URL;
@@ -116,7 +138,7 @@ async function main() {
     const { data, error } = await client.rpc('issue_creator_promo', { p_name: flags.name ?? '', p_code: code, p_options: options });
     if (error) throw new Error(error.message);
     console.log(JSON.stringify(data, null, 2));
-    console.log(handoff(code, flags.mode ?? 'trial', data.status));
+    console.log(handoff(code, flags.mode ?? 'trial', options, data.status));
   } else if (command === 'report') {
     const promo = await client.from('creator_promo_report').select('*').order('creator');
     if (promo.error) throw new Error(promo.error.message);

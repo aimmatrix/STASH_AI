@@ -1,31 +1,61 @@
 const mockState = jest.fn();
-const mockCreatorConfirm = jest.fn();
+const mockRpc = jest.fn();
+const mockEmail = jest.fn();
 const mockWrites: { table: string; value: unknown }[] = [];
 let mockDbFailure = false;
+let mockEnv: Record<string, string> = {};
 jest.mock('../supabase/functions/_shared/revenueCatState', () => ({ fetchRevenueCatState: (...args: unknown[]) => mockState(...args) }));
-jest.mock('../supabase/functions/_shared/email', () => ({ sendProductEmail: jest.fn() }));
+jest.mock('../supabase/functions/_shared/email', () => ({ sendProductEmail: (...args: unknown[]) => mockEmail(...args) }));
 jest.mock('https://esm.sh/@supabase/supabase-js@2', () => ({
     createClient: () => ({
-        rpc: (...args: unknown[]) => ({ throwOnError: () => mockCreatorConfirm(...args) }),
+        // supabase-js returns a thenable builder from rpc(); awaiting it yields
+        // { data, error } and .throwOnError() returns the same builder. Modelling
+        // both means a change in how the result is unwrapped fails here too.
+        rpc: (...args: unknown[]) => {
+            const builder: any = Promise.resolve().then(() => mockRpc(...args));
+            builder.throwOnError = () => builder;
+            return builder;
+        },
         from: (table: string) => {
             const q: any = {
                 update: (value: unknown) => { mockWrites.push({ table, value }); return q; },
                 upsert: (value: unknown) => { mockWrites.push({ table, value }); return q; },
-                delete: () => q, eq: () => q,
+                delete: () => q, eq: () => q, select: () => q,
+                maybeSingle: async () => ({ data: { full_name: 'Test' }, error: null }),
                 throwOnError: async () => { if (mockDbFailure) throw new Error('DB unavailable'); return { error: null }; },
             };
             return q;
         },
-        auth: { admin: { getUserById: async () => ({ data: { user: null } }) } },
+        // A real, emailable account, so the purchase-email branch is observable.
+        auth: { admin: { getUserById: async () => ({ data: { user: { email: 'payer@example.com' } } }) } },
     }),
 }), { virtual: true });
 
-(globalThis as any).Deno = { env: { get: (key: string) => key === 'REVENUECAT_WEBHOOK_SECRET' ? 'secret' : undefined }, serve: jest.fn() };
+(globalThis as any).Deno = { env: { get: (key: string) => key === 'REVENUECAT_WEBHOOK_SECRET' ? 'secret' : mockEnv[key] }, serve: jest.fn() };
 const { handleRevenueCatWebhook } = require('../supabase/functions/revenuecat-webhook/index');
 const from = '11111111-1111-4111-8111-111111111111';
 const to = '22222222-2222-4222-8222-222222222222';
 const request = (event: object) => new Request('https://example.com', { method: 'POST', headers: { Authorization: 'Bearer secret' }, body: JSON.stringify({ event }) });
-beforeEach(() => { mockWrites.length = 0; mockState.mockReset(); mockCreatorConfirm.mockReset(); mockCreatorConfirm.mockResolvedValue({data:true}); mockDbFailure = false; });
+beforeEach(() => {
+    mockWrites.length = 0; mockState.mockReset(); mockEmail.mockReset(); mockRpc.mockReset();
+    mockRpc.mockResolvedValue({ data: null, error: null });
+    mockDbFailure = false; mockEnv = {};
+});
+
+const START = Date.parse('2026-10-01T00:00:00Z');
+const MONTH_MS = 31 * 86400000;
+/** An ordinary paying customer's renewal: no creator anything about it. */
+const payerRenewal = {
+    type: 'RENEWAL', app_user_id: from, product_id: 'stash_ai_pro_monthly',
+    environment: 'PRODUCTION', store: 'APP_STORE', price: 6.99, id: 'ev-payer',
+    transaction_id: 'tx-payer', original_transaction_id: 'orig-payer',
+    event_timestamp_ms: START, purchased_at_ms: START, expiration_at_ms: START + MONTH_MS,
+    entitlement_ids: ['stash_ai_pro'],
+};
+const creatorPurchase = {
+    ...payerRenewal, type: 'INITIAL_PURCHASE', price: 0, offer_code: 'CREATOR1M',
+    id: 'ev-creator', transaction_id: 'tx-creator', original_transaction_id: 'orig-creator',
+};
 
 test('old monthly expiration cannot revoke a currently owned lifetime purchase', async () => {
     mockState.mockResolvedValue({ isPro: true, productId: 'stash_ai_pro_lifetime', expiresAt: null });
@@ -70,14 +100,47 @@ test('wrong bearer never reads RevenueCat or changes data', async () => {
 });
 
 test('creator confirmation is receipt-backed and persistence failures request a webhook retry', async () => {
-    const start = Date.now();
-    mockState.mockResolvedValue({ isPro:true, productId:'stash_ai_pro_monthly', expiresAt:new Date(start+30*86400000).toISOString() });
-    const event = { type:'INITIAL_PURCHASE',app_user_id:from, product_id:'stash_ai_pro_monthly',
-        environment:'PRODUCTION',store:'APP_STORE',price:0,offer_code:'CREATOR1M',
-        id:'event1',transaction_id:'tx1',purchased_at_ms:start,expiration_at_ms:start+30*86400000,
-        entitlement_ids:['stash_ai_pro'] };
-    expect((await handleRevenueCatWebhook(request(event))).status).toBe(200);
-    expect(mockCreatorConfirm).toHaveBeenCalledWith('confirm_creator_store_promo', expect.objectContaining({p_user_id:from,p_offer:'CREATOR1M'}));
-    mockCreatorConfirm.mockRejectedValueOnce(new Error('ledger unavailable'));
-    expect((await handleRevenueCatWebhook(request(event))).status).toBe(503);
+    mockState.mockResolvedValue({ isPro: true, productId: 'stash_ai_pro_monthly', expiresAt: new Date(START + MONTH_MS).toISOString() });
+    mockRpc.mockResolvedValue({ data: 'gift', error: null });
+    expect((await handleRevenueCatWebhook(request(creatorPurchase))).status).toBe(200);
+    expect(mockRpc).toHaveBeenCalledWith('confirm_creator_store_promo', expect.objectContaining({ p_user_id: from, p_offer: 'CREATOR1M' }));
+    // The lifecycle ledger feeds conversion reporting and is the more consequential call.
+    expect(mockRpc).toHaveBeenCalledWith('record_creator_subscription_event', expect.objectContaining({ p_user_id: from, p_type: 'INITIAL_PURCHASE' }));
+    mockRpc.mockRejectedValueOnce(new Error('ledger unavailable'));
+    expect((await handleRevenueCatWebhook(request(creatorPurchase))).status).toBe(503);
+});
+
+test('a real payer keeps working when the creator migration has not been applied yet', async () => {
+    // The creator RPCs live in a migration that must land BEFORE this function is
+    // deployed. Inverting that order used to 503 every billing event in the
+    // estate; RevenueCat then retries for ~2.5h and drops the event, losing its
+    // analytics and receipt email for good.
+    mockState.mockResolvedValue({ isPro: true, productId: 'stash_ai_pro_monthly', expiresAt: new Date(START + MONTH_MS).toISOString() });
+    mockRpc.mockResolvedValue({ data: null, error: { code: 'PGRST202', message: 'Could not find the function public.record_creator_subscription_event' } });
+    expect((await handleRevenueCatWebhook(request(payerRenewal))).status).toBe(200);
+    expect(mockWrites.some(w => w.table === 'profiles')).toBe(true);
+    // A genuine transient database fault must still be retried, not swallowed.
+    mockRpc.mockResolvedValue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } });
+    expect((await handleRevenueCatWebhook(request(payerRenewal))).status).toBe(503);
+    // And the whole feature can be switched off without redeploying the function.
+    mockEnv = { CREATOR_PROMOS_ENABLED: 'false' };
+    expect((await handleRevenueCatWebhook(request(payerRenewal))).status).toBe(200);
+});
+
+test('only a gift suppresses the purchase email; a creator trial is a real subscription', async () => {
+    mockState.mockResolvedValue({ isPro: true, productId: 'stash_ai_pro_monthly', expiresAt: new Date(START + MONTH_MS).toISOString() });
+    mockRpc.mockResolvedValue({ data: 'gift', error: null });
+    await handleRevenueCatWebhook(request(creatorPurchase));
+    expect(mockEmail).not.toHaveBeenCalled();
+
+    mockEmail.mockReset();
+    mockRpc.mockResolvedValue({ data: 'renewing_trial', error: null });
+    await handleRevenueCatWebhook(request(creatorPurchase));
+    expect(mockEmail).toHaveBeenCalledTimes(1);
+
+    // Control: an ordinary paid purchase is unaffected by any of this.
+    mockEmail.mockReset();
+    mockRpc.mockResolvedValue({ data: null, error: null });
+    await handleRevenueCatWebhook(request({ ...payerRenewal, type: 'INITIAL_PURCHASE' }));
+    expect(mockEmail).toHaveBeenCalledTimes(1);
 });

@@ -1,5 +1,6 @@
 import React from 'react';
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { AppState } from 'react-native';
 import { CreatorPromoCard } from '../components/CreatorPromoCard';
 const mockGet = jest.fn();
 const mockRedeem = jest.fn();
@@ -8,9 +9,10 @@ const mockStart = jest.fn();
 const TERMS = '1 month free, then {price} per {period}. Renews automatically until cancelled. Cancel in your store subscription settings before the trial ends to avoid a charge.';
 jest.mock('../lib/creatorPromo', () => ({
   CREATOR_RENEWAL_TERMS_TEMPLATE: TERMS,
+  clampCreatorCode: (raw: string) => raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 32),
   getCreatorPromo: () => mockGet(), redeemCreatorPromo: (...args: unknown[]) => mockRedeem(...args),
   refreshCreatorPromo: (...args: unknown[]) => mockRefresh(...args), startCreatorTrial: (...args: unknown[]) => mockStart(...args),
-  creatorPromoError: () => 'Code unavailable. Try again.',
+  creatorPromoError: (status: string) => `Code unavailable. Try again. [${status}]`,
 }));
 jest.mock('../components/auth/AuthUI', () => {
   const { TextInput, Text } = jest.requireActual('react-native');
@@ -21,8 +23,9 @@ const PENDING_GIFT = { status:'pending', code:'JSMCC', delivery:'app_store', off
 beforeEach(() => {
   jest.clearAllMocks();
   mockGet.mockResolvedValue({status:'none'});
-  mockStart.mockResolvedValue(undefined);
+  mockStart.mockResolvedValue({ outcome: 'started' });
 });
+const SHOWN_TERMS = TERMS.replace('{price}', '£6.99').replace('{period}', 'month');
 test('code is captured before signup without claiming or granting access', () => {
   const onChangeCode = jest.fn();
   const ui = render(<CreatorPromoCard code="" onChangeCode={onChangeCode} userId={null} />);
@@ -53,14 +56,30 @@ test('a gift hand-off stays pending until a verified confirmation arrives', asyn
 });
 test('a renewing trial shows the one-month terms and price before checkout can start', async () => {
   mockRedeem.mockResolvedValue({ status:'pending', code:'JSMCC', delivery:'app_store', offer_mode:'renewing_trial',
-    apple_code:'JSMCC', renewal_terms:'x', renewal_price:'£6.99', renewal_period:'month' });
+    apple_code:'JSMCC', renewal_terms:SHOWN_TERMS, renewal_price:'£6.99', renewal_period:'month' });
   const ui = render(<CreatorPromoCard code="JSMCC" onChangeCode={jest.fn()} userId="user1" />);
   await waitFor(() => expect(mockGet).toHaveBeenCalled());
   expect(ui.getByText('Get one month of Stash Pro free with an eligible subscription. Review the renewal price before starting your trial.')).toBeTruthy();
   fireEvent.press(ui.getByText('Check creator code'));
   await waitFor(() => expect(ui.getByText('Start your free month')).toBeTruthy());
-  expect(ui.getByText('1 month free, then £6.99 per month. Renews automatically until cancelled. Cancel in your store subscription settings before the trial ends to avoid a charge.')).toBeTruthy();
+  expect(ui.getByText(SHOWN_TERMS)).toBeTruthy();
   expect(mockStart).not.toHaveBeenCalled();
+});
+
+test('MIS-SELLING INVARIANT: the sentence compared before checkout is the sentence on screen', async () => {
+  mockRedeem.mockResolvedValue({ status:'pending', code:'JSMCC', delivery:'app_store', offer_mode:'renewing_trial',
+    apple_code:'JSMCC', renewal_terms:SHOWN_TERMS, renewal_price:'£6.99', renewal_period:'month' });
+  const ui = render(<CreatorPromoCard code="JSMCC" onChangeCode={jest.fn()} userId="user1" />);
+  await waitFor(() => expect(mockGet).toHaveBeenCalled());
+  fireEvent.press(ui.getByText('Check creator code'));
+  await waitFor(() => expect(ui.getByText('Start your free month')).toBeTruthy());
+  // Read the disclosure OFF THE SCREEN rather than restating it, so this test
+  // cannot pass while the rendered price and the compared price diverge.
+  const onScreen = ui.getByText(/^1 month free, then/).props.children as string;
+  fireEvent.press(ui.getByText('Start your free month'));
+  await waitFor(() => expect(mockStart).toHaveBeenCalled());
+  expect(mockStart.mock.calls[0][0].renewal_terms).toBe(onScreen);
+  expect(onScreen).toContain('£6.99');
 });
 test('a failed request keeps retry and an explicit skip available', async () => {
   const onSkip = jest.fn();
@@ -83,4 +102,130 @@ test('an account can recover a pending code after losing its local draft', async
   // Terms were never shown on this device, so checkout cannot start yet.
   expect(ui.getByText('Check creator code')).toBeTruthy();
   expect(ui.queryByText('Start your free month')).toBeNull();
+});
+
+test('DEFECT 2: recovery polling stops after ~30s instead of restarting on every tick', async () => {
+  jest.useFakeTimers();
+  // React Native's jest mock leaves AppState.currentState as a mock function, so
+  // the interval's "only poll in the foreground" guard would never pass.
+  const realCurrentState = Object.getOwnPropertyDescriptor(AppState, 'currentState');
+  Object.defineProperty(AppState, 'currentState', { configurable: true, value: 'active' });
+  try {
+    mockRedeem.mockResolvedValue(PENDING_GIFT);
+    // Each poll returns a NEW object: the old effect rebuilt its interval on
+    // every one of these and polled forever.
+    mockRefresh.mockImplementation(async () => ({ ...PENDING_GIFT }));
+    const ui = render(<CreatorPromoCard code="JSMCC" onChangeCode={jest.fn()} userId="user1" />);
+    await act(async () => { await Promise.resolve(); });
+    fireEvent.press(ui.getByText('Check creator code'));
+    await act(async () => { await Promise.resolve(); });
+    fireEvent.press(ui.getByText('Redeem gift in App Store'));
+    await act(async () => { await Promise.resolve(); });
+    mockRefresh.mockClear();
+    // 20 ticks (100s) — the budget is 6 polls over ~30s.
+    for (let i = 0; i < 20; i++) await act(async () => { await jest.advanceTimersByTimeAsync(5000); });
+    // Bounded AND non-zero: a poll that never ran would pass a cap-only assertion.
+    expect(mockRefresh.mock.calls.length).toBeGreaterThan(0);
+    expect(mockRefresh.mock.calls.length).toBeLessThanOrEqual(6);
+    // The AppState foreground route still works after the interval gives up.
+    const listener = (AppState.addEventListener as jest.Mock).mock.calls.at(-1)?.[1];
+    mockRefresh.mockClear();
+    await act(async () => { listener?.('active'); await Promise.resolve(); });
+    expect(mockRefresh).toHaveBeenCalledTimes(1);
+  } finally {
+    if (realCurrentState) Object.defineProperty(AppState, 'currentState', realCurrentState);
+    jest.useRealTimers();
+  }
+});
+
+test('DEFECT 1: busy always returns to false — on unmount and on a purchase that never settles', async () => {
+  const onBusyChange = jest.fn();
+  mockRedeem.mockResolvedValue(PENDING_GIFT);
+  mockStart.mockImplementation(() => new Promise(() => { /* a store sheet that never returns */ }));
+  const ui = render(<CreatorPromoCard code="JSMCC" onChangeCode={jest.fn()} userId="user1"
+    onBusyChange={onBusyChange} onSkip={jest.fn()} />);
+  await waitFor(() => expect(mockGet).toHaveBeenCalled());
+  fireEvent.press(ui.getByText('Check creator code'));
+  await waitFor(() => expect(ui.getByText('Redeem gift in App Store')).toBeTruthy());
+  onBusyChange.mockClear();
+  fireEvent.press(ui.getByText('Redeem gift in App Store'));
+  await waitFor(() => expect(onBusyChange).toHaveBeenCalledWith(true));
+  expect(onBusyChange).not.toHaveBeenCalledWith(false);
+  // The escape hatch is local state, so a wedged purchase must not disable it.
+  expect(ui.getByText('Continue without this offer').props.accessibilityState?.disabled).toBeFalsy();
+  ui.unmount();
+  expect(onBusyChange).toHaveBeenLastCalledWith(false);
+});
+
+test('DEFECT 3: an error over a recovered pending claim never erases it', async () => {
+  // Claimed on an iPhone, opened on Android: the redeem answers with an error.
+  mockGet.mockResolvedValue({ status:'pending', code:'JSMCC', delivery:'app_store', offer_mode:'gift' });
+  mockRedeem.mockResolvedValue({ status:'delivery_mismatch', code:'JSMCC', delivery:'app_store' });
+  const ui = render(<CreatorPromoCard code="" onChangeCode={jest.fn()} userId="user1" />);
+  await waitFor(() => expect(ui.getByDisplayValue('JSMCC')).toBeTruthy());
+  fireEvent.press(ui.getByText('Check creator code'));
+  await waitFor(() => expect(ui.getByText(/delivery_mismatch/)).toBeTruthy());
+  // The claim, its code and the button that finishes it all survive the error.
+  expect(ui.getByDisplayValue('JSMCC')).toBeTruthy();
+  expect(ui.getByText('Check redemption')).toBeTruthy();
+  expect(ui.getByText('Check creator code').props.accessibilityState?.disabled).toBeFalsy();
+  // The recovered claim's delivery is passed back, so the client never
+  // re-redeems as the wrong store.
+  expect(mockRedeem).toHaveBeenCalledWith('JSMCC', 'user1', 'app_store');
+});
+
+test('DEFECT 6: a code typed against an already-linked account is not silently swallowed', async () => {
+  const onConfirmed = jest.fn();
+  mockGet.mockResolvedValue({ status:'confirmed', code:'OLIVIA14', creator:'Olivia', offer_mode:'gift',
+    pro_until:'2099-11-01T00:00:00Z' });
+  const ui = render(<CreatorPromoCard code="JSMCC" onChangeCode={jest.fn()} userId="user1" onConfirmed={onConfirmed} />);
+  await waitFor(() => expect(ui.getByText('Your creator offer is confirmed')).toBeTruthy());
+  expect(ui.getByText(/the code you entered was not applied/)).toBeTruthy();
+  // The gate still clears: the account genuinely has an offer, so saving must
+  // not be blocked forever.
+  expect(onConfirmed).toHaveBeenCalledTimes(1);
+});
+
+test('DEFECT 7: changed terms refresh themselves in place, with no extra server attempt', async () => {
+  mockRedeem.mockResolvedValue({ status:'pending', code:'JSMCC', delivery:'app_store', offer_mode:'renewing_trial',
+    apple_code:'JSMCC', renewal_terms:SHOWN_TERMS, renewal_price:'£6.99', renewal_period:'month' });
+  const newTerms = TERMS.replace('{price}', '£7.99').replace('{period}', 'month');
+  mockStart.mockResolvedValue({ outcome:'terms_changed', terms:newTerms, price:'£7.99', period:'month' });
+  const ui = render(<CreatorPromoCard code="JSMCC" onChangeCode={jest.fn()} userId="user1" />);
+  await waitFor(() => expect(mockGet).toHaveBeenCalled());
+  fireEvent.press(ui.getByText('Check creator code'));
+  await waitFor(() => expect(ui.getByText('Start your free month')).toBeTruthy());
+  expect(mockRedeem).toHaveBeenCalledTimes(1);
+  fireEvent.press(ui.getByText('Start your free month'));
+  await waitFor(() => expect(ui.getByText(newTerms)).toBeTruthy());
+  expect(ui.getByText(/The renewal price changed/)).toBeTruthy();
+  // No redemption attempt spent recovering from the mismatch, and the next tap
+  // compares the price that is now on screen.
+  expect(mockRedeem).toHaveBeenCalledTimes(1);
+  mockStart.mockResolvedValue({ outcome:'started' });
+  fireEvent.press(ui.getByText('Start your free month'));
+  await waitFor(() => expect(mockStart.mock.calls.at(-1)?.[0].renewal_terms).toBe(newTerms));
+});
+
+test('DEFECT 8: a cancelled store purchase produces no error UI', async () => {
+  mockRedeem.mockResolvedValue(PENDING_GIFT);
+  mockStart.mockResolvedValue({ outcome:'cancelled' });
+  const ui = render(<CreatorPromoCard code="JSMCC" onChangeCode={jest.fn()} userId="user1" />);
+  await waitFor(() => expect(mockGet).toHaveBeenCalled());
+  fireEvent.press(ui.getByText('Check creator code'));
+  await waitFor(() => expect(ui.getByText('Redeem gift in App Store')).toBeTruthy());
+  fireEvent.press(ui.getByText('Redeem gift in App Store'));
+  await waitFor(() => expect(mockStart).toHaveBeenCalled());
+  expect(ui.queryByText(/Waiting for your store/)).toBeNull();
+  expect(ui.queryByText(/cancel/i)).toBeNull();
+  expect(ui.getByText('Redeem gift in App Store')).toBeTruthy();
+});
+
+test('an expired confirmed offer is described in the past tense', async () => {
+  mockGet.mockResolvedValue({ status:'confirmed', code:'JSMCC', creator:'JSMCC', offer_mode:'gift',
+    pro_until:'2020-01-05T00:00:00Z' });
+  const ui = render(<CreatorPromoCard code="" onChangeCode={jest.fn()} userId="user1" />);
+  await waitFor(() => expect(ui.getByText('Your creator offer has ended')).toBeTruthy());
+  expect(ui.getByText(/^Offer access ended .*2020\.$/)).toBeTruthy();
+  expect(ui.queryByText(/^Offer access ends /)).toBeNull();
 });

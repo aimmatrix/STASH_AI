@@ -18,7 +18,7 @@ const redeem = async (code, delivery = 'gift', terms = TERMS) =>
   (await query('select redeem_creator_promo($1,$2,$3) r', [code, delivery, terms]))[0].r;
 const issue = async (code, options = {}) => (await query('select issue_creator_promo($1,$2,$3) r', ['Creator', code, JSON.stringify(options)]))[0].r;
 const gift = (code, options = {}) => issue(code, { offer_mode: 'gift', gift_enabled: true, status: 'active', ...options });
-const confirm = (values) => query('select confirm_creator_store_promo($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ok', values);
+const confirm = async (values) => (await query('select confirm_creator_store_promo($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) mode', values))[0].mode;
 const at = (offsetMs) => new Date(Date.now() + offsetMs).toISOString();
 const isPro = async n => (await query('select is_pro from profiles where id=$1', [uid(n)]))[0].is_pro;
 const monthExact = async r => (await query("select ($1::timestamptz + interval '1 month') = $2::timestamptz ok", [r.starts_at, r.pro_until]))[0].ok;
@@ -31,6 +31,8 @@ try {
     create table profiles(id uuid primary key references auth.users, created_at timestamptz default now(),
       is_pro boolean default false, subscription_tier text default 'free', subscription_status text,
       subscription_current_period_end timestamptz, pro_plan text);
+    create table recurring_payments(id serial primary key, user_id uuid references auth.users,
+      name text, amount numeric, source text);
     grant select,update on profiles to authenticated;
     create function guard_existing() returns trigger language plpgsql as $$begin
       if current_user = 'authenticated' then
@@ -92,6 +94,37 @@ try {
   for (let i = 0; i < 10; i++) assert.equal((await redeem('WRONG')).status, 'invalid_code');
   assert.equal((await redeem('MORE')).status, 'rate_limited');
 
+  // ── The payer guard does not depend on profiles.pro_plan ────────────────
+  // pro_plan shipped 2026-09-07 unbackfilled and is null for ~all existing Pro
+  // accounts, so a guard resting on it alone lets a real subscriber take a gift
+  // — and the resulting creator_pro_until window is then re-asserted against
+  // every writer, surviving even a refund.
+  await db.exec('reset role');
+  await query("update profiles set is_pro=true,pro_plan=null,subscription_current_period_end=now()+interval '330 days' where id=$1", [uid(17)]);
+  await query("insert into recurring_payments(user_id,name,source) values($1,'Stash AI Pro','stash_pro')", [uid(17)]);
+  await asUser(17);
+  assert.equal((await redeem('MORE')).status, 'already_pro', 'a billed subscriber with a null pro_plan is still protected');
+  await db.exec('reset role');
+  assert.equal((await query('select creator_pro_until, subscription_current_period_end from profiles where id=$1', [uid(17)]))[0].creator_pro_until, null,
+    'the blocked gift wrote nothing at all');
+  // A stored entitlement further out than the gift is never shortened.
+  await query("update profiles set is_pro=false,subscription_current_period_end=now()+interval '200 days' where id=$1", [uid(18)]);
+  await asUser(18);
+  const late = await redeem('MORE');
+  assert.equal(late.status, 'confirmed');
+  await db.exec('reset role');
+  assert.ok(Date.parse((await query('select subscription_current_period_end e from profiles where id=$1', [uid(18)]))[0].e) > Date.now() + 199 * DAY,
+    'a gift never shortens a longer stored entitlement');
+
+  // ── A pending store hand-off holds a seat against the cap ───────────────
+  await gift('CAPPED', { gift_enabled: false, apple_code: 'CAPPED', apple_offer_reference: 'GIFT1M',
+    apple_product_id: 'pro_monthly', apple_no_renew_verified: true, redemption_limit: 1 });
+  await asUser(19);
+  assert.equal((await redeem('CAPPED', 'app_store')).status, 'pending');
+  await asUser(20);
+  assert.equal((await redeem('CAPPED', 'app_store')).status, 'exhausted',
+    'an unconfirmed reservation consumes the cap, so a viral code cannot overshoot it');
+
   // ── Native gift (App Store offer with auto-renew disabled) ───────────────
   await db.exec('reset role');
   await gift('APPLEGIFT', { gift_enabled: false, apple_code: 'APPLEGIFT', apple_offer_reference: 'GIFT1M', apple_product_id: 'pro_monthly', apple_no_renew_verified: true });
@@ -108,13 +141,13 @@ try {
   await db.exec('reset role');
   await query("update creator_promo_codes set status='paused' where code='APPLEGIFT'");
   await asService();
-  assert.equal((await confirm(monthArgs.map((v, i) => i === 1 ? 'WRONG' : v)))[0].ok, false, 'wrong offer');
-  assert.equal((await confirm(monthArgs.map((v, i) => i === 6 ? at(14 * DAY) : v)))[0].ok, false, 'a fortnight is not the promised month');
-  assert.equal((await confirm(monthArgs.map((v, i) => i === 6 ? at(27 * DAY) : v)))[0].ok, false, '27 days rejected');
-  assert.equal((await confirm(monthArgs.map((v, i) => i === 6 ? at(32 * DAY) : v)))[0].ok, false, '32 days rejected');
-  assert.equal((await confirm(monthArgs.map((v, i) => i === 7 ? 'PLAY_STORE' : v)))[0].ok, false, 'wrong store');
-  assert.equal((await confirm(monthArgs))[0].ok, true, 'late confirmation survives pause');
-  assert.equal((await confirm(monthArgs))[0].ok, true, 'retries idempotent');
+  assert.equal(await confirm(monthArgs.map((v, i) => i === 1 ? 'WRONG' : v)), null, 'wrong offer');
+  assert.equal(await confirm(monthArgs.map((v, i) => i === 6 ? at(14 * DAY) : v)), null, 'a fortnight is not the promised month');
+  assert.equal(await confirm(monthArgs.map((v, i) => i === 6 ? at(27 * DAY) : v)), null, '27 days rejected');
+  assert.equal(await confirm(monthArgs.map((v, i) => i === 6 ? at(32 * DAY) : v)), null, '32 days rejected');
+  assert.equal(await confirm(monthArgs.map((v, i) => i === 7 ? 'PLAY_STORE' : v)), null, 'wrong store');
+  assert.equal(await confirm(monthArgs), 'gift', 'late confirmation survives pause, and reports its mode');
+  assert.equal(await confirm(monthArgs), 'gift', 'retries idempotent');
   await asUser(9);
   const confirmedGift = (await query('select my_creator_promo() r'))[0].r;
   assert.equal(confirmedGift.status, 'confirmed');
@@ -125,12 +158,15 @@ try {
   await query("update creator_promo_codes set status='active' where code='APPLEGIFT'");
   await asUser(12); assert.equal((await redeem('APPLEGIFT', 'app_store')).status, 'pending');
   await asService();
-  assert.equal((await confirm(monthArgs.map((v, i) => i === 0 ? uid(12) : i === 3 ? 'different-event' : v)))[0].ok, false,
+  assert.equal(await confirm(monthArgs.map((v, i) => i === 0 ? uid(12) : i === 3 ? 'different-event' : v)), null,
     'same store transaction cannot credit another account or cause endless webhook retries');
   // Sandbox: a compressed month is accepted only when the webhook flags it.
-  assert.equal((await confirm([uid(12), 'GIFT1M', 'pro_monthly', 'sb-event', 'sb-tx', at(0), at(5 * 60000), 'APP_STORE', 'sb-orig', false]))[0].ok, false);
-  assert.equal((await confirm([uid(12), 'GIFT1M', 'pro_monthly', 'sb-event', 'sb-tx', at(0), at(5 * 60000), 'APP_STORE', 'sb-orig', true]))[0].ok, true, 'flagged sandbox event confirms');
-  assert.equal((await confirm([uid(12), 'GIFT1M', 'pro_monthly', 'sb-event-2', 'sb-tx-2', at(0), at(0), 'APP_STORE', 'sb-orig', true]))[0].ok, false, 'empty window never confirms');
+  assert.equal(await confirm([uid(12), 'GIFT1M', 'pro_monthly', 'sb-event', 'sb-tx', at(0), at(5 * 60000), 'APP_STORE', 'sb-orig', false]), null);
+  // A zero-length window is refused on its own merits, so assert it on a claim
+  // that is still UNconfirmed — asserting it after a successful confirm would
+  // pass via the already-confirmed branch no matter what the check did.
+  assert.equal(await confirm([uid(12), 'GIFT1M', 'pro_monthly', 'sb-ev-0', 'sb-tx-0', at(0), at(0), 'APP_STORE', 'sb-orig', true]), null, 'empty window never confirms');
+  assert.equal(await confirm([uid(12), 'GIFT1M', 'pro_monthly', 'sb-event', 'sb-tx', at(0), at(5 * 60000), 'APP_STORE', 'sb-orig', true]), 'gift', 'flagged sandbox event confirms');
 
   // ── Renewing trial (default mode): terms gate, both stores, reporting ────
   await db.exec('reset role');
@@ -155,11 +191,11 @@ try {
   assert.equal(playTrial.play_option_id, 'creator-trial');
   await asService();
   const t13 = [uid(13), 'CREATOR1M', 'pro_monthly', 'ev-13', 'tx-13', at(0), at(31 * DAY), 'APP_STORE', 'orig-13', false];
-  assert.equal((await confirm(t13.map((v, i) => i === 7 ? 'PLAY_STORE' : v)))[0].ok, false, 'App Store claim rejects Play receipts');
-  assert.equal((await confirm(t13))[0].ok, true);
+  assert.equal(await confirm(t13.map((v, i) => i === 7 ? 'PLAY_STORE' : v)), null, 'App Store claim rejects Play receipts');
+  assert.equal(await confirm(t13), 'renewing_trial', 'a trial reports its mode, so the webhook keeps sending its purchase email');
   const t14 = [uid(14), 'creator-1m', 'pro_monthly', 'ev-14', 'tx-14', at(0), at(30 * DAY), 'PLAY_STORE', 'orig-14', false];
-  assert.equal((await confirm(t14.map((v, i) => i === 1 ? 'CREATOR1M' : v)))[0].ok, false, 'Play claim requires the Play offer id');
-  assert.equal((await confirm(t14))[0].ok, true);
+  assert.equal(await confirm(t14.map((v, i) => i === 1 ? 'CREATOR1M' : v)), null, 'Play claim requires the Play offer id');
+  assert.equal(await confirm(t14), 'renewing_trial');
   const record = (values) => query('select record_creator_subscription_event($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ok', values);
   assert.equal((await record([uid(13), 'ev-13', 'APP_STORE', 'orig-13', 'pro_monthly', 'INITIAL_PURCHASE', at(0), at(0), 0, null]))[0].ok, true);
   assert.equal((await record([uid(13), 'ev-13-cancel', 'APP_STORE', 'orig-13', 'pro_monthly', 'CANCELLATION', at(3 * DAY), at(0), 0, 'UNSUBSCRIBE']))[0].ok, true);
@@ -171,6 +207,21 @@ try {
   assert.equal(Number(report.cancelled_during_trial), 1);
   assert.equal(Number(report.paid_conversions), 1);
   assert.equal(Number(report.trials_in_progress), 1);
+  // Family sharing, a subscription transfer, or restore-then-repurchase can put
+  // the SAME original transaction on two accounts of the SAME store. Joining on
+  // that id alone made ONE store event credit the creator with TWO conversions.
+  // Both rows must share a delivery, or the store check masks the collision.
+  await query(`insert into creator_promo_redemptions(user_id, code_id, delivery, offer_mode,
+      claimed_at, confirmed_at, starts_at, pro_until, original_transaction_id)
+    select $1, code_id, 'app_store', 'renewing_trial', claimed_at, now(), starts_at, pro_until, 'shared-orig'
+    from creator_promo_redemptions where user_id = $2`, [uid(15), uid(13)]);
+  await query("update creator_promo_redemptions set original_transaction_id='shared-orig' where user_id = $1", [uid(13)]);
+  // Detach the other trial's genuine conversion so this asserts the collision alone.
+  await query("update creator_promo_redemptions set original_transaction_id='orig-14-moved' where user_id = $1", [uid(14)]);
+  assert.equal((await record([uid(13), 'ev-shared', 'APP_STORE', 'shared-orig', 'pro_monthly', 'RENEWAL', at(31 * DAY), at(31 * DAY), 6.99, null]))[0].ok, true);
+  const shared = (await query("select * from creator_trial_report where code='JSMCC'"))[0];
+  assert.equal(Number(shared.paid_conversions), 1, 'one store event credits only the account it belongs to');
+
   await asUser(13);
   assert.equal((await query('select my_creator_promo() r'))[0].r.status, 'confirmed');
 

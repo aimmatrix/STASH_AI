@@ -163,6 +163,26 @@ test('non-renewing Pro gift grants access without creating a recurring payment',
   expect(mockUpdate).toHaveBeenCalledWith({ is_active: false });
 });
 
+test('an auto-renewing subscriber keeps Pro offline past their renewal date', async () => {
+  // Regression: the offline cache exists so a paying customer is never
+  // downgraded when the network is unreachable. A renewing subscription's
+  // expirationDate is only the end of the CURRENT billing period, so storing it
+  // here would paywall a real payer on their renewal day (a commute, a flight).
+  // Only genuinely finite, non-renewing access may carry a stored expiry.
+  const expiresAt = new Date(Date.now() + 10000).toISOString();
+  mockGetCustomerInfo.mockResolvedValue({ entitlements: { active: {
+    stash_ai_pro: { ...PRO_ENTITLEMENT.stash_ai_pro, expirationDate: expiresAt, willRenew: true },
+  } } });
+  mockUpdate.mockImplementation(okWrite);
+  const online = getSubscriptionStatus({ forceSync: true });
+  await jest.advanceTimersByTimeAsync(1000);
+  expect((await online).isPro).toBe(true);
+  expect(await AsyncStorage.getItem('@stashai:last_known_pro:u1')).toBe('1');
+  mockGetCustomerInfo.mockRejectedValue(new Error('offline'));
+  await jest.advanceTimersByTimeAsync(10000);
+  expect((await getSubscriptionStatus()).isPro).toBe(true);
+});
+
 test('offline cache for a finite gift stops unlocking Pro at expiry', async () => {
   const expiresAt = new Date(Date.now() + 10000).toISOString();
   mockGetCustomerInfo.mockResolvedValue({ entitlements: { active: {

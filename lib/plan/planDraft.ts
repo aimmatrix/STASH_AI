@@ -15,6 +15,17 @@ import { PLAN_DRAFT_KEY, type PlanDraft } from '../../components/onboarding/plan
 import { planDate } from '../plannedCashflows';
 import { targetEndDate } from './planMath';
 
+/**
+ * Mirrors `clampCreatorCode` in lib/creatorPromo. Deliberately duplicated: that
+ * module pulls in the RevenueCat SDK and Supabase, and draft storage must stay a
+ * plain AsyncStorage concern. Upper-case BEFORE clamping — `'ß'.toUpperCase()`
+ * is two characters, so 32 typed characters can otherwise become 64.
+ */
+function safeCreatorCode(value: unknown): string | undefined {
+    if (typeof value !== 'string') return undefined;
+    return value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 32);
+}
+
 export function emptyDraft(defaults: {
     currencyCode: string;
     currencySymbol: string;
@@ -49,8 +60,10 @@ export async function readPlanDraft(): Promise<PlanDraft | null> {
         if (!raw) return null;
         const parsed = JSON.parse(raw) as PlanDraft;
         if (parsed?.version !== 1) return null;
-        if (parsed.creatorCode !== undefined &&
-            (typeof parsed.creatorCode !== 'string' || parsed.creatorCode.length > 32)) return null;
+        // The creator code is cosmetic and optional. Clamp it — NEVER null the
+        // whole draft for it, or a stray character throws away the balance,
+        // dates, payments and statement scan the student already typed in.
+        parsed.creatorCode = safeCreatorCode(parsed.creatorCode);
         // Two fields every screen dereferences without checking.
         if (typeof parsed.screen !== 'string' || typeof parsed.endDate !== 'string') return null;
         if (!['welcome', 'money', 'date', 'payments', 'reveal', 'save'].includes(parsed.screen) ||
@@ -72,7 +85,13 @@ export async function readPlanDraft(): Promise<PlanDraft | null> {
 let storageQueue: Promise<void> = Promise.resolve();
 
 export async function writePlanDraft(draft: PlanDraft): Promise<void> {
-    const payload = JSON.stringify({ ...draft, updatedAt: new Date().toISOString() });
+    // Clamp on the way in as well as on the way out, so an over-long code never
+    // reaches storage in the first place.
+    const payload = JSON.stringify({
+        ...draft,
+        creatorCode: safeCreatorCode(draft.creatorCode),
+        updatedAt: new Date().toISOString(),
+    });
     storageQueue = storageQueue.then(async () => {
         await AsyncStorage.setItem(PLAN_DRAFT_KEY, payload);
     }).catch(() => { /* best-effort */ });

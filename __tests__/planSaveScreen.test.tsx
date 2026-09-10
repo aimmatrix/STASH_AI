@@ -1,5 +1,7 @@
 import React from 'react';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { readFileSync } from 'fs';
+import { join } from 'path';
 
 const mockPending = jest.fn(async () => null as string | null);
 const mockCapture = jest.fn();
@@ -71,4 +73,26 @@ test('invalid typed invite code prevents signup without losing the plan', async 
     fireEvent.press(ui.getByText('Continue with Google'));
     await waitFor(() => expect(ui.getByText('Check your invite code, or leave it blank to continue.')).toBeTruthy());
     expect(mockSocial).not.toHaveBeenCalled();
+});
+
+test('a save blocked by the creator gate is visible, not a dead button', () => {
+    const ui = render(<SavePlanScreen {...props()} signedIn creatorOfferNeedsAction creatorOfferBlockedSave />);
+    expect(ui.getByText(/Your plan isn't saved yet/)).toBeTruthy();
+    // Nothing is shown until a save is actually attempted and refused.
+    const quiet = render(<SavePlanScreen {...props()} signedIn creatorOfferNeedsAction />);
+    expect(quiet.queryByText(/Your plan isn't saved yet/)).toBeNull();
+});
+
+test('the auto-save latch is armed only AFTER the creator gate, never before it', () => {
+    // A source guard, because the ordering is the whole bug: latching first and
+    // then returning at the gate disarms the auto-save effect for good, so
+    // nothing saves once the offer confirms. There is no cheap way to render the
+    // whole flow, and the ordering is a one-line regression away.
+    const source = readFileSync(join(__dirname, '../components/onboarding/plan/PlanOnboardingFlow.tsx'), 'utf8');
+    const runSave = source.slice(source.indexOf('const runSave = useCallback'));
+    const gate = runSave.indexOf('setCreatorGateBlocked(true)');
+    const latch = runSave.indexOf('saveAttempted.current = true');
+    expect(gate).toBeGreaterThan(-1);
+    expect(latch).toBeGreaterThan(-1);
+    expect(latch).toBeGreaterThan(gate);
 });

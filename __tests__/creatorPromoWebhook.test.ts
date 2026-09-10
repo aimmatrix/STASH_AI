@@ -36,6 +36,41 @@ test.each([
 ])('rejects unrelated, paid, sandbox, wrong-length or unverified events: %j', change => {
   expect(creatorPromoConfirmation({...event,...change})).toBeNull();
 });
+test('a null price still confirms when the purchased currency says zero, and never otherwise', () => {
+  // Confirmation is one-shot: no later event can confirm the same claim, so a
+  // documented-nullable price must not strand a real redeemer as forever pending.
+  expect(creatorPromoConfirmation({...event, price: null, price_in_purchased_currency: 0})).not.toBeNull();
+  expect(creatorPromoConfirmation({...event, price: undefined, price_in_purchased_currency: 0})).not.toBeNull();
+  expect(creatorPromoConfirmation({...event, price: null})).toBeNull();
+  expect(creatorPromoConfirmation({...event, price: null, price_in_purchased_currency: 6.99})).toBeNull();
+  expect(creatorPromoConfirmation({...event, price: 0, price_in_purchased_currency: 6.99})).toBeNull();
+});
+test('the original transaction id is required, because the conversion views join on it', () => {
+  // Falling back to transaction_id here stored an id that the lifecycle events
+  // which follow never carry, so every join silently missed and conversion
+  // reporting read as zero forever.
+  expect(creatorPromoConfirmation({...event, original_transaction_id: undefined})).toBeNull();
+  expect(creatorPromoConfirmation({...event, original_transaction_id: ''})).toBeNull();
+  expect(creatorPromoConfirmation(event)!.p_original_transaction_id).toBe('orig1');
+});
+test('a calendar month spanning a daylight-saving shift is accepted with margin', () => {
+  const hour = 3600000;
+  // The tightest real case: a February month across a spring-forward is 27d23h.
+  expect(creatorPromoConfirmation({...event, expiration_at_ms: start + 28*DAY - hour})).not.toBeNull();
+  expect(creatorPromoConfirmation({...event, expiration_at_ms: start + 31*DAY + hour})).not.toBeNull();
+  expect(creatorPromoConfirmation({...event, expiration_at_ms: start + 28*DAY - 3*hour})).toBeNull();
+  expect(creatorPromoConfirmation({...event, expiration_at_ms: start + 31*DAY + 3*hour})).toBeNull();
+});
+test('an ordinary paying customer is never mistaken for a creator redemption', () => {
+  const payer = { type:'RENEWAL', store:'APP_STORE', environment:'PRODUCTION', price:6.99,
+    product_id:'stash_ai_pro_monthly', id:'ev1', transaction_id:'tx1', original_transaction_id:'orig1',
+    app_user_id:'user1', purchased_at_ms:start, expiration_at_ms:start+31*DAY,
+    event_timestamp_ms:start, entitlement_ids:['stash_ai_pro'] };
+  expect(creatorPromoConfirmation(payer)).toBeNull();
+  // Their lifecycle event IS still forwarded — the ledger decides whether it
+  // belongs to a creator trial — so the caller must tolerate that RPC failing.
+  expect(creatorLifecycleEvent(payer)).not.toBeNull();
+});
 test('lifecycle events are recorded with their price and cancel reason for conversion reporting', () => {
   expect(creatorLifecycleEvent({...event, type:'CANCELLATION', cancel_reason:'UNSUBSCRIBE', event_timestamp_ms:start+3*DAY}))
     .toMatchObject({ p_type:'CANCELLATION', p_cancel_reason:'UNSUBSCRIBE', p_original_transaction_id:'orig1', p_price:0 });
