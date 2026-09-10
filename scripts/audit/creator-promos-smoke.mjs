@@ -267,6 +267,8 @@ try {
   await asUser(21);
   assert.equal((await redeem('ELIG', 'app_store')).status, 'pending',
     're-checking a pending claim does not re-apply the 30-day window');
+  await db.exec('reset role');
+  await query("update auth.users set created_at=now()-interval '31 days' where id=$1", [uid(22)]);
   await asUser(22);
   assert.equal((await redeem('ELIG', 'app_store')).status, 'not_eligible',
     'a first claim after day 30 is still refused');

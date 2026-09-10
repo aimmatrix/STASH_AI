@@ -168,7 +168,7 @@ test('DEFECT 1: busy always returns to false — on unmount and on a purchase th
   await waitFor(() => expect(onBusyChange).toHaveBeenCalledWith(true));
   expect(onBusyChange).not.toHaveBeenCalledWith(false);
   // The escape hatch is local state, so a wedged purchase must not disable it.
-  expect(ui.getByText('Continue — finish later in Profile').props.accessibilityState?.disabled).toBeFalsy();
+  expect(ui.getByText('Continue without this offer').props.accessibilityState?.disabled).toBeFalsy();
   ui.unmount();
   expect(onBusyChange).toHaveBeenLastCalledWith(false);
 });
