@@ -1,6 +1,6 @@
 # Deploy: split-bill pay flow + invite emails (2026-09-10)
 
-Staged, NOT deployed. No migration — every column this uses already exists
+DEPLOYED 2026-09-10 (all 5 edge functions, via CLI `--use-api`, boot-probed 401 + self-claim functional probe: organiser row amount_owed 0 → 7.15 on bill Q3V9TE). No migration — every column this uses already exists
 (`split_bill_participants.amount_owed/_local`, `payment_handles.is_default`).
 
 ## Why
