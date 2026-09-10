@@ -133,10 +133,21 @@ Deno.serve(async (req) => {
     }
 
     // ── Send, in small concurrent batches ───────────────────────────────────
+    // Resend's 10 req/s cap is ACCOUNT-wide, not per-function — lifecycle-push
+    // is cron'd '0 * * * *' and this one-shot lands on the same top-of-hour
+    // tick, so back-to-back batches with no gap can stack with that job's own
+    // traffic and clear 10/s even though each batch alone is sized to BATCH_SIZE.
+    // 2026-09-09's real run took 9 of 256 sends down this way. A ~1.1s pause
+    // between batches (never after the last) keeps this job's own ceiling at
+    // under 10/s with headroom for jitter from whatever else is running.
+    const BATCH_GAP_MS = 1100;
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
     const results: Partial<Record<SendResult, number>> = {};
     const tally = (r: SendResult) => { results[r] = (results[r] ?? 0) + 1; };
 
     for (let i = 0; i < recipients.length; i += BATCH_SIZE) {
+        if (i > 0) await sleep(BATCH_GAP_MS);
         const batch = recipients.slice(i, i + BATCH_SIZE);
         const outcomes = await Promise.all(batch.map((r): Promise<SendResult> => {
             if (!r.email) return Promise.resolve('unsendable');
