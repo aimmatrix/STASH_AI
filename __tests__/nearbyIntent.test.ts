@@ -38,6 +38,9 @@ describe('map search routing', () => {
         'where can we go for dinner', 'sushi in Paris tomorrow', 'a nice café',
         'A group member asked: somewhere we can eat for £50 between us',
         'find a vegan restaurant', 'where can I eat out for £10',
+        // Pin on + budget + a dish name is eating out, not a grocery basket (2026-09-10 regression).
+        'I want £12 pasta', 'curry for a tenner', 'fried chicken', 'somewhere for tacos', 'ice cream near here',
+        'halal food for £8', 'a greek place', 'want some pho', 'fish and chips',
     ])('searches for %s without requiring a location in the text', (message) => {
         expect(isNearbyFoodRequest(message)).toBe(true);
     });
@@ -47,6 +50,7 @@ describe('map search routing', () => {
         'where can I find recipes for pizza', 'food shopping on a budget',
         'Do not search for restaurants', "don't recommend food", 'my rent is due',
         'What is my coffee budget?', 'where did I eat last night?', 'Burger asked: find money', 'How many calories in a burger?',
+        'pasta recipes', 'how much did I spend on chicken last week?', 'food shop for the week on £20', 'what can I cook with £12 of pasta',
     ])('does not force a venue search for %s', (message) => {
         expect(isNearbyFoodRequest(message)).toBe(false);
     });
