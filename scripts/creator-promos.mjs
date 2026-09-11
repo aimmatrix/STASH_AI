@@ -132,6 +132,9 @@ async function main() {
   if (flags.help || !command) { console.log(help); return; }
   if (!['issue', 'activate', 'pause', 'report'].includes(command)) throw new Error('Unknown command. Use --help.');
   const code = flags.code?.trim().toUpperCase();
+  // The in-app entry field shows this as its example placeholder; issuing it
+  // would hand a real code to everyone who reads the hint.
+  if (code === 'CREATOR01') throw new Error('CREATOR01 is the reserved UI placeholder — pick another code.');
   if (command !== 'report' && !/^[A-Z0-9]{4,32}$/.test(code ?? '')) throw new Error('Use a 4–32 character code: A–Z and 0–9.');
   const options = command === 'issue' ? issueOptions() : undefined;
   if (!flags.apply) {

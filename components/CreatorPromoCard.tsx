@@ -201,7 +201,7 @@ export function CreatorPromoCard({ code, onChangeCode, userId, disabled = false,
       {notice ? <Text style={p.labelAmber} accessibilityLiveRegion="polite">{notice}</Text> : null}
     </View> : <>
       <AuthField label="Creator code (optional)" icon={Gift} value={result?.code ?? code}
-        placeholder="e.g. JSMCC" autoCapitalize="characters" autoCorrect={false} maxLength={32}
+        placeholder="e.g. CREATOR01" autoCapitalize="characters" autoCorrect={false} maxLength={32}
         editable={!busy && !disabled && !pending}
         onChangeText={value => { onChangeCode(clampCreatorCode(value)); setError(null); }} />
       <Text style={p.meta}>Available to eligible new subscribers. Your store checks eligibility. Entering a code alone does not start a subscription.</Text>

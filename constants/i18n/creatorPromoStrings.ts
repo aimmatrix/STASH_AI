@@ -28,7 +28,7 @@ export const CREATOR_PROMO_UI_STRINGS = [
   'Your subscription renews at the price confirmed in the store unless cancelled. Manage or cancel it in your store subscription settings.',
   'Keeping Pro afterward is your choice. Any existing subscription keeps its own terms.',
   'Creator code (optional)',
-  'e.g. JSMCC',
+  'e.g. CREATOR01',
   'Available to eligible new subscribers. Your store checks eligibility. Entering a code alone does not start a subscription.',
   '1 month free, then {price} per {period}. Renews automatically until cancelled. Cancel in your store subscription settings before the trial ends to avoid a charge.',
   'Waiting for your store to confirm the offer. Confirmation can take a moment.',
@@ -114,7 +114,7 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Keeping Pro afterward is your choice. Any existing subscription keeps its own terms.':
       'الاستمرار في Pro بعد ذلك هو خيارك. يحتفظ أي اشتراك حالي بشروطه الخاصة.',
     'Creator code (optional)': 'رمز منشئ المحتوى (اختياري)',
-    'e.g. JSMCC': 'مثال: JSMCC',
+    'e.g. CREATOR01': 'مثال: CREATOR01',
     'Available to eligible new subscribers. Your store checks eligibility. Entering a code alone does not start a subscription.':
       'متاح للمشتركين الجدد المؤهلين. يتحقق متجرك من الأهلية. إدخال الرمز وحده لا يبدأ اشتراكًا.',
     '1 month free, then {price} per {period}. Renews automatically until cancelled. Cancel in your store subscription settings before the trial ends to avoid a charge.':
@@ -223,7 +223,7 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Keeping Pro afterward is your choice. Any existing subscription keeps its own terms.':
       'Ob du Pro danach behältst, ist deine Entscheidung. Ein bestehendes Abo behält seine eigenen Bedingungen.',
     'Creator code (optional)': 'Creator-Code (optional)',
-    'e.g. JSMCC': 'z. B. JSMCC',
+    'e.g. CREATOR01': 'z. B. CREATOR01',
     'Available to eligible new subscribers. Your store checks eligibility. Entering a code alone does not start a subscription.':
       'Verfügbar für berechtigte Neuabonnenten. Dein Store prüft die Berechtigung. Das bloße Eingeben eines Codes startet kein Abo.',
     '1 month free, then {price} per {period}. Renews automatically until cancelled. Cancel in your store subscription settings before the trial ends to avoid a charge.':
@@ -330,7 +330,7 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Keeping Pro afterward is your choice. Any existing subscription keeps its own terms.':
       'Conserver Pro par la suite est votre choix. Tout abonnement existant conserve ses propres conditions.',
     'Creator code (optional)': 'Code créateur (facultatif)',
-    'e.g. JSMCC': 'p. ex. JSMCC',
+    'e.g. CREATOR01': 'p. ex. CREATOR01',
     'Available to eligible new subscribers. Your store checks eligibility. Entering a code alone does not start a subscription.':
       "Disponible pour les nouveaux abonnés éligibles. Votre store vérifie l'éligibilité. Saisir un code seul ne démarre pas d'abonnement.",
     '1 month free, then {price} per {period}. Renews automatically until cancelled. Cancel in your store subscription settings before the trial ends to avoid a charge.':
@@ -436,7 +436,7 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Keeping Pro afterward is your choice. Any existing subscription keeps its own terms.':
       'Conservar Pro después es tu elección. Cualquier suscripción existente mantiene sus propias condiciones.',
     'Creator code (optional)': 'Código de creador (opcional)',
-    'e.g. JSMCC': 'p. ej., JSMCC',
+    'e.g. CREATOR01': 'p. ej., CREATOR01',
     'Available to eligible new subscribers. Your store checks eligibility. Entering a code alone does not start a subscription.':
       'Disponible para nuevos suscriptores elegibles. Tu tienda verifica la elegibilidad. Introducir un código por sí solo no inicia una suscripción.',
     '1 month free, then {price} per {period}. Renews automatically until cancelled. Cancel in your store subscription settings before the trial ends to avoid a charge.':
@@ -541,7 +541,7 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Keeping Pro afterward is your choice. Any existing subscription keeps its own terms.':
       'Mantenere Pro in seguito è una tua scelta. Qualsiasi abbonamento esistente mantiene le proprie condizioni.',
     'Creator code (optional)': 'Codice creator (facoltativo)',
-    'e.g. JSMCC': 'ad es. JSMCC',
+    'e.g. CREATOR01': 'ad es. CREATOR01',
     'Available to eligible new subscribers. Your store checks eligibility. Entering a code alone does not start a subscription.':
       "Disponibile per i nuovi abbonati idonei. Il tuo store verifica l'idoneità. Inserire solo il codice non avvia un abbonamento.",
     '1 month free, then {price} per {period}. Renews automatically until cancelled. Cancel in your store subscription settings before the trial ends to avoid a charge.':
@@ -646,7 +646,7 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Keeping Pro afterward is your choice. Any existing subscription keeps its own terms.':
       'Pro daarna behouden is jouw keuze. Een bestaand abonnement behoudt zijn eigen voorwaarden.',
     'Creator code (optional)': 'Creator-code (optioneel)',
-    'e.g. JSMCC': 'bijv. JSMCC',
+    'e.g. CREATOR01': 'bijv. CREATOR01',
     'Available to eligible new subscribers. Your store checks eligibility. Entering a code alone does not start a subscription.':
       'Beschikbaar voor geschikte nieuwe abonnees. Je store controleert de geschiktheid. Alleen een code invoeren start geen abonnement.',
     '1 month free, then {price} per {period}. Renews automatically until cancelled. Cancel in your store subscription settings before the trial ends to avoid a charge.':
@@ -753,7 +753,7 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     'Keeping Pro afterward is your choice. Any existing subscription keeps its own terms.':
       "Daha sonra Pro'yu sürdürmek senin tercihin. Mevcut herhangi bir abonelik kendi koşullarını korur.",
     'Creator code (optional)': 'Yaratıcı kodu (isteğe bağlı)',
-    'e.g. JSMCC': 'ör. JSMCC',
+    'e.g. CREATOR01': 'ör. CREATOR01',
     'Available to eligible new subscribers. Your store checks eligibility. Entering a code alone does not start a subscription.':
       'Uygun yeni aboneler için geçerlidir. Uygunluğu mağazan kontrol eder. Sadece kod girmek bir abonelik başlatmaz.',
     '1 month free, then {price} per {period}. Renews automatically until cancelled. Cancel in your store subscription settings before the trial ends to avoid a charge.':

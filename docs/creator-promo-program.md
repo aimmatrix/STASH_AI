@@ -1,6 +1,8 @@
 # Creator promo program
 
-Creators get a memorable code, for example **JSMCC**. New users enter it in the
+Creators get a memorable code, for example **JSMCC**. (The in-app entry field
+shows the placeholder `CREATOR01` — that string is RESERVED and must never be
+issued: a real code shown as an example would get claimed.) New users enter it in the
 **Creator code** field while signing up and get **one month of Stash Pro free**.
 The promo banner (Stash Invite Promo Banner artifact, 2026-09-09) already says
 "One month free" with the code JSMCC, so the app, the stores and the banner all
