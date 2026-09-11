@@ -9,6 +9,10 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    // Mirror IOU confirm — 2026-09-11
+    "Record this IOU?": "هل تريد تسجيل هذا الدين؟",
+    "{name} will see this in their Stash account and can confirm when you pay. Only they can remove it.": "سيرى {name} هذا في حساب Stash الخاص به ويمكنه التأكيد عند الدفع. هو وحده من يستطيع إزالته.",
+    "Record IOU": "تسجيل الدين",
     // Split-bill per-person screen — 2026-09-11
     "This person is no longer on this bill.": "لم يعد هذا الشخص ضمن هذه الفاتورة.",
     "Their share": "حصته",
@@ -3092,6 +3096,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · خلال {days} يومًا",
   },
   "de": {
+    // Mirror IOU confirm — 2026-09-11
+    "Record this IOU?": "Diese IOU festhalten?",
+    "{name} will see this in their Stash account and can confirm when you pay. Only they can remove it.": "{name} sieht das in seinem Stash-Konto und kann bestätigen, sobald du zahlst. Nur er/sie kann es entfernen.",
+    "Record IOU": "IOU festhalten",
     // Split-bill per-person screen — 2026-09-11
     "This person is no longer on this bill.": "Diese Person ist nicht mehr auf dieser Rechnung.",
     "Their share": "Anteil dieser Person",
@@ -6180,6 +6188,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · in {days} Tagen",
   },
   "fr": {
+    // Mirror IOU confirm — 2026-09-11
+    "Record this IOU?": "Enregistrer cette reconnaissance de dette ?",
+    "{name} will see this in their Stash account and can confirm when you pay. Only they can remove it.": "{name} la verra dans son compte Stash et pourra confirmer quand vous paierez. Seule cette personne peut la supprimer.",
+    "Record IOU": "Enregistrer",
     // Split-bill per-person screen — 2026-09-11
     "This person is no longer on this bill.": "Cette personne ne fait plus partie de cette facture.",
     "Their share": "Sa part",
@@ -9269,6 +9281,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · dans {days} jours",
   },
   "es": {
+    // Mirror IOU confirm — 2026-09-11
+    "Record this IOU?": "¿Registrar este pagaré?",
+    "{name} will see this in their Stash account and can confirm when you pay. Only they can remove it.": "{name} lo verá en su cuenta de Stash y podrá confirmarlo cuando pagues. Solo esa persona puede eliminarlo.",
+    "Record IOU": "Registrar pagaré",
     // Split-bill per-person screen — 2026-09-11
     "This person is no longer on this bill.": "Esta persona ya no está en este recibo.",
     "Their share": "Su parte",
@@ -12358,6 +12374,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · en {days} días",
   },
   "it": {
+    // Mirror IOU confirm — 2026-09-11
+    "Record this IOU?": "Registrare questo debito?",
+    "{name} will see this in their Stash account and can confirm when you pay. Only they can remove it.": "{name} lo vedrà nel suo account Stash e potrà confermare quando paghi. Solo questa persona può rimuoverlo.",
+    "Record IOU": "Registra debito",
     // Split-bill per-person screen — 2026-09-11
     "This person is no longer on this bill.": "Questa persona non fa più parte di questa bolletta.",
     "Their share": "La sua quota",
@@ -15446,6 +15466,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · tra {days} giorni",
   },
   "nl": {
+    // Mirror IOU confirm — 2026-09-11
+    "Record this IOU?": "Deze schuld vastleggen?",
+    "{name} will see this in their Stash account and can confirm when you pay. Only they can remove it.": "{name} ziet dit in zijn of haar Stash-account en kan bevestigen zodra je betaalt. Alleen die persoon kan het verwijderen.",
+    "Record IOU": "Schuld vastleggen",
     // Split-bill per-person screen — 2026-09-11
     "This person is no longer on this bill.": "Deze persoon staat niet meer op deze rekening.",
     "Their share": "Diens deel",
@@ -18535,6 +18559,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · over {days} dagen",
   },
   "tr": {
+    // Mirror IOU confirm — 2026-09-11
+    "Record this IOU?": "Bu borç kaydedilsin mi?",
+    "{name} will see this in their Stash account and can confirm when you pay. Only they can remove it.": "{name} bunu Stash hesabında görecek ve sen ödeyince onaylayabilecek. Yalnızca o kaldırabilir.",
+    "Record IOU": "Borcu kaydet",
     // Split-bill per-person screen — 2026-09-11
     "This person is no longer on this bill.": "Bu kişi artık bu faturada değil.",
     "Their share": "Onun payı",

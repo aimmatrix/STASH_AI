@@ -29,14 +29,32 @@
 //   // organizer sends their OWN picks here (made on the "what did you have"
 //   // step) and they must all name the is_self participant — see the
 //   // self-claim guard in the claims validation below.
+//   payeeContactName?: string,   // direction:'i_owe_them' only — who the caller owes
+//   iouCreditorUserId?: string,  // MIRRORED IOU — see below
 // }
 // Returns: { billId, inviteCode }
+//
+// ── MIRRORED IOU (iouCreditorUserId) ─────────────────────────────────────────
+// "I owe Dan £20" used to create a bill owned by the CALLER with Dan present as
+// a bare contact_name, so Dan's app never learned the debt existed. When
+// `iouCreditorUserId` is present we instead write the bill from the CREDITOR's
+// side: creator_id = the friend, direction = 'owed_to_me', and the caller is
+// the single accepted participant. That is byte-for-byte the shape of "a friend
+// created a bill I'm on", so lists, debt netting, the settle sheet, proof and
+// confirm all work with no further changes and no new columns.
+//
+// Because this writes a row into someone ELSE's account it is gated on an
+// accepted friendship in either direction — otherwise any user could push
+// arbitrary debts at any other user.
 
 import {
     AuthError,
     authErrorResponse,
     requireAuthenticatedUser,
 } from '../_shared/auth.ts';
+import { deferPush, sendPushAndReconcile } from '../_shared/expoPush.ts';
+import { sendRawProductEmail } from '../_shared/email.ts';
+import { assertUserRateLimit } from '../_shared/userRateLimit.ts';
 
 // Currency-aware rounding/epsilon helpers — mirror
 // constants/Currencies.ts::currencyFractionDigits (same rule: every supported
@@ -54,6 +72,13 @@ const ALLOWED_ORIGINS = [
     'http://localhost:8081',
     'http://localhost:19006',
 ];
+
+// Universal-link base for email CTAs — the SAME host
+// notify-split-bill-invite builds its "Open the bill" link on, so an installed
+// app opens the screen directly and everyone else gets the web landing page.
+// Kept as one constant so the two split-bill mails can never drift onto
+// different hosts.
+const APP_BASE_URL = 'https://stashai.co.uk';
 
 function getCorsHeaders(req?: Request) {
     const origin = req?.headers.get('Origin') ?? '';
@@ -96,6 +121,24 @@ interface ClaimInput {
     claimedAmount: number;
 }
 
+// Mirrored IOUs put a row in another account, so the creditor id has to be a
+// real uuid before it ever reaches a query — a malformed value would otherwise
+// surface as a Postgres 22P02 and a 500 instead of a 400.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// The mirrored-IOU push quotes the amount, so it has to read like money. Intl
+// throws on a currency code the runtime doesn't know — fall back to
+// "20.00 XYZ" rather than losing the notification. (Same helper as
+// splitbill-mark-paid / splitbill-submit-proof; edge fns can't share the
+// client's currency formatter.)
+function formatMoney(amount: number, currency: string): string {
+    try {
+        return new Intl.NumberFormat('en-GB', { style: 'currency', currency }).format(amount);
+    } catch {
+        return `${amount.toFixed(2)} ${currency}`;
+    }
+}
+
 function jsonError(
     status: number,
     error: string,
@@ -130,35 +173,51 @@ Deno.serve(async (req: Request) => {
             totalAmount,
             currency,
             payeeBankAccountId,
+            payeeContactName,
             participants,
             direction,
             claimMode,
             lineItems,
             claims,
+            iouCreditorUserId,
         }: {
             title: string;
             totalAmount: number;
             currency: string;
             payeeBankAccountId: string | null;
+            payeeContactName?: string | null;
             participants: ParticipantInput[];
             direction?: 'owed_to_me' | 'i_owe_them';
             claimMode?: 'creator' | 'self';
             lineItems?: LineItemInput[];
             claims?: ClaimInput[];
+            iouCreditorUserId?: string | null;
         } = body as {
             title: string;
             totalAmount: number;
             currency: string;
             payeeBankAccountId: string | null;
+            payeeContactName?: string | null;
             participants: ParticipantInput[];
             direction?: 'owed_to_me' | 'i_owe_them';
             claimMode?: 'creator' | 'self';
             lineItems?: LineItemInput[];
             claims?: ClaimInput[];
+            iouCreditorUserId?: string | null;
         };
 
-        const resolvedDirection: 'owed_to_me' | 'i_owe_them' =
-            direction === 'i_owe_them' ? 'i_owe_them' : 'owed_to_me';
+        // Presence of the field is what switches the whole request into mirror
+        // mode; its shape is validated in the guard block further down (which
+        // runs after the generic participant checks so the caller gets the
+        // most specific error).
+        const isMirrorIou = iouCreditorUserId !== undefined && iouCreditorUserId !== null;
+
+        // A mirrored IOU is stored from the creditor's side, so its direction
+        // is always 'owed_to_me' regardless of what the client sent — the
+        // client is describing the debt from the debtor's point of view.
+        const resolvedDirection: 'owed_to_me' | 'i_owe_them' = isMirrorIou
+            ? 'owed_to_me'
+            : (direction === 'i_owe_them' ? 'i_owe_them' : 'owed_to_me');
 
         // Self-claim bills are created with the receipt + (optionally pre-added)
         // friends; the per-person owed amounts are filled in later by the
@@ -169,6 +228,13 @@ Deno.serve(async (req: Request) => {
 
         if (!title || typeof title !== 'string' || !title.trim()) {
             return jsonError(400, 'Title is required.', 'validation_failed', cors);
+        }
+        // The title is echoed into notifications — and on the mirrored-IOU path
+        // into a push, an email subject and a row inside someone ELSE's
+        // account — so an unbounded string is a spam surface, not just a wide
+        // column. Capped for every caller, not only the mirror path.
+        if (title.trim().length > 120) {
+            return jsonError(400, 'Title is too long (max 120 characters).', 'validation_failed', cors);
         }
         if (typeof totalAmount !== 'number' || totalAmount <= 0) {
             return jsonError(400, 'Total amount must be greater than 0.', 'validation_failed', cors);
@@ -219,6 +285,42 @@ Deno.serve(async (req: Request) => {
                 return jsonError(400, 'Participant names must be unique', 'validation_failed', cors);
             }
             seenNames.add(key);
+        }
+
+        // ── Mirrored IOU: shape guards ───────────────────────────────────────
+        // Everything the caller may put in someone else's account is pinned
+        // down here: exactly one participant (themselves), no receipt items
+        // and no claims (there is nobody else to assign them to), and not
+        // self-claim mode (there is no one to claim). Anything looser would
+        // let a user author arbitrary structure inside a friend's bill.
+        if (isMirrorIou) {
+            if (typeof iouCreditorUserId !== 'string' || !UUID_RE.test(iouCreditorUserId.trim())) {
+                return jsonError(400, 'iouCreditorUserId must be a uuid.', 'validation_failed', cors);
+            }
+            if (participants.length !== 1 || participants[0]?.isSelf !== true) {
+                return jsonError(
+                    400,
+                    'An IOU must have exactly one participant — you (isSelf: true).',
+                    'validation_failed',
+                    cors,
+                );
+            }
+            if ((Array.isArray(lineItems) && lineItems.length > 0) || (Array.isArray(claims) && claims.length > 0)) {
+                return jsonError(
+                    400,
+                    'An IOU cannot include receipt line items or claims.',
+                    'validation_failed',
+                    cors,
+                );
+            }
+            if (claimMode === 'self') {
+                return jsonError(
+                    400,
+                    'An IOU cannot use self-claim mode.',
+                    'validation_failed',
+                    cors,
+                );
+            }
         }
 
         const sumOwed = participants.reduce((s, p) => s + (Number(p.amountOwed) || 0), 0);
@@ -362,12 +464,99 @@ Deno.serve(async (req: Request) => {
             throw err;
         }
 
+        // ── Mirrored IOU: identity + friendship gate ─────────────────────────
+        // Both checks need the authenticated caller, so they live after
+        // requireAuthenticatedUser rather than with the shape guards above.
+        let creditorId: string | null = null;
+        // Two names from one profile read — see the resolution block below for
+        // why they differ.
+        let callerDisplayName = 'A friend';
+        let callerContactName = 'A friend';
+        if (isMirrorIou) {
+            creditorId = String(iouCreditorUserId).trim();
+            if (creditorId === ctx.user.id) {
+                return jsonError(
+                    400,
+                    'You cannot record an IOU to yourself.',
+                    'validation_failed',
+                    cors,
+                );
+            }
+
+            // Anti-spam: this request writes a bill into the creditor's
+            // account, so it is only allowed between accepted friends. The
+            // friendship IS the accepted row (there is no separate friends
+            // table) and it can sit in either direction, so check both.
+            const { data: friendship, error: friendErr } = await ctx.serviceClient
+                .from('friend_requests')
+                .select('id')
+                .eq('status', 'accepted')
+                .or(
+                    `and(sender_id.eq.${ctx.user.id},recipient_id.eq.${creditorId}),` +
+                    `and(sender_id.eq.${creditorId},recipient_id.eq.${ctx.user.id})`,
+                )
+                .limit(1)
+                .maybeSingle();
+            if (friendErr) {
+                console.error('[splitbill-create] friendship lookup failed:', friendErr);
+            }
+            if (!friendship) {
+                return jsonError(
+                    403,
+                    'You can only record an IOU to a friend.',
+                    'not_friends',
+                    cors,
+                );
+            }
+
+            // Friendship bounds WHO may be written to, never how often. One
+            // accepted friend could still bury another user's bill list and
+            // push tray under fabricated debts, so the mirror path carries its
+            // own per-caller ceiling. Only this path is limited: an ordinary
+            // bill only ever writes into the caller's own account.
+            const mirrorLimited = await assertUserRateLimit(
+                ctx.serviceClient,
+                ctx.user.id,
+                [{ bucket: 'splitbill:mirror_iou:hour', limit: 20, windowSecs: 3600 }],
+                cors,
+            );
+            if (mirrorLimited) return mirrorLimited;
+
+            // One profile read, TWO derived names — deliberately different:
+            //  • callerDisplayName is what the creditor READS in the push and
+            //    the email ('@handle' first, else the first name), matching
+            //    splitbill-mark-paid's creatorDisplayName so the same person is
+            //    named the same way across every split-bill notice.
+            //  • callerContactName is what the participant ROW stores, and
+            //    lists render that as a person's name — a leading '@' would
+            //    look wrong there, so it stays full_name → username.
+            // Both end at a neutral fallback so a missing profile can't break
+            // creation.
+            const { data: callerProfile } = await ctx.serviceClient
+                .from('profiles')
+                .select('username, full_name')
+                .eq('id', ctx.user.id)
+                .maybeSingle();
+            callerDisplayName = callerProfile?.username
+                ? `@${callerProfile.username}`
+                : (callerProfile?.full_name?.split(' ')[0] || 'A friend');
+            callerContactName = (callerProfile?.full_name ?? '').trim()
+                || (callerProfile?.username ?? '').trim()
+                || 'A friend';
+        }
+
+        // A mirrored IOU is owned by the creditor, so a payee bank account
+        // belonging to the CALLER would be meaningless (and unownable by the
+        // bill's creator) — the creditor's own payment methods surface through
+        // the normal creator path instead.
+        const effectivePayeeBankAccountId = isMirrorIou ? null : payeeBankAccountId;
+
         // If payeeBankAccountId provided, verify caller owns it
-        if (payeeBankAccountId) {
+        if (effectivePayeeBankAccountId) {
             const { data: acct, error: acctErr } = await ctx.serviceClient
                 .from('bank_accounts')
                 .select('id')
-                .eq('id', payeeBankAccountId)
+                .eq('id', effectivePayeeBankAccountId)
                 .eq('user_id', ctx.user.id)
                 .maybeSingle();
             if (acctErr) {
@@ -401,15 +590,28 @@ Deno.serve(async (req: Request) => {
         const { data: bill, error: billErr } = await ctx.serviceClient
             .from('split_bills')
             .insert({
-                creator_id: ctx.user.id,
+                // Mirrored IOU: the FRIEND owns the bill (see the header note)
+                // — that single swap is what makes the debt visible in their
+                // app through every existing creator-side query.
+                creator_id: isMirrorIou ? creditorId : ctx.user.id,
                 title: title.trim(),
                 total_amount: totalAmount,
                 currency: currency.toUpperCase(),
                 invite_code: inviteCode,
-                payee_bank_account_id: payeeBankAccountId,
+                payee_bank_account_id: effectivePayeeBankAccountId,
                 status: 'open',
                 direction: resolvedDirection,
                 claim_mode: resolvedClaimMode,
+                // Off-app "I owe them" bills name the person who fronted the
+                // money. The client has always sent this; it was being dropped
+                // on the floor, leaving the creditor blank in the UI. Only
+                // meaningful on i_owe_them bills (on owed_to_me the creator IS
+                // the payee), so it stays NULL everywhere else.
+                payee_contact_name: resolvedDirection === 'i_owe_them'
+                    && typeof payeeContactName === 'string'
+                    && payeeContactName.trim()
+                    ? payeeContactName.trim().slice(0, 80)
+                    : null,
             })
             .select('id')
             .single();
@@ -426,7 +628,26 @@ Deno.serve(async (req: Request) => {
 
         // Insert participants — auto-link creator's row if their name is in there
         const billCurrency = currency.toUpperCase();
-        const rows = participants.map((p) => {
+        // Mirrored IOU: exactly one row, the CALLER as the debtor. is_self is
+        // false because is_self means "the bill creator's own row" and the
+        // creator here is the friend. status 'accepted' because the caller is
+        // the one asserting the debt — there is nothing for them to accept.
+        const mirrorRows = isMirrorIou
+            ? [{
+                split_bill_id: bill.id,
+                // contact_name is list-rendered, so it takes the plain-name
+                // variant, NOT the '@handle' one used in notifications.
+                contact_name: callerContactName,
+                amount_owed: totalAmount,
+                amount_owed_local: totalAmount,
+                currency_code: billCurrency,
+                fx_rate_locked: 1,
+                status: 'accepted',
+                is_self: false,
+                user_id: ctx.user.id as string | null,
+            }]
+            : null;
+        const rows = mirrorRows ?? participants.map((p) => {
             const isOrganizerSelf = p.isSelf === true;
             return {
                 split_bill_id: bill.id,
@@ -550,8 +771,115 @@ Deno.serve(async (req: Request) => {
             }
         }
 
+        // ── Mirrored IOU: tell the creditor ──────────────────────────────────
+        // Without this the bill simply appears in their list one day. Both
+        // channels fire (push, then email) for the same reason
+        // notify-split-bill-invite uses both: money owed must not go unseen
+        // because notifications were off. Deferred
+        // off the response path (profile/token lookups + exp.host) and
+        // best-effort: a push failure must never fail creation.
+        // No invite_code in the payload on purpose — the client's tap handler
+        // routes invite pushes to the join screen, and the creditor is already
+        // ON this bill; they should land on /split-bill/<id>.
+        if (isMirrorIou) {
+            const pushBillId = bill.id;
+            // The title is capped at 120 above, which still overruns a
+            // notification's two visible lines and an email subject — quote a
+            // short form in the notice; the bill itself keeps the full title.
+            const fullTitle = title.trim();
+            const shortTitle = fullTitle.length > 60 ? `${fullTitle.slice(0, 60)}…` : fullTitle;
+            const amountText = formatMoney(totalAmount, billCurrency);
+            const pushBody = `${callerDisplayName} says they owe you ${amountText} — "${shortTitle}"`;
+            const pushCreditorId = creditorId as string;
+            deferPush(async () => {
+                try {
+                    const { data: tokens } = await ctx.serviceClient
+                        .from('push_tokens')
+                        .select('token')
+                        .eq('user_id', pushCreditorId);
+                    // No early return: the email arm below must still run for a
+                    // creditor who has no device token at all — that is exactly
+                    // the person the push cannot reach.
+                    const tokenRows = (tokens ?? []) as { token: string }[];
+                    if (tokenRows.length > 0) {
+                        const messages = tokenRows.map((t) => ({
+                            to: t.token,
+                            sound: 'default' as const,
+                            title: 'Split bill',
+                            body: pushBody,
+                            data: { type: 'split_bill_invite', bill_id: pushBillId },
+                        }));
+                        const result = await sendPushAndReconcile(ctx.serviceClient, messages, 'splitbill-create');
+                        if (result.okCount === 0) {
+                            console.error(`[splitbill-create] no push ticket accepted (${result.deadTokens.length} dead token(s))`);
+                        }
+                    }
+                } catch (e) {
+                    console.error('[splitbill-create] creditor push failed (non-blocking):', e instanceof Error ? e.message : e);
+                }
+
+                // Email fallback — same reasoning as notify-split-bill-invite:
+                // a push only reaches an install with notifications on, and a
+                // debt that appears in someone's list unannounced is the exact
+                // failure the mirror path exists to fix. Its own try/catch and
+                // inside the deferred task, so mail can never affect the push
+                // above or the response (already sent).
+                try {
+                    // The only "do not email me" signal the schema has; no row
+                    // means defaults apply and the column default is true.
+                    const { data: prefs } = await ctx.serviceClient
+                        .from('user_notification_prefs')
+                        .select('notify_lifecycle_email')
+                        .eq('user_id', pushCreditorId)
+                        .maybeSingle();
+                    if (prefs && prefs.notify_lifecycle_email === false) return;
+
+                    const { data: userData, error: userErr } = await ctx.serviceClient.auth.admin
+                        .getUserById(pushCreditorId);
+                    if (userErr || !userData?.user?.email) return;
+
+                    const { data: creditorProfile } = await ctx.serviceClient
+                        .from('profiles')
+                        .select('nickname, full_name')
+                        .eq('id', pushCreditorId)
+                        .maybeSingle();
+                    const name = (creditorProfile?.nickname ?? '').trim()
+                        || (creditorProfile?.full_name ?? '').trim().split(/\s+/)[0]
+                        || null;
+                    const hi = name ? `Hi ${name},` : 'Hi there,';
+
+                    await sendRawProductEmail({
+                        supabase: ctx.serviceClient,
+                        userId: pushCreditorId,
+                        email: userData.user.email,
+                        subject: `${callerDisplayName} says they owe you ${amountText}`,
+                        heading: 'A friend recorded what they owe you.',
+                        paragraphs: [
+                            `${hi} ${callerDisplayName} recorded "${shortTitle}" — ${amountText} they owe you. It is already in your split bills; open it to see the details and mark it settled when they pay.`,
+                        ],
+                        cta: 'Open in Stash',
+                        // The site's universal-link allowlist only covers
+                        // /join/* (marketing-site/.well-known/apple-app-site-
+                        // association), so this must be the join link; the app
+                        // bounces a creator straight to the bill from there.
+                        ctaUrl: `${APP_BASE_URL}/join/${encodeURIComponent(inviteCode)}?k=split`,
+                        // Keyed on the bill: one IOU, at most one email, even if
+                        // creation is retried.
+                        touchKey: `iou_mirror:${pushBillId}`,
+                        // A named person asserted a specific debt to this
+                        // account — service correspondence, not a campaign.
+                        emailClass: 'transactional',
+                        once: true,
+                    });
+                } catch (e) {
+                    console.error('[splitbill-create] creditor IOU email failed (non-blocking):', e instanceof Error ? e.message : e);
+                }
+            }, 'splitbill-create');
+        }
+
         console.log('[splitbill-create] success', {
             billId: bill.id,
+            mirroredIou: isMirrorIou,
             participantCount: rows.length,
             lineItemCount: lineItems?.length ?? 0,
             claimCount: claims?.length ?? 0,

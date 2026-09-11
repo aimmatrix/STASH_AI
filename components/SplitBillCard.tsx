@@ -39,7 +39,7 @@ interface Props {
 
 function SplitBillCardBase({ userId, currencyCode }: Props) {
     const router = useRouter();
-    const { bills, participantsByBill, loading } = useSplitBills();
+    const { bills, participantsByBill, namesByUserId, loading } = useSplitBills();
     const [rates, setRates] = useState<Record<string, number>>({});
     const [ratesLoading, setRatesLoading] = useState(false);
 
@@ -62,8 +62,8 @@ function SplitBillCardBase({ userId, currencyCode }: Props) {
     // tile can name the person who matters most ("Sara owes you £12"). Reads
     // the SAME locked columns as `breakdown` above — see computeNetByPerson.
     const people = useMemo(
-        () => computeNetByPerson(bills, participantsByBill, userId),
-        [bills, participantsByBill, userId],
+        () => computeNetByPerson(bills, participantsByBill, userId, namesByUserId),
+        [bills, participantsByBill, userId, namesByUserId],
     );
 
     const userCurUpper = currencyCode.toUpperCase();

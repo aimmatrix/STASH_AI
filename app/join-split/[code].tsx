@@ -273,7 +273,12 @@ export default function JoinSplitScreen() {
             // the branch they should land in (the server rejects addMeAsNew for
             // creators, so they must claim through their own slot).
             const alreadyIn = !!own && (own.status === 'accepted' || own.status === 'paid');
-            if (alreadyIn && !selfMode) {
+            // A creator with NO row of their own (a mirrored IOU a friend
+            // recorded into their account) has nothing to claim either — the
+            // server rejects addMeAsNew for creators and open-slots is empty,
+            // so this screen would dead-end. Send them to the bill.
+            const creatorWithoutRow = !own && !!uid && billRow.creator_id === uid;
+            if ((alreadyIn && !selfMode) || creatorWithoutRow) {
                 setRedirecting(true);
                 setLoading(false);
                 router.replace(`/split-bill/${billRow.id}`);

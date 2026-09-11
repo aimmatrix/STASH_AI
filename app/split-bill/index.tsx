@@ -71,7 +71,7 @@ export default function SplitBillsHubScreen() {
     const { user } = useAuth();
     const { currencyCode } = useCurrency();
     const { viewerIsPro, proStatusLoading, openPaywall } = useProStatus();
-    const { bills, participantsByBill, loading, refreshing, refresh } = useSplitBills();
+    const { bills, participantsByBill, namesByUserId, loading, refreshing, refresh } = useSplitBills();
     const [rates, setRates] = useState<Record<string, number>>({});
     const [ratesLoading, setRatesLoading] = useState(false);
     const [joinCode, setJoinCode] = useState('');
@@ -109,8 +109,8 @@ export default function SplitBillsHubScreen() {
         [bills, participantsByBill, viewerId],
     );
     const people = useMemo(
-        () => computeNetByPerson(bills, participantsByBill, viewerId),
-        [bills, participantsByBill, viewerId],
+        () => computeNetByPerson(bills, participantsByBill, viewerId, namesByUserId),
+        [bills, participantsByBill, viewerId, namesByUserId],
     );
 
     const userCur = (currencyCode || 'GBP').toUpperCase();

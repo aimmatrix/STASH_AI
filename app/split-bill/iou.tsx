@@ -25,6 +25,7 @@ import { createIouBill, formatSplitAmountIsolated, type SplitBillDirection } fro
 import { parseMoneyInput } from '../../lib/parseMoneyInput';
 import { invokeAuthedFunction } from '../../lib/functionAuth';
 import { safeGoBack } from '../../lib/navigation';
+import { confirmAction } from '../../lib/webConfirm';
 import { resolveDisplayName } from '../../lib/userDisplay';
 import { track } from '../../lib/analytics';
 import { translateUiString, fillTokens } from '../../lib/i18n/translationStore';
@@ -66,9 +67,7 @@ export default function IouQuickAddScreen() {
         setName(resolveDisplayName(f, f?.username ?? '').trim());
     };
 
-    const handleSave = async () => {
-        if (!canSubmit) return;
-        Keyboard.dismiss();
+    const submitIou = async () => {
         setSubmitting(true);
         try {
             const result = await createIouBill({
@@ -84,8 +83,10 @@ export default function IouQuickAddScreen() {
             track('iou_created', { direction, has_friend: !!friendUserId });
             // Same best-effort push + email create.tsx fires: without it a friend
             // logged as owing you never learns the IOU exists. Only the
-            // owed_to_me shape has a participant row for them — the i_owe_them
-            // shape records the friend as an off-app payee, nothing to notify.
+            // owed_to_me shape needs it from here — a linked i_owe_them IOU is
+            // mirrored into the friend's own account by splitbill-create, which
+            // notifies them itself, and with no friend picked the payee is
+            // off-app, so there is nobody to notify either way.
             if (friendUserId && direction === 'owed_to_me') {
                 void invokeAuthedFunction('notify-split-bill-invite', {
                     body: { bill_id: result.billId },
@@ -97,6 +98,31 @@ export default function IouQuickAddScreen() {
         } finally {
             setSubmitting(false);
         }
+    };
+
+    const handleSave = () => {
+        if (!canSubmit) return;
+        Keyboard.dismiss();
+        // A linked "I owe them" IOU is written into the FRIEND's account, and
+        // from there only they can remove it — so this one shape asks first.
+        // Every other shape stays a single tap.
+        if (direction === 'i_owe_them' && friendUserId) {
+            confirmAction(
+                translateUiString('Record this IOU?'),
+                fillTokens(
+                    translateUiString(
+                        '{name} will see this in their Stash account and can confirm when you pay. Only they can remove it.',
+                    ),
+                    { '{name}': name.trim() },
+                ),
+                [
+                    { text: translateUiString('Cancel'), style: 'cancel' },
+                    { text: translateUiString('Record IOU'), onPress: () => { void submitIou(); } },
+                ],
+            );
+            return;
+        }
+        void submitIou();
     };
 
     const previewLine = amountValid

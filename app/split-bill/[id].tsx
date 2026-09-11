@@ -61,7 +61,7 @@ export default function SplitBillDetailScreen() {
     // `settle=1` is the hand-off from the claim flow: land here with the
     // settle sheet already open on the viewer's own row.
     const { id, settle } = useLocalSearchParams<{ id: string; settle?: string }>();
-    const { bills, participantsByBill, loading, refreshing, refresh } = useSplitBills();
+    const { bills, participantsByBill, namesByUserId, loading, refreshing, refresh } = useSplitBills();
     const [viewerId, setViewerId] = useState<string | null>(null);
     const [actingId, setActingId] = useState<string | null>(null);
     const settleSheetRef = useRef<SettleUpSheetRef>(null);
@@ -234,14 +234,21 @@ export default function SplitBillDetailScreen() {
 
     // Who the money actually goes to, for the settle sheet's heading:
     // the off-app payee on an `i_owe_them` bill, otherwise the organizer
-    // (the bill's is_self participant). Empty string = no name to show.
+    // (the bill's is_self participant). A mirror IOU ("I owe Dan") has NO
+    // is_self row — the creditor is only `creator_id` — so fall back to the
+    // friend-name map the hook loads for exactly this case. Empty string =
+    // no name to show.
     const creditorName = useMemo(() => {
         if (bill?.direction === 'i_owe_them' && bill.payee_contact_name) {
             return bill.payee_contact_name;
         }
         const organizer = participants.find((p) => p.is_self);
-        return organizer ? resolveParticipantName(organizer) : '';
-    }, [bill, participants, resolveParticipantName]);
+        if (organizer) return resolveParticipantName(organizer);
+        if (bill && bill.creator_id !== viewerId) {
+            return namesByUserId[bill.creator_id] ?? '';
+        }
+        return '';
+    }, [bill, participants, resolveParticipantName, namesByUserId, viewerId]);
 
     const sharingPayload = bill
         ? buildShareMessage({ kind: 'split', code: bill.invite_code, title: bill.title })

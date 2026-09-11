@@ -56,14 +56,14 @@ export default function SplitDebtsScreen() {
     const router = useRouter();
     const { user } = useAuth();
     const { currencyCode } = useCurrency();
-    const { bills, participantsByBill, loading, refreshing, refresh } = useSplitBills();
+    const { bills, participantsByBill, namesByUserId, loading, refreshing, refresh } = useSplitBills();
     const [rates, setRates] = useState<Record<string, number>>({});
     const [ratesLoading, setRatesLoading] = useState(false);
     const [expandedKey, setExpandedKey] = useState<string | null>(null);
 
     const people = useMemo(
-        () => computeNetByPerson(bills, participantsByBill, user?.id),
-        [bills, participantsByBill, user?.id],
+        () => computeNetByPerson(bills, participantsByBill, user?.id, namesByUserId),
+        [bills, participantsByBill, user?.id, namesByUserId],
     );
 
     const currencies = useMemo(() => collectDebtCurrencies(people), [people]);

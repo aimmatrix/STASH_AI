@@ -272,6 +272,14 @@ export async function createSplitBill(input: {
     /** Required when direction='i_owe_them' — the person who fronted the cost. */
     payeeContactName?: string;
     /**
+     * "I owe a FRIEND" IOU: the server creates the bill from the creditor's
+     * side — creator_id = this friend, direction owed_to_me, the caller as the
+     * sole accepted participant — so it shows up in the friend's list as money
+     * owed to them. Requires an accepted friendship; participants must be the
+     * single is_self row. Ignored for any other shape.
+     */
+    iouCreditorUserId?: string | null;
+    /**
      * Receipt line items for itemised bills. Only used when present; otherwise
      * the bill is a plain even/manual split.
      */
@@ -637,6 +645,22 @@ export async function createIouBill(input: {
     const { friendName, friendUserId, amount, currency, direction, note, title } = input;
     const name = friendName.trim();
     const label = (title ?? note ?? '').trim() || (direction === 'owed_to_me' ? `IOU · ${name}` : `IOU · owed to ${name}`);
+
+    if (direction === 'i_owe_them' && friendUserId) {
+        // The creator owes a FRIEND: mirror the bill into the friend's account
+        // (they become the creator) so it appears as "owed to you" for them.
+        // Title is from the creditor's point of view — the row already names
+        // the debtor, so a bare "IOU" reads right in their list.
+        return createSplitBill({
+            title: (title ?? note ?? '').trim() || 'IOU',
+            totalAmount: amount,
+            currency,
+            payeeBankAccountId: null,
+            direction: 'owed_to_me',
+            iouCreditorUserId: friendUserId,
+            participants: [{ contactName: 'You', amountOwed: amount, isSelf: true }],
+        });
+    }
 
     if (direction === 'i_owe_them') {
         // The creator owes an off-app person: one is_self debtor row, and the

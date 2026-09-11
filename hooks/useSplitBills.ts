@@ -8,6 +8,7 @@ import { supabase } from '../lib/supabase';
 import { SplitBill, SplitBillParticipant } from '../lib/splitBill';
 import { convertMinorAcrossCurrencies } from '../lib/splitBillConversion';
 import { fillTokens, translateUiString } from '../lib/i18n/translationStore';
+import { resolveDisplayName } from '../lib/userDisplay';
 import type { SplitClaim, SplitLineItem } from '../lib/splitMath';
 
 /**
@@ -21,15 +22,46 @@ export type SplitBillWithMode = SplitBill & { claim_mode: 'creator' | 'self' };
 interface State {
     bills: SplitBillWithMode[];
     participantsByBill: Record<string, SplitBillParticipant[]>;
+    /** user_id → display name for the viewer's friends. See `fetchFriendNames`. */
+    namesByUserId: Record<string, string>;
     loading: boolean;
     refreshing: boolean;
     error: string | null;
+}
+
+/** The subset of a friend row we need to build a display name. */
+type FriendNameRow = {
+    user_id: string;
+    nickname?: string | null;
+    username?: string | null;
+    full_name?: string | null;
+};
+
+/**
+ * user_id → display name for every accepted friend.
+ *
+ * The only cross-user name source this client has: `profiles` is self-read
+ * only, so a bill somebody ELSE created carries no readable name for them.
+ * `list_friends_overview` is the same SECURITY DEFINER RPC the friend picker
+ * uses, so this re-reads data the user can already see. Failures are silent —
+ * a missing name only costs a fallback label.
+ */
+async function fetchFriendNames(): Promise<Record<string, string>> {
+    const { data, error } = await supabase.rpc('list_friends_overview');
+    if (error || !data) return {};
+    const out: Record<string, string> = {};
+    for (const f of ((data as { friends?: FriendNameRow[] }).friends ?? [])) {
+        const name = resolveDisplayName(f, '').trim();
+        if (f.user_id && name) out[f.user_id] = name;
+    }
+    return out;
 }
 
 export function useSplitBills() {
     const [state, setState] = useState<State>({
         bills: [],
         participantsByBill: {},
+        namesByUserId: {},
         loading: true,
         refreshing: false,
         error: null,
@@ -45,7 +77,14 @@ export function useSplitBills() {
 
         const { data: { user } } = await supabase.auth.getUser();
         if (!user) {
-            setState({ bills: [], participantsByBill: {}, loading: false, refreshing: false, error: null });
+            setState({
+                bills: [],
+                participantsByBill: {},
+                namesByUserId: {},
+                loading: false,
+                refreshing: false,
+                error: null,
+            });
             return;
         }
 
@@ -96,6 +135,16 @@ export function useSplitBills() {
             (grouped[p.split_bill_id] ??= []).push(p);
         }
 
+        // A mirror IOU ("I owe Dan") is stored from the CREDITOR's side:
+        // creator_id is the friend and the bill carries no is_self row at all,
+        // so the organiser's name is nowhere in the rows above. Pull the friend
+        // names only when such a bill is actually on screen — the common case
+        // (own bills, ordinary joined bills with an is_self row) pays nothing.
+        const needsCreatorNames = (bills ?? []).some(
+            (b) => b.creator_id !== user.id && !(grouped[b.id] ?? []).some((p) => p.is_self),
+        );
+        const namesByUserId = needsCreatorNames ? await fetchFriendNames() : {};
+
         setState({
             // claim_mode may be absent on rows created before the self-claim
             // migration; default to 'creator' so legacy bills behave unchanged.
@@ -105,6 +154,7 @@ export function useSplitBills() {
                 finalized_at: (b as { finalized_at?: string | null }).finalized_at ?? null,
             })),
             participantsByBill: grouped,
+            namesByUserId,
             loading: false,
             refreshing: false,
             error: null,
@@ -260,14 +310,21 @@ function isLiveParticipant(p: SplitBillParticipant): boolean {
 
 /**
  * Best label for the person who organised a bill the viewer merely JOINED.
- * `profiles` is self-read only, so there is no cross-user name lookup to make
- * here — the organiser's own participant row is the only name we hold.
+ *
+ * The organiser's own participant row is the first source. A mirror IOU has no
+ * such row (the creditor is only `creator_id`), so the caller passes in the
+ * friend-name map — `profiles` is self-read only, so that map, not a profile
+ * query, is the cross-user lookup.
  */
-function organiserLabel(parts: SplitBillParticipant[]): string {
+function organiserLabel(
+    parts: SplitBillParticipant[],
+    creatorId: string,
+    namesByUserId?: Record<string, string>,
+): string {
     const selfRow = parts.find((p) => p.is_self);
     const name = (selfRow?.contact_name ?? '').trim();
     if (name && !/^(you|me|myself)$/i.test(name)) return name;
-    return '';
+    return (namesByUserId?.[creatorId] ?? '').trim();
 }
 
 /**
@@ -307,6 +364,8 @@ export function computeNetByPerson(
     bills: DebtBill[],
     participantsByBill: Record<string, SplitBillParticipant[]>,
     userId: string | undefined,
+    /** Friend names from `useSplitBills` — names the creator of a mirror IOU. */
+    namesByUserId?: Record<string, string>,
 ): PersonDebt[] {
     if (!userId) return [];
     const out = new Map<string, PersonDebt>();
@@ -435,10 +494,10 @@ export function computeNetByPerson(
         push(
             {
                 userId: bill.creator_id,
-                name: organiserLabel(parts),
-                // 'owed_to_me' bills carry no is_self row for the organiser, so
-                // their name is simply not in the data the joiner can read.
-                // Naming the bill at least tells three joined bills apart.
+                name: organiserLabel(parts, bill.creator_id, namesByUserId),
+                // Still nameless: an organiser who isn't a friend of the viewer
+                // and left no is_self row is simply not in the data the joiner
+                // can read. Naming the bill at least tells joined bills apart.
                 fallback: ownTitle
                     ? { template: 'Organiser · {title}', tokens: { '{title}': ownTitle } }
                     : { template: 'Bill organiser' },
@@ -459,10 +518,15 @@ export function computeNetByPerson(
 
 /**
  * FINDING B2: the same friend can land in two buckets — `u:<id>` from a bill
- * where they are a participant row, and `n:<name>` from an IOU where the friend
- * survives only as `payee_contact_name` (createIouBill drops friendUserId for
- * 'i_owe_them'). Left unmerged, opposing IOUs never net: the screen claims both
- * "Dan owes you £20" AND "You owe Dan £20" instead of All square.
+ * where they are a participant row, and `n:<name>` from a bill where they
+ * survive only as a typed `payee_contact_name` / `contact_name`. Left unmerged,
+ * opposing debts never net: the screen claims both "Dan owes you £20" AND
+ * "You owe Dan £20" instead of All square.
+ *
+ * A LINKED friend IOU no longer needs this in either direction: 'they owe me'
+ * gives them a participant row and 'I owe them' is mirrored into their account
+ * (creator_id = the friend), so both land in the same `u:<userId>` bucket. Only
+ * off-app names — a hand-typed payee or contact — still merge by name here.
  *
  * So fold every name-keyed bucket into the linked bucket whose real name
  * matches, case-insensitively and trimmed. Deliberately strict:
