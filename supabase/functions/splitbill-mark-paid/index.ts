@@ -14,6 +14,7 @@ import {
     authErrorResponse,
     requireAuthenticatedUser,
 } from '../_shared/auth.ts';
+import { sendPushAndReconcile } from '../_shared/expoPush.ts';
 import { markParticipantPaid } from '../_shared/splitLedger.ts';
 
 const ALLOWED_ORIGINS = [
@@ -33,6 +34,16 @@ function getCorsHeaders(req?: Request) {
     };
 }
 
+// "£4.50 still to go" has to read like money. Intl throws on a currency code
+// the runtime doesn't know — fall back rather than losing the notification.
+function formatMoney(amount: number, currency: string): string {
+    try {
+        return new Intl.NumberFormat('en-GB', { style: 'currency', currency }).format(amount);
+    } catch {
+        return `${amount.toFixed(2)} ${currency}`;
+    }
+}
+
 Deno.serve(async (req: Request) => {
     const cors = getCorsHeaders(req);
     if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
@@ -48,16 +59,66 @@ Deno.serve(async (req: Request) => {
 
         const { data: row, error: fetchErr } = await ctx.serviceClient
             .from('split_bill_participants')
-            .select('id, split_bill_id, user_id, status, pending_amount, split_bills!inner(creator_id, status)')
+            .select('id, split_bill_id, user_id, status, pending_amount, contact_name, split_bills!inner(creator_id, status, title, currency)')
             .eq('id', participantId)
             .maybeSingle();
 
         if (fetchErr || !row) throw new AuthError(404, 'Participant not found');
 
-        const billCreatorId = (row as { split_bills: { creator_id: string; status: string } }).split_bills.creator_id;
-        const billStatus = (row as { split_bills: { creator_id: string; status: string } }).split_bills.status;
+        type BillJoin = { creator_id: string; status: string; title: string | null; currency: string | null };
+        const bill = (row as { split_bills: BillJoin }).split_bills;
+        const billCreatorId = bill.creator_id;
+        const billStatus = bill.status;
+        const billTitle = String(bill.title ?? '').trim() || 'a bill';
+        const billCurrency = String(bill.currency ?? 'GBP').trim().toUpperCase() || 'GBP';
         const isCreator = billCreatorId === ctx.user.id;
         const isParticipant = row.user_id === ctx.user.id;
+
+        // ── Tell the debtor ─────────────────────────────────────────────────
+        // Best-effort: a failed push must never change the HTTP response the
+        // creditor's client sees. Skipped for contact-only participants (no
+        // account to push) and when the caller is the debtor themselves.
+        const notifyParticipant = async (body: string, type: string) => {
+            const recipientId = row.user_id as string | null;
+            if (!recipientId || recipientId === ctx.user.id) return;
+            try {
+                const { data: tokens } = await ctx.serviceClient
+                    .from('push_tokens')
+                    .select('token')
+                    .eq('user_id', recipientId);
+                if (!tokens || tokens.length === 0) return;
+                const messages = (tokens as { token: string }[]).map((t) => ({
+                    to: t.token,
+                    sound: 'default' as const,
+                    title: 'Split bill',
+                    body,
+                    data: { type, bill_id: row.split_bill_id },
+                }));
+                const result = await sendPushAndReconcile(ctx.serviceClient, messages, 'splitbill-mark-paid');
+                if (result.okCount === 0) {
+                    console.error(`[splitbill-mark-paid] no push ticket accepted (${result.deadTokens.length} dead token(s))`);
+                }
+            } catch (e) {
+                console.error('[splitbill-mark-paid] participant push failed (non-blocking):', e instanceof Error ? e.message : e);
+            }
+        };
+
+        // The creditor is the only caller who triggers either push, so their
+        // profile is the name the debtor sees.
+        const creatorDisplayName = async () => {
+            try {
+                const { data: profile } = await ctx.serviceClient
+                    .from('profiles')
+                    .select('username, full_name')
+                    .eq('id', ctx.user.id)
+                    .maybeSingle();
+                return profile?.username
+                    ? `@${profile.username}`
+                    : (profile?.full_name?.split(' ')[0] || 'A friend');
+            } catch {
+                return 'A friend';
+            }
+        };
 
         if (action === 'reject_proof') {
             if (!isCreator) throw new AuthError(403, 'Only the bill creator can reject proof');
@@ -74,6 +135,12 @@ Deno.serve(async (req: Request) => {
                 console.error('[splitbill-mark-paid] reject_proof failed:', rejectErr);
                 throw new AuthError(500, 'Update failed: internal server error');
             }
+
+            const rejectName = await creatorDisplayName();
+            await notifyParticipant(
+                `${rejectName} didn't receive your payment for "${billTitle}" — try again`,
+                'split_bill_proof_rejected',
+            );
 
             return new Response(JSON.stringify({ ok: true, proofStatus: 'rejected' }), {
                 status: 200,
@@ -139,6 +206,20 @@ Deno.serve(async (req: Request) => {
                     fullyPaid: result.fullyPaid,
                 }),
                 { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } },
+            );
+        }
+
+        // Only a creditor confirming someone else's payment is news to the
+        // debtor — a debtor marking their own share paid already knows.
+        if (isCreator) {
+            const confirmName = await creatorDisplayName();
+            const remaining = Number(result.remainingAmount ?? 0);
+            const tail = Number.isFinite(remaining) && remaining > 0
+                ? ` — ${formatMoney(remaining, billCurrency)} still to go`
+                : '';
+            await notifyParticipant(
+                `${confirmName} confirmed your payment for "${billTitle}"${tail}`,
+                'split_bill_settled',
             );
         }
 

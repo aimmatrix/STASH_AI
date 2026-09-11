@@ -9,6 +9,7 @@
 // Money never moves through STASH.
 // Body: { participantId, reference?, settleRail?, proofPath? }
 import { AuthError, authErrorResponse, requireAuthenticatedUser } from '../_shared/auth.ts';
+import { sendPushAndReconcile } from '../_shared/expoPush.ts';
 import { markParticipantPaid } from '../_shared/splitLedger.ts';
 import { ocrAmountWithinTolerance } from '../_shared/splitLedgerPure.ts';
 
@@ -37,6 +38,17 @@ const EXT_TO_MIME: Record<string, string> = {
 function mimeFromProofPath(proofPath: string): string | null {
     const ext = proofPath.split('.').pop()?.toLowerCase() ?? '';
     return EXT_TO_MIME[ext] ?? null;
+}
+
+// Push bodies quote the money the debtor claims to have sent, so it has to
+// read like money. Intl throws on a currency code the runtime doesn't know —
+// fall back to "12.50 XYZ" rather than losing the notification.
+function formatMoney(amount: number, currency: string): string {
+    try {
+        return new Intl.NumberFormat('en-GB', { style: 'currency', currency }).format(amount);
+    } catch {
+        return `${amount.toFixed(2)} ${currency}`;
+    }
 }
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -124,16 +136,17 @@ Deno.serve(async (req: Request) => {
 
         const { data: row, error: fetchErr } = await ctx.serviceClient
             .from('split_bill_participants')
-            .select('id, split_bill_id, user_id, amount_owed, amount_owed_local, amount_paid, amount_paid_local, fx_rate_locked, currency_code, status, payment_reference, split_bills!inner(creator_id, status, currency)')
+            .select('id, split_bill_id, user_id, amount_owed, amount_owed_local, amount_paid, amount_paid_local, fx_rate_locked, currency_code, status, payment_reference, contact_name, split_bills!inner(creator_id, status, currency, title)')
             .eq('id', participantId)
             .maybeSingle();
         if (fetchErr || !row) throw new AuthError(404, 'Participant not found');
         const bill = (row as {
-            split_bills: { creator_id: string; status: string; currency: string };
+            split_bills: { creator_id: string; status: string; currency: string; title: string | null };
         }).split_bills;
         const billCreatorId = bill.creator_id;
         const billStatus = bill.status;
         const billCurrency = String(bill.currency ?? 'GBP').trim().toUpperCase();
+        const billTitle = String(bill.title ?? '').trim() || 'a bill';
         if (billStatus !== 'open') throw new AuthError(409, `Bill is ${billStatus}`);
         const isCreator = billCreatorId === ctx.user.id;
         const isParticipant = row.user_id === ctx.user.id;
@@ -186,6 +199,62 @@ Deno.serve(async (req: Request) => {
         }
         const declaredBill =
             declaredLocalClamped !== null ? declaredLocalClamped / fxRate : null;
+        // The debtor's locked currency — what every figure they see (and every
+        // figure the OCR compares against) is denominated in.
+        const participantCurrency = String(
+            (row as { currency_code?: string | null }).currency_code ?? billCurrency,
+        ).trim().toUpperCase() || billCurrency;
+
+        // ── Tell the creditor ───────────────────────────────────────────────
+        // Best-effort: a failed push must never change what the debtor's
+        // client sees, so this only ever logs. Skipped when the creator is
+        // settling their own share (they'd be pushing themselves).
+        const notifyCreator = async (kind: 'submitted' | 'verified') => {
+            if (isCreator) return;
+            try {
+                const { data: senderProfile } = await ctx.serviceClient
+                    .from('profiles')
+                    .select('username, full_name')
+                    .eq('id', ctx.user.id)
+                    .maybeSingle();
+                const senderName = senderProfile?.username
+                    ? `@${senderProfile.username}`
+                    : (senderProfile?.full_name?.split(' ')[0]
+                        || (row as { contact_name?: string | null }).contact_name
+                        || 'A friend');
+                const { data: tokens } = await ctx.serviceClient
+                    .from('push_tokens')
+                    .select('token')
+                    .eq('user_id', billCreatorId);
+                if (!tokens || tokens.length === 0) return;
+                // The creditor's in-app badge shows pending_amount in the BILL
+                // currency; the push must quote the same leg, not the debtor's.
+                const amountText = formatMoney(
+                    declaredBill ?? remainingLocal / fxRate,
+                    billCurrency,
+                );
+                const body = kind === 'verified'
+                    ? `${senderName} paid ${amountText} for "${billTitle}"`
+                    : `${senderName} says they paid ${amountText} for "${billTitle}" — tap to confirm`;
+                const messages = (tokens as { token: string }[]).map((t) => ({
+                    to: t.token,
+                    sound: 'default' as const,
+                    title: 'Split bill',
+                    body,
+                    data: {
+                        type: 'split_bill_proof',
+                        bill_id: row.split_bill_id,
+                        participant_id: participantId,
+                    },
+                }));
+                const result = await sendPushAndReconcile(ctx.serviceClient, messages, 'splitbill-submit-proof');
+                if (result.okCount === 0) {
+                    console.error(`[splitbill-submit-proof] no push ticket accepted (${result.deadTokens.length} dead token(s))`);
+                }
+            } catch (e) {
+                console.error('[splitbill-submit-proof] creator push failed (non-blocking):', e instanceof Error ? e.message : e);
+            }
+        };
 
         const rec: Record<string, unknown> = { proof_status: 'submitted', settle_rail: rail };
         if (haveProofPath) rec.proof_url = proofPath;
@@ -205,6 +274,7 @@ Deno.serve(async (req: Request) => {
         }
 
         if (!haveProofPath) {
+            await notifyCreator('submitted');
             return new Response(
                 JSON.stringify({
                     ok: true,
@@ -219,6 +289,7 @@ Deno.serve(async (req: Request) => {
 
         const mime = mimeFromProofPath(proofPath);
         if (!mime) {
+            await notifyCreator('submitted');
             return new Response(
                 JSON.stringify({ ok: true, proofStatus: 'submitted', paid: false }),
                 { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } },
@@ -230,6 +301,7 @@ Deno.serve(async (req: Request) => {
             .download(proofPath);
         if (dlErr || !fileData) {
             console.error('[splitbill-submit-proof] storage download failed:', dlErr?.message);
+            await notifyCreator('submitted');
             return new Response(
                 JSON.stringify({ ok: true, proofStatus: 'submitted', paid: false }),
                 { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } },
@@ -246,11 +318,9 @@ Deno.serve(async (req: Request) => {
         // would fail every partial payment's auto-verify.
         const owedLocal = declaredLocalClamped ?? (remainingLocal > 0 ? remainingLocal : Number(row.amount_owed));
         // owedLocal is in the participant's locked currency, so the OCR'd
-        // currency must be compared against THAT, not the bill currency —
-        // otherwise cross-currency debtors can never auto-verify.
-        const participantCurrency = String(
-            (row as { currency_code?: string | null }).currency_code ?? billCurrency,
-        ).trim().toUpperCase() || billCurrency;
+        // currency must be compared against THAT (participantCurrency, resolved
+        // above), not the bill currency — otherwise cross-currency debtors can
+        // never auto-verify.
         const currencyMismatch = ocr.currency !== null && ocr.currency !== participantCurrency;
         const amountOk = ocr.amount !== null && ocrAmountWithinTolerance(ocr.amount, owedLocal);
         const expectedRef = normRef((row as { payment_reference?: string | null }).payment_reference ?? ref);
@@ -274,6 +344,7 @@ Deno.serve(async (req: Request) => {
                     idempotencyKey: `proof:${proofPath}`,
                     createdBy: ctx.user.id,
                 });
+                await notifyCreator('verified');
                 return new Response(
                     JSON.stringify({
                         ok: true,
@@ -288,6 +359,7 @@ Deno.serve(async (req: Request) => {
                 );
             } catch (e) {
                 console.error('[splitbill-submit-proof] auto-mark-paid failed:', e instanceof Error ? e.message : e);
+                await notifyCreator('submitted');
                 return new Response(
                     JSON.stringify({ ok: true, proofStatus: 'submitted', paid: false }),
                     { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } },
@@ -295,6 +367,7 @@ Deno.serve(async (req: Request) => {
             }
         }
 
+        await notifyCreator('submitted');
         return new Response(
             JSON.stringify({ ok: true, proofStatus: 'submitted', paid: false }),
             { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } },

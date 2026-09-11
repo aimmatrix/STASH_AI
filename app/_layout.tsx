@@ -153,6 +153,11 @@ type NotificationData =
   // Sent by notify-split-bill-invite. `invite_code` is the bill's join code —
   // optional because pushes queued by older function versions omitted it.
   | { type: 'split_bill_invite'; bill_id: string; invite_code?: string }
+  // Payment proofs, sent by splitbill-submit-proof (a debtor says they paid)
+  // and splitbill-mark-paid (the creditor confirmed or rejected that proof).
+  | { type: 'split_bill_proof'; bill_id: string; participant_id: string }
+  | { type: 'split_bill_settled'; bill_id: string }
+  | { type: 'split_bill_proof_rejected'; bill_id: string }
   | { type: 'friend_request'; request_id: string }
   | { type: 'friend_accepted'; request_id: string }
   | { type: 'goal_chat_message'; goal_id: string }
@@ -312,6 +317,40 @@ function handleTypedNotificationTap(data: unknown): void {
       const safe = encodeURIComponent(code);
       pushRoute(`/join-split/${safe}` as Href, `stashai:///join-split/${safe}`);
     } else if (billId) {
+      const safe = encodeURIComponent(billId);
+      pushRoute(`/split-bill/${safe}` as Href, `stashai:///split-bill/${safe}`);
+    }
+    return;
+  }
+  if (data.type === 'split_bill_proof') {
+    // The creditor taps this to confirm or reject — the per-person screen is
+    // where those two buttons live. Fall back to the bill when the push came
+    // without a participant (older function versions).
+    const d = data as { bill_id?: unknown; participant_id?: unknown };
+    const billId = typeof d.bill_id === 'string' ? d.bill_id.trim() : '';
+    const personId = typeof d.participant_id === 'string' ? d.participant_id.trim() : '';
+    if (personId && billId) {
+      // The person screen resolves its bill from ?bill= — without it the
+      // route is a guaranteed "no longer on this bill" dead end.
+      const safePerson = encodeURIComponent(personId);
+      const query = `?bill=${encodeURIComponent(billId)}`;
+      pushRoute(
+        `/split-bill/person/${safePerson}${query}` as Href,
+        `stashai:///split-bill/person/${safePerson}${query}`,
+      );
+    } else if (billId) {
+      const safe = encodeURIComponent(billId);
+      pushRoute(`/split-bill/${safe}` as Href, `stashai:///split-bill/${safe}`);
+    }
+    return;
+  }
+  if (data.type === 'split_bill_settled' || data.type === 'split_bill_proof_rejected') {
+    // Both land the debtor on the bill: it shows their running balance and,
+    // after a rejection, the settle sheet they need to try again.
+    const billId = typeof (data as { bill_id?: unknown }).bill_id === 'string'
+      ? (data as { bill_id: string }).bill_id.trim()
+      : '';
+    if (billId) {
       const safe = encodeURIComponent(billId);
       pushRoute(`/split-bill/${safe}` as Href, `stashai:///split-bill/${safe}`);
     }
