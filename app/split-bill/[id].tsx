@@ -8,6 +8,7 @@ import {
     ArrowLeft,
     Building2,
     CheckCircle2,
+    ChevronRight,
     Pencil,
     XCircle,
 } from 'lucide-react-native';
@@ -874,7 +875,24 @@ export default function SplitBillDetailScreen() {
                         <View key={p.id} style={styles.partCard}>
                             <View style={styles.partHeader}>
                                 <View style={{ flex: 1 }}>
-                                    <Text style={styles.partName}>{displayName}</Text>
+                                    {/* The name is the way in to the focused
+                                        per-person screen — a card can carry a
+                                        dozen item lines, and "what exactly am I
+                                        paying for?" deserves its own page. The
+                                        chevron is what makes it read tappable. */}
+                                    <Pressable
+                                        style={styles.partNameRow}
+                                        onPress={() => router.push(`/split-bill/person/${p.id}?bill=${bill.id}` as never)}
+                                        hitSlop={8}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={fillTokens(
+                                            translateUiString('See what {name} is paying'),
+                                            { '{name}': displayName },
+                                        )}
+                                    >
+                                        <Text style={styles.partName} translate={false}>{displayName}</Text>
+                                        <ChevronRight size={16} color={C.muted} />
+                                    </Pressable>
                                     <Text style={styles.partMeta}>
                                         {formatSplitAmount(
                                             showLiveFigure
@@ -1196,6 +1214,7 @@ const styles = StyleSheet.create({
     },
     partHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     partName: { color: C.text, fontSize: 15, fontWeight: '600' },
+    partNameRow: { flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start' },
     partMeta: { color: C.muted, fontSize: 12, marginTop: 2 },
     partProgress: { color: C.amber, fontSize: 12, marginTop: 4, fontWeight: '600' },
     historyCard: {

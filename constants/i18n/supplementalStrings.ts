@@ -9,6 +9,16 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    // Split-bill per-person screen — 2026-09-11
+    "This person is no longer on this bill.": "لم يعد هذا الشخص ضمن هذه الفاتورة.",
+    "Their share": "حصته",
+    "What you're paying for": "ما تدفع مقابله",
+    "What they're paying for": "ما يدفع مقابله",
+    "Settled": "تمت التسوية",
+    "Declined this bill": "رفض هذه الفاتورة",
+    "Edit my items": "تعديل أصنافي",
+    "See the whole bill": "عرض الفاتورة كاملة",
+    "See what {name} is paying": "عرض ما يدفعه {name}",
     // Split-bill assignments + per-person breakdown — 2026-09-10
     "Nobody yet": "لا أحد بعد",
     "Edit who had what": "تعديل من طلب ماذا",
@@ -3082,6 +3092,16 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · خلال {days} يومًا",
   },
   "de": {
+    // Split-bill per-person screen — 2026-09-11
+    "This person is no longer on this bill.": "Diese Person ist nicht mehr auf dieser Rechnung.",
+    "Their share": "Anteil dieser Person",
+    "What you're paying for": "Wofür du bezahlst",
+    "What they're paying for": "Wofür sie bezahlen",
+    "Settled": "Beglichen",
+    "Declined this bill": "Diese Rechnung abgelehnt",
+    "Edit my items": "Meine Posten bearbeiten",
+    "See the whole bill": "Ganze Rechnung ansehen",
+    "See what {name} is paying": "Sehen, was {name} bezahlt",
     // Split-bill assignments + per-person breakdown — 2026-09-10
     "Nobody yet": "Noch niemand",
     "Edit who had what": "Wer hatte was bearbeiten",
@@ -6160,6 +6180,16 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · in {days} Tagen",
   },
   "fr": {
+    // Split-bill per-person screen — 2026-09-11
+    "This person is no longer on this bill.": "Cette personne ne fait plus partie de cette facture.",
+    "Their share": "Sa part",
+    "What you're paying for": "Ce que vous payez",
+    "What they're paying for": "Ce que cette personne paie",
+    "Settled": "Réglé",
+    "Declined this bill": "A refusé cette facture",
+    "Edit my items": "Modifier mes articles",
+    "See the whole bill": "Voir toute la facture",
+    "See what {name} is paying": "Voir ce que {name} paie",
     // Split-bill assignments + per-person breakdown — 2026-09-10
     "Nobody yet": "Personne pour l'instant",
     "Edit who had what": "Modifier qui a eu quoi",
@@ -9239,6 +9269,16 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · dans {days} jours",
   },
   "es": {
+    // Split-bill per-person screen — 2026-09-11
+    "This person is no longer on this bill.": "Esta persona ya no está en este recibo.",
+    "Their share": "Su parte",
+    "What you're paying for": "Lo que estás pagando",
+    "What they're paying for": "Lo que esa persona está pagando",
+    "Settled": "Liquidado",
+    "Declined this bill": "Rechazó este recibo",
+    "Edit my items": "Editar mis artículos",
+    "See the whole bill": "Ver todo el recibo",
+    "See what {name} is paying": "Ver qué está pagando {name}",
     // Split-bill assignments + per-person breakdown — 2026-09-10
     "Nobody yet": "Nadie todavía",
     "Edit who had what": "Editar quién tomó qué",
@@ -12318,6 +12358,16 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · en {days} días",
   },
   "it": {
+    // Split-bill per-person screen — 2026-09-11
+    "This person is no longer on this bill.": "Questa persona non fa più parte di questa bolletta.",
+    "Their share": "La sua quota",
+    "What you're paying for": "Cosa stai pagando",
+    "What they're paying for": "Cosa sta pagando quella persona",
+    "Settled": "Saldato",
+    "Declined this bill": "Ha rifiutato questa bolletta",
+    "Edit my items": "Modifica le mie voci",
+    "See the whole bill": "Vedi tutta la bolletta",
+    "See what {name} is paying": "Vedi cosa sta pagando {name}",
     // Split-bill assignments + per-person breakdown — 2026-09-10
     "Nobody yet": "Nessuno ancora",
     "Edit who had what": "Modifica chi ha avuto cosa",
@@ -15396,6 +15446,16 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · tra {days} giorni",
   },
   "nl": {
+    // Split-bill per-person screen — 2026-09-11
+    "This person is no longer on this bill.": "Deze persoon staat niet meer op deze rekening.",
+    "Their share": "Diens deel",
+    "What you're paying for": "Waar je voor betaalt",
+    "What they're paying for": "Waar diegene voor betaalt",
+    "Settled": "Afgerekend",
+    "Declined this bill": "Heeft deze rekening geweigerd",
+    "Edit my items": "Mijn artikelen bewerken",
+    "See the whole bill": "Bekijk de hele rekening",
+    "See what {name} is paying": "Bekijk wat {name} betaalt",
     // Split-bill assignments + per-person breakdown — 2026-09-10
     "Nobody yet": "Nog niemand",
     "Edit who had what": "Wie had wat bewerken",
@@ -18475,6 +18535,16 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · over {days} dagen",
   },
   "tr": {
+    // Split-bill per-person screen — 2026-09-11
+    "This person is no longer on this bill.": "Bu kişi artık bu faturada değil.",
+    "Their share": "Onun payı",
+    "What you're paying for": "Ne için ödeme yapıyorsun",
+    "What they're paying for": "O kişi ne için ödeme yapıyor",
+    "Settled": "Kapatıldı",
+    "Declined this bill": "Bu faturayı reddetti",
+    "Edit my items": "Ürünlerimi düzenle",
+    "See the whole bill": "Faturanın tamamını gör",
+    "See what {name} is paying": "{name} kişisinin ne ödediğini gör",
     // Split-bill assignments + per-person breakdown — 2026-09-10
     "Nobody yet": "Henüz kimse yok",
     "Edit who had what": "Kim ne aldığını düzenle",
