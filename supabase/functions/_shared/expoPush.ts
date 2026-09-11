@@ -227,3 +227,48 @@ export async function sweepPushReceipts(
 
     return { checked: ticketRows.length, pruned: dead.length };
 }
+
+/**
+ * Run a push (or any best-effort side effect) OFF the response path.
+ *
+ * Why: notification sends are two or three sequential network round-trips
+ * (profile lookup → push_tokens lookup → exp.host). Awaiting them inline adds
+ * that latency to every settle/create response the user is waiting on, for
+ * work the user never sees the result of. Supabase's edge runtime exposes
+ * `EdgeRuntime.waitUntil(promise)`, which keeps the isolate alive until the
+ * promise settles *after* the response has been flushed — exactly this case.
+ *
+ * When that global is absent (local `deno serve`, tests) we fall back to a
+ * plain fire-and-forget. Either way the task's rejection is swallowed here, so
+ * a push failure can never surface as a 500 on the caller's request.
+ */
+export function deferPush(task: () => Promise<unknown>, label: string): void {
+    let promise: Promise<unknown>;
+    try {
+        promise = Promise.resolve(task());
+    } catch (err) {
+        // A task that throws synchronously (before returning its promise)
+        // must be as harmless as one that rejects.
+        console.error(`[${label}] deferred push failed:`, err instanceof Error ? err.message : err);
+        return;
+    }
+    const guarded = promise.catch((err) => {
+        console.error(`[${label}] deferred push failed:`, err instanceof Error ? err.message : err);
+    });
+    // No ambient `declare` — Deno type-checks this cast without extra libs.
+    const waitUntil = (globalThis as { EdgeRuntime?: { waitUntil: (p: Promise<unknown>) => void } })
+        .EdgeRuntime?.waitUntil;
+    if (typeof waitUntil === 'function') {
+        try {
+            // Call through the EdgeRuntime object so `this` is preserved.
+            (globalThis as { EdgeRuntime?: { waitUntil: (p: Promise<unknown>) => void } })
+                .EdgeRuntime!.waitUntil(guarded);
+            return;
+        } catch (err) {
+            // waitUntil itself refused (e.g. response already closed) — the
+            // guarded promise is already running, so nothing more to do.
+            console.warn(`[${label}] waitUntil unavailable:`, err instanceof Error ? err.message : err);
+        }
+    }
+    // Fire-and-forget: `guarded` already swallows every rejection.
+}

@@ -14,7 +14,7 @@ import {
     authErrorResponse,
     requireAuthenticatedUser,
 } from '../_shared/auth.ts';
-import { sendPushAndReconcile } from '../_shared/expoPush.ts';
+import { deferPush, sendPushAndReconcile } from '../_shared/expoPush.ts';
 import { markParticipantPaid } from '../_shared/splitLedger.ts';
 
 const ALLOWED_ORIGINS = [
@@ -78,6 +78,10 @@ Deno.serve(async (req: Request) => {
         // Best-effort: a failed push must never change the HTTP response the
         // creditor's client sees. Skipped for contact-only participants (no
         // account to push) and when the caller is the debtor themselves.
+        // Handed to `deferPush` at both call sites rather than awaited: the
+        // profile + token lookups plus the exp.host round-trip would
+        // otherwise delay the creditor's confirm response by the full push
+        // latency. The closure keeps its own try/catch regardless.
         const notifyParticipant = async (body: string, type: string) => {
             const recipientId = row.user_id as string | null;
             if (!recipientId || recipientId === ctx.user.id) return;
@@ -136,11 +140,13 @@ Deno.serve(async (req: Request) => {
                 throw new AuthError(500, 'Update failed: internal server error');
             }
 
-            const rejectName = await creatorDisplayName();
-            await notifyParticipant(
-                `${rejectName} didn't receive your payment for "${billTitle}" — try again`,
-                'split_bill_proof_rejected',
-            );
+            deferPush(async () => {
+                const rejectName = await creatorDisplayName();
+                await notifyParticipant(
+                    `${rejectName} didn't receive your payment for "${billTitle}" — try again`,
+                    'split_bill_proof_rejected',
+                );
+            }, 'splitbill-mark-paid');
 
             return new Response(JSON.stringify({ ok: true, proofStatus: 'rejected' }), {
                 status: 200,
@@ -212,15 +218,17 @@ Deno.serve(async (req: Request) => {
         // Only a creditor confirming someone else's payment is news to the
         // debtor — a debtor marking their own share paid already knows.
         if (isCreator) {
-            const confirmName = await creatorDisplayName();
             const remaining = Number(result.remainingAmount ?? 0);
             const tail = Number.isFinite(remaining) && remaining > 0
                 ? ` — ${formatMoney(remaining, billCurrency)} still to go`
                 : '';
-            await notifyParticipant(
-                `${confirmName} confirmed your payment for "${billTitle}"${tail}`,
-                'split_bill_settled',
-            );
+            deferPush(async () => {
+                const confirmName = await creatorDisplayName();
+                await notifyParticipant(
+                    `${confirmName} confirmed your payment for "${billTitle}"${tail}`,
+                    'split_bill_settled',
+                );
+            }, 'splitbill-mark-paid');
         }
 
         return new Response(

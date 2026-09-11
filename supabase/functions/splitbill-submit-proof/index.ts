@@ -9,7 +9,7 @@
 // Money never moves through STASH.
 // Body: { participantId, reference?, settleRail?, proofPath? }
 import { AuthError, authErrorResponse, requireAuthenticatedUser } from '../_shared/auth.ts';
-import { sendPushAndReconcile } from '../_shared/expoPush.ts';
+import { deferPush, sendPushAndReconcile } from '../_shared/expoPush.ts';
 import { markParticipantPaid } from '../_shared/splitLedger.ts';
 import { ocrAmountWithinTolerance } from '../_shared/splitLedgerPure.ts';
 
@@ -209,6 +209,10 @@ Deno.serve(async (req: Request) => {
         // Best-effort: a failed push must never change what the debtor's
         // client sees, so this only ever logs. Skipped when the creator is
         // settling their own share (they'd be pushing themselves).
+        // Every call site hands this to `deferPush` rather than awaiting it:
+        // two Supabase lookups plus the exp.host round-trip used to sit
+        // between the DB write and the debtor's response for no benefit to
+        // the debtor. The closure keeps its own try/catch regardless.
         const notifyCreator = async (kind: 'submitted' | 'verified') => {
             if (isCreator) return;
             try {
@@ -274,7 +278,7 @@ Deno.serve(async (req: Request) => {
         }
 
         if (!haveProofPath) {
-            await notifyCreator('submitted');
+            deferPush(() => notifyCreator('submitted'), 'splitbill-submit-proof');
             return new Response(
                 JSON.stringify({
                     ok: true,
@@ -289,7 +293,7 @@ Deno.serve(async (req: Request) => {
 
         const mime = mimeFromProofPath(proofPath);
         if (!mime) {
-            await notifyCreator('submitted');
+            deferPush(() => notifyCreator('submitted'), 'splitbill-submit-proof');
             return new Response(
                 JSON.stringify({ ok: true, proofStatus: 'submitted', paid: false }),
                 { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } },
@@ -301,7 +305,7 @@ Deno.serve(async (req: Request) => {
             .download(proofPath);
         if (dlErr || !fileData) {
             console.error('[splitbill-submit-proof] storage download failed:', dlErr?.message);
-            await notifyCreator('submitted');
+            deferPush(() => notifyCreator('submitted'), 'splitbill-submit-proof');
             return new Response(
                 JSON.stringify({ ok: true, proofStatus: 'submitted', paid: false }),
                 { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } },
@@ -344,7 +348,7 @@ Deno.serve(async (req: Request) => {
                     idempotencyKey: `proof:${proofPath}`,
                     createdBy: ctx.user.id,
                 });
-                await notifyCreator('verified');
+                deferPush(() => notifyCreator('verified'), 'splitbill-submit-proof');
                 return new Response(
                     JSON.stringify({
                         ok: true,
@@ -359,7 +363,7 @@ Deno.serve(async (req: Request) => {
                 );
             } catch (e) {
                 console.error('[splitbill-submit-proof] auto-mark-paid failed:', e instanceof Error ? e.message : e);
-                await notifyCreator('submitted');
+                deferPush(() => notifyCreator('submitted'), 'splitbill-submit-proof');
                 return new Response(
                     JSON.stringify({ ok: true, proofStatus: 'submitted', paid: false }),
                     { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } },
@@ -367,7 +371,7 @@ Deno.serve(async (req: Request) => {
             }
         }
 
-        await notifyCreator('submitted');
+        deferPush(() => notifyCreator('submitted'), 'splitbill-submit-proof');
         return new Response(
             JSON.stringify({ ok: true, proofStatus: 'submitted', paid: false }),
             { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } },
