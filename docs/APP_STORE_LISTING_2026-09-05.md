@@ -54,13 +54,14 @@ Terms: https://stashai.co.uk/terms
 ## What's New (next version)
 Stash is now built around one number: days of money left. The home screen leads with it, Solon knows it when you call, and the parts of the app students didn't use have been tidied away. Fewer features, the right ones.
 
-## Screenshots — reshoot order
-1. Home: runway hero (days left ring, £/day, next drop) on a student account.
-2. Solon call card mid-call: "That £60 tonight is four days."
-3. Atlas answering a takeaway-spend question.
-4. Weekly budgets grid.
-5. Receipt scan.
-Old screenshots show a wealthy persona (Tudor Black Bay, Omega) — retire them. Prompts in docs/APPSTORE_SCREENSHOT_PROMPTS_2026-08-07.md need the same repositioning.
+## Screenshots — DONE 2026-09-11, ready to upload
+Reshot on the demo account and designed into 7 upload-ready 6.9" frames (1320×2868 PNG):
+`docs/app-store-screenshots/6.9-inch/` (order + provenance in that folder's README). Covers all
+5 originally-planned shots (home, Solon call, Atlas, weekly budgets, receipt scan) plus 2 extras
+(goals, split bills). Old screenshots showing the wealthy persona (Tudor Black Bay, Omega) are
+superseded — retire them on next upload. Prompts in docs/APPSTORE_SCREENSHOT_PROMPTS_2026-08-07.md
+are now superseded by the actual shipped frames above, not just a repositioning note.
+Upload step is wired into `/ship` via `agentic-os/projects/stash-ai.md`.
 
 ## Not changed here
 Category stays Finance. Price stays free with Stash Pro IAP. The all-Pro promo runs to 30 Sept 2026 regardless of listing copy.
