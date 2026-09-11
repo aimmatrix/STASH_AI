@@ -23,6 +23,7 @@ import { useFriends } from '../../hooks/useFriends';
 import { useEdgeFunctionError } from '../../hooks/useEdgeFunctionError';
 import { createIouBill, formatSplitAmountIsolated, type SplitBillDirection } from '../../lib/splitBill';
 import { parseMoneyInput } from '../../lib/parseMoneyInput';
+import { invokeAuthedFunction } from '../../lib/functionAuth';
 import { safeGoBack } from '../../lib/navigation';
 import { resolveDisplayName } from '../../lib/userDisplay';
 import { track } from '../../lib/analytics';
@@ -81,6 +82,15 @@ export default function IouQuickAddScreen() {
                 note: note.trim() || undefined,
             });
             track('iou_created', { direction, has_friend: !!friendUserId });
+            // Same best-effort push + email create.tsx fires: without it a friend
+            // logged as owing you never learns the IOU exists. Only the
+            // owed_to_me shape has a participant row for them — the i_owe_them
+            // shape records the friend as an off-app payee, nothing to notify.
+            if (friendUserId && direction === 'owed_to_me') {
+                void invokeAuthedFunction('notify-split-bill-invite', {
+                    body: { bill_id: result.billId },
+                }).catch(() => {});
+            }
             router.replace(`/split-bill/${result.billId}`);
         } catch (err) {
             handleEdgeError(err, { title: translateUiString('Could not save this IOU') });
