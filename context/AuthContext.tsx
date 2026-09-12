@@ -10,7 +10,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import { supabase } from '../lib/supabase';
 import { isPasswordRecoveryInProgress, consumeRecoveryPendingMarker } from '../lib/recoveryFlow';
 import { initRevenueCat, logOutRevenueCat, resetProSyncState } from '../lib/subscription';
-import { registerPushToken } from '../lib/notificationService';
+import { refreshPushTokenIfGranted, registerPushToken } from '../lib/notificationService';
 import { touchLastActive } from '../lib/lastActive';
 import { posthog } from '../lib/posthog';
 import { Analytics, trackSignUpIfNew } from '../lib/analytics';
@@ -492,7 +492,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (!uid) return;
         touchLastActive(uid).catch(() => {});
         const sub = AppState.addEventListener('change', (next) => {
-            if (next === 'active') touchLastActive(uid).catch(() => {});
+            if (next !== 'active') return;
+            touchLastActive(uid).catch(() => {});
+            // Permission may have been granted since launch via a raw OS prompt
+            // (reminder editors) — pick the token up now, not at the next cold start.
+            refreshPushTokenIfGranted(uid).catch(() => {});
         });
         return () => sub.remove();
     }, [user?.id]);

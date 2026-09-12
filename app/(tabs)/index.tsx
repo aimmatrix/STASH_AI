@@ -112,6 +112,7 @@ import { CardAlertsErrorBanner } from '../../components/dashboard/CardAlertsErro
 import {
   hasBlockingDashboardModal as checkBlockingDashboardModal,
   shouldDeferCoachPrompt,
+  shouldDeferNotifPrePrompt,
   shouldDeferSecondaryPrompts,
   type DashboardModalBlockingState,
 } from '../../components/dashboard/dashboardModalSequence';
@@ -623,6 +624,8 @@ export default function DashboardScreen() {
   const [bankNameSheetVisible, setBankNameSheetVisible] = useState(false);
   const bankNamePromptVisibleRef = useRef(false);
   const [notifPromptVisible, setNotifPromptVisible] = useState(false);
+  // Eligible-and-waiting: see `notifPromptPending` in dashboardModalSequence.ts.
+  const [notifPromptPending, setNotifPromptPending] = useState(false);
   // Back-to-school MacBook Neo giveaway (docs/GIVEAWAY_BTS_2026.md). Deliberately
   // NOT wired into `refreshing`: a background fetch sharing that flag wedges the
   // pull-to-refresh spinner. Failures are silent — the giveaway is never the
@@ -1013,9 +1016,11 @@ export default function DashboardScreen() {
     roastPromptVisible,
     giveawayCardVisible,
     coachPromptVisible,
+    notifPromptPending,
   }), [
     paywallVisible,
     notifPromptVisible,
+    notifPromptPending,
     subToastVisible,
     subModalVisible,
     billedModalVisible,
@@ -1054,6 +1059,11 @@ export default function DashboardScreen() {
 
   const deferSecondaryPrompts = useCallback(
     () => shouldDeferSecondaryPrompts(getCurrentDashboardModalState()),
+    [getCurrentDashboardModalState],
+  );
+
+  const deferNotifPrePrompt = useCallback(
+    () => shouldDeferNotifPrePrompt(getCurrentDashboardModalState()),
     [getCurrentDashboardModalState],
   );
 
@@ -1458,20 +1468,24 @@ export default function DashboardScreen() {
     });
   }, []);
 
-  // Show the notification permission pre-prompt while permissions are still
-  // "undetermined" (never asked), a few seconds after the user lands on the
-  // dashboard.
+  // Notification permission pre-prompt — a first-class step of the first-run
+  // chain: hero → walkthrough → THIS → everything else.
   //
-  // FIX (push-notif-batch U3a): this used to be a PERMANENT latch —
-  // 'notif_preprompt_seen'='1' set on first dismiss/enable, never re-read
-  // after that — so most users who dismissed the one-time pre-prompt never
-  // saw the OS permission prompt again for the lifetime of the install, even
-  // though the profile toggles make them think notifications are on
-  // (verified in prod: 10 of 19 recently-active users had no push token).
-  // Replaced with a SNOOZE: up to 3 shows total, spaced ≥14 days apart, as
-  // long as status stays 'undetermined'.
+  // History. (1) It was a permanent 'seen' latch; replaced with a snooze (up to
+  // 3 shows, ≥14 days apart, while OS status stays 'undetermined'). (2) It was
+  // then a single 2.5s timer that checked the modal gate once and gave up,
+  // racing the roast invite (1.8s), the coach card (2.2s) and the Pro welcome —
+  // and with 86% of new users never returning for a second session, losing
+  // that race meant no push token ever (2026-09-12: 1 of 22 active users who
+  // signed up after 25 Aug had a token; the day-0/day-1 lifecycle drip had
+  // been sending 0 since early July).
+  //
+  // Now: eligibility is decided once per user (effect 1) and parked in
+  // `notifPromptPending`, which every OTHER secondary prompt yields to. Effect
+  // 2 shows it at the first free moment and re-evaluates on every modal-state
+  // change instead of a one-shot timer.
   useEffect(() => {
-    if (!user) return;
+    if (!user?.id) { setNotifPromptPending(false); return; }
     let cancelled = false;
     (async () => {
       try {
@@ -1480,19 +1494,28 @@ export default function DashboardScreen() {
         if (state.last !== 0 && Date.now() - state.last < PREPROMPT_SNOOZE_MS) return;
         const status = await getNotificationStatus();
         if (status !== 'undetermined') return;
-        // Small delay so the prompt doesn't slam on top of the splash
-        setTimeout(() => {
-          // Defer until no blocking surface and first-run chain is complete.
-          if (!cancelled && !deferSecondaryPrompts()) setNotifPromptVisible(true);
-        }, 2500);
+        if (!cancelled) setNotifPromptPending(true);
       } catch {
-        // ignore
+        // ignore — no ask this session
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [user, deferSecondaryPrompts, firstRunHeroBlocking, walkthroughActive, tourMode, whatsNewSlides, pmfVisible, paywallVisible, weeklyRecapVisible, shakePromptVisible]);
+  }, [user?.id]);
+
+  useEffect(() => {
+    if (!notifPromptPending) return;
+    if (deferNotifPrePrompt()) return; // re-runs when any overlay opens/closes
+    // Short breath after the previous overlay closes so it never slams in.
+    const timer = setTimeout(() => {
+      if (deferNotifPrePrompt()) return;
+      setNotifPromptPending(false);
+      setNotifPromptVisible(true);
+      try { track('notif_preprompt_shown'); } catch { /* best-effort */ }
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [notifPromptPending, deferNotifPrePrompt]);
 
   // Remove the seeded first-run SAMPLE subscriptions once the user has real
   // activity (a real subscription or a logged expense). Best-effort; the util
@@ -1503,8 +1526,10 @@ export default function DashboardScreen() {
 
   const handleNotifEnable = useCallback(async () => {
     setNotifPromptVisible(false);
+    try { track('notif_preprompt_action', { action: 'enable' }); } catch { /* best-effort */ }
     await recordPrepromptShown();
     const status = await requestPermissionsInteractively();
+    try { track('notif_permission_result', { status }); } catch { /* best-effort */ }
     // Register the Expo push token immediately on grant so the server-side
     // lifecycle drip can reach this user this session — not just after the next
     // cold start when AuthContext re-registers (growth plan §6).
@@ -1516,6 +1541,7 @@ export default function DashboardScreen() {
 
   const handleNotifDismiss = useCallback(() => {
     setNotifPromptVisible(false);
+    try { track('notif_preprompt_action', { action: 'dismiss' }); } catch { /* best-effort */ }
     void recordPrepromptShown();
   }, []);
 

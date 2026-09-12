@@ -2,6 +2,7 @@ import {
   hasBlockingDashboardModal,
   isEssentialFirstRunActive,
   shouldDeferCoachPrompt,
+  shouldDeferNotifPrePrompt,
   shouldDeferSecondaryPrompts,
   shouldStartDashboardWalkthrough,
   type DashboardModalBlockingState,
@@ -152,5 +153,36 @@ describe('shouldDeferCoachPrompt', () => {
     expect(shouldDeferCoachPrompt({}, now)).toBe(false);
     expect(shouldDeferCoachPrompt({ savedAt: '' }, now)).toBe(false);
     expect(shouldDeferCoachPrompt({ savedAt: 'not-a-date' }, now)).toBe(false);
+  });
+});
+
+describe('notification pre-prompt priority (notifPromptPending)', () => {
+  it('a pending ask holds every other secondary prompt', () => {
+    expect(shouldDeferSecondaryPrompts({ ...idle, notifPromptPending: true })).toBe(true);
+  });
+
+  it('a pending ask is NOT a blocking modal and does not gate the walkthrough', () => {
+    const state = { ...idle, notifPromptPending: true };
+    expect(hasBlockingDashboardModal(state)).toBe(false);
+    expect(
+      shouldStartDashboardWalkthrough({
+        userId: 'u1',
+        firstRunReady: true,
+        attemptedUserId: null,
+        modalState: state,
+      }),
+    ).toBe(true);
+  });
+
+  it('the ask itself ignores its own pending flag and only waits for a free dashboard', () => {
+    expect(shouldDeferNotifPrePrompt({ ...idle, notifPromptPending: true })).toBe(false);
+    expect(shouldDeferNotifPrePrompt({ ...idle, notifPromptPending: true, walkthroughActive: true })).toBe(true);
+    expect(shouldDeferNotifPrePrompt({ ...idle, notifPromptPending: true, firstRunHeroVisible: true })).toBe(true);
+    expect(shouldDeferNotifPrePrompt({ ...idle, notifPromptPending: true, roastPromptVisible: true })).toBe(true);
+  });
+
+  it('absent flag keeps the pre-existing behaviour', () => {
+    expect(shouldDeferSecondaryPrompts(idle)).toBe(false);
+    expect(shouldDeferNotifPrePrompt(idle)).toBe(false);
   });
 });

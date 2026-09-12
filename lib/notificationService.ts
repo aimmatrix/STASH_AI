@@ -163,6 +163,33 @@ export async function registerPushToken(userId: string): Promise<boolean> {
     }
 }
 
+// Foreground self-heal. A user can grant the OS permission through a path that
+// never registers a token (the logging-reminder / obligations editors call the
+// raw OS prompt), and iOS keeps apps suspended for days, so "next cold start"
+// can be a week away. Re-register on foreground, throttled per user so a busy
+// day costs at most one Expo round-trip. Cold start still goes through
+// AuthContext → registerPushToken directly.
+const PUSH_REFRESH_THROTTLE_MS = 6 * 60 * 60 * 1000;
+const lastPushRefreshAt = new Map<string, number>();
+
+export async function refreshPushTokenIfGranted(userId: string): Promise<void> {
+    if (!supportsLocalNotifications()) return;
+    const now = Date.now();
+    const last = lastPushRefreshAt.get(userId) ?? 0;
+    if (now - last < PUSH_REFRESH_THROTTLE_MS) return;
+    lastPushRefreshAt.set(userId, now);
+    try {
+        await registerPushToken(userId);
+    } catch {
+        // best-effort — registerPushToken already reports its own failures
+    }
+}
+
+/** Test-only: forget the per-user foreground throttle. */
+export function resetPushRefreshThrottleForTests(): void {
+    lastPushRefreshAt.clear();
+}
+
 async function hasPermission(): Promise<boolean> {
     if (!supportsLocalNotifications()) return false;
     const { status } = await Notifications.getPermissionsAsync();

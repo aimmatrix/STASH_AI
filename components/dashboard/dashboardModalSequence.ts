@@ -40,6 +40,19 @@ export interface DashboardModalBlockingState {
      * for the same back-compat reason as the flags above.
      */
     coachPromptVisible?: boolean;
+    /**
+     * The notification pre-prompt has been judged ELIGIBLE (OS status still
+     * 'undetermined', snooze elapsed) and is waiting for the first-run chain to
+     * finish. While it is pending, every OTHER secondary prompt (roast invite,
+     * coach-style card, tours, PMF, auto recap) waits, so the permission ask
+     * always wins the race for the first free moment. Ground truth that
+     * motivated this (2026-09-12): 1 of 22 active users who signed up after
+     * 25 Aug had a push token, because the ask used to be one 2.5s timer
+     * racing the roast (1.8s) and coach (2.2s) timers — and 86% of new users
+     * never get a second session. OPTIONAL for the same back-compat reason as
+     * the flags above.
+     */
+    notifPromptPending?: boolean;
 }
 
 /** True when any blocking overlay can capture focus above the dashboard. */
@@ -69,13 +82,28 @@ export function isEssentialFirstRunActive(state: DashboardModalBlockingState): b
     return state.firstRunHeroVisible || state.walkthroughActive;
 }
 
+/** No overlay up and the hero + walkthrough are done — the dashboard is "free". */
+function isDashboardBusy(state: DashboardModalBlockingState): boolean {
+    return hasBlockingDashboardModal(state) || isEssentialFirstRunActive(state);
+}
+
 /**
- * Secondary prompts (feature tour, what's-new, PMF, notification pre-prompt,
- * auto weekly recap, shake promo) should wait until no blocking surface is up
- * AND the essential first-run chain has completed.
+ * The notification pre-prompt itself: waits only for a free dashboard. It does
+ * NOT wait on its own pending flag (that would deadlock) and it is deliberately
+ * ahead of every other secondary prompt — see `notifPromptPending`.
+ */
+export function shouldDeferNotifPrePrompt(state: DashboardModalBlockingState): boolean {
+    return isDashboardBusy(state);
+}
+
+/**
+ * Secondary prompts (feature tour, what's-new, PMF, roast invite, coach-style
+ * card, auto weekly recap, shake promo) should wait until no blocking surface
+ * is up, the essential first-run chain has completed, AND a pending
+ * notification pre-prompt has had its turn.
  */
 export function shouldDeferSecondaryPrompts(state: DashboardModalBlockingState): boolean {
-    return hasBlockingDashboardModal(state) || isEssentialFirstRunActive(state);
+    return isDashboardBusy(state) || state.notifPromptPending === true;
 }
 
 /**
@@ -92,7 +120,9 @@ export function shouldStartDashboardWalkthrough(args: {
         args.userId &&
         args.firstRunReady &&
         args.attemptedUserId !== args.userId &&
-        !shouldDeferSecondaryPrompts(args.modalState),
+        // The walkthrough is part of the essential first-run chain, so a pending
+        // notification ask does not hold it back — the ask runs right after it.
+        !isDashboardBusy(args.modalState),
     );
 }
 
