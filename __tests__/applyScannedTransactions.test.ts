@@ -1,0 +1,233 @@
+/**
+ * Regression for the 2026-09-12 scanner incident: every scanned row was
+ * rejected by the DB (transactions_source_check, 23514) and the client counted
+ * each one as "failed" with the reason thrown away. Now:
+ *   - a rejected row is written to the offline queue with its source, account,
+ *     type and date intact, and the server's reason + permanence are reported;
+ *   - offline saves skip the network and queue everything;
+ *   - income rows on a bank account credit it via add_income_to_account;
+ *   - queued rows join handledIds so a screen retry never double-queues.
+ */
+
+const mockInsert = jest.fn();
+const mockRpc = jest.fn();
+const mockDelete = jest.fn();
+const mockEnqueue = jest.fn();
+const mockFlushQueueSafe = jest.fn();
+
+jest.mock('../lib/supabase', () => ({
+    supabase: {
+        rpc: (...a: unknown[]) => mockRpc(...a),
+        from: jest.fn(() => ({
+            insert: (...a: unknown[]) => mockInsert(...a),
+            delete: (...a: unknown[]) => mockDelete(...a),
+            update: jest.fn(() => ({ eq: jest.fn().mockResolvedValue({ error: null }) })),
+        })),
+    },
+}));
+jest.mock('@react-native-async-storage/async-storage', () => ({
+    getItem: jest.fn(), setItem: jest.fn(), removeItem: jest.fn(),
+}));
+jest.mock('@react-native-community/netinfo', () => ({
+    __esModule: true,
+    default: { addEventListener: jest.fn(), fetch: jest.fn() },
+}));
+jest.mock('../lib/offlineQueue', () => {
+    const actual = jest.requireActual('../lib/offlineQueue');
+    return {
+        ...actual,
+        enqueue: (...a: unknown[]) => mockEnqueue(...a),
+        flushQueueSafe: (...a: unknown[]) => mockFlushQueueSafe(...a),
+    };
+});
+jest.mock('expo-file-system/legacy', () => ({ readAsStringAsync: jest.fn(), EncodingType: { Base64: 'base64' } }));
+jest.mock('../lib/analytics', () => ({ Analytics: { transactionLogged: jest.fn() }, markActivatedOnce: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('../lib/loggingStreak', () => ({ bumpLoggingStreak: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('../lib/referral', () => ({ redeemPendingReferral: jest.fn() }));
+jest.mock('../lib/cache/persistentCache', () => ({ buildKey: jest.fn(() => 'k'), invalidate: jest.fn() }));
+jest.mock('../lib/gemini_v2', () => ({ invokeGeminiProxy: jest.fn() }));
+jest.mock('../lib/subscriptionBilling', () => ({ advanceSubscriptionIfMatch: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('../lib/roundupSweep', () => ({ maybeSweepRoundupBatch: jest.fn() }));
+jest.mock('../lib/wallet', () => ({ getManualWalletBalance: jest.fn().mockResolvedValue(100) }));
+
+import { applyScannedTransactions, type ApplyRow } from '../lib/scanTransactions';
+
+const USER = 'user-1';
+
+function row(over: Partial<ApplyRow> = {}): ApplyRow {
+    return {
+        id: over.id ?? 'scan-0-tesco',
+        merchant: 'Tesco',
+        amount: 12.5,
+        direction: 'expense',
+        dateISO: '2026-09-11',
+        category: 'Food',
+        confidence: 0.9,
+        duplicate: false,
+        bankAccountId: null,
+        ...over,
+    } as ApplyRow;
+}
+
+/** `.insert(...).select('id').single()` resolves to `result`. */
+function insertResolves(result: { data: { id: string } | null; error: unknown }) {
+    mockInsert.mockReturnValue({ select: () => ({ single: () => Promise.resolve(result) }) });
+}
+
+function deleteChain() {
+    const chain: any = {};
+    chain.eq = jest.fn(() => chain);
+    chain.then = (resolve: (v: unknown) => void) => Promise.resolve({ error: null }).then(resolve);
+    mockDelete.mockReturnValue(chain);
+}
+
+beforeEach(() => {
+    mockInsert.mockReset();
+    mockRpc.mockReset().mockResolvedValue({ error: null });
+    mockDelete.mockReset();
+    deleteChain();
+    mockEnqueue.mockReset().mockResolvedValue(undefined);
+    mockFlushQueueSafe.mockReset().mockResolvedValue({ synced: 0, failed: 0, parked: 0, started: true });
+});
+
+describe('applyScannedTransactions — rejected rows are kept, not dropped', () => {
+    it('queues a row the DB rejects, keeps its source/account/type/date, and reports the reason as permanent', async () => {
+        insertResolves({
+            data: null,
+            error: { code: '23514', message: 'new row for relation "transactions" violates check constraint "transactions_source_check"' },
+        });
+        const handled = new Set<string>();
+
+        const result = await applyScannedTransactions(
+            USER,
+            [row({ bankAccountId: 'acct-1' })],
+            '£',
+            'GBP',
+            { handledIds: handled },
+        );
+
+        expect(result).toMatchObject({ inserted: 0, queued: 0, rejected: 1, failed: 0 });
+        // Plain-language reason, not the raw Postgres text.
+        expect(result.lastError).toBe('the server did not accept the row format');
+        expect(mockEnqueue).toHaveBeenCalledTimes(1);
+        // Idempotency: the live insert carried an external_id and the queued
+        // copy reuses it, so a lost response can never become a second row.
+        const sentExternalId = mockInsert.mock.calls[0][0].external_id as string;
+        expect(sentExternalId).toMatch(/^local:/);
+        expect(mockEnqueue.mock.calls[0][0].localId).toBe(sentExternalId);
+        expect(mockEnqueue.mock.calls[0][0]).toMatchObject({
+            user_id: USER,
+            amount: -12.5,
+            merchant: 'Tesco',
+            category: 'Food',
+            type: 'expense',
+            source: 'statement_scan',
+            bank_account_id: 'acct-1',
+            created_at: new Date('2026-09-11T12:00:00').toISOString(),
+        });
+        // Screen retry must skip it — it is already stored.
+        expect(handled.has('scan-0-tesco')).toBe(true);
+        // Online: kick a flush so the queue doesn't wait for a reconnect.
+        expect(mockFlushQueueSafe).toHaveBeenCalledTimes(1);
+    });
+
+    it('a transport error (thrown insert) queues the row as transient, not permanent', async () => {
+        mockInsert.mockReturnValue({ select: () => ({ single: () => Promise.reject(new TypeError('Network request failed')) }) });
+
+        const result = await applyScannedTransactions(USER, [row()], '£');
+
+        expect(result).toMatchObject({ inserted: 0, queued: 1, rejected: 0, lastError: null });
+        expect(mockEnqueue).toHaveBeenCalledTimes(1);
+    });
+
+    it('a 23505 on the live insert (row landed on an earlier attempt) is handed to the queue, not counted twice', async () => {
+        insertResolves({ data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint "idx_transactions_user_external_id"' } });
+
+        const result = await applyScannedTransactions(USER, [row({ bankAccountId: 'acct-1' })], '£');
+
+        expect(result).toMatchObject({ inserted: 0, queued: 1, rejected: 0, walletDelta: 0 });
+        expect(mockRpc).not.toHaveBeenCalled();
+        expect(mockEnqueue).toHaveBeenCalledTimes(1);
+    });
+
+    it('offline: queues every row without touching the network and does not flush', async () => {
+        const result = await applyScannedTransactions(
+            USER,
+            [row({ id: 'a' }), row({ id: 'b', direction: 'income', amount: 40 })],
+            '£',
+            'GBP',
+            { offline: true },
+        );
+
+        expect(result).toMatchObject({ inserted: 0, queued: 2, rejected: 0, failed: 0, lastError: null, walletDelta: 0 });
+        expect(mockInsert).not.toHaveBeenCalled();
+        expect(mockFlushQueueSafe).not.toHaveBeenCalled();
+        expect(mockEnqueue.mock.calls.map((c) => c[0].amount)).toEqual([-12.5, 40]);
+    });
+
+    it('two localIds for two queued rows are never equal (idempotency key must not collide)', async () => {
+        await applyScannedTransactions(USER, [row({ id: 'a' }), row({ id: 'b' })], '£', 'GBP', { offline: true });
+        const ids = mockEnqueue.mock.calls.map((c) => c[0].localId);
+        expect(new Set(ids).size).toBe(2);
+    });
+
+    it('a row that cannot even be queued counts as failed', async () => {
+        mockEnqueue.mockRejectedValue(new Error('disk full'));
+        const result = await applyScannedTransactions(USER, [row()], '£', 'GBP', { offline: true });
+        expect(result).toMatchObject({ queued: 0, failed: 1 });
+    });
+});
+
+describe('applyScannedTransactions — money lands where the user said', () => {
+    it('income on a bank account credits it via add_income_to_account (not the wallet)', async () => {
+        insertResolves({ data: { id: 'tx-1' }, error: null });
+
+        const result = await applyScannedTransactions(
+            USER,
+            [row({ direction: 'income', amount: 250, bankAccountId: 'acct-1' })],
+            '£',
+        );
+
+        expect(result).toMatchObject({ inserted: 1, queued: 0, walletDelta: 0 });
+        expect(mockRpc).toHaveBeenCalledWith('add_income_to_account', { p_account_id: 'acct-1', p_amount_minor: 25000 });
+        expect(mockInsert.mock.calls[0][0]).toMatchObject({ amount: 250, type: 'income', bank_account_id: 'acct-1', source: 'statement_scan' });
+    });
+
+    it('expense on a bank account debits it via apply_transaction_to_account', async () => {
+        insertResolves({ data: { id: 'tx-1' }, error: null });
+        await applyScannedTransactions(USER, [row({ bankAccountId: 'acct-1' })], '£');
+        expect(mockRpc).toHaveBeenCalledWith('apply_transaction_to_account', { p_account_id: 'acct-1', p_amount_minor: 1250 });
+    });
+
+    it('income with no account grows the wallet (negative walletDelta)', async () => {
+        insertResolves({ data: { id: 'tx-1' }, error: null });
+        const result = await applyScannedTransactions(USER, [row({ direction: 'income', amount: 40 })], '£');
+        expect(result).toMatchObject({ inserted: 1, walletDelta: -40 });
+        expect(mockRpc).not.toHaveBeenCalled();
+    });
+
+    it('account RPC failure rolls the insert back and queues the row', async () => {
+        insertResolves({ data: { id: 'tx-9' }, error: null });
+        mockRpc.mockResolvedValue({ error: { code: 'P0001', message: 'Bank account not found' } });
+
+        const result = await applyScannedTransactions(USER, [row({ bankAccountId: 'gone' })], '£');
+
+        expect(result).toMatchObject({ inserted: 0, queued: 1, rejected: 0 });
+        expect(mockDelete).toHaveBeenCalledTimes(1);
+        expect(mockEnqueue.mock.calls[0][0]).toMatchObject({ bank_account_id: 'gone', source: 'statement_scan' });
+    });
+
+    it('a failed rollback still queues the row under the SAME external_id so the flush dedups instead of duplicating', async () => {
+        insertResolves({ data: { id: 'tx-9' }, error: null });
+        mockRpc.mockResolvedValue({ error: { code: 'P0001', message: 'Bank account not found' } });
+        const chain: any = {};
+        chain.eq = jest.fn(() => chain);
+        chain.then = (resolve: (v: unknown) => void) => Promise.resolve({ error: { message: 'rls' } }).then(resolve);
+        mockDelete.mockReturnValue(chain);
+
+        const result = await applyScannedTransactions(USER, [row({ bankAccountId: 'acct-1' })], '£');
+
+        expect(result).toMatchObject({ inserted: 0, queued: 1 });
+        expect(mockEnqueue.mock.calls[0][0].localId).toBe(mockInsert.mock.calls[0][0].external_id);
+    });
+});

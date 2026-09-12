@@ -79,7 +79,9 @@ describe('flushQueue wallet debit', () => {
 
         await flushQueue(sb as never);
 
-        expect(sb.rpc).not.toHaveBeenCalled();
+        // The account is settled via apply_transaction_to_account instead
+        // (see offlineQueueBankSettle.test.ts) — the wallet must not move.
+        expect(sb.rpc).not.toHaveBeenCalledWith('adjust_wallet_balance', expect.anything());
     });
 
     it('credits the wallet for queued income (positive delta)', async () => {

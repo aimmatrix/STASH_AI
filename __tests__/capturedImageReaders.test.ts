@@ -12,6 +12,14 @@ jest.mock('expo-file-system/legacy', () => ({
     EncodingType: { Base64: 'base64' },
 }));
 jest.mock('../lib/supabase', () => ({ supabase: {} }));
+// lib/scanTransactions → lib/offlineQueue pulls in two native modules.
+jest.mock('@react-native-async-storage/async-storage', () => ({
+    getItem: jest.fn(), setItem: jest.fn(), removeItem: jest.fn(),
+}));
+jest.mock('@react-native-community/netinfo', () => ({
+    __esModule: true,
+    default: { addEventListener: jest.fn(), fetch: jest.fn() },
+}));
 jest.mock('../lib/gemini_v2', () => ({ invokeGeminiProxy: jest.fn() }));
 // scanTransactions pulls the analytics chain (posthog → expo-constants →
 // expo-modules-core), which explodes on load under jest. Mock the nearest lib

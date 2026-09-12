@@ -9,7 +9,7 @@ import * as Haptics from 'expo-haptics';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useRouter } from 'expo-router';
 import {
-    ArrowLeft, Camera, Check, CheckCircle2, ChevronDown, Images,
+    ArrowDownLeft, ArrowLeft, Camera, Check, CheckCircle2, ChevronDown, Images,
     ScanLine, ShieldCheck, Sparkles, TriangleAlert, Users, X,
 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -33,6 +33,7 @@ import {
     applyScannedTransactions, MAX_SCAN_SCREENSHOTS, pickTransactionScreenshots, readCapturedScreenshots,
     scanTransactionScreenshots, type ApplyResult, type PickedScreenshot,
 } from '../lib/scanTransactions';
+import { scanResultCopy } from '../lib/scanResultCopy';
 import { fetchReconcileSubscriptions } from '../lib/scanSubscriptionActions';
 import { classifyScannedSubscription } from '../lib/subscriptionReconcile';
 import { ScanSubscriptionReconcile, type ReconcileItem } from '../components/ScanSubscriptionReconcile';
@@ -170,9 +171,7 @@ export default function ScanExpensesScreen() {
     }, []);
 
     const setAllAccounts = useCallback((accountId: string | null) => {
-        setRows((prev) => prev.map((row) => (
-            row.direction === 'expense' ? { ...row, bankAccountId: accountId } : row
-        )));
+        setRows((prev) => prev.map((row) => ({ ...row, bankAccountId: accountId })));
         Haptics.selectionAsync().catch(() => {});
     }, []);
 
@@ -196,15 +195,20 @@ export default function ScanExpensesScreen() {
                 prepared,
                 currencySymbol,
                 currencyCode,
-                merchantsHandled.length ? new Set(merchantsHandled) : undefined,
-                progress,
+                {
+                    skipAdvanceMerchants: merchantsHandled.length ? new Set(merchantsHandled) : undefined,
+                    handledIds: progress,
+                    offline: !isOnline,
+                },
             );
             setResult(applied);
             setHandledMerchants([]);
             setInsertedIds(new Set());
             setStep('done');
             Haptics.notificationAsync(
-                applied.failed > 0 ? Haptics.NotificationFeedbackType.Warning : Haptics.NotificationFeedbackType.Success,
+                applied.failed > 0 || applied.rejected > 0
+                    ? Haptics.NotificationFeedbackType.Warning
+                    : Haptics.NotificationFeedbackType.Success,
             ).catch(() => {});
         } catch (err) {
             setHandledMerchants(merchantsHandled);
@@ -213,7 +217,7 @@ export default function ScanExpensesScreen() {
             const msg = err instanceof Error ? err.message : '';
             Alert.alert('Could not save', msg || 'Something went wrong while saving — nothing may have been logged. Try again.');
         }
-    }, [user, currencySymbol, currencyCode]);
+    }, [user, currencySymbol, currencyCode, isOnline]);
 
     const handleSave = useCallback(async () => {
         if (!user || includedRows.length === 0) return;
@@ -500,17 +504,18 @@ export default function ScanExpensesScreen() {
                                                     <Text style={styles.metaPillText}>{categoryDef?.emoji ?? '📦'} {row.category}</Text>
                                                     <ChevronDown size={12} color={COLORS.textMuted} />
                                                 </Pressable>
-                                                {row.direction === 'expense' && (
-                                                    <Pressable
-                                                        style={styles.metaPill}
-                                                        onPress={() => setPickerRow({ id: row.id, kind: 'account' })}
-                                                        accessibilityRole="button"
-                                                        accessibilityLabel={`${translateUiString('Pay from:')} ${accountLabelFor(row.bankAccountId)}. ${translateUiString('Tap to change')}`}
-                                                    >
-                                                        <Text style={styles.metaPillText} numberOfLines={1}>{accountLabelFor(row.bankAccountId)}</Text>
-                                                        <ChevronDown size={12} color={COLORS.textMuted} />
-                                                    </Pressable>
-                                                )}
+                                                <Pressable
+                                                    style={styles.metaPill}
+                                                    onPress={() => setPickerRow({ id: row.id, kind: 'account' })}
+                                                    accessibilityRole="button"
+                                                    accessibilityLabel={`${translateUiString(row.direction === 'income' ? 'Paid into:' : 'Pay from:')} ${accountLabelFor(row.bankAccountId)}. ${translateUiString('Tap to change')}`}
+                                                >
+                                                    {row.direction === 'income' && (
+                                                        <ArrowDownLeft size={12} color={COLORS.emerald} />
+                                                    )}
+                                                    <Text style={styles.metaPillText} numberOfLines={1}>{accountLabelFor(row.bankAccountId)}</Text>
+                                                    <ChevronDown size={12} color={COLORS.textMuted} />
+                                                </Pressable>
                                                 <Pressable
                                                     style={styles.metaPill}
                                                     onPress={() => setPickerRow({ id: row.id, kind: 'date' })}
@@ -578,22 +583,17 @@ export default function ScanExpensesScreen() {
                     <ScrollView contentContainerStyle={styles.doneContent} showsVerticalScrollIndicator={false}>
                         {/* B3 — chips land, count ticks up, emerald reward + check.
                             Falls back to a static check when nothing inserted. */}
-                        {result.inserted > 0 ? (
-                            <ScanSuccess count={result.inserted} />
+                        {/* Queued rows WILL land (next flush) — they count as added.
+                            Rejected rows are kept but won't sync, so they don't. */}
+                        {result.inserted + result.queued > 0 ? (
+                            <ScanSuccess count={result.inserted + result.queued} />
                         ) : (
                             <>
                                 <CheckCircle2 size={56} color={COLORS.amber} strokeWidth={1.5} />
                                 <Text style={styles.doneTitle}>Nothing added</Text>
                             </>
                         )}
-                        <Text style={styles.doneBody}>
-                            {result.walletDelta > 0
-                                ? `${currencySymbol}${result.walletDelta.toFixed(2)} deducted from your wallet balance.`
-                                : result.walletDelta < 0
-                                    ? `${currencySymbol}${Math.abs(result.walletDelta).toFixed(2)} added to your wallet balance.`
-                                    : 'Account balances updated.'}
-                            {result.failed > 0 ? `\n${result.failed} row${result.failed === 1 ? '' : 's'} couldn’t be saved — you can re-scan or add them manually.` : ''}
-                        </Text>
+                        <Text style={styles.doneBody}>{scanResultCopy(result, currencySymbol)}</Text>
 
                         {/* Split-bill handoff — same prefilled create flow the
                             Add Transaction sheet uses, offered per saved expense. */}

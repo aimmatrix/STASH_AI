@@ -15,10 +15,13 @@ import { bumpLoggingStreak } from './loggingStreak';
 import { redeemPendingReferral } from './referral';
 import { buildKey, invalidate } from './cache/persistentCache';
 import { invokeGeminiProxy } from './gemini_v2';
+import { enqueue, flushQueueSafe, isPermanentFailure, type OfflineTransaction } from './offlineQueue';
 import { flagDuplicates, parseScanResult, duplicateFetchSinceISO, type ScanDirection, type ScannedTransaction } from './scanParsing';
 import { advanceSubscriptionIfMatch } from './subscriptionBilling';
 import { maybeSweepRoundupBatch } from './roundupSweep';
 import { supabase } from './supabase';
+import { STATEMENT_SCAN_SOURCE } from './transactionSource';
+import { isDuplicateTxnInsertError, mintTxnExternalId, txnExternalIdForLocalId } from './txnIdempotency';
 import { getManualWalletBalance } from './wallet';
 
 export const MAX_SCAN_SCREENSHOTS = 6;
@@ -150,7 +153,6 @@ export async function scanTransactionScreenshots(
         return rows;
     }
 }
-
 export interface ApplyRow extends ScannedTransaction {
     /** bank_accounts.id, or null for the manual wallet. */
     bankAccountId: string | null;
@@ -163,91 +165,229 @@ export interface SavedScanRow {
 }
 
 export interface ApplyResult {
+    /** Rows persisted on the server during this call. */
     inserted: number;
+    /**
+     * Rows that never reached the server (device offline, dropped connection,
+     * transient server error) — stored on this device in the offline queue
+     * (lib/offlineQueue.ts) and inserted by the next flush.
+     */
+    queued: number;
+    /**
+     * Rows the server refused outright (CHECK / NOT NULL / FK — a replay is
+     * refused identically). Also stored on this device; the queue parks them
+     * with the reason rather than retrying, and a new app build gives them one
+     * more go. Nothing the user reviewed is dropped.
+     */
+    rejected: number;
+    /** Rows that could not even be stored locally (storage failure). */
     failed: number;
     /** Net amount deducted from the manual wallet (negative = wallet grew). */
     walletDelta: number;
     /** Rows that actually persisted — drives the post-save split-bill offers. */
     savedRows: SavedScanRow[];
+    /** Plain-language reason for the first rejection, for the result screen. */
+    lastError: string | null;
 }
 
-/**
- * Persist the reviewed rows. Mirrors TransactionBottomSheet per row:
- *   1. insert into transactions (type set explicitly — the balance trigger
- *      keys off `type`, not the sign of amount)
- *   2. expenses on a bank account → apply_transaction_to_account RPC
- *      (rolls the insert back if the RPC fails)
- *   3. wallet rows → one aggregate manual_wallet_balance update at the end
- * Income rows always settle against the wallet (the account RPC only debits).
- */
-export async function applyScannedTransactions(
-    userId: string,
-    rows: ApplyRow[],
-    currencySymbol: string,
-    currencyCode = 'GBP',
+export interface ApplyOptions {
     /**
      * Lowercased merchant names already reconciled in the post-scan subscription
      * flow (added / date-fixed). Their subscriptions were set with the scanned
      * charge as the current period, so the fire-and-forget auto-advance below
      * must skip them or it would push next_billing_date a cycle too far.
      */
-    skipAdvanceMerchants?: Set<string>,
-    /** Row ids already persisted — only the remainder are inserted on retry.
-     * Keyed by stable row id (NOT position): the row list can be re-filtered
-     * between a partial failure and the retry. */
-    insertedIds?: Set<string>,
+    skipAdvanceMerchants?: Set<string>;
+    /** Row ids already persisted or queued — only the remainder are written on
+     * retry. Keyed by stable row id (NOT position): the row list can be
+     * re-filtered between a partial failure and the retry. */
+    handledIds?: Set<string>;
+    /** Device is offline: skip the network entirely and queue every row. */
+    offline?: boolean;
+}
+
+interface RowFailure {
+    message: string;
+    code: string;
+}
+
+function describeError(err: unknown): RowFailure {
+    const e = err as { message?: unknown; code?: unknown; details?: unknown } | null;
+    const message = typeof e?.message === 'string' && e.message
+        ? e.message
+        : err instanceof Error ? err.message : String(err ?? 'Unknown error');
+    const code = typeof e?.code === 'string' ? e.code : '';
+    return { message, code };
+}
+
+/**
+ * Plain-language reason for a server rejection. The raw PostgREST text
+ * ("new row for relation … violates check constraint …") stays in the
+ * console; users get the category. Transport messages are readable as-is.
+ */
+export function describeRejection(failure: RowFailure): string {
+    switch (failure.code) {
+        case '23514': return 'the server did not accept the row format';
+        case '23502': return 'a required field was missing';
+        case '23503': return 'the account it was assigned to no longer exists';
+        case '42501': return 'permission denied';
+        default: return failure.message;
+    }
+}
+
+/**
+ * Persist the reviewed rows. Mirrors TransactionBottomSheet per row:
+ *   1. insert into transactions (type set explicitly — the balance trigger
+ *      keys off `type`, not the sign of amount)
+ *   2. rows on a bank account → apply_transaction_to_account (expense) or
+ *      add_income_to_account (income) RPC; the insert is rolled back if the
+ *      RPC fails
+ *   3. wallet rows → one aggregate manual_wallet_balance update at the end
+ *
+ * A row that fails at any step (server rejection, dropped connection, device
+ * offline) is written to the offline queue instead of being dropped — the
+ * next flush inserts it with the same source/account/date. Rows written to
+ * the queue are added to `handledIds` like inserted ones so a retry from the
+ * screen never double-queues.
+ */
+export async function applyScannedTransactions(
+    userId: string,
+    rows: ApplyRow[],
+    currencySymbol: string,
+    currencyCode = 'GBP',
+    options: ApplyOptions = {},
 ): Promise<ApplyResult> {
+    const { skipAdvanceMerchants, handledIds, offline } = options;
     let inserted = 0;
+    let queued = 0;
+    let rejected = 0;
     let failed = 0;
     let walletDelta = 0;
-    const insertedMerchants = new Set<string>();
+    let lastError: string | null = null;
     const savedRows: SavedScanRow[] = [];
     const advancedRows: { merchant: string; dateISO: string }[] = [];
     // Expense rows that persisted — fed to the round-up sweep below.
     const sweptExpenses: { amount: number; category: string }[] = [];
 
-    for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
-        const row = rows[rowIndex];
-        if (insertedIds?.has(row.id)) continue;
+    // One idempotency key per row, minted BEFORE the first network attempt and
+    // reused by the offline-queue fallback (lib/txnIdempotency.ts contract): if
+    // the live insert landed but the response was lost, the flush's insert hits
+    // the (user_id, external_id) unique index instead of duplicating the row.
+    const queueRow = async (row: ApplyRow, localId: string, failure: RowFailure | null): Promise<void> => {
+        const isExpense = row.direction === 'expense';
+        const createdAt = new Date(`${row.dateISO}T12:00:00`).toISOString();
+        const txn: OfflineTransaction = {
+            localId,
+            user_id: userId,
+            amount: isExpense ? -row.amount : row.amount,
+            merchant: row.merchant,
+            category: row.category,
+            type: row.direction,
+            created_at: createdAt,
+            queued_at: new Date().toISOString(),
+            source: STATEMENT_SCAN_SOURCE,
+            ...(row.bankAccountId ? { bank_account_id: row.bankAccountId } : {}),
+            ...(failure ? { lastError: failure.message } : {}),
+        };
+        const permanent = failure ? isPermanentFailure(failure) : false;
+        try {
+            await enqueue(txn);
+            if (permanent) rejected += 1; else queued += 1;
+            handledIds?.add(row.id);
+        } catch (e) {
+            failed += 1;
+            if (__DEV__) console.warn('[scan] could not queue row locally:', e);
+        }
+        if (failure) {
+            if (__DEV__) console.warn('[scan] row not saved:', failure.code, failure.message);
+            if (permanent && !lastError) lastError = describeRejection(failure);
+        }
+    };
+
+    for (const row of rows) {
+        if (handledIds?.has(row.id)) continue;
+        const localId = mintTxnExternalId();
+        if (offline) {
+            await queueRow(row, localId, null);
+            continue;
+        }
         const isExpense = row.direction === 'expense';
         const signedAmount = isExpense ? -row.amount : row.amount;
         // Use midday local time so the row sorts inside the right day
         // regardless of timezone.
         const createdAt = new Date(`${row.dateISO}T12:00:00`).toISOString();
-        const accountId = isExpense ? row.bankAccountId : null;
+        const accountId = row.bankAccountId;
 
-        const { data: insertedRow, error } = await supabase
-            .from('transactions')
-            .insert({
-                user_id: userId,
-                amount: signedAmount,
-                merchant: row.merchant,
-                category: row.category,
-                type: row.direction,
-                created_at: createdAt,
-                // Tags the row as a scanned statement line. Balance and points
-                // triggers treat it exactly like a manual row (only
-                // 'statement_import' is skipped); the giveaway "import a
-                // statement" quest counts it (giveaway_quests_sync).
-                source: 'statement_scan',
-                ...(accountId ? { bank_account_id: accountId } : {}),
-            })
-            .select('id')
-            .single();
-
-        if (error || !insertedRow) {
-            failed += 1;
+        let insertedId: string | null = null;
+        try {
+            const { data: insertedRow, error } = await supabase
+                .from('transactions')
+                .insert({
+                    user_id: userId,
+                    amount: signedAmount,
+                    merchant: row.merchant,
+                    category: row.category,
+                    type: row.direction,
+                    created_at: createdAt,
+                    // Tags the row as a scanned statement line. Balance and points
+                    // triggers treat it exactly like a manual row (only
+                    // 'statement_import' is skipped); the giveaway "import a
+                    // statement" quest counts it (giveaway_quests_sync).
+                    source: STATEMENT_SCAN_SOURCE,
+                    external_id: txnExternalIdForLocalId(localId),
+                    ...(accountId ? { bank_account_id: accountId } : {}),
+                })
+                .select('id')
+                .single();
+            if (error && isDuplicateTxnInsertError(error, { sentExternalId: true })) {
+                // Already on the server from an earlier attempt of this same
+                // row. Whether its balance was settled is unknowable here, so
+                // hand it to the queue: the flush's dedup path settles it
+                // exactly once (`settled` flag) and dequeues.
+                await queueRow(row, localId, null);
+                continue;
+            }
+            if (error || !insertedRow) {
+                await queueRow(row, localId, describeError(error ?? new Error('Insert returned no row')));
+                continue;
+            }
+            insertedId = insertedRow.id as string;
+        } catch (err) {
+            // Transport-level (fetch failure, timeout) — never a verdict on the
+            // row. The insert MAY have landed: same external_id on the queued
+            // copy means the flush cannot duplicate it.
+            await queueRow(row, localId, describeError(err));
             continue;
         }
 
         if (accountId) {
-            const { error: accountError } = await supabase.rpc('apply_transaction_to_account', {
-                p_account_id: accountId,
-                p_amount_minor: Math.round(row.amount * 100),
-            });
-            if (accountError) {
-                await supabase.from('transactions').delete().eq('id', insertedRow.id).eq('user_id', userId);
-                failed += 1;
+            // Expenses debit the account, income credits it — same two RPCs the
+            // transaction editor uses (lib/transactionEdit.ts).
+            const rpc = isExpense ? 'apply_transaction_to_account' : 'add_income_to_account';
+            let accountFailure: RowFailure | null = null;
+            try {
+                const { error: accountError } = await supabase.rpc(rpc, {
+                    p_account_id: accountId,
+                    p_amount_minor: Math.round(row.amount * 100),
+                });
+                if (accountError) accountFailure = describeError(accountError);
+            } catch (err) {
+                accountFailure = describeError(err);
+            }
+            if (accountFailure) {
+                // Roll the insert back so activity and the account balance never
+                // disagree, then keep the row locally for the next flush. If the
+                // rollback itself fails the row is still on the server: the
+                // queued copy shares its external_id, so the flush lands on the
+                // 23505 dedup path and settles the account there instead.
+                try {
+                    const { error: rollbackError } = await supabase
+                        .from('transactions').delete().eq('id', insertedId).eq('user_id', userId);
+                    if (rollbackError && __DEV__) console.warn('[scan] rollback failed:', rollbackError.message);
+                } catch (e) {
+                    if (__DEV__) console.warn('[scan] rollback failed:', e);
+                }
+                await queueRow(row, localId, accountFailure);
                 continue;
             }
         } else {
@@ -255,8 +395,7 @@ export async function applyScannedTransactions(
         }
 
         inserted += 1;
-        insertedIds?.add(row.id);
-        insertedMerchants.add(row.merchant);
+        handledIds?.add(row.id);
         savedRows.push({ merchant: row.merchant, amount: row.amount, direction: row.direction });
         advancedRows.push({ merchant: row.merchant, dateISO: row.dateISO });
         if (isExpense) sweptExpenses.push({ amount: row.amount, category: row.category });
@@ -297,5 +436,14 @@ export async function applyScannedTransactions(
         }
     }
 
-    return { inserted, failed, walletDelta, savedRows };
+    if (queued + rejected > 0 && !offline) {
+        // Auto-sync only fires on a connectivity change, so a row queued while
+        // online would otherwise wait for the next reconnect. Kick a flush now;
+        // a permanently rejected row is parked by it with its reason (rather
+        // than sitting in the active queue as "pending" until the next
+        // reconnect re-parks it anyway).
+        void flushQueueSafe(supabase).catch(() => {});
+    }
+
+    return { inserted, queued, rejected, failed, walletDelta, savedRows, lastError };
 }

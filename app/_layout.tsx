@@ -59,7 +59,8 @@ import { RegionProvider } from '../context/RegionProvider';
 import { GoalsProvider } from '../hooks/useGoals';
 import { startShakeDetector, stopShakeDetector, onShake } from '../lib/shakeDetector';
 import { getShakeEnabled, onShakeEnabledChange } from '../lib/shakePrefs';
-import { startAutoSync } from '../lib/offlineQueue';
+import { restoreDeadLetterOnNewBuild, startAutoSync } from '../lib/offlineQueue';
+import { currentAppVersion } from '../lib/whatsNew';
 import { maybeRequestReview, openReviewFlow } from '../lib/reviewPrompt';
 import { redeemPendingReferral, captureReferralFromDeepLink } from '../lib/referral';
 import { syncProfileTimezone } from '../lib/timezoneSync';
@@ -698,12 +699,26 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
   // keep this callback for dev visibility (synced/failed).
   useEffect(() => {
     if (!user) return;
-    const stopSync = startAutoSync(supabase, (synced, failed) => {
-      if (__DEV__) {
-        console.log(`[OfflineSync] synced=${synced} failed=${failed ?? 0}`);
-      }
-    });
-    return () => stopSync();
+    let stopSync: (() => void) | null = null;
+    let cancelled = false;
+    // Rows the server rejected on an older build get one clean retry on a new
+    // one — the fix for a rejected payload is always a migration + a build.
+    // Awaited BEFORE auto-sync subscribes: NetInfo fires its listener with the
+    // current state immediately, and the restore must not overlap that flush.
+    restoreDeadLetterOnNewBuild(currentAppVersion())
+      .catch(() => 0)
+      .then(() => {
+        if (cancelled) return;
+        stopSync = startAutoSync(supabase, (synced, failed) => {
+          if (__DEV__) {
+            console.log(`[OfflineSync] synced=${synced} failed=${failed ?? 0}`);
+          }
+        });
+      });
+    return () => {
+      cancelled = true;
+      stopSync?.();
+    };
   }, [user]);
 
   // Keep profiles.timezone in step with the device, once per signed-in launch.

@@ -9,6 +9,18 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    // Scanner result copy + income account pill — 2026-09-12
+    "Paid into:": "تم الإيداع في:",
+    "{amount} deducted from your wallet balance.": "تم خصم {amount} من رصيد محفظتك.",
+    "{amount} added to your wallet balance.": "تم إضافة {amount} إلى رصيد محفظتك.",
+    "1 row is saved on this device and will sync when you’re back online.": "تم حفظ صف واحد على هذا الجهاز وسيتم المزامنة عند الاتصال بالإنترنت.",
+    "{count} rows are saved on this device and will sync when you’re back online.": "تم حفظ {count} صف على هذا الجهاز وسيتم المزامنة عند الاتصال بالإنترنت.",
+    "1 row was rejected by the server and is kept on this device.": "تم رفض صف واحد من قبل الخادم وتم الاحتفاظ به على هذا الجهاز.",
+    "{count} rows were rejected by the server and are kept on this device.": "تم رفض {count} صف من قبل الخادم وتم الاحتفاظ بهم على هذا الجهاز.",
+    "Reason: {reason}": "السبب: {reason}",
+    "1 row couldn’t be saved — re-scan or add it manually.": "تعذّر حفظ صف واحد — أعد المسح أو أضفه يدويًا.",
+    "{count} rows couldn’t be saved — re-scan or add them manually.": "تعذّر حفظ {count} صف — أعد المسح أو أضفهم يدويًا.",
+    "Nothing new to add.": "لا شيء جديد للإضافة.",
     // Mirror IOU confirm — 2026-09-11
     "Record this IOU?": "هل تريد تسجيل هذا الدين؟",
     "{name} will see this in their Stash account and can confirm when you pay. Only they can remove it.": "سيرى {name} هذا في حساب Stash الخاص به ويمكنه التأكيد عند الدفع. هو وحده من يستطيع إزالته.",
@@ -3096,6 +3108,18 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · خلال {days} يومًا",
   },
   "de": {
+    // Scanner result copy + income account pill — 2026-09-12
+    "Paid into:": "Eingezahlt auf:",
+    "{amount} deducted from your wallet balance.": "{amount} von deinem Kontostand abgezogen.",
+    "{amount} added to your wallet balance.": "{amount} zu deinem Kontostand hinzugefügt.",
+    "1 row is saved on this device and will sync when you’re back online.": "1 Eintrag wurde auf diesem Gerät gespeichert und wird synchronisiert, sobald du wieder online bist.",
+    "{count} rows are saved on this device and will sync when you’re back online.": "{count} Einträge wurden auf diesem Gerät gespeichert und werden synchronisiert, sobald du wieder online bist.",
+    "1 row was rejected by the server and is kept on this device.": "1 Eintrag wurde vom Server abgelehnt und bleibt auf diesem Gerät.",
+    "{count} rows were rejected by the server and are kept on this device.": "{count} Einträge wurden vom Server abgelehnt und bleiben auf diesem Gerät.",
+    "Reason: {reason}": "Grund: {reason}",
+    "1 row couldn’t be saved — re-scan or add it manually.": "1 Eintrag konnte nicht gespeichert werden — erneut scannen oder manuell hinzufügen.",
+    "{count} rows couldn’t be saved — re-scan or add them manually.": "{count} Einträge konnten nicht gespeichert werden — erneut scannen oder manuell hinzufügen.",
+    "Nothing new to add.": "Nichts Neues hinzuzufügen.",
     // Mirror IOU confirm — 2026-09-11
     "Record this IOU?": "Diese IOU festhalten?",
     "{name} will see this in their Stash account and can confirm when you pay. Only they can remove it.": "{name} sieht das in seinem Stash-Konto und kann bestätigen, sobald du zahlst. Nur er/sie kann es entfernen.",
@@ -6188,6 +6212,18 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · in {days} Tagen",
   },
   "fr": {
+    // Scanner result copy + income account pill — 2026-09-12
+    "Paid into:": "Payé sur :",
+    "{amount} deducted from your wallet balance.": "{amount} déduit de votre solde de portefeuille.",
+    "{amount} added to your wallet balance.": "{amount} ajouté à votre solde de portefeuille.",
+    "1 row is saved on this device and will sync when you’re back online.": "1 ligne est enregistrée sur cet appareil et sera synchronisée quand vous serez de retour en ligne.",
+    "{count} rows are saved on this device and will sync when you’re back online.": "{count} lignes sont enregistrées sur cet appareil et seront synchronisées quand vous serez de retour en ligne.",
+    "1 row was rejected by the server and is kept on this device.": "1 ligne a été rejetée par le serveur et est conservée sur cet appareil.",
+    "{count} rows were rejected by the server and are kept on this device.": "{count} lignes ont été rejetées par le serveur et sont conservées sur cet appareil.",
+    "Reason: {reason}": "Raison : {reason}",
+    "1 row couldn’t be saved — re-scan or add it manually.": "1 ligne n'a pas pu être enregistrée — rescannez ou ajoutez-la manuellement.",
+    "{count} rows couldn’t be saved — re-scan or add them manually.": "{count} lignes n'ont pas pu être enregistrées — rescannez ou ajoutez-les manuellement.",
+    "Nothing new to add.": "Rien de nouveau à ajouter.",
     // Mirror IOU confirm — 2026-09-11
     "Record this IOU?": "Enregistrer cette reconnaissance de dette ?",
     "{name} will see this in their Stash account and can confirm when you pay. Only they can remove it.": "{name} la verra dans son compte Stash et pourra confirmer quand vous paierez. Seule cette personne peut la supprimer.",
@@ -9281,6 +9317,18 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · dans {days} jours",
   },
   "es": {
+    // Scanner result copy + income account pill — 2026-09-12
+    "Paid into:": "Pagado a:",
+    "{amount} deducted from your wallet balance.": "{amount} deducido de tu saldo de cartera.",
+    "{amount} added to your wallet balance.": "{amount} añadido a tu saldo de cartera.",
+    "1 row is saved on this device and will sync when you’re back online.": "1 fila se guardó en este dispositivo y se sincronizará cuando vuelvas a estar en línea.",
+    "{count} rows are saved on this device and will sync when you’re back online.": "{count} filas se guardaron en este dispositivo y se sincronizarán cuando vuelvas a estar en línea.",
+    "1 row was rejected by the server and is kept on this device.": "1 fila fue rechazada por el servidor y se mantiene en este dispositivo.",
+    "{count} rows were rejected by the server and are kept on this device.": "{count} filas fueron rechazadas por el servidor y se mantienen en este dispositivo.",
+    "Reason: {reason}": "Motivo: {reason}",
+    "1 row couldn’t be saved — re-scan or add it manually.": "1 fila no se pudo guardar — rescaneá o añadila manualmente.",
+    "{count} rows couldn’t be saved — re-scan or add them manually.": "{count} filas no se pudieron guardar — rescaneá o añadelas manualmente.",
+    "Nothing new to add.": "Nada nuevo que añadir.",
     // Mirror IOU confirm — 2026-09-11
     "Record this IOU?": "¿Registrar este pagaré?",
     "{name} will see this in their Stash account and can confirm when you pay. Only they can remove it.": "{name} lo verá en su cuenta de Stash y podrá confirmarlo cuando pagues. Solo esa persona puede eliminarlo.",
@@ -12374,6 +12422,18 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · en {days} días",
   },
   "it": {
+    // Scanner result copy + income account pill — 2026-09-12
+    "Paid into:": "Pagato su:",
+    "{amount} deducted from your wallet balance.": "{amount} detratto dal saldo del portafoglio.",
+    "{amount} added to your wallet balance.": "{amount} aggiunto al saldo del portafoglio.",
+    "1 row is saved on this device and will sync when you’re back online.": "1 riga è stata salvata su questo dispositivo e verrà sincronizzata quando sei di nuovo in linea.",
+    "{count} rows are saved on this device and will sync when you’re back online.": "{count} righe sono state salvate su questo dispositivo e verranno sincronizzate quando sei di nuovo in linea.",
+    "1 row was rejected by the server and is kept on this device.": "1 riga è stata rifiutata dal server e conservata su questo dispositivo.",
+    "{count} rows were rejected by the server and are kept on this device.": "{count} righe sono state rifiutate dal server e conservate su questo dispositivo.",
+    "Reason: {reason}": "Motivo: {reason}",
+    "1 row couldn’t be saved — re-scan or add it manually.": "1 riga non poteva essere salvata — ripeti la scansione o aggiungila manualmente.",
+    "{count} rows couldn’t be saved — re-scan or add them manually.": "{count} righe non potevano essere salvate — ripeti la scansione o aggiungile manualmente.",
+    "Nothing new to add.": "Nulla di nuovo da aggiungere.",
     // Mirror IOU confirm — 2026-09-11
     "Record this IOU?": "Registrare questo debito?",
     "{name} will see this in their Stash account and can confirm when you pay. Only they can remove it.": "{name} lo vedrà nel suo account Stash e potrà confermare quando paghi. Solo questa persona può rimuoverlo.",
@@ -15466,6 +15526,18 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · tra {days} giorni",
   },
   "nl": {
+    // Scanner result copy + income account pill — 2026-09-12
+    "Paid into:": "Betaald naar:",
+    "{amount} deducted from your wallet balance.": "{amount} afgetrokken van je rekeningsaldo.",
+    "{amount} added to your wallet balance.": "{amount} aan je rekeningsaldo toegevoegd.",
+    "1 row is saved on this device and will sync when you’re back online.": "1 rij is op dit apparaat opgeslagen en wordt gesynchroniseerd wanneer je weer online bent.",
+    "{count} rows are saved on this device and will sync when you’re back online.": "{count} rijen zijn op dit apparaat opgeslagen en worden gesynchroniseerd wanneer je weer online bent.",
+    "1 row was rejected by the server and is kept on this device.": "1 rij is door de server afgewezen en blijft op dit apparaat.",
+    "{count} rows were rejected by the server and are kept on this device.": "{count} rijen zijn door de server afgewezen en blijven op dit apparaat.",
+    "Reason: {reason}": "Reden: {reason}",
+    "1 row couldn’t be saved — re-scan or add it manually.": "1 rij kon niet worden opgeslagen — scan opnieuw of voeg deze handmatig toe.",
+    "{count} rows couldn’t be saved — re-scan or add them manually.": "{count} rijen konden niet worden opgeslagen — scan opnieuw of voeg deze handmatig toe.",
+    "Nothing new to add.": "Niets nieuws toe te voegen.",
     // Mirror IOU confirm — 2026-09-11
     "Record this IOU?": "Deze schuld vastleggen?",
     "{name} will see this in their Stash account and can confirm when you pay. Only they can remove it.": "{name} ziet dit in zijn of haar Stash-account en kan bevestigen zodra je betaalt. Alleen die persoon kan het verwijderen.",
@@ -18559,6 +18631,18 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · over {days} dagen",
   },
   "tr": {
+    // Scanner result copy + income account pill — 2026-09-12
+    "Paid into:": "Ödendi:",
+    "{amount} deducted from your wallet balance.": "Cüzdan bakiyenizden {amount} kesildi.",
+    "{amount} added to your wallet balance.": "Cüzdan bakiyenize {amount} eklendi.",
+    "1 row is saved on this device and will sync when you’re back online.": "1 satır bu cihaza kaydedildi ve tekrar çevrimiçi olduğunuzda senkronize edilecek.",
+    "{count} rows are saved on this device and will sync when you’re back online.": "{count} satır bu cihaza kaydedildi ve tekrar çevrimiçi olduğunuzda senkronize edilecek.",
+    "1 row was rejected by the server and is kept on this device.": "1 satır sunucu tarafından reddedildi ve bu cihazda tutuldu.",
+    "{count} rows were rejected by the server and are kept on this device.": "{count} satır sunucu tarafından reddedildi ve bu cihazda tutuldu.",
+    "Reason: {reason}": "Neden: {reason}",
+    "1 row couldn’t be saved — re-scan or add it manually.": "1 satır kaydedilemedi — yeniden tarayın veya manuel olarak ekleyin.",
+    "{count} rows couldn’t be saved — re-scan or add them manually.": "{count} satır kaydedilemedi — yeniden tarayın veya manuel olarak ekleyin.",
+    "Nothing new to add.": "Eklenecek yeni bir şey yok.",
     // Mirror IOU confirm — 2026-09-11
     "Record this IOU?": "Bu borç kaydedilsin mi?",
     "{name} will see this in their Stash account and can confirm when you pay. Only they can remove it.": "{name} bunu Stash hesabında görecek ve sen ödeyince onaylayabilecek. Yalnızca o kaldırabilir.",

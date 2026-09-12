@@ -19,6 +19,7 @@ import {
     type OfflineSyncResult,
 } from './offlineEvents';
 import { maybeSweepRoundup } from './roundupSweep';
+import type { TransactionSource } from './transactionSource';
 import { isDuplicateTxnInsertError, txnExternalIdForLocalId } from './txnIdempotency';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -48,6 +49,18 @@ export interface OfflineTransaction {
      * otherwise the balance delta would be applied a second time.
      */
     skipWalletAdjust?: boolean;
+    /**
+     * transactions.source for the row. Absent = 'manual' (the column default).
+     * The screenshot scanner queues rows it could not persist with
+     * 'statement_scan' so the flushed row is tagged exactly as a live save.
+     */
+    source?: TransactionSource;
+    /**
+     * True once a bank-account row's balance RPC has succeeded during a flush.
+     * Persisted BEFORE the row leaves the queue so a retry after a crash (or a
+     * lost response → 23505 dedup) never moves the account a second time.
+     */
+    settled?: boolean;
     /** Failed flush attempts so far. Absent/0 on a freshly enqueued row. */
     attempts?: number;
     /** ISO timestamp of the last attempt — drives the retry backoff. */
@@ -89,6 +102,9 @@ const BASE_BACKOFF_MS = 30 * 1000;
 
 /** Ceiling on the backoff — a stuck row is re-checked at most twice an hour. */
 const MAX_BACKOFF_MS = 30 * 60 * 1000;
+
+/** True while a flush owns the queue (flushQueue via startAutoSync / flushQueueSafe). */
+let syncInProgress = false;
 
 // ─── Queue Operations ────────────────────────────────────────────────────────
 
@@ -199,6 +215,36 @@ export async function restoreDeadLetter(): Promise<number> {
     return parked.length;
 }
 
+const DEAD_LETTER_BUILD_KEY = '@stashai_offline_dead_letter_build';
+
+/**
+ * Give parked rows one clean retry the first time a NEW app build runs.
+ *
+ * Every parked row so far has been the app sending something the database
+ * rejected (a type or source the CHECK constraint didn't allow yet). The fix
+ * for that is always a migration plus a client build — so the moment a new
+ * build starts is exactly when a retry stands a chance. Once per build, never
+ * on plain relaunches: a row that fails again is parked again by the flush.
+ * Returns the number of rows restored (0 when the build is unchanged or the
+ * dead letter is empty).
+ */
+export async function restoreDeadLetterOnNewBuild(buildId: string): Promise<number> {
+    if (!buildId) return 0;
+    // restoreDeadLetter is a read-modify-write on the queue; never overlap a
+    // flush (it would resurrect rows the flush just dequeued). Callers run
+    // this BEFORE startAutoSync; this guard covers a flush kicked elsewhere.
+    if (syncInProgress) return 0;
+    let seen: string | null = null;
+    try {
+        seen = await AsyncStorage.getItem(DEAD_LETTER_BUILD_KEY);
+    } catch {
+        return 0;
+    }
+    if (seen === buildId) return 0;
+    await AsyncStorage.setItem(DEAD_LETTER_BUILD_KEY, buildId);
+    return restoreDeadLetter();
+}
+
 /** Drop the dead letter. Destructive — only for an explicit user action. */
 export async function clearDeadLetter(): Promise<void> {
     await AsyncStorage.removeItem(DEAD_LETTER_KEY);
@@ -248,6 +294,13 @@ export function isDueForRetry(txn: OfflineTransaction, now: number): boolean {
     return now - last >= nextRetryDelayMs(attempts);
 }
 
+/** Persist that a queued bank row's balance RPC has run (see `settled`). */
+async function markSettled(localId: string): Promise<void> {
+    const queue = await getQueue();
+    const next = queue.map(t => (t.localId === localId ? { ...t, settled: true } : t));
+    await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(next));
+}
+
 /** Persist an attempt against a still-retryable row. */
 async function recordAttempt(
     localId: string,
@@ -261,6 +314,42 @@ async function recordAttempt(
             : t,
     );
     await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(next));
+}
+
+/**
+ * Move a queued row's amount on its bank account, mirroring what the live save
+ * path does right after the insert: expenses debit via
+ * apply_transaction_to_account, income credits via add_income_to_account.
+ * Transfers move nothing (both legs are handled by the app). Returns the RPC
+ * error so the caller can keep the row queued (the insert is already on the
+ * server; the retry lands on the 23505 dedup path and settles then). Marks the
+ * row `settled` on success so no later pass moves the account again.
+ */
+async function settleBankAccount(
+    supabase: any,
+    txn: OfflineTransaction,
+    type: 'income' | 'expense' | 'transfer',
+    where: string,
+): Promise<{ code?: string; message: string } | null> {
+    if (!txn.bank_account_id || type === 'transfer' || txn.settled) return null;
+    const amountMinor = Math.round(Math.abs(Number(txn.amount)) * 100);
+    if (!(amountMinor > 0)) return null;
+    const rpc = type === 'expense' ? 'apply_transaction_to_account' : 'add_income_to_account';
+    let error: { code?: string; message?: string } | null = null;
+    try {
+        ({ error } = await supabase.rpc(rpc, {
+            p_account_id: txn.bank_account_id,
+            p_amount_minor: amountMinor,
+        }));
+    } catch (err) {
+        error = { message: err instanceof Error ? err.message : String(err) };
+    }
+    if (error) {
+        console.warn(`[OfflineQueue] ${rpc} failed (${where}):`, txn.localId, error.message);
+        return { code: error.code, message: error.message ?? `${rpc} failed` };
+    }
+    await markSettled(txn.localId);
+    return null;
 }
 
 // ─── Sync Engine ─────────────────────────────────────────────────────────────
@@ -371,6 +460,7 @@ export async function flushQueue(
             };
             if (txn.bank_account_id) insertPayload.bank_account_id = txn.bank_account_id;
             if (txn.description) insertPayload.description = txn.description;
+            if (txn.source) insertPayload.source = txn.source;
 
             const { error } = await supabase.from('transactions').insert(insertPayload);
 
@@ -402,6 +492,14 @@ export async function flushQueue(
                     if (walletError) {
                         console.warn('[OfflineQueue] Wallet debit failed on dedup path:', txn.localId, walletError.message);
                     }
+                } else if (txn.bank_account_id && !txn.skipWalletAdjust) {
+                    // Card rows: `settled` says whether a prior pass already
+                    // moved the account, so this cannot double-debit/credit.
+                    const settleError = await settleBankAccount(supabase, txn, derivedType, 'dedup path');
+                    if (settleError) {
+                        await handleFailure(txn, settleError.message, isPermanentFailure(settleError));
+                        continue;
+                    }
                 }
                 //
                 // Must be checked before handleFailure: isPermanentFailure()
@@ -412,11 +510,10 @@ export async function flushQueue(
             } else if (error) {
                 await handleFailure(txn, error.message, isPermanentFailure(error));
             } else {
-                // Wallet-funded rows (no bank account — the only kind that can be
-                // queued offline) must debit/credit the manual wallet balance:
-                // the insert alone never moves it. Atomic delta by the signed
-                // amount (expense is negative → lowers the wallet). Bank-account
-                // rows keep their balance on the account and are skipped here.
+                // Wallet-funded rows (no bank account) must debit/credit the
+                // manual wallet balance: the insert alone never moves it. Atomic
+                // delta by the signed amount (expense is negative → lowers the
+                // wallet).
                 if (!txn.bank_account_id && !txn.skipWalletAdjust) {
                     const { error: walletError } = await supabase.rpc('adjust_wallet_balance', {
                         p_user_id: txn.user_id,
@@ -424,6 +521,18 @@ export async function flushQueue(
                     });
                     if (walletError) {
                         console.warn('[OfflineQueue] Wallet debit failed for:', txn.localId, walletError.message);
+                    }
+                } else if (txn.bank_account_id && !txn.skipWalletAdjust) {
+                    // Card / account rows: the insert alone never moves
+                    // bank_accounts.balance_minor either — the live save path
+                    // (TransactionBottomSheet, scanner) follows the insert with
+                    // the account RPC, so the flush must too. On failure the
+                    // row stays queued: the next attempt hits 23505 (row is on
+                    // the server) and settles on the dedup path above.
+                    const settleError = await settleBankAccount(supabase, txn, derivedType, 'flush');
+                    if (settleError) {
+                        await handleFailure(txn, settleError.message, isPermanentFailure(settleError));
+                        continue;
                     }
                 }
                 await dequeue(txn.localId, { silent: true });
@@ -459,7 +568,6 @@ export async function flushQueue(
 // ─── Auto-Sync Listener ─────────────────────────────────────────────────────
 
 let unsubscribeNetInfo: (() => void) | null = null;
-let syncInProgress = false;
 
 export type AutoSyncCallback =
     | ((synced: number) => void)
