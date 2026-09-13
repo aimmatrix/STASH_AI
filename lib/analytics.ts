@@ -132,7 +132,7 @@ export function screen(
  * Which Pro product the user bought. 'student_annual' is the discounted annual;
  * 'lifetime' is the one-time non-consumable, which never renews.
  */
-export type ProPlan = 'monthly' | 'annual' | 'student_annual' | 'lifetime';
+export type ProPlan = 'monthly' | 'annual' | 'student_monthly' | 'student_annual' | 'lifetime';
 
 export const Analytics = {
   // Auth
