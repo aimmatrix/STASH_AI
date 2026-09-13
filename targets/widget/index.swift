@@ -50,7 +50,7 @@ private let SNAPSHOT_STALE_HOURS: Double = 48
 private let REVEAL_KEY = "widget_reveal_until_v1"
 /// JS grants 10s; anything longer is a skewed clock, and a skewed clock must
 /// never leave money on the Home Screen. Clamp, don't trust.
-private let REVEAL_MAX_SECONDS: Double = 60
+private let REVEAL_MAX_SECONDS: Double = 10
 
 // MARK: - Palette (mirrors components/BalanceHeader.tsx)
 
@@ -155,7 +155,7 @@ struct WidgetSnapshot {
     var labelTapToReveal = "Tap to reveal"
     /// "Private widgets" preference (lib/widgetPrivacy.ts): mask the money
     /// metrics unless the entry sits inside a reveal window.
-    var privateMode = false
+    var privateMode = true
     /// User-picked hero colour as 0xRRGGBB; 0 = default emerald.
     var accent: UInt32 = 0
     /// Per-account pages (empty when no bank is linked). "total" is the
@@ -218,7 +218,7 @@ struct WidgetSnapshot {
             labelTapToReveal: t("labelTapToReveal", "Tap to reveal"),
             // JSON true/false decodes as NSNumber; a pre-upgrade snapshot has
             // no key at all → not private.
-            privateMode: (dict["privateMode"] as? NSNumber)?.boolValue ?? false,
+            privateMode: (dict["privateMode"] as? NSNumber)?.boolValue ?? true,
             accent: hex(s("accentColor")),
             accounts: ((dict["accounts"] as? [[String: Any]]) ?? []).compactMap { a in
                 guard let id = a["id"] as? String, let label = a["label"] as? String else { return nil }

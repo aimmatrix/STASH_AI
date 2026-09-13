@@ -8,7 +8,6 @@
 //
 // Revealing is authentication-gated and TIME-BOXED. A reveal window is granted
 // for WIDGET_REVEAL_SECONDS whenever the user proves it's them:
-//   • BiometricVault unlocks the app (Face ID / Touch ID / passcode fallback), or
 //   • they tap a masked widget → stashai://widget-reveal → Face ID → back home.
 // The window is a single epoch-seconds value under WIDGET_REVEAL_KEY in the
 // App Group; the Swift side (targets/widget/index.swift) builds a two-entry
@@ -23,6 +22,7 @@
 //
 // This module must not import lib/widgetSnapshot (it is imported BY it).
 
+import { clearOwnerAuthentication } from './ownerAuthentication';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import { ExtensionStorage } from '@bacons/apple-targets';
@@ -41,14 +41,15 @@ export const WIDGET_REVEAL_SECONDS = 10;
 const WIDGET_APP_GROUP = 'group.com.ammadd04.stashai';
 const WIDGET_KIND = 'StashWidget';
 
+let revealGeneration = 0;
 const listeners = new Set<(enabled: boolean) => void>();
 
-/** Default OFF: it is an opt-in for people who share a glance at their phone. */
+/** Private by default; an explicit saved opt-out remains respected. */
 export async function getWidgetPrivateMode(): Promise<boolean> {
     try {
-        return (await AsyncStorage.getItem(WIDGET_PRIVATE_MODE_KEY)) === '1';
+        return (await AsyncStorage.getItem(WIDGET_PRIVATE_MODE_KEY)) !== '0';
     } catch {
-        return false;
+        return true;
     }
 }
 
@@ -76,7 +77,8 @@ export function onWidgetPrivateModeChange(cb: (enabled: boolean) => void): () =>
  */
 export async function grantWidgetReveal(now: number = Date.now()): Promise<boolean> {
     if (Platform.OS !== 'ios') return false;
-    if (!(await getWidgetPrivateMode())) return false;
+    const generation = revealGeneration;
+    if (!(await getWidgetPrivateMode()) || generation !== revealGeneration) return false;
     try {
         const until = Math.round(now / 1000) + WIDGET_REVEAL_SECONDS;
         new ExtensionStorage(WIDGET_APP_GROUP).set(WIDGET_REVEAL_KEY, String(until));
@@ -90,6 +92,8 @@ export async function grantWidgetReveal(now: number = Date.now()): Promise<boole
 /** Drop the reveal deadline (sign-out, mode turned off). Callers that also
  *  rewrite or remove the snapshot own the reload; this reloads only when asked. */
 export function clearWidgetReveal(reload = true): void {
+    revealGeneration++;
+    clearOwnerAuthentication();
     if (Platform.OS !== 'ios') return;
     try {
         new ExtensionStorage(WIDGET_APP_GROUP).remove(WIDGET_REVEAL_KEY);

@@ -125,10 +125,10 @@ describe('buildWidgetSnapshot', () => {
 describe('private widgets (lib/widgetPrivacy.ts) — the flag rides the snapshot, the figures stay real', () => {
     beforeEach(() => AsyncStorage.clear());
 
-    it('privateMode is false by default and true once the preference is on', async () => {
-        expect((await buildWidgetSnapshot(baseInputs, NOW)).privateMode).toBe(false);
-        await AsyncStorage.setItem('widget_private_mode', '1');
+    it('privateMode is true by default and respects an explicit opt-out', async () => {
         expect((await buildWidgetSnapshot(baseInputs, NOW)).privateMode).toBe(true);
+        await AsyncStorage.setItem('widget_private_mode', '0');
+        expect((await buildWidgetSnapshot(baseInputs, NOW)).privateMode).toBe(false);
     });
 
     it('does NOT mask in JS — Swift masks per timeline entry so a reveal window can show the number', async () => {
@@ -160,7 +160,7 @@ describe('private widgets (lib/widgetPrivacy.ts) — the flag rides the snapshot
 
     it('the Swift widget decodes privateMode + the hint label and marks money privacy-sensitive', () => {
         const swift = fs.readFileSync(path.join(__dirname, '..', 'targets', 'widget', 'index.swift'), 'utf8');
-        expect(swift).toContain('(dict["privateMode"] as? NSNumber)?.boolValue ?? false');
+        expect(swift).toContain('(dict["privateMode"] as? NSNumber)?.boolValue ?? true');
         expect(swift).toContain('t("labelTapToReveal", "Tap to reveal")');
         expect(swift).toContain('snap.labelTapToReveal');
         // Layer 1: iOS's own Lock Screen / StandBy redaction on the money.
@@ -212,7 +212,7 @@ describe('writeWidgetSnapshot — encoding contract + content debounce', () => {
         expect(JSON.parse(setCalls[1].value as string).safeRemaining).toBe('£20.00');
     });
 
-    it('masks every money field when the app-side balance-hidden toggle is on', async () => {
+    it('masks spending while keeping the next bill visible when the balance toggle is on', async () => {
         await AsyncStorage.setItem('balance_hidden', 'true');
         const snap = await buildWidgetSnapshot({
             ...baseInputs,
@@ -220,8 +220,8 @@ describe('writeWidgetSnapshot — encoding contract + content debounce', () => {
         }, NOW);
         expect(snap.safeRemaining).toBe('••••');
         expect(snap.safeSubline).toBe('');
-        expect(snap.nextBillMerchant).toBe('••••');
-        expect(snap.nextBillAmount).toBe('••');
+        expect(snap.nextBillMerchant).toContain('Netflix');
+        expect(snap.nextBillAmount).toContain('9.99');
         expect(snap.nextBillWhen).toBe('Wed'); // the WHEN survives hiding — it is not a money figure, and blanking it made the widget claim "None tracked"
         expect(snap.streakDays).toBe(6);  // non-money metrics survive
     });

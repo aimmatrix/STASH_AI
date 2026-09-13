@@ -254,11 +254,9 @@ export async function buildWidgetSnapshot(
             : 1,
         scoreValue,
         streakDays,
-        // Hidden masks the bill's WHAT, not its WHEN (audit R3): blanking the
-        // fields made the widget claim "None tracked" to a user who has bills
-        // — misinformation, not masking. The day is not a money figure.
-        nextBillMerchant: bill ? (balanceHidden ? '••••' : bill.merchant) : '',
-        nextBillAmount: bill ? (balanceHidden ? '••' : bill.amount) : '',
+        // Only the daily spending figure is private. Next bill stays readable.
+        nextBillMerchant: bill?.merchant ?? '',
+        nextBillAmount: bill?.amount ?? '',
         nextBillWhen: bill?.when ?? '',
         // Widget chrome in the APP-SELECTED language (audit R4): every label
         // the Swift views draw ships pre-translated in the snapshot, exactly

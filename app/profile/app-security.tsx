@@ -213,7 +213,7 @@ export default function AppSecurityScreen() {
                             <View style={styles.rowMain}>
                                 <Text style={styles.rowLabel}>Private widgets</Text>
                                 <Text style={styles.rowHint}>
-                                    Show your safe to spend as •••• on Home and Lock Screen widgets. Tap the widget and confirm with Face ID to see it for 10 seconds — unlocking Stash shows it for 10 seconds too. Your next bill, streak and score stay visible.
+                                    Show your safe to spend as •••• on Home and Lock Screen widgets. Tap the widget and authenticate to reveal it briefly. Stash requests that it hides again after 10 seconds; iOS controls widget refresh timing. Your next bill, streak and score stay visible.
                                 </Text>
                                 {privateWidgets ? (
                                     <Text style={styles.rowHint}>

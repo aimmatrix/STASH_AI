@@ -38,8 +38,8 @@ beforeEach(async () => {
 });
 
 describe('private-mode preference', () => {
-    it('is OFF by default — an opt-in for people who share a glance at their phone', async () => {
-        expect(await getWidgetPrivateMode()).toBe(false);
+    it('is private by default', async () => {
+        expect(await getWidgetPrivateMode()).toBe(true);
     });
 
     it('persists, notifies subscribers, and turning OFF drops any live reveal window', async () => {
@@ -62,6 +62,7 @@ describe('private-mode preference', () => {
 
 describe('grantWidgetReveal — the 10-second window', () => {
     it('is a no-op (no write, no reload) while private mode is off', async () => {
+        await AsyncStorage.setItem(WIDGET_PRIVATE_MODE_KEY, '0');
         expect(await grantWidgetReveal(NOW)).toBe(false);
         expect(setCalls).toEqual([]);
         expect(reloadCalls).toEqual([]);
@@ -130,12 +131,13 @@ describe('contract with lib/widgetSnapshot.ts and the Swift widget', () => {
         expect(block).toContain('snap.nextBillMerchant');
     });
 
-    it('the reveal route exists and the vault grants a window on a successful unlock', () => {
+    it('only a widget tap grants a window and the vault shares authentication', () => {
         const route = read('app', 'widget-reveal.tsx');
         expect(route).toContain('grantWidgetReveal');
-        expect(route).toContain('authenticateAsync');
+        expect(route).toContain('authenticateOwner');
         const vault = read('components', 'BiometricVault.tsx');
-        expect(vault).toMatch(/if \(result\.success\) \{[\s\S]*?grantWidgetReveal\(\)/);
+        expect(vault).toContain('authenticateOwner');
+        expect(vault).not.toContain('grantWidgetReveal');
         const layout = read('app', '_layout.tsx');
         expect(layout).toContain('<Stack.Screen name="widget-reveal" />');
     });
