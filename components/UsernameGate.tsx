@@ -41,7 +41,7 @@ type Status =
 const FORMAT_MESSAGES: Record<'too_short' | 'too_long' | 'bad_chars', string> = {
     too_short: 'Too short — needs 3+ characters',
     too_long: 'Too long — keep it under 20',
-    bad_chars: 'Only letters, numbers, and underscores',
+    bad_chars: 'Only letters, numbers, underscores, and periods',
 };
 
 interface Props {
@@ -168,7 +168,7 @@ export function UsernameForm({ mode, onSuccess, onCancel, onSignOut }: Props) {
                 const ok = await attemptRecover();
                 setRecovering(false);
                 if (!ok) {
-                    setStatus({ kind: 'cooldown', message: 'Type a username (3–20 letters, numbers, or underscores) and tap Continue.' });
+                    setStatus({ kind: 'cooldown', message: 'Type a username (3–20 letters, numbers, underscores, or periods) and tap Continue.' });
                 }
             }
             return;

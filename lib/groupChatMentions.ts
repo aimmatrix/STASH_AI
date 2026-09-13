@@ -50,7 +50,7 @@ export function detectMentionQuery(text: string, caret?: number): MentionQuery |
         }
         // Token must be contiguous word-chars after '@'. Whitespace / punctuation
         // breaks the token so we stop looking.
-        if (!/[A-Za-z0-9_]/.test(ch)) return null;
+        if (!/[A-Za-z0-9._]/.test(ch)) return null;
     }
     if (at === -1) return null;
 
@@ -60,7 +60,7 @@ export function detectMentionQuery(text: string, caret?: number): MentionQuery |
 
     const query = text.slice(at + 1, cursor).toLowerCase();
     // Bail if the query has non-word chars (defensive — the walk above guards this).
-    if (query && !/^[A-Za-z0-9_]*$/.test(query)) return null;
+    if (query && !/^[A-Za-z0-9._]*$/.test(query)) return null;
     return { at, end: cursor, query };
 }
 

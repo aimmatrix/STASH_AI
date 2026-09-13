@@ -5,11 +5,12 @@
 // and reads it back on submit. Empty state nudges the user toward the
 // Friends tab. Matches the app's dark-blue / 1F2937 surface language.
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
-import { Check, Users } from 'lucide-react-native';
+import { TextInput } from './TextInput';
+import { Check, Users, ChevronDown, ChevronUp } from 'lucide-react-native';
 import { useFriends } from '../hooks/useFriends';
 import { resolveDisplayName } from '../lib/userDisplay';
 import { ProBadge } from './ProBadge';
@@ -40,6 +41,7 @@ interface Props {
     emptyHint?: string;
     /** Free-text filter against username + full_name. Case-insensitive. */
     searchQuery?: string;
+    collapsible?: boolean;
 }
 
 export function FriendPicker({
@@ -50,23 +52,40 @@ export function FriendPicker({
     label,
     emptyHint,
     searchQuery,
+    collapsible = false,
 }: Props) {
     const { data, loading } = useFriends();
+    const [expanded, setExpanded] = useState(true);
+    const [query, setQuery] = useState('');
+    const filter = searchQuery ?? query;
     const selectedSet = useMemo(() => new Set(selectedUserIds), [selectedUserIds]);
     const disabledSet = useMemo(() => new Set(disabledUserIds ?? []), [disabledUserIds]);
 
     const visibleFriends = useMemo(() => {
-        const q = (searchQuery ?? '').trim().toLowerCase();
+        const q = filter.trim().toLowerCase();
         if (!q) return data.friends;
         return data.friends.filter((f) =>
             f.username.toLowerCase().includes(q) ||
             (f.full_name ?? '').toLowerCase().includes(q),
         );
-    }, [data.friends, searchQuery]);
+    }, [data.friends, filter]);
 
     return (
         <View style={styles.wrap}>
-            {label ? <Text style={styles.label}>{label}</Text> : null}
+            {collapsible ? (
+                <Pressable onPress={() => setExpanded(v => !v)} accessibilityRole="button"
+                    accessibilityLabel={label ?? 'Friends'} accessibilityState={{ expanded }}
+                    style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: 8 }}>
+                    <Text style={styles.label}>{label ?? 'Friends'} ({selectedUserIds.length} selected)</Text>
+                    {expanded ? <ChevronUp size={18} color={TEXT_MUTED} /> : <ChevronDown size={18} color={TEXT_MUTED} />}
+                </Pressable>
+            ) : label ? <Text style={styles.label}>{label}</Text> : null}
+            {(!collapsible || expanded) && <>
+            {searchQuery === undefined && data.friends.length > 0 && (
+                <TextInput value={query} onChangeText={setQuery} placeholder="Search friends"
+                    accessibilityLabel="Search friends" autoCapitalize="none" autoCorrect={false}
+                    style={{ color: TEXT_PRIMARY, backgroundColor: SURFACE, padding: 12, borderRadius: 10, marginBottom: 8 }} />
+            )}
 
             {loading ? (
                 <View style={styles.empty}>
@@ -139,6 +158,7 @@ export function FriendPicker({
                     })}
                 </View>
             )}
+            </>}
         </View>
     );
 }

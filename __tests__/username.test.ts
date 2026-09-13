@@ -25,6 +25,12 @@ describe('validateUsernameFormat', () => {
     test('accepts underscores', () => {
         expect(validateUsernameFormat('jane_doe_42')).toEqual({ ok: true, value: 'jane_doe_42' });
     });
+    test('accepts periods', () => {
+        expect(validateUsernameFormat('jane.doe')).toEqual({ ok: true, value: 'jane.doe' });
+    });
+    test('accepts mixed periods and underscores', () => {
+        expect(validateUsernameFormat('jane.doe_42')).toEqual({ ok: true, value: 'jane.doe_42' });
+    });
     test('accepts leading underscore', () => {
         expect(validateUsernameFormat('_user')).toEqual({ ok: true, value: '_user' });
     });
@@ -49,8 +55,14 @@ describe('validateUsernameFormat', () => {
     test('rejects spaces as bad_chars', () => {
         expect(validateUsernameFormat('jane doe')).toEqual({ ok: false, reason: 'bad_chars' });
     });
-    test('rejects dots as bad_chars', () => {
-        expect(validateUsernameFormat('jane.doe')).toEqual({ ok: false, reason: 'bad_chars' });
+    test('rejects leading period as bad_chars', () => {
+        expect(validateUsernameFormat('.jane')).toEqual({ ok: false, reason: 'bad_chars' });
+    });
+    test('rejects trailing period as bad_chars', () => {
+        expect(validateUsernameFormat('jane.')).toEqual({ ok: false, reason: 'bad_chars' });
+    });
+    test('rejects consecutive periods as bad_chars', () => {
+        expect(validateUsernameFormat('jane..doe')).toEqual({ ok: false, reason: 'bad_chars' });
     });
     test('rejects hyphens as bad_chars', () => {
         expect(validateUsernameFormat('jane-doe')).toEqual({ ok: false, reason: 'bad_chars' });
@@ -74,7 +86,7 @@ describe('suggestUsernames', () => {
     test('all suggestions pass the format regex', () => {
         const out = suggestUsernames('jane', 'abc-uuid');
         for (const s of out) {
-            expect(s).toMatch(/^[A-Za-z0-9_]{3,20}$/);
+            expect(validateUsernameFormat(s)).toEqual({ ok: true, value: s });
         }
     });
     test('is deterministic for the same user id', () => {
@@ -118,8 +130,13 @@ describe('suggestUsernames', () => {
         const out = suggestUsernames('!!!', 'fixed-user-id');
         expect(out).toHaveLength(3);
         for (const s of out) {
-            expect(s).toMatch(/^[A-Za-z0-9_]{3,20}$/);
+            expect(validateUsernameFormat(s)).toEqual({ ok: true, value: s });
         }
+    });
+    test('keeps periods from the desired name in suggestions', () => {
+        const [first] = suggestUsernames('jane.doe', 'fixed-user-id');
+        expect(first).toMatch(/^jane\.doe_\d{2}$/);
+        expect(validateUsernameFormat(first)).toEqual({ ok: true, value: first });
     });
 });
 

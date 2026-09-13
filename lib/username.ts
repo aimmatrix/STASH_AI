@@ -16,15 +16,20 @@ export type FormatResult =
 export const USERNAME_MIN_LENGTH = 3;
 export const USERNAME_MAX_LENGTH = 20;
 
-// Character class only — length is enforced by the explicit guards below so
-// there's one source of truth for min/max bounds.
-const USERNAME_CHARS_RE = /^[A-Za-z0-9_]+$/;
+// Instagram-style handle: letters, numbers, underscore, period. Length is
+// enforced by the explicit guards below so there's one source of truth for
+// min/max bounds. Must start and end with a letter, number, or underscore
+// (no leading/trailing period) and cannot contain consecutive periods.
+const USERNAME_BODY_RE = /^[A-Za-z0-9_][A-Za-z0-9_.]{1,18}[A-Za-z0-9_]$/;
+const CONSECUTIVE_DOTS_RE = /\.\./;
 
 export function validateUsernameFormat(input: string): FormatResult {
     const trimmed = input.trim();
     if (trimmed.length < USERNAME_MIN_LENGTH) return { ok: false, reason: 'too_short' };
     if (trimmed.length > USERNAME_MAX_LENGTH) return { ok: false, reason: 'too_long' };
-    if (!USERNAME_CHARS_RE.test(trimmed)) return { ok: false, reason: 'bad_chars' };
+    if (!USERNAME_BODY_RE.test(trimmed) || CONSECUTIVE_DOTS_RE.test(trimmed)) {
+        return { ok: false, reason: 'bad_chars' };
+    }
     return { ok: true, value: trimmed };
 }
 
@@ -52,7 +57,11 @@ const VOWEL_SWAP: Record<string, string> = { a: '4', e: '3', i: '1', o: '0' };
  * Each suggestion is truncated to fit the 20-char max.
  */
 export function suggestUsernames(desired: string, userId: string): string[] {
-    const base = desired.trim().toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 20);
+    const base = desired.trim().toLowerCase()
+        .replace(/[^a-z0-9._]/g, '')
+        .replace(/^\.+|\.+$/g, '')
+        .replace(/\.{2,}/g, '.')
+        .slice(0, 20);
 
     // If the input has no usable characters, fall back to a deterministic stub
     // so callers never see an invalid (sub-3-char) suggestion. The userId hash

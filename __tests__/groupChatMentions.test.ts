@@ -21,6 +21,11 @@ describe('detectMentionQuery', () => {
         expect(m).toEqual({ at: 4, end: 7, query: 'at' });
     });
 
+    it('keeps periods inside a username mention token', () => {
+        const m = detectMentionQuery('hey @jane.doe');
+        expect(m).toEqual({ at: 4, end: 13, query: 'jane.doe' });
+    });
+
     it('ignores email-style @ (preceded by a word char)', () => {
         expect(detectMentionQuery('me@example.com')).toBeNull();
     });
