@@ -11,6 +11,9 @@ import React from 'react';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
 const mockInsert = jest.fn();
+const mockPlanAction = jest.fn();
+const mockCanCreateGoal = jest.fn();
+jest.mock('../lib/goals', () => ({ emitGoalsChanged: jest.fn() }));
 const mockPotsInsert = jest.fn();
 const mockPotsDelete = jest.fn();
 const mockCanCreatePot = jest.fn();
@@ -29,6 +32,7 @@ jest.mock('../lib/i18n/translationStore', () => ({
 
 jest.mock('../lib/supabase', () => ({
     supabase: {
+        rpc: (...a: unknown[]) => mockPlanAction(...a),
         from: (table: string) => {
             if (table === 'transactions') {
                 return { insert: (...a: unknown[]) => mockInsert(...a) };
@@ -45,6 +49,7 @@ jest.mock('../lib/supabase', () => ({
 }));
 
 jest.mock('../lib/subscription', () => ({
+    canCreateGoal: (...a: unknown[]) => mockCanCreateGoal(...a),
     canCreatePot: (...a: unknown[]) => mockCanCreatePot(...a),
 }));
 
@@ -97,6 +102,8 @@ function setup(proposal: ActionProposal, extra?: { onCompleted?: jest.Mock; onDi
 
 beforeEach(() => {
     jest.clearAllMocks();
+    mockPlanAction.mockResolvedValue({ data: { id: 'pot-1' }, error: null });
+    mockCanCreateGoal.mockResolvedValue(true);
 });
 
 describe('ActionProposalCard — log_transaction', () => {
@@ -170,9 +177,7 @@ describe('ActionProposalCard — create_pot', () => {
         fireEvent.press(getByLabelText('Confirm'));
 
         await waitFor(() => expect(getByText('Pot created.')).toBeTruthy());
-        expect(mockPotsInsert).toHaveBeenCalledWith(
-            expect.objectContaining({ user_id: 'user-1', name: 'Japan' }),
-        );
+        expect(mockPlanAction).toHaveBeenCalledWith('atlas_apply_plan_action', { p_reference: 'msg-1', p_action: proposal, p_currency: 'GBP' });
         // No initial_amount → never touches the wallet transfer.
         expect(mockMoveMoneyToPot).not.toHaveBeenCalled();
         expect(onCompleted).toHaveBeenCalled();
@@ -261,7 +266,7 @@ describe('ActionProposalCard — double-tap cannot double-write', () => {
         });
 
         await waitFor(() => expect(getByText('Pot created.')).toBeTruthy());
-        expect(mockPotsInsert).toHaveBeenCalledTimes(1);
+        expect(mockPlanAction).toHaveBeenCalledTimes(1);
         expect(mockCanCreatePot).toHaveBeenCalledTimes(1);
     });
 
@@ -300,5 +305,35 @@ describe('ActionProposalCard — double-tap cannot double-write', () => {
 
         await waitFor(() => expect(getByText('Added to your goal.')).toBeTruthy());
         expect(mockSaveToGoal).toHaveBeenCalledTimes(2);
+    });
+});
+
+
+describe('Atlas plan actions', () => {
+    it('shows the proposed monthly budget before applying it and reports success only after the RPC', async () => {
+        const proposal: ActionProposal = { kind: 'update_budget', monthly_budget: 450 };
+        const ui = setup(proposal);
+        expect(mockPlanAction).not.toHaveBeenCalled();
+        fireEvent.press(ui.getByLabelText('Confirm'));
+        await waitFor(() => expect(ui.getByText('Monthly budget updated.')).toBeTruthy());
+        expect(mockPlanAction).toHaveBeenCalledWith('atlas_apply_plan_action', { p_reference: 'msg-1', p_action: proposal, p_currency: 'GBP' });
+    });
+    it('creates a goal from the name, target and date agreed in chat', async () => {
+        const proposal: ActionProposal = { kind: 'create_goal', name: 'New laptop', target_amount: 800, target_date: '2027-05-01' };
+        const ui = setup(proposal);
+        expect(ui.getByText('New laptop')).toBeTruthy();
+        expect(ui.getByText('2027-05-01')).toBeTruthy();
+        fireEvent.press(ui.getByLabelText('Confirm'));
+        await waitFor(() => expect(ui.getByText('Goal created.')).toBeTruthy());
+        expect(mockPlanAction).toHaveBeenCalledWith('atlas_apply_plan_action', { p_reference: 'msg-1', p_action: proposal, p_currency: 'GBP' });
+    });
+    it('keeps the same receipt reference on a retry after a lost response', async () => {
+        mockPlanAction.mockResolvedValueOnce({ error: { message: 'Network error' } });
+        const ui = setup({ kind: 'update_budget', monthly_budget: 200 });
+        fireEvent.press(ui.getByLabelText('Confirm'));
+        await waitFor(() => expect(ui.getByText("That didn't work. Try again.")).toBeTruthy());
+        fireEvent.press(ui.getByLabelText('Confirm'));
+        await waitFor(() => expect(ui.getByText('Monthly budget updated.')).toBeTruthy());
+        expect(mockPlanAction.mock.calls[0]).toEqual(mockPlanAction.mock.calls[1]);
     });
 });

@@ -34,11 +34,12 @@ import { translateUiString } from '../../lib/i18n/translationStore';
 import { formatIsolatedAmount } from '../../lib/currencyBidi';
 import { formatMoneyAnyCurrency } from '../../constants/Currencies';
 import { supabase } from '../../lib/supabase';
-import { canCreatePot } from '../../lib/subscription';
-import { getManualWalletBalance, moveMoneyToPot } from '../../lib/wallet';
+import { canCreatePot, canCreateGoal } from '../../lib/subscription';
 import { useGoalWithdrawals } from '../../hooks/useGoalWithdrawals';
 import { isDuplicateTxnInsertError, txnExternalIdForLocalId } from '../../lib/txnIdempotency';
 import { maybeSweepRoundup } from '../../lib/roundupSweep';
+import { emitDashboardInvalidate } from '../../lib/offlineEvents';
+import { emitGoalsChanged } from '../../lib/goals';
 import { Analytics } from '../../lib/analytics';
 import type { ActionProposal } from '../../lib/api/geminiWrapper';
 
@@ -156,52 +157,20 @@ function ActionProposalCard({
         return { state: 'done' };
     }, [proposal, userId, proposalRef, currencyCode]);
 
-    const runCreatePot = useCallback(async (): Promise<Status> => {
-        if (proposal.kind !== 'create_pot') return { state: 'idle' };
-
-        const allowed = await canCreatePot(userId);
-        if (!allowed) {
-            return { state: 'error', message: translateUiString('You have reached your pot limit.') };
-        }
-
-        const initial = proposal.initial_amount ?? 0;
-        if (initial > 0) {
-            const wallet = await getManualWalletBalance(userId);
-            if (initial > wallet) {
-                return {
-                    state: 'error',
-                    message: translateUiString('Your wallet is too light for this. Add funds first.'),
-                };
-            }
-        }
-
-        const { data: newPot, error } = await supabase
-            .from('pots')
-            .insert({
-                user_id: userId,
-                name: proposal.name,
-                amount_locked: 0,
-                created_at: new Date().toISOString(),
-            })
-            .select('id')
-            .single();
-        if (error || !newPot) {
-            return { state: 'error', message: translateUiString("That didn't work. Try again.") };
-        }
-
-        if (initial > 0) {
-            const moved = await moveMoneyToPot(userId, initial, newPot.id, proposal.name);
-            if (!moved.success) {
-                // Same cleanup PotBottomSheet performs — never leave an empty
-                // pot behind from a transfer that didn't land.
-                await supabase.from('pots').delete().eq('id', newPot.id);
-                return { state: 'error', message: translateUiString("That didn't work. Try again.") };
-            }
-        }
-
-        try { Analytics.potCreated(); } catch { /* best-effort */ }
+    const runPlanAction = useCallback(async (): Promise<Status> => {
+        if (proposal.kind !== 'create_pot' && proposal.kind !== 'create_goal' && proposal.kind !== 'update_budget') return { state: 'idle' };
+        if (proposal.kind === 'create_pot' && !(await canCreatePot(userId))) return { state: 'error', message: 'You have reached your pot limit.' };
+        if (proposal.kind === 'create_goal' && !(await canCreateGoal(userId))) return { state: 'error', message: 'You have reached your goal limit.' };
+        // The server commits the action and its receipt together. Reopening the
+        // same chat or retrying after a lost response cannot create it twice.
+        const { error, data } = await supabase.rpc('atlas_apply_plan_action', {
+            p_reference: proposalRef, p_action: proposal, p_currency: currencyCode,
+        });
+        if (error) return { state: 'error', message: translateUiString("That didn't work. Try again.") };
+        emitDashboardInvalidate('atlas-plan-action');
+        if (proposal.kind === 'create_goal') emitGoalsChanged({ reason: 'created', goalId: data?.id });
         return { state: 'done' };
-    }, [proposal, userId]);
+    }, [proposal, proposalRef, userId, currencyCode]);
 
     const runContributeToGoal = useCallback(async (): Promise<Status> => {
         if (proposal.kind !== 'contribute_to_goal') return { state: 'idle' };
@@ -227,8 +196,8 @@ function ActionProposalCard({
         try {
             next = proposal.kind === 'log_transaction'
                 ? await runLogTransaction()
-                : proposal.kind === 'create_pot'
-                    ? await runCreatePot()
+                : proposal.kind !== 'contribute_to_goal'
+                    ? await runPlanAction()
                     : await runContributeToGoal();
         } catch {
             next = { state: 'error', message: translateUiString("That didn't work. Try again.") };
@@ -242,7 +211,7 @@ function ActionProposalCard({
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
             onCompleted?.();
         }
-    }, [status.state, proposal.kind, runLogTransaction, runCreatePot, runContributeToGoal, onCompleted]);
+    }, [status.state, proposal.kind, runLogTransaction, runPlanAction, runContributeToGoal, onCompleted]);
 
     const handleDismiss = useCallback(() => {
         setDismissed(true);
@@ -252,7 +221,9 @@ function ActionProposalCard({
     if (dismissed) return null;
 
     const title =
-        proposal.kind === 'log_transaction'
+        proposal.kind === 'update_budget' ? translateUiString('Update monthly budget')
+        : proposal.kind === 'create_goal' ? translateUiString('Create goal')
+        :         proposal.kind === 'log_transaction'
             ? proposal.type === 'income'
                 ? translateUiString('Log income')
                 : translateUiString('Log expense')
@@ -266,7 +237,9 @@ function ActionProposalCard({
         : Target;
 
     const doneLabel =
-        proposal.kind === 'log_transaction'
+        proposal.kind === 'update_budget' ? translateUiString('Monthly budget updated.')
+        : proposal.kind === 'create_goal' ? translateUiString('Goal created.')
+        :         proposal.kind === 'log_transaction'
             ? translateUiString('Logged to your spending.')
             : proposal.kind === 'create_pot'
                 ? translateUiString('Pot created.')
@@ -283,6 +256,15 @@ function ActionProposalCard({
                 <Text style={styles.eyebrow}>{title}</Text>
             </View>
 
+            {proposal.kind === 'update_budget' && <>
+                <Text style={styles.amount}>{money(proposal.monthly_budget)} / month</Text>
+                <Text style={styles.detailLabel}>Spending categories will scale to this total. Your savings allocation stays the same.</Text>
+            </>}
+            {proposal.kind === 'create_goal' && <>
+                <Text style={styles.primary}>{proposal.name}</Text>
+                <Text style={styles.amount}>{money(proposal.target_amount)}</Text>
+                {proposal.target_date && <Text style={styles.detailValue}>{proposal.target_date}</Text>}
+            </>}
             {proposal.kind === 'log_transaction' && (
                 <>
                     <Text style={styles.primary}>{proposal.description}</Text>

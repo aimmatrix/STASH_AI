@@ -267,7 +267,7 @@ function proposalString(value: unknown): string | null {
 }
 
 function proposalAmount(value: unknown): number | null {
-    const n = Number(value);
+    const n = typeof value === 'number' || typeof value === 'string' ? Number(value) : NaN;
     if (!Number.isFinite(n) || n <= 0 || n > MAX_PROPOSAL_AMOUNT) return null;
     return n;
 }
@@ -291,6 +291,21 @@ export function sanitizeActionProposal(raw: unknown): Record<string, unknown> | 
                 description,
                 category,
             };
+        }
+        case 'update_budget': {
+            const value = p.monthly_budget;
+            const amount = typeof value === 'number' || typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN;
+            if (!Number.isFinite(amount) || amount < 0 || amount > MAX_PROPOSAL_AMOUNT) return null;
+            return { kind: 'update_budget', monthly_budget: amount };
+        }
+        case 'create_goal': {
+            const name = proposalString(p.name);
+            const target = proposalAmount(p.target_amount);
+            const date = p.target_date;
+            if (!name || target === null) return null;
+            if (date != null && (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+                !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date)) return null;
+            return { kind: 'create_goal', name, target_amount: target, target_date: date ?? null };
         }
         case 'create_pot': {
             const name = proposalString(p.name);
@@ -1320,13 +1335,16 @@ If the user describes a problem with a company/charge they want to dispute or co
                     : 'ACTIONS: You cannot change anything in the app yourself, and you must NEVER say "I\'ve created", "I\'ve added", "I\'ve set up" or "done". Set action_proposal to null.';
                 const actionProposalSchemaBlock = `,
   "action_proposal": null | {
-    "kind": "log_transaction" | "create_pot" | "contribute_to_goal",
+    "kind": "log_transaction" | "create_pot" | "create_goal" | "update_budget" | "contribute_to_goal",
     "amount": 12.50,
     "type": "income" | "expense",
     "description": "Lunch",
     "category": "Food",
     "name": "Japan trip",
     "initial_amount": 50 | null,
+    "monthly_budget": 500,
+    "target_amount": 1000,
+    "target_date": "2027-06-01" | null,
     "goal_name": "Holiday",
     "...": "include ONLY the fields listed for the chosen kind"
   }`;

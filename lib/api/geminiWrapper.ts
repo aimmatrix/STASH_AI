@@ -11,6 +11,8 @@ import { parseSolonVerdict, type SolonVerdictSignal } from '../solon/verdictSign
  * write paths.
  */
 export type ActionProposal =
+    | { kind: 'update_budget'; monthly_budget: number }
+    | { kind: 'create_goal'; name: string; target_amount: number; target_date: string | null }
     | {
         kind: 'log_transaction';
         amount: number;
@@ -90,6 +92,21 @@ export function parseActionProposal(raw: unknown): ActionProposal | null {
             const type = p.type === 'income' ? 'income' : p.type === 'expense' ? 'expense' : null;
             if (amount === null || !description || !type) return null;
             return { kind: 'log_transaction', amount, type, description, category };
+        }
+        case 'update_budget': {
+            const value = p.monthly_budget;
+            const amount = typeof value === 'number' || typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN;
+            if (!Number.isFinite(amount) || amount < 0 || amount > MAX_PROPOSAL_AMOUNT) return null;
+            return { kind: 'update_budget', monthly_budget: amount };
+        }
+        case 'create_goal': {
+            const name = asNonEmptyString(p.name);
+            const target = asPositiveNumber(p.target_amount);
+            const date = p.target_date;
+            if (!name || target === null) return null;
+            if (date != null && (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+                !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date)) return null;
+            return { kind: 'create_goal', name, target_amount: target, target_date: date as string | null ?? null };
         }
         case 'create_pot': {
             const name = asNonEmptyString(p.name);
