@@ -192,12 +192,11 @@ interface BalanceHeaderProps {
     allowanceUnavailable?: boolean;
     walletBalance: number;
     walletName?: string;
-    /** Shown in the muted "Total Balance" row — defaults to walletBalance */
-    heroBalanceAmount?: number;
     /** Full daily allowance the ring drains against (major units / day). */
     dailyBudget?: number;
     currencyCode: string;
     onEditWallet: () => void;
+    totalDebt?: number;
     /** Money sitting in Pots (goals) — rendered as the card's last row when > 0. */
     lockedInPots?: number;
     yesterdaySafeToSpend?: number;
@@ -237,10 +236,10 @@ const BalanceHeaderImpl = ({
     allowanceUnavailable = false,
     walletBalance,
     walletName = 'Wallet',
-    heroBalanceAmount,
     dailyBudget,
     currencyCode,
     onEditWallet,
+    totalDebt = 0,
     lockedInPots,
     yesterdaySafeToSpend,
     isStretchMode,
@@ -303,8 +302,11 @@ const BalanceHeaderImpl = ({
 
     const showTrend = !pagerActive && !isStretchMode && yesterdaySafeToSpend !== undefined;
 
-    const heroDisplayed = heroBalanceAmount ?? walletBalance;
-    const showTotal = heroDisplayed !== walletBalance;
+    // This is the NAMED wallet card, not the all-account net-worth tile.
+    // Passing data.totalBalance here used to add unrelated bank/card balances
+    // under "including savings & debt", even when both were zero.
+    const heroDisplayed = walletBalance + (lockedInPots ?? 0) - totalDebt;
+    const showTotal = (lockedInPots ?? 0) > 0 || totalDebt > 0;
     // User-picked hero colour (device-local). Replaces ONLY the healthy
     // emerald — warn/low/zero and account identity rings keep their meaning.
     const customColor = useSafeToSpendColor();
@@ -799,6 +801,13 @@ const BalanceHeaderImpl = ({
                         <Pencil size={14} color="#64748B" />
                     </View>
                 </Pressable>
+                {showTotal && totalDebt > 0 ? (
+                    <View style={[styles.walletRow, styles.walletRowDivider]}>
+                        <Text style={styles.walletLabel}>Tracked debt</Text>
+                        {isBalanceHidden ? <HiddenAmount currencyCode={currencyCode} variant="inline" /> :
+                            <Text translate={false} style={styles.walletAmount}>{formatMoney(-totalDebt, currencyCode as CurrencyCode)}</Text>}
+                    </View>
+                ) : null}
                 {showTotal ? (
                     <View style={[styles.walletRow, showPots ? styles.walletRowDivider : null]}>
                         <Text style={styles.walletLabel} numberOfLines={1}>Total, incl. savings & debt</Text>

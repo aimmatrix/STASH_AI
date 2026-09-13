@@ -50,3 +50,22 @@ it('draws the single account ring in the default emerald, not the account-type c
     expect(strokes).toContain('#10B981');
     expect(strokes).not.toContain('#38BDF8');
 });
+
+
+it('does not invent a second total when the only balance is Chase and there are no savings or debts', () => {
+    const ui = render(<BalanceHeader {...props} walletName="Chase" walletBalance={3139.84} lockedInPots={0} totalDebt={0} />);
+    expect(ui.getByText('Chase')).toBeTruthy();
+    expect(ui.queryByText('Total, incl. savings & debt')).toBeNull();
+    expect(ui.queryByText('Other accounts & cards')).toBeNull();
+});
+it('does not add another account or debit card to the named wallet card subtotal', () => {
+    const otherAccount = { ...account, id: 'card-2', label: 'Other bank', balanceMajor: 3150 };
+    const ui = render(<BalanceHeader {...props} walletName="Chase" walletBalance={3139.84} lockedInPots={0} totalDebt={0} safeToSpendPages={[account, otherAccount]} />);
+    expect(ui.queryByText('Total, incl. savings & debt')).toBeNull();
+    expect(ui.queryByText('£6,289.84')).toBeNull();
+});
+it('adds real pots and subtracts tracked debts from the named wallet subtotal', () => {
+    const ui = render(<BalanceHeader {...props} walletName="Chase" walletBalance={3139.84} lockedInPots={100} totalDebt={50} />);
+    expect(ui.getByText('Total, incl. savings & debt')).toBeTruthy();
+    expect(ui.getByText('£3,189.84')).toBeTruthy();
+});

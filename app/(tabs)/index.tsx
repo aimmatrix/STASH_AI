@@ -22,6 +22,7 @@ import { DashboardCustomizeModal } from '../../components/DashboardCustomizeModa
 import { HeroColorRow } from '../../components/HeroColorRow';
 import { useSafeToSpendColor } from '../../lib/safeToSpendColor';
 import { NudgeBanner } from '../../components/NudgeBanner';
+import { StudentDiscountBanner } from '../../components/StudentDiscountBanner';
 import { PromoBanner } from '../../components/PromoBanner';
 import { GiveawayEntryCard } from '../../components/giveaway/GiveawayEntryCard';
 import { GiveawayHomeCard } from '../../components/giveaway/GiveawayHomeCard';
@@ -2970,6 +2971,7 @@ export default function DashboardScreen() {
             ) : null}
 
             <PromoBanner />
+            <StudentDiscountBanner />
 
             {/* "Make it yours" — sits directly above the sliders button it
                 points at, so the sign is next to the door. */}
@@ -3004,10 +3006,10 @@ export default function DashboardScreen() {
                 safeToSpend={heroSafeToSpend}
                 walletBalance={data.walletBalance}
                 walletName={walletDisplayName}
-                heroBalanceAmount={data.totalBalance}
                 dailyBudget={dailyBudget}
                 currencyCode={currencyCode}
                 onEditWallet={handleEditWallet}
+                totalDebt={data.totalDebt}
                 lockedInPots={data.totalLocked}
                 yesterdaySafeToSpend={data.yesterdaySafeToSpend}
                 isStretchMode={data.isStretchMode}

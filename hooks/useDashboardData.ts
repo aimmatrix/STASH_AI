@@ -555,56 +555,9 @@ export function useDashboardData() {
             const monthlyBudget = Number((profile as any)?.monthly_budget) || 0;
             const primaryIntent = (profile as any)?.primary_intent || 'General';
 
-            let walletBalance = manualWalletFromProfile(profile);
-
-            // One-time wallet sync — gated per install so it never blocks every refresh.
-            if (walletBalance === 0) {
-                const walletSyncKey = `wallet_synced:${user.id}`;
-                const alreadySynced = await AsyncStorage.getItem(walletSyncKey);
-                if (alreadySynced !== '1') {
-                    // Only mark the one-time sync done after a confirmed outcome —
-                    // a failed select/update must retry on a later load.
-                    let syncSettled = false;
-                    // Wallet transactions only — bank-linked rows (bank_account_id
-                    // set) track the bank's own balance and must never fold into
-                    // manual_wallet_balance.
-                    const { data: allTxData, error: allTxError } = await supabase
-                        .from('transactions')
-                        .select('amount')
-                        .eq('user_id', user.id)
-                        .is('bank_account_id', null);
-
-                    const computedBalance = allTxData?.reduce((sum, t) => sum + Number(t.amount), 0) || 0;
-
-                    if (!allTxError && computedBalance === 0) {
-                        // Confirmed genuinely-empty history — nothing to sync.
-                        syncSettled = true;
-                    }
-                    if (!allTxError && computedBalance !== 0) {
-                        const { data: potsForSync } = await supabase
-                            .from('pots')
-                            .select('amount_locked, goal_type')
-                            .eq('user_id', user.id);
-                        const lockedForSync = potsForSync
-                            ?.filter(p => p.goal_type !== 'debt_payoff')
-                            .reduce((s, p) => s + Number(p.amount_locked || 0), 0) || 0;
-
-                        walletBalance = computedBalance - lockedForSync;
-
-                        const { error: syncUpdateError } = await supabase
-                            .from('profiles')
-                            .update({
-                                manual_wallet_balance: walletBalance,
-                                wallet_balance: walletBalance,
-                            })
-                            .eq('id', user.id);
-                        syncSettled = !syncUpdateError;
-
-                        if (__DEV__) console.log(`[Dashboard] manual_wallet_balance synced: ${walletBalance} (transactions: ${computedBalance}, pots: ${lockedForSync})`);
-                    }
-                    if (syncSettled) await AsyncStorage.setItem(walletSyncKey, '1');
-                }
-            }
+            // Reading the dashboard must never rewrite a balance. Zero is a valid
+            // user-entered balance, and transaction history is not an opening balance.
+            const walletBalance = manualWalletFromProfile(profile);
 
             const payCycle = getPayCycle(profile, now);
             // Include the Monday-based week window's start too — for month-start
