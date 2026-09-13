@@ -1,7 +1,8 @@
 import { Stack, useRouter, type Href } from 'expo-router';
 import { ArrowLeft, Check } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, StyleSheet, View } from 'react-native';
+import { KeyboardSafeScroll } from './KeyboardSafeScroll';
 import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
@@ -205,11 +206,7 @@ export function ManualBankAccountForm({ mode }: ManualBankAccountFormProps) {
                 <View style={{ width: 24 }} />
             </View>
 
-            <KeyboardAvoidingView
-                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-                style={styles.keyboardAvoider}
-            >
-                <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+            <KeyboardSafeScroll contentContainerStyle={styles.content}>
                     <Text style={styles.heroText}>Track a separate balance alongside your main account.</Text>
                     <View style={styles.previewWrap}>
                         <BankCardArt
@@ -306,8 +303,7 @@ export function ManualBankAccountForm({ mode }: ManualBankAccountFormProps) {
                             <Text style={styles.submitBtnText}>Save account ({currencyMeta.symbol})</Text>
                         )}
                     </Pressable>
-                </ScrollView>
-            </KeyboardAvoidingView>
+            </KeyboardSafeScroll>
         </SafeAreaView>
     );
 }
@@ -339,7 +335,6 @@ function Field(props: {
 
 const styles = StyleSheet.create({
     container: { flex: 1, backgroundColor: COLORS.bg },
-    keyboardAvoider: { flex: 1 },
     center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
     header: {
         flexDirection: 'row',

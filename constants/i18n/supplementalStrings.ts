@@ -9,6 +9,16 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    // Private widgets (App & security) + widget reveal hint — 2026-09-12
+    "Private widgets": "ودجات خاصة",
+    "Show your safe to spend as •••• on Home and Lock Screen widgets. Tap the widget and confirm with Face ID to see it for 10 seconds — unlocking Stash shows it for 10 seconds too. Your next bill, streak and score stay visible.": "اعرض المتاح للإنفاق كـ •••• في ودجات الشاشة الرئيسية وشاشة القفل. اضغط على الودجة وأكّد بـ Face ID لرؤيته لمدة 10 ثوانٍ — وفتح Stash يعرضه أيضًا لمدة 10 ثوانٍ. تبقى فاتورتك التالية وسلسلتك ودرجتك ظاهرة.",
+    "iOS tip: to also blur widgets while your phone is locked, turn off Lock Screen Widgets under Settings → Face ID & Passcode → Allow Access When Locked.": "نصيحة iOS: لتمويه الودجات أيضًا أثناء قفل هاتفك، أوقف «ودجات شاشة القفل» في الإعدادات ← Face ID ورمز الدخول ← السماح بالوصول عند القفل.",
+    "Tap to reveal": "اضغط للعرض",
+    "Show your safe to spend": "عرض المتاح للإنفاق",
+    // Needs attention list (parked offline rows) — 2026-09-12
+    "Retry all": "إعادة المحاولة للكل",
+    "These expenses couldn't be saved. Retry them, or remove them from this list.": "تعذّر حفظ هذه المصروفات. أعد المحاولة، أو أزلها من هذه القائمة.",
+    "Nothing needs attention.": "لا شيء يحتاج إلى انتباه.",
     // Scanner result copy + income account pill — 2026-09-12
     "Paid into:": "تم الإيداع في:",
     "{amount} deducted from your wallet balance.": "تم خصم {amount} من رصيد محفظتك.",
@@ -3108,6 +3118,16 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · خلال {days} يومًا",
   },
   "de": {
+    // Private widgets (App & security) + widget reveal hint — 2026-09-12
+    "Private widgets": "Private Widgets",
+    "Show your safe to spend as •••• on Home and Lock Screen widgets. Tap the widget and confirm with Face ID to see it for 10 seconds — unlocking Stash shows it for 10 seconds too. Your next bill, streak and score stay visible.": "Zeigt dein sicher Ausgebbares auf Home- und Sperrbildschirm-Widgets als ••••. Tippe auf das Widget und bestätige mit Face ID, um es 10 Sekunden zu sehen — das Entsperren von Stash zeigt es ebenfalls 10 Sekunden. Nächste Rechnung, Serie und Score bleiben sichtbar.",
+    "iOS tip: to also blur widgets while your phone is locked, turn off Lock Screen Widgets under Settings → Face ID & Passcode → Allow Access When Locked.": "iOS-Tipp: Um Widgets auch bei gesperrtem iPhone unkenntlich zu machen, deaktiviere „Widgets im Sperrbildschirm“ unter Einstellungen → Face ID & Code → Im Sperrzustand Zugriff erlauben.",
+    "Tap to reveal": "Zum Anzeigen tippen",
+    "Show your safe to spend": "Sicher Ausgebbares anzeigen",
+    // Needs attention list (parked offline rows) — 2026-09-12
+    "Retry all": "Alle erneut versuchen",
+    "These expenses couldn't be saved. Retry them, or remove them from this list.": "Diese Ausgaben konnten nicht gespeichert werden. Versuche es erneut, oder entferne sie aus dieser Liste.",
+    "Nothing needs attention.": "Nichts braucht Aufmerksamkeit.",
     // Scanner result copy + income account pill — 2026-09-12
     "Paid into:": "Eingezahlt auf:",
     "{amount} deducted from your wallet balance.": "{amount} von deinem Kontostand abgezogen.",
@@ -6212,6 +6232,16 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · in {days} Tagen",
   },
   "fr": {
+    // Private widgets (App & security) + widget reveal hint — 2026-09-12
+    "Private widgets": "Widgets privés",
+    "Show your safe to spend as •••• on Home and Lock Screen widgets. Tap the widget and confirm with Face ID to see it for 10 seconds — unlocking Stash shows it for 10 seconds too. Your next bill, streak and score stay visible.": "Affiche ta dépense sûre sous forme de •••• sur les widgets de l’écran d’accueil et de l’écran verrouillé. Touche le widget et confirme avec Face ID pour la voir 10 secondes — déverrouiller Stash l’affiche aussi 10 secondes. Ta prochaine facture, ta série et ton score restent visibles.",
+    "iOS tip: to also blur widgets while your phone is locked, turn off Lock Screen Widgets under Settings → Face ID & Passcode → Allow Access When Locked.": "Astuce iOS : pour flouter aussi les widgets quand ton iPhone est verrouillé, désactive « Widgets de l’écran verrouillé » dans Réglages → Face ID et code → Autoriser l’accès en mode verrouillé.",
+    "Tap to reveal": "Toucher pour afficher",
+    "Show your safe to spend": "Afficher ta dépense sûre",
+    // Needs attention list (parked offline rows) — 2026-09-12
+    "Retry all": "Tout réessayer",
+    "These expenses couldn't be saved. Retry them, or remove them from this list.": "Ces dépenses n'ont pas pu être enregistrées. Réessayez-les, ou retirez-les de cette liste.",
+    "Nothing needs attention.": "Rien ne nécessite d'attention.",
     // Scanner result copy + income account pill — 2026-09-12
     "Paid into:": "Payé sur :",
     "{amount} deducted from your wallet balance.": "{amount} déduit de votre solde de portefeuille.",
@@ -9317,6 +9347,16 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · dans {days} jours",
   },
   "es": {
+    // Private widgets (App & security) + widget reveal hint — 2026-09-12
+    "Private widgets": "Widgets privados",
+    "Show your safe to spend as •••• on Home and Lock Screen widgets. Tap the widget and confirm with Face ID to see it for 10 seconds — unlocking Stash shows it for 10 seconds too. Your next bill, streak and score stay visible.": "Muestra lo que puedes gastar como •••• en los widgets de la pantalla de inicio y de bloqueo. Toca el widget y confirma con Face ID para verlo durante 10 segundos — desbloquear Stash también lo muestra 10 segundos. Tu próxima factura, tu racha y tu puntuación siguen visibles.",
+    "iOS tip: to also blur widgets while your phone is locked, turn off Lock Screen Widgets under Settings → Face ID & Passcode → Allow Access When Locked.": "Consejo iOS: para difuminar también los widgets con el iPhone bloqueado, desactiva «Widgets de la pantalla de bloqueo» en Ajustes → Face ID y código → Permitir acceso al bloquear.",
+    "Tap to reveal": "Toca para mostrar",
+    "Show your safe to spend": "Mostrar lo que puedes gastar",
+    // Needs attention list (parked offline rows) — 2026-09-12
+    "Retry all": "Reintentar todo",
+    "These expenses couldn't be saved. Retry them, or remove them from this list.": "Estos gastos no se pudieron guardar. Vuelve a intentarlos o quítalos de esta lista.",
+    "Nothing needs attention.": "Nada necesita atención.",
     // Scanner result copy + income account pill — 2026-09-12
     "Paid into:": "Pagado a:",
     "{amount} deducted from your wallet balance.": "{amount} deducido de tu saldo de cartera.",
@@ -12422,6 +12462,16 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · en {days} días",
   },
   "it": {
+    // Private widgets (App & security) + widget reveal hint — 2026-09-12
+    "Private widgets": "Widget privati",
+    "Show your safe to spend as •••• on Home and Lock Screen widgets. Tap the widget and confirm with Face ID to see it for 10 seconds — unlocking Stash shows it for 10 seconds too. Your next bill, streak and score stay visible.": "Mostra lo spendibile come •••• nei widget della schermata Home e di blocco. Tocca il widget e conferma con Face ID per vederlo per 10 secondi — anche sbloccare Stash lo mostra per 10 secondi. La prossima bolletta, la serie e il punteggio restano visibili.",
+    "iOS tip: to also blur widgets while your phone is locked, turn off Lock Screen Widgets under Settings → Face ID & Passcode → Allow Access When Locked.": "Suggerimento iOS: per offuscare i widget anche con l’iPhone bloccato, disattiva «Widget schermata di blocco» in Impostazioni → Face ID e codice → Consenti accesso se bloccato.",
+    "Tap to reveal": "Tocca per mostrare",
+    "Show your safe to spend": "Mostra lo spendibile",
+    // Needs attention list (parked offline rows) — 2026-09-12
+    "Retry all": "Riprova tutti",
+    "These expenses couldn't be saved. Retry them, or remove them from this list.": "Queste spese non sono state salvate. Riprova, oppure rimuovile da questo elenco.",
+    "Nothing needs attention.": "Niente richiede attenzione.",
     // Scanner result copy + income account pill — 2026-09-12
     "Paid into:": "Pagato su:",
     "{amount} deducted from your wallet balance.": "{amount} detratto dal saldo del portafoglio.",
@@ -15526,6 +15576,16 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · tra {days} giorni",
   },
   "nl": {
+    // Private widgets (App & security) + widget reveal hint — 2026-09-12
+    "Private widgets": "Privéwidgets",
+    "Show your safe to spend as •••• on Home and Lock Screen widgets. Tap the widget and confirm with Face ID to see it for 10 seconds — unlocking Stash shows it for 10 seconds too. Your next bill, streak and score stay visible.": "Toon je veilig te besteden bedrag als •••• op widgets op het beginscherm en het toegangsscherm. Tik op de widget en bevestig met Face ID om het 10 seconden te zien — Stash ontgrendelen toont het ook 10 seconden. Je volgende rekening, reeks en score blijven zichtbaar.",
+    "iOS tip: to also blur widgets while your phone is locked, turn off Lock Screen Widgets under Settings → Face ID & Passcode → Allow Access When Locked.": "iOS-tip: om widgets ook te vervagen terwijl je iPhone vergrendeld is, schakel ‘Toegangsschermwidgets’ uit onder Instellingen → Face ID en toegangscode → Toegang bij vergrendeling.",
+    "Tap to reveal": "Tik om te tonen",
+    "Show your safe to spend": "Toon je veilig te besteden bedrag",
+    // Needs attention list (parked offline rows) — 2026-09-12
+    "Retry all": "Alles opnieuw proberen",
+    "These expenses couldn't be saved. Retry them, or remove them from this list.": "Deze uitgaven konden niet worden opgeslagen. Probeer het opnieuw, of verwijder ze uit deze lijst.",
+    "Nothing needs attention.": "Niets heeft aandacht nodig.",
     // Scanner result copy + income account pill — 2026-09-12
     "Paid into:": "Betaald naar:",
     "{amount} deducted from your wallet balance.": "{amount} afgetrokken van je rekeningsaldo.",
@@ -18631,6 +18691,16 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · over {days} dagen",
   },
   "tr": {
+    // Private widgets (App & security) + widget reveal hint — 2026-09-12
+    "Private widgets": "Özel widget'lar",
+    "Show your safe to spend as •••• on Home and Lock Screen widgets. Tap the widget and confirm with Face ID to see it for 10 seconds — unlocking Stash shows it for 10 seconds too. Your next bill, streak and score stay visible.": "Harcanabilir tutarını Ana Ekran ve Kilit Ekranı widget'larında •••• olarak göster. 10 saniye görmek için widget'a dokunup Face ID ile onayla — Stash'in kilidini açmak da 10 saniye gösterir. Sıradaki faturan, serin ve puanın görünür kalır.",
+    "iOS tip: to also blur widgets while your phone is locked, turn off Lock Screen Widgets under Settings → Face ID & Passcode → Allow Access When Locked.": "iOS ipucu: Telefonun kilitliyken widget'ları da bulanıklaştırmak için Ayarlar → Face ID ve Parola → Kilitliyken Erişime İzin Ver altında Kilit Ekranı Widget'ları'nı kapat.",
+    "Tap to reveal": "Göstermek için dokun",
+    "Show your safe to spend": "Harcanabilir tutarını göster",
+    // Needs attention list (parked offline rows) — 2026-09-12
+    "Retry all": "Tümünü yeniden dene",
+    "These expenses couldn't be saved. Retry them, or remove them from this list.": "Bu harcamalar kaydedilemedi. Yeniden deneyin veya bu listeden kaldırın.",
+    "Nothing needs attention.": "Dikkat gerektiren bir şey yok.",
     // Scanner result copy + income account pill — 2026-09-12
     "Paid into:": "Ödendi:",
     "{amount} deducted from your wallet balance.": "Cüzdan bakiyenizden {amount} kesildi.",

@@ -141,6 +141,7 @@ function useProtectedRoute(
 
         const inAuthGroup = segments[0] === '(auth)';
         const inOnboarding = (segments as string[])[1] === 'onboarding';
+        const inLogin = (segments as string[])[1] === 'login';
 
         if (!user && !inAuthGroup) {
             // Not authenticated: fresh devices land on the question flow
@@ -150,6 +151,11 @@ function useProtectedRoute(
             router.replace(anonLanding);
         } else if (user) {
             if (hasCompletedOnboarding === false || isAnonymousUser) {
+                // The statement scanner can leave a temporary anonymous
+                // session active. An existing user who explicitly chooses
+                // "Log in" must be allowed onto the login screen so that
+                // session can be replaced with their real account.
+                if (isAnonymousUser && inAuthGroup && inLogin) return;
                 // Not completed, force them to onboarding page
                 if (!inAuthGroup || !inOnboarding) {
                     router.replace('/(auth)/onboarding');

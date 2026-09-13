@@ -116,7 +116,8 @@ export function computePlan(input: PlanMathInput): PlanResult {
         };
     }
 
-    const leftMinor = Math.round(balance * 100) - Math.round(dueCounted * 100);
+    const protectedMinor = Math.round(Math.max(0, input.protectedAmount ?? 0) * 100);
+    const leftMinor = Math.round(balance * 100) - protectedMinor - Math.round(dueCounted * 100);
     const left = leftMinor / 100;
 
     if (left < 0) {

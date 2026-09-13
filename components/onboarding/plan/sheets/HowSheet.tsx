@@ -47,7 +47,7 @@ export function HowSheet({
     return (
         <PlanSheet visible={visible} onClose={onClose} title="How this is worked out">
             <View style={[p.card, p.list]}>
-                <MathRow first label="Money today" value={balanceLabel} onEdit={onEditMoney} />
+                <MathRow first label="Your budget" value={balanceLabel} onEdit={onEditMoney} />
                 <MathRow label="Upcoming payments" value={dueLabel} onEdit={onEditPayments} />
                 <MathRow label="Left" value={leftLabel} emphasis />
                 <MathRow label="Divided by" value={weeksLabel} onEdit={onEditDate} />

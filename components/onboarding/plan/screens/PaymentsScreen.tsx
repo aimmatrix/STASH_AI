@@ -2,9 +2,8 @@
 //
 // Q3 of 3 — "What needs paying before then?"
 //
-// The statement upload is the main path while the list is empty; the manual
-// list sits underneath it, never instead of it. Once a statement has been read
-// the offer collapses to a one-line receipt with "Upload another".
+// Add payments directly, with statement scanning available below the list.
+// After a scan, the offer becomes a receipt with "Upload another".
 //
 // Three different answers reach the reveal and they are NOT the same:
 //   Show my weekly estimate → paymentsMode 'added'  (subtract the list)
@@ -34,6 +33,7 @@ export type StatementPanelState = 'offer' | 'empty' | 'failed' | 'done';
 
 export interface PaymentsScreenProps {
     currencySymbol: string;
+    buildBudget?: boolean;
     payments: PlanPayment[];
     /** "5 October" — the end date, in every line that names it. */
     endShort: string;
@@ -61,6 +61,7 @@ export interface PaymentsScreenProps {
 
 export function PaymentsScreen({
     currencySymbol,
+    buildBudget,
     payments,
     endShort,
     dueInPeriod,
@@ -95,77 +96,11 @@ export function PaymentsScreen({
                 <View style={p.stack10}>
                     <Text style={p.h1}>What needs paying before then?</Text>
                     <Text style={p.body16} translate={false}>
-                        {tf('Include rent, bills and anything you need to set aside before {date}.', {
+                        {tf('Add rent, bills or subscriptions due by {date}. Later bills stay outside this plan.', {
                             '{date}': endShort,
                         })}
                     </Text>
                 </View>
-
-                {showOffer ? (
-                    <>
-                        <View style={[p.panel, styles.offerPanel]}>
-                            <View style={styles.offerHead}>
-                                <View style={p.iconTileSmall}>
-                                    <FileText size={20} color={accent.light} strokeWidth={1.75} />
-                                </View>
-                                <View style={styles.offerHeadText}>
-                                    <Text style={p.bodyStrong}>Let a statement do it</Text>
-                                    <Text style={p.label}>CSV or PDF · about a minute</Text>
-                                </View>
-                            </View>
-                            <Text style={p.label} translate={false}>
-                                {tf(
-                                    'We\'ll find rent, bills and subscriptions due before {date}. You check the list before anything is added.',
-                                    { '{date}': endShort },
-                                )}
-                            </Text>
-                            <PlanButton title="Upload a bank statement" onPress={onUploadStatement} />
-                        </View>
-
-                        {statementState === 'empty' ? (
-                            <AlertText tone="amber">
-                                Nothing regular showed up in your statement. Add what you pay each month below.
-                            </AlertText>
-                        ) : null}
-
-                        {statementState === 'failed' ? (
-                            <Alert tone="red">
-                                <Text style={alertTextStyles.red}>
-                                    We couldn&apos;t read this statement cleanly. CSV exports work best; for
-                                    PDFs, use an unlocked statement with selectable text.
-                                </Text>
-                                <Text
-                                    style={alertTextStyles.redAction}
-                                    onPress={onUploadStatement}
-                                    accessibilityRole="button"
-                                >
-                                    Try another statement
-                                </Text>
-                            </Alert>
-                        ) : null}
-
-                        {busyMessage ? (
-                            <AlertText tone="red">{busyMessage}</AlertText>
-                        ) : null}
-
-                        <Text style={p.labelMuted}>Or add them yourself</Text>
-                    </>
-                ) : (
-                    <View style={[p.panel, styles.donePanel]}>
-                        <Check size={20} color={accent.light} strokeWidth={2} />
-                        <View style={styles.doneText}>
-                            <Text style={[p.labelPrimary, styles.doneTitle]}>Statement read</Text>
-                            <Text style={p.meta} translate={false}>{statementDoneLine}</Text>
-                        </View>
-                        <Text
-                            style={p.labelAccent}
-                            onPress={onUploadStatement}
-                            accessibilityRole="button"
-                        >
-                            Upload another
-                        </Text>
-                    </View>
-                )}
 
                 <View style={[p.card, p.list]}>
                     {payments.map((payment, index) => {
@@ -173,28 +108,34 @@ export function PaymentsScreen({
                         return (
                             <Pressable
                                 key={payment.id}
-                                style={[p.row, index === 0 && p.rowFirst]}
+                                style={[p.row, styles.paymentRow, index === 0 && p.rowFirst]}
                                 onPress={() => onEditPayment(payment)}
                                 accessibilityRole="button"
                                 accessibilityLabel={payment.name}
                             >
                                 <View style={p.rowFill}>
-                                    <View style={styles.nameRow}>
-                                        <Text style={p.bodyStrong} translate={false}>{payment.name}</Text>
+                                    <Text
+                                        style={[p.bodyStrong, styles.paymentName]}
+                                        numberOfLines={2}
+                                        translate={false}
+                                    >
+                                        {payment.name}
+                                    </Text>
+                                    <View style={styles.metaRow}>
+                                        <Text
+                                            style={outside ? p.labelAmber : p.label}
+                                            translate={false}
+                                        >
+                                            {dueLabelFor(payment)}
+                                        </Text>
                                         {payment.source === 'statement' ? (
                                             <View style={[p.tag, p.pillGreen]}>
                                                 <Text style={[p.tagText, p.pillGreenText]}>STATEMENT</Text>
                                             </View>
                                         ) : null}
                                     </View>
-                                    <Text
-                                        style={outside ? p.labelAmber : p.label}
-                                        translate={false}
-                                    >
-                                        {dueLabelFor(payment)}
-                                    </Text>
                                 </View>
-                                <Text style={p.moneySmall} translate={false}>
+                                <Text style={[p.moneySmall, styles.amount]} translate={false}>
                                     {formatMoney(payment.amount, currencySymbol)}
                                 </Text>
                                 <Pressable
@@ -238,6 +179,71 @@ export function PaymentsScreen({
                     </View>
                 ) : null}
 
+                {showOffer ? (
+                    <>
+                        <View style={[p.panel, styles.offerPanel]}>
+                            <View style={styles.offerHead}>
+                                <View style={p.iconTileSmall}>
+                                    <FileText size={20} color={accent.light} strokeWidth={1.75} />
+                                </View>
+                                <View style={styles.offerHeadText}>
+                                    <Text style={p.bodyStrong}>Let a statement do it</Text>
+                                    <Text style={p.label}>Up to 3 CSV or PDF statements · about a minute</Text>
+                                </View>
+                            </View>
+                            <Text style={p.label} translate={false}>
+                                {tf(
+                                    'We\'ll find rent, bills and subscriptions due before {date}. You check the list before anything is added.',
+                                    { '{date}': endShort },
+                                )}
+                            </Text>
+                            <PlanButton title="Choose statements" onPress={onUploadStatement} variant="grey" />
+                        </View>
+
+                        {statementState === 'empty' ? (
+                            <AlertText tone="amber">
+                                Nothing regular showed up in your statement. Add what you pay each month below.
+                            </AlertText>
+                        ) : null}
+
+                        {statementState === 'failed' ? (
+                            <Alert tone="red">
+                                <Text style={alertTextStyles.red}>
+                                    We couldn&apos;t read this statement cleanly. CSV exports work best; for
+                                    PDFs, use an unlocked statement with selectable text.
+                                </Text>
+                                <Text
+                                    style={alertTextStyles.redAction}
+                                    onPress={onUploadStatement}
+                                    accessibilityRole="button"
+                                >
+                                    Try another statement
+                                </Text>
+                            </Alert>
+                        ) : null}
+
+                        {busyMessage ? (
+                            <AlertText tone="red">{busyMessage}</AlertText>
+                        ) : null}
+
+                    </>
+                ) : (
+                    <View style={[p.panel, styles.donePanel]}>
+                        <Check size={20} color={accent.light} strokeWidth={2} />
+                        <View style={styles.doneText}>
+                            <Text style={[p.labelPrimary, styles.doneTitle]}>Statement read</Text>
+                            <Text style={p.meta} translate={false}>{statementDoneLine}</Text>
+                        </View>
+                        <Text
+                            style={p.labelAccent}
+                            onPress={onUploadStatement}
+                            accessibilityRole="button"
+                        >
+                            Upload another
+                        </Text>
+                    </View>
+                )}
+
                 <Timeline
                     startLabel={t('Today')}
                     endLabel={endShort}
@@ -259,7 +265,7 @@ export function PaymentsScreen({
 
             <PlanFooter>
                 <PlanButton
-                    title="Show my weekly estimate"
+                    title={buildBudget ? "Build my budget" : "Show my weekly estimate"}
                     onPress={onShowEstimate}
                     disabled={payments.length === 0}
                 />
@@ -300,13 +306,23 @@ const styles = StyleSheet.create({
     },
     doneText: { flex: 1, gap: 1 },
     doneTitle: { fontWeight: '600' },
-    nameRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    paymentRow: { alignItems: 'flex-start' },
+    paymentName: { flexShrink: 1 },
+    metaRow: {
+        minWidth: 0,
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        alignItems: 'center',
+        gap: 6,
+    },
+    amount: { flexShrink: 0, marginTop: 1, textAlign: 'right' },
     removeButton: {
         width: 32,
         height: 32,
         borderRadius: 16,
         alignItems: 'center',
         justifyContent: 'center',
+        marginTop: -4,
     },
     totalRow: {
         flexDirection: 'row',

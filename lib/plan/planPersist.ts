@@ -10,10 +10,12 @@
  * double a wallet or duplicate a bill.
  */
 
+import { moneyKeptAside, parsePlanBudget } from './planBudget';
 import { parseMoneyInput } from '../parseMoneyInput';
 import { supabase } from '../supabase';
 import type { PlanDraft } from '../../components/onboarding/plan/types';
-import { daysBetweenIso } from './planMath';
+import { categoryBudgetTotal, categoryTrackingLimits, isStarterAmounts, suggestCategoryBudget } from './planBudgetBuilder';
+import { computePlan, daysBetweenIso } from './planMath';
 import { planDate } from '../plannedCashflows';
 import { savePlanHomeToServer } from './planRecovery';
 
@@ -29,6 +31,9 @@ export async function savePlan(
         // Locale-aware: "1.234,56" is 1234.56, not 1. An unparseable non-empty
         // balance means the draft is corrupt — never flush a guessed wallet.
         const balance = parseMoneyInput(draft.balanceText);
+        const budget = parsePlanBudget(draft.budgetText, balance);
+        if (budget === null) throw new Error('plan_save_failed');
+        const protectedAmount = moneyKeptAside(balance, budget);
         const days = daysBetweenIso(today, draft.endDate);
         if (!draft.balanceText.trim() || !Number.isFinite(balance) ||
             !planDate(draft.endDate) || !Number.isFinite(days) || days <= 0 ||
@@ -39,6 +44,17 @@ export async function savePlan(
                 throw new Error('plan_save_failed');
             }
         }
+
+        const plan = computePlan({ today, balance, protectedAmount, endDate: draft.endDate,
+            dateMode: draft.dateMode, payments: draft.payments, paymentsMode: draft.paymentsMode });
+        if (draft.buildBudget && plan.kind === 'estimate' && !draft.categoryBudget) throw new Error('budget_review_required');
+        if (draft.categoryBudget && (!isStarterAmounts(draft.categoryBudget) || plan.kind !== 'estimate' ||
+            Math.round(categoryBudgetTotal(draft.categoryBudget) * 100) !== Math.round((plan.left ?? 0) * 100))) {
+            throw new Error('budget_review_required');
+        }
+        const categoryLimits = categoryTrackingLimits(draft.categoryBudget ?? suggestCategoryBudget(0),
+            draft.categoryBudget && draft.paymentsMode === 'added' ? plan.paymentsInPeriod : [], days);
+        const monthlyBudget = Object.values(categoryLimits).reduce((sum, amount) => sum + Math.round(amount * 100), 0) / 100;
 
         // ── Double-flush guard ────────────────────────────────────────────
         // Re-read server-side rather than trusting local state: flushing plan
@@ -116,8 +132,18 @@ export async function savePlan(
             if (error) throw error;
         }
 
+        // Initialise the accepted category plan in the existing tracker. Explicit
+        // zeros clear categories from an earlier failed onboarding save when the
+        // user switches to a total-only plan before retrying. The completed-account
+        // guard above ensures this never resets a live user's category budgets.
+        const { error: categoriesError } = await supabase.from('category_budgets').upsert(
+            Object.entries(categoryLimits).map(([category, amount]) => ({
+                user_id: userId, category_name: category, monthly_limit: amount,
+            })), { onConflict: 'user_id,category_name' });
+        if (categoriesError) throw categoriesError;
+
         await savePlanHomeToServer({ userId, endDate: draft.endDate, dateMode: draft.dateMode,
-            paymentsMode: draft.paymentsMode, savedAt: new Date().toISOString() });
+            paymentsMode: draft.paymentsMode, protectedAmount, savedAt: new Date().toISOString() });
 
         // Completion comes last, after every commitment and the Home metadata are saved.
         // ── Profile ───────────────────────────────────────────────────────
@@ -132,12 +158,12 @@ export async function savePlan(
         // next_payday survives purely as the runway/stretch end anchor.
         // Deliberately NOT written: monthly_income / income_amount (we never
         // asked, and profiles stores income in BOTH — a half-write reverts on
-        // the next save) and monthly_budget (NOT NULL money columns must never
-        // receive a guess).
+        // the next save). monthly_budget uses only the accepted spending limits.
         const { error: profileError } = await supabase
             .from('profiles')
             .update({
                 manual_wallet_balance: balance,
+                monthly_budget: monthlyBudget,
                 currency_code: draft.currencyCode,
                 currency_symbol: draft.currencySymbol,
                 next_payday: draft.dateMode === 'date' ? draft.endDate : null,

@@ -203,6 +203,10 @@ export const Analytics = {
   shakeToLogToggled: (props: { enabled: boolean; source: 'settings' | 'nudge' }) =>
     track('shake_to_log_toggled', props),
   shakeToLogTriggered: () => track('shake_to_log_triggered'),
+  // Private widgets (Profile → App & security): mask the money metrics on the
+  // Home/Lock Screen widget behind a Face ID-gated reveal.
+  privateWidgetsToggled: (props: { enabled: boolean }) =>
+    track('private_widgets_toggled', props),
   // Quick Expense sheet: one-tap recent chips and auto-categorisation.
   quickExpenseRecentChipTapped: (props: { filled_amount: boolean }) =>
     track('quick_expense_recent_chip_tapped', props),

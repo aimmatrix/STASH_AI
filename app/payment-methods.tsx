@@ -2,8 +2,15 @@
 import { Stack } from 'expo-router';
 import { ArrowLeft, Banknote, Link2, Plus } from 'lucide-react-native';
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import {
+    ActivityIndicator,
+    Alert,
+    RefreshControl,
+    StyleSheet,
+    View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { KeyboardSafeScroll } from '../components/KeyboardSafeScroll';
 import { Pressable } from '../components/Pressable';
 import { Text } from '../components/Text';
 import { DeleteButton } from '../components/ui/ActionButtons';
@@ -106,9 +113,8 @@ export default function PaymentMethodsScreen() {
                 <Text style={styles.headerTitle}>How people pay you</Text>
                 <View style={{ width: 24 }} />
             </View>
-            <ScrollView
+            <KeyboardSafeScroll
                 contentContainerStyle={styles.body}
-                keyboardShouldPersistTaps="handled"
                 refreshControl={
                     <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={C.emerald} colors={[C.emerald]} />
                 }
@@ -227,7 +233,7 @@ export default function PaymentMethodsScreen() {
                         </View>
                     </View>
                 )}
-            </ScrollView>
+            </KeyboardSafeScroll>
         </SafeAreaView>
     );
 }

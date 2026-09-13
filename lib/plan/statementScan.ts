@@ -37,16 +37,24 @@ const RENT_RE = /rent|unite|student ?(homes|roost)|letting|landlord|halls/i;
 const BILL_RE =
     /gas|electric|energy|water|utility|utilities|phone|mobile|sim|broadband|wifi|internet|insurance|council ?tax|tv licen[cs]e/i;
 
-export async function pickStatementFile(): Promise<{ name: string; uri: string } | null> {
+export const MAX_STATEMENT_FILES = 3;
+
+export interface StatementFile {
+    name: string;
+    uri: string;
+}
+
+export async function pickStatementFiles(): Promise<StatementFile[] | null> {
     const result = await DocumentPicker.getDocumentAsync({
         type: ACCEPTED_TYPES,
         copyToCacheDirectory: true,
-        multiple: false,
+        multiple: true,
     });
     if (result.canceled) return null;
-    const file = result.assets?.[0];
-    if (!file) return null;
-    return { name: file.name, uri: file.uri };
+    const files = result.assets
+        ?.slice(0, MAX_STATEMENT_FILES)
+        .map((file) => ({ name: file.name, uri: file.uri })) ?? [];
+    return files.length ? files : null;
 }
 
 /**
@@ -81,11 +89,15 @@ function isIsoDate(value: unknown): value is string {
     return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
 }
 
-export async function scanStatement(
-    file: { name: string; uri: string },
+export async function scanStatements(
+    files: StatementFile[],
     opts: { today: string; endDate: string; onProgress?: (step: 0 | 1 | 2) => void },
 ): Promise<StatementScanResult> {
     const { today, endDate, onProgress } = opts;
+    const selectedFiles = files.slice(0, MAX_STATEMENT_FILES);
+    if (!selectedFiles.length) {
+        throw new StatementScanError('unreadable', 'Choose at least one statement.');
+    }
 
     Analytics.smartImportStarted?.({ source: 'onboarding' });
     onProgress?.(0);
@@ -93,37 +105,39 @@ export async function scanStatement(
     const fileTexts: string[] = [];
     const filePdfs: string[] = [];
 
-    const ext = file.name.toLowerCase().split('.').pop();
-    if (ext === 'pdf') {
-        try {
-            const base64 = await FileSystem.readAsStringAsync(file.uri, {
-                encoding: FileSystem.EncodingType.Base64,
-            });
-            if (!base64 || base64.length < 100) throw new Error('Empty base64');
-            filePdfs.push(base64);
-        } catch {
-            // Some providers hand back a uri readAsStringAsync can't touch
-            // (content:// on Android, blob: on web) — fetch it as bytes.
+    for (const file of selectedFiles) {
+        const ext = file.name.toLowerCase().split('.').pop();
+        if (ext === 'pdf') {
+            try {
+                const base64 = await FileSystem.readAsStringAsync(file.uri, {
+                    encoding: FileSystem.EncodingType.Base64,
+                });
+                if (!base64 || base64.length < 100) throw new Error('Empty base64');
+                filePdfs.push(base64);
+            } catch {
+                // Some providers hand back a uri readAsStringAsync can't touch
+                // (content:// on Android, blob: on web) — fetch it as bytes.
+                try {
+                    const response = await fetch(file.uri);
+                    const buffer = await response.arrayBuffer();
+                    filePdfs.push(uint8ArrayToBase64(new Uint8Array(buffer)));
+                } catch {
+                    throw new StatementScanError('unreadable', `Could not read "${file.name}".`);
+                }
+            }
+        } else {
+            let text: string;
             try {
                 const response = await fetch(file.uri);
-                const buffer = await response.arrayBuffer();
-                filePdfs.push(uint8ArrayToBase64(new Uint8Array(buffer)));
+                text = await response.text();
             } catch {
                 throw new StatementScanError('unreadable', `Could not read "${file.name}".`);
             }
+            if (!text || text.trim().length < 20) {
+                throw new StatementScanError('unreadable', `"${file.name}" looks empty.`);
+            }
+            fileTexts.push(text);
         }
-    } else {
-        let text: string;
-        try {
-            const response = await fetch(file.uri);
-            text = await response.text();
-        } catch {
-            throw new StatementScanError('unreadable', `Could not read "${file.name}".`);
-        }
-        if (!text || text.trim().length < 20) {
-            throw new StatementScanError('unreadable', `"${file.name}" looks empty.`);
-        }
-        fileTexts.push(text);
     }
 
     onProgress?.(1);
@@ -224,11 +238,19 @@ export async function scanStatement(
         null;
 
     return {
-        fileName: file.name,
+        fileName: selectedFiles.map((file) => file.name).join(', '),
         bankName: typeof data.bank_name === 'string'
             ? data.bank_name
             : (typeof analysis.bank_name === 'string' ? analysis.bank_name : null),
         found,
         closingBalance: closingAmount !== null ? { amount: closingAmount, date: closingDate } : null,
     };
+}
+
+/** Backwards-compatible single-file entry point for callers outside onboarding. */
+export async function scanStatement(
+    file: StatementFile,
+    opts: { today: string; endDate: string; onProgress?: (step: 0 | 1 | 2) => void },
+): Promise<StatementScanResult> {
+    return scanStatements([file], opts);
 }

@@ -1,13 +1,16 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, DeviceEventEmitter, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, DeviceEventEmitter, StyleSheet, View } from 'react-native';
+import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Pressable } from './Pressable';
 import { translateUiString } from '../lib/i18n/translationStore';
+import { NEEDS_ATTENTION_ROUTE } from '../lib/navigation';
 import {
     AlertCircle,
     CheckCircle2,
     RefreshCw,
     WifiOff,
+    X,
 } from 'lucide-react-native';
 import { Text } from './Text';
 import { useNetwork } from '../context/NetworkContext';
@@ -17,31 +20,49 @@ import {
     type OfflineSyncStatus,
 } from '../lib/offlineEvents';
 import {
+    PARKED_DISMISS_MS,
+    SUCCESS_DISMISS_MS,
     deriveOfflineBannerState,
+    isOfflineBannerDismissible,
+    offlineBannerAutoHideMs,
     reconcileSyncStatusWithPending,
+    shouldResurfaceOfflineBanner,
+    type OfflineBannerDismissSnapshot,
+    type OfflineBannerPhase,
 } from '../lib/offlineBannerState';
 import { flushQueueSafe } from '../lib/offlineQueue';
 import { supabase } from '../lib/supabase';
 
-// Comfortably past the tallest possible banner (Dynamic Island inset + two
-// text lines) so the hide position is fully offscreen on every device.
-const HIDDEN_Y = -140;
-/** How long a "synced" confirmation stays up before clearing itself. */
-const SUCCESS_DISMISS_MS = 2800;
-/** Parked rows are a warning, so they linger longer than a success tick. */
-const PARKED_DISMISS_MS = 6000;
+/**
+ * Sit just below the tab header (inset + title row) so the toast never eats
+ * the STASH AI title or the calendar button. Stack screens use a similar
+ * chrome height, so the same offset clears their back button.
+ */
+const BELOW_HEADER_OFFSET = 56;
+
+const TONE: Record<
+    Exclude<OfflineBannerPhase, 'hidden'>,
+    { icon: string; border: string }
+> = {
+    offline: { icon: '#9CA3AF', border: '#374151' },
+    pending: { icon: '#FBBF24', border: '#F59E0B55' },
+    syncing: { icon: '#FBBF24', border: '#F59E0B66' },
+    success: { icon: '#34D399', border: '#10B98155' },
+    failure: { icon: '#F87171', border: '#EF444455' },
+    parked: { icon: '#F87171', border: '#EF444455' },
+};
 
 export const OfflineBanner: React.FC = () => {
     const { isOnline, pendingCount, refreshPendingCount } = useNetwork();
     const insets = useSafeAreaInsets();
-    const slideAnim = useState(() => new Animated.Value(HIDDEN_Y))[0];
     const [syncStatus, setSyncStatus] = useState<OfflineSyncStatus>({ phase: 'idle' });
     const dismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const autoHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const failureHadPendingRef = useRef(false);
+    const dismissedRef = useRef<OfflineBannerDismissSnapshot | null>(null);
+    const [userHidden, setUserHidden] = useState(false);
     const [retrying, setRetrying] = useState(false);
-    // Unknown starts motionless so a reduce-motion user never sees a startup
-    // slide before the asynchronous accessibility preference resolves.
-    const [reduceMotion, setReduceMotion] = useState<boolean | null>(null);
+    const [screenReader, setScreenReader] = useState(false);
 
     const bannerState = deriveOfflineBannerState({
         isOnline,
@@ -51,37 +72,78 @@ export const OfflineBanner: React.FC = () => {
     });
     const { phase, message, canRetry } = bannerState;
     const showBanner = phase !== 'hidden';
+    const canDismiss = isOfflineBannerDismissible(phase);
+    const visible = showBanner && !userHidden;
+
+    const hideToast = useCallback(() => {
+        if (autoHideTimerRef.current) {
+            clearTimeout(autoHideTimerRef.current);
+            autoHideTimerRef.current = null;
+        }
+        dismissedRef.current = { phase, pendingCount, isOnline };
+        setUserHidden(true);
+    }, [isOnline, pendingCount, phase]);
 
     useEffect(() => {
-        const toValue = showBanner ? 0 : HIDDEN_Y;
-        if (reduceMotion !== false) {
-            slideAnim.stopAnimation();
-            slideAnim.setValue(toValue);
+        if (phase === 'hidden') {
+            dismissedRef.current = null;
+            setUserHidden(false);
             return;
         }
-        const animation = Animated.timing(slideAnim, {
-            toValue,
-            duration: 300,
-            useNativeDriver: true,
-        });
-        animation.start();
-        return () => animation.stop();
-    }, [reduceMotion, showBanner, slideAnim]);
+        if (!userHidden || !dismissedRef.current) return;
+        if (
+            shouldResurfaceOfflineBanner({
+                dismissed: dismissedRef.current,
+                nextPhase: phase,
+                nextPending: pendingCount,
+                nextOnline: isOnline,
+            })
+        ) {
+            dismissedRef.current = null;
+            setUserHidden(false);
+        }
+    }, [isOnline, pendingCount, phase, userHidden]);
 
     useEffect(() => {
-        let mounted = true;
-        AccessibilityInfo.isReduceMotionEnabled()
+        if (!visible) {
+            if (autoHideTimerRef.current) {
+                clearTimeout(autoHideTimerRef.current);
+                autoHideTimerRef.current = null;
+            }
+            return;
+        }
+        // VoiceOver / TalkBack users need time to reach the toast — don't
+        // snatch an informational notice away mid-swipe.
+        if (screenReader) return;
+        const ms = offlineBannerAutoHideMs(phase, isOnline);
+        if (ms == null) return;
+        if (autoHideTimerRef.current) clearTimeout(autoHideTimerRef.current);
+        autoHideTimerRef.current = setTimeout(() => {
+            autoHideTimerRef.current = null;
+            hideToast();
+        }, ms);
+        return () => {
+            if (autoHideTimerRef.current) {
+                clearTimeout(autoHideTimerRef.current);
+                autoHideTimerRef.current = null;
+            }
+        };
+    }, [hideToast, isOnline, phase, screenReader, visible]);
+
+    useEffect(() => {
+        let alive = true;
+        AccessibilityInfo.isScreenReaderEnabled()
             .then((enabled) => {
-                if (mounted) setReduceMotion(enabled);
+                if (alive) setScreenReader(enabled);
             })
             .catch(() => {});
-        const sub = AccessibilityInfo.addEventListener(
-            'reduceMotionChanged',
-            setReduceMotion,
+        const readerSub = AccessibilityInfo.addEventListener(
+            'screenReaderChanged',
+            setScreenReader,
         );
         return () => {
-            mounted = false;
-            sub?.remove?.();
+            alive = false;
+            readerSub?.remove?.();
         };
     }, []);
 
@@ -116,15 +178,16 @@ export const OfflineBanner: React.FC = () => {
         return () => {
             sub.remove();
             if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current);
+            if (autoHideTimerRef.current) clearTimeout(autoHideTimerRef.current);
         };
     }, []);
 
     // A concurrent flush may clear the queue after a failure event. Do not let
     // stale "needs attention" state reappear when the next item is enqueued.
     useEffect(() => {
-        const isFailure =
+        const isFailureStatus =
             syncStatus.phase === 'failure' || syncStatus.phase === 'partial';
-        if (!isFailure) {
+        if (!isFailureStatus) {
             failureHadPendingRef.current = false;
             return;
         }
@@ -159,24 +222,55 @@ export const OfflineBanner: React.FC = () => {
         }
     }, [isOnline, refreshPendingCount, retrying]);
 
-    if (!showBanner) return null;
+    const onDismiss = useCallback(() => {
+        if (phase === 'success' || phase === 'parked') {
+            if (dismissTimerRef.current) {
+                clearTimeout(dismissTimerRef.current);
+                dismissTimerRef.current = null;
+            }
+            setSyncStatus({ phase: 'idle' });
+            return;
+        }
+        hideToast();
+    }, [hideToast, phase]);
 
-    const isSyncing =
-        phase === 'syncing' || (phase === 'pending' && isOnline) || retrying;
+    const onOpenParked = useCallback(() => {
+        if (dismissTimerRef.current) {
+            clearTimeout(dismissTimerRef.current);
+            dismissTimerRef.current = null;
+        }
+        setSyncStatus({ phase: 'idle' });
+        router.push(NEEDS_ATTENTION_ROUTE);
+    }, []);
+
+    const onBannerPress = useCallback(() => {
+        if (phase === 'parked') {
+            onOpenParked();
+            return;
+        }
+        if (canRetry) {
+            void onRetry();
+            return;
+        }
+        if (canDismiss) onDismiss();
+    }, [canDismiss, canRetry, onDismiss, onOpenParked, onRetry, phase]);
+
+    if (!visible) return null;
+
     const isSuccess = phase === 'success';
     // Parked reads as a failure — it is one — but carries no retry affordance.
     const isFailure = phase === 'failure' || phase === 'parked';
+    const isTappable = canRetry || canDismiss;
+    const tone = TONE[phase];
     const accessibilityLabel = canRetry
         ? `${message}. ${translateUiString('Double tap to retry sync.')}`
         : message;
+    const accessibilityHint = phase === 'parked'
+        ? translateUiString('Tap to view')
+        : canRetry
+            ? translateUiString('Retries syncing offline expenses')
+            : translateUiString('Dismiss');
 
-    const bannerStyle = isSuccess
-        ? styles.bannerSuccess
-        : isFailure
-            ? styles.bannerFailure
-            : isSyncing
-                ? styles.bannerSyncing
-                : styles.bannerOffline;
     const StatusIcon = isSuccess
         ? CheckCircle2
         : isFailure
@@ -185,84 +279,103 @@ export const OfflineBanner: React.FC = () => {
                 ? RefreshCw
                 : WifiOff;
 
-    const content = (
-        <View style={styles.row}>
+    const body = (
+        <>
             <StatusIcon
-                size={15}
-                color="#FFFFFF"
+                size={16}
+                color={tone.icon}
                 strokeWidth={2.25}
                 accessible={false}
                 importantForAccessibility="no-hide-descendants"
             />
-            <Text style={styles.text}>{message}</Text>
-        </View>
+            <Text style={styles.text} numberOfLines={2}>
+                {message}
+            </Text>
+        </>
     );
 
     return (
-        <Animated.View
-            style={[
-                styles.banner,
-                bannerStyle,
-                // Real notch/Dynamic Island inset instead of the old hardcoded
-                // paddingTop: 50, which floated on small devices and cramped
-                // under tall status bars. +8 breathing room below the inset.
-                { paddingTop: insets.top + 8 },
-                { transform: [{ translateY: slideAnim }] },
-            ]}
-            accessible={!canRetry}
-            accessibilityRole={canRetry ? undefined : 'summary'}
+        <View
+            pointerEvents="box-none"
+            style={[styles.wrap, { top: insets.top + BELOW_HEADER_OFFSET }]}
+            accessible={!isTappable}
+            accessibilityRole={isTappable ? undefined : 'summary'}
             accessibilityLiveRegion="polite"
-            accessibilityLabel={canRetry ? undefined : accessibilityLabel}
+            accessibilityLabel={isTappable ? undefined : accessibilityLabel}
+            testID="offline-banner"
         >
-            {canRetry ? (
-                <Pressable
-                    onPress={onRetry}
-                    accessibilityRole="button"
-                    accessibilityLabel={accessibilityLabel}
-                    accessibilityHint={translateUiString('Retries syncing offline expenses')}
-                    hitSlop={8}
-                >
-                    {content}
-                </Pressable>
-            ) : (
-                content
-            )}
-        </Animated.View>
+            <View style={[styles.card, { borderColor: tone.border }]}>
+                {isTappable ? (
+                    <Pressable
+                        onPress={onBannerPress}
+                        accessibilityRole="button"
+                        accessibilityLabel={accessibilityLabel}
+                        accessibilityHint={accessibilityHint}
+                        style={styles.row}
+                        hitSlop={4}
+                    >
+                        {body}
+                    </Pressable>
+                ) : (
+                    <View style={styles.row}>{body}</View>
+                )}
+                {canDismiss ? (
+                    <Pressable
+                        onPress={onDismiss}
+                        accessibilityRole="button"
+                        accessibilityLabel={translateUiString('Dismiss')}
+                        hitSlop={12}
+                        style={styles.dismissBtn}
+                        testID="offline-banner-dismiss"
+                    >
+                        <X size={16} color="#9CA3AF" strokeWidth={2.25} />
+                    </Pressable>
+                ) : null}
+            </View>
+        </View>
     );
 };
 
 const styles = StyleSheet.create({
-    banner: {
+    wrap: {
         position: 'absolute',
-        top: 0,
-        left: 0,
-        right: 0,
-        paddingBottom: 10,
-        paddingHorizontal: 16,
-        alignItems: 'center',
+        left: 16,
+        right: 16,
         zIndex: 9999,
         elevation: 9999,
     },
-    bannerOffline: {
-        backgroundColor: '#EF4444',
-    },
-    bannerSyncing: {
-        backgroundColor: '#F59E0B',
-    },
-    bannerSuccess: {
-        backgroundColor: '#059669',
-    },
-    bannerFailure: {
-        backgroundColor: '#DC2626',
-    },
-    row: {
+    card: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 6,
+        gap: 8,
+        backgroundColor: '#1F2937',
+        borderRadius: 14,
+        borderWidth: 1,
+        paddingLeft: 14,
+        paddingRight: 8,
+        paddingVertical: 11,
+        shadowColor: '#000000',
+        shadowOpacity: 0.35,
+        shadowRadius: 12,
+        shadowOffset: { width: 0, height: 6 },
+        elevation: 8,
+    },
+    row: {
+        flex: 1,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        minWidth: 0,
     },
     text: {
-        color: '#FFFFFF',
+        flex: 1,
+        color: '#F9FAFB',
         fontSize: 13,
         fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    dismissBtn: {
+        padding: 6,
+        flexShrink: 0,
     },
 });

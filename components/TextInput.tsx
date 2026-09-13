@@ -19,6 +19,10 @@
 //   · Both platforms: single-line inputs that don't choose a returnKeyType get
 //     "done", so the keyboard's own action key also reads as a way out.
 // Opt out of the bar with `doneAccessory={false}` (required under app/(auth)).
+//
+// When the field sits inside KeyboardSafeScroll, focus also asks that scroller
+// to keep the caret above the keyboard (including the Done bar). Without that
+// parent, focus is unchanged — auth and other short screens keep their own layout.
 
 import React, { forwardRef, useCallback, useRef, useSyncExternalStore } from 'react';
 import { StyleSheet, TextInput as RNTextInput, type TextInputProps } from 'react-native';
@@ -28,6 +32,7 @@ import {
     translateUiString,
 } from '../lib/i18n/translationStore';
 import { useKeyboardDoneAccessory } from './KeyboardDoneBar';
+import { useKeyboardSafeScroll } from './KeyboardSafeScroll';
 
 export type AppTextInputProps = TextInputProps & {
     translate?: boolean;
@@ -56,6 +61,7 @@ export const TextInput = forwardRef<React.ComponentRef<typeof RNTextInput>, AppT
         returnKeyType,
         inputAccessoryViewID,
         inputAccessoryViewButtonLabel,
+        onFocus,
         ...props
     }, ref) => {
         // Re-render whenever the active language changes.
@@ -76,6 +82,12 @@ export const TextInput = forwardRef<React.ComponentRef<typeof RNTextInput>, AppT
             innerRef,
         );
 
+        const keyboardScroll = useKeyboardSafeScroll();
+        const handleFocus = useCallback<NonNullable<TextInputProps['onFocus']>>((event) => {
+            onFocus?.(event);
+            keyboardScroll?.onInputFocus(innerRef.current);
+        }, [onFocus, keyboardScroll]);
+
         return (
             <>
                 <RNTextInput
@@ -86,6 +98,7 @@ export const TextInput = forwardRef<React.ComponentRef<typeof RNTextInput>, AppT
                     // Multiline keeps the platform default so return still inserts a newline.
                     returnKeyType={returnKeyType ?? (multiline ? undefined : 'done')}
                     {...props}
+                    onFocus={handleFocus}
                     {...accessoryProps}
                 />
                 {accessory}

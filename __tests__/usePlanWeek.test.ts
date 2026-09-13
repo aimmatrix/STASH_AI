@@ -222,3 +222,14 @@ test('an expired plan can be renewed to an explicit date', async () => {
     expect(r.current.weekly).toBe(600);
     expect(mockMarker.value).toMatchObject({ endDate: newDate, dateMode: 'target' });
 });
+
+test('keeps the reserve out of Home and reduces the allowance after spending', async () => {
+    mockMarker.value = { ...MARKER, protectedAmount: 600 };
+    mockProfile.row = profile({ manual_wallet_balance: 1000, next_payday: addDaysIso(todayIso(), 14) });
+    mockRecurring.rows = [{ name: 'Subscription', amount: 30, next_due_date: addDaysIso(todayIso(), 21) }];
+    const r = await load();
+    expect(r.current.weekly).toBe(200);
+    mockProfile.row = profile({ manual_wallet_balance: 900, next_payday: addDaysIso(todayIso(), 14) });
+    await act(async () => { await r.current.refresh(); });
+    expect(r.current.weekly).toBe(150);
+});

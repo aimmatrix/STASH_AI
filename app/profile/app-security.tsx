@@ -21,7 +21,7 @@ import * as Haptics from 'expo-haptics';
 import { ArrowLeft, ChevronRight } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
@@ -30,6 +30,8 @@ import { SiriShortcutSetupSheet } from '../../components/SiriShortcutSetupSheet'
 import { useAuth } from '../../context/AuthContext';
 import { Analytics } from '../../lib/analytics';
 import { getBiometricLockEnabled, setBiometricLockEnabled } from '../../lib/biometricPrefs';
+import { getWidgetPrivateMode, setWidgetPrivateMode } from '../../lib/widgetPrivacy';
+import { refreshWidgetSnapshot } from '../../lib/widgetSnapshot';
 import { resetAllNudges } from '../../lib/featureNudges';
 import { fetchHalalPreference, updateHalalPreference } from '../../lib/halalPreference';
 import { translateUiString } from '../../lib/i18n/translationStore';
@@ -58,6 +60,7 @@ export default function AppSecurityScreen() {
 
     const [shakeToLogEnabled, setShakeToLogEnabled] = useState(false);
     const [biometricLockEnabled, setBiometricLockEnabledState] = useState(true);
+    const [privateWidgets, setPrivateWidgetsState] = useState(false);
     const [siriSheetOpen, setSiriSheetOpen] = useState(false);
     const [stashDoesTourVisible, setStashDoesTourVisible] = useState(false);
     const stashDoesSlides = useMemo(() => buildWhatsStashDoesDeck(), []);
@@ -75,6 +78,7 @@ export default function AppSecurityScreen() {
     useEffect(() => {
         getShakeEnabled().then(setShakeToLogEnabled);
         getBiometricLockEnabled().then(setBiometricLockEnabledState);
+        getWidgetPrivateMode().then(setPrivateWidgetsState);
         getSolonContactPreference().then((v) => setSolonMethod(v ?? 'ask'));
     }, []);
 
@@ -112,6 +116,17 @@ export default function AppSecurityScreen() {
     const handleToggleBiometric = async (value: boolean) => {
         setBiometricLockEnabledState(value);
         await setBiometricLockEnabled(value);
+        Haptics.selectionAsync().catch(() => {});
+    };
+
+    // Private widgets (lib/widgetPrivacy.ts): the flag rides the widget
+    // snapshot, so re-write it NOW — the same eye-toggle pattern BalanceHeader
+    // uses — rather than waiting for the next dashboard derivation.
+    const handleTogglePrivateWidgets = async (value: boolean) => {
+        setPrivateWidgetsState(value);
+        await setWidgetPrivateMode(value);
+        await refreshWidgetSnapshot();
+        Analytics.privateWidgetsToggled({ enabled: value });
         Haptics.selectionAsync().catch(() => {});
     };
 
@@ -186,6 +201,37 @@ export default function AppSecurityScreen() {
                             accessibilityLabel="Enable biometric lock"
                         />
                     </View>
+
+                    <View style={styles.divider} />
+
+                    {/* Private widgets — iOS only (no widgets elsewhere). Masks the
+                        MONEY metrics on the Home/Lock Screen widget behind a
+                        Face ID-gated 10-second reveal; the next bill, streak
+                        and score stay visible. */}
+                    {Platform.OS === 'ios' && (
+                        <View style={styles.row}>
+                            <View style={styles.rowMain}>
+                                <Text style={styles.rowLabel}>Private widgets</Text>
+                                <Text style={styles.rowHint}>
+                                    Show your safe to spend as •••• on Home and Lock Screen widgets. Tap the widget and confirm with Face ID to see it for 10 seconds — unlocking Stash shows it for 10 seconds too. Your next bill, streak and score stay visible.
+                                </Text>
+                                {privateWidgets ? (
+                                    <Text style={styles.rowHint}>
+                                        iOS tip: to also blur widgets while your phone is locked, turn off Lock Screen Widgets under Settings → Face ID & Passcode → Allow Access When Locked.
+                                    </Text>
+                                ) : null}
+                            </View>
+                            <Switch
+                                value={privateWidgets}
+                                onValueChange={handleTogglePrivateWidgets}
+                                trackColor={{ false: '#333333', true: '#10B981' }}
+                                thumbColor={privateWidgets ? '#FFFFFF' : '#666666'}
+                                accessible={true}
+                                accessibilityRole="switch"
+                                accessibilityLabel={translateUiString('Private widgets')}
+                            />
+                        </View>
+                    )}
                 </View>
 
                 <Text style={styles.caption}>{translateUiString('Logging')}</Text>

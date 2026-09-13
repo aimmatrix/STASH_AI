@@ -12,7 +12,7 @@ import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
 import { Check, ChevronRight } from 'lucide-react-native';
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Alert, FlatList, InteractionManager, Linking, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Alert, DeviceEventEmitter, FlatList, InteractionManager, Linking, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
@@ -50,6 +50,9 @@ import { getNotificationStatus, registerPushToken } from '../../lib/notification
 import { isHourlyPayType } from '../../lib/hourlyPay';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { Analytics, track } from '../../lib/analytics';
+import { NEEDS_ATTENTION_ROUTE } from '../../lib/navigation';
+import { OFFLINE_QUEUE_CHANGED_EVENT } from '../../lib/offlineEvents';
+import { getDeadLetterCount } from '../../lib/offlineQueue';
 import {
     COACH_INTENSITY_LABEL,
     DEFAULT_COACH_INTENSITY,
@@ -182,6 +185,7 @@ export default function Profile() {
     const [loggingOut, setLoggingOut] = useState(false);
     const [deletingAccount, setDeletingAccount] = useState(false);
     const [deleteSurveyVisible, setDeleteSurveyVisible] = useState(false);
+    const [parkedCount, setParkedCount] = useState(0);
 
     // Re-read on every focus: the pushed editors write these columns.
     useFocusEffect(useCallback(() => {
@@ -230,6 +234,21 @@ export default function Profile() {
         });
         return () => { cancelled = true; };
     }, [user]));
+
+    useFocusEffect(useCallback(() => {
+        let cancelled = false;
+        const refreshParked = () => {
+            void getDeadLetterCount().then((n) => {
+                if (!cancelled) setParkedCount(n);
+            });
+        };
+        refreshParked();
+        const sub = DeviceEventEmitter.addListener(OFFLINE_QUEUE_CHANGED_EVENT, refreshParked);
+        return () => {
+            cancelled = true;
+            sub.remove();
+        };
+    }, []));
 
     // ── Derived values ──
     const isShortCycle = payFrequency === 'weekly' || payFrequency === 'biweekly';
@@ -601,6 +620,22 @@ export default function Profile() {
                     </View>
                     <ChevronRight size={18} color={C.faint} strokeWidth={2.5} />
                 </Pressable>
+
+                {parkedCount > 0 ? (
+                    <>
+                        <Section title="Needs attention" />
+                        <Card>
+                            <Row
+                                label="Needs attention"
+                                value={String(parkedCount)}
+                                onPress={() => router.push(NEEDS_ATTENTION_ROUTE as never)}
+                                accessibilityLabel={translateUiString('Needs attention')}
+                                testID="profile-row-needs-attention"
+                                last
+                            />
+                        </Card>
+                    </>
+                ) : null}
 
                 {/* Money */}
                 <Section title="Money" />

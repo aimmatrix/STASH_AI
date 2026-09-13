@@ -20,9 +20,11 @@ export interface PlanHomeMarker {
      */
     userId: string;
     paymentsMode?: PaymentsMode;
+    /** Fixed reserve deducted from the live wallet before calculating spending money. */
+    protectedAmount?: number;
     /** ISO YYYY-MM-DD the money has to reach. */
     endDate: string;
-    /** How that date was chosen — 'target' is the "I'm not sure" 28 days. */
+    /** How that date was chosen: calendar date or a chosen duration. */
     dateMode: DateMode;
     /** ISO timestamp the plan was saved to the server. */
     savedAt: string;
@@ -46,6 +48,8 @@ export async function readPlanHome(): Promise<PlanHomeMarker | null> {
         if (parsed.dateMode !== 'date' && parsed.dateMode !== 'target') return null;
         return {
             paymentsMode: ['added', 'none', 'later'].includes(parsed.paymentsMode ?? '') ? parsed.paymentsMode : undefined,
+            ...(typeof parsed.protectedAmount === 'number' && Number.isFinite(parsed.protectedAmount) && parsed.protectedAmount >= 0
+                ? { protectedAmount: parsed.protectedAmount } : {}),
             userId: typeof parsed.userId === 'string' ? parsed.userId : '',
             endDate: parsed.endDate,
             dateMode: parsed.dateMode,

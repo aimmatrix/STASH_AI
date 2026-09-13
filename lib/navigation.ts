@@ -3,6 +3,9 @@ import { router, type Href } from 'expo-router';
 /** Dashboard — matches AuthContext post-login redirect and upgrade/quick-expense flows. */
 export const HOME_ROUTE = '/(tabs)' as Href;
 
+/** Parked / dead-letter list — opened from the offline banner and Profile. */
+export const NEEDS_ATTENTION_ROUTE = '/profile/needs-attention' as Href;
+
 /**
  * router.back() silently no-ops on web when the in-app navigation stack is
  * empty (deep link, hard refresh, direct URL). Use this helper to always

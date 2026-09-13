@@ -1,4 +1,5 @@
-// StashWidget — Lock Screen circular + small home-screen widget.
+// StashWidget — Lock Screen (circular / rectangular / inline) + Home Screen
+// (small / medium) widget.
 //
 // Design: "Direction A — Dial" (design canvas, 2026-08-23). The RING is the
 // widget: it fills the tile, the label and caption live inside it, and nothing
@@ -6,7 +7,10 @@
 // (components/BalanceHeader.tsx) rather than approximated — a 12/160 stroke
 // (7.5% of the diameter), starting at twelve o'clock, draining clockwise,
 // through the same four tone gradients — so the widget and the hero read as
-// one instrument.
+// one instrument. The medium tile keeps that dial as its hero and adds the
+// other three metrics as a column beside it; the Lock Screen families use the
+// system's own gauges, which pick up vibrancy where a hand-drawn gradient
+// would be flattened anyway.
 //
 // The user picks WHAT each widget shows (long-press → Edit Widget): safe to
 // spend, money health score, logging streak, or the next bill. A ring appears
@@ -16,6 +20,19 @@
 // All display strings arrive PRE-FORMATTED from JS via the App Group snapshot
 // (lib/widgetSnapshot.ts) — Swift never formats money, so currency, RTL
 // isolation and translations live in exactly one place.
+//
+// Privacy — two independent layers:
+//   1. Every safe-to-spend figure is `.privacySensitive()`, so iOS redacts it
+//      on the Lock Screen / in StandBy while the phone is locked whenever the
+//      user has turned off Settings → Face ID & Passcode → Lock Screen Widgets.
+//   2. "Private widgets" (lib/widgetPrivacy.ts, snapshot.privateMode) masks the
+//      MONEY metrics as •••• with a "Tap to reveal" hint. Tapping opens
+//      stashai://widget-reveal, the app authenticates (Face ID) and writes a
+//      reveal deadline under REVEAL_KEY; the timeline below turns that into
+//      two entries — real figures now, masked again at the deadline — so the
+//      widget re-hides itself on WidgetKit's clock with the app asleep. The
+//      next bill, streak and score are never masked by this layer: when a
+//      bill lands is not a money figure, and hiding it would be misinformation.
 //
 // Staleness: a money number that stopped updating is worse than no number.
 // Past SNAPSHOT_STALE_HOURS the widget drops to a neutral "Open Stash" state
@@ -29,6 +46,11 @@ import WidgetKit
 private let APP_GROUP = "group.com.ammadd04.stashai"
 private let SNAPSHOT_KEY = "widget_snapshot_v1"
 private let SNAPSHOT_STALE_HOURS: Double = 48
+/// Epoch-seconds string written by lib/widgetPrivacy.ts grantWidgetReveal().
+private let REVEAL_KEY = "widget_reveal_until_v1"
+/// JS grants 10s; anything longer is a skewed clock, and a skewed clock must
+/// never leave money on the Home Screen. Clamp, don't trust.
+private let REVEAL_MAX_SECONDS: Double = 60
 
 // MARK: - Palette (mirrors components/BalanceHeader.tsx)
 
@@ -48,6 +70,8 @@ private let TEXT_MUTED = Color(rgb: 0x6B7280)
 private let TEXT_DIM = Color(rgb: 0x4B5563)
 private let TEXT_BRIGHT = Color(rgb: 0xF3F4F6)
 private let FLAME = Color(rgb: 0xFB923C)
+private let EMERALD = Color(rgb: 0x10B981)
+private let SKY = Color(rgb: 0x38BDF8)
 
 private struct Tone {
     let from: Color
@@ -85,7 +109,7 @@ private struct Tone {
     /// Sky, not emerald: a score is not spendable money, and the colour is
     /// what keeps the two apart at a glance.
     static let score = Tone(from: Color(rgb: 0x0369A1), to: Color(rgb: 0x38BDF8), text: Color(rgb: 0x38BDF8))
-    /// Solid grey, full ring — the app's balance-hidden state.
+    /// Solid grey, full ring — the app's balance-hidden / private state.
     static let hidden = Tone(from: TEXT_DIM, to: TEXT_DIM, text: TEXT_MUTED)
 }
 
@@ -128,6 +152,10 @@ struct WidgetSnapshot {
     var labelOpenStash = "Open Stash"
     var labelOpenStashSub = "to refresh today's number"
     var labelAllAccounts = "All accounts"
+    var labelTapToReveal = "Tap to reveal"
+    /// "Private widgets" preference (lib/widgetPrivacy.ts): mask the money
+    /// metrics unless the entry sits inside a reveal window.
+    var privateMode = false
     /// User-picked hero colour as 0xRRGGBB; 0 = default emerald.
     var accent: UInt32 = 0
     /// Per-account pages (empty when no bank is linked). "total" is the
@@ -187,6 +215,10 @@ struct WidgetSnapshot {
             labelOpenStash: t("labelOpenStash", "Open Stash"),
             labelOpenStashSub: t("labelOpenStashSub", "to refresh today's number"),
             labelAllAccounts: t("labelAllAccounts", "All accounts"),
+            labelTapToReveal: t("labelTapToReveal", "Tap to reveal"),
+            // JSON true/false decodes as NSNumber; a pre-upgrade snapshot has
+            // no key at all → not private.
+            privateMode: (dict["privateMode"] as? NSNumber)?.boolValue ?? false,
             accent: hex(s("accentColor")),
             accounts: ((dict["accounts"] as? [[String: Any]]) ?? []).compactMap { a in
                 guard let id = a["id"] as? String, let label = a["label"] as? String else { return nil }
@@ -201,6 +233,14 @@ struct WidgetSnapshot {
             },
             updatedAt: n("updatedAt")
         )
+    }
+
+    /// Reveal deadline (epoch seconds) written by grantWidgetReveal(); 0 = none.
+    /// Stored as a STRING (same setString contract as the snapshot).
+    static func loadRevealUntil() -> Double {
+        guard let defaults = UserDefaults(suiteName: APP_GROUP) else { return 0 }
+        if let raw = defaults.string(forKey: REVEAL_KEY), let v = Double(raw) { return v }
+        return defaults.double(forKey: REVEAL_KEY)
     }
 
     var isStale: Bool {
@@ -229,6 +269,9 @@ enum StashMetric: String, AppEnum {
         .streak: "Logging streak",
         .nextBill: "Next bill",
     ]
+
+    /// Order of the medium tile's side column (the hero metric is skipped).
+    static let statOrder: [StashMetric] = [.nextBill, .streak, .healthScore, .safeToSpend]
 }
 
 /// A linked account the "Safe to spend today" metric can be scoped to.
@@ -292,11 +335,17 @@ struct StashEntry: TimelineEntry {
     let metric: StashMetric
     let snapshot: WidgetSnapshot?
     var accountId: String? = nil
+    /// Inside a reveal window (private widgets): show the real money.
+    var revealed: Bool = false
 
     /// The picked account's page, or nil for the budget total (also nil when
     /// the account has since been unlinked — the widget falls back to total
     /// rather than showing a stale figure).
     var account: WidgetAccount? { snapshot?.account(accountId) }
+
+    /// Money masked by the PRIVATE-WIDGETS preference for this entry. Distinct
+    /// from snapshot.isHidden (the eye toggle), which JS masks at the source.
+    var isPrivate: Bool { (snapshot?.privateMode ?? false) && !revealed }
 }
 
 struct StashProvider: AppIntentTimelineProvider {
@@ -308,16 +357,41 @@ struct StashProvider: AppIntentTimelineProvider {
             nextBillWhen: "Tue", updatedAt: Date().timeIntervalSince1970))
     }
 
+    /// Reveal deadline, clamped so a skewed clock can't pin money on screen.
+    private func revealDeadline(_ snap: WidgetSnapshot?, now: Date) -> Date? {
+        guard let snap, snap.privateMode else { return nil }
+        let until = min(WidgetSnapshot.loadRevealUntil(), now.timeIntervalSince1970 + REVEAL_MAX_SECONDS)
+        return until > now.timeIntervalSince1970 ? Date(timeIntervalSince1970: until) : nil
+    }
+
     func snapshot(for configuration: StashWidgetConfigIntent, in context: Context) async -> StashEntry {
-        StashEntry(date: Date(), metric: configuration.metric, snapshot: WidgetSnapshot.load(), accountId: configuration.account?.id)
+        let snap = WidgetSnapshot.load()
+        let now = Date()
+        return StashEntry(date: now, metric: configuration.metric, snapshot: snap,
+                          accountId: configuration.account?.id,
+                          revealed: revealDeadline(snap, now: now) != nil)
     }
 
     func timeline(for configuration: StashWidgetConfigIntent, in context: Context) async -> Timeline<StashEntry> {
-        let entry = StashEntry(date: Date(), metric: configuration.metric, snapshot: WidgetSnapshot.load(), accountId: configuration.account?.id)
+        let snap = WidgetSnapshot.load()
+        let now = Date()
+        func entry(_ date: Date, revealed: Bool) -> StashEntry {
+            StashEntry(date: date, metric: configuration.metric, snapshot: snap,
+                       accountId: configuration.account?.id, revealed: revealed)
+        }
+        // Private widgets: a granted reveal is TWO entries — the real figures
+        // now, masked again at the deadline — so the widget re-hides itself on
+        // WidgetKit's clock with the app asleep. No window → one masked entry.
+        let entries: [StashEntry]
+        if let deadline = revealDeadline(snap, now: now) {
+            entries = [entry(now, revealed: true), entry(deadline, revealed: false)]
+        } else {
+            entries = [entry(now, revealed: false)]
+        }
         // Data changes only when the app writes (it calls reloadWidget then);
         // the 4h refresh exists purely to re-evaluate staleness.
-        let next = Calendar.current.date(byAdding: .hour, value: 4, to: Date()) ?? Date().addingTimeInterval(4 * 3600)
-        return Timeline(entries: [entry], policy: .after(next))
+        let next = Calendar.current.date(byAdding: .hour, value: 4, to: now) ?? now.addingTimeInterval(4 * 3600)
+        return Timeline(entries: entries, policy: .after(next))
     }
 }
 
@@ -357,6 +431,9 @@ private struct Dial<Content: View>: View {
                     // The hero rotates the whole SVG -90°, so its gradient
                     // turns with it — rotating after the stroke matches that.
                     .rotationEffect(.degrees(-90))
+                    // iOS 18 tinted Home Screens: the progress arc takes the
+                    // user's tint; the track and chrome stay monochrome.
+                    .widgetAccentable()
                 // Keep text clear of the stroke and its round caps.
                 content().padding(lw * 1.45)
             }
@@ -384,6 +461,25 @@ private struct MicroLabel: View {
     }
 }
 
+/// The private-widgets affordance under a masked figure: a lock and the
+/// pre-translated "Tap to reveal".
+private struct RevealHint: View {
+    let text: String
+    var color: Color = TEXT_MUTED
+    var size: CGFloat = 10
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "lock.fill")
+                .font(.system(size: size * 0.8, weight: .bold))
+            Text(text)
+                .font(.system(size: size, weight: .medium))
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+        }
+        .foregroundStyle(color)
+    }
+}
+
 // MARK: - Views
 
 struct StashWidgetView: View {
@@ -393,10 +489,14 @@ struct StashWidgetView: View {
     /// Tapping the widget lands where the metric can be ACTED on — the fix
     /// for "run an audit" being a dead end. Route groups strip from expo-router
     /// URLs, so /(tabs)/audit is stashai://audit.
+    ///
+    /// A MASKED private figure lands on the reveal route instead: the app
+    /// authenticates, opens a 10s window (lib/widgetPrivacy.ts) and continues
+    /// to the hero — one tap, one Face ID, and the widget shows the number.
     private var destination: URL? {
         let path: String
         switch entry.metric {
-        case .safeToSpend: path = ""              // dashboard hero
+        case .safeToSpend: path = entry.isPrivate ? "widget-reveal" : ""   // dashboard hero
         case .healthScore: path = "audit"         // run / see the audit
         case .streak: path = "quick-expense"      // keep the chain going → log
         case .nextBill: path = "billing"          // the bills tab
@@ -409,20 +509,54 @@ struct StashWidgetView: View {
             if let snap = entry.snapshot, !snap.isStale {
                 switch family {
                 case .accessoryCircular: circular(snap)
+                case .accessoryRectangular: rectangular(snap)
+                case .accessoryInline: inline(snap)
+                case .systemMedium: medium(snap)
                 default: small(snap)
                 }
             } else {
                 // A STALE snapshot still carries usable labels in the user's
                 // language; only a missing one falls back to English.
-                family == .accessoryCircular
-                    ? AnyView(circularEmpty)
-                    : AnyView(empty(entry.snapshot))
+                switch family {
+                case .accessoryCircular: AnyView(circularEmpty)
+                case .accessoryRectangular: AnyView(rectangularEmpty(entry.snapshot))
+                case .accessoryInline: AnyView(inlineEmpty(entry.snapshot))
+                default: AnyView(empty(entry.snapshot))
+                }
             }
         }
         // Stale/empty still deep-links per metric — "run an audit" must go to
         // the audit even (especially) when there is no score yet.
         .widgetURL(destination)
         .containerBackground(for: .widget) { TILE_BG }
+    }
+
+    // MARK: Money helpers (eye toggle + private widgets)
+
+    /// Masked by EITHER layer: the eye (JS wrote ••••) or private mode outside
+    /// a reveal window. Drives the grey ring and the zeroed gauges.
+    private func moneyMasked(_ snap: WidgetSnapshot) -> Bool { snap.isHidden || entry.isPrivate }
+
+    private func moneyText(_ snap: WidgetSnapshot, _ acc: WidgetAccount?) -> String {
+        entry.isPrivate ? "••••" : (acc?.safeRemaining ?? snap.safeRemaining)
+    }
+
+    private func moneyCompact(_ snap: WidgetSnapshot, _ acc: WidgetAccount?) -> String {
+        entry.isPrivate ? "••" : (acc?.safeRemainingCompact ?? snap.safeRemainingCompact)
+    }
+
+    /// The subline leaks the daily budget, so private mode drops it too.
+    private func moneySubline(_ snap: WidgetSnapshot, _ acc: WidgetAccount?) -> String {
+        entry.isPrivate ? "" : (acc?.safeSubline ?? snap.safeSubline)
+    }
+
+    /// One place resolves the safe-to-spend tone: grey when masked, the
+    /// account's identity colour on an account page, else the hero ladder
+    /// with the user's accent swapped in for the healthy band only.
+    private func moneyTone(_ snap: WidgetSnapshot, _ acc: WidgetAccount?) -> Tone {
+        if moneyMasked(snap) { return .hidden }
+        if let acc { return .account(acc) }
+        return .forProgress(snap.ringFraction, accent: snap.accent)
     }
 
     // MARK: Empty / stale
@@ -455,7 +589,28 @@ struct StashWidgetView: View {
         }
     }
 
-    // MARK: Lock Screen
+    private func rectangularEmpty(_ snap: WidgetSnapshot?) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "sparkles").font(.system(size: 18, weight: .light))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(snap?.labelOpenStash ?? "Open Stash")
+                    .font(.system(size: 14, weight: .semibold))
+                    .lineLimit(1)
+                Text(snap?.labelOpenStashSub ?? "to refresh today's number")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.7)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func inlineEmpty(_ snap: WidgetSnapshot?) -> some View {
+        Text("\(Image(systemName: "sparkles")) \(snap?.labelOpenStash ?? "Open Stash")")
+    }
+
+    // MARK: Lock Screen — circular
 
     /// The system renders accessory widgets monochrome against the wallpaper,
     /// so Gauge's own capacity ring is used rather than the tinted dial — it
@@ -466,15 +621,23 @@ struct StashWidgetView: View {
         switch entry.metric {
         case .safeToSpend:
             let acc = entry.account
-            Gauge(value: snap.isHidden ? 0 : (acc != nil ? 1 : snap.ringFraction)) {
+            let masked = moneyMasked(snap)
+            Gauge(value: masked ? 0 : (acc != nil ? 1 : snap.ringFraction)) {
                 Text("SAFE")
             } currentValueLabel: {
-                Text(acc?.safeRemainingCompact ?? snap.safeRemainingCompact)
-                    .font(.system(size: 15, weight: .semibold))
-                    .minimumScaleFactor(0.5)
-                    .lineLimit(1)
+                if entry.isPrivate {
+                    Image(systemName: "lock.fill").font(.system(size: 14, weight: .semibold))
+                } else {
+                    Text(acc?.safeRemainingCompact ?? snap.safeRemainingCompact)
+                        .font(.system(size: 15, weight: .semibold))
+                        .minimumScaleFactor(0.5)
+                        .lineLimit(1)
+                }
             }
             .gaugeStyle(.accessoryCircularCapacity)
+            // The whole gauge, not just the number: the arc alone says how
+            // much of the day is left.
+            .privacySensitive()
         case .healthScore:
             Gauge(value: max(0, Double(snap.scoreValue)) / 100) {
                 Text("SCORE")
@@ -505,39 +668,189 @@ struct StashWidgetView: View {
         }
     }
 
-    // MARK: Home screen (small)
+    // MARK: Lock Screen — rectangular
+
+    @ViewBuilder
+    private func rectangular(_ snap: WidgetSnapshot) -> some View {
+        switch entry.metric {
+        case .safeToSpend:
+            let acc = entry.account
+            let subline = moneySubline(snap, acc)
+            VStack(alignment: .leading, spacing: 2) {
+                MicroLabel(text: acc?.label ?? snap.labelLeftToday, color: .secondary)
+                Text(moneyText(snap, acc))
+                    .font(.system(size: 20, weight: .bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .privacySensitive()
+                    .widgetAccentable()
+                if entry.isPrivate {
+                    RevealHint(text: snap.labelTapToReveal, color: .secondary)
+                } else if !subline.isEmpty {
+                    Text(subline)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .privacySensitive()
+                }
+                // The budget's drain, as a bar. Account pages have no budget
+                // to be a fraction of, and a masked figure must not leak it.
+                if acc == nil && !moneyMasked(snap) {
+                    Gauge(value: snap.ringFraction) { EmptyView() }
+                        .gaugeStyle(.accessoryLinearCapacity)
+                        .privacySensitive()
+                        .widgetAccentable()
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+        case .healthScore:
+            let known = snap.scoreValue >= 0
+            VStack(alignment: .leading, spacing: 2) {
+                MicroLabel(text: snap.labelMoneyHealth, color: .secondary)
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text(known ? "\(snap.scoreValue)" : "–")
+                        .font(.system(size: 22, weight: .bold))
+                        .widgetAccentable()
+                    Text(known ? snap.labelOutOf100 : snap.labelRunAudit)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+                Gauge(value: known ? Double(snap.scoreValue) / 100 : 0) { EmptyView() }
+                    .gaugeStyle(.accessoryLinearCapacity)
+                    .widgetAccentable()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+        case .streak:
+            HStack(spacing: 10) {
+                Image(systemName: "flame.fill")
+                    .font(.system(size: 24))
+                    .widgetAccentable()
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text("\(snap.streakDays)")
+                            .font(.system(size: 22, weight: .bold))
+                        Text(snap.streakDays == 1 ? snap.labelDayLogged : snap.labelDaysLogged)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
+                    // Last seven days, as on the small tile.
+                    HStack(spacing: 4) {
+                        ForEach(0..<7, id: \.self) { i in
+                            Circle()
+                                .fill(i < min(snap.streakDays, 7) ? Color.primary : Color.primary.opacity(0.25))
+                                .frame(width: 5, height: 5)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+        case .nextBill:
+            VStack(alignment: .leading, spacing: 2) {
+                MicroLabel(text: snap.labelNextBill, color: .secondary)
+                if snap.nextBillMerchant.isEmpty {
+                    Text(snap.labelNoneTracked)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text(snap.nextBillMerchant)
+                        .font(.system(size: 15, weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    HStack(spacing: 5) {
+                        if !snap.nextBillAmount.isEmpty {
+                            Text(snap.nextBillAmount).font(.system(size: 13, weight: .semibold))
+                        }
+                        if !snap.nextBillWhen.isEmpty {
+                            Text("\(Image(systemName: "calendar")) \(snap.nextBillWhen)")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    // MARK: Lock Screen — inline (one line above the clock)
+
+    @ViewBuilder
+    private func inline(_ snap: WidgetSnapshot) -> some View {
+        switch entry.metric {
+        case .safeToSpend:
+            let acc = entry.account
+            let label = acc?.label ?? snap.labelLeftToday
+            if entry.isPrivate {
+                Text("\(Image(systemName: "lock.fill")) •••• · \(label)")
+            } else {
+                Text("\(Image(systemName: "circle.circle")) \(acc?.safeRemaining ?? snap.safeRemaining) · \(label)")
+                    .privacySensitive()
+            }
+        case .healthScore:
+            if snap.scoreValue >= 0 {
+                Text("\(Image(systemName: "waveform.path.ecg")) \(snap.scoreValue) \(snap.labelOutOf100) · \(snap.labelMoneyHealth)")
+            } else {
+                Text("\(Image(systemName: "waveform.path.ecg")) \(snap.labelMoneyHealth) · \(snap.labelRunAudit)")
+            }
+        case .streak:
+            Text("\(Image(systemName: "flame.fill")) \(snap.streakDays) \(snap.streakDays == 1 ? snap.labelDayLogged : snap.labelDaysLogged)")
+        case .nextBill:
+            if snap.nextBillMerchant.isEmpty {
+                Text("\(Image(systemName: "calendar")) \(snap.labelNextBill): \(snap.labelNoneTracked)")
+            } else {
+                Text("\(Image(systemName: "calendar")) \(snap.nextBillMerchant) \(snap.nextBillAmount) · \(snap.nextBillWhen)")
+            }
+        }
+    }
+
+    // MARK: Home screen — small
 
     @ViewBuilder
     private func small(_ snap: WidgetSnapshot) -> some View {
         switch entry.metric {
         case .safeToSpend:
             let acc = entry.account
-            let tone = snap.isHidden ? Tone.hidden
-                : acc.map { Tone.account($0) }
-                    ?? Tone.forProgress(snap.ringFraction, accent: snap.accent)
-            // An account page is a full identity ring (no budget to drain).
-            let progress = snap.isHidden || acc != nil ? 1 : snap.ringFraction
-            let subline = acc?.safeSubline ?? snap.safeSubline
+            let tone = moneyTone(snap, acc)
+            // An account page is a full identity ring (no budget to drain);
+            // so is a masked figure (the fraction alone would leak the day).
+            let progress = moneyMasked(snap) || acc != nil ? 1 : snap.ringFraction
+            let subline = moneySubline(snap, acc)
             Dial(progress: progress, tone: tone) {
                 VStack(spacing: 1) {
                     MicroLabel(text: acc?.label ?? snap.labelLeftToday)
-                    Text(acc?.safeRemaining ?? snap.safeRemaining)
+                    Text(moneyText(snap, acc))
                         .font(.system(size: 28, weight: .bold))
                         .foregroundStyle(tone.text)
                         .minimumScaleFactor(0.45)
                         .lineLimit(1)
-                    if !subline.isEmpty {
+                        .privacySensitive()
+                        .widgetAccentable()
+                    if entry.isPrivate {
+                        RevealHint(text: snap.labelTapToReveal)
+                            .padding(.top, 3)
+                    } else if !subline.isEmpty {
                         Text(subline)
                             .font(.system(size: 10, weight: .medium))
                             // The spent-out subline is the rebased plan
                             // ("From tomorrow: £39/day") — sky, matching the
                             // hero's note, because it is information about
                             // tomorrow and not a verdict on today.
-                            .foregroundStyle(acc == nil && snap.ringFraction <= 0 ? Color(rgb: 0x38BDF8) : TEXT_MUTED)
+                            .foregroundStyle(acc == nil && snap.ringFraction <= 0 ? SKY : TEXT_MUTED)
                             .multilineTextAlignment(.center)
                             .minimumScaleFactor(0.6)
                             .lineLimit(2)
                             .padding(.top, 3)
+                            .privacySensitive()
                     }
                 }
             }
@@ -552,6 +865,7 @@ struct StashWidgetView: View {
                         .foregroundStyle(known ? Tone.score.text : TEXT_MUTED)
                         .minimumScaleFactor(0.5)
                         .lineLimit(1)
+                        .widgetAccentable()
                     Text(known ? snap.labelOutOf100 : snap.labelRunAudit)
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(TEXT_MUTED)
@@ -569,6 +883,7 @@ struct StashWidgetView: View {
                 Image(systemName: "flame.fill")
                     .font(.system(size: 30))
                     .foregroundStyle(FLAME)
+                    .widgetAccentable()
                 VStack(spacing: 2) {
                     Text("\(snap.streakDays)")
                         .font(.system(size: 40, weight: .bold))
@@ -584,6 +899,7 @@ struct StashWidgetView: View {
                             .frame(width: 6, height: 6)
                     }
                 }
+                .widgetAccentable()
             }
             .padding(14)
 
@@ -608,6 +924,7 @@ struct StashWidgetView: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.5)
                             .padding(.top, 4)
+                            .widgetAccentable()
                     }
                 }
                 Spacer(minLength: 6)
@@ -619,11 +936,139 @@ struct StashWidgetView: View {
                             .font(.system(size: 12, weight: .semibold))
                             .lineLimit(1)
                     }
-                    .foregroundStyle(Color(rgb: 0x10B981))
+                    .foregroundStyle(EMERALD)
+                    .widgetAccentable()
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .padding(18)
+        }
+    }
+
+    // MARK: Home screen — medium
+
+    /// The picked metric's small tile as the hero (square, left) with the
+    /// other three metrics as a column beside it — the whole dashboard strip
+    /// in one glance. Masking flows through unchanged: a private safe-to-
+    /// spend is •••• wherever it appears, the bill/streak/score never are.
+    private func medium(_ snap: WidgetSnapshot) -> some View {
+        HStack(spacing: 12) {
+            small(snap)
+                .aspectRatio(1, contentMode: .fit)
+            statColumn(snap)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 10)
+        .padding(.leading, 6)
+        .padding(.trailing, 14)
+    }
+
+    private var sideMetrics: [StashMetric] {
+        StashMetric.statOrder.filter { $0 != entry.metric }
+    }
+
+    private func statColumn(_ snap: WidgetSnapshot) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(sideMetrics.enumerated()), id: \.offset) { i, metric in
+                if i > 0 {
+                    Rectangle().fill(RING_TRACK).frame(height: 1)
+                }
+                statRow(metric, snap)
+                    .frame(maxHeight: .infinity)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func statRow(_ metric: StashMetric, _ snap: WidgetSnapshot) -> some View {
+        switch metric {
+        case .nextBill:
+            let tracked = !snap.nextBillMerchant.isEmpty
+            StatRow(
+                icon: "calendar", iconColor: EMERALD,
+                label: snap.labelNextBill,
+                value: tracked ? snap.nextBillMerchant : snap.labelNoneTracked,
+                valueColor: tracked ? TEXT_BRIGHT : TEXT_MUTED,
+                caption: tracked ? [snap.nextBillAmount, snap.nextBillWhen].filter { !$0.isEmpty }.joined(separator: " · ") : ""
+            )
+        case .streak:
+            StatRow(
+                icon: "flame.fill", iconColor: FLAME,
+                label: snap.streakDays == 1 ? snap.labelDayLogged : snap.labelDaysLogged,
+                value: "\(snap.streakDays)",
+                valueColor: TEXT_BRIGHT,
+                caption: ""
+            )
+        case .healthScore:
+            let known = snap.scoreValue >= 0
+            StatRow(
+                icon: "waveform.path.ecg", iconColor: Tone.score.text,
+                label: snap.labelMoneyHealth,
+                value: known ? "\(snap.scoreValue)" : "–",
+                valueColor: known ? TEXT_BRIGHT : TEXT_MUTED,
+                caption: known ? snap.labelOutOf100 : snap.labelRunAudit
+            )
+        case .safeToSpend:
+            // Only reached when another metric is the hero. Same masking
+            // rules as the dial: •••• + lock under private mode.
+            let acc = entry.account
+            let tone = moneyTone(snap, acc)
+            StatRow(
+                icon: "circle.circle", iconColor: tone.text,
+                label: acc?.label ?? snap.labelLeftToday,
+                value: moneyText(snap, acc),
+                valueColor: moneyMasked(snap) ? TEXT_MUTED : TEXT_BRIGHT,
+                caption: moneySubline(snap, acc),
+                revealHint: entry.isPrivate ? snap.labelTapToReveal : nil,
+                sensitive: true
+            )
+        }
+    }
+}
+
+/// One line of the medium tile's side column: icon, small-caps label, value
+/// and an optional caption (or the private-mode reveal hint).
+private struct StatRow: View {
+    let icon: String
+    let iconColor: Color
+    let label: String
+    let value: String
+    let valueColor: Color
+    let caption: String
+    var revealHint: String? = nil
+    /// Safe-to-spend money: `.privacySensitive()` so the Lock Screen /
+    /// StandBy redaction applies to it and nothing else in the column.
+    var sensitive: Bool = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(iconColor)
+                .frame(width: 20)
+                .widgetAccentable()
+            VStack(alignment: .leading, spacing: 1) {
+                MicroLabel(text: label)
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text(value)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(valueColor)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .privacySensitive(sensitive)
+                    if let revealHint {
+                        RevealHint(text: revealHint, size: 10)
+                    } else if !caption.isEmpty {
+                        Text(caption)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(TEXT_MUTED)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                            .privacySensitive(sensitive)
+                    }
+                }
+            }
+            Spacer(minLength: 0)
         }
     }
 }
@@ -641,7 +1086,10 @@ struct StashWidget: Widget {
         }
         .configurationDisplayName("Stash")
         .description("Your money at a glance — pick what it shows.")
-        .supportedFamilies([.systemSmall, .accessoryCircular])
+        .supportedFamilies([
+            .systemSmall, .systemMedium,
+            .accessoryCircular, .accessoryRectangular, .accessoryInline,
+        ])
         // Direction A needs the ring to reach the tile edge; the default
         // system margins would inset it into a small disc in the middle.
         .contentMarginsDisabled()

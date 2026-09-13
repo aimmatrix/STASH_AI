@@ -6,7 +6,8 @@
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { ArrowLeft, Building2, Plus, Users } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Platform, ScrollView, Share, StyleSheet, Switch, View } from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, Platform, Share, StyleSheet, Switch, View } from 'react-native';
+import { KeyboardSafeScroll } from '../../components/KeyboardSafeScroll';
 import { Pressable } from '../../components/Pressable';
 import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
@@ -384,11 +385,7 @@ export default function CreateSplitBillScreen() {
                 <View style={{ width: 24 }} />
             </View>
 
-            <KeyboardAvoidingView
-                style={{ flex: 1 }}
-                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-            >
-                <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+            <KeyboardSafeScroll contentContainerStyle={styles.body}>
                     <Text style={styles.label}>Who owes who?</Text>
                     <View style={styles.directionRow}>
                         <Pressable
@@ -602,8 +599,7 @@ export default function CreateSplitBillScreen() {
                         )}
                     </Pressable>
                     {createHelperText && <Text style={styles.submitHelper}>{createHelperText}</Text>}
-                </ScrollView>
-            </KeyboardAvoidingView>
+            </KeyboardSafeScroll>
         </SafeAreaView>
     );
 }

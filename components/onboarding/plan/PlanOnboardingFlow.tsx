@@ -12,7 +12,7 @@
 //     A student can be interrupted by an email confirmation, an app kill or a
 //     dead battery at any point and come back to their answers.
 //
-//  2. THE STATEMENT PATH. ensureScanSession → pickStatementFile → scanStatement,
+//  2. THE STATEMENT PATH. ensureScanSession → pickStatementFiles → scanStatements,
 //     with every StatementScanError code mapped to a state the student can act
 //     on rather than a generic failure. The review sheet is the only thing that
 //     writes payments.
@@ -38,6 +38,7 @@ import { supabase } from '../../../lib/supabase';
 import { useAuth } from '../../../context/AuthContext';
 import { openGlobalPaywall } from '../../../context/ProStatusContext';
 import {
+    addDaysIso,
     computePlan,
     daysBetweenIso,
     formatDayMonth,
@@ -50,22 +51,23 @@ import {
     readPlanDraft,
     writePlanDraft,
 } from '../../../lib/plan/planDraft';
-import { markPlanHome } from '../../../lib/plan/planHome';
+import { moneyKeptAside, parsePlanBudget } from '../../../lib/plan/planBudget';
 import { savePlan } from '../../../lib/plan/planPersist';
 import {
     ensureScanSession,
-    pickStatementFile,
-    scanStatement,
+    pickStatementFiles,
+    scanStatements,
 } from '../../../lib/plan/statementScan';
 import {
     StatementScanError,
-    type IncomeContext,
     type PlanDraft,
     type PlanPayment,
     type PlanScreen,
     type StatementScanResult,
 } from './types';
 import { DateToReachScreen } from './screens/DateToReachScreen';
+import { BuildBudgetScreen } from './screens/BuildBudgetScreen';
+import { categoryBudgetTotal } from '../../../lib/plan/planBudgetBuilder';
 import { MoneyTodayScreen } from './screens/MoneyTodayScreen';
 import { PaymentsScreen, type StatementPanelState } from './screens/PaymentsScreen';
 import { RevealScreen } from './screens/RevealScreen';
@@ -167,7 +169,12 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     }, [draft]);
 
     const patch = useCallback((changes: Partial<PlanDraft>) => {
-        setDraft((prev) => (prev ? { ...prev, ...changes, updatedAt: new Date().toISOString() } : prev));
+        setDraft((prev) => {
+            if (!prev) return prev;
+            const affectsBudget = (['balanceText', 'budgetText', 'endDate', 'payments', 'paymentsMode', 'currencyCode'] as const)
+                .some(key => key in changes && changes[key] !== prev[key]);
+            return { ...prev, ...(affectsBudget ? { categoryBudget: undefined } : {}), ...changes, updatedAt: new Date().toISOString() };
+        });
     }, []);
 
     const goTo = useCallback((screen: PlanScreen) => {
@@ -189,6 +196,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     const [scanPhase, setScanPhase] = useState<'scanning' | 'review'>('scanning');
     const [scanStep, setScanStep] = useState<0 | 1 | 2>(0);
     const [scanFileName, setScanFileName] = useState('');
+    const [scanFileCount, setScanFileCount] = useState(1);
     const [scanResult, setScanResult] = useState<StatementScanResult | null>(null);
     const [scanSelectedIds, setScanSelectedIds] = useState<string[]>([]);
     const [useClosingBalance, setUseClosingBalance] = useState(false);
@@ -214,17 +222,21 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
         return Number.isFinite(parsed) ? parsed : null;
     }, [draft]);
 
+    const budget = draft ? parsePlanBudget(draft.budgetText, balance) : null;
+    const protectedAmount = balance !== null && budget !== null ? moneyKeptAside(balance, budget) : 0;
+
     const result = useMemo(() => {
         if (!draft) return null;
         return computePlan({
             today,
-            balance,
+            balance: budget === null ? null : balance,
+            protectedAmount,
             endDate: draft.endDate,
             dateMode: draft.dateMode,
             payments: draft.payments,
             paymentsMode: draft.paymentsMode,
         });
-    }, [draft, balance, today]);
+    }, [draft, balance, budget, protectedAmount, today]);
 
     /* --------------------------------------------------------- date labels */
 
@@ -245,15 +257,18 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
             // runs against an anonymous session. It is signed out again before
             // sign-up (the draft lives on the device, so nothing is lost).
             await ensureScanSession();
-            const file = await pickStatementFile();
-            if (!file) return; // the picker was dismissed — not a failure
+            const files = await pickStatementFiles();
+            if (!files) return; // the picker was dismissed — not a failure
 
-            setScanFileName(file.name);
+            setScanFileName(files.length === 1
+                ? files[0].name
+                : tf('{count} statements selected', { '{count}': String(files.length) }));
+            setScanFileCount(files.length);
             setScanStep(0);
             setScanPhase('scanning');
             setSheet('scan');
 
-            const scanned = await scanStatement(file, {
+            const scanned = await scanStatements(files, {
                 today,
                 endDate: draft.endDate,
                 onProgress: (step) => setScanStep(step),
@@ -315,7 +330,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
         const changes: Partial<PlanDraft> = {
             payments: [...kept, ...added].sort((a, b) => (a.due < b.due ? -1 : 1)),
             paymentsMode: 'added',
-            statement: { fileName: scanFileName, addedCount: added.length },
+            statement: { fileName: scanResult.fileName, fileCount: scanFileCount, addedCount: added.length },
         };
         if (useClosingBalance && scanResult.closingBalance) {
             changes.balanceText = String(scanResult.closingBalance.amount);
@@ -323,7 +338,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
         patch(changes);
         setStatementState('done');
         setSheet(null);
-    }, [draft, scanResult, scanSelectedIds, scanFileName, useClosingBalance, patch]);
+    }, [draft, scanResult, scanSelectedIds, scanFileCount, useClosingBalance, patch]);
 
     /* -------------------------------------------------------------- saving */
 
@@ -347,20 +362,10 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
         setSaving(true);
         setSaveFailed(false);
         try {
-            const saved = await savePlan(userId, draft, { today: todayIso() });
+            await savePlan(userId, draft, { today: todayIso() });
             finished.current = true;
             if (writeTimer.current) clearTimeout(writeTimer.current);
             await clearPlanDraft().catch(() => { /* best-effort */ });
-            // Mark this device as a plan account so Home can show the week card
-            // (components/plan/PlanHomeSection). Best-effort: no marker just
-            // means the standard dashboard.
-            if (saved) await markPlanHome({
-                userId,
-                endDate: draft.endDate,
-                dateMode: draft.dateMode,
-                paymentsMode: draft.paymentsMode,
-                savedAt: new Date().toISOString(),
-            }).catch(() => { /* best-effort */ });
             try { Analytics.onboardingCompleted(); } catch { /* best-effort */ }
             onComplete();
         } catch {
@@ -375,6 +380,16 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     // confirm-email deep link routing back here — is the trigger to save.
     const userId = session?.user.id ?? null;
     const isAnonymous = session?.user.is_anonymous === true;
+    const handleLogIn = useCallback(async () => {
+        // Statement scanning may have created a temporary anonymous session.
+        // Remove it before opening login so the auth guard and Supabase both
+        // treat the returning student as signed out.
+        if (isAnonymous) {
+            await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+        }
+        router.replace('/(auth)/login');
+    }, [isAnonymous, router]);
+
     useEffect(() => {
         if (!draft || draft.screen !== 'save') return;
         if (!userId || isAnonymous) return;
@@ -425,13 +440,17 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     // "After the £680 in payments you added." / "You said nothing needs paying
     // before 5 October." / "Before any rent or bills — add them for a truer
     // number." Never the same sentence for three different situations.
-    const supportLine = result.beforeBills
+    const billsSupportLine = result.beforeBills
         ? t('Before any rent or bills — add them for a truer number.')
         : draft.paymentsMode === 'none'
             ? tf('You said nothing needs paying before {date}.', { '{date}': endShort })
             : tf('After the {amount} in payments you added.', {
                 '{amount}': formatMoney(result.dueCounted, draft.currencySymbol),
             });
+
+    const supportLine = protectedAmount > 0
+        ? `${billsSupportLine} ${tf('{amount} stays outside your plan.', { '{amount}': formatMoney(protectedAmount, draft.currencySymbol) })}`
+        : billsSupportLine;
 
     const untilLabel = draft.dateMode === 'target'
         ? tf('For the next {period} · a target you chose', { '{period}': period })
@@ -448,30 +467,37 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
             {draft.screen === 'welcome' ? (
                 <WelcomeScreen
                     localeLabel={`${draft.languageCode.toUpperCase()} · ${draft.currencySymbol}`}
-                    currencySymbol={draft.currencySymbol}
                     onOpenLocale={() => setSheet('locale')}
-                    onStart={() => goTo('money')}
-                    onLogIn={() => router.push('/(auth)/login')}
+                    onStart={(goal) => patch({ goal, screen: 'money', ...(goal === 'aside' && !draft.buildBudget && draft.budgetText === undefined ? { budgetText: '' } : {}) })}
+                    onLogIn={() => void handleLogIn()}
                 />
             ) : null}
 
             {draft.screen === 'money' ? (
                 <MoneyTodayScreen
                     currencySymbol={draft.currencySymbol}
+                    goal={draft.goal}
+                    budgetText={draft.budgetText}
+                    budget={budget}
+                    buildBudget={draft.buildBudget === true}
+                    onChooseBuilder={() => patch({ buildBudget: true, budgetText: undefined, categoryBudget: undefined })}
+                    onChangeBudget={(raw) => patch({ budgetText: raw, buildBudget: false, categoryBudget: undefined })}
                     balanceText={draft.balanceText}
                     onChangeBalance={(raw) => { setBalanceTouched(true); patch({ balanceText: raw }); }}
                     balance={balance}
                     showError={balanceTouched && balance === null && draft.balanceText.trim() !== ''}
                     onOpenAddUp={() => setSheet('addup')}
                     onBack={() => goTo('welcome')}
-                    onContinue={() => { if (balance !== null) goTo('date'); else setBalanceTouched(true); }}
+                    onContinue={() => { if (balance !== null && budget !== null) goTo('date'); else setBalanceTouched(true); }}
                 />
             ) : null}
 
             {draft.screen === 'date' ? (
                 <DateToReachScreen
                     currencySymbol={draft.currencySymbol}
-                    balance={balance}
+                    balance={budget}
+                    days={result.days}
+                    onChangeWeeks={(weeks) => patch({ endDate: addDaysIso(today, Math.round(weeks) * 7), dateMode: 'target' })}
                     dateKicker={draft.dateMode === 'target'
                         ? t('Planning period')
                         : t('Money needs to last until')}
@@ -485,12 +511,6 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                             '{days}': String(daysBetweenIso(today, draft.endDate)),
                         })}
                     endShort={endShort}
-                    incomeContext={draft.incomeContext}
-                    onToggleIncome={(id: IncomeContext) => patch({
-                        incomeContext: draft.incomeContext.includes(id)
-                            ? draft.incomeContext.filter((c) => c !== id)
-                            : [...draft.incomeContext, id],
-                    })}
                     onOpenDateSheet={() => setSheet('date')}
                     onNotSure={() => patch({
                         dateMode: 'target',
@@ -503,6 +523,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
 
             {draft.screen === 'payments' ? (
                 <PaymentsScreen
+                        buildBudget={draft.buildBudget}
                         currencySymbol={draft.currencySymbol}
                         payments={draft.payments}
                         endShort={endShort}
@@ -510,10 +531,15 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                         ticks={ticks}
                         statementState={statementState}
                         statementDoneLine={draft.statement
-                            ? tf('{count} regular payments added · {file}', {
-                                '{count}': String(draft.statement.addedCount),
-                                '{file}': draft.statement.fileName,
-                            })
+                            ? (draft.statement.fileCount ?? 1) > 1
+                                ? tf('{count} regular payments added from {files} statements', {
+                                    '{count}': String(draft.statement.addedCount),
+                                    '{files}': String(draft.statement.fileCount),
+                                })
+                                : tf('{count} regular payments added · {file}', {
+                                    '{count}': String(draft.statement.addedCount),
+                                    '{file}': draft.statement.fileName,
+                                })
                             : ''}
                         dueLabelFor={dueLabelFor}
                         isOutsidePeriod={(payment) => payment.due > draft.endDate}
@@ -526,16 +552,25 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                         }}
                         onShowEstimate={() => {
                             if (!draft.payments.length) return;
-                            patch({ paymentsMode: 'added', screen: 'reveal' });
+                            patch({ paymentsMode: 'added', screen: draft.buildBudget ? 'budget' : 'reveal' });
                         }}
-                        onNothingDue={() => patch({ paymentsMode: 'none', screen: 'reveal' })}
-                        onAddLater={() => patch({ paymentsMode: 'later', screen: 'reveal' })}
+                        onNothingDue={() => patch({ paymentsMode: 'none', screen: draft.buildBudget ? 'budget' : 'reveal' })}
+                        onAddLater={() => patch({ paymentsMode: 'later', screen: draft.buildBudget ? 'budget' : 'reveal' })}
                         busyMessage={scanBusyMessage}
                         onBack={() => goTo('date')}
                     />
             ) : null}
 
-            {draft.screen === 'reveal' ? (
+            {draft.screen === 'budget' && result.kind === 'estimate' && balance !== null && budget !== null ? (
+                <BuildBudgetScreen currencySymbol={draft.currencySymbol} balance={balance} budget={budget}
+                    bills={result.dueCounted} beforeBills={result.beforeBills} days={result.days} endShort={endShort}
+                    initialAmounts={draft.categoryBudget} onBack={() => goTo('payments')} onEditBills={() => goTo('payments')}
+                    onAccept={(amounts) => patch({ categoryBudget: amounts,
+                        budgetText: String((Math.round(result.dueCounted * 100) + Math.round(categoryBudgetTotal(amounts) * 100)) / 100),
+                        screen: 'reveal' })} />
+            ) : null}
+
+            {draft.screen === 'reveal' || (draft.screen === 'budget' && result.kind !== 'estimate') ? (
                 <RevealScreen
                     result={result}
                     currencySymbol={draft.currencySymbol}
@@ -544,11 +579,13 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                     supportLine={supportLine}
                     periodLabel={period}
                     ticks={ticks}
-                    onBack={() => goTo('payments')}
+                    onBack={() => goTo(draft.categoryBudget ? 'budget' : 'payments')}
                     onGoMoney={() => goTo('money')}
                     onGoPayments={() => goTo('payments')}
                     onOpenHow={() => setSheet('how')}
-                    onSave={() => goTo('save')}
+                    categoryBudget={draft.categoryBudget}
+                    onEditCategoryBudget={() => goTo('budget')}
+                    onSave={() => goTo(draft.buildBudget && !draft.categoryBudget && result.kind === 'estimate' ? 'budget' : 'save')}
                     onEditAnswers={() => goTo('money')}
                     onMoneySupport={() => router.push('/student-support')}
                 />
@@ -654,6 +691,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                 currencySymbol={draft.currencySymbol}
                 phase={scanPhase}
                 fileName={scanFileName}
+                fileCount={scanFileCount}
                 step={scanStep}
                 result={scanResult}
                 selectedIds={scanSelectedIds}
@@ -671,7 +709,7 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
             <HowSheet
                 visible={sheet === 'how'}
                 onClose={() => setSheet(null)}
-                balanceLabel={balanceLabel}
+                balanceLabel={formatMoney(budget, draft.currencySymbol)}
                 dueLabel={dueRowLabel}
                 leftLabel={formatMoney(result.left, draft.currencySymbol)}
                 weeksLabel={Number.isInteger(result.weeks)

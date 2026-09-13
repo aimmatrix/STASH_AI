@@ -11,11 +11,12 @@ jest.mock('../lib/loggingStreak', () => ({
 // ENCODING contract is asserted, not just key names — the widget once shipped
 // dark because setObject stores JSON Data while Swift read dictionary(forKey:).
 const setCalls: { key: string; value: unknown }[] = [];
+const removeCalls: string[] = [];
 const reloadCalls: string[] = [];
 jest.mock('@bacons/apple-targets', () => ({
     ExtensionStorage: class {
         set(key: string, value: unknown) { setCalls.push({ key, value }); }
-        remove() {}
+        remove(key: string) { removeCalls.push(key); }
         static reloadWidget(name: string) { reloadCalls.push(name); }
         static reloadControls() {}
     },
@@ -118,6 +119,67 @@ describe('buildWidgetSnapshot', () => {
         const snap = await buildWidgetSnapshot({ ...baseInputs, safeToSpend: -12 }, NOW);
         expect(snap.safeRemaining).toBe('£0.00');
         expect(snap.ringFraction).toBe(0);
+    });
+});
+
+describe('private widgets (lib/widgetPrivacy.ts) — the flag rides the snapshot, the figures stay real', () => {
+    beforeEach(() => AsyncStorage.clear());
+
+    it('privateMode is false by default and true once the preference is on', async () => {
+        expect((await buildWidgetSnapshot(baseInputs, NOW)).privateMode).toBe(false);
+        await AsyncStorage.setItem('widget_private_mode', '1');
+        expect((await buildWidgetSnapshot(baseInputs, NOW)).privateMode).toBe(true);
+    });
+
+    it('does NOT mask in JS — Swift masks per timeline entry so a reveal window can show the number', async () => {
+        await AsyncStorage.setItem('widget_private_mode', '1');
+        const snap = await buildWidgetSnapshot({
+            ...baseInputs,
+            subscriptions: [{ merchant: 'Netflix', amount: 9.99, next_billing_date: '2026-06-24' }],
+        }, NOW);
+        expect(snap.safeRemaining).toBe('£38.20');          // real, not ••••
+        expect(snap.nextBillMerchant).toContain('Netflix'); // the bill is never in scope
+        expect(snap.nextBillWhen).toBe('Wed');
+        expect(typeof snap.labelTapToReveal).toBe('string');
+        expect(String(snap.labelTapToReveal).length).toBeGreaterThan(0);
+    });
+
+    it('the eye toggle still masks at the source even with private mode on (both layers independent)', async () => {
+        await AsyncStorage.setItem('widget_private_mode', '1');
+        await AsyncStorage.setItem('balance_hidden', 'true');
+        const snap = await buildWidgetSnapshot(baseInputs, NOW);
+        expect(snap.safeRemaining).toBe('••••');
+        expect(snap.privateMode).toBe(true);
+    });
+
+    it('sign-out drops the reveal window along with the snapshot', () => {
+        removeCalls.length = 0;
+        clearWidgetSnapshot();
+        expect(removeCalls).toEqual(expect.arrayContaining(['widget_snapshot_v1', 'widget_reveal_until_v1']));
+    });
+
+    it('the Swift widget decodes privateMode + the hint label and marks money privacy-sensitive', () => {
+        const swift = fs.readFileSync(path.join(__dirname, '..', 'targets', 'widget', 'index.swift'), 'utf8');
+        expect(swift).toContain('(dict["privateMode"] as? NSNumber)?.boolValue ?? false');
+        expect(swift).toContain('t("labelTapToReveal", "Tap to reveal")');
+        expect(swift).toContain('snap.labelTapToReveal');
+        // Layer 1: iOS's own Lock Screen / StandBy redaction on the money.
+        expect(swift).toContain('.privacySensitive()');
+        // iOS 18 tinted Home Screens keep the ring and the number legible.
+        expect(swift).toContain('.widgetAccentable()');
+    });
+});
+
+describe('widget families (2026-09 refresh)', () => {
+    it('ships small + medium on the Home Screen and circular + rectangular + inline on the Lock Screen', () => {
+        const swift = fs.readFileSync(path.join(__dirname, '..', 'targets', 'widget', 'index.swift'), 'utf8');
+        for (const family of ['.systemSmall', '.systemMedium', '.accessoryCircular', '.accessoryRectangular', '.accessoryInline']) {
+            expect(swift).toContain(family);
+        }
+        // Every family has a stale/empty state, in the user's language.
+        for (const fn of ['rectangularEmpty(entry.snapshot)', 'inlineEmpty(entry.snapshot)', 'empty(entry.snapshot)']) {
+            expect(swift).toContain(fn);
+        }
     });
 });
 

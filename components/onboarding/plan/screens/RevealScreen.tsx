@@ -25,6 +25,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { accent, text as textToken } from '../../../../constants/designTokens';
 import { Text } from '../../../Text';
+import { STARTER_CATEGORIES, type StarterAmounts } from '../../../../lib/plan/planBudgetBuilder';
 import type { PlanResult } from '../types';
 import { PlanButton, PlanFooter } from '../ui/PlanFooter';
 import { StepHeader } from '../ui/StepHeader';
@@ -38,6 +39,8 @@ const RISE_STEP_MS = 80;
 
 export interface RevealScreenProps {
     result: PlanResult;
+    categoryBudget?: StarterAmounts;
+    onEditCategoryBudget?: () => void;
     currencySymbol: string;
     /** "5 October". */
     endShort: string;
@@ -60,6 +63,8 @@ export interface RevealScreenProps {
 
 export function RevealScreen({
     result,
+    categoryBudget,
+    onEditCategoryBudget,
     currencySymbol,
     endShort,
     untilLabel,
@@ -147,7 +152,7 @@ export function RevealScreen({
 
                         <Rise delay={RISE_STEP_MS}>
                             <View style={[p.card, p.list]}>
-                                <BreakdownRow first label="Money today" value={balanceLabel} />
+                                <BreakdownRow first label="Your budget" value={balanceLabel} />
                                 <BreakdownRow
                                     label="Upcoming payments"
                                     value={formatNegativeMoney(result.dueInPeriod, currencySymbol)}
@@ -211,7 +216,7 @@ export function RevealScreen({
 
                         <Rise delay={RISE_STEP_MS}>
                             <View style={[p.card, p.list]}>
-                                <BreakdownRow first label="Money today" value={balanceLabel} />
+                                <BreakdownRow first label="Your budget" value={balanceLabel} />
                                 <BreakdownRow
                                     label="Upcoming payments"
                                     value={
@@ -232,6 +237,16 @@ export function RevealScreen({
                             </View>
                         </Rise>
 
+                        {categoryBudget ? <View style={p.stack10}>
+                            <Text style={p.bodyStrong}>Your spending breakdown</Text>
+                            <Text style={p.label} translate={false}>{tf('For today to {date}', { '{date}': endShort })}</Text>
+                            <View style={[p.card, p.list]}>
+                                {STARTER_CATEGORIES.map(({ category, label }, index) => (
+                                    <BreakdownRow key={category} first={index === 0} label={label} value={formatMoney(categoryBudget[category], currencySymbol)} />
+                                ))}
+                            </View>
+                            {onEditCategoryBudget ? <PlanButton title="Adjust my budget" onPress={onEditCategoryBudget} variant="grey" /> : null}
+                        </View> : null}
                         <Text style={p.label}>
                             For food, everyday spending and anything else you haven&apos;t set aside.
                         </Text>

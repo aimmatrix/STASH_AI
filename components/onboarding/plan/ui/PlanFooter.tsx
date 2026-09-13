@@ -21,6 +21,7 @@ import {
 } from '../../../../constants/designTokens';
 import { Pressable } from '../../../Pressable';
 import { Text } from '../../../Text';
+import { KeyboardDone } from './KeyboardDone';
 
 /** Design's bottom inset for the home indicator. */
 export const FOOTER_BOTTOM = 34;
@@ -34,7 +35,7 @@ export interface PlanFooterProps {
 export function PlanFooter({ children, compact = false }: PlanFooterProps) {
     const insets = useSafeAreaInsets();
     const bottom = compact ? 12 : Math.max(insets.bottom, FOOTER_BOTTOM);
-    return <View style={[styles.footer, { paddingBottom: bottom }]}>{children}</View>;
+    return <View style={[styles.footer, { paddingBottom: bottom }]}><KeyboardDone />{children}</View>;
 }
 
 /* ------------------------------------------------------------------ button */

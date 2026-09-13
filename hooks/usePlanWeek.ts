@@ -210,6 +210,7 @@ export function usePlanWeek(
             const result = computePlan({
                 today,
                 balance: Number(row.manual_wallet_balance),
+                protectedAmount: marker.protectedAmount ?? 0,
                 endDate,
                 dateMode: marker.dateMode,
                 payments,

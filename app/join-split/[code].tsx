@@ -24,7 +24,8 @@
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { ArrowLeft, CheckCircle2, Minus, Plus, UserPlus, XCircle } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, StyleSheet, View } from 'react-native';
+import { KeyboardSafeScroll } from '../../components/KeyboardSafeScroll';
 import { Pressable } from '../../components/Pressable';
 import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
@@ -639,11 +640,7 @@ export default function JoinSplitScreen() {
                 <View style={{ width: 24 }} />
             </View>
 
-            <KeyboardAvoidingView
-                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-                style={styles.keyboardAvoider}
-            >
-                {loading || redirecting ? (
+            {loading || redirecting ? (
                     <View style={styles.center}>
                         <ActivityIndicator color={C.emerald} size="large" />
                     </View>
@@ -657,10 +654,9 @@ export default function JoinSplitScreen() {
                         </Text>
                     </View>
                 ) : (
-                    <ScrollView
+                    <KeyboardSafeScroll
                         style={styles.scroll}
                         contentContainerStyle={styles.body}
-                        keyboardShouldPersistTaps="handled"
                         showsVerticalScrollIndicator={false}
                     >
                         <View style={styles.summary}>
@@ -955,16 +951,14 @@ export default function JoinSplitScreen() {
                                 )}
                             </>
                         )}
-                    </ScrollView>
+                    </KeyboardSafeScroll>
                 )}
-            </KeyboardAvoidingView>
         </SafeAreaView>
     );
 }
 
 const styles = StyleSheet.create({
     container: { flex: 1, backgroundColor: C.bg },
-    keyboardAvoider: { flex: 1 },
     header: {
         flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
         paddingHorizontal: 16, paddingVertical: 12,

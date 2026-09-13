@@ -251,6 +251,25 @@ export async function clearDeadLetter(): Promise<void> {
     emitOfflineQueueChanged();
 }
 
+/**
+ * Drop one parked row by localId. Destructive — only for an explicit user
+ * action (the Needs attention list's per-row Remove). Returns true when a
+ * row was actually removed.
+ */
+export async function removeParked(localId: string): Promise<boolean> {
+    if (!localId) return false;
+    const parked = await getDeadLetter();
+    const next = parked.filter(t => t.localId !== localId);
+    if (next.length === parked.length) return false;
+    if (next.length === 0) {
+        await AsyncStorage.removeItem(DEAD_LETTER_KEY);
+    } else {
+        await AsyncStorage.setItem(DEAD_LETTER_KEY, JSON.stringify(next));
+    }
+    emitOfflineQueueChanged();
+    return true;
+}
+
 // ─── Retry Policy ────────────────────────────────────────────────────────────
 
 /**

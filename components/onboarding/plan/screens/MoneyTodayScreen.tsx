@@ -18,6 +18,8 @@ import React from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { accent, moneyFont, text as textToken } from '../../../../constants/designTokens';
+import type { PlanGoal } from '../types';
+import { Chip } from '../ui/Chip';
 import { Text } from '../../../Text';
 import { TextInput } from '../../../TextInput';
 import { PlanButton, PlanFooter } from '../ui/PlanFooter';
@@ -28,6 +30,12 @@ import { planStyles as p } from '../ui/planStyles';
 
 export interface MoneyTodayScreenProps {
     currencySymbol: string;
+    goal?: PlanGoal;
+    budgetText?: string;
+    budget: number | null;
+    buildBudget: boolean;
+    onChooseBuilder: () => void;
+    onChangeBudget: (raw: string | undefined) => void;
     /** Raw text exactly as typed, so back navigation restores it verbatim. */
     balanceText: string;
     onChangeBalance: (raw: string) => void;
@@ -42,6 +50,12 @@ export interface MoneyTodayScreenProps {
 
 export function MoneyTodayScreen({
     currencySymbol,
+    goal,
+    budgetText,
+    budget,
+    buildBudget,
+    onChooseBuilder,
+    onChangeBudget,
     balanceText,
     onChangeBalance,
     balance,
@@ -69,8 +83,8 @@ export function MoneyTodayScreen({
                     showsVerticalScrollIndicator={false}
                 >
                     <View style={p.stack10}>
-                        <Text style={p.h1}>How much do you have today?</Text>
-                        <Text style={p.body16}>Add the money you want this plan to cover.</Text>
+                        <Text style={p.h1}>{goal === 'aside' ? 'Let’s leave some money for you.' : goal === 'control' ? 'You choose what you spend.' : 'Let’s make your money last.'}</Text>
+                        <Text style={p.body16}>Start with what you have. Then choose how much goes into your plan.</Text>
                     </View>
 
                     <View style={p.stack8}>
@@ -94,11 +108,7 @@ export function MoneyTodayScreen({
                                 placeholder="0"
                                 placeholderTextColor={textToken.weekday}
                                 accessibilityLabel="Money available today"
-                                // A number pad has no return key, so the input
-                                // needs the iOS accessory bar. Set the LABEL,
-                                // never inputAccessoryViewID — that suppresses
-                                // the native bar entirely.
-                                inputAccessoryViewButtonLabel="Done"
+                                doneAccessory={false}
                             />
                         </View>
                         {showError ? (
@@ -107,8 +117,7 @@ export function MoneyTodayScreen({
                             </Text>
                         ) : (
                             <Text style={p.label}>
-                                Include money you can use now. Leave out savings you want to keep and
-                                any unused overdraft.
+                                Your balance stays separate from your budget. Leave out unused overdraft.
                             </Text>
                         )}
                     </View>
@@ -123,6 +132,37 @@ export function MoneyTodayScreen({
                         trailing={<ChevronRight size={18} color={textToken.muted} />}
                     />
 
+                    <View style={p.stack10}>
+                        <Text style={p.bodyStrong}>Do you already have a budget?</Text>
+                        <View style={p.wrapRow}>
+                            <Chip label="Help me create one" selected={buildBudget} onPress={onChooseBuilder} />
+                            <Chip label="Use it all" selected={!buildBudget && budgetText === undefined} onPress={() => onChangeBudget(undefined)} />
+                            <Chip label="Set my own amount" selected={!buildBudget && budgetText !== undefined} onPress={() => onChangeBudget(budgetText ?? '')} />
+                        </View>
+                        {!buildBudget && budgetText !== undefined ? (
+                            <View style={p.stack8}>
+                                <Text style={p.label}>My budget, including bills</Text>
+                                <View style={[p.field, p.fieldMoney]}>
+                                    <Text style={styles.symbol} translate={false}>{currencySymbol}</Text>
+                                    <TextInput style={[p.fieldInput, styles.input]} value={budgetText}
+                                        onChangeText={onChangeBudget} keyboardType="decimal-pad" placeholder="0"
+                                        accessibilityLabel="My budget, including bills" doneAccessory={false} />
+                                </View>
+                                {budget === null && budgetText.trim() !== '' ? (
+                                    <Text style={p.labelDanger}>Choose an amount from zero up to your available balance.</Text>
+                                ) : null}
+                            </View>
+                        ) : null}
+                        <Text style={p.label}>{buildBudget
+                            ? 'No budget needed. Tell us your dates and bills next, and we’ll suggest a spending split you can change.'
+                            : 'This covers bills due during your plan and everyday spending.'}</Text>
+                        {balance !== null && budget !== null && balance > budget ? (
+                            <Text style={p.labelAccent} translate={false}>
+                                {tf('{amount} stays outside your plan.', { '{amount}': formatMoney(balance - budget, currencySymbol) })}
+                            </Text>
+                        ) : null}
+                    </View>
+
                     <Timeline
                         startLabel={tf('Today · {amount}', {
                             '{amount}': balance === null ? NO_VALUE : formatMoney(balance, currencySymbol),
@@ -134,7 +174,7 @@ export function MoneyTodayScreen({
                 </ScrollView>
 
                 <PlanFooter>
-                    <PlanButton title="Continue" onPress={onContinue} disabled={balance === null} />
+                    <PlanButton title="Continue" onPress={onContinue} disabled={balance === null || budget === null} />
                 </PlanFooter>
             </KeyboardAvoidingView>
         </View>

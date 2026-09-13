@@ -15,7 +15,8 @@
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { ArrowLeft, Link2, Plus, Users } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, StyleSheet, Switch, View } from 'react-native';
+import { KeyboardSafeScroll } from '../../../components/KeyboardSafeScroll';
 import { Pressable } from '../../../components/Pressable';
 import { TextInput } from '../../../components/TextInput';
 import { Text } from '../../../components/Text';
@@ -420,11 +421,7 @@ export default function EditSplitBillScreen() {
                 <View style={{ width: 24 }} />
             </View>
 
-            <KeyboardAvoidingView
-                style={{ flex: 1 }}
-                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-            >
-                <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+            <KeyboardSafeScroll contentContainerStyle={styles.body}>
                     {hasPaid && (
                         <View style={styles.notice}>
                             <Text style={styles.noticeText}>
@@ -574,8 +571,7 @@ export default function EditSplitBillScreen() {
                     >
                         {saving ? <ActivityIndicator color={C.bg} /> : <Text style={styles.submitBtnText}>Save changes</Text>}
                     </Pressable>
-                </ScrollView>
-            </KeyboardAvoidingView>
+            </KeyboardSafeScroll>
         </SafeAreaView>
     );
 }

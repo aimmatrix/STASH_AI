@@ -12,8 +12,9 @@
 import { Stack, useRouter } from 'expo-router';
 import { ArrowLeft, Check, HandCoins } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
-import { ActivityIndicator, Keyboard, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Keyboard, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { KeyboardSafeScroll } from '../../components/KeyboardSafeScroll';
 import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
 import { TextInput } from '../../components/TextInput';
@@ -154,7 +155,7 @@ export default function IouQuickAddScreen() {
                 <View style={{ width: 24 }} />
             </View>
 
-            <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+            <KeyboardSafeScroll contentContainerStyle={styles.body}>
                 <View style={styles.directionRow}>
                     <Pressable
                         style={[styles.directionBtn, direction === 'owed_to_me' && styles.directionBtnActive]}
@@ -249,7 +250,7 @@ export default function IouQuickAddScreen() {
                 <Text style={styles.ctaSub}>
                     {translateUiString('Saved as a one-person split bill, so you can settle it in parts and see the payment history.')}
                 </Text>
-            </ScrollView>
+            </KeyboardSafeScroll>
         </SafeAreaView>
     );
 }

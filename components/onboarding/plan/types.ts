@@ -9,9 +9,9 @@
  * there is an account, and be re-hydrated after email confirmation.
  */
 
-export type PlanScreen = 'welcome' | 'money' | 'date' | 'payments' | 'reveal' | 'save';
+export type PlanScreen = 'welcome' | 'money' | 'date' | 'payments' | 'budget' | 'reveal' | 'save';
 
-/** How the end of the period was chosen. 'target' = "I'm not sure" → today + 28 days. */
+/** A calendar date, or a duration chosen with the slider / four-week default. */
 export type DateMode = 'date' | 'target';
 
 /**
@@ -38,6 +38,8 @@ export interface PlanPayment {
 }
 
 /** Optional context chips on the date screen. Never gate anything. */
+export type PlanGoal = 'last' | 'aside' | 'control';
+
 export type IncomeContext = 'funding' | 'work' | 'family' | 'savings';
 
 export interface PlanDraft {
@@ -49,6 +51,13 @@ export interface PlanDraft {
     languageCode: string; // 'en'
     /** Raw text as typed, so back navigation restores it exactly. '' = not answered. */
     balanceText: string;
+    /** Missing on legacy drafts: use the full balance. Otherwise includes bills. */
+    budgetText?: string;
+    /** Guided creation needs no pre-existing budget. */
+    buildBudget?: boolean;
+    /** User-approved amounts for everyday spending across the whole plan period. */
+    categoryBudget?: import('../../../lib/plan/planBudgetBuilder').StarterAmounts;
+    goal?: PlanGoal;
     /** ISO YYYY-MM-DD. Always set once the date screen has been visited. */
     endDate: string;
     dateMode: DateMode;
@@ -56,7 +65,7 @@ export interface PlanDraft {
     payments: PlanPayment[];
     paymentsMode: PaymentsMode;
     /** Set when a statement scan completed and its rows were added. */
-    statement: { fileName: string; addedCount: number } | null;
+    statement: { fileName: string; fileCount?: number; addedCount: number } | null;
     /** Email sign-up left the app waiting for the confirmation link. */
     signupAwaitingConfirm: boolean;
     /** Address the confirmation link was sent to, so a kill/resume can resend. '' = none. */
@@ -70,6 +79,8 @@ export interface PlanDraft {
 export interface PlanMathInput {
     today: string; // YYYY-MM-DD
     balance: number | null; // null = not answered
+    /** Money deliberately kept outside this plan. */
+    protectedAmount?: number;
     endDate: string; // YYYY-MM-DD
     dateMode: DateMode;
     payments: PlanPayment[];
@@ -91,11 +102,11 @@ export interface PlanResult {
     dueCounted: number;
     /** true when paymentsMode is 'later' — result must say "Before rent and bills". */
     beforeBills: boolean;
-    /** balance - dueCounted; null when balance is missing. */
+    /** balance - protectedAmount - dueCounted; null when balance is missing. */
     left: number | null;
     /** floor(left / weeks); null for shortfall/missing. */
     weekly: number | null;
-    /** dueCounted - balance when kind === 'shortfall', else 0. */
+    /** Amount by which bills exceed the available plan money, else 0. */
     shortBy: number;
     /** Next unpaid counted payment, for the home card. */
     nextPayment: PlanPayment | null;

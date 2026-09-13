@@ -9,6 +9,7 @@ import { checkAndProcessPayday, PaydayResult, submitHourlyHours } from '../lib/p
 import { PaydaySuccessModal } from './PaydaySuccessModal';
 import { HourlyHoursModal } from './HourlyHoursModal';
 import { getBiometricLockEnabled, onBiometricLockChange } from '../lib/biometricPrefs';
+import { grantWidgetReveal } from '../lib/widgetPrivacy';
 import { useIncomeMode } from '../hooks/useIncomeMode';
 import { onHourlyHoursPrompt } from '../lib/hourlyPayPromptEvents';
 
@@ -260,6 +261,13 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
                     if (result.success) {
                         // A success always wins, even late — don't discard it.
                         setIsLocked(false);
+                        // Private widgets: the user just proved it's them, so
+                        // the widget may show real money for a few seconds
+                        // (no-op unless the preference is on). This is the
+                        // closest iOS lets us get to "unlock → see it briefly":
+                        // a widget can't hear the device unlock, but it can
+                        // hear this.
+                        void grantWidgetReveal();
                     } else if (!timedOut) {
                         setIsLocked(true);
                     }

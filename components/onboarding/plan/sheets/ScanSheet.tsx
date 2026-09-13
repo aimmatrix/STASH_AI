@@ -40,6 +40,8 @@ export interface ScanSheetProps {
     phase: 'scanning' | 'review';
     /** The picked file's display name. */
     fileName: string;
+    /** Number of statements selected, from 1 to 3. */
+    fileCount: number;
     /** 0, 1 or 2 — which of the three steps is running. */
     step: 0 | 1 | 2;
     /** Results, once phase is 'review'. */
@@ -63,6 +65,7 @@ export function ScanSheet({
     currencySymbol,
     phase,
     fileName,
+    fileCount,
     step,
     result,
     selectedIds,
@@ -76,7 +79,11 @@ export function ScanSheet({
 }: ScanSheetProps) {
     if (phase === 'scanning') {
         return (
-            <PlanSheet visible={visible} onClose={onClose} title="Reading your statement">
+            <PlanSheet
+                visible={visible}
+                onClose={onClose}
+                title={fileCount === 1 ? 'Reading your statement' : 'Reading your statements'}
+            >
                 <View style={[p.card, styles.fileCard]}>
                     <FileText size={20} color={accent.light} strokeWidth={1.75} />
                     <View style={styles.fileText}>
@@ -101,7 +108,7 @@ export function ScanSheet({
                                     index === step && p.stepTextNow,
                                 ]}
                             >
-                                {label}
+                                {index === 0 && fileCount > 1 ? 'Uploading statements' : label}
                             </Text>
                         </View>
                     ))}

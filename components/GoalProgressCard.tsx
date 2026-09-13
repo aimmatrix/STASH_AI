@@ -9,10 +9,15 @@ import { useRouter } from 'expo-router';
  *
  * Three card variants, in ascending priority: base → top goal → completed.
  *
+ * Top goal is a single star beside the name: filled when this is the top goal,
+ * outlined (and tappable) when it isn't. There is no separate "Set as top"
+ * footer action and no "Top goal" badge — the star is the whole affordance.
+ * Likewise "Shared" appears exactly once, in the footer row, never as a badge.
+ *
  * Plus one orthogonal variant: EVENT (goals.kind = 'event'). An event is the
  * same row with a date and event framing, so it reuses this card wholesale —
- * same progress bar, same quick-add rails, same shared/priority badges — and
- * only swaps the deadline line for the number an event actually turns on:
+ * same progress bar, same quick-add rails, same priority badge — and only
+ * swaps the deadline line for the number an event actually turns on:
  * "£15/week to make it". See lib/goalEvents.ts.
  */
 import { useEffect, useMemo } from 'react';
@@ -154,9 +159,38 @@ export function GoalProgressCard({
                 </View>
 
                 <View style={styles.identityText}>
-                    <Text style={styles.name} numberOfLines={1} translate={false}>{goal.name}</Text>
+                    <View style={styles.nameRow}>
+                        <Text style={styles.name} numberOfLines={1} translate={false}>{goal.name}</Text>
+                        {/* The star IS the top-goal control. Filled = this is the
+                            top goal (static). Outlined = tap to make it the top
+                            goal (owners only — members of a shared goal can't
+                            reprioritise someone else's list). */}
+                        {isTop ? (
+                            <View
+                                style={styles.starHit}
+                                accessible={true}
+                                accessibilityLabel={translateUiString('Top goal')}
+                            >
+                                <Star color="#34D399" size={17} fill="#34D399" strokeWidth={1.8} />
+                            </View>
+                        ) : (isOwner && !completed) ? (
+                            <Pressable
+                                style={({ pressed }) => [styles.starHit, pressed && styles.starHitPressed]}
+                                onPress={(event) => {
+                                    event.stopPropagation();
+                                    onSetTopGoal?.();
+                                }}
+                                hitSlop={8}
+                                accessible={true}
+                                accessibilityRole="button"
+                                accessibilityLabel={`${translateUiString('Set')} ${goal.name} ${translateUiString('as top goal')}`}
+                            >
+                                <Star color="#8DA0AE" size={17} strokeWidth={1.8} />
+                            </Pressable>
+                        ) : null}
+                    </View>
 
-                    {(isTop || goal.is_shared || completed || isDated || goal.priority === 'high' || goal.priority === 'medium') && (
+                    {(completed || isDated || goal.priority === 'high' || goal.priority === 'medium') && (
                         <View style={styles.badgeRow}>
                             {/* Priority marker first — it's what decides where the
                                 user's spare money goes, so it reads before the
@@ -189,18 +223,6 @@ export function GoalProgressCard({
                                 <View style={[styles.badge, styles.badgeAccentStrong]}>
                                     <Check color="#34D399" size={12} strokeWidth={2.6} />
                                     <Text style={styles.badgeTextAccent}>Completed</Text>
-                                </View>
-                            )}
-                            {isTop && !completed && (
-                                <View style={[styles.badge, styles.badgeAccent]}>
-                                    <Star color="#34D399" size={11} fill="#34D399" />
-                                    <Text style={styles.badgeTextAccent}>Top goal</Text>
-                                </View>
-                            )}
-                            {goal.is_shared && (
-                                <View style={[styles.badge, styles.badgeNeutral]}>
-                                    <Users color="#AEBCC7" size={12} strokeWidth={1.9} />
-                                    <Text style={styles.badgeTextNeutral}>Shared</Text>
                                 </View>
                             )}
                         </View>
@@ -366,27 +388,11 @@ export function GoalProgressCard({
                 </>
             )}
 
-            {/* ---- Secondary actions ---- */}
-            {isOwner && (
+            {/* ---- Footer: sharing state, shown exactly once ----
+                Shared goals show it to everyone (members included); only the
+                owner of a solo goal gets the "Make shared" action. */}
+            {(goal.is_shared || isOwner) && (
                 <View style={styles.secondaryRow}>
-                    {isTop ? (
-                        <View style={styles.secondaryItem}>
-                            <Star color="#34D399" size={15} fill="#34D399" />
-                            <Text style={styles.secondaryTextActive}>Top goal</Text>
-                        </View>
-                    ) : (
-                        <Pressable
-                            style={styles.secondaryItem}
-                            onPress={onSetTopGoal}
-                            accessible={true}
-                            accessibilityRole="button"
-                            accessibilityLabel={`${translateUiString('Set')} ${goal.name} ${translateUiString('as top goal')}`}
-                        >
-                            <Star color="#8DA0AE" size={15} strokeWidth={1.8} />
-                            <Text style={styles.secondaryText}>Set as top</Text>
-                        </Pressable>
-                    )}
-
                     {goal.is_shared ? (
                         <View style={styles.secondaryItem}>
                             <Users color="#34D399" size={15} strokeWidth={1.9} />
@@ -472,10 +478,28 @@ const styles = StyleSheet.create({
         flex: 1,
         minWidth: 0,
     },
+    nameRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+    },
     name: {
+        flexShrink: 1,
         fontSize: 16.5,
         color: C.onSurface,
         fontFamily: 'Inter_700Bold',
+    },
+    starHit: {
+        // 17pt glyph inside a ~30pt box; hitSlop tops it up to 44pt so the
+        // control is tappable without visually padding the name row.
+        width: 30,
+        height: 30,
+        borderRadius: 15,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    starHitPressed: {
+        backgroundColor: 'rgba(255,255,255,0.06)',
     },
     badgeRow: {
         flexDirection: 'row',

@@ -6,9 +6,9 @@
 // Choosing "I'm not sure" switches dateMode to 'target', stores today + 28, and
 // every label from here on reads "a target you chose" instead.
 //
-// The income chips are optional context and gate nothing. Expected income is
-// never added to the maths — only the money that already exists is divided up.
+// Expected income is never added: the preview uses the chosen budget.
 
+import Slider from '@react-native-community/slider';
 import { Calendar } from 'lucide-react-native';
 import React from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
@@ -16,25 +16,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { accent, text as textToken } from '../../../../constants/designTokens';
 import { Pressable } from '../../../Pressable';
 import { Text } from '../../../Text';
-import type { IncomeContext } from '../types';
-import { Chip } from '../ui/Chip';
 import { PlanButton, PlanFooter } from '../ui/PlanFooter';
 import { StepHeader } from '../ui/StepHeader';
-import { Timeline } from '../ui/Timeline';
-import { NO_VALUE, formatMoney, tf } from '../ui/format';
+import { NO_VALUE, formatMoney, t, tf } from '../ui/format';
 import { planStyles as p } from '../ui/planStyles';
-
-/** Order and copy are the design's; ids match the PlanDraft contract. */
-const INCOME_CHIPS: { id: IncomeContext; label: string }[] = [
-    { id: 'funding', label: 'Student funding' },
-    { id: 'work', label: 'Pay from work' },
-    { id: 'family', label: 'Family or other support' },
-    { id: 'savings', label: 'Using savings' },
-];
 
 export interface DateToReachScreenProps {
     currencySymbol: string;
     balance: number | null;
+    days: number;
+    onChangeWeeks: (weeks: number) => void;
     /** "Money needs to last until" / "Planning period". */
     dateKicker: string;
     /** "5 October 2026" / "4 weeks". */
@@ -43,8 +34,6 @@ export interface DateToReachScreenProps {
     dateSub: string;
     /** "5 October" — the short end-date label used on every timeline. */
     endShort: string;
-    incomeContext: IncomeContext[];
-    onToggleIncome: (id: IncomeContext) => void;
     onOpenDateSheet: () => void;
     onNotSure: () => void;
     onBack: () => void;
@@ -54,18 +43,20 @@ export interface DateToReachScreenProps {
 export function DateToReachScreen({
     currencySymbol,
     balance,
+    days,
+    onChangeWeeks,
     dateKicker,
     dateBig,
     dateSub,
     endShort,
-    incomeContext,
-    onToggleIncome,
     onOpenDateSheet,
     onNotSure,
     onBack,
     onContinue,
 }: DateToReachScreenProps) {
     const insets = useSafeAreaInsets();
+    const maxWeeks = React.useRef(26);
+    maxWeeks.current = Math.max(maxWeeks.current, Math.ceil(days / 7));
 
     return (
         <View style={p.screen}>
@@ -101,30 +92,35 @@ export function DateToReachScreen({
                     <Text style={p.labelAccent}>Change</Text>
                 </Pressable>
 
-                <Timeline
-                    startLabel={tf('Today · {amount}', {
-                        '{amount}': balance === null ? NO_VALUE : formatMoney(balance, currencySymbol),
-                    })}
-                    endLabel={endShort}
-                    hasEnd
-                    animate
-                />
-
                 <View style={p.stack10}>
-                    <Text style={p.label}>
-                        Where does your next money come from?{' '}
-                        <Text style={styles.optional}>Optional</Text>
-                    </Text>
-                    <View style={p.wrapRow}>
-                        {INCOME_CHIPS.map((chip) => (
-                            <Chip
-                                key={chip.id}
-                                label={chip.label}
-                                selected={incomeContext.includes(chip.id)}
-                                onPress={() => onToggleIncome(chip.id)}
-                            />
-                        ))}
+                    <View style={p.rowBetween}>
+                        <Text style={p.bodyStrong}>Slide to choose your weeks</Text>
+                        <Text style={p.labelAccent} translate={false}>
+                            {tf('{count} weeks', { '{count}': String(Math.round(days / 7 * 10) / 10) })}
+                        </Text>
                     </View>
+                    <Slider
+                        minimumValue={1}
+                        maximumValue={maxWeeks.current}
+                        step={1}
+                        value={Math.max(1, days / 7)}
+                        onValueChange={onChangeWeeks}
+                        minimumTrackTintColor={accent.base}
+                        maximumTrackTintColor={textToken.weekday}
+                        thumbTintColor={accent.light}
+                        accessibilityLabel={t('How many weeks should your money last?')}
+                        accessibilityValue={{ text: `${Math.round(days / 7 * 10) / 10} ${t('weeks')}` }}
+                    />
+                    <View style={p.rowBetween}>
+                        <Text style={p.label}>Today</Text>
+                        <Text style={p.labelAccent} translate={false}>{endShort}</Text>
+                    </View>
+                    <Text style={p.body16} translate={false}>
+                        {tf('{amount} each week before bills', {
+                            '{amount}': balance === null ? NO_VALUE : formatMoney(Math.floor(balance * 7 / days), currencySymbol),
+                        })}
+                    </Text>
+                    <Text style={p.meta}>Your date and weekly amount update as you slide. Tap Change for an exact date.</Text>
                 </View>
 
                 <PlanButton
@@ -157,7 +153,6 @@ const styles = StyleSheet.create({
         paddingHorizontal: 20,
     },
     dateText: { flex: 1, minWidth: 0, gap: 2 },
-    optional: { color: textToken.weekday },
     notSure: { height: 48 },
 });
 

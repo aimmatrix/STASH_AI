@@ -58,6 +58,7 @@ import {
     isPermanentFailure,
     MAX_FLUSH_ATTEMPTS,
     nextRetryDelayMs,
+    removeParked,
     restoreDeadLetter,
     type OfflineTransaction,
 } from '../lib/offlineQueue';
@@ -397,6 +398,51 @@ describe('dead letter', () => {
     });
 });
 
+describe('removeParked', () => {
+    it('drops only the named row and leaves the rest parked', async () => {
+        await enqueue(txn({ localId: 'keep' }));
+        await enqueue(txn({ localId: 'drop', merchant: 'Coffee' }));
+        await flushQueue(supabaseStub(CHECK_VIOLATION));
+        expect(await getDeadLetter()).toHaveLength(2);
+
+        expect(await removeParked('drop')).toBe(true);
+
+        const left = await getDeadLetter();
+        expect(left).toHaveLength(1);
+        expect(left[0].localId).toBe('keep');
+        expect(await getQueue()).toHaveLength(0);
+    });
+
+    it('clears the dead letter when the last row is removed', async () => {
+        await enqueue(txn());
+        await flushQueue(supabaseStub(CHECK_VIOLATION));
+
+        expect(await removeParked('local-1')).toBe(true);
+        expect(await getDeadLetter()).toHaveLength(0);
+    });
+
+    it('is a no-op for an unknown id or an empty id', async () => {
+        await enqueue(txn());
+        await flushQueue(supabaseStub(CHECK_VIOLATION));
+
+        expect(await removeParked('nope')).toBe(false);
+        expect(await removeParked('')).toBe(false);
+        expect(await getDeadLetter()).toHaveLength(1);
+    });
+
+    it('does not touch the active queue', async () => {
+        await enqueue(txn({ localId: 'park-me' }));
+        await flushQueue(supabaseStub(CHECK_VIOLATION));
+        await enqueue(txn({ localId: 'still-queued', merchant: 'Queued' }));
+
+        expect(await removeParked('park-me')).toBe(true);
+        const queue = await getQueue();
+        expect(queue).toHaveLength(1);
+        expect(queue[0].localId).toBe('still-queued');
+        expect(await getDeadLetter()).toHaveLength(0);
+    });
+});
+
 describe('parked reporting', () => {
     it('formats parked copy without offering a retry', () => {
         expect(formatParkedMessage(1, 0)).toBe("1 expense couldn't be saved");
@@ -437,7 +483,7 @@ describe('parked reporting', () => {
             }),
         ).toEqual({
             phase: 'parked',
-            message: "1 expense couldn't be saved",
+            message: "1 expense couldn't be saved · Tap to view",
             canRetry: false,
         });
     });

@@ -5,8 +5,14 @@
  * passthrough for the default language.
  */
 import {
+    OFFLINE_NOTICE_HIDE_MS,
+    OFFLINE_QUEUED_HIDE_MS,
     deriveOfflineBannerState,
+    isOfflineBannerDismissible,
+    offlineBannerAutoHideMs,
     reconcileSyncStatusWithPending,
+    shouldResurfaceOfflineBanner,
+    type OfflineBannerDismissSnapshot,
 } from '../lib/offlineBannerState';
 import type { OfflineSyncStatus } from '../lib/offlineEvents';
 
@@ -126,5 +132,127 @@ describe('reconcileSyncStatusWithPending', () => {
     it('never touches success or syncing states', () => {
         const success: OfflineSyncStatus = { phase: 'success', synced: 2 };
         expect(reconcileSyncStatusWithPending(success, 0)).toBe(success);
+    });
+});
+
+describe('offline banner dismiss policy', () => {
+    it('auto-hides a plain offline notice and a queued-offline reassurance', () => {
+        expect(offlineBannerAutoHideMs('offline', false)).toBe(OFFLINE_NOTICE_HIDE_MS);
+        expect(offlineBannerAutoHideMs('pending', false)).toBe(OFFLINE_QUEUED_HIDE_MS);
+    });
+
+    it('does not auto-hide actionable or in-flight phases', () => {
+        expect(offlineBannerAutoHideMs('pending', true)).toBeNull();
+        expect(offlineBannerAutoHideMs('syncing', true)).toBeNull();
+        expect(offlineBannerAutoHideMs('failure', true)).toBeNull();
+        expect(offlineBannerAutoHideMs('success', true)).toBeNull();
+        expect(offlineBannerAutoHideMs('parked', true)).toBeNull();
+        expect(offlineBannerAutoHideMs('hidden', true)).toBeNull();
+    });
+
+    it('lets the user dismiss everything except an in-flight sync', () => {
+        expect(isOfflineBannerDismissible('offline')).toBe(true);
+        expect(isOfflineBannerDismissible('pending')).toBe(true);
+        expect(isOfflineBannerDismissible('failure')).toBe(true);
+        expect(isOfflineBannerDismissible('success')).toBe(true);
+        expect(isOfflineBannerDismissible('parked')).toBe(true);
+        expect(isOfflineBannerDismissible('syncing')).toBe(false);
+        expect(isOfflineBannerDismissible('hidden')).toBe(false);
+    });
+});
+
+describe('shouldResurfaceOfflineBanner', () => {
+    const dismissed = (
+        over: Partial<OfflineBannerDismissSnapshot> = {},
+    ): OfflineBannerDismissSnapshot => ({
+        phase: 'offline',
+        pendingCount: 0,
+        isOnline: false,
+        ...over,
+    });
+
+    it('stays quiet for the same offline notice they already hid', () => {
+        expect(
+            shouldResurfaceOfflineBanner({
+                dismissed: dismissed(),
+                nextPhase: 'offline',
+                nextPending: 0,
+                nextOnline: false,
+            }),
+        ).toBe(false);
+    });
+
+    it('comes back when another expense is queued while hidden', () => {
+        expect(
+            shouldResurfaceOfflineBanner({
+                dismissed: dismissed({ phase: 'pending', pendingCount: 1 }),
+                nextPhase: 'pending',
+                nextPending: 2,
+                nextOnline: false,
+            }),
+        ).toBe(true);
+    });
+
+    it('comes back when connectivity returns with work still queued', () => {
+        expect(
+            shouldResurfaceOfflineBanner({
+                dismissed: dismissed({ phase: 'pending', pendingCount: 2, isOnline: false }),
+                nextPhase: 'pending',
+                nextPending: 2,
+                nextOnline: true,
+            }),
+        ).toBe(true);
+    });
+
+    it('does not nag the online retry toast they already dismissed', () => {
+        expect(
+            shouldResurfaceOfflineBanner({
+                dismissed: dismissed({ phase: 'pending', pendingCount: 2, isOnline: true }),
+                nextPhase: 'pending',
+                nextPending: 2,
+                nextOnline: true,
+            }),
+        ).toBe(false);
+    });
+
+    it('comes back on a fresh drop offline', () => {
+        expect(
+            shouldResurfaceOfflineBanner({
+                dismissed: dismissed({ phase: 'pending', pendingCount: 0, isOnline: true }),
+                nextPhase: 'offline',
+                nextPending: 0,
+                nextOnline: false,
+            }),
+        ).toBe(true);
+    });
+
+    it('comes back for a new sync report they have not dismissed', () => {
+        expect(
+            shouldResurfaceOfflineBanner({
+                dismissed: dismissed({ phase: 'offline' }),
+                nextPhase: 'failure',
+                nextPending: 1,
+                nextOnline: true,
+            }),
+        ).toBe(true);
+        expect(
+            shouldResurfaceOfflineBanner({
+                dismissed: dismissed({ phase: 'failure', pendingCount: 1, isOnline: true }),
+                nextPhase: 'failure',
+                nextPending: 1,
+                nextOnline: true,
+            }),
+        ).toBe(false);
+    });
+
+    it('never resurfaces a hidden phase', () => {
+        expect(
+            shouldResurfaceOfflineBanner({
+                dismissed: dismissed(),
+                nextPhase: 'hidden',
+                nextPending: 0,
+                nextOnline: true,
+            }),
+        ).toBe(false);
     });
 });

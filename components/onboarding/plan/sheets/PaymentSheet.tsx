@@ -134,6 +134,7 @@ export function PaymentSheet({
                     <Text style={p.label}>Name</Text>
                     <View style={[p.field, tried && nameMissing && p.fieldError]}>
                         <TextInput
+                            doneAccessory={false}
                             style={[p.fieldInput, styles.nameInput]}
                             maxLength={120}
                             value={name}
@@ -156,7 +157,7 @@ export function PaymentSheet({
                             placeholder="0"
                             placeholderTextColor={textToken.weekday}
                             accessibilityLabel="Amount"
-                            inputAccessoryViewButtonLabel="Done"
+                            doneAccessory={false}
                         />
                     </View>
                 </View>

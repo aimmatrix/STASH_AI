@@ -22,6 +22,7 @@ import {
     useScreenOverlaySafeInsets,
 } from '../../../ScreenOverlay';
 import { Text } from '../../../Text';
+import { KeyboardDone } from './KeyboardDone';
 import { FOOTER_BOTTOM } from './PlanFooter';
 
 export interface PlanSheetProps {
@@ -79,6 +80,7 @@ function PlanSheetBody({ onClose, title, children }: Omit<PlanSheetProps, 'visib
                         {title ? <Text style={styles.title}>{title}</Text> : null}
                         {children}
                     </ScrollView>
+                    <KeyboardDone />
                 </View>
             </KeyboardAvoidingView>
         </View>

@@ -70,7 +70,7 @@ export function AddUpSheet({ visible, onClose, currencySymbol, onUseTotal }: Add
                             placeholder="0"
                             placeholderTextColor={textToken.weekday}
                             accessibilityLabel={row.label}
-                            inputAccessoryViewButtonLabel="Done"
+                            doneAccessory={false}
                         />
                     </View>
                 ))}

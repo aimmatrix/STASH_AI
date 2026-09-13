@@ -30,3 +30,10 @@ test('failed server write does not mark a plan as saved locally', async () => {
  mockUpsert.mockResolvedValue({ error: new Error('offline') });
  await expect(savePlanHomeToServer(marker)).rejects.toThrow('offline');expect(mockCache).not.toHaveBeenCalled();
 });
+
+test('saves and recovers the protected amount on another device', async () => {
+ await savePlanHomeToServer({ ...marker, protectedAmount: 600 });
+ expect(mockUpsert).toHaveBeenCalledWith(expect.objectContaining({ protected_amount: 600 }), { onConflict: 'user_id' });
+ mockRead.mockResolvedValue({ data: { end_date: marker.endDate, date_mode: marker.dateMode, payments_mode: marker.paymentsMode, saved_at: marker.savedAt, protected_amount: '600.00' }, error: null });
+ expect(await recoverPlanHome('owner')).toEqual({ ...marker, protectedAmount: 600 });
+});

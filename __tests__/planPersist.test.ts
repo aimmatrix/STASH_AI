@@ -9,7 +9,7 @@
 
 const inserted: Record<string, unknown>[] = [];
 const updated: Record<string, unknown>[] = [];
-const mockState = { paymentFailure: false, readFailure: false, completed: false, savedPayments: [] as Record<string, unknown>[] };
+const mockState = { categoryFailure: false, savedCategories: [] as Record<string, unknown>[], paymentFailure: false, readFailure: false, completed: false, savedPayments: [] as Record<string, unknown>[] };
 
 jest.mock('../lib/supabase', () => {
     const chain = (table: string): Record<string, unknown> => {
@@ -22,6 +22,10 @@ jest.mock('../lib/supabase', () => {
             limit: async () => ({ data: [], error: mockState.readFailure ? new Error('offline') : null }),
             maybeSingle: async () => ({ data: { has_completed_onboarding: mockState.completed }, error: mockState.readFailure ? new Error('offline') : null }),
             upsert: async (rows: unknown) => {
+                if (table === 'category_budgets') {
+                    if (mockState.categoryFailure) return { error: new Error('category write failed') };
+                    mockState.savedCategories = rows as Record<string, unknown>[];
+                }
                 if (table === 'planned_cashflows') {
                     if (mockState.paymentFailure) return { error: new Error('payment write failed') };
                     mockState.savedPayments = rows as Record<string, unknown>[];
@@ -44,6 +48,7 @@ jest.mock('../lib/supabase', () => {
     return { supabase: { from: (table: string) => chain(table) } };
 });
 
+import { suggestCategoryBudget } from '../lib/plan/planBudgetBuilder';
 import { savePlan } from '../lib/plan/planPersist';
 import type { PlanDraft } from '../components/onboarding/plan/types';
 
@@ -71,6 +76,8 @@ beforeEach(() => {
     inserted.length = 0;
     updated.length = 0;
     mockState.paymentFailure = false;
+    mockState.categoryFailure = false;
+    mockState.savedCategories = [];
     mockState.readFailure = false;
     mockState.completed = false;
     mockState.savedPayments = [];
@@ -151,4 +158,53 @@ test('an existing completed account is untouched and does not claim to save this
     expect(await savePlan('user-1', rentDraft(), { today: TODAY })).toBe(false);
     expect(inserted).toHaveLength(0);
     expect(updated).toHaveLength(0);
+});
+
+test('a chosen budget never replaces the real wallet balance', async () => {
+    await savePlan('user-1', { ...draftWith('1000'), budgetText: '400' }, { today: TODAY });
+    expect(inserted[0]).toMatchObject({ amount: 1000 });
+    expect(updated[0]).toMatchObject({ manual_wallet_balance: 1000 });
+});
+
+test('refuses a chosen budget exceeding available money before any writes', async () => {
+    await expect(savePlan('user-1', { ...draftWith('1000'), budgetText: '1001' }, { today: TODAY }))
+        .rejects.toThrow('plan_save_failed');
+    expect(inserted).toHaveLength(0);
+    expect(updated).toHaveLength(0);
+});
+
+
+const generatedDraft = (): PlanDraft => ({ ...draftWith('1000'), buildBudget: true, budgetText: '400',
+    endDate: '2026-09-21', categoryBudget: suggestCategoryBudget(400), paymentsMode: 'added',
+    payments: [{ id: 'future', name: 'Subscription', kind: 'bill', source: 'manual', amount: 30, due: '2026-09-28' }],
+});
+
+test('accepted category budgets reach tracking without spending the money kept aside or counting future bills', async () => {
+    await savePlan('user-1', generatedDraft(), { today: TODAY });
+    expect(mockState.savedCategories.find(row => row.category_name === 'Food')).toMatchObject({ monthly_limit: 360 });
+    expect(mockState.savedCategories.find(row => row.category_name === 'Subscriptions')).toMatchObject({ monthly_limit: 0 });
+    expect(updated[0]).toMatchObject({ manual_wallet_balance: 1000, monthly_budget: 800 });
+});
+
+test('an unreviewed or stale generated budget cannot finish onboarding', async () => {
+    await expect(savePlan('user-1', { ...generatedDraft(), categoryBudget: undefined }, { today: TODAY })).rejects.toThrow();
+    await expect(savePlan('user-1', { ...generatedDraft(), budgetText: '300' }, { today: TODAY })).rejects.toThrow();
+    expect(mockState.completed).toBe(false);
+    expect(inserted).toHaveLength(0);
+});
+
+test('category write failure keeps signup incomplete and retry saves the reviewed budget', async () => {
+    mockState.categoryFailure = true;
+    await expect(savePlan('user-1', generatedDraft(), { today: TODAY })).rejects.toThrow();
+    expect(mockState.completed).toBe(false);
+    mockState.categoryFailure = false;
+    await savePlan('user-1', generatedDraft(), { today: TODAY });
+    expect(mockState.completed).toBe(true);
+    expect(mockState.savedCategories.filter(row => Number(row.monthly_limit) > 0)).toHaveLength(4);
+});
+
+test('a total-only retry clears leftover category limits from unfinished onboarding', async () => {
+    mockState.savedCategories = [{ category_name: 'Food', monthly_limit: 360 }];
+    await savePlan('user-1', draftWith('1000'), { today: TODAY });
+    expect(mockState.savedCategories.every(row => row.monthly_limit === 0)).toBe(true);
 });

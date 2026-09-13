@@ -17,6 +17,7 @@ import { RING_OVERDRAWN, heroRingColor, getSafeToSpendColorSync } from './safeTo
 import { formatIsolatedAmount } from './currencyBidi';
 import { getLoggingStreak } from './loggingStreak';
 import { getActiveTranslationLanguage, translateUiString } from './i18n/translationStore';
+import { clearWidgetReveal, getWidgetPrivateMode } from './widgetPrivacy';
 
 export const WIDGET_APP_GROUP = 'group.com.ammadd04.stashai';
 export const WIDGET_SNAPSHOT_KEY = 'widget_snapshot_v1';
@@ -176,6 +177,13 @@ export async function buildWidgetSnapshot(
         balanceHidden = (await AsyncStorage.getItem(BALANCE_HIDDEN_KEY)) === 'true';
     } catch { /* treat as visible */ }
 
+    // Private widgets (lib/widgetPrivacy.ts) is a DIFFERENT switch from the
+    // eye: the eye masks in JS (nothing real ever reaches the App Group); the
+    // private flag ships the real figures and lets Swift mask them per
+    // timeline entry, because a reveal window has to be able to show them for
+    // ten seconds without the app being awake to rewrite anything.
+    const privateMode = await getWidgetPrivateMode();
+
     const safeRemaining = balanceHidden
         ? '••••'
         : formatMoney(Math.max(0, safeToSpend), currencyCode as CurrencyCode);
@@ -269,6 +277,11 @@ export async function buildWidgetSnapshot(
         labelOpenStash: translateUiString('Open Stash'),
         labelOpenStashSub: translateUiString("to refresh today's number"),
         labelAllAccounts: translateUiString('All accounts'),
+        // Private widgets: Swift masks the money metrics unless a reveal window
+        // (lib/widgetPrivacy.ts) is open. Next bill / streak / score are never
+        // masked by this flag — the bill's date is not a money figure.
+        privateMode,
+        labelTapToReveal: translateUiString('Tap to reveal'),
         updatedAt: Math.round(now.getTime() / 1000),
     };
 }
@@ -319,6 +332,8 @@ export function clearWidgetSnapshot(): void {
         writeGeneration++; // invalidate any write already past its guard check
         const storage = new ExtensionStorage(WIDGET_APP_GROUP);
         storage.remove(WIDGET_SNAPSHOT_KEY);
+        // A reveal window granted seconds before sign-out must not outlive it.
+        clearWidgetReveal(false);
         ExtensionStorage.reloadWidget(WIDGET_KIND);
         lastContentKey = null;
         lastWriteAt = 0;

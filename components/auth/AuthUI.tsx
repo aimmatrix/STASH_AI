@@ -129,7 +129,9 @@ export const AuthField = forwardRef<TextInput, AuthFieldProps>(function AuthFiel
         <View>
             <Text style={styles.fieldLabel}>{label}</Text>
             <View style={styles.field}>
-                <Icon size={18} color={textColor.secondary} />
+                <View style={styles.fieldIcon}>
+                    <Icon size={18} color={textColor.secondary} />
+                </View>
                 <TextInput
                     ref={ref}
                     placeholderTextColor={textColor.muted}
@@ -147,6 +149,7 @@ export const AuthField = forwardRef<TextInput, AuthFieldProps>(function AuthFiel
                 />
                 {secure ? (
                     <Pressable
+                        style={styles.fieldTrailingButton}
                         onPress={() => setHidden((prev) => !prev)}
                         hitSlop={12}
                         accessibilityRole="button"
@@ -159,7 +162,7 @@ export const AuthField = forwardRef<TextInput, AuthFieldProps>(function AuthFiel
                         )}
                     </Pressable>
                 ) : (
-                    trailing
+                    <View style={styles.fieldTrailing}>{trailing}</View>
                 )}
             </View>
             {helper ? (
@@ -401,7 +404,6 @@ const styles = StyleSheet.create({
     field: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 10,
         height: control.height,
         paddingHorizontal: 14,
         borderRadius: radius.control,
@@ -409,11 +411,30 @@ const styles = StyleSheet.create({
         borderWidth: 1,
         borderColor: border.hairline,
     },
+    fieldIcon: {
+        width: 28,
+        alignItems: 'flex-start',
+        justifyContent: 'center',
+    },
     fieldInput: {
         flex: 1,
         height: '100%',
         fontSize: 15,
         color: textColor.primary,
+        paddingHorizontal: 0,
+        paddingVertical: 0,
+    },
+    fieldTrailing: {
+        width: 24,
+        height: '100%',
+        alignItems: 'flex-end',
+        justifyContent: 'center',
+    },
+    fieldTrailingButton: {
+        width: 24,
+        height: '100%',
+        alignItems: 'flex-end',
+        justifyContent: 'center',
     },
     fieldHelper: {
         ...typeScale.label,

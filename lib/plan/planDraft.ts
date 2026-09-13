@@ -13,6 +13,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { PLAN_DRAFT_KEY, type PlanDraft } from '../../components/onboarding/plan/types';
 import { planDate } from '../plannedCashflows';
+import { isStarterAmounts } from './planBudgetBuilder';
 import { targetEndDate } from './planMath';
 
 /**
@@ -39,6 +40,8 @@ export function emptyDraft(defaults: {
         currencySymbol: defaults.currencySymbol,
         languageCode: defaults.languageCode,
         balanceText: '',
+        goal: 'last',
+        buildBudget: true,
         // Pre-seeded so the date screen always has something to render; the
         // student either accepts it ('target') or picks a real date ('date').
         endDate: targetEndDate(defaults.today),
@@ -64,9 +67,13 @@ export async function readPlanDraft(): Promise<PlanDraft | null> {
         // whole draft for it, or a stray character throws away the balance,
         // dates, payments and statement scan the student already typed in.
         parsed.creatorCode = safeCreatorCode(parsed.creatorCode);
+        if (parsed.buildBudget !== undefined && typeof parsed.buildBudget !== 'boolean') return null;
+        if (parsed.categoryBudget !== undefined && !isStarterAmounts(parsed.categoryBudget)) return null;
+        if (parsed.budgetText !== undefined && typeof parsed.budgetText !== 'string') return null;
+        if (!['last', 'aside', 'control'].includes(parsed.goal ?? '')) parsed.goal = 'last';
         // Two fields every screen dereferences without checking.
         if (typeof parsed.screen !== 'string' || typeof parsed.endDate !== 'string') return null;
-        if (!['welcome', 'money', 'date', 'payments', 'reveal', 'save'].includes(parsed.screen) ||
+        if (!['welcome', 'money', 'date', 'payments', 'budget', 'reveal', 'save'].includes(parsed.screen) ||
             !planDate(parsed.endDate) || !['date', 'target'].includes(parsed.dateMode) ||
             typeof parsed.balanceText !== 'string' || typeof parsed.currencyCode !== 'string' ||
             typeof parsed.currencySymbol !== 'string' || typeof parsed.languageCode !== 'string' ||

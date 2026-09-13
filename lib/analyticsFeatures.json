@@ -136,6 +136,7 @@
     "runway_widget_viewed": "runway",
     "home_widget_nudge_opened": "nudges",
     "home_widget_nudge_dismissed": "nudges",
+    "private_widgets_toggled": "profile",
     "auto_save_opened": "auto_save",
     "roundup_rule_saved": "auto_save",
     "roundup_swept": "auto_save",
@@ -533,6 +534,10 @@
     [
       "/quick-subscription",
       "subscriptions"
+    ],
+    [
+      "/widget-reveal",
+      "profile"
     ],
     [
       "/region-tax",

@@ -126,3 +126,20 @@ test('a bad creator code is clamped, never a reason to discard the whole draft',
     mockMemoryStore.set(PLAN_DRAFT_KEY, JSON.stringify({ ...emptyDraft(defaults), balanceText: '420', creatorCode: { evil: true } }));
     expect((await readPlanDraft())?.balanceText).toBe('420');
 });
+
+test('keeps the goal and chosen budget through signup and resume', async () => {
+    await writePlanDraft({ ...emptyDraft(defaults), goal: 'aside', balanceText: '1000', budgetText: '400' });
+    expect(await readPlanDraft()).toMatchObject({ goal: 'aside', balanceText: '1000', budgetText: '400' });
+});
+
+
+test('guided budgets and the approved breakdown survive email confirmation', async () => {
+    const categoryBudget = { Food: 180, Transport: 80, Entertainment: 80, Other: 60 };
+    await writePlanDraft({ ...emptyDraft(defaults), screen: 'save', balanceText: '1000', budgetText: '400', categoryBudget, signupAwaitingConfirm: true });
+    expect(await readPlanDraft()).toMatchObject({ buildBudget: true, categoryBudget, budgetText: '400', signupAwaitingConfirm: true });
+});
+
+test('the budget review screen can resume from storage', async () => {
+    await writePlanDraft({ ...emptyDraft(defaults), screen: 'budget' });
+    expect((await readPlanDraft())?.screen).toBe('budget');
+});
