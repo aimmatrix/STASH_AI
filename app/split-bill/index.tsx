@@ -108,6 +108,8 @@ export default function SplitBillsHubScreen() {
         () => computeExposure(bills, participantsByBill, viewerId),
         [bills, participantsByBill, viewerId],
     );
+    const [friendsExpanded, setFriendsExpanded] = useState(true);
+    const [friendSearch, setFriendSearch] = useState('');
     const people = useMemo(
         () => computeNetByPerson(bills, participantsByBill, viewerId, namesByUserId),
         [bills, participantsByBill, viewerId, namesByUserId],
@@ -287,6 +289,7 @@ export default function SplitBillsHubScreen() {
     // ── screen ───────────────────────────────────────────────────────────────
 
     const visiblePeople = personRows.slice(0, PEOPLE_PREVIEW);
+    const searchedPeople = friendSearch.trim() ? personRows.filter(row => row.person.displayName.toLowerCase().includes(friendSearch.trim().toLowerCase())) : visiblePeople;
 
     const header = (
         <View style={styles.headerBlock}>
@@ -361,10 +364,15 @@ export default function SplitBillsHubScreen() {
             </View>
 
             {/* Who owes you — the people cut, netted per friend. */}
-            {visiblePeople.length > 0 && (
+            {personRows.length > 0 && (
                 <View style={styles.section}>
                     <View style={styles.sectionHead}>
-                        <Text style={styles.sectionLabel}>Who owes you</Text>
+                        <Pressable onPress={() => setFriendsExpanded(v => !v)} accessibilityRole="button" accessibilityLabel="Friends balances" accessibilityState={{ expanded: friendsExpanded }} style={{ minHeight: 44, justifyContent: 'center' }}>
+                            <Text style={styles.sectionLabel}>
+                                Who owes you
+                                <Text style={styles.sectionLabel} translate={false}>{friendsExpanded ? ' ⌃' : ' ⌄'}</Text>
+                            </Text>
+                        </Pressable>
                         <Pressable
                             onPress={() => router.push('/split-bill/debts' as any)}
                             hitSlop={10}
@@ -374,11 +382,16 @@ export default function SplitBillsHubScreen() {
                             <Text style={styles.sectionLink}>See all</Text>
                         </Pressable>
                     </View>
+                    {friendsExpanded && <>
+                    <TextInput value={friendSearch} onChangeText={setFriendSearch} placeholder="Search friends" accessibilityLabel="Search friends"
+                        autoCapitalize="none" autoCorrect={false} style={{ color: C.text, backgroundColor: C.surface, padding: 12, borderRadius: 10 }} />
                     <View style={styles.peopleCard}>
-                        {visiblePeople.map((row, i) =>
-                            renderPerson(row, i === visiblePeople.length - 1),
+                        {searchedPeople.map((row, i) =>
+                            renderPerson(row, i === searchedPeople.length - 1),
                         )}
+                        {searchedPeople.length === 0 && <Text style={{ color: C.muted, padding: 14 }}>No friends match that search.</Text>}
                     </View>
+                    </>}
                 </View>
             )}
 
@@ -446,8 +459,10 @@ export default function SplitBillsHubScreen() {
             <Stack.Screen options={{ headerShown: false }} />
             <View style={styles.header}>
                 <Pressable
-                    onPress={() => safeGoBack('/')}
+                    onPress={() => safeGoBack('/(tabs)')}
                     hitSlop={12}
+                    unstable_pressDelay={0}
+                    style={{ minWidth: 44, minHeight: 44, justifyContent: 'center' }}
                     accessibilityRole="button"
                     accessibilityLabel={translateUiString('Back')}
                 >

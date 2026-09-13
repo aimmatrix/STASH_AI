@@ -114,7 +114,7 @@ export const KeyboardSafeScroll = forwardRef<ScrollView, ScrollViewProps>(functi
     }, [scheduleReveal]);
 
     useEffect(() => {
-        const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+        const showEvent = Platform.OS === 'ios' ? 'keyboardWillChangeFrame' : 'keyboardDidShow';
         const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
         const show = Keyboard.addListener(showEvent, (e) => {
             keyboardTopRef.current = e.endCoordinates.screenY;
@@ -123,6 +123,7 @@ export const KeyboardSafeScroll = forwardRef<ScrollView, ScrollViewProps>(functi
         });
         const hide = Keyboard.addListener(hideEvent, () => {
             keyboardTopRef.current = null;
+            if (revealTimer.current) clearTimeout(revealTimer.current);
             setLift(0);
         });
         return () => {
@@ -155,6 +156,10 @@ export const KeyboardSafeScroll = forwardRef<ScrollView, ScrollViewProps>(functi
                     onScroll={handleScroll}
                     scrollEventThrottle={scrollEventThrottle ?? 16}
                     {...rest}
+                    onContentSizeChange={(width, height) => {
+                        rest.onContentSizeChange?.(width, height);
+                        if (keyboardTopRef.current != null) scheduleReveal();
+                    }}
                 >
                     {children}
                     {lift > 0 ? <View style={{ height: lift }} pointerEvents="none" /> : null}

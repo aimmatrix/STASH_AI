@@ -170,6 +170,7 @@ export default function SplitBillPersonScreen() {
                 participantId: participant.id,
                 method,
                 paymentReference: participant.payment_reference ?? undefined,
+                idempotencyKey: `proof-confirm:${participant.id}:${participant.amount_paid ?? 0}:${participant.pending_amount ?? 'remaining'}`,
             });
             Analytics.settleConfirmed();
             await refresh();

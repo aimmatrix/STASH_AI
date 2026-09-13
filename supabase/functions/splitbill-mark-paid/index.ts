@@ -6,8 +6,8 @@
 // Body (mark paid): { participantId: string, method: 'cash' | 'pis', paymentReference?: string }
 // Body (reject proof): { participantId: string, action: 'reject_proof' }
 //
-// Either the bill creator or the participant themselves can mark paid.
-// reject_proof is creator-only.
+// The bill owner or an IOU creditor can confirm receipt; only the owner rejects claims.
+// Participants submit claims through splitbill-submit-proof.
 
 import {
     AuthError,
@@ -59,20 +59,21 @@ Deno.serve(async (req: Request) => {
 
         const { data: row, error: fetchErr } = await ctx.serviceClient
             .from('split_bill_participants')
-            .select('id, split_bill_id, user_id, status, pending_amount, contact_name, split_bills!inner(creator_id, status, title, currency)')
+            .select('id, split_bill_id, user_id, status, pending_amount, contact_name, split_bills!inner(creator_id, status, title, currency, direction)')
             .eq('id', participantId)
             .maybeSingle();
 
         if (fetchErr || !row) throw new AuthError(404, 'Participant not found');
 
-        type BillJoin = { creator_id: string; status: string; title: string | null; currency: string | null };
+        type BillJoin = { direction?: 'owed_to_me' | 'owed_by_me'; creator_id: string; status: string; title: string | null; currency: string | null };
         const bill = (row as { split_bills: BillJoin }).split_bills;
         const billCreatorId = bill.creator_id;
         const billStatus = bill.status;
         const billTitle = String(bill.title ?? '').trim() || 'a bill';
         const billCurrency = String(bill.currency ?? 'GBP').trim().toUpperCase() || 'GBP';
         const isCreator = billCreatorId === ctx.user.id;
-        const isParticipant = row.user_id === ctx.user.id;
+        // In an IOU the participant can be the creditor, not the debtor.
+        const canConfirm = isCreator || (bill.direction === 'owed_by_me' && row.user_id === ctx.user.id);
 
         // ── Tell the debtor ─────────────────────────────────────────────────
         // Best-effort: a failed push must never change the HTTP response the
@@ -159,7 +160,7 @@ Deno.serve(async (req: Request) => {
         }
 
         if (billStatus !== 'open') throw new AuthError(409, `Bill is ${billStatus}`);
-        if (!isCreator && !isParticipant) throw new AuthError(403, 'Not authorised');
+        if (!canConfirm) throw new AuthError(403, 'Only the bill owner or creditor can confirm receipt. Submit a payment claim instead.');
 
         if (row.status === 'paid') {
             return new Response(JSON.stringify({ ok: true, alreadyPaid: true }), {
@@ -194,6 +195,7 @@ Deno.serve(async (req: Request) => {
             participantId,
             method,
             paymentReference: paymentReference ?? null,
+            proofStatus: 'verified',
             amount: partialAmount,
             note: typeof note === 'string' && note.trim() ? note.trim().slice(0, 280) : null,
             idempotencyKey: typeof idempotencyKey === 'string' && idempotencyKey

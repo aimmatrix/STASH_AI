@@ -340,6 +340,7 @@ export const SettleUpSheet = forwardRef<SettleUpSheetRef, Props>(function Settle
                         <Text style={styles.proofText}>{proof ? translateUiString('Screenshot added ✓') : translateUiString('Add screenshot (optional)')}</Text>
                     </Pressable>
                 )}
+                <Text style={styles.bankHint}>A screenshot supports your payment claim. The recipient must confirm the money arrived before this share is marked paid.</Text>
                 <Pressable onPress={handlePaid} disabled={!!submitting}
                     style={({ pressed }) => [styles.ctaWrap, pressed && !submitting && styles.pressed]} accessibilityRole="button" accessibilityLabel={translateUiString("I've paid — mark awaiting confirmation")}>
                     <View style={[styles.cta, submitting && styles.ctaDisabled]}>

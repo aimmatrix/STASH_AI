@@ -483,6 +483,7 @@ export default function CreateSplitBillScreen() {
                     {/* Add friends with one tap. Toggled friends become participant rows
                         (linked to their user_id so they get a push notification on create). */}
                     <FriendPicker
+                        collapsible
                         label="Add friends"
                         selectedUserIds={participants.map((p) => p.friendUserId).filter((id): id is string => !!id)}
                         onToggle={(uid) => {
