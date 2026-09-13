@@ -1,3 +1,5 @@
+jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
+jest.mock('../lib/studentVerification', () => ({ getStudentStatus: jest.fn().mockResolvedValue({ eligible: false, pricingEnabled: false }) }));
 import React from 'react';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 
@@ -208,4 +210,32 @@ test('a purchase that charged immediately does not emit trial analytics or sched
     await waitFor(() => expect(Analytics.subscriptionStarted).toHaveBeenCalled());
     expect(Analytics.freeTrialStarted).not.toHaveBeenCalled();
     expect(scheduleTrialEndingReminder).not.toHaveBeenCalled();
+});
+
+describe('student pricing gate', () => {
+    const studentMonthly = { ...monthly, identifier: 'student_monthly', product: { ...monthly.product, identifier: 'stash_student_monthly', price: 3.49, priceString: '£3.49', introPrice: null } };
+    const studentAnnual = { ...studentMonthly, identifier: 'student_annual', packageType: 'ANNUAL', product: { ...studentMonthly.product, identifier: 'stash_student_annual', subscriptionPeriod: 'P1Y', price: 24.99, priceString: '£24.99' } };
+    const status = require('../lib/studentVerification').getStudentStatus as jest.Mock;
+    beforeEach(() => {
+        mockGetCurrentOffering.mockResolvedValue({ identifier: 'default', availablePackages: [monthly, studentMonthly, studentAnnual], metadata: {} });
+    });
+    it('hides student products when the email is not verified', async () => {
+        status.mockResolvedValue({ eligible: false, pricingEnabled: true });
+        const ui = renderPaywall();
+        await waitFor(() => expect(ui.getByText('£6.99')).toBeTruthy());
+        expect(ui.queryByText('£3.49')).toBeNull();
+        expect(ui.queryByText('£24.99')).toBeNull();
+    });
+    it('keeps pricing off until the billing setup is activated, even for a verified email', async () => {
+        status.mockResolvedValue({ eligible: true, pricingEnabled: false });
+        const ui = renderPaywall();
+        await waitFor(() => expect(ui.getByText('£6.99')).toBeTruthy());
+        expect(ui.queryByText('£3.49')).toBeNull();
+    });
+    it('shows both monthly and annual offers after verification and activation', async () => {
+        status.mockResolvedValue({ eligible: true, pricingEnabled: true });
+        const ui = renderPaywall();
+        await waitFor(() => expect(ui.getByText('£3.49')).toBeTruthy());
+        expect(ui.getByText('£24.99')).toBeTruthy();
+    });
 });

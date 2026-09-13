@@ -1,3 +1,4 @@
+import { getStudentStatus, isStudentPackage } from './studentVerification';
 import Purchases, {
   CustomerInfo,
   PurchasesOffering,
@@ -545,6 +546,16 @@ export async function getCurrentOffering(): Promise<PurchasesOffering | null> {
         current: offerings.current,
       }));
     }
+    if (offering?.availablePackages.some(isStudentPackage)) {
+      const student = await getStudentStatus().catch(() => null);
+      if (!student?.eligible || !student.pricingEnabled) {
+        return { ...offering,
+          availablePackages: offering.availablePackages.filter(pkg => !isStudentPackage(pkg)),
+          monthly: isStudentPackage(offering.monthly) ? null : offering.monthly,
+          annual: isStudentPackage(offering.annual) ? null : offering.annual,
+        };
+      }
+    }
     return offering;
   } catch (e: any) {
     // Error code 23 = CONFIGURATION_ERROR — products not found in App Store Connect
@@ -572,6 +583,10 @@ export async function purchasePackage(pkg: PurchasesPackage): Promise<{
 }> {
   if (isExpoGo) return { success: false, isPro: false, error: 'Purchases not available in Expo Go' };
   try {
+    if (isStudentPackage(pkg)) {
+      const student = await getStudentStatus();
+      if (!student.eligible || !student.pricingEnabled) return { success: false, isPro: false, error: 'Student pricing requires current verification and an available student offer.' };
+    }
     const { customerInfo } = await Purchases.purchasePackage(pkg);
     const isPro = !!customerInfo.entitlements.active[ENTITLEMENT_ID];
     // The entitlement is already known from customerInfo. The Supabase

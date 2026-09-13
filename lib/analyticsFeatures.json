@@ -320,6 +320,10 @@
       "get_money"
     ],
     [
+      "/student-verification",
+      "pro_paywall"
+    ],
+    [
       "/onboarding",
       "onboarding"
     ],

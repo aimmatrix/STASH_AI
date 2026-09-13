@@ -51,7 +51,7 @@ function isAnnualPackage(pkg: PurchasesPackage): boolean {
 /** The price string to advertise, or null when the offering has no usable one. */
 function offerPriceString(offering: PurchasesOffering | null): string | null {
     const packages = offering?.availablePackages ?? [];
-    const pick = packages.find(isStudentPackage) ?? packages.find(isAnnualPackage) ?? null;
+    const pick = packages.find(pkg => isStudentPackage(pkg) && isAnnualPackage(pkg)) ?? packages.find(isAnnualPackage) ?? null;
     const priceString = pick?.product?.priceString;
     return typeof priceString === 'string' && priceString !== '' ? priceString : null;
 }
@@ -101,7 +101,7 @@ export function PlanProCard({ isPro, expiresAt = null, isTrial = false }: PlanPr
                     <Text style={styles.stripTitle}>Everything is free until 30 September</Text>
                     {price ? (
                         <Text style={p.meta} translate={false}>
-                            {tf("Then {price} a year at the student price. We'll remind you first.", { '{price}': price })}
+                            {tf("Annual plans from {price}. See plans for eligibility and renewal terms.", { '{price}': price })}
                         </Text>
                     ) : null}
                 </View>
@@ -155,16 +155,16 @@ export function PlanProCard({ isPro, expiresAt = null, isTrial = false }: PlanPr
 
             <View style={p.rowBaseline}>
                 <Text style={styles.price} translate={false}>{price}</Text>
-                <Text style={[p.label, styles.priceNote]}>a year at the student price · 7 days free</Text>
+                <Text style={[p.label, styles.priceNote]}>a year · see plans for offer terms</Text>
             </View>
 
             <Pressable
                 style={styles.secondary}
                 onPress={() => { openGlobalPaywall('weeklyPlan'); }}
                 accessibilityRole="button"
-                accessibilityLabel={t('Start free trial')}
+                accessibilityLabel={t('See plans')}
             >
-                <Text style={styles.secondaryText}>Start free trial</Text>
+                <Text style={styles.secondaryText}>See plans</Text>
             </Pressable>
         </View>
     );

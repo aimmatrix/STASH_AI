@@ -9,6 +9,9 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    // Username punctuation — 2026-09-13
+    "Only letters, numbers, underscores, and periods": "أحرف وأرقام وشرطات سفلية ونقاط فقط",
+    "Type a username (3–20 letters, numbers, underscores, or periods) and tap Continue.": "اكتب اسم مستخدم (3–20 حرفًا: أحرف وأرقام وشرطات سفلية أو نقاط) ثم اضغط متابعة.",
     // Private widgets (App & security) + widget reveal hint — 2026-09-12
     "Private widgets": "ودجات خاصة",
     "Show your safe to spend as •••• on Home and Lock Screen widgets. Tap the widget and confirm with Face ID to see it for 10 seconds — unlocking Stash shows it for 10 seconds too. Your next bill, streak and score stay visible.": "اعرض المتاح للإنفاق كـ •••• في ودجات الشاشة الرئيسية وشاشة القفل. اضغط على الودجة وأكّد بـ Face ID لرؤيته لمدة 10 ثوانٍ — وفتح Stash يعرضه أيضًا لمدة 10 ثوانٍ. تبقى فاتورتك التالية وسلسلتك ودرجتك ظاهرة.",
@@ -3118,6 +3121,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · خلال {days} يومًا",
   },
   "de": {
+    // Username punctuation — 2026-09-13
+    "Only letters, numbers, underscores, and periods": "Nur Buchstaben, Zahlen, Unterstriche und Punkte",
+    "Type a username (3–20 letters, numbers, underscores, or periods) and tap Continue.": "Gib einen Benutzernamen ein (3–20 Zeichen: Buchstaben, Zahlen, Unterstriche oder Punkte) und tippe auf Weiter.",
     // Private widgets (App & security) + widget reveal hint — 2026-09-12
     "Private widgets": "Private Widgets",
     "Show your safe to spend as •••• on Home and Lock Screen widgets. Tap the widget and confirm with Face ID to see it for 10 seconds — unlocking Stash shows it for 10 seconds too. Your next bill, streak and score stay visible.": "Zeigt dein sicher Ausgebbares auf Home- und Sperrbildschirm-Widgets als ••••. Tippe auf das Widget und bestätige mit Face ID, um es 10 Sekunden zu sehen — das Entsperren von Stash zeigt es ebenfalls 10 Sekunden. Nächste Rechnung, Serie und Score bleiben sichtbar.",
@@ -6232,6 +6238,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · in {days} Tagen",
   },
   "fr": {
+    // Username punctuation — 2026-09-13
+    "Only letters, numbers, underscores, and periods": "Uniquement des lettres, des chiffres, des traits de soulignement et des points",
+    "Type a username (3–20 letters, numbers, underscores, or periods) and tap Continue.": "Saisissez un nom d'utilisateur (3–20 caractères : lettres, chiffres, traits de soulignement ou points) puis appuyez sur Continuer.",
     // Private widgets (App & security) + widget reveal hint — 2026-09-12
     "Private widgets": "Widgets privés",
     "Show your safe to spend as •••• on Home and Lock Screen widgets. Tap the widget and confirm with Face ID to see it for 10 seconds — unlocking Stash shows it for 10 seconds too. Your next bill, streak and score stay visible.": "Affiche ta dépense sûre sous forme de •••• sur les widgets de l’écran d’accueil et de l’écran verrouillé. Touche le widget et confirme avec Face ID pour la voir 10 secondes — déverrouiller Stash l’affiche aussi 10 secondes. Ta prochaine facture, ta série et ton score restent visibles.",
@@ -9347,6 +9356,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · dans {days} jours",
   },
   "es": {
+    // Username punctuation — 2026-09-13
+    "Only letters, numbers, underscores, and periods": "Solo letras, números, guiones bajos y puntos",
+    "Type a username (3–20 letters, numbers, underscores, or periods) and tap Continue.": "Escribe un nombre de usuario (3–20 caracteres: letras, números, guiones bajos o puntos) y pulsa Continuar.",
     // Private widgets (App & security) + widget reveal hint — 2026-09-12
     "Private widgets": "Widgets privados",
     "Show your safe to spend as •••• on Home and Lock Screen widgets. Tap the widget and confirm with Face ID to see it for 10 seconds — unlocking Stash shows it for 10 seconds too. Your next bill, streak and score stay visible.": "Muestra lo que puedes gastar como •••• en los widgets de la pantalla de inicio y de bloqueo. Toca el widget y confirma con Face ID para verlo durante 10 segundos — desbloquear Stash también lo muestra 10 segundos. Tu próxima factura, tu racha y tu puntuación siguen visibles.",
@@ -12462,6 +12474,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · en {days} días",
   },
   "it": {
+    // Username punctuation — 2026-09-13
+    "Only letters, numbers, underscores, and periods": "Solo lettere, numeri, trattini bassi e punti",
+    "Type a username (3–20 letters, numbers, underscores, or periods) and tap Continue.": "Digita un nome utente (3–20 caratteri: lettere, numeri, trattini bassi o punti) e tocca Continua.",
     // Private widgets (App & security) + widget reveal hint — 2026-09-12
     "Private widgets": "Widget privati",
     "Show your safe to spend as •••• on Home and Lock Screen widgets. Tap the widget and confirm with Face ID to see it for 10 seconds — unlocking Stash shows it for 10 seconds too. Your next bill, streak and score stay visible.": "Mostra lo spendibile come •••• nei widget della schermata Home e di blocco. Tocca il widget e conferma con Face ID per vederlo per 10 secondi — anche sbloccare Stash lo mostra per 10 secondi. La prossima bolletta, la serie e il punteggio restano visibili.",
@@ -15576,6 +15591,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · tra {days} giorni",
   },
   "nl": {
+    // Username punctuation — 2026-09-13
+    "Only letters, numbers, underscores, and periods": "Alleen letters, cijfers, onderstrepingstekens en punten",
+    "Type a username (3–20 letters, numbers, underscores, or periods) and tap Continue.": "Typ een gebruikersnaam (3–20 tekens: letters, cijfers, underscores of punten) en tik op Doorgaan.",
     // Private widgets (App & security) + widget reveal hint — 2026-09-12
     "Private widgets": "Privéwidgets",
     "Show your safe to spend as •••• on Home and Lock Screen widgets. Tap the widget and confirm with Face ID to see it for 10 seconds — unlocking Stash shows it for 10 seconds too. Your next bill, streak and score stay visible.": "Toon je veilig te besteden bedrag als •••• op widgets op het beginscherm en het toegangsscherm. Tik op de widget en bevestig met Face ID om het 10 seconden te zien — Stash ontgrendelen toont het ook 10 seconden. Je volgende rekening, reeks en score blijven zichtbaar.",
@@ -18691,6 +18709,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "{weekday} · in {days} days": "{weekday} · over {days} dagen",
   },
   "tr": {
+    // Username punctuation — 2026-09-13
+    "Only letters, numbers, underscores, and periods": "Yalnızca harfler, rakamlar, alt çizgiler ve noktalar",
+    "Type a username (3–20 letters, numbers, underscores, or periods) and tap Continue.": "Bir kullanıcı adı yaz (3–20 karakter: harf, rakam, alt çizgi veya nokta) ve Devam'a dokun.",
     // Private widgets (App & security) + widget reveal hint — 2026-09-12
     "Private widgets": "Özel widget'lar",
     "Show your safe to spend as •••• on Home and Lock Screen widgets. Tap the widget and confirm with Face ID to see it for 10 seconds — unlocking Stash shows it for 10 seconds too. Your next bill, streak and score stay visible.": "Harcanabilir tutarını Ana Ekran ve Kilit Ekranı widget'larında •••• olarak göster. 10 saniye görmek için widget'a dokunup Face ID ile onayla — Stash'in kilidini açmak da 10 saniye gösterir. Sıradaki faturan, serin ve puanın görünür kalır.",

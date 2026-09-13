@@ -1,3 +1,5 @@
+import { router } from 'expo-router';
+import { getStudentStatus } from '../lib/studentVerification';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Check, X } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
@@ -51,7 +53,7 @@ type DefaultPackageKind = 'student' | 'annual' | 'monthly' | 'lifetime' | 'other
 function planFor(pkg: PurchasesPackage | null | undefined): ProPlan | undefined {
     if (!pkg) return undefined;
     if (isLifetimePackage(pkg)) return 'lifetime';
-    if (isStudentPackage(pkg)) return 'student_annual';
+    if (isStudentPackage(pkg)) return isAnnualPeriod(pkg) ? 'student_annual' : 'student_monthly';
     return isAnnualPeriod(pkg) ? 'annual' : 'monthly';
 }
 
@@ -134,7 +136,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
         const load = ++offeringLoadRef.current;
         setTrialEligible(new Set());
         setOfferingsError(false);
-        getCurrentOffering().then((offering) => {
+        Promise.all([getCurrentOffering(), getStudentStatus().catch(() => null)]).then(([offering, student]) => {
             if (load !== offeringLoadRef.current) return;
             if (!offering) {
                 setOfferingsError(true);
@@ -142,7 +144,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                 return;
             }
             armRef.current = offering.identifier;
-            const pkgs = offering.availablePackages;
+            const pkgs = offering.availablePackages.filter(p => !isStudentPackage(p) || student?.eligible === true && student.pricingEnabled === true);
             setPackages(pkgs);
             void eligibleTrialProducts(pkgs).then(eligible => {
                 if (load === offeringLoadRef.current) setTrialEligible(eligible);
@@ -284,7 +286,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
         if (!(lifetimePrice > 0) || !(monthlyPrice > 0)) return null;
         return Math.ceil(lifetimePrice / monthlyPrice);
     })();
-    const studentPkg = individualPackages.find(isStudentPackage) ?? null;
+    const studentPkg = individualPackages.find(p => isStudentPackage(p) && isAnnualPeriod(p)) ?? individualPackages.find(isStudentPackage) ?? null;
     const isStudentSelected = !!selectedPkg && isStudentPackage(selectedPkg);
     /** "≈ £2.50" — the student annual broken down per month. */
     const studentPerMonth = (() => {
@@ -328,13 +330,18 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
             // Subscribe on an individual card — a real charge at the wrong price.
             const pool = packages.length > 0
                 ? packages
-                : ((await getCurrentOffering())?.availablePackages ?? []);
+                : ((await getCurrentOffering())?.availablePackages ?? []).filter(p => !isStudentPackage(p));
             const activePkg = selectedPkg ?? pool.find(p => !isFamilyPackage(p)) ?? pool[0] ?? null;
             if (!activePkg) {
                 Alert.alert(
                     'Not Available Yet',
                     'Subscriptions are being set up and will be available soon. Please try again later.',
                 );
+                return;
+            }
+            if (isStudentPackage(activePkg) && !(await getStudentStatus()).eligible) {
+                Alert.alert('Student verification required', 'Verify your student email to use this discount.');
+                fetchOfferings();
                 return;
             }
             const result = await purchasePackage(activePkg);
@@ -545,7 +552,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                                                     {translateUiString('Pays for itself in {count} months').replace('{count}', String(lifetimePaybackMonths))}
                                                 </Text>
                                             )}
-                                            {isStudent && studentPerMonth && (
+                                            {isStudent && isAnnualPeriod(p) && studentPerMonth && (
                                                 <Text style={styles.planTrial}>
                                                     {translateUiString('≈ {price} / month').replace('{price}', studentPerMonth)}
                                                 </Text>
@@ -571,11 +578,17 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                             <Text style={styles.planNote}>{translateUiString('Pay once. Yours for good.')}</Text>
                         )}
 
+                        <Pressable accessibilityRole="button" onPress={() => {
+                            onClose();
+                            setTimeout(() => router.push('/student-verification'), PAYWALL_DISMISS_MS);
+                        }} style={{ paddingVertical: 14 }}>
+                            <Text style={{ color: '#10B981', textAlign: 'center' }}>Verify or renew your student discount</Text>
+                        </Pressable>
                         {/* ── Student eligibility note (only when a student product exists) ── */}
                         {!offeringsError && studentPkg && (
                             <View style={styles.cancelRow}>
                                 <Text style={styles.cancelText}>
-                                    {translateUiString('Student plan: for anyone currently in education. We trust you — no ID check.')}
+                                    {translateUiString('Student discount requires a verified student email. Reverify each September to qualify for future discounts.')}
                                 </Text>
                             </View>
                         )}

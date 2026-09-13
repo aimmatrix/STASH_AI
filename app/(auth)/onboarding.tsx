@@ -1,5 +1,7 @@
 import { useRouter } from 'expo-router';
-import React from 'react';
+import React, { useState } from 'react';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { StudentVerificationPanel } from '../../components/StudentVerificationPanel';
 import { StyleSheet, View } from 'react-native';
 import { PlanOnboardingFlow } from '../../components/onboarding/plan/PlanOnboardingFlow';
 import { useAuth } from '../../context/AuthContext';
@@ -8,6 +10,7 @@ import { markWhatsNewSeen } from '../../lib/whatsNew';
 
 const OnboardingScreen = () => {
     const router = useRouter();
+    const [verifyStudent, setVerifyStudent] = useState(false);
     const { setHasCompletedOnboarding } = useAuth();
 
     const handleComplete = () => {
@@ -38,7 +41,8 @@ const OnboardingScreen = () => {
 
     return (
         <View style={styles.container}>
-            <PlanOnboardingFlow onComplete={handleComplete} />
+            {verifyStudent ? <SafeAreaView style={{ flex: 1 }}><StudentVerificationPanel onContinue={handleComplete} /></SafeAreaView> :
+                <PlanOnboardingFlow onComplete={() => setVerifyStudent(true)} />}
         </View>
     );
 };

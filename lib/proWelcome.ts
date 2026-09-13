@@ -33,7 +33,7 @@ export type ProWelcomeTrigger = 'purchase' | 'backfill';
  * one-time Lifetime plan must never be congratulated with renewal or trial
  * wording. Absent on the backfill path, where nothing knows what was bought.
  */
-export type ProWelcomePlan = 'monthly' | 'annual' | 'student_annual' | 'lifetime';
+export type ProWelcomePlan = 'monthly' | 'annual' | 'student_annual' | 'student_monthly' | 'lifetime';
 
 export type ProWelcomePayload = {
     trigger: ProWelcomeTrigger;
