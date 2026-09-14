@@ -17,14 +17,21 @@ export const detectDefaultCurrency = () => {
         GM: 'GMD',
     };
 
-    // EU member states that use the Euro
-    const EU_CODES = new Set([
-        'DE', 'FR', 'IT', 'ES', 'NL', 'BE', 'AT', 'PT', 'IE',
-        'FI', 'GR', 'SK', 'SI', 'LU', 'MT', 'EE', 'LV', 'LT', 'CY',
+    // Everywhere the euro is legal tender, in three groups because they change
+    // for different reasons. Source: ECB "Our money", checked 2026-09-14.
+    const EURO_CODES = new Set([
+        // The 21 euro-area members. Croatia adopted the euro in 2023 and
+        // Bulgaria in 2026; both used to fall through to GBP.
+        'AT', 'BE', 'BG', 'HR', 'CY', 'EE', 'FI', 'FR', 'DE', 'GR', 'IE',
+        'IT', 'LV', 'LT', 'LU', 'MT', 'NL', 'PT', 'SK', 'SI', 'ES',
+        // Non-EU, by monetary agreement (AD/MC/SM/VA) or unilaterally (ME/XK).
+        'AD', 'MC', 'SM', 'VA', 'ME', 'XK',
+        // Territories that report their own region code but bank in euro.
+        'AX', 'GF', 'GP', 'MQ', 'RE', 'YT', 'PM', 'BL', 'MF',
     ]);
 
     const code: CurrencyCode = regionCode
-        ? (MAP[regionCode] ?? (EU_CODES.has(regionCode) ? 'EUR' : 'GBP'))
+        ? (MAP[regionCode] ?? (EURO_CODES.has(regionCode) ? 'EUR' : 'GBP'))
         : 'GBP';
 
     return SUPPORTED_CURRENCIES[code];
