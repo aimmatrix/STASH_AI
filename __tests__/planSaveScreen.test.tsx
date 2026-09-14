@@ -1,7 +1,10 @@
 import React from 'react';
+import { Text } from 'react-native';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import { readFileSync } from 'fs';
 import { join } from 'path';
+
+import { SavePlanScreen, type SavePlanScreenProps } from '../components/onboarding/plan/screens/SavePlanScreen';
 
 const mockPending = jest.fn(async () => null as string | null);
 const mockCapture = jest.fn();
@@ -12,8 +15,6 @@ jest.mock('../lib/supabase', () => ({ supabase: { auth: { resend: (...args: unkn
 jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ signUp: jest.fn(), signInWithApple: mockSocial, signInWithGoogle: mockSocial }) }));
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 jest.mock('expo-apple-authentication', () => ({ AppleAuthenticationButton: () => null, AppleAuthenticationButtonType: { CONTINUE: 'CONTINUE' }, AppleAuthenticationButtonStyle: { WHITE: 'WHITE' } }));
-
-import { SavePlanScreen, type SavePlanScreenProps } from '../components/onboarding/plan/screens/SavePlanScreen';
 const props = (): SavePlanScreenProps => ({
     weeklyLabel: '£130', endShort: '5 October', signedIn: false, signedInEmail: null,
     awaitingConfirm: false, onAwaitingConfirmChange: jest.fn(), signupEmail: 'student@example.com',
@@ -62,13 +63,55 @@ test('a rejected Google request is caught and retries Google', async () => {
     await waitFor(() => expect(mockSocial).toHaveBeenCalledTimes(2));
 });
 
-test('invalid typed invite code prevents signup without losing the plan', async () => {
-    const ui = render(<SavePlanScreen {...props()} />);
-    fireEvent.press(ui.getByText('Have an invite code?'));
-    fireEvent.changeText(ui.getByLabelText('Invite code (optional)'), 'bad!');
+test('a code too short to be either kind stops signup without losing the plan', async () => {
+    const ui = render(<SavePlanScreen {...props()} code="AB" />);
     fireEvent.press(ui.getByText('Continue with Google'));
-    await waitFor(() => expect(ui.getByText('Check your invite code, or leave it blank to continue.')).toBeTruthy());
+    await waitFor(() => expect(ui.getByText(/Codes are at least 4 characters/)).toBeTruthy());
     expect(mockSocial).not.toHaveBeenCalled();
+});
+
+test('the code field is one collapsed row until it is opened', () => {
+    const ui = render(<SavePlanScreen {...props()} />);
+    // Both asks used to be on screen at once; now neither is until asked for.
+    expect(ui.queryByLabelText('Your code')).toBeNull();
+    expect(ui.queryByText('Have an invite code?')).toBeNull();
+
+    fireEvent.press(ui.getByLabelText('Have a code?'));
+    expect(ui.getByLabelText('Your code')).toBeTruthy();
+});
+
+test('an invite-shaped code is kept as a referral and released by the creator gate', async () => {
+    mockSocial.mockResolvedValue({ error: null });
+    // getPendingReferralCode: nothing stored yet, then the code we captured.
+    mockPending.mockResolvedValueOnce(null).mockResolvedValue('BRIGHT42');
+    const onChangeCode = jest.fn();
+    const ui = render(<SavePlanScreen {...props()} code="BRIGHT42" onChangeCode={onChangeCode} />);
+
+    fireEvent.press(ui.getByText('Continue with Google'));
+    await waitFor(() => expect(mockCapture).toHaveBeenCalledWith('BRIGHT42', 'typed'));
+    // Cleared, so a student who typed a friend's code never meets a creator gate.
+    await waitFor(() => expect(onChangeCode).toHaveBeenCalledWith(''));
+});
+
+test('a creator-shaped code is left for the creator card to verify', async () => {
+    mockSocial.mockResolvedValue({ error: null });
+    // The referral store refuses it (wrong alphabet), so nothing comes back.
+    mockPending.mockResolvedValue(null);
+    const onChangeCode = jest.fn();
+    const ui = render(<SavePlanScreen {...props()} code="CREATOR01" onChangeCode={onChangeCode} />);
+
+    fireEvent.press(ui.getByText('Continue with Google'));
+    await waitFor(() => expect(mockSocial).toHaveBeenCalled());
+    expect(onChangeCode).not.toHaveBeenCalledWith('');
+});
+
+test('the signed-in creator card is not rendered before there is an account', () => {
+    const card = <Text testID="creator-card">creator</Text>;
+    const out = render(<SavePlanScreen {...props()} creatorOffer={card} />);
+    expect(out.queryByTestId('creator-card')).toBeNull();
+
+    const inAccount = render(<SavePlanScreen {...props()} signedIn creatorOffer={card} />);
+    expect(inAccount.getByTestId('creator-card')).toBeTruthy();
 });
 
 test('a save blocked by the creator gate is visible, not a dead button', () => {

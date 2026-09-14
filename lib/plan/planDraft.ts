@@ -18,13 +18,18 @@ import { targetEndDate } from './planMath';
 
 /**
  * Mirrors `clampCreatorCode` in lib/creatorPromo. Deliberately duplicated: that
- * module pulls in the RevenueCat SDK and Supabase, and draft storage must stay a
- * plain AsyncStorage concern. Upper-case BEFORE clamping — `'ß'.toUpperCase()`
- * is two characters, so 32 typed characters can otherwise become 64.
+ * module pulls in the RevenueCat SDK and Supabase, and draft storage — and the
+ * save screen's code field — must stay free of both. Upper-case BEFORE clamping
+ * — `'ß'.toUpperCase()` is two characters, so 32 typed characters can otherwise
+ * become 64.
  */
+export function clampCodeInput(raw: string): string {
+    return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 32);
+}
+
 function safeCreatorCode(value: unknown): string | undefined {
     if (typeof value !== 'string') return undefined;
-    return value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 32);
+    return clampCodeInput(value);
 }
 
 export function emptyDraft(defaults: {

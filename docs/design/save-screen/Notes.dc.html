@@ -1,0 +1,118 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@500;700&amp;display=swap">
+  <style>
+  body { margin: 0; background: #0b1220; }
+  a { color: #34d399; } a:hover { color: #10b981; }
+  * { box-sizing: border-box; }
+  .screen { width: 390px; height: 844px; background: #0b1220; color: #f2f0ea; font-family: Inter, -apple-system, 'Helvetica Neue', Arial, sans-serif; display: flex; flex-direction: column; overflow: hidden; -webkit-font-smoothing: antialiased; }
+  .safe { height: 20px; flex: 0 0 20px; }
+  .header { height: 44px; flex: 0 0 44px; padding: 0 24px; display: flex; align-items: center; justify-content: space-between; }
+  .content { flex: 1 1 auto; min-height: 0; padding: 20px 24px 16px; display: flex; flex-direction: column; gap: 24px; overflow: hidden; }
+  .footer { flex: 0 0 auto; padding: 12px 24px 34px; display: flex; flex-direction: column; gap: 6px; }
+  .h1 { font-size: 30px; line-height: 36px; font-weight: 700; letter-spacing: -0.5px; color: #f2f0ea; margin: 0; }
+  .h1Large { font-size: 34px; line-height: 40px; font-weight: 700; letter-spacing: -0.5px; color: #f2f0ea; margin: 0; }
+  .body16 { font-size: 15px; line-height: 22px; font-weight: 400; color: #8493a8; margin: 0; }
+  .bodyStrong { font-size: 15px; line-height: 22px; font-weight: 600; color: #f2f0ea; margin: 0; }
+  .label { font-size: 13px; line-height: 18px; font-weight: 500; color: #8493a8; margin: 0; }
+  .labelPrimary { font-size: 13px; line-height: 18px; font-weight: 500; color: #f2f0ea; margin: 0; }
+  .labelMuted { font-size: 13px; line-height: 18px; font-weight: 500; color: #7c8aa0; margin: 0; }
+  .labelAccent { font-size: 13px; line-height: 18px; font-weight: 600; color: #34d399; margin: 0; }
+  .labelAmber { font-size: 13px; line-height: 18px; font-weight: 500; color: #fbbf24; margin: 0; }
+  .meta { font-size: 11px; line-height: 16px; font-weight: 500; color: #7c8aa0; margin: 0; }
+  .mono { font-family: 'JetBrains Mono', ui-monospace, Menlo, monospace; font-weight: 700; color: #f5f3ee; }
+  .stack10 { display: flex; flex-direction: column; gap: 10px; }
+  .stack14 { display: flex; flex-direction: column; gap: 14px; }
+  .stack6 { display: flex; flex-direction: column; gap: 6px; }
+  .rowBetween { display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; }
+  .card { background: #121b2c; border: 1px solid rgba(148,163,184,0.10); border-radius: 20px; }
+  .panel { background: #101b2a; border: 1px solid rgba(16,185,129,0.16); border-radius: 20px; }
+  .btn { height: 52px; width: 100%; border-radius: 14px; border: 1px solid transparent; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 16px; line-height: 22px; font-weight: 600; }
+  .btnPrimary { background: #10b981; color: #04140e; }
+  .btnSecondary { background: rgba(16,185,129,0.07); border-color: rgba(16,185,129,0.20); color: #34d399; }
+  .btnGrey { background: rgba(148,163,184,0.07); border-color: rgba(148,163,184,0.10); color: #f2f0ea; }
+  .btnQuiet { background: transparent; height: 44px; color: #8493a8; font-weight: 500; }
+  .btnOff { opacity: 0.45; }
+  .iconBtn { width: 44px; height: 44px; border-radius: 22px; background: rgba(148,163,184,0.07); display: flex; align-items: center; justify-content: center; }
+  .progress { display: flex; align-items: center; gap: 10px; }
+  .bars { display: flex; gap: 4px; }
+  .bar { width: 18px; height: 3px; border-radius: 2px; background: rgba(148,163,184,0.18); overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 100%; background: #10b981; transform-origin: left; animation: fill 420ms cubic-bezier(.2,.8,.2,1) both; }
+  .field { height: 52px; border-radius: 14px; padding: 0 16px; background: #121b2c; border: 1px solid rgba(148,163,184,0.10); display: flex; align-items: center; gap: 10px; color: #f5f3ee; }
+  .fieldMoney { height: 64px; padding: 0 18px; }
+  .fieldFocus { border-color: rgba(16,185,129,0.6); animation: glow 1800ms ease-in-out infinite; }
+  .chipRow { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { height: 40px; padding: 0 14px; border-radius: 14px; background: rgba(148,163,184,0.07); border: 1px solid rgba(148,163,184,0.10); display: flex; align-items: center; gap: 6px; font-size: 13px; line-height: 18px; font-weight: 500; color: #f2f0ea; }
+  .chipOn { background: rgba(16,185,129,0.12); border-color: rgba(16,185,129,0.35); color: #34d399; animation: pop 260ms cubic-bezier(.2,.8,.2,1) 1; }
+  .list { padding: 4px 16px; }
+  .row { display: flex; align-items: center; gap: 12px; padding: 14px 0; border-top: 1px solid rgba(148,163,184,0.09); }
+  .rowFirst { border-top: 0; }
+  .rowFill { flex: 1 1 auto; min-width: 0; }
+  .pill { height: 24px; padding: 0 10px; border-radius: 12px; display: inline-flex; align-items: center; font-size: 12px; line-height: 16px; font-weight: 600; letter-spacing: 0.3px; align-self: flex-start; }
+  .pillGreen { background: rgba(16,185,129,0.12); color: #34d399; }
+  .pillAmber { background: rgba(245,158,11,0.12); border: 1px solid rgba(245,158,11,0.30); color: #fbbf24; }
+  .caret { display: inline-block; width: 2px; height: 30px; background: #34d399; margin-left: 2px; animation: blink 1s steps(1) infinite; vertical-align: middle; }
+  /* timeline */
+  .tl { display: flex; flex-direction: column; gap: 8px; }
+  .tlRail { position: relative; height: 4px; border-radius: 2px; background: rgba(148,163,184,0.12); overflow: visible; }
+  .tlFill { position: absolute; left: 0; top: 0; height: 100%; width: 100%; border-radius: 2px; background: rgba(16,185,129,0.35); transform-origin: left; animation: fill 700ms cubic-bezier(.2,.8,.2,1) 300ms both; }
+  .tlToday { position: absolute; left: 0; top: -4px; width: 12px; height: 12px; border-radius: 6px; background: #10b981; }
+  .tlEnd { position: absolute; right: 0; top: -4px; width: 12px; height: 12px; border-radius: 6px; background: #121b2c; border: 2px solid rgba(148,163,184,0.35); }
+  .tick { position: absolute; top: -3px; width: 2px; height: 10px; border-radius: 1px; background: #f59e0b; animation: tick 240ms ease-out both; }
+  /* motion */
+  .rise { animation: rise 240ms ease-out both; }
+  .d1 { animation-delay: 60ms; } .d2 { animation-delay: 120ms; } .d3 { animation-delay: 180ms; } .d4 { animation-delay: 240ms; } .d5 { animation-delay: 300ms; } .d6 { animation-delay: 360ms; } .d7 { animation-delay: 420ms; }
+  @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+  @keyframes fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+  @keyframes pop { 0% { transform: scale(1); } 50% { transform: scale(1.04); } 100% { transform: scale(1); } }
+  @keyframes blink { 50% { opacity: 0; } }
+  @keyframes glow { 0%,100% { border-color: rgba(16,185,129,0.45); } 50% { border-color: rgba(16,185,129,0.85); } }
+  @keyframes tick { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+  @media (prefers-reduced-motion: reduce) { .rise, .bar i, .tlFill, .tick { animation: none; opacity: 1; transform: none; } .chipOn, .fieldFocus { animation: none; } }
+
+  .authField { height: 52px; border-radius: 14px; padding: 0 14px; background: #121b2c; border: 1px solid rgba(148,163,184,0.10); display: flex; align-items: center; gap: 10px; font-size: 15px; color: #7c8aa0; }
+  .social { height: 48px; width: 100%; border-radius: 14px; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 16px; font-weight: 600; }
+  .socialApple { background: #f5f3ee; color: #0b1220; }
+  .socialGrey { background: rgba(148,163,184,0.07); border: 1px solid rgba(148,163,184,0.10); color: #f2f0ea; }
+  .drawer { display: flex; flex-direction: column; gap: 14px; }
+  .linkRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 44px; }
+  .strike { color: #7c8aa0; }
+  .before { border-color: rgba(239,68,68,0.30); }
+  .after { border-color: rgba(16,185,129,0.30); }
+</style>
+</helmet>
+
+<div style="width: 620px; min-height: 900px; background: #0b1220; color: #f2f0ea; font-family: Inter, -apple-system, 'Helvetica Neue', Arial, sans-serif; padding: 32px; display: flex; flex-direction: column; gap: 22px; -webkit-font-smoothing: antialiased;">
+  <div class="stack10">
+    <h1 class="h1">What changed, and what it costs</h1>
+    <p class="body16">The screen had one job — make an account so the plan survives — and four things competing for it.</p>
+  </div>
+  <div class="stack10">
+    <p class="bodyStrong">Changes</p>
+    <div class="card list">
+      <div class="row rowFirst" style="align-items: flex-start;"><p class="labelAccent" style="width: 168px; flex: 0 0 168px; padding-top: 2px;">Two code asks became one</p><p class="label rowFill" style="color: #f2f0ea; font-weight: 400;">The screen asked "Have a creator code?" in a 5-part panel AND "Have an invite code?" as a link, 40px apart. One row now opens a drawer holding both. Neither code does anything until the account exists, so neither earns space before it.</p></div><div class="row " style="align-items: flex-start;"><p class="labelAccent" style="width: 168px; flex: 0 0 168px; padding-top: 2px;">Four paragraphs became one</p><p class="label rowFill" style="color: #f2f0ea; font-weight: 400;">The creator panel carried an offer pitch, an eligibility disclaimer, a "does not start a subscription" line and a "we'll keep this code" line. The drawer states the offer and the store check in one sentence each; the rest belongs on the screen where redemption actually happens, after sign-up.</p></div><div class="row " style="align-items: flex-start;"><p class="labelAccent" style="width: 168px; flex: 0 0 168px; padding-top: 2px;">Sign-in is above the fold</p><p class="label rowFill" style="color: #f2f0ea; font-weight: 400;">The panel pushed all three buttons past the bottom of a 390×844 screen. The one thing 100% of people are here to do now sits directly under the headline.</p></div><div class="row " style="align-items: flex-start;"><p class="labelAccent" style="width: 168px; flex: 0 0 168px; padding-top: 2px;">The age line moved to the footer</p><p class="label rowFill" style="color: #f2f0ea; font-weight: 400;">"I'm under 13" sat between the buttons and the email form as a full-width quiet button, reading like a fourth sign-in option. It is a footer link beside "Log in" now, and still opens the same blocking card.</p></div>
+    </div>
+  </div>
+  <div class="stack10">
+    <p class="bodyStrong">How one field holds two kinds of code</p>
+    <div class="card list">
+      <div class="row rowFirst" style="align-items: flex-start;"><p class="labelAccent" style="width: 120px; flex: 0 0 120px; padding-top: 2px;">One field, two kinds of code</p><p class="label rowFill" style="color: #f2f0ea; font-weight: 400;">Nothing can verify either code before an account exists, so the typed string is tried both ways after sign-up: the referral store takes it only if it matches the invite alphabet (6-16 chars, no 0/1/I/L/O), and whatever is left reaches the creator card, where the store is the only thing that can check it.</p></div><div class="row " style="align-items: flex-start;"><p class="labelAccent" style="width: 120px; flex: 0 0 120px; padding-top: 2px;">Invite codes stay clear of the offer gate</p><p class="label rowFill" style="color: #f2f0ea; font-weight: 400;">A code the referral store claims is cleared from the creator field, so someone who typed a friend's invite never meets a creator offer gate they never asked for.</p></div><div class="row " style="align-items: flex-start;"><p class="labelAccent" style="width: 120px; flex: 0 0 120px; padding-top: 2px;">The one real risk</p><p class="label rowFill" style="color: #f2f0ea; font-weight: 400;">A creator code that happens to fit the invite alphabet would be routed to referrals and never reach the store. Today's codes do not (JSMCC is 5 characters; CREATOR01 carries 0 and 1), but a future code like BRIGHT42 would. Worth checking against the real creator code list before more are issued.</p></div>
+    </div>
+  </div>
+  <div class="stack10">
+    <p class="bodyStrong">Left alone on purpose</p>
+    <p class="label">The signed-in creator card — the version with Check creator code, the live renewal terms and Start your free month — is untouched. All of that only renders once there is an account, and it is the part the store rules care about. Only the signed-out version, which does nothing but hold a string, is redesigned here.</p>
+    <p class="label">Wording of the eligibility and renewal sentences is shortened, not reinterpreted. Worth a second read before it ships, since store promo copy is the kind of thing review looks at.</p>
+  </div>
+</div>
+</x-dc>
+
+</body>
+</html>

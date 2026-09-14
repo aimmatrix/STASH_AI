@@ -1,0 +1,57 @@
+{
+  "artboards": [
+    {
+      "file": "Main.dc.html",
+      "title": "Shipped · one code row, closed",
+      "x": 0,
+      "y": 0,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "CodesOpen.dc.html",
+      "title": "Shipped · code drawer open",
+      "x": 470,
+      "y": 0,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "UnderAge.dc.html",
+      "title": "Under 13",
+      "x": 940,
+      "y": 0,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "Current.dc.html",
+      "title": "Before (clipped, as it was)",
+      "x": 0,
+      "y": 1014,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "file": "Notes.dc.html",
+      "title": "What changed, and what it costs",
+      "x": 470,
+      "y": 1014,
+      "w": 620,
+      "h": 1000,
+      "print": "flow"
+    }
+  ],
+  "annotations": [
+    {
+      "id": "brief",
+      "x": 0,
+      "y": -160,
+      "w": 440,
+      "text": "Save screen — the one the flow ends on. BUILT.\nTop row: the shipped screen, its open drawer, and the under-13 state.\nBottom row: what it replaced, beside the changes and what they cost.\nThe two alternate directions were dropped once Direction C was picked."
+    }
+  ],
+  "launch": {
+    "view": "canvas"
+  }
+}

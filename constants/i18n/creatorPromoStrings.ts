@@ -43,6 +43,12 @@ export const CREATOR_PROMO_UI_STRINGS = [
   'The renewal price changed since you last checked. The updated terms are shown above — review them, then start your free month.',
   'A creator offer is already linked to this account, so the code you entered was not applied. Only one creator offer can be used per account.',
   'Already finished in your store? You can continue now. Your offer confirms in the background and will show under Creator offer in your profile.',
+  // SavePlanScreen — the one merged code field shown before there is an account
+  'Have a code?',
+  'From a friend, or a creator',
+  'Your code',
+  "A friend's invite code, or a creator code for a free month of Pro. We'll work out which it is and keep it with your plan while you create your account.",
+  'Codes are at least 4 characters. Check it, or leave it blank to continue.',
   // app/profile/creator-offer.tsx + Profile row + SavePlanScreen footer
   'Your creator offer',
   'Enter a creator code, finish a redemption, or check when your free access ends.',
@@ -50,6 +56,10 @@ export const CREATOR_PROMO_UI_STRINGS = [
   'Redeem or skip your creator offer',
   'Your plan isn\'t saved yet. Finish your creator code above, or choose "Continue without this offer".',
   // lib/creatorPromo.ts statuses and errors
+  "This account is not eligible for another free creator offer. Contact support if you think this is a mistake.",
+  "Verify your email before redeeming a creator offer.",
+  "We could not check trial eligibility. Please try again later.",
+
   'Update Stash to review this subscription offer.',
   'Check the code from your creator and try again.',
   'This creator code is not active right now.',
@@ -97,6 +107,20 @@ export const CREATOR_PROMO_UI_STRINGS = [
 
 export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   ar: {
+    'Have a code?':
+      'هل لديك رمز؟',
+    'From a friend, or a creator':
+      'من صديق أو من منشئ محتوى',
+    'Your code':
+      'الرمز الخاص بك',
+    "A friend's invite code, or a creator code for a free month of Pro. We'll work out which it is and keep it with your plan while you create your account.":
+      'رمز دعوة من صديق، أو رمز منشئ محتوى للحصول على شهر مجاني من Pro. سنحدد نوعه ونحتفظ به مع خطتك أثناء إنشاء حسابك.',
+    'Codes are at least 4 characters. Check it, or leave it blank to continue.':
+      'يتكوّن الرمز من 4 أحرف على الأقل. تحقق منه، أو اتركه فارغًا للمتابعة.',
+    "This account is not eligible for another free creator offer. Contact support if you think this is a mistake.": "هذا الحساب غير مؤهل لعرض مجاني آخر من منشئ محتوى. تواصل مع الدعم إذا كنت تعتقد أن هذا خطأ.",
+    "Verify your email before redeeming a creator offer.": "تحقق من بريدك الإلكتروني قبل استخدام عرض منشئ المحتوى.",
+    "We could not check trial eligibility. Please try again later.": "تعذر التحقق من أهلية الفترة التجريبية. يرجى المحاولة لاحقًا.",
+
     'Your creator offer has ended': 'انتهى عرض منشئ المحتوى الخاص بك',
     'Your creator offer is confirmed': 'تم تأكيد عرض منشئ المحتوى الخاص بك',
     'Have a creator code?': 'هل لديك رمز منشئ محتوى؟',
@@ -206,6 +230,20 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     year: 'سنة',
   },
   de: {
+    'Have a code?':
+      'Hast du einen Code?',
+    'From a friend, or a creator':
+      'Von einer Freundin, einem Freund oder einem Creator',
+    'Your code':
+      'Dein Code',
+    "A friend's invite code, or a creator code for a free month of Pro. We'll work out which it is and keep it with your plan while you create your account.":
+      'Ein Einladungscode von Freunden oder ein Creator-Code für 1 Gratismonat Pro. Wir erkennen, welcher es ist, und behalten ihn bei deinem Plan, während du dein Konto erstellst.',
+    'Codes are at least 4 characters. Check it, or leave it blank to continue.':
+      'Codes haben mindestens 4 Zeichen. Prüfe ihn, oder lass das Feld leer, um fortzufahren.',
+    "This account is not eligible for another free creator offer. Contact support if you think this is a mistake.": "Dieses Konto ist nicht für ein weiteres kostenloses Creator-Angebot berechtigt. Wende dich an den Support, wenn du dies für einen Fehler hältst.",
+    "Verify your email before redeeming a creator offer.": "Bestätige deine E-Mail-Adresse, bevor du ein Creator-Angebot einlöst.",
+    "We could not check trial eligibility. Please try again later.": "Die Berechtigung für den Testzeitraum konnte nicht geprüft werden. Bitte versuche es später erneut.",
+
     'Your creator offer has ended': 'Dein Creator-Angebot ist abgelaufen',
     'Your creator offer is confirmed': 'Dein Creator-Angebot ist bestätigt',
     'Have a creator code?': 'Hast du einen Creator-Code?',
@@ -313,6 +351,20 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     year: 'Jahr',
   },
   fr: {
+    'Have a code?':
+      'Tu as un code ?',
+    'From a friend, or a creator':
+      'D’un ami ou d’un créateur',
+    'Your code':
+      'Ton code',
+    "A friend's invite code, or a creator code for a free month of Pro. We'll work out which it is and keep it with your plan while you create your account.":
+      'Un code d’invitation d’un ami, ou un code créateur pour 1 mois de Pro offert. Nous déterminons lequel c’est et le conservons avec ton plan pendant la création de ton compte.',
+    'Codes are at least 4 characters. Check it, or leave it blank to continue.':
+      'Les codes font au moins 4 caractères. Vérifie-le, ou laisse le champ vide pour continuer.',
+    "This account is not eligible for another free creator offer. Contact support if you think this is a mistake.": "Ce compte ne peut pas bénéficier d’une autre offre créateur gratuite. Contactez l’assistance si vous pensez qu’il s’agit d’une erreur.",
+    "Verify your email before redeeming a creator offer.": "Vérifiez votre adresse e-mail avant d’utiliser une offre créateur.",
+    "We could not check trial eligibility. Please try again later.": "Nous n’avons pas pu vérifier votre éligibilité à l’essai. Réessayez plus tard.",
+
     'Your creator offer has ended': 'Votre offre créateur a expiré',
     'Your creator offer is confirmed': 'Votre offre créateur est confirmée',
     'Have a creator code?': 'Vous avez un code créateur ?',
@@ -419,6 +471,20 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     year: 'an',
   },
   es: {
+    'Have a code?':
+      '¿Tienes un código?',
+    'From a friend, or a creator':
+      'De una amistad o de un creador',
+    'Your code':
+      'Tu código',
+    "A friend's invite code, or a creator code for a free month of Pro. We'll work out which it is and keep it with your plan while you create your account.":
+      'Un código de invitación de una amistad, o un código de creador para 1 mes de Pro gratis. Averiguamos cuál es y lo guardamos con tu plan mientras creas tu cuenta.',
+    'Codes are at least 4 characters. Check it, or leave it blank to continue.':
+      'Los códigos tienen al menos 4 caracteres. Revísalo, o déjalo en blanco para continuar.',
+    "This account is not eligible for another free creator offer. Contact support if you think this is a mistake.": "Esta cuenta no puede recibir otra oferta gratuita de creador. Contacta con soporte si crees que es un error.",
+    "Verify your email before redeeming a creator offer.": "Verifica tu correo electrónico antes de canjear una oferta de creador.",
+    "We could not check trial eligibility. Please try again later.": "No pudimos comprobar si puedes acceder a la prueba. Inténtalo de nuevo más tarde.",
+
     'Your creator offer has ended': 'Tu oferta de creador ha finalizado',
     'Your creator offer is confirmed': 'Tu oferta de creador está confirmada',
     'Have a creator code?': '¿Tienes un código de creador?',
@@ -524,6 +590,20 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     year: 'año',
   },
   it: {
+    'Have a code?':
+      'Hai un codice?',
+    'From a friend, or a creator':
+      'Da un amico o da un creator',
+    'Your code':
+      'Il tuo codice',
+    "A friend's invite code, or a creator code for a free month of Pro. We'll work out which it is and keep it with your plan while you create your account.":
+      'Un codice invito di un amico, o un codice creator per 1 mese di Pro gratis. Capiamo noi quale sia e lo conserviamo con il tuo piano mentre crei il tuo account.',
+    'Codes are at least 4 characters. Check it, or leave it blank to continue.':
+      'I codici hanno almeno 4 caratteri. Controllalo, oppure lascialo vuoto per continuare.',
+    "This account is not eligible for another free creator offer. Contact support if you think this is a mistake.": "Questo account non può ricevere un’altra offerta gratuita di un creator. Contatta l’assistenza se pensi che sia un errore.",
+    "Verify your email before redeeming a creator offer.": "Verifica il tuo indirizzo email prima di riscattare un’offerta creator.",
+    "We could not check trial eligibility. Please try again later.": "Non è stato possibile verificare l’idoneità alla prova. Riprova più tardi.",
+
     'Your creator offer has ended': 'La tua offerta creator è terminata',
     'Your creator offer is confirmed': 'La tua offerta creator è confermata',
     'Have a creator code?': 'Hai un codice creator?',
@@ -629,6 +709,20 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     year: 'anno',
   },
   nl: {
+    'Have a code?':
+      'Heb je een code?',
+    'From a friend, or a creator':
+      'Van een vriend of van een creator',
+    'Your code':
+      'Jouw code',
+    "A friend's invite code, or a creator code for a free month of Pro. We'll work out which it is and keep it with your plan while you create your account.":
+      'Een uitnodigingscode van een vriend, of een creator-code voor 1 gratis maand Pro. Wij zoeken uit welke het is en bewaren hem bij je plan terwijl je je account aanmaakt.',
+    'Codes are at least 4 characters. Check it, or leave it blank to continue.':
+      'Codes bestaan uit minstens 4 tekens. Controleer hem, of laat het veld leeg om door te gaan.',
+    "This account is not eligible for another free creator offer. Contact support if you think this is a mistake.": "Dit account komt niet in aanmerking voor nog een gratis creatoraanbieding. Neem contact op met support als je denkt dat dit een fout is.",
+    "Verify your email before redeeming a creator offer.": "Verifieer je e-mailadres voordat je een creatoraanbieding gebruikt.",
+    "We could not check trial eligibility. Please try again later.": "We konden niet controleren of je in aanmerking komt voor de proefperiode. Probeer het later opnieuw.",
+
     'Your creator offer has ended': 'Je creator-aanbieding is verlopen',
     'Your creator offer is confirmed': 'Je creator-aanbieding is bevestigd',
     'Have a creator code?': 'Heb je een creator-code?',
@@ -736,6 +830,20 @@ export const CREATOR_PROMO_TRANSLATIONS: Partial<Record<LanguageCode, Record<str
     year: 'jaar',
   },
   tr: {
+    'Have a code?':
+      'Kodun var mı?',
+    'From a friend, or a creator':
+      'Bir arkadaştan ya da bir içerik üreticisinden',
+    'Your code':
+      'Kodun',
+    "A friend's invite code, or a creator code for a free month of Pro. We'll work out which it is and keep it with your plan while you create your account.":
+      'Bir arkadaşının davet kodu ya da 1 ay ücretsiz Pro için içerik üreticisi kodu. Hangisi olduğunu biz anlarız ve hesabını oluştururken planınla birlikte saklarız.',
+    'Codes are at least 4 characters. Check it, or leave it blank to continue.':
+      'Kodlar en az 4 karakterdir. Kontrol et ya da devam etmek için boş bırak.',
+    "This account is not eligible for another free creator offer. Contact support if you think this is a mistake.": "Bu hesap başka bir ücretsiz içerik üreticisi teklifinden yararlanamaz. Bunun bir hata olduğunu düşünüyorsan destekle iletişime geç.",
+    "Verify your email before redeeming a creator offer.": "İçerik üreticisi teklifini kullanmadan önce e-posta adresini doğrula.",
+    "We could not check trial eligibility. Please try again later.": "Deneme uygunluğunu kontrol edemedik. Lütfen daha sonra tekrar dene.",
+
     'Your creator offer has ended': 'Yaratıcı teklifin sona erdi',
     'Your creator offer is confirmed': 'Yaratıcı teklifin onaylandı',
     'Have a creator code?': 'Bir yaratıcı kodun var mı?',

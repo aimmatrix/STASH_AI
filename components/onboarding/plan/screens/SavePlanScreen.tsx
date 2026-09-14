@@ -15,19 +15,28 @@
 // Both must be set before ANY method — Apple included — is enabled. "No" shows
 // the ineligible card and leaves the estimate one screen back.
 //
+// Codes: ONE field, labelled "Have a code?", collapsed until tapped. There were
+// two asks here — a five-part creator panel and a separate invite-code link —
+// for two strings that behave identically while signed out: neither can be
+// verified without an account, so both are just held with the plan. See
+// captureCode for how the typed string is routed once there is one.
+//
 // One subtlety: the statement scan may have established an ANONYMOUS Supabase
 // session before we got here. Signing up on top of it would attach the plan to
 // the wrong identity, so `onBeforeAuth` signs it out first. The draft lives on
 // the device, so nothing is lost by doing so.
 
+import { ChevronDown, ChevronUp, Gift, Lock, Mail } from 'lucide-react-native';
 import React, { useState } from 'react';
 import { KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { text as textToken } from '../../../../constants/designTokens';
+import { accent, text as textToken } from '../../../../constants/designTokens';
 import { LEGAL_URLS } from '../../../../constants/Legal';
 import { useAuth } from '../../../../context/AuthContext';
 import { friendlySignUpError, isValidEmail, isValidPassword } from '../../../../lib/authValidation';
+import { clampCodeInput } from '../../../../lib/plan/planDraft';
 import { supabase } from '../../../../lib/supabase';
+import { Pressable } from '../../../Pressable';
 import { Text } from '../../../Text';
 import {
     AuthDivider,
@@ -43,8 +52,6 @@ import { tf } from '../ui/format';
 import { planStyles as p } from '../ui/planStyles';
 
 import { capturePendingReferralCode, getPendingReferralCode } from '../../../../lib/referral';
-
-import { Lock, Mail } from 'lucide-react-native';
 
 export interface SavePlanScreenProps {
     /** "£95" — already formatted and bidi-isolated. */
@@ -65,6 +72,10 @@ export interface SavePlanScreenProps {
     onSignupEmailChange: (email: string) => void;
     /** The flow is calling savePlan right now. */
     saving: boolean;
+    /** The one code field's value — a creator code OR an invite code. */
+    code?: string;
+    onChangeCode?: (value: string) => void;
+    /** The signed-in creator card. Only rendered once there is an account. */
     creatorOffer?: React.ReactNode;
     creatorOfferNeedsAction?: boolean;
     /** A save was asked for and the creator gate refused it — say so, don't just sit there. */
@@ -96,6 +107,8 @@ export function SavePlanScreen({
     signupEmail,
     onSignupEmailChange,
     saving,
+    code = '',
+    onChangeCode,
     creatorOffer,
     creatorOfferNeedsAction = false,
     creatorOfferBlockedSave = false,
@@ -110,9 +123,8 @@ export function SavePlanScreen({
     const insets = useSafeAreaInsets();
     const { signUp, signInWithApple, signInWithGoogle } = useAuth();
 
-    const [inviteCode, setInviteCode] = useState('');
-    const [showInviteCode, setShowInviteCode] = useState(false);
-    const [inviteError, setInviteError] = useState<string | null>(null);
+    const [showCode, setShowCode] = useState(false);
+    const [codeError, setCodeError] = useState<string | null>(null);
     // Set only by the "I'm under 13" escape — continuing IS the affirmation.
     const [underAge, setUnderAge] = useState(false);
     const [showEmailForm, setShowEmailForm] = useState(false);
@@ -130,22 +142,35 @@ export function SavePlanScreen({
     const gateOk = !underAge;
     const canSubmitEmail = gateOk && isValidEmail(email) && isValidPassword(password);
 
-    const captureInvite = async (): Promise<boolean> => {
-        if (!inviteCode.trim()) return true;
-        const code = inviteCode.trim().toUpperCase();
-        if (!/^[A-HJ-NP-Z2-9]{6,16}$/.test(code)) {
-            setInviteError('Check your invite code, or leave it blank to continue.');
+    /**
+     * One field, two kinds of code. Neither can be checked while signed out, so
+     * the typed string is tried BOTH ways and whichever one claims it wins:
+     *
+     *  · capturePendingReferralCode stores it only if it matches the invite
+     *    alphabet (6-16 chars, no 0/1/I/L/O). Anything else is a silent no-op.
+     *  · whatever is left in `code` reaches the creator card after sign-in,
+     *    where the store is the only thing that can actually verify it.
+     *
+     * A code the referral side claims is CLEARED from `code`, so someone who
+     * typed a friend's invite never meets a creator offer gate they did not ask
+     * for. The two alphabets overlap in principle; in practice creator codes
+     * are short or carry 0/1, so they fall through to the creator side.
+     */
+    const captureCode = async (): Promise<boolean> => {
+        const typed = code.trim().toUpperCase();
+        if (!typed) return true;
+        if (typed.length < 4) {
+            // The error lives inside the drawer, so a refusal has to open it —
+            // otherwise sign-up just silently does nothing.
+            setShowCode(true);
+            setCodeError('Codes are at least 4 characters. Check it, or leave it blank to continue.');
             return false;
         }
+        setCodeError(null);
         // Preserve the first invitation, including an existing deep link.
-        const existing = await getPendingReferralCode();
-        if (existing) return true;
-        await capturePendingReferralCode(code, 'typed');
-        if (await getPendingReferralCode() !== code) {
-            setInviteError('Could not save your invite code. Try again or leave it blank.');
-            return false;
-        }
-        setInviteError(null);
+        if (await getPendingReferralCode()) return true;
+        await capturePendingReferralCode(typed, 'typed');
+        if (await getPendingReferralCode() === typed) onChangeCode?.('');
         return true;
     };
 
@@ -156,7 +181,7 @@ export function SavePlanScreen({
         setBusy(provider);
         setFailedProvider(provider);
         try {
-            if (!await captureInvite()) return;
+            if (!await captureCode()) return;
             await onBeforeAuth();
             const { error: socialError } = provider === 'apple'
                 ? await signInWithApple()
@@ -179,7 +204,7 @@ export function SavePlanScreen({
         setError(null);
         setBusy('email');
         try {
-            if (!await captureInvite()) return;
+            if (!await captureCode()) return;
             await onBeforeAuth();
             const { error: signUpError } = await signUp(email.trim(), password);
             if (signUpError) {
@@ -268,7 +293,7 @@ export function SavePlanScreen({
                         )}
                     </View>
 
-                    {creatorOffer}
+                    {signedIn ? creatorOffer : null}
 
                     {creatorOfferBlockedSave && creatorOfferNeedsAction ? (
                         <AlertText tone="amber">
@@ -354,13 +379,52 @@ export function SavePlanScreen({
                                 </View>
                             ) : (
                                 <>
-                                    <AuthInlineLink onPress={() => setShowInviteCode(!showInviteCode)}>Have an invite code?</AuthInlineLink>
-                                    {showInviteCode ? <View style={p.stack14}>
-                                        <AuthField label="Invite code (optional)" icon={Mail} value={inviteCode}
-                                            onChangeText={value => { setInviteCode(value); setInviteError(null); }}
-                                            autoCapitalize="characters" autoCorrect={false} maxLength={16} editable={!busy} />
-                                        {inviteError ? <AuthError message={inviteError} /> : null}
-                                    </View> : null}
+                                    <View style={p.stack14}>
+                                        <Pressable
+                                            style={styles.codeRow}
+                                            onPress={() => setShowCode((open) => !open)}
+                                            accessibilityRole="button"
+                                            accessibilityState={{ expanded: showCode }}
+                                            accessibilityLabel="Have a code?"
+                                        >
+                                            <Gift size={18} color={showCode ? accent.light : textToken.secondary} strokeWidth={1.75} />
+                                            <View style={p.rowFill}>
+                                                <Text style={showCode ? p.labelAccent : p.labelPrimary}>Have a code?</Text>
+                                                {showCode ? null : (
+                                                    <Text style={p.meta}>From a friend, or a creator</Text>
+                                                )}
+                                            </View>
+                                            {showCode
+                                                ? <ChevronUp size={16} color={accent.light} />
+                                                : <ChevronDown size={16} color={textToken.secondary} />}
+                                        </Pressable>
+
+                                        {showCode ? (
+                                            <View style={p.stack8}>
+                                                <AuthField
+                                                    label="Your code"
+                                                    icon={Gift}
+                                                    value={code}
+                                                    onChangeText={(value: string) => {
+                                                        onChangeCode?.(clampCodeInput(value));
+                                                        setCodeError(null);
+                                                    }}
+                                                    placeholder="e.g. CREATOR01"
+                                                    autoCapitalize="characters"
+                                                    autoCorrect={false}
+                                                    maxLength={32}
+                                                    editable={!busyOrSaving}
+                                                />
+                                                <Text style={p.meta}>
+                                                    A friend&apos;s invite code, or a creator code for a free month of
+                                                    Pro. We&apos;ll work out which it is and keep it with your plan while
+                                                    you create your account.
+                                                </Text>
+                                                {codeError ? <AuthError message={codeError} /> : null}
+                                            </View>
+                                        ) : null}
+                                    </View>
+
                                     <View style={styles.methods}>
                                         <AuthSocialButtons
                                             onApple={() => void handleSocial('apple')}
@@ -495,6 +559,13 @@ const styles = StyleSheet.create({
     confirmQuiet: { height: 36 },
     ineligibleCard: { padding: 16, gap: 8 },
     consentLine: { paddingHorizontal: 12 },
+    codeRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        minHeight: 44,
+        paddingVertical: 6,
+    },
     methods: { width: '100%' },
     emailToggle: { height: 40 },
 });

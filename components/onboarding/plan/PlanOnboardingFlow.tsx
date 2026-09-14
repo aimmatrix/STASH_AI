@@ -604,6 +604,8 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
                     saving={saving}
                     creatorOfferNeedsAction={creatorOfferBusy || (!!draft.creatorCode?.trim() && creatorOfferConfirmedFor !== userId)}
                     creatorOfferBlockedSave={creatorGateBlocked}
+                    code={draft.creatorCode ?? ''}
+                    onChangeCode={value => { patch({ creatorCode: value }); setCreatorOfferConfirmedFor(null); }}
                     creatorOffer={<CreatorPromoCard
                         code={draft.creatorCode ?? ''}
                         onChangeCode={value => { patch({ creatorCode: value }); setCreatorOfferConfirmedFor(null); }}
