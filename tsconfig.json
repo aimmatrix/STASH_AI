@@ -17,6 +17,7 @@
   ],
   "exclude": [
     "supabase/functions/**",
+    "docs/archive/**",
     "remotion/**",
     "agent-build/**"
   ]

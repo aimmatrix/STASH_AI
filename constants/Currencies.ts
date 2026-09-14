@@ -80,7 +80,8 @@ export type CurrencyCode = keyof typeof SUPPORTED_CURRENCIES;
 
 export const CURRENCY_LIST = Object.values(SUPPORTED_CURRENCIES);
 
-// Bank linking (Yapily) is only available for UK and EU accounts
+// Bank linking only covers UK and EU accounts — that is the reach of the
+// providers actually wired up (TrueLayer, Enable Banking, Plaid, Salt Edge).
 const BANK_LINK_CURRENCIES = new Set<CurrencyCode>(['GBP', 'EUR']);
 export function isBankLinkSupported(code: string): boolean {
     return BANK_LINK_CURRENCIES.has(code as CurrencyCode);
