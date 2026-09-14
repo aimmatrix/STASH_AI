@@ -181,6 +181,11 @@ enabled = true
 verify_jwt = false
 entrypoint = "./functions/promo-announce-email/index.ts"
 
+[functions.review-ask-email]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/review-ask-email/index.ts"
+
 [functions.promo-end-reconcile]
 enabled = true
 verify_jwt = false
