@@ -1,3 +1,4 @@
+jest.mock('../lib/creatorPromoInstallation', () => ({ creatorPromoInstallationId: jest.fn() }));
 /**
  * __tests__/creatorPromoI18n.test.ts
  *

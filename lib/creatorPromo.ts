@@ -1,5 +1,6 @@
 import { Linking, Platform } from 'react-native';
 import Purchases, { PRODUCT_CATEGORY, PURCHASES_ERROR_CODE, type SubscriptionOption } from 'react-native-purchases';
+import { creatorPromoInstallationId } from './creatorPromoInstallation';
 import { supabase } from './supabase';
 import { initRevenueCat, isExpoGo } from './subscription';
 import { invalidateServerGrantCache } from './serverGrant';
@@ -124,11 +125,13 @@ export async function redeemCreatorPromo(
   if (Platform.OS === 'ios' || Platform.OS === 'android') {
     await assertNativeIdentity(userId, 'Your account is still connecting. Please try again.');
   }
-  const { data, error } = await bounded(supabase.rpc('redeem_creator_promo', {
-    p_code: code,
-    p_delivery: delivery,
-    p_terms_version: CREATOR_TRIAL_TERMS_VERSION,
-  }));
+  let installationId: string;
+  try { installationId = await bounded(creatorPromoInstallationId()); }
+  catch { return { status: 'risk_unavailable' }; }
+  const { data, error } = await bounded(supabase.functions.invoke('creator-promo-redeem', { body: {
+    code, delivery, terms_version: CREATOR_TRIAL_TERMS_VERSION,
+    installation_id: installationId,
+  } }));
   if (error) throw new Error('Could not redeem your code. Please try again.');
   const result = parseResult(data);
   if (result.status === 'pending' && result.offer_mode === 'renewing_trial') {
@@ -152,6 +155,9 @@ export async function refreshCreatorPromo(userId: string): Promise<CreatorPromoR
 
 export function creatorPromoError(status: string): string {
   const messages: Record<string, string> = {
+    trial_not_eligible: 'This account is not eligible for another free creator offer. Contact support if you think this is a mistake.',
+    verification_required: 'Verify your email before redeeming a creator offer.',
+    risk_unavailable: 'We could not check trial eligibility. Please try again later.',
     update_required: 'Update Stash to review this subscription offer.',
     invalid_code: 'Check the code from your creator and try again.',
     unavailable: 'This creator code is not active right now.',

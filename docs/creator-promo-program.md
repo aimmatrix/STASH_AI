@@ -43,7 +43,8 @@ Rules shared by both modes:
   age check applies to the **first** claim only: someone who reserved a seat on
   day 29 can still finish the store hand-off on day 31.
 - **One creator offer per account**, ever. A second code on the same account
-  returns `already_claimed`; a confirmed offer is returned as-is. Re-checking
+  returns `already_claimed`, including after the first offer expires. Retrying
+  the original code returns its existing claim without extending free access. Re-checking
   your own pending claim never counts against the redemption cap, so the users
   who took the last seats can still finish.
 - **Google Play specifics.** RevenueCat reports Play products as
@@ -237,3 +238,22 @@ npx jest --runInBand --testPathPattern='creatorPromo|planDraft|planSaveScreen|re
 
 Automated tests do not replace a real native-store redemption, which needs the
 store offers, a native build, the receipt key and the webhook deployment above.
+
+## September 14 anti-abuse update
+
+New redemptions now use the authenticated `creator-promo-redeem` edge handler
+and service-only `redeem_creator_promo_screened` RPC. Apply
+`20260914010000_creator_promo_risk_gate.sql`, provision the server-only
+`CREATOR_PROMO_RISK_SECRET`, deploy the edge function, and release the updated
+client as a coordinated change. The old redemption RPC returns `update_required`.
+
+See [the audit and release requirements](verification/2026-09-14-product-audit.md)
+for scoring thresholds, shared-IP safeguards, evidence retention, proxy trust,
+privacy disclosures, and store/device limitations.
+
+Rehearse the new security boundary separately from the original ledger:
+
+```sh
+PGLITE_MODULE=/path/to/@electric-sql/pglite/dist/index.js node scripts/audit/creator-risk-smoke.mjs
+deno test --no-lock supabase/functions/_shared/creatorPromoRisk_test.ts
+```

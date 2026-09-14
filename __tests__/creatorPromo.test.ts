@@ -3,6 +3,7 @@ import {
   clampCreatorCode, CREATOR_TRIAL_TERMS_VERSION, creatorOfferUrl, creatorPromoError, getCreatorPromo, normalizeCreatorCode,
   redeemCreatorPromo, refreshCreatorPromo, renewalTerms, startCreatorTrial,
 } from '../lib/creatorPromo';
+jest.mock('../lib/creatorPromoInstallation', () => ({ creatorPromoInstallationId: async () => '00000000-0000-4000-8000-000000000001' }));
 const mockRpc = jest.fn();
 const mockGetSession = jest.fn();
 const mockInit = jest.fn();
@@ -12,7 +13,7 @@ const mockGetProducts = jest.fn();
 const mockPurchaseOption = jest.fn();
 const mockInvalidate = jest.fn();
 const mockNotify = jest.fn();
-jest.mock('../lib/supabase', () => ({ supabase: { rpc: (...args: unknown[]) => mockRpc(...args), auth: { getSession: () => mockGetSession() } } }));
+jest.mock('../lib/supabase', () => ({ supabase: { functions: { invoke: (...args: unknown[]) => mockRpc(...args) }, rpc: (...args: unknown[]) => mockRpc(...args), auth: { getSession: () => mockGetSession() } } }));
 jest.mock('../lib/subscription', () => ({ initRevenueCat: (...args: unknown[]) => mockInit(...args), isExpoGo: false }));
 jest.mock('../lib/serverGrant', () => ({ invalidateServerGrantCache: () => mockInvalidate() }));
 jest.mock('../lib/subscriptionEvents', () => ({ notifySubscriptionsChanged: () => mockNotify() }));
@@ -38,7 +39,7 @@ const playOption = (trialPeriod: string) => ({
   ],
 });
 const EXPECTED_TERMS = '1 month free, then £6.99 per month. Renews automatically until cancelled. Cancel in your store subscription settings before the trial ends to avoid a charge.';
-const redeemArgs = (delivery: string) => ({ p_code: 'JSMCC', p_delivery: delivery, p_terms_version: CREATOR_TRIAL_TERMS_VERSION });
+const redeemArgs = (delivery: string) => ({ body: { code: 'JSMCC', delivery, terms_version: CREATOR_TRIAL_TERMS_VERSION, installation_id: '00000000-0000-4000-8000-000000000001' } });
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -70,7 +71,7 @@ test('checking a gift code reserves attribution only; the App Store opens on an 
   const result = await redeemCreatorPromo('jsmcc','user1');
   expect(result.status).toBe('pending');
   expect(mockInit).toHaveBeenCalledWith('user1');
-  expect(mockRpc).toHaveBeenCalledWith('redeem_creator_promo', redeemArgs('app_store'));
+  expect(mockRpc).toHaveBeenCalledWith('creator-promo-redeem', redeemArgs('app_store'));
   expect(mockGetProducts).not.toHaveBeenCalled();
   expect(Linking.openURL).not.toHaveBeenCalled();
   expect(mockNotify).not.toHaveBeenCalled();
@@ -110,7 +111,7 @@ test('Google Play trial checks out only a one-month free phase and never opens a
   mockRpc.mockResolvedValue({ data: { status: 'pending', delivery: 'play_store', offer_mode: 'renewing_trial',
     product_id: 'stash_ai_pro_monthly', play_option_id: 'creator-trial' } });
   const result = await redeemCreatorPromo('JSMCC','user1');
-  expect(mockRpc).toHaveBeenCalledWith('redeem_creator_promo', redeemArgs('play_store'));
+  expect(mockRpc).toHaveBeenCalledWith('creator-promo-redeem', redeemArgs('play_store'));
   expect(result.renewal_terms).toBe(EXPECTED_TERMS);
   expect(mockPurchaseOption).not.toHaveBeenCalled();
   await startCreatorTrial(result, 'user1');
@@ -129,7 +130,7 @@ test('web gift refreshes entitlement only after a server confirmation', async ()
   Object.defineProperty(Platform, 'OS', { configurable: true, value: 'web' });
   mockRpc.mockResolvedValue({ data: { status:'confirmed', offer_mode: 'gift', pro_until:'2026-11-01T00:00:00Z' } });
   await redeemCreatorPromo('JSMCC','user1');
-  expect(mockRpc).toHaveBeenCalledWith('redeem_creator_promo', redeemArgs('gift'));
+  expect(mockRpc).toHaveBeenCalledWith('creator-promo-redeem', redeemArgs('gift'));
   expect(mockNotify).toHaveBeenCalledTimes(1);
   expect(mockInvalidate).toHaveBeenCalledTimes(1);
   expect(mockInit).not.toHaveBeenCalled();

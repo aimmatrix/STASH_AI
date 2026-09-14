@@ -546,3 +546,7 @@ entrypoint = "./functions/tips-announce-email/index.ts"
 # JWT is checked inside the handler using requireAuthenticatedUser.
 [functions.student-verification]
 verify_jwt = false
+
+# Handler validates JWT with auth.getUser before service-role risk RPC.
+[functions.creator-promo-redeem]
+verify_jwt = false

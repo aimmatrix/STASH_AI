@@ -4,7 +4,8 @@
     "https://esm.sh/@supabase/supabase-js@2": "https://esm.sh/@supabase/supabase-js@2.105.4"
   },
   "remote": {
-    "https://esm.sh/@supabase/supabase-js@2.105.4": "92cda3ff3af2e241766bc1d53b87167b4d6376d43a0e2f31ddcd6d41a58d09f9"
+    "https://esm.sh/@supabase/supabase-js@2.105.4": "92cda3ff3af2e241766bc1d53b87167b4d6376d43a0e2f31ddcd6d41a58d09f9",
+    "https://esm.sh/zod@3.23.8": "15e60c792ac21d4818f181671c7c74bf33bf7526d487dc524911e42785d8b5c2"
   },
   "workspace": {
     "packageJson": {
@@ -24,7 +25,6 @@
         "npm:@react-navigation/native@^7.1.8",
         "npm:@sentry/react-native@7.2",
         "npm:@shopify/react-native-skia@2.2.12",
-        "npm:@stripe/stripe-react-native@0.50.3",
         "npm:@supabase/supabase-js@^2.93.2",
         "npm:@testing-library/react-native@^13.3.3",
         "npm:@types/jest@^29.5.14",
@@ -67,6 +67,7 @@
         "npm:expo-status-bar@~3.0.9",
         "npm:expo-store-review@~9.0.9",
         "npm:expo-tracking-transparency@~6.0.8",
+        "npm:expo-updates@~29.0.20",
         "npm:expo-web-browser@~15.0.10",
         "npm:expo@~54.0.32",
         "npm:jest-expo@~54.0.16",
