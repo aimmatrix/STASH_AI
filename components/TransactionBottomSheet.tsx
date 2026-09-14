@@ -1,10 +1,10 @@
-import BottomSheet, { BottomSheetFooter, BottomSheetScrollView, type BottomSheetFooterProps } from '@gorhom/bottom-sheet';
+import BottomSheet from '@gorhom/bottom-sheet';
 import { BottomSheetTextInput } from './BottomSheetTextInput';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { Check, ChevronRight, ScanLine, Users, WifiOff } from 'lucide-react-native';
-import { forwardRef, useCallback, useEffect, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
@@ -46,9 +46,12 @@ interface TransactionBottomSheetProps {
 
 export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomSheetProps>(
     function TransactionBottomSheet({ onTransactionAdded, currencySymbol = '$', onAddMoney }, ref) {
+        const scrollRef = useRef<ScrollView>(null);
+        const lastSheetIndex = useRef(-1);
         const [amount, setAmount] = useState('');
         const [merchant, setMerchant] = useState('');
         const [selectedCategory, setSelectedCategory] = useState('Food');
+        const [categoriesExpanded, setCategoriesExpanded] = useState(false);
         const [loading, setLoading] = useState(false);
         const [siriSheetOpen, setSiriSheetOpen] = useState(false);
         const [splitWithOthers, setSplitWithOthers] = useState(false);
@@ -465,36 +468,23 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
 
         const parsedAmount = parseMoneyInput(amount);
         const canSave = Number.isFinite(parsedAmount) && parsedAmount > 0 && !!merchant.trim();
-        const payingAccount = bankAccounts.find(account => account.id === selectedBankAccountId);
-        const payingFrom = payingAccount ? accountDisplayLabel(payingAccount) : walletLabel;
-        const renderFooter = (props: BottomSheetFooterProps) => (
-            <BottomSheetFooter {...props} bottomInset={insets.bottom}>
-                <View style={styles.footer}>
-                    <Text style={styles.saveSummary}>{selectedCategory} · {payingFrom}</Text>
-                    <Pressable
-                        style={[styles.button, (loading || !canSave) && styles.buttonDisabled]}
-                        onPress={handleSubmit}
-                        disabled={loading || !canSave}
-                        accessibilityRole="button"
-                        accessibilityState={{ disabled: loading || !canSave, busy: loading }}
-                        accessibilityLabel={isOnline ? 'Save expense' : 'Save expense offline'}
-                    >
-                        {loading ? <ActivityIndicator color="#000000" /> : (
-                            <Text style={styles.buttonText}>{isOnline ? 'Save expense' : 'Save offline'}</Text>
-                        )}
-                    </Pressable>
-                </View>
-            </BottomSheetFooter>
-        );
 
         return (
             <>
             <BottomSheet
                 ref={ref}
                 index={-1}
-                snapPoints={['80%']}
+                snapPoints={['92%']}
                 enableDynamicSizing={false}
-                footerComponent={renderFooter}
+                accessible={false}
+                enableContentPanningGesture={false}
+                onChange={(index) => {
+                    setCategoriesExpanded(false);
+                    if (index >= 0 && lastSheetIndex.current === -1) {
+                        scrollRef.current?.scrollTo({ y: 0, animated: false });
+                    }
+                    lastSheetIndex.current = index;
+                }}
                 enablePanDownToClose
                 backgroundStyle={styles.bottomSheetBackground}
                 handleIndicatorStyle={styles.handleIndicator}
@@ -502,11 +492,11 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                 keyboardBlurBehavior="restore"
                 android_keyboardInputMode="adjustResize"
             >
-                <BottomSheetScrollView
+                <ScrollView
+                    ref={scrollRef}
                     style={styles.scrollContent}
-                    contentContainerStyle={styles.content}
+                    contentContainerStyle={[styles.content, { paddingBottom: Math.max(insets.bottom, 16) + 24 }]}
                     keyboardShouldPersistTaps="handled"
-                    enableFooterMarginAdjustment
                 >
                     {/* Header with Done button */}
                     <View style={styles.header}>
@@ -541,38 +531,28 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         </View>
                     ) : null}
 
-                    {/* Persistent "scan instead" CTA — once the one-time educational
-                        nudge above has been seen, still offer scanning on every open
-                        so it's always a faster alternative to typing. */}
-                    {(
-                        <Pressable
-                            style={styles.scanCta}
-                            onPress={() => {
-                                try { scanNudge.markActed(); Analytics.logSheetScanTapped(); } catch { /* best-effort */ }
-                                Keyboard.dismiss();
-                                if (ref && typeof ref !== 'function' && ref.current) ref.current.close();
-                                router.push('/scan-expenses' as never);
-                            }}
-                            accessible={true}
-                            accessibilityRole="button"
-                            accessibilityLabel="Scan receipts or a statement instead of typing"
-                        >
-                            <View style={styles.scanCtaIcon}>
-                                <ScanLine size={18} color="#10B981" strokeWidth={2.2} />
-                            </View>
-                            <View style={{ flex: 1 }}>
-                                <Text style={styles.scanCtaTitle}>Scan instead</Text>
-                                <Text style={styles.scanCtaBody}>Upload transaction screenshots or a receipt. Review, then save.</Text>
-                            </View>
-                            <ChevronRight size={18} color="#6B7280" />
-                        </Pressable>
-                    )}
-
-                    <Pressable accessibilityRole="button" onPress={() => {
-                        Keyboard.dismiss();
-                        if (ref && typeof ref !== 'function' && ref.current) ref.current.close();
-                        router.push('/logging-reminder' as never);
-                    }}><Text style={styles.doneButtonText}>Set a daily logging reminder</Text></Pressable>
+                    {/* Keep scanning visible before any manual fields. */}
+                    <Pressable
+                        style={styles.scanCta}
+                        onPress={() => {
+                            try { scanNudge.markActed(); Analytics.logSheetScanTapped(); } catch { /* best-effort */ }
+                            Keyboard.dismiss();
+                            if (ref && typeof ref !== 'function' && ref.current) ref.current.close();
+                            router.push('/scan-expenses' as never);
+                        }}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Scan a receipt or transaction screenshot instead of typing"
+                    >
+                        <View style={styles.scanCtaIcon}>
+                            <ScanLine size={24} color="#10B981" strokeWidth={2.2} />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.scanCtaTitle}>Scan instead</Text>
+                            <Text style={styles.scanCtaBody}>Receipt or screenshot. Review, then save.</Text>
+                        </View>
+                        <ChevronRight size={20} color="#10B981" />
+                    </Pressable>
 
                     {/* Amount Input */}
                     <View style={styles.inputGroup}>
@@ -611,7 +591,16 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                     {/* Category Selector */}
                     <View style={styles.inputGroup}>
                         <Text style={styles.label}>Category</Text>
-                        <View style={styles.categoryGrid}>
+                        <Pressable
+                            style={styles.categoryChip}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Category: ${selectedCategory}. Change category`}
+                            accessibilityState={{ expanded: categoriesExpanded }}
+                            onPress={() => setCategoriesExpanded(value => !value)}
+                        >
+                            <Text style={styles.categoryChipText}>{CATEGORIES.find(cat => cat.name === selectedCategory)?.emoji} {selectedCategory} · {categoriesExpanded ? 'Close' : 'Change'}</Text>
+                        </Pressable>
+                        {categoriesExpanded && <View style={styles.categoryGrid}>
                             {CATEGORIES.map((cat) => (
                                 <Pressable
                                     key={cat.name}
@@ -621,7 +610,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                                     ]}
                                     accessibilityRole="button"
                                     accessibilityState={{ selected: selectedCategory === cat.name }}
-                                    onPress={() => setSelectedCategory(cat.name)}
+                                    onPress={() => { setSelectedCategory(cat.name); setCategoriesExpanded(false); }}
                                 >
                                     <Text
                                         style={[
@@ -633,7 +622,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                                     </Text>
                                 </Pressable>
                             ))}
-                        </View>
+                        </View>}
                     </View>
 
                     {/* Account Selector */}
@@ -723,14 +712,33 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                                 <Text style={[styles.splitToggleTitle, splitWithOthers && styles.splitToggleTitleActive]}>
                                     Split this with others
                                 </Text>
-                                <Text style={styles.splitToggleHint}>
-                                    {splitWithOthers
-                                        ? "After saving we'll open the split-bill flow with this amount prefilled."
-                                        : 'Save the expense and create a split bill in one tap.'}
-                                </Text>
+                                {splitWithOthers && <Text style={styles.splitToggleHint}>
+                                    After saving we'll open the split-bill flow with this amount prefilled.
+                                </Text>}
                             </View>
                         </Pressable>
                     ) : null}
+
+                    <View style={styles.footer}>
+                        <Pressable
+                            style={[styles.button, (loading || !canSave) && styles.buttonDisabled]}
+                            onPress={handleSubmit}
+                            disabled={loading || !canSave}
+                            accessibilityRole="button"
+                            accessibilityState={{ disabled: loading || !canSave, busy: loading }}
+                            accessibilityLabel={isOnline ? 'Save expense' : 'Save expense offline'}
+                        >
+                            {loading ? <ActivityIndicator color="#000000" /> : (
+                                <Text style={styles.buttonText}>{isOnline ? 'Save expense' : 'Save offline'}</Text>
+                            )}
+                        </Pressable>
+                    </View>
+
+                    <Pressable accessibilityRole="button" onPress={() => {
+                        Keyboard.dismiss();
+                        if (ref && typeof ref !== 'function' && ref.current) ref.current.close();
+                        router.push('/logging-reminder' as never);
+                    }}><Text style={styles.doneButtonText}>Set a daily logging reminder</Text></Pressable>
 
                     {/* Siri Shortcut tip — iOS only, dismissible, shows once */}
                     {siriNudge.visible && (
@@ -747,7 +755,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         />
                     )}
 
-                </BottomSheetScrollView>
+                </ScrollView>
             </BottomSheet>
             <SiriShortcutSetupSheet
                 visible={siriSheetOpen}
@@ -829,30 +837,29 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         gap: 12,
-        marginTop: 14,
-        padding: 12,
+        padding: 14,
         borderRadius: 14,
         borderWidth: 1,
-        borderColor: 'rgba(16,185,129,0.35)',
-        backgroundColor: 'rgba(16,185,129,0.06)',
+        borderColor: 'rgba(16,185,129,0.65)',
+        backgroundColor: 'rgba(16,185,129,0.12)',
     },
     scanCtaIcon: {
-        width: 36,
-        height: 36,
-        borderRadius: 18,
+        width: 44,
+        height: 44,
+        borderRadius: 12,
         alignItems: 'center',
         justifyContent: 'center',
         backgroundColor: 'rgba(16,185,129,0.12)',
     },
     scanCtaTitle: {
-        fontSize: 15,
+        fontSize: 17,
         color: '#F9FAFB',
         fontFamily: 'Inter_700Bold',
         marginBottom: 2,
     },
     scanCtaBody: {
         fontSize: 12,
-        color: '#9CA3AF',
+        color: '#D1D5DB',
         fontFamily: 'Inter_400Regular',
     },
     inputGroup: {
@@ -965,18 +972,10 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         marginTop: 8,
     },
-    saveSummary: {
-        color: '#D1D5DB',
-        fontSize: 12,
-        paddingTop: 10,
-        fontFamily: 'Inter_400Regular',
-    },
     footer: {
         backgroundColor: '#1F2937',
-        paddingHorizontal: 20,
+        marginTop: 8,
         paddingBottom: 12,
-        borderTopWidth: 1,
-        borderTopColor: '#374151',
     },
     buttonDisabled: {
         opacity: 0.5,
