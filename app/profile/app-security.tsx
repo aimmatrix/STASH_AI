@@ -122,12 +122,22 @@ export default function AppSecurityScreen() {
     // Private widgets (lib/widgetPrivacy.ts): the flag rides the widget
     // snapshot, so re-write it NOW — the same eye-toggle pattern BalanceHeader
     // uses — rather than waiting for the next dashboard derivation.
+    const privateWidgetSave = useRef(false);
     const handleTogglePrivateWidgets = async (value: boolean) => {
-        setPrivateWidgetsState(value);
-        await setWidgetPrivateMode(value);
-        await refreshWidgetSnapshot();
-        Analytics.privateWidgetsToggled({ enabled: value });
-        Haptics.selectionAsync().catch(() => {});
+        if (privateWidgetSave.current) return;
+        privateWidgetSave.current = true;
+        try {
+            await setWidgetPrivateMode(value);
+            setPrivateWidgetsState(value);
+            await refreshWidgetSnapshot();
+            Analytics.privateWidgetsToggled({ enabled: value });
+            Haptics.selectionAsync().catch(() => {});
+        } catch {
+            setPrivateWidgetsState(await getWidgetPrivateMode());
+            Alert.alert(translateUiString('Could not save settings'), translateUiString('Please try again.'));
+        } finally {
+            privateWidgetSave.current = false;
+        }
     };
 
     // Cycles ask → call → text → ask. 'ask' clears the stored value so the

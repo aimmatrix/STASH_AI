@@ -276,8 +276,8 @@ export async function buildWidgetSnapshot(
         labelOpenStashSub: translateUiString("to refresh today's number"),
         labelAllAccounts: translateUiString('All accounts'),
         // Private widgets: Swift masks the money metrics unless a reveal window
-        // (lib/widgetPrivacy.ts) is open. Next bill / streak / score are never
-        // masked by this flag — the bill's date is not a money figure.
+        // (lib/widgetPrivacy.ts) is open. Bill names/dates, streak and score
+        // remain visible; bill amounts follow the same reveal as the allowance.
         privateMode,
         labelTapToReveal: translateUiString('Tap to reveal'),
         updatedAt: Math.round(now.getTime() / 1000),

@@ -8,15 +8,16 @@ let generation = 0;
 export function authenticateOwner(authenticate: () => Promise<LocalAuthentication.LocalAuthenticationResult>): Promise<LocalAuthentication.LocalAuthenticationResult> {
     if (pending) return pending;
     const startedGeneration = generation;
-    pending = Promise.resolve().then(authenticate).then(result => {
+    const attempt = Promise.resolve().then(authenticate).then(result => {
         if (startedGeneration !== generation) return { success: false as const, error: 'app_cancel' as const };
         if (result.success) lastSuccessAt = Date.now();
         return result;
-    }).finally(() => { pending = null; });
-    return pending;
+    }).finally(() => { if (pending === attempt) pending = null; });
+    pending = attempt;
+    return attempt;
 }
 
 export function ownerJustAuthenticated(): boolean {
     return lastSuccessAt > 0 && Date.now() >= lastSuccessAt && Date.now() - lastSuccessAt < 2000;
 }
-export function clearOwnerAuthentication(): void { lastSuccessAt = 0; generation++; }
+export function clearOwnerAuthentication(): void { lastSuccessAt = 0; generation++; pending = null; }

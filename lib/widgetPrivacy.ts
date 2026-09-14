@@ -2,7 +2,7 @@
 //
 // Not everyone wants whoever picks up their phone to read their safe-to-spend
 // figure off the Home Screen. With this preference ON, the widget masks every
-// MONEY figure (safe to spend, per-account pages) as •••• and shows "Tap to
+// MONEY figure (safe to spend, per-account pages, bill amounts) as •••• and shows "Tap to
 // reveal". Non-money metrics — the next bill's date, the streak, the health
 // score — stay visible: hiding when a bill lands is misinformation, not privacy.
 //
@@ -22,7 +22,7 @@
 //
 // This module must not import lib/widgetSnapshot (it is imported BY it).
 
-import { clearOwnerAuthentication } from './ownerAuthentication';
+import { clearOwnerAuthentication, ownerJustAuthenticated } from './ownerAuthentication';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import { ExtensionStorage } from '@bacons/apple-targets';
@@ -54,13 +54,13 @@ export async function getWidgetPrivateMode(): Promise<boolean> {
 }
 
 /** Persist the preference and notify subscribers. The caller re-writes the
- *  snapshot (refreshWidgetSnapshot) so the flag reaches the widget now; turning
- *  the mode OFF also drops any live reveal window — it has nothing to gate. */
+ *  snapshot (refreshWidgetSnapshot) so the flag reaches the widget now. Any
+ *  change drops authentication and the live reveal window. */
 export async function setWidgetPrivateMode(enabled: boolean): Promise<void> {
-    try {
-        await AsyncStorage.setItem(WIDGET_PRIVATE_MODE_KEY, enabled ? '1' : '0');
-    } catch { /* preference is best-effort */ }
-    if (!enabled) clearWidgetReveal();
+    clearWidgetReveal();
+    // Do not report success while the persisted preference still exposes money.
+    // The caller restores the switch and displays an error if storage fails.
+    await AsyncStorage.setItem(WIDGET_PRIVATE_MODE_KEY, enabled ? '1' : '0');
     listeners.forEach((cb) => { try { cb(enabled); } catch { /* one bad subscriber */ } });
 }
 
@@ -76,11 +76,11 @@ export function onWidgetPrivateModeChange(cb: (enabled: boolean) => void): () =>
  * window was written.
  */
 export async function grantWidgetReveal(now: number = Date.now()): Promise<boolean> {
-    if (Platform.OS !== 'ios') return false;
+    if (Platform.OS !== 'ios' || !ownerJustAuthenticated()) return false;
     const generation = revealGeneration;
-    if (!(await getWidgetPrivateMode()) || generation !== revealGeneration) return false;
+    if (!(await getWidgetPrivateMode()) || generation !== revealGeneration || !ownerJustAuthenticated()) return false;
     try {
-        const until = Math.round(now / 1000) + WIDGET_REVEAL_SECONDS;
+        const until = Math.floor(now / 1000) + WIDGET_REVEAL_SECONDS;
         new ExtensionStorage(WIDGET_APP_GROUP).set(WIDGET_REVEAL_KEY, String(until));
         ExtensionStorage.reloadWidget(WIDGET_KIND);
         return true;

@@ -31,7 +31,7 @@
 //      reveal deadline under REVEAL_KEY; the timeline below turns that into
 //      two entries — real figures now, masked again at the deadline — so the
 //      widget re-hides itself on WidgetKit's clock with the app asleep. The
-//      next bill, streak and score are never masked by this layer: when a
+//      bill names/dates, streak and score remain visible: when a
 //      bill lands is not a money figure, and hiding it would be misinformation.
 //
 // Staleness: a money number that stopped updating is worse than no number.
@@ -110,7 +110,10 @@ private struct Tone {
     /// what keeps the two apart at a glance.
     static let score = Tone(from: Color(rgb: 0x0369A1), to: Color(rgb: 0x38BDF8), text: Color(rgb: 0x38BDF8))
     /// Solid grey, full ring — the app's balance-hidden / private state.
-    static let hidden = Tone(from: TEXT_DIM, to: TEXT_DIM, text: TEXT_MUTED)
+    /// The streak's unlit-dot grey, a step down from TEXT_DIM: private is the
+    /// DEFAULT now, so this ring is what most Home Screens show all day. It
+    /// should read as the tile's own chrome, not as a figure worth squinting at.
+    static let hidden = Tone(from: Color(rgb: 0x374151), to: Color(rgb: 0x374151), text: TEXT_MUTED)
 }
 
 // MARK: - Snapshot (written by lib/widgetSnapshot.ts)
@@ -360,8 +363,12 @@ struct StashProvider: AppIntentTimelineProvider {
     /// Reveal deadline, clamped so a skewed clock can't pin money on screen.
     private func revealDeadline(_ snap: WidgetSnapshot?, now: Date) -> Date? {
         guard let snap, snap.privateMode else { return nil }
-        let until = min(WidgetSnapshot.loadRevealUntil(), now.timeIntervalSince1970 + REVEAL_MAX_SECONDS)
-        return until > now.timeIntervalSince1970 ? Date(timeIntervalSince1970: until) : nil
+        let until = WidgetSnapshot.loadRevealUntil()
+        let remaining = until - now.timeIntervalSince1970
+        // Reject skewed/future deadlines instead of renewing a clamped window
+        // on every timeline reload after the device clock moves backwards.
+        guard remaining > 0, remaining <= REVEAL_MAX_SECONDS else { return nil }
+        return Date(timeIntervalSince1970: until)
     }
 
     func snapshot(for configuration: StashWidgetConfigIntent, in context: Context) async -> StashEntry {
@@ -461,22 +468,21 @@ private struct MicroLabel: View {
     }
 }
 
-/// The private-widgets affordance under a masked figure: a lock and the
-/// pre-translated "Tap to reveal".
+/// The private-widgets affordance under a masked figure: the pre-translated
+/// "Tap to reveal", and nothing else. The •••• above it already says the
+/// figure is hidden — a lock glyph beside those words said it a second time,
+/// which is three marks (dots, lock, words) for one idea on a tile the size
+/// of an app icon.
 private struct RevealHint: View {
     let text: String
     var color: Color = TEXT_MUTED
     var size: CGFloat = 10
     var body: some View {
-        HStack(spacing: 3) {
-            Image(systemName: "lock.fill")
-                .font(.system(size: size * 0.8, weight: .bold))
-            Text(text)
-                .font(.system(size: size, weight: .medium))
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-        }
-        .foregroundStyle(color)
+        Text(text)
+            .font(.system(size: size, weight: .medium))
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            .foregroundStyle(color)
     }
 }
 
@@ -499,7 +505,7 @@ struct StashWidgetView: View {
         case .safeToSpend: path = entry.isPrivate ? "widget-reveal" : ""   // dashboard hero
         case .healthScore: path = "audit"         // run / see the audit
         case .streak: path = "quick-expense"      // keep the chain going → log
-        case .nextBill: path = "billing"          // the bills tab
+        case .nextBill: path = entry.isPrivate ? "widget-reveal" : "billing"
         }
         return URL(string: "stashai://\(path)")
     }
@@ -543,6 +549,19 @@ struct StashWidgetView: View {
 
     private func moneyCompact(_ snap: WidgetSnapshot, _ acc: WidgetAccount?) -> String {
         entry.isPrivate ? "••" : (acc?.safeRemainingCompact ?? snap.safeRemainingCompact)
+    }
+
+    /// A bill's date/name remain useful while its monetary amount is private.
+    private func billMoneyText(_ snap: WidgetSnapshot) -> String {
+        entry.isPrivate && !snap.nextBillAmount.isEmpty ? "••••" : snap.nextBillAmount
+    }
+
+    /// In the medium tile's column the amount is a caption beside the day, so
+    /// masking it there is a SECOND •••• on a tile that already carries one
+    /// under the dial. Private mode leaves it out instead: "giffgaff · Sun"
+    /// still answers what lands and when, which is what the row is for.
+    private func billCaptionAmount(_ snap: WidgetSnapshot) -> String {
+        entry.isPrivate ? "" : snap.nextBillAmount
     }
 
     /// The subline leaks the daily budget, so private mode drops it too.
@@ -766,7 +785,7 @@ struct StashWidgetView: View {
                         .minimumScaleFactor(0.7)
                     HStack(spacing: 5) {
                         if !snap.nextBillAmount.isEmpty {
-                            Text(snap.nextBillAmount).font(.system(size: 13, weight: .semibold))
+                            Text(billMoneyText(snap)).privacySensitive().font(.system(size: 13, weight: .semibold))
                         }
                         if !snap.nextBillWhen.isEmpty {
                             Text("\(Image(systemName: "calendar")) \(snap.nextBillWhen)")
@@ -808,7 +827,7 @@ struct StashWidgetView: View {
             if snap.nextBillMerchant.isEmpty {
                 Text("\(Image(systemName: "calendar")) \(snap.labelNextBill): \(snap.labelNoneTracked)")
             } else {
-                Text("\(Image(systemName: "calendar")) \(snap.nextBillMerchant) \(snap.nextBillAmount) · \(snap.nextBillWhen)")
+                Text("\(Image(systemName: "calendar")) \(snap.nextBillMerchant) \(billMoneyText(snap)) · \(snap.nextBillWhen)")
             }
         }
     }
@@ -918,7 +937,7 @@ struct StashWidgetView: View {
                         .lineLimit(2)
                         .minimumScaleFactor(0.7)
                     if !snap.nextBillAmount.isEmpty {
-                        Text(snap.nextBillAmount)
+                        Text(billMoneyText(snap)).privacySensitive()
                             .font(.system(size: 24, weight: .bold))
                             .foregroundStyle(TEXT_BRIGHT)
                             .lineLimit(1)
@@ -967,12 +986,12 @@ struct StashWidgetView: View {
         StashMetric.statOrder.filter { $0 != entry.metric }
     }
 
+    /// No rules between the rows: the icon column and the small-caps labels
+    /// already separate them, and three hairlines on a tile this size read as
+    /// a table when the point is a glance.
     private func statColumn(_ snap: WidgetSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(sideMetrics.enumerated()), id: \.offset) { i, metric in
-                if i > 0 {
-                    Rectangle().fill(RING_TRACK).frame(height: 1)
-                }
+            ForEach(sideMetrics, id: \.rawValue) { metric in
                 statRow(metric, snap)
                     .frame(maxHeight: .infinity)
             }
@@ -989,7 +1008,7 @@ struct StashWidgetView: View {
                 label: snap.labelNextBill,
                 value: tracked ? snap.nextBillMerchant : snap.labelNoneTracked,
                 valueColor: tracked ? TEXT_BRIGHT : TEXT_MUTED,
-                caption: tracked ? [snap.nextBillAmount, snap.nextBillWhen].filter { !$0.isEmpty }.joined(separator: " · ") : ""
+                caption: tracked ? [billCaptionAmount(snap), snap.nextBillWhen].filter { !$0.isEmpty }.joined(separator: " · ") : ""
             )
         case .streak:
             StatRow(

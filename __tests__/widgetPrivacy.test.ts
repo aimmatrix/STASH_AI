@@ -1,3 +1,4 @@
+import { authenticateOwner, clearOwnerAuthentication } from '../lib/ownerAuthentication';
 import fs from 'fs';
 import path from 'path';
 
@@ -31,6 +32,7 @@ import {
 const NOW = new Date(2026, 8, 12, 20, 0, 0).getTime();
 
 beforeEach(async () => {
+    clearOwnerAuthentication();
     await AsyncStorage.clear();
     setCalls.length = 0;
     removeCalls.length = 0;
@@ -48,7 +50,9 @@ describe('private-mode preference', () => {
         await setWidgetPrivateMode(true);
         expect(await getWidgetPrivateMode()).toBe(true);
         expect(await AsyncStorage.getItem(WIDGET_PRIVATE_MODE_KEY)).toBe('1');
-        expect(removeCalls).toEqual([]); // enabling never touches the App Group
+        expect(removeCalls).toEqual([WIDGET_REVEAL_KEY]); // enabling removes old authentication too
+        removeCalls.length = 0;
+        reloadCalls.length = 0;
 
         await setWidgetPrivateMode(false);
         expect(await getWidgetPrivateMode()).toBe(false);
@@ -70,6 +74,9 @@ describe('grantWidgetReveal — the 10-second window', () => {
 
     it('writes now + WIDGET_REVEAL_SECONDS as an epoch-seconds STRING and reloads the widget', async () => {
         await setWidgetPrivateMode(true);
+        setCalls.length = 0;
+        reloadCalls.length = 0;
+        await authenticateOwner(async () => ({ success: true }));
         expect(await grantWidgetReveal(NOW)).toBe(true);
         expect(setCalls).toHaveLength(1);
         expect(setCalls[0].key).toBe(WIDGET_REVEAL_KEY);
@@ -141,4 +148,38 @@ describe('contract with lib/widgetSnapshot.ts and the Swift widget', () => {
         const layout = read('app', '_layout.tsx');
         expect(layout).toContain('<Stack.Screen name="widget-reveal" />');
     });
+});
+
+it('cannot grant a reveal without recent OS authentication', async () => {
+    expect(await grantWidgetReveal()).toBe(false);
+    expect(setCalls).toEqual([]);
+});
+it('rejects a successful prompt after its two-second handoff window', async () => {
+    jest.useFakeTimers();
+    try {
+        await authenticateOwner(async () => ({ success: true }));
+        jest.advanceTimersByTime(2001);
+        expect(await grantWidgetReveal()).toBe(false);
+        expect(setCalls).toEqual([]);
+    } finally { jest.useRealTimers(); }
+});
+
+it('routes masked bill amounts through authentication and rejects clock-skewed deadlines', () => {
+    const swift = fs.readFileSync(path.join(__dirname, '..', 'targets/widget/index.swift'), 'utf8');
+    expect(swift).toContain('case .nextBill: path = entry.isPrivate ? "widget-reveal" : "billing"');
+    expect(swift).toContain('remaining <= REVEAL_MAX_SECONDS');
+    expect(swift).not.toContain('Text(snap.nextBillAmount)');
+    expect(swift).toContain('Text(billMoneyText(snap)).privacySensitive()');
+});
+
+it('does not notify a successful privacy change when persistence fails', async () => {
+    await AsyncStorage.setItem(WIDGET_PRIVATE_MODE_KEY, '0');
+    const listener = jest.fn();
+    const unsubscribe = onWidgetPrivateModeChange(listener);
+    const write = jest.spyOn(AsyncStorage, 'setItem').mockRejectedValueOnce(new Error('disk full'));
+    try {
+        await expect(setWidgetPrivateMode(true)).rejects.toThrow('disk full');
+        expect(listener).not.toHaveBeenCalled();
+        expect(await getWidgetPrivateMode()).toBe(false);
+    } finally { write.mockRestore(); unsubscribe(); }
 });
