@@ -14,6 +14,7 @@ import { refreshPushTokenIfGranted, registerPushToken } from '../lib/notificatio
 import { touchLastActive } from '../lib/lastActive';
 import { posthog } from '../lib/posthog';
 import { Analytics, trackSignUpIfNew } from '../lib/analytics';
+import { resetSolonCharacterStore } from '../hooks/useSolonCharacter';
 import { invalidate as invalidateSWRCache } from '../lib/cache/persistentCache';
 import { clearWidgetSnapshot } from '../lib/widgetSnapshot';
 import { hasSignedInBefore, markSignedIn } from '../lib/deviceHistory';
@@ -651,6 +652,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const signOut = useCallback(async () => {
         try { Analytics.signOut(); } catch {}
+        // The next account must not inherit this one's Solon character between
+        // sign-in and its own profile load.
+        resetSolonCharacterStore();
         // Cancel all scheduled notifications so old-account reminders don't fire for new users
         await Notifications.cancelAllScheduledNotificationsAsync().catch(() => {});
         // Wipe SWR caches for this user (both memory and AsyncStorage) so the

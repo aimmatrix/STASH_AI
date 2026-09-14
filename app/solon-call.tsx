@@ -33,6 +33,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ParticleOrb } from '../components/ParticleOrb';
 import { ProPaywallModal } from '../components/ProPaywallModal';
 import { SolonCallRecoveryPanel } from '../components/solon/SolonCallRecoveryPanel';
+import { SolonCharacterPickerSheet } from '@/components/SolonCharacterPicker';
 import { Analytics, markActivatedOnce } from '../lib/analytics';
 import { hasSeenNudge, markNudgeSeen, NUDGE_KEYS } from '../lib/featureNudges';
 import { redeemPendingReferral } from '../lib/referral';
@@ -40,6 +41,8 @@ import { translateUiString } from '../lib/i18n/translationStore';
 import { buildAtlasContext } from '../lib/atlasContext';
 import type { AtlasFinancialContext } from '../lib/gemini_v2';
 import { supabase } from '../lib/supabase';
+import { currentSolonCharacter, useSolonCharacter } from '../hooks/useSolonCharacter';
+import { SOLON_CHARACTER_CHIP_A11Y, SOLON_CHARACTER_META, type SolonCharacter } from '../lib/solonCharacter';
 import {
     type CallState,
     type ChatTurn,
@@ -122,6 +125,11 @@ export default function SolonCall() {
     const [speakingEnergy, setSpeakingEnergy] = useState(0.5);
     const [callPrompt, setCallPrompt] = useState<string | null>(null);
     const [reduceMotion, setReduceMotion] = useState(false);
+    // Solon character (comedic personality) — shared with the chat header,
+    // Roast Me sheet and Profile row via the single in-memory store.
+    const [userId, setUserId] = useState<string | null>(null);
+    const { character, setCharacter } = useSolonCharacter(userId);
+    const [characterPickerVisible, setCharacterPickerVisible] = useState(false);
 
     const activeRef = useRef(true);                       // false once the user ends the call
     const allowExitRef = useRef(false);                   // true once teardown + paywall handled
@@ -161,6 +169,12 @@ export default function SolonCall() {
     const speakingPhaseRef = useRef(0);
     const chunkPulseRef = useRef(0);
     const languageRef = useRef<LanguageCode>(DEFAULT_LANGUAGE);
+    // Mirrors `character` so the TTS callbacks (defined once, called across many
+    // turns) always read the latest pick instead of a stale closure — same
+    // idiom as languageRef above.
+    // Seeded from the shared store so the very first turn already speaks in
+    // character when the chat screen loaded it before the call opened.
+    const characterRef = useRef<SolonCharacter>(currentSolonCharacter());
     const fillerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const fillerSpokenThisTurnRef = useRef(false);
     const fillerPromiseRef = useRef<Promise<void> | null>(null);
@@ -378,6 +392,7 @@ export default function SolonCall() {
                 {
                     keepRecordingMode: true,
                     persona: 'solon',
+                    character: characterRef.current,
                 },
             );
         } catch {
@@ -522,6 +537,19 @@ export default function SolonCall() {
             ? undefined
             : onSolonChunkStart;
 
+        // Non-default characters are a deliberate choice worth tracking; the
+        // default voice is just Solon and isn't interesting to count here.
+        // Fired from the FIRST audible chunk, so failed synthesis never counts.
+        const characterForTurn = characterRef.current;
+        const onChunkStartTracked = characterForTurn === 'solon'
+            ? onChunkStart
+            : (index: number, sentence: string) => {
+                if (index === 0) {
+                    try { Analytics.characterVoicePlayed({ character: characterForTurn, surface: 'call' }); } catch { /* best-effort */ }
+                }
+                onChunkStart?.(index, sentence);
+            };
+
         try {
             await playVoiceTtsChunked(
                 makeSpeakable(rawText, {
@@ -531,7 +559,8 @@ export default function SolonCall() {
                 {
                     keepRecordingMode: true,
                     persona: 'solon',
-                    onChunkStart,
+                    character: characterRef.current,
+                    onChunkStart: onChunkStartTracked,
                     // A later chunk failed to synthesize, so Solon stopped
                     // mid-sentence. This used to resolve as a clean success and
                     // the call simply went quiet — the user reads that as "it
@@ -709,6 +738,7 @@ export default function SolonCall() {
     useEffect(() => { beginListeningRef.current = beginListening; }, [beginListening]);
     useEffect(() => { processTurnRef.current = processTurn; }, [processTurn]);
     useEffect(() => { stateRef.current = state; }, [state]);
+    useEffect(() => { characterRef.current = character; }, [character]);
 
     const pauseForBackground = useCallback(async () => {
         bgPausedRef.current = true;
@@ -743,6 +773,7 @@ export default function SolonCall() {
         ctxPromiseRef.current = (async () => {
             try {
                 const { data: { user } } = await supabase.auth.getUser();
+                setUserId(user?.id ?? null);
                 // buildAtlasContext never throws — degrades to a minimal valid
                 // context on failure, so the call still works with partial data.
                 ctxRef.current = await buildAtlasContext(user?.id ?? '');
@@ -1132,6 +1163,9 @@ export default function SolonCall() {
     }, [state, level, muted, speakingEnergy, reduceMotion]);
 
     const connecting = state === 'connecting';
+    // A mid-turn swap would leave a chunk synthesized in the old voice, so the
+    // chip is inert while Solon is speaking or a turn is being processed.
+    const characterChipDisabled = state === 'speaking' || state === 'processing';
 
     return (
         <View style={[styles.container, { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 32 }]}>
@@ -1140,6 +1174,19 @@ export default function SolonCall() {
                 <View style={styles.header}>
                     <Text style={styles.headerEyebrow}>VOICE CALL</Text>
                     <Text style={styles.headerTitle}>Solon</Text>
+                    <Pressable
+                        onPress={() => setCharacterPickerVisible(true)}
+                        disabled={characterChipDisabled}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel={translateUiString(SOLON_CHARACTER_CHIP_A11Y)}
+                        accessibilityState={{ disabled: characterChipDisabled }}
+                        style={[styles.characterChip, characterChipDisabled && styles.characterChipDisabled]}
+                    >
+                        <Text style={styles.characterChipText}>
+                            {SOLON_CHARACTER_META[character].emoji} {translateUiString(SOLON_CHARACTER_META[character].name)}
+                        </Text>
+                    </Pressable>
                 </View>
                 <View style={styles.headerSide}>
                     <Pressable
@@ -1348,6 +1395,13 @@ export default function SolonCall() {
                 variant="warm"
                 onClose={() => { setValuePaywallVisible(false); navigateOut(); }}
             />
+
+            <SolonCharacterPickerSheet
+                visible={characterPickerVisible}
+                value={character}
+                onSelect={(next) => { void setCharacter(next, 'call'); }}
+                onDismiss={() => setCharacterPickerVisible(false)}
+            />
         </View>
     );
 }
@@ -1365,6 +1419,16 @@ const styles = StyleSheet.create({
     header: { alignItems: 'center', flex: 1 },
     headerEyebrow: { color: '#6B7280', fontSize: 11, letterSpacing: 2, fontWeight: '700' },
     headerTitle: { color: '#F9FAFB', fontSize: 32, fontWeight: '800', marginTop: 4 },
+    characterChip: {
+        marginTop: 10,
+        paddingHorizontal: 12,
+        paddingVertical: 5,
+        borderRadius: 999,
+        borderWidth: 1,
+        borderColor: 'rgba(249, 250, 251, 0.18)',
+    },
+    characterChipDisabled: { opacity: 0.45 },
+    characterChipText: { color: '#F9FAFB', fontSize: 12.5, fontWeight: '600' },
     orbWrapper: { alignItems: 'center', justifyContent: 'center', height: 240, width: 240 },
     orbPressable: { alignItems: 'center', justifyContent: 'center', height: 240, width: 240 },
     stateBlock: { alignItems: 'center', marginTop: 28 },

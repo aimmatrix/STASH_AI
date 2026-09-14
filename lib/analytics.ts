@@ -389,6 +389,16 @@ export const Analytics = {
   roastBudgetCtaTapped: () => track('roast_budget_cta_tapped'),
   roastSwapsCtaTapped: () => track('roast_swaps_cta_tapped'),
 
+  // Solon characters (lib/solonCharacter.ts) — the comedic personality Solon
+  // and Roast Me speak in. `source` says which entry point set it (roast sheet,
+  // chat header, call screen, profile row); a share is the growth event.
+  solonCharacterSet: (props: { character: string; source: string }) =>
+    track('solon_character_set', props),
+  solonReplyShared: (props: { character: string; target: string; kind: 'roast' | 'verdict' }) =>
+    track('solon_reply_shared', props),
+  characterVoicePlayed: (props: { character: string; surface: string }) =>
+    track('character_voice_played', props),
+
   // Solon (AI voice call) — the headline differentiator. Was completely
   // un-instrumented, so voice usage/retention was invisible. `solonCallStarted`
   // fires when the call screen opens (a call attempt); `solonCallEnded` fires

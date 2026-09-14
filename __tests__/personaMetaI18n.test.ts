@@ -11,6 +11,7 @@
 import { AUTO_TRANSLATIONS } from '../constants/i18n/autoStrings';
 import { SUPPORTED_LANGUAGE_CODES } from '../constants/i18n/languages';
 import { PERSONA_META } from '../constants/personaMeta';
+import { SOLON_CHARACTER_UI_STRINGS } from '../lib/solonCharacter';
 import { SOLON_VERDICT_PRESENTATION } from '../lib/solon/verdictSignal';
 
 const NON_ENGLISH = SUPPORTED_LANGUAGE_CODES.filter((c) => c !== 'en');
@@ -46,7 +47,7 @@ const SOLON_SCREEN_STRINGS = [
 
 describe.each(NON_ENGLISH)('persona copy is translated in %s', (lang) => {
     const dict = AUTO_TRANSLATIONS[lang] ?? {};
-    it.each([...PERSONA_STRINGS, ...VERDICT_STRINGS, ...SOLON_SCREEN_STRINGS])('%s', (source) => {
+    it.each([...PERSONA_STRINGS, ...VERDICT_STRINGS, ...SOLON_SCREEN_STRINGS, ...SOLON_CHARACTER_UI_STRINGS])('%s', (source) => {
         const t = dict[source];
         expect(typeof t).toBe('string');
         expect(t.trim().length).toBeGreaterThan(0);

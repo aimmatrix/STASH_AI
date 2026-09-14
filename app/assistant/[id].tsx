@@ -6,7 +6,7 @@ import BottomSheet from '@gorhom/bottom-sheet';
 import { useFocusEffect } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
-import { ArrowRight, ArrowUp, Check, ChevronDown, ChevronLeft, Flame, Lock, MapPin, Menu, Phone, Plus, RefreshCw, ScanLine, Sparkles, Target, X } from 'lucide-react-native';
+import { ArrowRight, ArrowUp, Check, ChevronDown, ChevronLeft, Flame, Lock, MapPin, Menu, Phone, Plus, RefreshCw, ScanLine, Share2, Sparkles, Target, X } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -96,6 +96,15 @@ import {
     type RoastLevel,
 } from '../../lib/roastMode';
 import { RoastHeatSheet } from '../../components/RoastHeatSheet';
+import { SolonCharacterPickerSheet } from '../../components/SolonCharacterPicker';
+import { ShareSolonSheet, type SolonShareTarget } from '../../components/share/ShareCardSolon';
+import { useSolonCharacter } from '../../hooks/useSolonCharacter';
+import {
+    SOLON_CHARACTER_CHIP_A11Y,
+    SOLON_CHARACTER_META,
+    SOLON_SHARE_A11Y,
+    type SolonCharacter,
+} from '../../lib/solonCharacter';
 import type { CashflowSummary } from '../../hooks/useCashflowSummary';
 import type { NetWorthResponse } from '../../hooks/useNetWorth';
 import { PERSONA_META, type Persona } from '../../constants/personaMeta';
@@ -712,6 +721,29 @@ export default function Chat() {
     const [heatSheetVisible, setHeatSheetVisible] = useState(false);
     const heatSheetVisibleRef = useRef(false);
     const [heatSheetInitialLevel, setHeatSheetInitialLevel] = useState<RoastLevel>(DEFAULT_ROAST_LEVEL);
+    // ── Solon characters ──────────────────────────────────────────────────────
+    // profiles.solon_character — one shared copy with the call screen and the
+    // Profile row. The SERVER reads the column itself (gemini-proxy for the
+    // prompt, tts-stream for the voice), so the only client obligation is that
+    // the write has landed before the next turn goes out; see handleHeatConfirm.
+    const { character: solonCharacter, setCharacter: setSolonCharacter } = useSolonCharacter(user?.id);
+    // The roast sheet is presentational, so it edits this pending copy and the
+    // commit happens on confirm — a dismissed sheet must change nothing.
+    const [pendingCharacter, setPendingCharacter] = useState<SolonCharacter>(solonCharacter);
+    const [characterSheetVisible, setCharacterSheetVisible] = useState(false);
+    // Assistant message ids whose reply came out of a roast turn. `roast` is
+    // also stamped onto the appended Message, but that field is client-only and
+    // is lost the moment the thread is re-read from the DB — this ref is the
+    // per-session record the share affordance checks.
+    const roastReplyIdsRef = useRef<Set<string>>(new Set());
+    // The reply currently being shared (null = sheet closed).
+    const [sharePayload, setSharePayload] = useState<
+        { text: string; verdict: 'go' | 'wait' | 'skip' | null; kind: 'roast' | 'verdict'; character: SolonCharacter } | null
+    >(null);
+
+    // Keep the pending pick in step with the stored value: the hook loads async,
+    // so a sheet opened before the load would otherwise commit the default.
+    useEffect(() => { setPendingCharacter(solonCharacter); }, [solonCharacter]);
     // ── Atlas Check-ins ───────────────────────────────────────────────────────
     // The check-in currently being interviewed about: Atlas asked "what do you
     // pick up at X?", so the NEXT thing the user does (a typed message or a
@@ -2408,6 +2440,9 @@ export default function Chat() {
                     });
                 }
                 if (roastTurn) {
+                    // Remember which reply this was so the bubble can offer the
+                    // share card even after the client-only `roast` flag is gone.
+                    roastReplyIdsRef.current.add(savedAssistantMsg.id);
                     try { Analytics.roastCompleted(); } catch { /* best-effort */ }
                 }
 
@@ -3483,16 +3518,23 @@ export default function Chat() {
         }
     }, [user?.id, roastPreparing, proceedRoast, currentConversationId]);
 
-    // Slider confirmed → this IS a roast fire, at this heat.
-    const handleHeatConfirm = useCallback((level: RoastLevel) => {
+    // Slider confirmed → this IS a roast fire, at this heat, in this voice.
+    const handleHeatConfirm = useCallback(async (level: RoastLevel) => {
         if (!heatSheetVisibleRef.current) return; // second tap on the same CTA
         const source = heatSheetSourceRef.current ?? 'chat_chip';
         heatSheetSourceRef.current = null;
         heatSheetVisibleRef.current = false;
         setHeatSheetVisible(false);
         try { Analytics.roastLevelChosen({ source, level }); } catch { /* best-effort */ }
+        // The character lives on the PROFILE ROW the server reads, so the write
+        // has to land before the prompt goes out — setCharacter resolves after
+        // the write (or its rollback) and never throws. A failed write is not a
+        // reason to withhold the roast: it just gets roasted in the old voice.
+        if (pendingCharacter !== solonCharacter) {
+            await setSolonCharacter(pendingCharacter, 'roast');
+        }
         void proceedRoast(source, level);
-    }, [proceedRoast]);
+    }, [proceedRoast, pendingCharacter, solonCharacter, setSolonCharacter]);
 
     // Dismissed without confirming → the roast never happened. Nothing was
     // seeded yet (proceedRoast is what seeds), so cancelling is just clearing
@@ -3506,12 +3548,15 @@ export default function Chat() {
         heatSheetSourceRef.current = null;
         heatSheetVisibleRef.current = false;
         setHeatSheetVisible(false);
+        // An uncommitted character pick dies with the sheet, or the next open
+        // would show a selection the profile never took.
+        setPendingCharacter(solonCharacter);
         pendingRoastSeedRef.current = null;
         pendingRoastLevelRef.current = null;
         roastModeRef.current = false;
         roastPreparingRef.current = false;
         setRoastPreparing(false);
-    }, []);
+    }, [solonCharacter]);
 
     // Deep link: stashai://assistant/atlas?roast=1[&roast_level=N] (dashboard
     // RoastMeModal). Fires once, and only once the financial context has loaded
@@ -4038,9 +4083,42 @@ export default function Chat() {
                         </View>
                         <VoicePlaybackButton
                             messageText={scrubAtlasReply(parsed?.text_reply || item.content)}
+                            // Solon and roast replies are spoken BY the chosen
+                            // character (tts-stream picks the voice off the id);
+                            // Atlas's own replies pass nothing and keep the
+                            // default voice.
+                            character={
+                                persona === 'solon' || item.roast === true || roastReplyIdsRef.current.has(item.id)
+                                    ? solonCharacter
+                                    : undefined
+                            }
                             onProRequired={() => setPaywallVisible(true)}
                             onError={(msg) => Alert.alert('Voice Playback Failed', msg)}
                         />
+                        {/* Share card — the point of the characters. Offered on
+                            Solon's verdicts and on every roast reply. */}
+                        {persona === 'solon' || item.roast === true || roastReplyIdsRef.current.has(item.id) ? (
+                            <Pressable
+                                onPress={() => setSharePayload({
+                                    text: scrubAtlasReply(parsed?.text_reply || item.content),
+                                    verdict: parsed?.verdict ?? null,
+                                    // The character at share time — the reply's own
+                                    // author is not persisted, and a swap after the
+                                    // fact must not re-badge old replies later.
+                                    character: solonCharacter,
+                                    kind: item.roast === true || roastReplyIdsRef.current.has(item.id)
+                                        ? 'roast'
+                                        : 'verdict',
+                                })}
+                                hitSlop={12}
+                                accessibilityRole="button"
+                                accessibilityLabel={SOLON_SHARE_A11Y}
+                                testID={`solon-share-${item.id}`}
+                                style={styles.replyShareBtn}
+                            >
+                                <Share2 color={textTok.weekday} size={16} strokeWidth={2} />
+                            </Pressable>
+                        ) : null}
                     </BubbleEnter>
                 )}
 
@@ -4304,6 +4382,29 @@ export default function Chat() {
                         <Text style={styles.headerTitle}>{personaMeta.name}</Text>
                         <ChevronDown size={16} color={textTok.muted} strokeWidth={2} />
                     </Pressable>
+                    {/* Who Solon is speaking as. On the default character the
+                        title already says "Solon", so the chip is just the 🪐
+                        glyph — an invitation, not a second name. */}
+                    {persona === 'solon' ? (
+                        <Pressable
+                            onPress={() => setCharacterSheetVisible(true)}
+                            hitSlop={6}
+                            accessible={true}
+                            accessibilityRole="button"
+                            accessibilityLabel={translateUiString(SOLON_CHARACTER_CHIP_A11Y)}
+                            testID="solon-character-chip"
+                            style={styles.characterChip}
+                        >
+                            <Text style={styles.characterChipEmoji} translate={false}>
+                                {SOLON_CHARACTER_META[solonCharacter].emoji}
+                            </Text>
+                            {solonCharacter === 'solon' ? null : (
+                                <Text style={styles.characterChipText} numberOfLines={1}>
+                                    {SOLON_CHARACTER_META[solonCharacter].name}
+                                </Text>
+                            )}
+                        </Pressable>
+                    ) : null}
                 </View>
                 <View style={[styles.headerSide, styles.headerSideRight]}>
                     {persona === 'solon' && (
@@ -4742,10 +4843,42 @@ export default function Chat() {
                 <RoastHeatSheet
                     visible
                     initialLevel={heatSheetInitialLevel}
+                    character={pendingCharacter}
+                    onCharacterChange={setPendingCharacter}
                     onConfirm={handleHeatConfirm}
                     onDismiss={handleHeatDismiss}
                 />
             )}
+
+            {/* Header-chip picker. Writes straight through (there is no confirm
+                step here), so Done just closes. */}
+            <SolonCharacterPickerSheet
+                visible={characterSheetVisible}
+                value={solonCharacter}
+                onSelect={(next) => { void setSolonCharacter(next, 'chat'); }}
+                onDismiss={() => setCharacterSheetVisible(false)}
+            />
+
+            {/* Share card for a Solon verdict / roast reply. */}
+            {sharePayload ? (
+                <ShareSolonSheet
+                    visible
+                    text={sharePayload.text}
+                    character={sharePayload.character}
+                    verdict={sharePayload.verdict}
+                    kind={sharePayload.kind}
+                    onShared={(target: SolonShareTarget) => {
+                        try {
+                            Analytics.solonReplyShared({
+                                character: sharePayload.character,
+                                target,
+                                kind: sharePayload.kind,
+                            });
+                        } catch { /* best-effort */ }
+                    }}
+                    onClose={() => setSharePayload(null)}
+                />
+            ) : null}
 
             <ConversationDrawer
                 visible={drawerVisible}
@@ -5039,6 +5172,38 @@ const styles = StyleSheet.create({
         height: 6,
         borderRadius: 3,
         backgroundColor: C.solonAccent,
+    },
+    // Sits UNDER the title (headerCenter is a column), so it never competes
+    // with the persona switch for the tap target beside the name.
+    characterChip: {
+        marginTop: -2,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+        paddingHorizontal: 8,
+        paddingVertical: 2,
+        borderRadius: 999,
+        backgroundColor: 'rgba(255,255,255,0.06)',
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.08)',
+    },
+    characterChipEmoji: {
+        fontSize: 11,
+        lineHeight: 15,
+    },
+    characterChipText: {
+        maxWidth: 120,
+        fontSize: 11,
+        lineHeight: 15,
+        color: textTok.muted,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    // The share affordance beside read-aloud on a Solon / roast reply.
+    replyShareBtn: {
+        width: 32,
+        height: 28,
+        alignItems: 'flex-start',
+        justifyContent: 'center',
     },
     personaMenuLayer: {
         zIndex: 100,

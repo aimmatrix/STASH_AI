@@ -4,6 +4,7 @@ import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Volume2, Square } from 'lucide-react-native';
 
+import { Analytics } from '@/lib/analytics';
 import { isProUser } from '@/lib/subscription';
 import { resolveVoiceUiError } from '@/lib/userFacingError';
 import { playVoiceTts, stopVoicePlayback, subscribeVoicePlaybackEnd } from '@/lib/voice/tts';
@@ -11,6 +12,12 @@ import { playVoiceTts, stopVoicePlayback, subscribeVoicePlaybackEnd } from '@/li
 export type VoicePlaybackButtonProps = {
   /** Plain text inside an Atlas bubble to read aloud */
   messageText: string;
+  /**
+   * Solon character id (lib/solonCharacter). Set ONLY for Solon replies and
+   * roast replies — tts-stream picks the matching voice off it. Atlas's own
+   * replies pass nothing and keep the default voice.
+   */
+  character?: string;
   disabled?: boolean;
   onProRequired?: () => void;
   onError?: (message: string) => void;
@@ -21,6 +28,7 @@ export type VoicePlaybackButtonProps = {
  */
 export function VoicePlaybackButton({
   messageText,
+  character,
   disabled,
   onProRequired,
   onError,
@@ -60,8 +68,11 @@ export function VoicePlaybackButton({
     setLoading(true);
     setPlayingSlice(null);
     try {
-      await playVoiceTts(slice);
+      await playVoiceTts(slice, { character });
       setPlayingSlice(slice);
+      if (character) {
+        try { Analytics.characterVoicePlayed({ character, surface: 'chat' }); } catch { /* best-effort */ }
+      }
     } catch (e) {
       const resolved = resolveVoiceUiError(e ?? 'Playback failed');
       if (resolved.action === 'pro_required') {
@@ -72,7 +83,7 @@ export function VoicePlaybackButton({
     } finally {
       setLoading(false);
     }
-  }, [disabled, loading, isPlayingThis, onError, onProRequired, slice, trimmed]);
+  }, [disabled, loading, isPlayingThis, onError, onProRequired, slice, trimmed, character]);
 
   return (
     <View style={styles.hitArea}>

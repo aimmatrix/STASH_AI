@@ -143,6 +143,7 @@ async function synthesizeToFile(
   voice: string,
   model: string,
   voiceCall: boolean,
+  character?: string,
 ): Promise<string> {
   // One deadline covering the request AND the body read. Without it a socket
   // that connects and then stalls mid-body hangs forever: fetch's promise has
@@ -163,7 +164,13 @@ async function synthesizeToFile(
       },
       // voice_call marks a Solon call turn so the proxy allows a free user's
       // one-free-call window; Atlas read-aloud omits it and stays Pro-only.
-      body: JSON.stringify({ text: input, voice, model, voice_call: voiceCall }),
+      body: JSON.stringify({
+        text: input,
+        voice,
+        model,
+        voice_call: voiceCall,
+        ...(character && character !== 'solon' ? { character } : {}),
+      }),
       signal: controller.signal,
     });
 
@@ -284,6 +291,13 @@ export async function stopVoicePlayback(): Promise<void> {
 export type PlayVoiceTtsOptions = {
   /** Explicit OpenAI voice id. Overrides `persona` when set (escape hatch). */
   voice?: string;
+  /**
+   * Solon character id (lib/solonCharacter.ts). tts-stream resolves the
+   * character's model, voice and steering text SERVER-side; anything it does
+   * not know falls back to `voice`/`model` below. Omit (or 'solon') for the
+   * plain voice. Only Solon turns and Roast Me replies pass it.
+   */
+  character?: string;
   /** Who is speaking — resolves to a voice via PERSONA_VOICES. Default 'atlas'. */
   persona?: VoicePersona;
   model?: string;
@@ -345,6 +359,7 @@ export async function playVoiceTts(text: string, options: PlayVoiceTtsOptions = 
     resolveVoice(options),
     options.model ?? 'tts-1',
     options.keepRecordingMode === true,
+    options.character,
   );
 
   try {
@@ -469,7 +484,7 @@ export async function playVoiceTtsChunked(
     preload: async (_index, sentence) => {
       const budget = await checkVoiceTtsBudget(user.id, sentence.length);
       if (!budget.allowed) throw new Error(budget.reason);
-      const path = await synthesizeToFile(sentence, auth, voice, model, voiceCall);
+      const path = await synthesizeToFile(sentence, auth, voice, model, voiceCall, options.character);
 
       try {
         let settle: () => void = () => {};

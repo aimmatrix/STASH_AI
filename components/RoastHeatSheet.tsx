@@ -75,13 +75,22 @@ import {
     ROAST_LEVEL_META,
     type RoastLevel,
 } from '../lib/roastMode';
+import { SOLON_CHARACTER_ROAST_LABEL, type SolonCharacter } from '../lib/solonCharacter';
 import { Pressable } from './Pressable';
+import { SolonCharacterStrip } from './SolonCharacterPicker';
 import { Text } from './Text';
 
 export interface RoastHeatSheetProps {
     visible: boolean;
     /** Pre-set slider position (last-used level). */
     initialLevel?: RoastLevel;
+    /**
+     * Who does the roasting. Presentational like the rest of this sheet — the
+     * parent owns the value and is the one that writes it (the write has to
+     * land BEFORE the roast fires, since the server reads the column).
+     */
+    character: SolonCharacter;
+    onCharacterChange: (next: SolonCharacter) => void;
     /** User committed — fire the roast at this level. */
     onConfirm: (level: RoastLevel) => void;
     /** Backdrop, "Not today", or hardware back. */
@@ -569,6 +578,8 @@ function RadialBlob({
 export function RoastHeatSheet({
     visible,
     initialLevel = DEFAULT_ROAST_LEVEL,
+    character,
+    onCharacterChange,
     onConfirm,
     onDismiss,
 }: RoastHeatSheetProps): React.JSX.Element {
@@ -865,6 +876,14 @@ export function RoastHeatSheet({
                         </Animated.Text>
                     </View>
 
+                    {/* Who's holding the flamethrower. Compact cards: this sheet
+                        already runs tall on a 5.4" phone and the strip must not
+                        push the CTA under the home indicator. */}
+                    <View style={styles.characterSection}>
+                        <Text style={styles.characterLabel}>{SOLON_CHARACTER_ROAST_LABEL}</Text>
+                        <SolonCharacterStrip value={character} onChange={onCharacterChange} compact />
+                    </View>
+
                     <View style={styles.sliderSection}>
                         <View
                             style={styles.trackRow}
@@ -1133,6 +1152,20 @@ const styles = StyleSheet.create({
         minHeight: 38,
         color: '#9CA3AF',
         fontFamily: 'Inter_400Regular',
+    },
+    // The strip scrolls edge to edge, so only the label is inset — the cards
+    // carry their own CARD_PAD gutter inside the scroller's contentContainer.
+    characterSection: {
+        paddingTop: 16,
+    },
+    characterLabel: {
+        paddingHorizontal: CARD_PAD,
+        marginBottom: 8,
+        fontSize: 11,
+        letterSpacing: 0.8,
+        textTransform: 'uppercase',
+        color: '#6B7280',
+        fontFamily: 'Inter_700Bold',
     },
     sliderSection: {
         paddingHorizontal: CARD_PAD,

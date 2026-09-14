@@ -50,6 +50,9 @@ import { getNotificationStatus, registerPushToken } from '../../lib/notification
 import { isHourlyPayType } from '../../lib/hourlyPay';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { Analytics, track } from '../../lib/analytics';
+import { useSolonCharacter } from '../../hooks/useSolonCharacter';
+import { SOLON_CHARACTER_META, SOLON_CHARACTER_ROW_A11Y_HINT, SOLON_CHARACTER_ROW_TITLE } from '../../lib/solonCharacter';
+import { SolonCharacterPickerSheet } from '@/components/SolonCharacterPicker';
 import { NEEDS_ATTENTION_ROUTE } from '../../lib/navigation';
 import { OFFLINE_QUEUE_CHANGED_EVENT } from '../../lib/offlineEvents';
 import { getDeadLetterCount } from '../../lib/offlineQueue';
@@ -176,6 +179,10 @@ export default function Profile() {
     const [savingRegional, setSavingRegional] = useState(false);
 
     const [coachIntensity, setCoachIntensity] = useState<CoachIntensity>(DEFAULT_COACH_INTENSITY);
+    // Solon character — shared with the chat header, Roast Me sheet and call
+    // screen via the single in-memory store (hooks/useSolonCharacter.ts).
+    const { character: solonCharacter, setCharacter: setSolonCharacter } = useSolonCharacter(user?.id);
+    const [characterPickerVisible, setCharacterPickerVisible] = useState(false);
     const [osNotifStatus, setOsNotifStatus] = useState<'granted' | 'denied' | 'undetermined' | null>(null);
     const [referralCount, setReferralCount] = useState<number | null>(null);
     const lastTokenRegisterAtRef = useRef(0);
@@ -713,6 +720,12 @@ export default function Profile() {
                         accessibilityHint="Tap to change how direct Atlas and Solon are"
                     />
                     <Row
+                        label={SOLON_CHARACTER_ROW_TITLE}
+                        value={translateUiString(SOLON_CHARACTER_META[solonCharacter].name)}
+                        onPress={() => setCharacterPickerVisible(true)}
+                        accessibilityHint={SOLON_CHARACTER_ROW_A11Y_HINT}
+                    />
+                    <Row
                         label="Notifications"
                         value={notificationsValue}
                         onPress={() => router.push('/profile/notifications' as any)}
@@ -952,6 +965,13 @@ export default function Profile() {
                     currencySymbol={currencySymbol}
                 />
             </ScrollView>
+
+            <SolonCharacterPickerSheet
+                visible={characterPickerVisible}
+                value={solonCharacter}
+                onSelect={(next) => { void setSolonCharacter(next, 'profile'); }}
+                onDismiss={() => setCharacterPickerVisible(false)}
+            />
 
             <ReferralGrantedHost />
         </View>
