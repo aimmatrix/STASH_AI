@@ -1,6 +1,6 @@
 import * as LocalAuthentication from 'expo-local-authentication';
 import { Fingerprint } from 'lucide-react-native';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { createContext, useContext, useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, AppState, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
@@ -12,6 +12,10 @@ import { getBiometricLockEnabled, onBiometricLockChange } from '../lib/biometric
 import { authenticateOwner } from '../lib/ownerAuthentication';
 import { useIncomeMode } from '../hooks/useIncomeMode';
 import { onHourlyHoursPrompt } from '../lib/hourlyPayPromptEvents';
+
+const VaultAccessContext = createContext(false);
+/** Financial voice actions must wait for this vault's current unlock state. */
+export const useVaultUnlocked = () => useContext(VaultAccessContext);
 
 interface BiometricVaultProps {
     children: React.ReactNode;
@@ -192,6 +196,9 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
         const subscription = AppState.addEventListener('change', nextAppState => {
             if (nextAppState === 'background') {
                 wasBackgrounded.current = true;
+                // Revoke financial-action access as soon as the app leaves the
+                // foreground, rather than leaving an unlocked context until resume.
+                if (hasBiometrics && lockPrefEnabled) setIsLocked(true);
             }
 
             if (nextAppState === 'active') {
@@ -291,7 +298,9 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
     // right screen, not back on the dashboard.
     return (
         <View style={{ flex: 1 }}>
-            {children}
+            <VaultAccessContext.Provider value={!isLocked}>
+                {children}
+            </VaultAccessContext.Provider>
             <PaydaySuccessModal
                 visible={paydayModalVisible}
                 amount={paydayAmount}
