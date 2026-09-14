@@ -11,6 +11,9 @@ import { Goal } from '../hooks/useGoals';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 
+/** One-tap amounts, moved here from the goal card's old quick-add rail. */
+const QUICK_ADD_AMOUNTS = [10, 25, 50] as const;
+
 interface AddSavingsBottomSheetProps {
     onSavingsAdded: (goalId: string, amount: number) => Promise<boolean>;
     currencySymbol?: string;
@@ -159,6 +162,36 @@ export const AddSavingsBottomSheet = forwardRef<AddSavingsBottomSheetRef, AddSav
                                             onSubmitEditing={() => Keyboard.dismiss()}
                                         />
                                     </View>
+
+                                    {/* The amounts the goal card used to carry as
+                                        a four-button rail on every row. They live
+                                        here now: one tap fills the field, the
+                                        button below commits — so a mis-tap never
+                                        moves money on its own. */}
+                                    <View style={styles.quickRow}>
+                                        {QUICK_ADD_AMOUNTS.map((preset) => {
+                                            const selected = amount === String(preset);
+                                            return (
+                                                <Pressable
+                                                    key={preset}
+                                                    style={[styles.quickChip, selected && styles.quickChipActive]}
+                                                    onPress={() => {
+                                                        Haptics.selectionAsync();
+                                                        setAmount(String(preset));
+                                                    }}
+                                                    accessibilityRole="button"
+                                                    accessibilityLabel={`${translateUiString('Add')} ${currencySymbol}${preset}`}
+                                                >
+                                                    <Text
+                                                        style={[styles.quickChipText, selected && styles.quickChipTextActive]}
+                                                        translate={false}
+                                                    >
+                                                        {currencySymbol}{preset}
+                                                    </Text>
+                                                </Pressable>
+                                            );
+                                        })}
+                                    </View>
                                 </View>
 
                                 {/* Submit Button */}
@@ -208,6 +241,32 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
+    },
+    quickRow: {
+        flexDirection: 'row',
+        gap: 8,
+        marginTop: 10,
+    },
+    quickChip: {
+        flex: 1,
+        height: 44,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.14)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    quickChipActive: {
+        backgroundColor: 'rgba(16,185,129,0.14)',
+        borderColor: 'rgba(16,185,129,0.5)',
+    },
+    quickChipText: {
+        fontSize: 14,
+        color: '#94A3B8',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    quickChipTextActive: {
+        color: '#34D399',
     },
     headerLeft: {
         flexDirection: 'row',

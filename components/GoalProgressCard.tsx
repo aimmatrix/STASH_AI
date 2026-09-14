@@ -2,87 +2,56 @@ import { useRouter } from 'expo-router';
 /**
  * GoalProgressCard — the goals-list card.
  *
- * Ported from the "Goals Screen" design doc (claude.ai/design project
- * "Goals list redesign for STASH AI"): a compact, scannable card with a single
- * emerald accent. Replaces the previous 150px Lottie piggy-bank card with an
- * 8px progress bar so four goals fit on one screen instead of one and a half.
+ * Simplified pass (design canvas "Goals Simplified"): a card carries only what
+ * a user needs to decide whether to act on this goal — what it is, how far
+ * along it is, and one way to put money in. Everything that used to explain,
+ * congratulate or duplicate lives one tap deeper on the goal's own screen.
+ *
+ * Four lines, in this order:
+ *   1. emoji · name · 🔥 (high priority only) · star (top goal) · %
+ *   2. progress bar
+ *   3. saved of target   ·   countdown / shared   ·   +
+ *   4. Atlas — only when a dated goal gives Atlas something concrete to say.
+ *
+ * Deliberately gone: the priority chip (a bare flame says it), the countdown
+ * pill, the "Completed" badge (the tick says it), the encouragement copy that
+ * changed with every 10%, the pace block AND its separate Atlas link (now one
+ * line), the deadline/sub-goal meta row, the +10/+25/+50 rail (the sheet owns
+ * amounts now), the done banner with its two buttons, and the "Shared /
+ * Make shared" footer.
  *
  * Three card variants, in ascending priority: base → top goal → completed.
  *
  * Top goal is a single star beside the name: filled when this is the top goal,
- * outlined (and tappable) when it isn't. There is no separate "Set as top"
- * footer action and no "Top goal" badge — the star is the whole affordance.
- * Likewise "Shared" appears exactly once, in the footer row, never as a badge.
- *
- * Plus one orthogonal variant: EVENT (goals.kind = 'event'). An event is the
- * same row with a date and event framing, so it reuses this card wholesale —
- * same progress bar, same quick-add rails, same priority badge — and only
- * swaps the deadline line for the number an event actually turns on:
- * "£15/week to make it". See lib/goalEvents.ts.
+ * outlined (and tappable) when it isn't. The star is the whole affordance.
  */
 import { useEffect, useMemo } from 'react';
-import { StyleSheet, View, ActivityIndicator } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
-import { Calendar, CalendarClock, Check, Star, Users } from 'lucide-react-native';
+import { CalendarClock, Check, ChevronRight, Plus, Star, Users } from 'lucide-react-native';
 import { Pressable } from './Pressable';
 // Shared dark-surface palette — see the note in PotBottomSheet.
 import { C } from './chat/chatTokens';
 import { Text } from './Text';
-import { GoalPriorityChip } from './GoalPriorityChip';
-import { formatMoney, SUPPORTED_CURRENCIES, type CurrencyCode } from '../constants/Currencies';
+import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { Goal } from '../hooks/useGoals';
 import { computeEventPace } from '../lib/goalDeadlines';
 import { eventCountdownParts, isDatedGoal } from '../lib/goalEvents';
 import { translateUiString } from '../lib/i18n/translationStore';
 
-/** The three one-tap top-up amounts on every active card. */
-const QUICK_ADD_AMOUNTS = [10, 25, 50] as const;
-
 export interface GoalProgressCardProps {
     goal: Goal;
-    currencySymbol?: string;
     currencyCode: string;
-    /** Rendered inline on the deadline row ("· 3 sub-goals"). */
-    subGoalCount?: number;
-    /** Owner-only secondary actions. Members who joined a shared goal don't get them. */
+    /** Owner-only actions. Members who joined a shared goal don't get them. */
     isOwner?: boolean;
-    /** Which quick-add amount is in flight for THIS goal (null if none). */
-    loadingAmount?: number | null;
-    /** True while any quick-add on any card is running — disables every chip. */
-    anyLoading?: boolean;
     onPress?: () => void;
-    onQuickAdd?: (amount: number) => void;
-    onCustomAdd?: () => void;
+    /** The `+` button — opens the add-savings sheet for this goal. */
+    onAdd?: () => void;
     onSetTopGoal?: () => void;
-    onConvertToShared?: () => void;
-    /** Completed cards only — routes to the goal detail screen's withdraw sheet. */
-    onWithdraw?: () => void;
-    /** Completed cards only. */
-    onStartNewGoal?: () => void;
     accessibilityLabel?: string;
 }
 
-/**
- * "Aug 2026" + "4 mo left". Returns null for an unparseable date so a bad row
- * renders a card without a deadline rather than "Invalid Date".
- */
-function formatDeadline(targetDate: string): { label: string; left: string } | null {
-    const due = new Date(targetDate);
-    if (Number.isNaN(due.getTime())) return null;
-
-    const label = due.toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
-    const days = Math.ceil((due.getTime() - Date.now()) / 86_400_000);
-
-    let left: string;
-    if (days < 0) left = translateUiString('Overdue');
-    else if (days === 0) left = translateUiString('Due today');
-    else if (days < 31) left = `${days} ${translateUiString(days === 1 ? 'day left' : 'days left')}`;
-    else left = `${Math.round(days / 30.44)} ${translateUiString('mo left')}`;
-
-    return { label, left };
-}
-
-/** "24 days" / "Tomorrow" / "Today" / "2 days ago" — the event countdown pill. */
+/** "24 days" / "Tomorrow" / "Today" / "2 days ago" — the inline countdown. */
 function formatCountdown(daysLeft: number): string {
     const { text, count } = eventCountdownParts(daysLeft);
     return count === null ? translateUiString(text) : `${count} ${translateUiString(text)}`;
@@ -90,38 +59,23 @@ function formatCountdown(daysLeft: number): string {
 
 export function GoalProgressCard({
     goal,
-    currencySymbol = '$',
     currencyCode,
-    subGoalCount = 0,
     isOwner = true,
-    loadingAmount = null,
-    anyLoading = false,
     onPress,
-    onQuickAdd,
-    onCustomAdd,
+    onAdd,
     onSetTopGoal,
-    onConvertToShared,
-    onWithdraw,
-    onStartNewGoal,
     accessibilityLabel,
 }: GoalProgressCardProps) {
     const pct = Math.max(0, Math.min(100, Math.round(goal.percentage)));
     const completed = goal.target_amount > 0 && goal.current_amount >= goal.target_amount;
-    const remaining = Math.max(0, goal.target_amount - goal.current_amount);
     const isTop = !!goal.is_top_goal;
 
     // Money is always formatted in the goal's OWN currency — a goal can be
     // denominated differently from the user's display currency.
     const router = useRouter();
     const goalCurrency = (goal.currency_code ?? currencyCode) as CurrencyCode;
-    const goalSymbol = SUPPORTED_CURRENCIES[goal.currency_code as CurrencyCode]?.symbol ?? currencySymbol;
 
-    const deadline = goal.target_date ? formatDeadline(goal.target_date) : null;
-
-    // A goal with a day attached leads with the weekly gap instead of the plain
-    // deadline label. Keyed on the DATE, not on `kind`: creation is now one form
-    // with a date toggle, and the goals that predate that toggle already carry a
-    // target_date they were never given a countdown for. Recomputed on every
+    // A goal with a day attached carries a weekly number; recomputed on every
     // render — and therefore after every contribution — rather than cached,
     // because a stale weekly number is worse than no number at all.
     const isDated = isDatedGoal(goal);
@@ -138,6 +92,43 @@ export function GoalProgressCard({
         [isDated, goal.target_amount, goal.current_amount, goal.target_date, goal.created_at, goalCurrency],
     );
 
+    /**
+     * The one sentence Atlas has to offer about this goal — the pace figure the
+     * old violet block carried, now in Atlas's own voice because tapping it is
+     * how you get the rest of the answer. Null means Atlas has nothing useful
+     * to add, and the row doesn't render: an undated goal has no pace to speak
+     * of, and a finished one needs no plan.
+     */
+    const atlasLine = useMemo(() => {
+        if (completed || !eventPace) return null;
+        if (eventPace.passed) return translateUiString("Date passed — let's set a new plan");
+        if (!eventPace.showWeekly) {
+            // Inside the last week a per-week figure is theatre — it's just the
+            // remaining amount with extra steps.
+            return `${formatMoney(eventPace.remaining, goalCurrency)} ${translateUiString('to go before the day')}`;
+        }
+        return eventPace.behind
+            // Behind the line it was created on: name the new number rather than
+            // telling them off — the tap is there to renegotiate it.
+            ? `${formatMoney(eventPace.perWeek, goalCurrency)}/${translateUiString('week now to make it')}`
+            : `${formatMoney(eventPace.perWeek, goalCurrency)}/${translateUiString('week keeps you on track')}`;
+    }, [completed, eventPace, goalCurrency]);
+
+    const openAtlas = () => {
+        if (!eventPace) return;
+        router.push({
+            pathname: '/assistant/atlas',
+            params: {
+                ask: `Help me make a realistic plan for my goal ${goal.name}. I have saved ${formatMoney(goal.current_amount, goalCurrency)} of ${formatMoney(goal.target_amount, goalCurrency)}, with target date ${goal.target_date}. ${eventPace.passed ? 'The date has passed; help me choose a new date or retire the goal without losing my savings.' : `It needs ${formatMoney(eventPace.perWeek, goalCurrency)} per week now.`} Compare that with what I can afford after bills and other goals. Suggest a specific weekly amount and an alternative date if needed; explain the trade-off and ask before changing anything.`,
+            },
+        } as never);
+    };
+
+    const countdown = !completed && isDated && eventPace && goal.target_date
+        ? formatCountdown(eventPace.daysLeft)
+        : null;
+    const canAdd = !completed && !eventPace?.passed;
+
     const barWidth = useSharedValue(pct);
     useEffect(() => {
         barWidth.value = withTiming(pct, { duration: 550, easing: Easing.bezier(0.22, 1, 0.36, 1) });
@@ -152,84 +143,67 @@ export function GoalProgressCard({
             accessibilityRole="button"
             accessibilityLabel={accessibilityLabel}
         >
-            {/* ---- Identity row: emoji · name + badges · percentage ---- */}
+            {/* ---- Identity row: emoji · name · priority · star · percentage ---- */}
             <View style={styles.identityRow}>
                 <View style={[styles.emojiTile, completed && styles.emojiTileCompleted]}>
                     <Text style={styles.emoji} translate={false}>{goal.emoji}</Text>
                 </View>
 
-                <View style={styles.identityText}>
-                    <View style={styles.nameRow}>
-                        <Text style={styles.name} numberOfLines={1} translate={false}>{goal.name}</Text>
-                        {/* The star IS the top-goal control. Filled = this is the
-                            top goal (static). Outlined = tap to make it the top
-                            goal (owners only — members of a shared goal can't
-                            reprioritise someone else's list). */}
-                        {isTop ? (
-                            <View
-                                style={styles.starHit}
-                                accessible={true}
-                                accessibilityLabel={translateUiString('Top goal')}
-                            >
-                                <Star color="#34D399" size={17} fill="#34D399" strokeWidth={1.8} />
-                            </View>
-                        ) : (isOwner && !completed) ? (
-                            <Pressable
-                                style={({ pressed }) => [styles.starHit, pressed && styles.starHitPressed]}
-                                onPress={(event) => {
-                                    event.stopPropagation();
-                                    onSetTopGoal?.();
-                                }}
-                                hitSlop={8}
-                                accessible={true}
-                                accessibilityRole="button"
-                                accessibilityLabel={`${translateUiString('Set')} ${goal.name} ${translateUiString('as top goal')}`}
-                            >
-                                <Star color="#8DA0AE" size={17} strokeWidth={1.8} />
-                            </Pressable>
-                        ) : null}
-                    </View>
+                <View style={styles.nameRow}>
+                    <Text style={styles.name} numberOfLines={1} translate={false}>{goal.name}</Text>
 
-                    {(completed || isDated || goal.priority === 'high' || goal.priority === 'medium') && (
-                        <View style={styles.badgeRow}>
-                            {/* Priority marker first — it's what decides where the
-                                user's spare money goes, so it reads before the
-                                descriptive badges. Renders nothing for LOW. */}
-                            {!completed && <GoalPriorityChip priority={goal.priority} />}
-                            {/* Countdown pill — the whole point of an event is
-                                how close it is, so it outranks every descriptive
-                                badge below. */}
-                            {isDated && eventPace && goal.target_date && (
-                                <View
-                                    style={[
-                                        styles.badge,
-                                        eventPace.passed ? styles.badgeNeutral : styles.badgeEvent,
-                                    ]}
-                                >
-                                    <CalendarClock
-                                        color={eventPace.passed ? '#AEBCC7' : '#C4B5FD'}
-                                        size={11}
-                                        strokeWidth={2.1}
-                                    />
-                                    <Text
-                                        style={eventPace.passed ? styles.badgeTextNeutral : styles.badgeTextEvent}
-                                        translate={false}
-                                    >
-                                        {formatCountdown(eventPace.daysLeft)}
-                                    </Text>
-                                </View>
-                            )}
-                            {completed && (
-                                <View style={[styles.badge, styles.badgeAccentStrong]}>
-                                    <Check color="#34D399" size={12} strokeWidth={2.6} />
-                                    <Text style={styles.badgeTextAccent}>Completed</Text>
-                                </View>
-                            )}
-                        </View>
+                    {/* Priority is a bare flame, and only for HIGH — the list
+                        already sorts by priority, so badging every card would
+                        make the signal worthless. Medium and low say nothing. */}
+                    {!completed && goal.priority === 'high' && (
+                        <Text
+                            style={styles.priorityFlame}
+                            translate={false}
+                            accessible={true}
+                            accessibilityLabel={translateUiString('High priority')}
+                        >
+                            🔥
+                        </Text>
                     )}
+
+                    {/* The star IS the top-goal control. Filled = this is the
+                        top goal (static). Outlined = tap to make it the top
+                        goal (owners only — members of a shared goal can't
+                        reprioritise someone else's list). */}
+                    {isTop ? (
+                        <View
+                            style={styles.starHit}
+                            accessible={true}
+                            accessibilityLabel={translateUiString('Top goal')}
+                        >
+                            <Star color="#34D399" size={17} fill="#34D399" strokeWidth={1.8} />
+                        </View>
+                    ) : (isOwner && !completed) ? (
+                        <Pressable
+                            style={({ pressed }) => [styles.starHit, pressed && styles.starHitPressed]}
+                            onPress={(event) => {
+                                event.stopPropagation();
+                                onSetTopGoal?.();
+                            }}
+                            hitSlop={8}
+                            accessible={true}
+                            accessibilityRole="button"
+                            accessibilityLabel={`${translateUiString('Set')} ${goal.name} ${translateUiString('as top goal')}`}
+                        >
+                            <Star color="#8DA0AE" size={17} strokeWidth={1.8} />
+                        </Pressable>
+                    ) : null}
                 </View>
 
-                <Text style={styles.pct} translate={false}>{pct}%</Text>
+                {/* A finished goal shows a tick where the percentage was — 100%
+                    and a "Completed" badge said the same thing twice. */}
+                {completed ? (
+                    <View style={styles.doneTick} accessible={true} accessibilityLabel={translateUiString('Completed')}>
+                        <Check color="#34D399" size={14} strokeWidth={2.6} />
+                    </View>
+                ) : (
+                    <Text style={styles.pct} translate={false}>{pct}%</Text>
+                )}
             </View>
 
             {/* ---- Progress ---- */}
@@ -237,180 +211,61 @@ export function GoalProgressCard({
                 <Animated.View style={[styles.barFill, completed && styles.barFillCompleted, barAnimatedStyle]} />
             </View>
 
+            {/* ---- Money · state · add ---- */}
             <View style={styles.amountsRow}>
                 <Text style={styles.amounts} numberOfLines={1} translate={false}>
                     <Text style={styles.amountSaved} translate={false}>{formatMoney(goal.current_amount, goalCurrency)}</Text>
-                    <Text style={styles.amountTarget} translate={false}> / {formatMoney(goal.target_amount, goalCurrency)}</Text>
+                    <Text style={styles.amountTarget} translate={false}> {translateUiString('of')} {formatMoney(goal.target_amount, goalCurrency)}</Text>
                 </Text>
-                {completed ? (
-                    <Text style={[styles.remaining, styles.remainingDone]}>Fully funded</Text>
-                ) : (
-                    <Text style={styles.remaining} translate={false}>
-                        {pct === 0
-                            ? `${formatMoney(remaining, goalCurrency)} ${translateUiString('to go')}`
-                            : pct < 10
-                                ? translateUiString("You've started — that's the hardest part 💪")
-                                : pct < 25
-                                    ? `${formatMoney(remaining, goalCurrency)} ${translateUiString('to go — building momentum')}`
-                                    : pct < 50
-                                        ? `${translateUiString('Quarter there already 🔥')} · ${formatMoney(remaining, goalCurrency)} ${translateUiString('to go')}`
-                                        : pct < 75
-                                            ? `${translateUiString('Over halfway!')} ${formatMoney(remaining, goalCurrency)} ${translateUiString('left')}`
-                                            : `${translateUiString('Nearly there — just')} ${formatMoney(remaining, goalCurrency)} ${translateUiString('to go 🎯')}`}
-                    </Text>
-                )}
+
+                <View style={styles.metaActions}>
+                    {/* Events read in violet rather than the emerald used for
+                        money state, so a countdown never looks like progress. */}
+                    {countdown && (
+                        <View style={styles.metaItem}>
+                            <CalendarClock color="#C4B5FD" size={13} strokeWidth={2.1} />
+                            <Text style={styles.metaEvent} translate={false}>{countdown}</Text>
+                        </View>
+                    )}
+                    {goal.is_shared && (
+                        <View style={styles.metaItem}>
+                            <Users color="#94A3B8" size={13} strokeWidth={2} />
+                            <Text style={styles.metaShared}>Shared</Text>
+                        </View>
+                    )}
+                    {canAdd && (
+                        <Pressable
+                            style={({ pressed }) => [styles.addBtn, pressed && styles.addBtnPressed]}
+                            onPress={(event) => {
+                                event.stopPropagation();
+                                onAdd?.();
+                            }}
+                            accessible={true}
+                            accessibilityRole="button"
+                            accessibilityLabel={`${translateUiString('Add money to')} ${goal.name}`}
+                        >
+                            <Plus color="#04140D" size={18} strokeWidth={2.4} />
+                        </Pressable>
+                    )}
+                </View>
             </View>
 
-            {/* ---- Event pace: the one number that matters ---- */}
-            {isDated && eventPace && !eventPace.passed && !completed && (
-                <View style={[styles.paceRow, eventPace.behind && styles.paceRowBehind]}>
-                    <Text
-                        style={[styles.paceText, eventPace.behind && styles.paceTextBehind]}
-                        translate={false}
-                    >
-                        {eventPace.showWeekly
-                            ? (eventPace.behind
-                                // Behind the line it was created on: name the new
-                                // number AND offer the other lever, so the card
-                                // isn't just telling them off.
-                                ? `${formatMoney(eventPace.perWeek, goalCurrency)}/${translateUiString('week now')} — ${translateUiString('needed to reach your target')}`
-                                : `${formatMoney(eventPace.perWeek, goalCurrency)}/${translateUiString("week — you're on it 🔥")}`)
-                            // Inside the last week a per-week figure is theatre —
-                            // it's just the remaining amount with extra steps.
-                            : `${formatMoney(eventPace.remaining, goalCurrency)} ${translateUiString('to go before the day')}`}
-                    </Text>
-                </View>
-            )}
-
-            {!completed && eventPace && (
-                <Pressable accessibilityRole="button" style={styles.paceRow} onPress={(event) => {
-                    event.stopPropagation();
-                    router.push({ pathname: '/assistant/atlas', params: { ask: `Help me make a realistic plan for my goal ${goal.name}. I have saved ${formatMoney(goal.current_amount, goalCurrency)} of ${formatMoney(goal.target_amount, goalCurrency)}, with target date ${goal.target_date}. ${eventPace.passed ? 'The date has passed; help me choose a new date or retire the goal without losing my savings.' : `It needs ${formatMoney(eventPace.perWeek, goalCurrency)} per week now.`} Compare that with what I can afford after bills and other goals. Suggest a specific weekly amount and an alternative date if needed; explain the trade-off and ask before changing anything.` } } as never);
-                }}><Text style={styles.paceText}>{eventPace.passed ? 'Date passed · discuss a new plan with Atlas' : 'Discuss this plan with Atlas →'}</Text></Pressable>
-            )}
-
-            {/* ---- Deadline · sub-goals ---- */}
-            {(deadline || subGoalCount > 0) && (
-                <View style={styles.metaRow}>
-                    <Calendar color="#6C7E8C" size={14} strokeWidth={1.8} />
-                    {deadline && (
-                        <Text style={styles.metaText} translate={false}>
-                            {/* Name the actual day — "Sat 22 Aug" is what the
-                                user has in their head. The countdown ("24 days")
-                                lives in the pill above, so it isn't repeated
-                                here. Every dated goal gets this now, not just
-                                the ones created through the old event form. */}
-                            {goal.target_date
-                                ? new Date(goal.target_date).toLocaleDateString(undefined, {
-                                    weekday: 'short', day: 'numeric', month: 'short',
-                                })
-                                : `${deadline.label} · ${deadline.left}`}
-                        </Text>
-                    )}
-                    {subGoalCount > 0 && (
-                        <Text style={styles.metaTextDim} translate={false}>
-                            {deadline ? '· ' : ''}{subGoalCount} {translateUiString(subGoalCount === 1 ? 'sub-goal' : 'sub-goals')}
-                        </Text>
-                    )}
-                </View>
-            )}
-
-            {/* ---- Quick add (active goals only) ---- */}
-            {!completed && !eventPace?.passed && (
-                <View style={styles.actionRow}>
-                    {QUICK_ADD_AMOUNTS.map((amount) => (
-                        <Pressable
-                            key={amount}
-                            style={({ pressed }) => [
-                                styles.quickAddBtn,
-                                pressed && styles.quickAddBtnPressed,
-                                anyLoading && styles.btnDisabled,
-                            ]}
-                            onPress={() => onQuickAdd?.(amount)}
-                            disabled={anyLoading}
-                            accessible={true}
-                            accessibilityRole="button"
-                            accessibilityLabel={`${translateUiString('Quick add')} ${goalSymbol}${amount} ${translateUiString('to')} ${goal.name}`}
-                        >
-                            {loadingAmount === amount ? (
-                                <ActivityIndicator size="small" color="#04140D" />
-                            ) : (
-                                <Text style={styles.quickAddBtnText} translate={false}>+{goalSymbol}{amount}</Text>
-                            )}
-                        </Pressable>
-                    ))}
-                    <Pressable
-                        style={({ pressed }) => [styles.ghostBtn, pressed && styles.ghostBtnPressed]}
-                        onPress={onCustomAdd}
-                        disabled={anyLoading}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel={`${translateUiString('Add custom amount to')} ${goal.name}`}
-                    >
-                        <Text style={styles.ghostBtnText}>Custom</Text>
-                    </Pressable>
-                </View>
-            )}
-
-            {/* ---- Completed: banner + withdraw / start again ---- */}
-            {completed && (
-                <>
-                    <View style={styles.doneBanner}>
-                        <Check color="#34D399" size={18} strokeWidth={2.4} />
-                        <Text style={styles.doneBannerText}>Goal reached — brilliantly done.</Text>
-                    </View>
-                    {(onWithdraw || onStartNewGoal) && (
-                        <View style={styles.actionRow}>
-                            {onWithdraw && (
-                                <Pressable
-                                    style={({ pressed }) => [styles.primaryBtn, pressed && styles.quickAddBtnPressed]}
-                                    onPress={onWithdraw}
-                                    accessible={true}
-                                    accessibilityRole="button"
-                                    accessibilityLabel={`${translateUiString('Withdraw from')} ${goal.name}`}
-                                >
-                                    <Text style={styles.quickAddBtnText}>Withdraw</Text>
-                                </Pressable>
-                            )}
-                            {onStartNewGoal && (
-                                <Pressable
-                                    style={({ pressed }) => [styles.ghostBtn, styles.ghostBtnWide, pressed && styles.ghostBtnPressed]}
-                                    onPress={onStartNewGoal}
-                                    accessible={true}
-                                    accessibilityRole="button"
-                                    accessibilityLabel="Start a new goal"
-                                >
-                                    <Text style={styles.ghostBtnText}>Start a new goal</Text>
-                                </Pressable>
-                            )}
-                        </View>
-                    )}
-                </>
-            )}
-
-            {/* ---- Footer: sharing state, shown exactly once ----
-                Shared goals show it to everyone (members included); only the
-                owner of a solo goal gets the "Make shared" action. */}
-            {(goal.is_shared || isOwner) && (
-                <View style={styles.secondaryRow}>
-                    {goal.is_shared ? (
-                        <View style={styles.secondaryItem}>
-                            <Users color="#34D399" size={15} strokeWidth={1.9} />
-                            <Text style={styles.secondaryTextActive}>Shared</Text>
-                        </View>
-                    ) : (
-                        <Pressable
-                            style={styles.secondaryItem}
-                            onPress={onConvertToShared}
-                            accessible={true}
-                            accessibilityRole="button"
-                            accessibilityLabel={`${translateUiString('Convert')} ${goal.name} ${translateUiString('to a shared goal')}`}
-                        >
-                            <Users color="#8DA0AE" size={15} strokeWidth={1.9} />
-                            <Text style={styles.secondaryText}>Make shared</Text>
-                        </Pressable>
-                    )}
-                </View>
+            {/* ---- Atlas: one line, only when there's a number worth saying ---- */}
+            {atlasLine && (
+                <Pressable
+                    style={({ pressed }) => [styles.atlasRow, pressed && styles.atlasRowPressed]}
+                    onPress={(event) => {
+                        event.stopPropagation();
+                        openAtlas();
+                    }}
+                    accessible={true}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${translateUiString('Ask Atlas about')} ${goal.name}`}
+                >
+                    <Text style={styles.atlasName}>Atlas</Text>
+                    <Text style={styles.atlasText} numberOfLines={2} translate={false}>{atlasLine}</Text>
+                    <ChevronRight color="#A5B4FC" size={14} strokeWidth={2} />
+                </Pressable>
             )}
         </Pressable>
     );
@@ -474,11 +329,9 @@ const styles = StyleSheet.create({
         fontSize: 21,
         lineHeight: 26,
     },
-    identityText: {
+    nameRow: {
         flex: 1,
         minWidth: 0,
-    },
-    nameRow: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 6,
@@ -488,6 +341,10 @@ const styles = StyleSheet.create({
         fontSize: 16.5,
         color: C.onSurface,
         fontFamily: 'Inter_700Bold',
+    },
+    priorityFlame: {
+        fontSize: 12,
+        lineHeight: 16,
     },
     starHit: {
         // 17pt glyph inside a ~30pt box; hitSlop tops it up to 44pt so the
@@ -501,83 +358,22 @@ const styles = StyleSheet.create({
     starHitPressed: {
         backgroundColor: 'rgba(255,255,255,0.06)',
     },
-    badgeRow: {
-        flexDirection: 'row',
-        flexWrap: 'wrap',
-        gap: 6,
-        marginTop: 7,
-    },
-    badge: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 4,
-        paddingHorizontal: 8,
-        paddingVertical: 3,
-        borderRadius: 999,
-        borderWidth: 1,
-    },
-    badgeAccent: {
-        backgroundColor: 'rgba(16,185,129,0.12)',
-        borderColor: 'rgba(16,185,129,0.35)',
-    },
-    badgeAccentStrong: {
-        backgroundColor: 'rgba(16,185,129,0.14)',
-        borderColor: 'rgba(16,185,129,0.4)',
-    },
-    badgeNeutral: {
-        backgroundColor: 'rgba(255,255,255,0.05)',
-        borderColor: 'rgba(255,255,255,0.1)',
-    },
-    badgeTextAccent: {
-        fontSize: 11,
-        color: C.mintDim,
-        fontFamily: 'Inter_600SemiBold',
-    },
-    badgeTextNeutral: {
-        fontSize: 11,
-        color: C.muted,
-        fontFamily: 'Inter_600SemiBold',
-    },
-    // Events read in violet rather than the emerald used for money state, so a
-    // countdown never looks like progress.
-    badgeEvent: {
-        backgroundColor: 'rgba(139,92,246,0.14)',
-        borderColor: 'rgba(139,92,246,0.4)',
-    },
-    badgeTextEvent: {
-        fontSize: 11,
-        color: '#C4B5FD',
-        fontFamily: 'Inter_700Bold',
-        fontVariant: ['tabular-nums'],
-    },
-
-    paceRow: {
-        marginTop: 10,
-        paddingVertical: 9,
-        paddingHorizontal: 12,
-        borderRadius: 12,
-        backgroundColor: 'rgba(139,92,246,0.1)',
-        borderWidth: 1,
-        borderColor: 'rgba(139,92,246,0.26)',
-    },
-    paceRowBehind: {
-        backgroundColor: 'rgba(245,158,11,0.1)',
-        borderColor: 'rgba(245,158,11,0.32)',
-    },
-    paceText: {
-        fontSize: 14,
-        color: '#DDD3FE',
-        fontFamily: 'Inter_700Bold',
-    },
-    paceTextBehind: {
-        color: '#FCD34D',
-    },
     pct: {
         fontSize: 20,
         color: C.mintDim,
         fontFamily: 'Inter_800ExtraBold',
         fontVariant: ['tabular-nums'],
         lineHeight: 22,
+    },
+    doneTick: {
+        width: 28,
+        height: 28,
+        borderRadius: 14,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: 'rgba(16,185,129,0.14)',
+        borderWidth: 1,
+        borderColor: 'rgba(16,185,129,0.4)',
     },
 
     barTrack: {
@@ -586,7 +382,7 @@ const styles = StyleSheet.create({
         backgroundColor: 'rgba(148,163,184,0.12)',
         overflow: 'hidden',
         marginTop: 14,
-        marginBottom: 10,
+        marginBottom: 12,
     },
     barFill: {
         height: '100%',
@@ -603,7 +399,7 @@ const styles = StyleSheet.create({
     amountsRow: {
         flexDirection: 'row',
         justifyContent: 'space-between',
-        alignItems: 'baseline',
+        alignItems: 'center',
         gap: 10,
     },
     amounts: {
@@ -619,130 +415,67 @@ const styles = StyleSheet.create({
         color: C.mutedDim,
         fontFamily: 'JetBrainsMono_500Medium',
     },
-    remaining: {
+    metaActions: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 14,
+        flexShrink: 0,
+    },
+    metaItem: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 5,
+    },
+    metaEvent: {
+        fontSize: 12.5,
+        color: '#C4B5FD',
+        fontFamily: 'Inter_700Bold',
+        fontVariant: ['tabular-nums'],
+    },
+    metaShared: {
         fontSize: 12.5,
         color: C.muted,
         fontFamily: 'Inter_600SemiBold',
     },
-    remainingDone: {
-        color: C.mintDim,
-    },
-
-    metaRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 7,
-        marginTop: 11,
-    },
-    metaText: {
-        fontSize: 12,
-        color: C.muted,
-        fontFamily: 'Inter_400Regular',
-    },
-    metaTextDim: {
-        fontSize: 12,
-        color: C.mutedDim,
-        fontFamily: 'Inter_400Regular',
-    },
-
-    actionRow: {
-        flexDirection: 'row',
-        gap: 8,
-        marginTop: 15,
-    },
-    quickAddBtn: {
-        flex: 1,
+    addBtn: {
+        width: 44,
         height: 44,
         borderRadius: 12,
         backgroundColor: C.userBubble,
         alignItems: 'center',
         justifyContent: 'center',
     },
-    primaryBtn: {
-        flex: 1,
-        height: 44,
-        borderRadius: 12,
-        backgroundColor: C.userBubble,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    quickAddBtnPressed: {
+    addBtnPressed: {
         backgroundColor: '#0E9E70',
     },
-    btnDisabled: {
-        opacity: 0.55,
+
+    atlasRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        marginTop: 14,
+        paddingVertical: 6,
+        // Marginned back out so the stripe hugs the text without padding the
+        // card, while the row keeps a comfortable touch height.
+        marginBottom: -6,
+        paddingLeft: 10,
+        borderLeftWidth: 2,
+        borderLeftColor: C.aiStripe,
     },
-    quickAddBtnText: {
-        fontSize: 14,
-        color: '#04140D',
+    atlasRowPressed: {
+        borderLeftColor: C.aiAccent,
+    },
+    atlasName: {
+        fontSize: 12.5,
+        color: C.aiAccent,
         fontFamily: 'Inter_700Bold',
     },
-    ghostBtn: {
+    atlasText: {
         flex: 1,
-        height: 44,
-        borderRadius: 12,
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.14)',
-        backgroundColor: 'transparent',
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    ghostBtnWide: {
-        flex: 1.4,
-    },
-    ghostBtnPressed: {
-        backgroundColor: 'rgba(255,255,255,0.06)',
-    },
-    ghostBtnText: {
-        fontSize: 14,
+        minWidth: 0,
+        fontSize: 13,
+        lineHeight: 18,
         color: C.muted,
-        fontFamily: 'Inter_600SemiBold',
-    },
-
-    doneBanner: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 10,
-        marginTop: 15,
-        paddingHorizontal: 14,
-        paddingVertical: 12,
-        borderRadius: 12,
-        backgroundColor: 'rgba(16,185,129,0.1)',
-        borderWidth: 1,
-        borderColor: 'rgba(16,185,129,0.3)',
-    },
-    doneBannerText: {
-        flex: 1,
-        fontSize: 13,
-        color: '#6EE7B7',
-        fontFamily: 'Inter_600SemiBold',
-    },
-
-    secondaryRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 20,
-        marginTop: 13,
-        paddingTop: 13,
-        borderTopWidth: 1,
-        borderTopColor: 'rgba(255,255,255,0.05)',
-    },
-    secondaryItem: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 6,
-        // Keeps the 44pt touch target without visually padding the row.
-        paddingVertical: 6,
-        marginVertical: -6,
-    },
-    secondaryText: {
-        fontSize: 13,
-        color: C.muted,
-        fontFamily: 'Inter_600SemiBold',
-    },
-    secondaryTextActive: {
-        fontSize: 13,
-        color: C.mintDim,
-        fontFamily: 'Inter_600SemiBold',
+        fontFamily: 'Inter_500Medium',
     },
 });

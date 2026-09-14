@@ -1,10 +1,10 @@
 /**
  * GoalsListSkeleton — placeholder for `app/(tabs)/goals/index.tsx`.
  *
- * Mirrors the redesigned GoalProgressCard layout (design doc "Goals Screen"):
- * emoji tile + name/badge + percentage, an 8px bar, the amounts row, and the
- * four quick-add buttons. Keep in step with GoalProgressCard so the swap from
- * skeleton to real card doesn't shift the page.
+ * Mirrors the simplified GoalProgressCard: emoji tile + name + percentage, an
+ * 8px bar, and the amounts row with the `+` button. Keep in step with
+ * GoalProgressCard so the swap from skeleton to real card doesn't shift the
+ * page.
  */
 import React from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
@@ -18,7 +18,6 @@ export default function GoalsListSkeleton() {
     return (
         <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
             <Text style={styles.title}>Your goals</Text>
-            <Text style={styles.subtitle}>Loading your savings…</Text>
 
             {Array.from({ length: 3 }).map((_, i) => (
                 <View key={i} style={styles.card}>
@@ -26,7 +25,6 @@ export default function GoalsListSkeleton() {
                         <Skeleton width={42} height={42} radius={12} />
                         <View style={styles.identityText}>
                             <Skeleton width="58%" height={14} radius={6} />
-                            <Skeleton width="34%" height={11} radius={6} dim style={styles.badgePlaceholder} />
                         </View>
                         <Skeleton width={42} height={20} radius={6} />
                     </View>
@@ -34,16 +32,8 @@ export default function GoalsListSkeleton() {
                     <Skeleton width="100%" height={8} radius={999} style={styles.bar} />
 
                     <View style={styles.amountsRow}>
-                        <Skeleton width={90} height={14} radius={6} />
-                        <Skeleton width={70} height={12} radius={6} dim />
-                    </View>
-
-                    <View style={styles.actionRow}>
-                        {Array.from({ length: 4 }).map((__, j) => (
-                            <View key={j} style={styles.actionSlot}>
-                                <Skeleton width="100%" height={44} radius={12} dim />
-                            </View>
-                        ))}
+                        <Skeleton width={130} height={15} radius={6} />
+                        <Skeleton width={44} height={44} radius={12} dim />
                     </View>
                 </View>
             ))}
@@ -58,14 +48,8 @@ const styles = StyleSheet.create({
         fontSize: 27,
         letterSpacing: -0.4,
         color: '#F3F8FB',
-        fontFamily: 'Inter_800ExtraBold',
-    },
-    subtitle: {
-        fontSize: 13.5,
-        color: '#7C8D9A',
-        marginTop: 5,
         marginBottom: 20,
-        fontFamily: 'Inter_400Regular',
+        fontFamily: 'Inter_800ExtraBold',
     },
     card: {
         backgroundColor: GOAL_CARD_TOKENS.surface,
@@ -77,9 +61,6 @@ const styles = StyleSheet.create({
     },
     identityRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
     identityText: { flex: 1 },
-    badgePlaceholder: { marginTop: 8 },
-    bar: { marginTop: 16, marginBottom: 12 },
-    amountsRow: { flexDirection: 'row', justifyContent: 'space-between' },
-    actionRow: { flexDirection: 'row', gap: 8, marginTop: 16 },
-    actionSlot: { flex: 1 },
+    bar: { marginTop: 14, marginBottom: 12 },
+    amountsRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
 });

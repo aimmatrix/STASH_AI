@@ -45,6 +45,8 @@ import { buildInviteUrl } from '../../../lib/inviteLinks';
 import { maybeRequestReview } from '../../../lib/reviewPrompt';
 import { shareInvite } from '../../../lib/referral';
 import { translateUiString } from '../../../lib/i18n/translationStore';
+import { promptConvertToShared } from '../../../lib/goalSharing';
+import { ProPaywallModal } from '../../../components/ProPaywallModal';
 import { parseMoneyInput } from '../../../lib/parseMoneyInput';
 import { contributionAmountLabel, sharedWithdrawAvailable } from '../../../lib/sharedGoalWithdraw';
 import { Analytics } from '../../../lib/analytics';
@@ -1550,6 +1552,9 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
     const withdrawModalRef = useRef<GoalWithdrawModalRef>(null);
     const personalAutoOpenedRef = useRef(false);
 
+    // Shown when a free user taps "Make shared" — shared goals are Pro.
+    const [paywallVisible, setPaywallVisible] = useState(false);
+
     const {
         contributions,
         withdrawals,
@@ -2042,6 +2047,30 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                         </Pressable>
                     </View>
 
+                    {/* Turning this into a shared goal lives here rather than on
+                        every row of the goals list, which used to carry it as a
+                        permanent footer. */}
+                    <Pressable
+                        style={personalStyles.makeSharedBtn}
+                        onPress={() => {
+                            if (!user?.id) return;
+                            promptConvertToShared({
+                                goal: { id: goalRow.id, name: goalRow.name },
+                                userId: user.id,
+                                onUpgradeNeeded: () => setPaywallVisible(true),
+                                // The list re-reads the goal on the way back and
+                                // shows it as shared; tapping in again opens the
+                                // group hub with its invite code.
+                                onConverted: onBack,
+                            });
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${translateUiString('Convert')} ${goalRow.name} ${translateUiString('to a shared goal')}`}
+                    >
+                        <Users color="#8DA0AE" size={15} strokeWidth={1.9} />
+                        <Text style={personalStyles.makeSharedText}>Make shared</Text>
+                    </Pressable>
+
                     <View style={styles.section}>
                         <View style={styles.sectionHeader}>
                             <View style={styles.sectionTitleRow}>
@@ -2233,6 +2262,9 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                 {/* Sub-goal create sheet — lifted to root so it overlays the screen. */}
                 <SubGoalBottomSheet ref={subGoalSheetRef} parentGoalId={goalRow.id} currencySymbol={personalGoalCurrencyMeta.symbol} />
 
+                {/* Shared goals are Pro — "Make shared" above opens this. */}
+                <ProPaywallModal visible={paywallVisible} onClose={() => setPaywallVisible(false)} />
+
 
                 {/* ── Withdraw modal (free-amount + per-row undo) ── */}
                 <GoalWithdrawModal
@@ -2272,6 +2304,19 @@ const personalStyles = StyleSheet.create({
     actionRow: {
         flexDirection: 'row',
         gap: 12,
+    },
+    makeSharedBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 6,
+        height: 44,
+        marginTop: 10,
+    },
+    makeSharedText: {
+        fontSize: 13,
+        color: '#94A3B8',
+        fontFamily: 'Inter_600SemiBold',
     },
     prioritySection: {
         backgroundColor: '#1F2937',

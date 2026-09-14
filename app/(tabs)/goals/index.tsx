@@ -3,7 +3,6 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { useFocusEffect } from '@react-navigation/native';
 import { PENDING_INVITE_KEY } from '../../join-goal/[code]';
-import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Plus } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -13,7 +12,6 @@ import { Pressable } from '../../../components/Pressable';
 import { Text } from '../../../components/Text';
 // NOTE (bug-244): no nested GestureHandlerRootView — see app/(tabs)/index.tsx.
 import { AddSavingsBottomSheet, AddSavingsBottomSheetRef } from '../../../components/AddSavingsBottomSheet';
-import { GoalReachedCelebration } from '../../../components/animations/GoalReachedCelebration';
 import { C } from '../../../components/chat/chatTokens';
 import { GoalProgressCard } from '../../../components/GoalProgressCard';
 import { JoinGoalSheet, JoinGoalSheetRef } from '../../../components/JoinGoalSheet';
@@ -23,8 +21,9 @@ import { Goal, useGoals } from '../../../hooks/useGoals';
 import { GoalPaceRiskCard } from '../../../components/GoalPaceRiskCard';
 import { EventRecapCard } from '../../../components/EventRecapCard';
 import { compareGoalsByPriority } from '../../../lib/goalPriority';
+import { promptConvertToShared } from '../../../lib/goalSharing';
 import { getManualWalletBalance } from '../../../lib/wallet';
-import { canCreateGoal, FREE_LIMITS, getSubscriptionStatus } from '../../../lib/subscription';
+import { canCreateGoal, FREE_LIMITS } from '../../../lib/subscription';
 import { useAuth } from '../../../context/AuthContext';
 import { translateUiString } from '../../../lib/i18n/translationStore';
 import { FeatureNudgeCard } from '../../../components/FeatureNudgeCard';
@@ -33,21 +32,11 @@ import { NUDGE_KEYS } from '../../../lib/featureNudges';
 
 type GoalRowProps = {
     goal: Goal;
-    currencySymbol: string;
     currencyCode: string;
-    subGoalCount: number;
     isOwner: boolean;
-    /** Which quick-add amount is currently loading for THIS goal (null if none). */
-    loadingAmount: number | null;
-    /** True while any quick-add (on any goal) is in flight — disables the buttons. */
-    anyLoading: boolean;
     onPress: (goal: Goal) => void;
-    onQuickAdd: (goal: Goal, amount: number) => void;
-    onCustomAdd: (goal: Goal) => void;
+    onAdd: (goal: Goal) => void;
     onSetTopGoal: (goal: Goal) => void;
-    onConvertToShared: (goal: Goal) => void;
-    onWithdraw: (goal: Goal) => void;
-    onStartNewGoal: () => void;
 };
 
 // Memoized goal card. Extracted so the goals FlatList virtualizes off-screen
@@ -59,36 +48,20 @@ type GoalRowProps = {
 // "Goals Screen"); this row only binds handlers to the goal it owns.
 const GoalRow = memo(function GoalRow({
     goal,
-    currencySymbol,
     currencyCode,
-    subGoalCount,
     isOwner,
-    loadingAmount,
-    anyLoading,
     onPress,
-    onQuickAdd,
-    onCustomAdd,
+    onAdd,
     onSetTopGoal,
-    onConvertToShared,
-    onWithdraw,
-    onStartNewGoal,
 }: GoalRowProps) {
     return (
         <GoalProgressCard
             goal={goal}
-            currencySymbol={currencySymbol}
             currencyCode={currencyCode}
-            subGoalCount={subGoalCount}
             isOwner={isOwner}
-            loadingAmount={loadingAmount}
-            anyLoading={anyLoading}
             onPress={() => onPress(goal)}
-            onQuickAdd={(amount) => onQuickAdd(goal, amount)}
-            onCustomAdd={() => onCustomAdd(goal)}
+            onAdd={() => onAdd(goal)}
             onSetTopGoal={() => onSetTopGoal(goal)}
-            onConvertToShared={() => onConvertToShared(goal)}
-            onWithdraw={() => onWithdraw(goal)}
-            onStartNewGoal={onStartNewGoal}
             accessibilityLabel={`${goal.name}. ${goal.is_shared ? translateUiString('Tap to view group') : translateUiString('Tap to view goal details')}`}
         />
     );
@@ -104,7 +77,7 @@ const GoalSeparator = () => <View style={{ height: 14 }} />;
 const GOALS_FRESHNESS_MS = 60_000;
 
 export default function GoalsScreen() {
-    const { goals, loading, refreshing, currencySymbol, currencyCode, refetch, addSavings, setTopGoal, subGoalCounts } = useGoals();
+    const { goals, loading, refreshing, currencySymbol, currencyCode, refetch, addSavings, setTopGoal } = useGoals();
     const { user } = useAuth();
     const addSavingsRef = useRef<AddSavingsBottomSheetRef>(null);
     const joinGoalSheetRef = useRef<JoinGoalSheetRef>(null);
@@ -114,10 +87,6 @@ export default function GoalsScreen() {
     const { openInvites: openInvitesParam } = useLocalSearchParams<{ openInvites?: string }>();
     const [walletBalance, setWalletBalance] = useState<number | undefined>(undefined);
     const [paywallVisible, setPaywallVisible] = useState(false);
-    // Name of the goal that JUST hit its target via a quick-add chip → drives the
-    // B6 celebration overlay (the bottom-sheet path shows its own; the detail
-    // screen shows its own — this covers the one-tap chip on the goal card).
-    const [goalReachedName, setGoalReachedName] = useState<string | null>(null);
     const [firstName, setFirstName] = useState<string>('');
 
     useEffect(() => {
@@ -204,9 +173,10 @@ export default function GoalsScreen() {
         router.push({ pathname: '/(tabs)/goals/[id]', params: { id: goal.id } });
     }, [router]);
 
-    // The "Custom" quick-add chip keeps the fast path: a bottom sheet right on
-    // the list, no navigation.
-    const handleCustomAdd = useCallback((goal: Goal) => {
+    // The card's `+` — a bottom sheet right on the list, no navigation. The
+    // sheet owns the amounts now (its own £10/£25/£50 row), which is what let
+    // the card drop its four-button quick-add rail.
+    const handleAdd = useCallback((goal: Goal) => {
         addSavingsRef.current?.open(goal);
     }, []);
 
@@ -235,48 +205,21 @@ export default function GoalsScreen() {
         await setTopGoal(goal.id);
     }, [setTopGoal]);
 
-    // Withdrawing needs the goal's full contribution ledger, which only the
-    // detail screen loads — so the completed card's Withdraw button routes
-    // there with `withdraw=1` (the detail screen auto-opens its withdraw sheet
-    // on that param) rather than duplicating the fetch and money RPCs here.
-    const handleWithdraw = useCallback((goal: Goal) => {
-        router.push({ pathname: '/(tabs)/goals/[id]', params: { id: goal.id, withdraw: '1' } });
-    }, [router]);
-
+    // Only the save-with-friends nudge converts from this screen now — the
+    // card's permanent "Make shared" footer is gone, and the goal's own screen
+    // carries the action. Same confirm + Pro gate either way (lib/goalSharing).
     const handleConvertToShared = useCallback((goal: Goal) => {
-        Alert.alert(
-            'Turn this into a shared goal?',
-            `"${goal.name}" will become a group goal. You'll get an invite code to share with friends or family so they can contribute too. Your current balance carries over, but the contribution history starts fresh.`,
-            [
-                { text: 'Cancel', style: 'cancel' },
-                {
-                    text: 'Make It Shared',
-                    onPress: async () => {
-                        const { isPro } = await getSubscriptionStatus().catch(() => ({ isPro: false }));
-                        if (!isPro) {
-                            setPaywallVisible(true);
-                            return;
-                        }
-
-                        const { error } = await supabase
-                            .from('goals')
-                            .update({ is_shared: true })
-                            .eq('id', goal.id)
-                            .eq('user_id', user!.id);
-
-                        if (error) {
-                            Alert.alert('Could not convert', error.message || 'Please try again.');
-                            return;
-                        }
-
-                        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-                        await refetch();
-                        router.push({ pathname: '/(tabs)/goals/[id]', params: { id: goal.id } });
-                    },
-                },
-            ]
-        );
-    }, [refetch, router, user]);
+        if (!user?.id) return;
+        promptConvertToShared({
+            goal,
+            userId: user.id,
+            onUpgradeNeeded: () => setPaywallVisible(true),
+            onConverted: async () => {
+                await refetch();
+                router.push({ pathname: '/(tabs)/goals/[id]', params: { id: goal.id } });
+            },
+        });
+    }, [refetch, router, user?.id]);
 
     const [showPastGoals, setShowPastGoals] = useState(false);
     const pastGoalCount = goals.filter(g => isGoalPastDue(g)).length;
@@ -332,47 +275,16 @@ export default function GoalsScreen() {
         surface: 'goals_tab',
     });
 
-    const [quickAddLoading, setQuickAddLoading] = useState<string | null>(null); // `${goalId}-${amount}`
-
-    const handleQuickAdd = useCallback(async (goal: Goal, amount: number) => {
-        const key = `${goal.id}-${amount}`;
-        setQuickAddLoading(key);
-        // Capture pre-save state so we can tell if THIS add crosses the target.
-        const wasBelowTarget = goal.target_amount > 0 && goal.current_amount < goal.target_amount;
-        const success = await addSavings(goal.id, amount);
-        if (success) {
-            await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-            if (wasBelowTarget && goal.current_amount + amount >= goal.target_amount) {
-                await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-                setGoalReachedName(goal.name);
-            }
-        }
-        setQuickAddLoading(null);
-    }, [addSavings]);
-
-    const renderGoal = useCallback(({ item: goal }: { item: Goal }) => {
-        const loadingAmount = quickAddLoading && quickAddLoading.startsWith(`${goal.id}-`)
-            ? Number(quickAddLoading.slice(goal.id.length + 1))
-            : null;
-        return (
-            <GoalRow
-                goal={goal}
-                currencySymbol={currencySymbol}
-                currencyCode={currencyCode}
-                subGoalCount={subGoalCounts?.[goal.id] ?? 0}
-                isOwner={goal.user_id === user?.id}
-                loadingAmount={loadingAmount}
-                anyLoading={quickAddLoading !== null}
-                onPress={handleGoalPress}
-                onQuickAdd={handleQuickAdd}
-                onCustomAdd={handleCustomAdd}
-                onSetTopGoal={handleSetTopGoal}
-                onConvertToShared={handleConvertToShared}
-                onWithdraw={handleWithdraw}
-                onStartNewGoal={handleCreateGoal}
-            />
-        );
-    }, [currencySymbol, currencyCode, subGoalCounts, user?.id, quickAddLoading, handleGoalPress, handleCustomAdd, handleQuickAdd, handleSetTopGoal, handleConvertToShared, handleWithdraw, handleCreateGoal]);
+    const renderGoal = useCallback(({ item: goal }: { item: Goal }) => (
+        <GoalRow
+            goal={goal}
+            currencyCode={currencyCode}
+            isOwner={goal.user_id === user?.id}
+            onPress={handleGoalPress}
+            onAdd={handleAdd}
+            onSetTopGoal={handleSetTopGoal}
+        />
+    ), [currencyCode, user?.id, handleGoalPress, handleAdd, handleSetTopGoal]);
 
     if (loading) {
         return <GoalsListSkeleton />;
@@ -415,7 +327,6 @@ export default function GoalsScreen() {
                                             >
                                                 {firstName ? `${firstName}'s goals` : translateUiString('Your goals')}
                                             </Text>
-                                            <Text style={styles.subtitle}>Tap a goal to track or top up</Text>
                                         </View>
                                         <View style={styles.headerActions}>
                                             {/* One create door only. "Event" used
@@ -540,13 +451,6 @@ export default function GoalsScreen() {
                         walletBalance={walletBalance}
                     />
 
-                    {/* B6 — celebration for a goal completed via a one-tap quick-add chip */}
-                    <GoalReachedCelebration
-                        visible={!!goalReachedName}
-                        goalName={goalReachedName}
-                        onDone={() => setGoalReachedName(null)}
-                    />
-
                     {/* Join Shared Goal Sheet */}
                     <JoinGoalSheet
                         ref={joinGoalSheetRef}
@@ -590,12 +494,6 @@ const styles = StyleSheet.create({
         letterSpacing: -0.4,
         color: C.onSurface,
         fontFamily: 'Inter_800ExtraBold',
-    },
-    subtitle: {
-        fontSize: 13.5,
-        color: C.muted,
-        marginTop: 5,
-        fontFamily: 'Inter_400Regular',
     },
     headerActions: {
         flexDirection: 'row',
