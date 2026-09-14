@@ -27,6 +27,9 @@ Deno.serve(async req => {
       if (email.length > 254 || !/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}$/.test(email) || email.includes('..')) {
         return json({ error: 'Enter a valid student email' }, 400);
       }
+      // The database decides the allowed range; this only rejects garbage before the round trip.
+      const graduationYear = typeof body.graduationYear === 'number' && Number.isInteger(body.graduationYear) ? body.graduationYear : NaN;
+      if (!(graduationYear >= 2000 && graduationYear <= 2100)) return json({ error: 'Enter your expected graduation year' }, 400);
       const apiKey = Deno.env.get('RESEND_API_KEY');
       const from = Deno.env.get('STUDENT_EMAIL_FROM');
       if (!apiKey || !from) return json({ error: 'Student verification is not available yet' }, 503);
@@ -37,18 +40,19 @@ Deno.serve(async req => {
       const code = String(random[0] % 1000000).padStart(6, '0');
       const hash = await codeHash(ctx.user.id, challenge, code, secret);
       const { data, error } = await ctx.serviceClient.rpc('student_start_challenge', {
-        p_user: ctx.user.id, p_email: email, p_challenge: challenge, p_hash: hash,
+        p_user: ctx.user.id, p_email: email, p_challenge: challenge, p_hash: hash, p_graduation_year: graduationYear,
       });
       if (error) return json({ error: 'Could not start verification' }, 500);
       if (data?.error) return json({ error: data.error }, 400);
+      const institution = typeof data?.institution === 'string' ? data.institution : null;
       const response = await fetch('https://api.resend.com/emails', {
         method: 'POST', signal: AbortSignal.timeout(10000),
         headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json', 'Idempotency-Key': challenge },
         body: JSON.stringify({ from, to: [email], subject: 'Your Stash student verification code',
-          text: `Your Stash code is ${code}. It expires in 10 minutes. Do not share this code. If you did not request it, ignore this email. Student eligibility must be verified again each September.` }),
+          text: `Your Stash code is ${code}. It expires in 10 minutes. Do not share this code. If you did not request it, ignore this email.${institution ? ` This code confirms a student address at ${institution}.` : ''} Student eligibility must be verified again each September.` }),
       });
       if (!response.ok) return json({ error: 'Email could not be sent. Try again in a minute.' }, 502);
-      return json({ ok: true, challengeId: challenge, expiresIn: 600, resendAfter: 60 });
+      return json({ ok: true, challengeId: challenge, expiresIn: 600, resendAfter: 60, institution });
     }
     if (body.action === 'verify') {
       if (typeof body.code !== 'string' || !/^\d{6}$/.test(body.code) || typeof body.challengeId !== 'string' ||

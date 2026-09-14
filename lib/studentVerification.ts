@@ -7,7 +7,12 @@ export interface StudentStatus {
     validUntil: string | null;
     verifiedAt: string | null;
     needsReverification: boolean;
+    /** Resolved server-side from the email domain; null when the domain is allowed but unnamed. */
+    institution?: string | null;
+    graduationYear?: number | null;
 }
+
+export { graduationYearOptions, minGraduationYear } from './studentGraduationYear';
 
 // Fresh server time decides eligibility. No persisted client flag grants pricing.
 export async function getStudentStatus(): Promise<StudentStatus> {

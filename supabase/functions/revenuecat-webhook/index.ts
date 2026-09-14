@@ -160,6 +160,39 @@ async function applyActiveEntitlement(
     }
 }
 
+// ─── Student pricing tripwire ────────────────────────────────────────────────
+// The app only shows student packages after a live server verification, but a
+// store purchase can arrive from anywhere (scripted client, lapsed student still
+// renewing). Nothing is revoked here: the paid period is honoured, the case is
+// recorded so support can act at the September boundary.
+const STUDENT_MARKER = 'student';
+const STUDENT_FLAG_EVENTS = new Set(['INITIAL_PURCHASE', 'RENEWAL', 'PRODUCT_CHANGE', 'UNCANCELLATION']);
+
+async function flagUnverifiedStudentPurchase(
+    supabase: SupabaseClient,
+    userId: string,
+    eventType: string,
+    eventPayload: Record<string, unknown>,
+): Promise<void> {
+    const productId = productIdOf(eventPayload);
+    if (!STUDENT_FLAG_EVENTS.has(eventType) || !productId.toLowerCase().includes(STUDENT_MARKER)) return;
+    try {
+        const { data, error } = await supabase.from('student_verifications')
+            .select('valid_until').eq('user_id', userId).maybeSingle();
+        if (error) throw error;
+        const validUntil = typeof data?.valid_until === 'string' ? Date.parse(data.valid_until) : NaN;
+        if (Number.isFinite(validUntil) && validUntil > Date.now()) return;
+        const reason = data ? 'verification_expired' : 'never_verified';
+        const environment = typeof eventPayload.environment === 'string' ? eventPayload.environment : null;
+        await supabase.from('student_pricing_flags')
+            .insert({ user_id: userId, product_id: productId, event_type: eventType, reason, environment }).throwOnError();
+        console.warn('[revenuecat-webhook] student product without live verification:', reason, eventType, userId);
+    } catch (e) {
+        // A tripwire must never fail the webhook; RevenueCat would retry the whole event.
+        console.warn('[revenuecat-webhook] student flag failed (continuing):', e instanceof Error ? e.message : e);
+    }
+}
+
 /** Re-read current ownership, so an old monthly expiry cannot revoke Lifetime. */
 async function syncCurrentEntitlement(supabase: SupabaseClient, userId: string, event: Record<string, unknown>) {
     const state = await fetchRevenueCatState(userId, Deno.env.get('REVENUECAT_SECRET_API_KEY'));
@@ -340,6 +373,7 @@ export async function handleRevenueCatWebhook(req: Request): Promise<Response> {
                     await callCreatorLedger(supabase, 'record_creator_subscription_event', creatorEvent);
                 }
                 await fireSubscriptionAnalytics(eventType, id, eventPayload);
+                await flagUnverifiedStudentPurchase(supabase, id, eventType, eventPayload);
                 if ((eventType === 'INITIAL_PURCHASE' || eventType === 'NON_RENEWING_PURCHASE') && state.isPro && !creatorGiftConfirmed) {
                     await sendSubscriptionEmail(supabase, id, 'pro_thanks', state.expiresAt);
                 } else if (eventType === 'CANCELLATION' && !isLifetimeProduct(productIdOf(eventPayload)) &&
