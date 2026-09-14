@@ -23,7 +23,7 @@ import {
 import { cacheDashboardData, getCachedDashboardData, getQueue } from '../lib/offlineQueue';
 import { getUpcomingSubscriptionTotal } from '../lib/subscriptionDetector';
 import { supabase } from '../lib/supabase';
-import { orderByRecordedAt } from '../lib/activityFilter';
+import { orderByTransactionDate } from '../lib/activityFilter';
 import { isCountableIncome, isCountableSpend, isForeignLinkedTxn } from '../lib/transactionFilters';
 import { calculateDailySafeToSpend, daysUntilPayday, getPayCycle } from '../utils/payCycle';
 import { deriveLiquidCash, deriveSafeToSpend } from '../lib/safeToSpend';
@@ -497,10 +497,12 @@ export function useDashboardData() {
                 supabase
                     .from('transactions')
                     .select(
-                        'id, amount, merchant, description, created_at, category, is_one_off, bank_account_id',
+                        'id, amount, merchant, description, created_at, recorded_at, category, is_one_off, bank_account_id',
                     )
                     .eq('user_id', user.id)
                     .order('created_at', { ascending: false })
+                    .order('recorded_at', { ascending: false })
+                    .order('id', { ascending: false })
                     .limit(12),
                 supabase
                     .from('transactions')
@@ -797,7 +799,7 @@ export function useDashboardData() {
                 is_one_off?: boolean | null;
                 bank_account_id?: string | null;
             };
-            const recentTransactions: Transaction[] = orderByRecordedAt(
+            const recentTransactions: Transaction[] = orderByTransactionDate(
                 ((recentFeedRows ?? []) as RecentFeedRow[]),
             )
                 .slice(0, 3)
