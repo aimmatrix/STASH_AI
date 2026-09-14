@@ -476,6 +476,8 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
             {draft.screen === 'money' ? (
                 <MoneyTodayScreen
                     currencySymbol={draft.currencySymbol}
+                    currencyCode={draft.currencyCode}
+                    onOpenLocale={() => setSheet('locale')}
                     goal={draft.goal}
                     budgetText={draft.budgetText}
                     budget={budget}

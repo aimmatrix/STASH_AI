@@ -23,7 +23,8 @@
 import React from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { moneyFont, text as textToken } from '../../../../constants/designTokens';
+import { ChevronDown } from 'lucide-react-native';
+import { border, moneyFont, radius, surface, text as textToken } from '../../../../constants/designTokens';
 import type { PlanGoal } from '../types';
 import { Chip } from '../ui/Chip';
 import { Pressable } from '../../../Pressable';
@@ -37,6 +38,8 @@ import { planStyles as p } from '../ui/planStyles';
 
 export interface MoneyTodayScreenProps {
     currencySymbol: string;
+    currencyCode: string;
+    onOpenLocale: () => void;
     goal?: PlanGoal;
     budgetText?: string;
     budget: number | null;
@@ -57,6 +60,8 @@ export interface MoneyTodayScreenProps {
 
 export function MoneyTodayScreen({
     currencySymbol,
+    currencyCode,
+    onOpenLocale,
     goal,
     budgetText,
     budget,
@@ -98,7 +103,21 @@ export function MoneyTodayScreen({
 
                     <Rise delay={riseDelay(1)}>
                     <View style={p.stack8}>
-                        <Text style={p.label}>Money available today</Text>
+                        <View style={styles.labelRow}>
+                            <Text style={p.label}>Money available today</Text>
+                            <Pressable
+                                onPress={onOpenLocale}
+                                hitSlop={10}
+                                style={styles.currencyChip}
+                                accessibilityRole="button"
+                                accessibilityLabel="Change currency"
+                            >
+                                <Text style={p.label} translate={false}>
+                                    {currencySymbol} {currencyCode}
+                                </Text>
+                                <ChevronDown size={12} color={textToken.primary} />
+                            </Pressable>
+                        </View>
                         <View
                             style={[
                                 p.field,
@@ -185,6 +204,28 @@ export function MoneyTodayScreen({
 }
 
 const styles = StyleSheet.create({
+    // The currency is a guess made from the device region, and the guess is
+    // wrong for anyone whose phone region is not where their money is — a
+    // student banking in GBP with an NG phone, say. The welcome chip already
+    // offers the same sheet, but it is seen before the currency means
+    // anything. This repeats it next to the first amount they ever type.
+    labelRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 12,
+    },
+    currencyChip: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        height: 28,
+        paddingHorizontal: 10,
+        borderRadius: radius.control,
+        backgroundColor: surface.subtle,
+        borderWidth: 1,
+        borderColor: border.hairline,
+    },
     symbol: { fontFamily: moneyFont, fontSize: 28, lineHeight: 34, color: textToken.secondary },
     input: { fontFamily: moneyFont, fontSize: 30, lineHeight: 36 },
     addUpLink: { alignSelf: 'flex-start', paddingTop: 2, paddingBottom: 2 },
