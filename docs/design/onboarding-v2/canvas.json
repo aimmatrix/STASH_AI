@@ -1,0 +1,88 @@
+{
+  "artboards": [
+    {
+      "file": "Main.dc.html",
+      "title": "1 · Welcome",
+      "x": 0,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "is_interactive": false
+    },
+    {
+      "file": "MoneyToday.dc.html",
+      "title": "2 · Money today (1 of 3)",
+      "x": 470,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "is_interactive": false
+    },
+    {
+      "file": "DateToReach.dc.html",
+      "title": "3 · How long (2 of 3)",
+      "x": 940,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "is_interactive": false
+    },
+    {
+      "file": "Payments.dc.html",
+      "title": "4 · Payments (3 of 3)",
+      "x": 1410,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "is_interactive": false
+    },
+    {
+      "file": "BuildBudget.dc.html",
+      "title": "5 · Build budget (only if asked)",
+      "x": 1880,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "is_interactive": false
+    },
+    {
+      "file": "Reveal.dc.html",
+      "title": "6 · Your week",
+      "x": 2350,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "is_interactive": true
+    },
+    {
+      "file": "SavePlan.dc.html",
+      "title": "7 · Save the plan",
+      "x": 2820,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "is_interactive": false
+    },
+    {
+      "file": "Motion.dc.html",
+      "title": "Motion spec + what was cut",
+      "x": 0,
+      "y": 1004,
+      "w": 560,
+      "h": 980,
+      "print": "flow"
+    }
+  ],
+  "annotations": [
+    {
+      "id": "brief",
+      "x": 0,
+      "y": -260,
+      "w": 420,
+      "text": "Onboarding v2 — same seven steps, fewer things on each screen, one reveal per screen.\nDark-only, tokens from constants/designTokens.ts. Numbers are sample values."
+    }
+  ],
+  "launch": {
+    "view": "canvas"
+  }
+}

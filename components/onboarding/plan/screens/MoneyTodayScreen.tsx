@@ -12,20 +12,27 @@
 //
 // 0 is a valid answer ("0 is fine if that's where you are"), so the Continue
 // gate tests for *unparseable*, never for falsy.
+//
+// One question is on screen at a time. The budget question does not exist until
+// the balance parses — asking "do you already have a budget?" beside an empty
+// money field is two decisions at once, and the second one cannot be answered
+// without the first. The timeline that used to sit at the bottom is gone too:
+// it had nothing to plot yet (no end date until Q2) and it returns on the
+// payments and reveal screens where it does.
 
-import { ChevronRight, Plus } from 'lucide-react-native';
 import React from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { accent, moneyFont, text as textToken } from '../../../../constants/designTokens';
+import { moneyFont, text as textToken } from '../../../../constants/designTokens';
 import type { PlanGoal } from '../types';
 import { Chip } from '../ui/Chip';
+import { Pressable } from '../../../Pressable';
 import { Text } from '../../../Text';
 import { TextInput } from '../../../TextInput';
 import { PlanButton, PlanFooter } from '../ui/PlanFooter';
 import { StepHeader } from '../ui/StepHeader';
-import { Timeline } from '../ui/Timeline';
-import { NO_VALUE, formatMoney, t, tf } from '../ui/format';
+import { Rise, riseDelay } from '../ui/Rise';
+import { formatMoney, tf } from '../ui/format';
 import { planStyles as p } from '../ui/planStyles';
 
 export interface MoneyTodayScreenProps {
@@ -82,11 +89,14 @@ export function MoneyTodayScreen({
                     keyboardShouldPersistTaps="handled"
                     showsVerticalScrollIndicator={false}
                 >
-                    <View style={p.stack10}>
-                        <Text style={p.h1}>{goal === 'aside' ? 'Let’s leave some money for you.' : goal === 'control' ? 'You choose what you spend.' : 'Let’s make your money last.'}</Text>
-                        <Text style={p.body16}>Start with what you have. Then choose how much goes into your plan.</Text>
-                    </View>
+                    <Rise>
+                        <View style={p.stack10}>
+                            <Text style={p.h1}>{goal === 'aside' ? 'Let’s leave some money for you.' : goal === 'control' ? 'You choose what you spend.' : 'Let’s make your money last.'}</Text>
+                            <Text style={p.body16}>Start with what you have right now.</Text>
+                        </View>
+                    </Rise>
 
+                    <Rise delay={riseDelay(1)}>
                     <View style={p.stack8}>
                         <Text style={p.label}>Money available today</Text>
                         <View
@@ -116,22 +126,22 @@ export function MoneyTodayScreen({
                                 Enter an amount to continue. 0 is fine if that&apos;s where you are.
                             </Text>
                         ) : (
-                            <Text style={p.label}>
-                                Your balance stays separate from your budget. Leave out unused overdraft.
-                            </Text>
+                            <Text style={p.label}>Leave out any unused overdraft.</Text>
                         )}
+                        <Pressable
+                            onPress={onOpenAddUp}
+                            hitSlop={10}
+                            style={styles.addUpLink}
+                            accessibilityRole="button"
+                            accessibilityLabel="Help me add it up"
+                        >
+                            <Text style={p.labelAccent}>Help me add it up</Text>
+                        </Pressable>
                     </View>
+                    </Rise>
 
-                    <PlanButton
-                        title="Help me add it up"
-                        onPress={onOpenAddUp}
-                        variant="grey"
-                        spread
-                        style={styles.addUpButton}
-                        icon={<Plus size={18} color={accent.light} />}
-                        trailing={<ChevronRight size={18} color={textToken.muted} />}
-                    />
-
+                    {balance === null ? null : (
+                    <Rise delay={riseDelay(2)}>
                     <View style={p.stack10}>
                         <Text style={p.bodyStrong}>Do you already have a budget?</Text>
                         <View style={p.wrapRow}>
@@ -153,24 +163,17 @@ export function MoneyTodayScreen({
                                 ) : null}
                             </View>
                         ) : null}
-                        <Text style={p.label}>{buildBudget
-                            ? 'No budget needed. Tell us your dates and bills next, and we’ll suggest a spending split you can change.'
-                            : 'This covers bills due during your plan and everyday spending.'}</Text>
+                        {buildBudget ? null : (
+                            <Text style={p.label}>This covers bills due during your plan and everyday spending.</Text>
+                        )}
                         {balance !== null && budget !== null && balance > budget ? (
                             <Text style={p.labelAccent} translate={false}>
                                 {tf('{amount} stays outside your plan.', { '{amount}': formatMoney(balance - budget, currencySymbol) })}
                             </Text>
                         ) : null}
                     </View>
-
-                    <Timeline
-                        startLabel={tf('Today · {amount}', {
-                            '{amount}': balance === null ? NO_VALUE : formatMoney(balance, currencySymbol),
-                        })}
-                        endLabel={t('Next money')}
-                        hasEnd={false}
-                        endLabelMuted
-                    />
+                    </Rise>
+                    )}
                 </ScrollView>
 
                 <PlanFooter>
@@ -184,7 +187,7 @@ export function MoneyTodayScreen({
 const styles = StyleSheet.create({
     symbol: { fontFamily: moneyFont, fontSize: 28, lineHeight: 34, color: textToken.secondary },
     input: { fontFamily: moneyFont, fontSize: 30, lineHeight: 36 },
-    addUpButton: { height: 48 },
+    addUpLink: { alignSelf: 'flex-start', paddingTop: 2, paddingBottom: 2 },
 });
 
 export default MoneyTodayScreen;

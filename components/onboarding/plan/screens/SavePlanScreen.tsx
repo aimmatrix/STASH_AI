@@ -6,7 +6,12 @@
 // steps with three separate failure states, and the summary card keeps saying
 // "not saved yet" until the server has actually confirmed.
 //
-// Eligibility is a segmented 13+ question plus a separate consent checkbox.
+// Eligibility used to be a segmented 13+ question plus a separate consent
+// checkbox, both of which had to be answered before the sign-in buttons came
+// alive. That is two forms in front of a decision the student already made on
+// the previous screen. It is now ONE sentence stating what continuing means,
+// sitting directly above the buttons, plus a quiet way out for anyone under 13
+// — so the affirmation is still explicit and still refusable, without gating.
 // Both must be set before ANY method — Apple included — is enabled. "No" shows
 // the ineligible card and leaves the estimate one screen back.
 //
@@ -25,14 +30,12 @@ import { friendlySignUpError, isValidEmail, isValidPassword } from '../../../../
 import { supabase } from '../../../../lib/supabase';
 import { Text } from '../../../Text';
 import {
-    AuthCheckbox,
     AuthDivider,
     AuthError,
     AuthField,
     AuthInlineLink,
     AuthSocialButtons,
 } from '../../../auth/AuthUI';
-import { Pressable } from '../../../Pressable';
 import { AlertText, alertTextStyles, Alert as PlanAlert } from '../ui/Alert';
 import { PlanButton, PlanFooter } from '../ui/PlanFooter';
 import { StepHeader } from '../ui/StepHeader';
@@ -110,8 +113,8 @@ export function SavePlanScreen({
     const [inviteCode, setInviteCode] = useState('');
     const [showInviteCode, setShowInviteCode] = useState(false);
     const [inviteError, setInviteError] = useState<string | null>(null);
-    const [eligible, setEligible] = useState<'yes' | 'no' | null>(null);
-    const [consent, setConsent] = useState(false);
+    // Set only by the "I'm under 13" escape — continuing IS the affirmation.
+    const [underAge, setUnderAge] = useState(false);
     const [showEmailForm, setShowEmailForm] = useState(false);
     // Seeded from the draft: the confirm card and Resend must still work after
     // the app was killed while waiting for the email link.
@@ -124,7 +127,7 @@ export function SavePlanScreen({
     const [resending, setResending] = useState(false);
     const [resent, setResent] = useState(false);
 
-    const gateOk = eligible === 'yes' && consent;
+    const gateOk = !underAge;
     const canSubmitEmail = gateOk && isValidEmail(email) && isValidPassword(password);
 
     const captureInvite = async (): Promise<boolean> => {
@@ -327,23 +330,7 @@ export function SavePlanScreen({
 
                     {!signedIn && !awaitingConfirm ? (
                         <>
-                            <View style={p.stack10}>
-                                <Text style={p.labelPrimary}>Are you 13 or over?</Text>
-                                <View style={p.segment}>
-                                    <SegmentOption
-                                        label="Yes, I'm 13 or over"
-                                        selected={eligible === 'yes'}
-                                        onPress={() => setEligible('yes')}
-                                    />
-                                    <SegmentOption
-                                        label="No"
-                                        selected={eligible === 'no'}
-                                        onPress={() => setEligible('no')}
-                                    />
-                                </View>
-                            </View>
-
-                            {eligible === 'no' ? (
+                            {underAge ? (
                                 <View style={[p.card, styles.ineligibleCard]}>
                                     <Text style={p.bodyStrong}>
                                         Stash is for people aged 13 and over.
@@ -358,24 +345,15 @@ export function SavePlanScreen({
                                         variant="quiet"
                                         style={styles.confirmQuiet}
                                     />
+                                    <PlanButton
+                                        title="I'm 13 or over after all"
+                                        onPress={() => setUnderAge(false)}
+                                        variant="quiet"
+                                        style={styles.confirmQuiet}
+                                    />
                                 </View>
                             ) : (
                                 <>
-                                    <AuthCheckbox
-                                        checked={consent}
-                                        onToggle={() => setConsent((prev) => !prev)}
-                                        label="I agree to the Terms of Service and Privacy Policy"
-                                    >
-                                        I agree to the{' '}
-                                        <AuthInlineLink onPress={() => void Linking.openURL(LEGAL_URLS.terms)}>
-                                            Terms of Service
-                                        </AuthInlineLink>
-                                        {' '}and{' '}
-                                        <AuthInlineLink onPress={() => void Linking.openURL(LEGAL_URLS.privacy)}>
-                                            Privacy Policy
-                                        </AuthInlineLink>
-                                    </AuthCheckbox>
-
                                     <AuthInlineLink onPress={() => setShowInviteCode(!showInviteCode)}>Have an invite code?</AuthInlineLink>
                                     {showInviteCode ? <View style={p.stack14}>
                                         <AuthField label="Invite code (optional)" icon={Mail} value={inviteCode}
@@ -383,14 +361,12 @@ export function SavePlanScreen({
                                             autoCapitalize="characters" autoCorrect={false} maxLength={16} editable={!busy} />
                                         {inviteError ? <AuthError message={inviteError} /> : null}
                                     </View> : null}
-                                    <View style={styles.methods} pointerEvents={gateOk ? 'auto' : 'none'}>
-                                        <View style={!gateOk && styles.methodsOff}>
-                                            <AuthSocialButtons
-                                                onApple={() => void handleSocial('apple')}
-                                                onGoogle={() => void handleSocial('google')}
-                                                disabled={!gateOk || busyOrSaving}
-                                            />
-                                        </View>
+                                    <View style={styles.methods}>
+                                        <AuthSocialButtons
+                                            onApple={() => void handleSocial('apple')}
+                                            onGoogle={() => void handleSocial('google')}
+                                            disabled={busyOrSaving}
+                                        />
                                     </View>
 
                                     {!showEmailForm ? (
@@ -403,11 +379,22 @@ export function SavePlanScreen({
                                         />
                                     ) : null}
 
-                                    {!gateOk ? (
-                                        <Text style={[p.label, p.center]}>
-                                            Confirm you&apos;re 13 or over and accept the terms to continue.
-                                        </Text>
-                                    ) : null}
+                                    <Text style={[p.meta, p.center, styles.consentLine]}>
+                                        By continuing you confirm you&apos;re 13 or over and agree to the{' '}
+                                        <AuthInlineLink onPress={() => void Linking.openURL(LEGAL_URLS.terms)}>
+                                            Terms of Service
+                                        </AuthInlineLink>
+                                        {' '}and{' '}
+                                        <AuthInlineLink onPress={() => void Linking.openURL(LEGAL_URLS.privacy)}>
+                                            Privacy Policy
+                                        </AuthInlineLink>.
+                                    </Text>
+
+                                    <PlanButton
+                                        title="I'm under 13"
+                                        onPress={() => setUnderAge(true)}
+                                        variant="quiet"
+                                    />
 
                                     {showEmailForm && gateOk ? (
                                         <>
@@ -490,27 +477,6 @@ export function SavePlanScreen({
     );
 }
 
-function SegmentOption({
-    label,
-    selected,
-    onPress,
-}: {
-    label: string;
-    selected: boolean;
-    onPress: () => void;
-}) {
-    return (
-        <Pressable
-            style={[p.segmentOption, selected && p.segmentOptionOn]}
-            onPress={onPress}
-            accessibilityRole="radio"
-            accessibilityState={{ selected }}
-            accessibilityLabel={label}
-        >
-            <Text style={[p.segmentText, selected && p.segmentTextOn]}>{label}</Text>
-        </Pressable>
-    );
-}
 
 const styles = StyleSheet.create({
     content: { gap: 20, paddingTop: 12 },
@@ -528,8 +494,8 @@ const styles = StyleSheet.create({
     confirmAction: { height: 44 },
     confirmQuiet: { height: 36 },
     ineligibleCard: { padding: 16, gap: 8 },
+    consentLine: { paddingHorizontal: 12 },
     methods: { width: '100%' },
-    methodsOff: { opacity: 0.45 },
     emailToggle: { height: 40 },
 });
 

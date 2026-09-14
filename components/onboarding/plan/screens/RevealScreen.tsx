@@ -11,18 +11,14 @@
 //               BEFORE RENT AND BILLS pill and an action to go back and add
 //               them, because an unknown was not silently treated as zero.
 //
-// Motion: the hero card rises 240ms, the breakdown 80ms behind it, the timeline
-// fill grows once over 420ms. All of it is skipped under Reduce Motion.
+// Motion: the hero card rises, the breakdown one step behind it, the timeline
+// fill grows once, and the weekly figure — the number the whole flow was
+// building towards — counts up from zero. All of it is skipped under Reduce
+// Motion. Rise itself lives in ui/Rise.tsx; every screen uses it now.
 
 import React from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Animated, {
-    useAnimatedStyle,
-    useSharedValue,
-    withDelay,
-    withTiming,
-} from 'react-native-reanimated';
 import { accent, text as textToken } from '../../../../constants/designTokens';
 import { Text } from '../../../Text';
 import { STARTER_CATEGORIES, type StarterAmounts } from '../../../../lib/plan/planBudgetBuilder';
@@ -32,10 +28,8 @@ import { StepHeader } from '../ui/StepHeader';
 import { Timeline } from '../ui/Timeline';
 import { formatMoney, formatNegativeMoney, t, tf } from '../ui/format';
 import { AMBER, planStyles as p } from '../ui/planStyles';
-import { useReducedMotion } from '../ui/useReducedMotion';
-
-const RISE_MS = 240;
-const RISE_STEP_MS = 80;
+import { MoneyCountUp } from '../ui/MoneyCountUp';
+import { Rise, RISE_STEP_MS } from '../ui/Rise';
 
 export interface RevealScreenProps {
     result: PlanResult;
@@ -186,9 +180,11 @@ export function RevealScreen({
                                     </View>
                                 ) : null}
                                 <View style={styles.heroAmountRow}>
-                                    <Text style={p.moneyHero} translate={false}>
-                                        {formatMoney(result.weekly, currencySymbol)}
-                                    </Text>
+                                    <MoneyCountUp
+                                        value={result.weekly}
+                                        format={(value) => formatMoney(value, currencySymbol)}
+                                        style={p.moneyHero}
+                                    />
                                     <Text style={styles.perWeek}>/ week</Text>
                                 </View>
                                 <View style={styles.heroNumber}>
@@ -327,26 +323,6 @@ function BreakdownRow({
             </Text>
         </View>
     );
-}
-
-/* -------------------------------------------------------------------- rise */
-
-/** 240ms fade-and-lift, skipped entirely under Reduce Motion. */
-function Rise({ children, delay = 0 }: { children: React.ReactNode; delay?: number }) {
-    const reduceMotion = useReducedMotion();
-    const progress = useSharedValue(reduceMotion ? 1 : 0);
-
-    React.useEffect(() => {
-        if (reduceMotion) { progress.value = 1; return; }
-        progress.value = withDelay(delay, withTiming(1, { duration: RISE_MS }));
-    }, [reduceMotion, delay, progress]);
-
-    const style = useAnimatedStyle(() => ({
-        opacity: progress.value,
-        transform: [{ translateY: (1 - progress.value) * 10 }],
-    }));
-
-    return <Animated.View style={style}>{children}</Animated.View>;
 }
 
 const styles = StyleSheet.create({

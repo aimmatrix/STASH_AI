@@ -9,6 +9,7 @@ import { categoryBudgetTotal, STARTER_CATEGORIES, suggestCategoryBudget, type Bu
 import { Chip } from '../ui/Chip';
 import { PlanButton, PlanFooter } from '../ui/PlanFooter';
 import { StepHeader } from '../ui/StepHeader';
+import { Rise, riseDelay } from '../ui/Rise';
 import { formatMoney, tf } from '../ui/format';
 import { planStyles as p } from '../ui/planStyles';
 
@@ -54,15 +55,20 @@ export function BuildBudgetScreen({ currencySymbol, balance, budget, bills, befo
             <StepHeader onBack={onBack} />
             <KeyboardAvoidingView style={p.body} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
                 <ScrollView style={p.scroll} contentContainerStyle={p.scrollContent} keyboardShouldPersistTaps="handled">
-                    <View style={p.stack10}>
-                        <Text style={p.h1}>Here’s a budget to start with.</Text>
-                        <Text style={p.body16} translate={false}>{tf('Amounts for today to {date}. Change anything to make it yours.', { '{date}': endShort })}</Text>
-                    </View>
+                    <Rise>
+                        <View style={p.stack10}>
+                            <Text style={p.h1}>Here’s a budget to start with.</Text>
+                            <Text style={p.body16} translate={false}>{tf('Amounts for today to {date}. Change anything to make it yours.', { '{date}': endShort })}</Text>
+                        </View>
+                    </Rise>
+                    <Rise delay={riseDelay(1)}>
                     <View style={[p.panel, styles.panel]}>
                         <Text style={p.bodyStrong} translate={false}>{beforeBills ? 'Bills still to add' : tf('{amount} for bills', { '{amount}': formatMoney(bills, currencySymbol) })}</Text>
                         <Text style={p.label}>{beforeBills ? 'Bills are not included yet. This split will need updating when you add them.' : 'The payments you added are already set aside. These spending amounts come after them.'}</Text>
                         <PlanButton title="Review bills" onPress={onEditBills} variant="quiet" />
                     </View>
+                    </Rise>
+                    <Rise delay={riseDelay(2)}>
                     <View style={p.stack8}>
                         <Text style={p.bodyStrong}>Anything you want to keep aside?</Text>
                         <Text style={p.label}>Optional. This stays outside your spending budget.</Text>
@@ -73,6 +79,8 @@ export function BuildBudgetScreen({ currencySymbol, balance, budget, bills, befo
                         </View>
                         {!reserveValid ? <Text style={p.labelDanger}>Keep aside an amount you have left after bills.</Text> : null}
                     </View>
+                    </Rise>
+                    <Rise delay={riseDelay(3)}>
                     <View style={p.stack10}>
                         <Text style={p.bodyStrong}>What feels most like you?</Text>
                         <View style={p.wrapRow}>
@@ -80,8 +88,9 @@ export function BuildBudgetScreen({ currencySymbol, balance, budget, bills, befo
                                 <Chip key={value} label={label} selected={style === value} onPress={() => { setStyle(value); regenerate(value, reserveText); }} />
                             ))}
                         </View>
-                        <Text style={p.meta}>Changing this choice or the money kept aside refreshes the split below.</Text>
                     </View>
+                    </Rise>
+                    <Rise delay={riseDelay(4)}>
                     <View style={[p.card, p.list]}>
                         {STARTER_CATEGORIES.map(({ category, label }, index) => (
                             <View key={category} style={[p.row, index === 0 && p.rowFirst]}>
@@ -93,6 +102,7 @@ export function BuildBudgetScreen({ currencySymbol, balance, budget, bills, befo
                             </View>
                         ))}
                     </View>
+                    </Rise>
                     <Text style={p.label}>A starter split, not a prediction of your usual spending. Adjust essentials to what you actually need.</Text>
                     {!validAmounts ? <Text style={p.labelDanger}>Enter an amount for each category. Zero is fine.</Text> : !canAccept && reserveValid ? (
                         <Text style={p.labelDanger}>These amounts use more than your available spending money. Lower a category or keep less aside.</Text>

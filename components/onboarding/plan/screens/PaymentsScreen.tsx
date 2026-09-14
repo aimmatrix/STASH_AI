@@ -25,6 +25,7 @@ import { Alert, AlertText, alertTextStyles } from '../ui/Alert';
 import { PlanButton, PlanFooter } from '../ui/PlanFooter';
 import { StepHeader } from '../ui/StepHeader';
 import { Timeline } from '../ui/Timeline';
+import { Rise, riseDelay } from '../ui/Rise';
 import { formatMoney, t, tf } from '../ui/format';
 import { planStyles as p } from '../ui/planStyles';
 
@@ -93,15 +94,18 @@ export function PaymentsScreen({
                 contentContainerStyle={[p.scrollContent, styles.content]}
                 showsVerticalScrollIndicator={false}
             >
-                <View style={p.stack10}>
-                    <Text style={p.h1}>What needs paying before then?</Text>
-                    <Text style={p.body16} translate={false}>
-                        {tf('Add rent, bills or subscriptions due by {date}. Later bills stay outside this plan.', {
-                            '{date}': endShort,
-                        })}
-                    </Text>
-                </View>
+                <Rise>
+                    <View style={p.stack10}>
+                        <Text style={p.h1}>What needs paying before then?</Text>
+                        <Text style={p.body16} translate={false}>
+                            {tf('Rent, bills or subscriptions due by {date}. Later bills stay outside this plan.', {
+                                '{date}': endShort,
+                            })}
+                        </Text>
+                    </View>
+                </Rise>
 
+                <Rise delay={riseDelay(1)}>
                 <View style={[p.card, p.list]}>
                     {payments.map((payment, index) => {
                         const outside = isOutsidePeriod(payment);
@@ -167,6 +171,7 @@ export function PaymentsScreen({
                         <Text style={p.labelAccent}>Add a payment</Text>
                     </Pressable>
                 </View>
+                </Rise>
 
                 {payments.length > 0 ? (
                     <View style={styles.totalRow}>
@@ -181,24 +186,19 @@ export function PaymentsScreen({
 
                 {showOffer ? (
                     <>
-                        <View style={[p.panel, styles.offerPanel]}>
-                            <View style={styles.offerHead}>
-                                <View style={p.iconTileSmall}>
-                                    <FileText size={20} color={accent.light} strokeWidth={1.75} />
-                                </View>
-                                <View style={styles.offerHeadText}>
-                                    <Text style={p.bodyStrong}>Let a statement do it</Text>
-                                    <Text style={p.label}>Up to 3 CSV or PDF statements · about a minute</Text>
-                                </View>
+                        <Pressable
+                            style={[p.card, styles.offerRow]}
+                            onPress={onUploadStatement}
+                            accessibilityRole="button"
+                            accessibilityLabel="Choose statements"
+                        >
+                            <FileText size={20} color={textToken.secondary} strokeWidth={1.75} />
+                            <View style={styles.offerHeadText}>
+                                <Text style={p.labelPrimary}>Let a statement do it</Text>
+                                <Text style={p.meta}>Up to 3 CSV or PDF files · about a minute</Text>
                             </View>
-                            <Text style={p.label} translate={false}>
-                                {tf(
-                                    'We\'ll find rent, bills and subscriptions due before {date}. You check the list before anything is added.',
-                                    { '{date}': endShort },
-                                )}
-                            </Text>
-                            <PlanButton title="Choose statements" onPress={onUploadStatement} variant="grey" />
-                        </View>
+                            <Text style={p.labelAccent}>Upload</Text>
+                        </Pressable>
 
                         {statementState === 'empty' ? (
                             <AlertText tone="amber">
@@ -244,12 +244,14 @@ export function PaymentsScreen({
                     </View>
                 )}
 
-                <Timeline
-                    startLabel={t('Today')}
-                    endLabel={endShort}
-                    hasEnd
-                    ticks={ticks}
-                />
+                <Rise delay={riseDelay(2)}>
+                    <Timeline
+                        startLabel={t('Today')}
+                        endLabel={endShort}
+                        hasEnd
+                        ticks={ticks}
+                    />
+                </Rise>
 
                 <Text style={p.label}>
                     Your weekly money will cover anything you don&apos;t add here, such as food.
@@ -294,9 +296,14 @@ export function PaymentsScreen({
 
 const styles = StyleSheet.create({
     content: { gap: 20 },
-    offerPanel: { paddingTop: 18, paddingHorizontal: 18, paddingBottom: 16, gap: 12 },
-    offerHead: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-    offerHeadText: { flex: 1, gap: 2 },
+    offerRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        paddingVertical: 14,
+        paddingHorizontal: 16,
+    },
+    offerHeadText: { flex: 1, minWidth: 0, gap: 2 },
     donePanel: {
         flexDirection: 'row',
         alignItems: 'center',

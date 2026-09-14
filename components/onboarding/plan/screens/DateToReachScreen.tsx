@@ -7,6 +7,11 @@
 // every label from here on reads "a target you chose" instead.
 //
 // Expected income is never added: the preview uses the chosen budget.
+//
+// The weekly figure sits ABOVE the slider, not below a paragraph explaining
+// that it moves. A number that visibly changes as you drag needs no caption —
+// if it needs explaining it failed — so the instruction line is gone and the
+// figure is the largest thing in the block.
 
 import Slider from '@react-native-community/slider';
 import { Calendar } from 'lucide-react-native';
@@ -18,7 +23,8 @@ import { Pressable } from '../../../Pressable';
 import { Text } from '../../../Text';
 import { PlanButton, PlanFooter } from '../ui/PlanFooter';
 import { StepHeader } from '../ui/StepHeader';
-import { NO_VALUE, formatMoney, t, tf } from '../ui/format';
+import { Rise, riseDelay } from '../ui/Rise';
+import { NO_VALUE, formatMoney, t } from '../ui/format';
 import { planStyles as p } from '../ui/planStyles';
 
 export interface DateToReachScreenProps {
@@ -68,13 +74,16 @@ export function DateToReachScreen({
                 contentContainerStyle={p.scrollContent}
                 showsVerticalScrollIndicator={false}
             >
-                <View style={p.stack10}>
-                    <Text style={p.h1}>How long should it last?</Text>
-                    <Text style={p.body16}>
-                        Choose when your next money arrives, or a date to aim for.
-                    </Text>
-                </View>
+                <Rise>
+                    <View style={p.stack10}>
+                        <Text style={p.h1}>How long should it last?</Text>
+                        <Text style={p.body16}>
+                            Until your next money arrives, or a date you’re aiming for.
+                        </Text>
+                    </View>
+                </Rise>
 
+                <Rise delay={riseDelay(1)}>
                 <Pressable
                     style={[p.panel, styles.datePanel]}
                     onPress={onOpenDateSheet}
@@ -91,12 +100,16 @@ export function DateToReachScreen({
                     </View>
                     <Text style={p.labelAccent}>Change</Text>
                 </Pressable>
+                </Rise>
 
+                <Rise delay={riseDelay(2)}>
                 <View style={p.stack10}>
                     <View style={p.rowBetween}>
-                        <Text style={p.bodyStrong}>Slide to choose your weeks</Text>
-                        <Text style={p.labelAccent} translate={false}>
-                            {tf('{count} weeks', { '{count}': String(Math.round(days / 7 * 10) / 10) })}
+                        <Text style={p.bodyStrong}>Each week before bills</Text>
+                        <Text style={[p.moneyMedium, styles.weekly]} translate={false}>
+                            {balance === null
+                                ? NO_VALUE
+                                : formatMoney(Math.floor(balance * 7 / days), currencySymbol)}
                         </Text>
                     </View>
                     <Slider
@@ -115,26 +128,25 @@ export function DateToReachScreen({
                         <Text style={p.label}>Today</Text>
                         <Text style={p.labelAccent} translate={false}>{endShort}</Text>
                     </View>
-                    <Text style={p.body16} translate={false}>
-                        {tf('{amount} each week before bills', {
-                            '{amount}': balance === null ? NO_VALUE : formatMoney(Math.floor(balance * 7 / days), currencySymbol),
-                        })}
-                    </Text>
-                    <Text style={p.meta}>Your date and weekly amount update as you slide. Tap Change for an exact date.</Text>
                 </View>
+                </Rise>
 
-                <PlanButton
-                    title="I'm not sure"
-                    onPress={onNotSure}
-                    variant="grey"
-                    spread
-                    style={styles.notSure}
-                    trailing={
-                        <Text style={p.labelMuted}>Plan for the next 4 weeks</Text>
-                    }
-                />
+                <Rise delay={riseDelay(3)}>
+                    <PlanButton
+                        title="I'm not sure"
+                        onPress={onNotSure}
+                        variant="grey"
+                        spread
+                        style={styles.notSure}
+                        trailing={
+                            <Text style={p.labelMuted}>Plan for the next 4 weeks</Text>
+                        }
+                    />
+                </Rise>
 
-                <Text style={p.label}>For now, we&apos;ll work with the money you already have.</Text>
+                <Rise delay={riseDelay(4)}>
+                    <Text style={p.label}>For now, we&apos;ll work with the money you already have.</Text>
+                </Rise>
             </ScrollView>
 
             <PlanFooter>
@@ -154,6 +166,7 @@ const styles = StyleSheet.create({
     },
     dateText: { flex: 1, minWidth: 0, gap: 2 },
     notSure: { height: 48 },
+    weekly: { color: accent.light },
 });
 
 export default DateToReachScreen;

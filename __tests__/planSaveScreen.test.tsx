@@ -56,8 +56,6 @@ test('skipped bills remain visible on the signup summary', () => {
 test('a rejected Google request is caught and retries Google', async () => {
     mockSocial.mockRejectedValueOnce(new Error('network')).mockResolvedValue({ error: null });
     const ui = render(<SavePlanScreen {...props()} />);
-    fireEvent.press(ui.getByLabelText("Yes, I'm 13 or over"));
-    fireEvent.press(ui.getByLabelText('I agree to the Terms of Service and Privacy Policy'));
     fireEvent.press(ui.getByText('Continue with Google'));
     await waitFor(() => expect(ui.getByText('Try Google again')).toBeTruthy());
     fireEvent.press(ui.getByText('Try Google again'));
@@ -66,8 +64,6 @@ test('a rejected Google request is caught and retries Google', async () => {
 
 test('invalid typed invite code prevents signup without losing the plan', async () => {
     const ui = render(<SavePlanScreen {...props()} />);
-    fireEvent.press(ui.getByLabelText("Yes, I'm 13 or over"));
-    fireEvent.press(ui.getByLabelText('I agree to the Terms of Service and Privacy Policy'));
     fireEvent.press(ui.getByText('Have an invite code?'));
     fireEvent.changeText(ui.getByLabelText('Invite code (optional)'), 'bad!');
     fireEvent.press(ui.getByText('Continue with Google'));
@@ -95,4 +91,20 @@ test('the auto-save latch is armed only AFTER the creator gate, never before it'
     expect(gate).toBeGreaterThan(-1);
     expect(latch).toBeGreaterThan(-1);
     expect(latch).toBeGreaterThan(gate);
+});
+
+test('the under-13 escape blocks sign-up and can be taken back', () => {
+    const input = props();
+    const ui = render(<SavePlanScreen {...input} />);
+
+    // Continuing is the affirmation, so the buttons are live from the start.
+    expect(ui.getByText('Continue with Google')).toBeTruthy();
+    expect(ui.getByText(/By continuing you confirm you.re 13 or over/)).toBeTruthy();
+
+    fireEvent.press(ui.getByText("I'm under 13"));
+    expect(ui.getByText('Stash is for people aged 13 and over.')).toBeTruthy();
+    expect(ui.queryByText('Continue with Google')).toBeNull();
+
+    fireEvent.press(ui.getByText("I'm 13 or over after all"));
+    expect(ui.getByText('Continue with Google')).toBeTruthy();
 });

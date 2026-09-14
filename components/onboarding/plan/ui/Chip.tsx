@@ -11,6 +11,12 @@
 import { Check } from 'lucide-react-native';
 import React from 'react';
 import { StyleSheet } from 'react-native';
+import Animated, {
+    useAnimatedStyle,
+    useSharedValue,
+    withSequence,
+    withTiming,
+} from 'react-native-reanimated';
 import {
     accent,
     border,
@@ -21,6 +27,13 @@ import {
 } from '../../../../constants/designTokens';
 import { Pressable } from '../../../Pressable';
 import { Text } from '../../../Text';
+import { useReducedMotion } from './useReducedMotion';
+
+/** Half out, half back — the whole acknowledgement is 260ms. */
+const POP_MS = 130;
+const POP_SCALE = 1.04;
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 export interface ChipProps {
     label: string;
@@ -34,9 +47,27 @@ export interface ChipProps {
 }
 
 export function Chip({ label, selected, onPress, hideCheck = false, rawLabel = false, accessibilityLabel }: ChipProps) {
+    const reduceMotion = useReducedMotion();
+    const scale = useSharedValue(1);
+    const wasSelected = React.useRef(selected);
+
+    // Pop only on the transition INTO selected, never on mount or on re-render
+    // of an already-chosen chip.
+    React.useEffect(() => {
+        const justChosen = selected && !wasSelected.current;
+        wasSelected.current = selected;
+        if (!justChosen || reduceMotion) return;
+        scale.value = withSequence(
+            withTiming(POP_SCALE, { duration: POP_MS }),
+            withTiming(1, { duration: POP_MS }),
+        );
+    }, [selected, reduceMotion, scale]);
+
+    const popStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
+
     return (
-        <Pressable
-            style={[styles.chip, selected && styles.chipOn]}
+        <AnimatedPressable
+            style={[styles.chip, selected && styles.chipOn, popStyle]}
             onPress={onPress}
             hitSlop={6}
             accessibilityRole="button"
@@ -47,7 +78,7 @@ export function Chip({ label, selected, onPress, hideCheck = false, rawLabel = f
                 <Check size={14} color={accent.light} strokeWidth={2.5} />
             ) : null}
             <Text style={[styles.label, selected && styles.labelOn]} translate={!rawLabel}>{label}</Text>
-        </Pressable>
+        </AnimatedPressable>
     );
 }
 

@@ -42,5 +42,7 @@ test('sliding to two weeks changes both the date and the £400 weekly preview', 
     const ui = render(<Preview />);
     fireEvent(ui.getByTestId('duration-slider'), 'valueChange', 2);
     expect(ui.getByText('26 September')).toBeTruthy();
-    expect(ui.getByText(/£.*200.*each week before bills/)).toBeTruthy();
+    // The figure sits beside its label now, not inside a sentence.
+    expect(ui.getByText('Each week before bills')).toBeTruthy();
+    expect(ui.getByText(/£.*200/)).toBeTruthy();
 });

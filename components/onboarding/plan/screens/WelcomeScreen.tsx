@@ -1,17 +1,35 @@
 // components/onboarding/plan/screens/WelcomeScreen.tsx
 //
 // One tap chooses a goal and begins the plan.
+//
+// The three goals are EQUAL. They were once primary / secondary / grey, which
+// read as a ranking that does not exist — "make my money last" is not the right
+// answer, it is just the first one. They are identical rows now; the one you
+// tap lights up and carries a check for a beat before the flow moves, so the
+// tap is acknowledged on the screen you tapped rather than only by the next one
+// appearing.
 
-import { ChevronDown } from 'lucide-react-native';
+import { Check, ChevronDown } from 'lucide-react-native';
 import React from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { border, radius, surface, text as textToken } from '../../../../constants/designTokens';
+import { accent, border, radius, surface, text as textToken } from '../../../../constants/designTokens';
 import { Pressable } from '../../../Pressable';
 import { Text } from '../../../Text';
 import { PlanButton, PlanFooter } from '../ui/PlanFooter';
 import type { PlanGoal } from '../types';
 import { planStyles as p } from '../ui/planStyles';
+import { Rise, riseDelay } from '../ui/Rise';
+import { useReducedMotion } from '../ui/useReducedMotion';
+
+/** How long the chosen row stays lit before the next screen takes over. */
+const ACK_MS = 180;
+
+const GOALS: { goal: PlanGoal; title: string }[] = [
+    { goal: 'last', title: 'Make my money last' },
+    { goal: 'aside', title: 'Keep some money aside' },
+    { goal: 'control', title: 'Feel in control' },
+];
 
 export interface WelcomeScreenProps {
     /** "EN · £" — language code and currency symbol. */
@@ -28,6 +46,18 @@ export function WelcomeScreen({
     onLogIn,
 }: WelcomeScreenProps) {
     const insets = useSafeAreaInsets();
+    const reduceMotion = useReducedMotion();
+    const [chosen, setChosen] = React.useState<PlanGoal | null>(null);
+    const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    React.useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+
+    const choose = React.useCallback((goal: PlanGoal) => {
+        if (chosen) return;
+        if (reduceMotion) { onStart(goal); return; }
+        setChosen(goal);
+        timer.current = setTimeout(() => onStart(goal), ACK_MS);
+    }, [chosen, reduceMotion, onStart]);
 
     return (
         <View style={p.screen}>
@@ -50,19 +80,33 @@ export function WelcomeScreen({
                 contentContainerStyle={styles.content}
                 showsVerticalScrollIndicator={false}
             >
+                <Rise>
+                    <View style={p.stack10}>
+                        <Text style={p.h1Large}>What would you like help with?</Text>
+                        <Text style={p.body16}>Pick one. We’ll build your first plan around it.</Text>
+                    </View>
+                </Rise>
                 <View style={p.stack10}>
-                    <Text style={p.h1Large}>What would you like help with?</Text>
-                    <Text style={p.body16}>Pick what matters to you. We’ll build your first plan around it.</Text>
-                </View>
-                <View style={p.stack10}>
-                    <PlanButton title="Make my money last" onPress={() => onStart('last')} />
-                    <PlanButton title="Keep some money aside" onPress={() => onStart('aside')} variant="secondary" />
-                    <PlanButton title="Feel in control" onPress={() => onStart('control')} variant="grey" />
+                    {GOALS.map(({ goal, title }, index) => (
+                        <Rise key={goal} delay={riseDelay(index + 1)}>
+                            <PlanButton
+                                title={title}
+                                onPress={() => choose(goal)}
+                                variant={chosen === goal ? 'secondary' : 'grey'}
+                                spread={chosen === goal}
+                                trailing={chosen === goal
+                                    ? <Check size={18} color={accent.light} strokeWidth={2.5} />
+                                    : undefined}
+                            />
+                        </Rise>
+                    ))}
                 </View>
             </ScrollView>
 
             <PlanFooter>
-                <Text style={[p.label, p.center]}>Your plan first. An account later.</Text>
+                <Rise delay={riseDelay(4)}>
+                    <Text style={[p.label, p.center]}>Your plan first. An account later.</Text>
+                </Rise>
                 <Pressable
                     style={styles.loginRow}
                     onPress={onLogIn}
