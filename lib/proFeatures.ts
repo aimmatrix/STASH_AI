@@ -61,14 +61,13 @@ export function readVisibilityFlags(): ProVisibilityFlags {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const flags = require('./featureFlags') as {
       isBankLinkingEnabled: () => boolean;
-      isStripeFcEnabled: () => boolean;
       areOffThesisFeaturesEnabled: () => boolean;
       isUnprovenNavEnabled: () => boolean;
     };
     return {
-      // Any production bank provider (TrueLayer or Stripe FC). Salt Edge /
-      // Plaid helpers are dev-forced, so they are deliberately not consulted.
-      bankLinking: flags.isBankLinkingEnabled() || flags.isStripeFcEnabled(),
+      // The one production bank provider (TrueLayer). Salt Edge / Plaid
+      // helpers are dev-forced, so they are deliberately not consulted.
+      bankLinking: flags.isBankLinkingEnabled(),
       offThesis: flags.areOffThesisFeaturesEnabled(),
       unprovenNav: flags.isUnprovenNavEnabled(),
     };

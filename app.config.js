@@ -9,19 +9,6 @@ module.exports = {
   plugins: [
     ...(appJson.expo.plugins ?? []),
     './plugins/withQuickExpenseAppIntent',
-    // Financial Connections needs the native Stripe SDK — no JS-only path
-    // exists for it (unlike TrueLayer/Enable Banking's browser-redirect
-    // flow). Needs a dev-client/EAS rebuild before this takes effect; an
-    // OTA JS update alone will NOT add the native module to an existing build.
-    // MUST be a [name, config] tuple, not a bare string — the plugin
-    // destructures `merchantIdentifier` off the config object unconditionally
-    // (withStripe.js's withStripeIos) and throws
-    // "Cannot read properties of undefined (reading 'merchantIdentifier')"
-    // during prebuild if no config object is passed at all. `{}` is correct
-    // here since we don't use Apple Pay (Financial Connections doesn't need
-    // it) — the plugin handles an undefined merchantIdentifier inside the
-    // object fine, just not a wholly missing object.
-    ['@stripe/stripe-react-native', {}],
     // Generates the StashWidget WidgetKit extension target from /targets/widget
     // at prebuild (App Group mirrored from ios.entitlements in app.json).
     '@bacons/apple-targets',
@@ -86,10 +73,6 @@ module.exports = {
       // submitted 2026-08-31, awaiting Salt Edge's approval. Same __DEV__
       // force-on as enableBanking above.
       saltEdge: false,
-      // Stripe Financial Connections — needs @stripe/stripe-react-native's
-      // native module linked in via a rebuild before this can be true
-      // anywhere. See the flag's own comment in lib/featureFlags.ts.
-      stripeFc: false,
       // Plaid "Connect a bank" via Hosted Link (plain https URL opened with
       // expo-web-browser — no native SDK). Off until plaid-link-token /
       // plaid-exchange are deployed and Plaid production access is confirmed.

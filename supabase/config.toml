@@ -1,34 +1,4 @@
 
-[functions.stripe-bank-connect]
-enabled = true
-verify_jwt = true
-import_map = "./functions/stripe-bank-connect/deno.json"
-entrypoint = "./functions/stripe-bank-connect/index.ts"
-
-[functions.stripe-sync-transactions]
-enabled = true
-verify_jwt = true
-import_map = "./functions/stripe-sync-transactions/deno.json"
-entrypoint = "./functions/stripe-sync-transactions/index.ts"
-
-[functions.stripe-create-checkout]
-enabled = true
-verify_jwt = true
-import_map = "./functions/stripe-create-checkout/deno.json"
-entrypoint = "./functions/stripe-create-checkout/index.ts"
-
-[functions.stripe-webhook]
-enabled = true
-verify_jwt = false
-import_map = "./functions/stripe-webhook/deno.json"
-entrypoint = "./functions/stripe-webhook/index.ts"
-
-[functions.stripe-customer-portal]
-enabled = true
-verify_jwt = true
-import_map = "./functions/stripe-customer-portal/deno.json"
-entrypoint = "./functions/stripe-customer-portal/index.ts"
-
 [functions.gemini-proxy]
 enabled = true
 verify_jwt = false

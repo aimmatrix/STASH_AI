@@ -69,23 +69,6 @@ import { canUseSolonCall } from '../lib/subscription';
 import { Analytics, screen as trackScreen } from '../lib/analytics';
 import { emitHourlyHoursPrompt } from '../lib/hourlyPayPromptEvents';
 import "../global.css";
-// Stripe's JS entry calls TurboModuleRegistry.getEnforcing('StripeSdk') at
-// import time, which THROWS on any binary built before the native module was
-// added (dev clients, and any OTA-updated install of an older build). A
-// static import would therefore crash the whole app at launch — resolve it
-// guardedly instead and fall back to a passthrough wrapper.
-const StripeProvider: React.ComponentType<{
-  publishableKey: string;
-  children?: React.ReactNode;
-}> = (() => {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    return require('@stripe/stripe-react-native').StripeProvider;
-  } catch {
-    return ({ children }: { children?: React.ReactNode }) => <>{children}</>;
-  }
-})();
-
 // Storage key for a pending split-bill invite. Read by app/join-split/[code]
 // or the split-bill list screen after auth completes.
 export const PENDING_SPLIT_INVITE_KEY = 'pending_split_invite_code';
@@ -1198,13 +1181,6 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <ErrorBoundary>
-        {/* Financial Connections renders its own native bottom sheet, so this
-            has to wrap the whole tree like GestureHandlerRootView does — it
-            isn't scoped to one screen the way a screen-local hook would be.
-            Safe to mount even before stripeFc is turned on: an empty/missing
-            publishableKey just means any Stripe SDK call would fail, and
-            isStripeFcEnabled() gates every call site from ever being reached. */}
-        <StripeProvider publishableKey={process.env.EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY ?? ''}>
         <SafeAreaProvider>
           <ThemeProvider value={DarkTheme}>
             <PostHogProvider
@@ -1255,7 +1231,6 @@ export default function RootLayout() {
             </PostHogProvider>
           </ThemeProvider>
         </SafeAreaProvider>
-        </StripeProvider>
       </ErrorBoundary>
     </GestureHandlerRootView>
   );

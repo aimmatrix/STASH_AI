@@ -30,20 +30,11 @@ interface FeatureFlags {
      *  and safe to leave on regardless of this flag — it no-ops on any
      *  callback with no matching bank_connections row. */
     saltEdge: boolean;
-    /** Stripe Financial Connections "Connect a bank" flow. Unlike every other
-     *  provider here, this has NO browser-redirect path — Stripe's native
-     *  SDK (@stripe/stripe-react-native) renders the bank picker as a native
-     *  sheet. That means flipping this flag alone does nothing until the app
-     *  has been rebuilt with the SDK's native module linked in (an EAS/dev-
-     *  client build, not an OTA update). Server side (stripe-bank-connect,
-     *  stripe-sync-transactions) has existed since before this flag; the
-     *  gap this closes is purely client-side wiring. */
-    stripeFc: boolean;
     /** Plaid "Connect a bank" flow via Hosted Link — a plain https URL opened
      *  with expo-web-browser, NOT the native react-native-plaid-link-sdk.
      *  Same pure-JS shape as TrueLayer/Enable Banking, so `isPlaidEnabled()`
      *  force-enables it in __DEV__ like those two (see that getter's comment
-     *  for why that's safe here but not for isStripeFcEnabled()). Stays false
+     *  for why that is safe for a pure-JS provider). Stays false
      *  in production until the plaid-link-token/plaid-exchange edge functions
      *  are deployed and Plaid production access is confirmed. */
     plaid: boolean;
@@ -86,7 +77,6 @@ const DEFAULT_FLAGS: FeatureFlags = {
     bankLinking: false,
     enableBanking: false,
     saltEdge: false,
-    stripeFc: false,
     plaid: false,
     deferOnboardingPaywall: true,
     summerChallenge: false,
@@ -106,7 +96,6 @@ function resolve(): FeatureFlags {
         bankLinking: typeof raw.bankLinking === 'boolean' ? raw.bankLinking : DEFAULT_FLAGS.bankLinking,
         enableBanking: typeof raw.enableBanking === 'boolean' ? raw.enableBanking : DEFAULT_FLAGS.enableBanking,
         saltEdge: typeof raw.saltEdge === 'boolean' ? raw.saltEdge : DEFAULT_FLAGS.saltEdge,
-        stripeFc: typeof raw.stripeFc === 'boolean' ? raw.stripeFc : DEFAULT_FLAGS.stripeFc,
         plaid: typeof raw.plaid === 'boolean' ? raw.plaid : DEFAULT_FLAGS.plaid,
         deferOnboardingPaywall:
             typeof raw.deferOnboardingPaywall === 'boolean'
@@ -144,23 +133,11 @@ export function isSaltEdgeEnabled(): boolean {
     return FLAGS.saltEdge || __DEV__;
 }
 
-// Deliberately NOT `|| __DEV__` like the other bank providers above. Those
-// are pure JS (expo-web-browser) and work in any dev client immediately.
-// Stripe Financial Connections needs @stripe/stripe-react-native's native
-// module linked in — force-true-in-dev would crash on any existing dev
-// client/simulator build made before that native rebuild happens. Flip this
-// on deliberately (app.config.js extra.featureFlags.stripeFc) only after a
-// fresh EAS/dev-client build that includes the plugin.
-export function isStripeFcEnabled(): boolean {
-    return FLAGS.stripeFc;
-}
-
 // Forced on in dev, same as isEnableBankingEnabled()/isSaltEdgeEnabled() —
 // Plaid Hosted Link is pure JS (expo-web-browser opening a plain https URL),
 // so there's no native-module rebuild gap to worry about. Safe to exercise in
-// any existing dev client/simulator build the moment the edge functions exist,
-// unlike isStripeFcEnabled() above which must NOT force-on because that
-// provider needs a native SDK linked in via a real rebuild first.
+// any existing dev client/simulator build the moment the edge functions exist.
+// A provider that needed a native SDK could not be force-enabled this way.
 export function isPlaidEnabled(): boolean {
     return FLAGS.plaid || __DEV__;
 }
