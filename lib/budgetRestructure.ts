@@ -15,12 +15,6 @@
 import { auditFromCategoryAverages, buildBudgetFromAudit } from './spendingAudit';
 import { foldBudgetLinesToCanonical } from './budgetCategories';
 
-const SAVINGS_FLOOR_PCT = 0.15;
-// Fixed costs that may be paid outside the app (rent via standing order, an
-// unlinked account) so they often have a budget but NO transaction baseline.
-// We carry their current budget into the proposal so a rebalance never wipes
-// them to £0.
-const ESSENTIAL_CATEGORIES = new Set(['Housing', 'Bills', 'Health']);
 
 export interface BaselineLite {
     category: string;
@@ -28,6 +22,8 @@ export interface BaselineLite {
 }
 
 export interface GoalLite {
+    is_shared?: boolean;
+    currency_code?: string | null;
     target_amount: number;
     current_amount: number;
     target_date?: string | null;
@@ -70,7 +66,7 @@ export interface RestructureProposal {
 }
 
 function round(n: number): number {
-    return Math.max(0, Math.round(n));
+    return Number.isFinite(n) ? Math.max(0, Math.round(n * 100) / 100) : 0;
 }
 
 /** Monthly amount needed to hit a goal by its target_date (0 if no deadline / overdue). */
@@ -79,86 +75,25 @@ export function computeMonthlyGoalContribution(goal: GoalLite, nowIso: string): 
     const now = new Date(nowIso);
     const target = new Date(goal.target_date);
     if (Number.isNaN(now.getTime()) || Number.isNaN(target.getTime())) return 0;
-    const monthsRemaining = Math.max(
-        0,
-        (target.getUTCFullYear() - now.getUTCFullYear()) * 12 + (target.getUTCMonth() - now.getUTCMonth()),
-    );
-    if (monthsRemaining <= 0) return 0;
+    // Fractional months retain same-month deadlines instead of treating an
+    // urgent goal as needing zero. Compare calendar dates, not clock hours.
+    const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    if (target <= start) return 0;
+    let months = (target.getUTCFullYear() - start.getUTCFullYear()) * 12 + target.getUTCMonth() - start.getUTCMonth();
+    const anchor = (offset: number) => {
+        const lastDay = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + offset + 1, 0)).getUTCDate();
+        return new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + offset, Math.min(start.getUTCDate(), lastDay)));
+    };
+    if (anchor(months) > target) months--;
+    const lower = anchor(months).getTime();
+    const fraction = (target.getTime() - lower) / (anchor(months + 1).getTime() - lower);
     const remaining = Math.max(0, (goal.target_amount || 0) - (goal.current_amount || 0));
-    return remaining / monthsRemaining;
+    return remaining / (months + fraction);
 }
 
 /** Sum monthly contributions across all deadline goals. */
 export function sumMonthlyGoalsNeed(goals: GoalLite[], nowIso: string): number {
     return goals.reduce((s, g) => s + computeMonthlyGoalContribution(g, nowIso), 0);
-}
-
-// Budgeting priority order. NEEDS are funded first and never cut to feed
-// savings/goals; WANTS absorb whatever's left.
-const NEED_CATEGORIES = ['Housing', 'Bills', 'Food', 'Transport', 'Health'];
-const WANT_CATEGORIES = ['Shopping', 'Entertainment', 'Subscriptions', 'Other'];
-
-/**
- * Re-fit the plan with a real budgeting PRIORITY:
- *   1. NEEDS first — rent/food/transport/health + Bills floored to cover
- *      obligations. If needs alone exceed income, scale needs to fit.
- *   2. SAVINGS from what's left after needs (aim for the floor, but capped by
- *      the remaining pool — we never starve rent/food to hit a savings target).
- *   3. WANTS share whatever remains.
- * Always returns a plan whose total <= income (when income is known).
- */
-function applyProtectedFit(
-    proposed: Record<string, number>,
-    income: number,
-    billsFloor: number,
-    savingsFloor: number,
-): Record<string, number> {
-    const src: Record<string, number> = {};
-    for (const [c, v] of Object.entries(proposed)) src[c] = round(v);
-
-    // 1. Needs (Bills floored to the obligations need — a fixed commitment).
-    const needs: Record<string, number> = {};
-    let needsTotal = 0;
-    for (const c of NEED_CATEGORIES) {
-        let v = round(src[c] ?? 0);
-        if (c === 'Bills') v = Math.max(v, round(billsFloor));
-        if (v > 0) { needs[c] = v; needsTotal += v; }
-    }
-
-    const savingsAim = Math.max(round(savingsFloor), round(src.Savings ?? 0));
-
-    if (income <= 0) {
-        const out = { ...needs };
-        for (const c of WANT_CATEGORIES) if ((src[c] ?? 0) > 0) out[c] = round(src[c]);
-        if (savingsAim > 0) out.Savings = savingsAim;
-        return out;
-    }
-
-    // If needs alone blow the income, scale needs to fit — nothing else.
-    if (needsTotal > income) {
-        const scale = income / needsTotal;
-        const out: Record<string, number> = {};
-        for (const [c, v] of Object.entries(needs)) out[c] = round(v * scale);
-        return out;
-    }
-
-    // 2. Savings from the post-needs pool.
-    const afterNeeds = income - needsTotal;
-    const savings = Math.min(savingsAim, afterNeeds);
-
-    // 3. Wants share the remainder.
-    const afterSavings = afterNeeds - savings;
-    let wantsTotal = 0;
-    for (const c of WANT_CATEGORIES) wantsTotal += round(src[c] ?? 0);
-    const wantsScale = wantsTotal > 0 ? Math.min(1, afterSavings / wantsTotal) : 0;
-
-    const out: Record<string, number> = { ...needs };
-    for (const c of WANT_CATEGORIES) {
-        const v = round((src[c] ?? 0) * wantsScale);
-        if (v > 0) out[c] = v;
-    }
-    if (savings > 0) out.Savings = round(savings);
-    return out;
 }
 
 function emptyProposal(): RestructureProposal {
@@ -189,26 +124,20 @@ export function buildRestructureProposal(input: RestructureInput): RestructurePr
     const averages = input.baselines
         .filter((b) => b.mean_monthly > 0)
         .map((b) => ({ category: b.category, monthly_average: b.mean_monthly }));
-    const haveBaseline = new Set(averages.map((a) => a.category));
-    // Carry over budgeted ESSENTIALS that have no spending baseline (e.g. rent
-    // paid from an unlinked account) so the rebalance never wipes a fixed cost.
-    for (const [cat, limit] of Object.entries(input.currentBudgets)) {
-        if (limit > 0 && ESSENTIAL_CATEGORIES.has(cat) && !haveBaseline.has(cat)) {
-            averages.push({ category: cat, monthly_average: limit });
-        }
-    }
+    // Use the same needs-first engine as Edit Budget and statement import.
+    // Fixed bills are real commitments: never invent cheaper rent to make a
+    // recommendation appear affordable. Surface the shortfall below instead.
     const audit = auditFromCategoryAverages(averages, { income, monthsCovered: 3, currencySymbol: cs });
-    const budget = buildBudgetFromAudit(audit, { currencySymbol: cs });
-    let proposed = foldBudgetLinesToCanonical(
+    const budget = buildBudgetFromAudit(audit, {
+        currencySymbol: cs,
+        currentBudgets: input.currentBudgets,
+        monthlyBillsNeed: billsNeed,
+        monthlyGoalsNeed: Math.min(goalsNeed, income * 0.25),
+    });
+    const proposed = foldBudgetLinesToCanonical(
         [...budget.needs.breakdown, ...budget.wants.breakdown, ...budget.savings.breakdown],
         { excludeSavings: false },
     );
-
-    // Savings aims for 15% of income, nudged up toward deadline-goal needs but
-    // CAPPED at 25% — an aggressive goal deadline must never dominate the budget
-    // or starve the essentials. applyProtectedFit funds needs first.
-    const savingsFloor = Math.max(income * SAVINGS_FLOOR_PCT, Math.min(goalsNeed, income * 0.25));
-    proposed = applyProtectedFit(proposed, income, billsNeed, savingsFloor);
 
     // Per-category before/after.
     const cats = new Set([...Object.keys(input.currentBudgets), ...Object.keys(proposed)]);
@@ -237,8 +166,9 @@ export function buildRestructureProposal(input: RestructureInput): RestructurePr
     const currentUnderReserved = income > 0 && currentSpendable + goalsNeed > income + 1;
     const materialChange = totalAbsDelta >= Math.max(income * 0.12, 60);
 
-    const billsCovered = (proposed.Bills ?? 0) + 1 >= round(billsNeed);
-    const goalsCovered = proposedSavings + 1 >= round(goalsNeed);
+    const affordable = income > 0 && spendableTotal + proposedSavings <= income + 0.01;
+    const billsCovered = affordable && (proposed.Bills ?? 0) + 0.01 >= billsNeed;
+    const goalsCovered = affordable && proposedSavings + 0.01 >= goalsNeed;
 
     // Only worth surfacing if we can actually offer a BETTER budget. An
     // under-reserved plan that already equals the best we can build (e.g. a goal
@@ -255,6 +185,14 @@ export function buildRestructureProposal(input: RestructureInput): RestructurePr
         reason = "Your current budget doesn't leave enough for your bills and goals — here's a rebalance that does.";
     } else {
         reason = "Your spending's shifted from your budget — here's a rebalance that fits your new pattern and still protects your bills and goals.";
+    }
+
+    if (income <= 0) {
+        reason = 'Add your monthly income to check whether this spending plan is affordable. These amounts reflect your spending and existing commitments.';
+    } else if (!affordable) {
+        reason = `Your essential commitments exceed your income by ${cs}${round(spendableTotal + proposedSavings - income).toLocaleString()} a month. Review those costs before applying this plan; there is no spare money for savings yet.`;
+    } else if (!goalsCovered) {
+        reason = `This plan keeps room for your bills, but your goal deadlines need ${cs}${round(Math.max(0, goalsNeed - proposedSavings)).toLocaleString()} more a month. Adjust the deadlines or targets before relying on them.`;
     }
 
     return {

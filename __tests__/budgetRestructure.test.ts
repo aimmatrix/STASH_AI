@@ -140,3 +140,20 @@ describe('buildRestructureProposal', () => {
         }
     });
 });
+
+it('includes urgent goals due later in the current month', () => {
+    expect(computeMonthlyGoalContribution({ target_amount: 300, current_amount: 0, target_date: '2026-06-29' }, NOW)).toBeGreaterThan(1000);
+});
+it('does not silently lower fixed rent to make an unaffordable plan fit', () => {
+    const result = buildRestructureProposal(input({ monthlyIncome: 800, currentBudgets: { Housing: 1200 }, monthlyBillsNeed: 200, monthlyGoalsNeed: 300 }));
+    expect(result.proposedLimits.Housing).toBeGreaterThanOrEqual(1200);
+    expect(result.proposedSavings).toBe(0);
+    expect(result.billsCovered).toBe(false);
+    expect(result.goalsCovered).toBe(false);
+    expect(result.reason).toContain('exceed your income');
+});
+it('explains goal shortfalls instead of claiming that every goal is covered', () => {
+    const result = buildRestructureProposal(input({ monthlyGoalsNeed: 5000 }));
+    expect(result.goalsCovered).toBe(false);
+    expect(result.reason).toContain('Adjust the deadlines');
+});

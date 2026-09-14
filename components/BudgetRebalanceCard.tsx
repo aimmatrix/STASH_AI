@@ -7,7 +7,7 @@
 // proposal. Nothing is written until they approve. Renders nothing for free
 // users or when no rebalance is warranted.
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Scale, X } from 'lucide-react-native';
 import { Pressable } from './Pressable';
@@ -15,11 +15,13 @@ import { Text } from './Text';
 import { useAuth } from '../context/AuthContext';
 import { useProStatus } from '../context/ProStatusContext';
 import { supabase } from '../lib/supabase';
+import { useCurrency } from '../context/CurrencyContext';
+import { convertMajorDebt } from '../lib/splitBillConversion';
 import { Analytics } from '../lib/analytics';
 import { fetchFinancialPersonality, fetchPersonalityDrift } from '../lib/financialPersonality';
 import {
     buildRestructureProposal,
-    sumMonthlyGoalsNeed,
+    computeMonthlyGoalContribution,
     type GoalLite,
     type RestructureProposal,
 } from '../lib/budgetRestructure';
@@ -41,19 +43,21 @@ interface Props {
 
 export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ currentBudgets, monthlyIncome, goals, currencySymbol, onApply }: Props) {
     const { user } = useAuth();
+    const { currencyCode } = useCurrency();
     const { viewerIsPro } = useProStatus();
     const [proposal, setProposal] = useState<RestructureProposal | null>(null);
     const [dismissed, setDismissed] = useState(false);
-    const mounted = useRef(true);
 
     // Stable signal that changes whenever the budget itself changes (e.g. right
     // after the user applies a rebalance) so the effect re-evaluates and the
     // card clears itself once the budget fits.
-    const budgetKey = Object.values(currentBudgets ?? {}).reduce((s, v) => s + (v || 0), 0);
+    const budgetKey = JSON.stringify(Object.entries(currentBudgets ?? {}).sort(([a], [b]) => a.localeCompare(b)));
+    const goalKey = JSON.stringify(goals);
 
     useEffect(() => {
-        mounted.current = true;
-        if (!viewerIsPro || !user) return () => { mounted.current = false; };
+        let active = true;
+        setProposal(null);
+        if (!viewerIsPro || !user) return () => { active = false; };
         (async () => {
             try {
                 // Respect a persisted snooze FIRST. Once the user dismisses or
@@ -64,7 +68,7 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
                 // spending keeps drifting, a fresh proposal surfaces AFTER the
                 // cooldown (a calm, spaced cadence, not a per-visit interrupt).
                 const snoozeUntil = await getRebalanceSnoozeUntil(user.id);
-                if (!mounted.current) return;
+                if (!active) return;
                 if (isRebalanceSnoozed(snoozeUntil, Date.now())) { setProposal(null); return; }
 
                 const bundle = await fetchFinancialPersonality();
@@ -73,12 +77,32 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
 
                 let monthlyBillsNeed = 0;
                 try {
-                    const { data } = await supabase.rpc('calculate_monthly_obligation_need', { p_user_id: user.id });
-                    monthlyBillsNeed = Number((data as { total_monthly_needed?: number } | null)?.total_monthly_needed ?? 0) || 0;
-                } catch { /* obligations are optional */ }
+                    const { data, error } = await supabase.rpc('calculate_monthly_obligation_need', { p_user_id: user.id });
+                    if (error || !data) return; // Never advertise bill coverage when obligations could not load.
+                    const obligations = (data as { obligations?: { monthly_needed?: number; currency_code?: string }[] }).obligations;
+                    // Mixed-currency totals are not additive; convert each bill.
+                    if (!Array.isArray(obligations)) return;
+                    const needs = await Promise.all(obligations.map(async row => {
+                        const amount = Math.max(0, Number(row.monthly_needed) || 0);
+                        const from = row.currency_code?.toUpperCase() || currencyCode;
+                        if (amount === 0 || from === currencyCode) return amount;
+                        const converted = await convertMajorDebt(amount, from, currencyCode);
+                        if (!converted) throw new Error('Obligation conversion unavailable');
+                        return converted.converted;
+                    }));
+                    monthlyBillsNeed = needs.reduce((sum, amount) => sum + amount, 0);
+                } catch { return; }
 
                 const now = new Date().toISOString();
-                const monthlyGoalsNeed = sumMonthlyGoalsNeed(goals ?? [], now);
+                const goalNeeds = await Promise.all((goals ?? []).filter(goal => !goal.is_shared).map(async goal => {
+                    const amount = computeMonthlyGoalContribution(goal, now);
+                    const from = goal.currency_code?.toUpperCase() || currencyCode;
+                    if (amount === 0 || from === currencyCode) return amount;
+                    const converted = await convertMajorDebt(amount, from, currencyCode);
+                    if (!converted) throw new Error('Goal conversion unavailable');
+                    return converted.converted;
+                }));
+                const monthlyGoalsNeed = goalNeeds.reduce((sum, amount) => sum + amount, 0);
 
                 // Has the engine flagged a habit shift this month? Colours the reason.
                 const drift = await fetchPersonalityDrift();
@@ -96,7 +120,7 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
                     now,
                     driftDetected,
                 });
-                if (!mounted.current) return;
+                if (!active) return;
                 if (!p.warranted) { setProposal(null); return; } // budget now fits → hide the card
                 setProposal(p);
                 Analytics.budgetRebalanceShown({
@@ -106,11 +130,11 @@ export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ cur
                 });
             } catch { /* never crash the dashboard */ }
         })();
-        return () => { mounted.current = false; };
+        return () => { active = false; };
     // currentBudgets/goals identities change per render; depend on stable primitives.
     // budgetKey re-runs this when the budget changes (e.g. after applying).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [viewerIsPro, user?.id, monthlyIncome, budgetKey]);
+    }, [viewerIsPro, user?.id, monthlyIncome, budgetKey, goalKey, currencyCode]);
 
     if (!viewerIsPro || dismissed || !proposal) return null;
 
