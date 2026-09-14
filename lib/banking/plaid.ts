@@ -10,8 +10,8 @@
 // touches the client.
 //
 // No native SDK (react-native-plaid-link-sdk) involved — Hosted Link is a
-// plain https URL, so this is pure JS like TrueLayer/Enable Banking, not a
-// native-module flow like Stripe Financial Connections (./stripeFC.ts).
+// plain https URL, so this is pure JS like TrueLayer/Enable Banking, rather
+// than a provider whose bank picker arrives as a linked-in native sheet.
 //
 // Flow:
 //   1. plaid-link-token {}           → { linkToken, hostedLinkUrl, expiration, env }

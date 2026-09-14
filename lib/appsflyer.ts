@@ -19,7 +19,7 @@
  *    import: react-native-appsflyer's entry touches NativeModules at import
  *    time, so on any binary built before this module existed (dev clients, and
  *    OTA-updated installs of an older build) a static import would crash the
- *    app at launch. Same pattern as StripeProvider in app/_layout.tsx.
+ *    app at launch.
  *  - SDK 7 uses manual startup: init() → registerSessionReadyListener() →
  *    start() from inside that callback. start() is what actually sends the
  *    install/session, so ATT is resolved BEFORE it — that is the whole reason

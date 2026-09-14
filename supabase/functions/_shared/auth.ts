@@ -189,7 +189,7 @@ async function revenueCatEntitlementActive(
  *
  * Exported so the `sync-entitlement` function — and any Pro-gated function that
  * builds its own service client instead of the shared AuthContext
- * (analyze-bank-statement, process-csv, the stripe-* functions) — can reuse the
+ * (analyze-bank-statement, process-csv, and friends) — can reuse the
  * exact same resolution + RevenueCat fallback. Takes a SERVICE-ROLE client
  * (writes to the guarded entitlement columns must run as service_role) and the
  * authenticated user's id.
@@ -242,7 +242,7 @@ export async function reconcileProEntitlement(
 /**
  * Throws AuthError(402) if the user is not on an active Pro plan. We use the
  * service client so we are not at the mercy of RLS (some rows are managed by
- * the RevenueCat / Stripe webhooks running under service role).
+ * the RevenueCat webhook running under service role).
  *
  * Source of truth: profiles.is_pro (boolean) plus the subscription_status and
  * subscription_current_period_end columns that the webhooks write to — with a

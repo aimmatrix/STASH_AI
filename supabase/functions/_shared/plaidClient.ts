@@ -12,9 +12,8 @@
 //
 // We deliberately use **Hosted Link** rather than Plaid's React Native SDK:
 // hosted_link returns a plain https URL we open with expo-web-browser, so the
-// whole flow stays OTA-updatable. The native SDK would need an EAS rebuild —
-// the same trap that currently blocks Stripe Financial Connections
-// (see lib/featureFlags.ts:112-121).
+// whole flow stays OTA-updatable. The native SDK would need an EAS rebuild,
+// the trap that catches any provider shipping its own native module.
 
 const PLAID_HOSTS: Record<string, string> = {
     sandbox: 'https://sandbox.plaid.com',

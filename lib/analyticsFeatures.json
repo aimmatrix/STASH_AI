@@ -572,10 +572,6 @@
       "split_bill"
     ],
     [
-      "/stripefc-connect",
-      "bank_linking"
-    ],
-    [
       "/summer",
       "summer_challenge"
     ],

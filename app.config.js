@@ -57,7 +57,7 @@ module.exports = {
     //     on the App Store — if the repo has already been bumped ahead for the
     //     next release, the update goes to a runtime nobody is running.
     //  3. Never OTA JS that needs a native module the shipped binary lacks
-    //     (Stripe FC, AppsFlyer, widgets…). Adding native code always needs a
+    //     (AppsFlyer, widgets…). Adding native code always needs a
     //     rebuild; an update cannot link it in.
     featureFlags: {
       // Bank linking gates the TrueLayer Connect-a-bank flow. Keep `false`

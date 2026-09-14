@@ -1,11 +1,10 @@
 // app/plaid-connect.tsx
 //
-// Plaid Hosted Link "Connect a bank" screen (behind isPlaidEnabled). Like
-// stripefc-connect.tsx, this is a single trigger + result screen — Plaid's
-// hosted page renders its own bank search + consent flow, so there's no bank
-// list to build here. Unlike Stripe Financial Connections though, the handoff
-// is a plain https URL opened via expo-web-browser, not a native SDK sheet —
-// the underlying flow shape mirrors enablebanking-connect.tsx / trueLayer.
+// Plaid Hosted Link "Connect a bank" screen (behind isPlaidEnabled). This is a
+// single trigger + result screen — Plaid's hosted page renders its own bank
+// search + consent flow, so there's no bank list to build here. The handoff is
+// a plain https URL opened via expo-web-browser rather than a native SDK sheet,
+// so the flow shape mirrors enablebanking-connect.tsx / trueLayer.
 
 import { Stack, useRouter, type Href } from 'expo-router';
 import { ArrowLeft, Landmark, Link as LinkIcon, Loader } from 'lucide-react-native';

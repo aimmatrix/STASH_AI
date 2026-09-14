@@ -1639,7 +1639,7 @@ Deno.serve(async (req: Request) => {
         // counter is reserved for scans that only the free allowance permits.
         //
         // reconcileProEntitlement is the shared gate: it trusts profiles.is_pro
-        // (written by revenuecat-webhook / stripe-webhook / cron) and, when that
+        // (written by revenuecat-webhook / cron) and, when that
         // is still false, confirms directly against RevenueCat and backfills —
         // so an entitled trial user whose INITIAL_PURCHASE webhook hasn't landed
         // yet isn't wrongly rejected.
