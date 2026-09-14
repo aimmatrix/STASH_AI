@@ -1,10 +1,10 @@
 import { Mic, X } from 'lucide-react-native';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 
-type Shortcut = 'expense' | 'subscription';
+type Shortcut = 'expense' | 'subscription' | 'next-subscription' | 'call-solon' | 'safe-to-spend';
 
 type Props = {
     visible: boolean;
@@ -12,23 +12,38 @@ type Props = {
     initialShortcut?: Shortcut;
 };
 
-const COPY: Record<Shortcut, { label: string; intentName: string; suggestedName: string; phrase: string }> = {
+const COPY: Record<Shortcut, { label: string; intentName: string; suggestedName: string; phrase: string; detail: string }> = {
     expense: {
-        label: 'Quick Expense',
-        intentName: 'Quick Expense',
-        suggestedName: 'Log expense',
-        phrase: 'Hey Siri, log expense',
+        label: 'Log spending', intentName: 'Log Spoken Expense', suggestedName: 'Log expense',
+        phrase: 'Hey Siri, log expense in Stash AI',
+        detail: 'When Siri asks what you spent, say “I just spent £10 at McDonald’s.” Stash saves the purchase and deducts it from your manual wallet. You can also pass dictated text into this action in Shortcuts.',
     },
     subscription: {
-        label: 'Quick Subscription',
-        intentName: 'Quick Subscription',
-        suggestedName: 'Add subscription',
-        phrase: 'Hey Siri, add subscription',
+        label: 'Add subscription', intentName: 'Quick Subscription', suggestedName: 'Add subscription',
+        phrase: 'Hey Siri, add subscription in Stash AI',
+        detail: 'Opens the form to track a recurring charge or a free trial.',
+    },
+    'next-subscription': {
+        label: 'Next subscription', intentName: 'Next Subscription', suggestedName: 'When is my next subscription',
+        phrase: 'Hey Siri, when is my next subscription in Stash AI',
+        detail: 'Siri reads your next tracked subscription, its amount, and when it is due.',
+    },
+    'call-solon': {
+        label: 'Call Solon', intentName: 'Call Solon', suggestedName: 'Call Solon',
+        phrase: 'Hey Siri, call Solon in Stash AI',
+        detail: 'Goes straight into your Solon voice call. Your usual call access and microphone permission apply.',
+    },
+    'safe-to-spend': {
+        label: 'Safe to spend', intentName: 'Daily Safe to Spend', suggestedName: 'What is my daily safe to spend',
+        phrase: 'Hey Siri, what’s my daily safe to spend in Stash AI',
+        detail: 'Siri reads what you have left today, after today’s spending. You can also ask “How much do I have left in my daily safe to spend in Stash AI?”',
     },
 };
 
 export function SiriShortcutSetupSheet({ visible, onClose, initialShortcut = 'expense' }: Props) {
     const [active, setActive] = useState<Shortcut>(initialShortcut);
+
+    useEffect(() => { if (visible) setActive(initialShortcut); }, [visible, initialShortcut]);
 
     if (Platform.OS !== 'ios') return null;
 
@@ -45,7 +60,7 @@ export function SiriShortcutSetupSheet({ visible, onClose, initialShortcut = 'ex
                         </View>
                         <View style={{ flex: 1 }}>
                             <Text style={styles.title}>Set up a Siri Shortcut</Text>
-                            <Text style={styles.subtitle}>Log things hands-free in 30 seconds.</Text>
+                            <Text style={styles.subtitle}>Log spending, check your money, or call Solon.</Text>
                         </View>
                         <Pressable onPress={onClose} hitSlop={12} accessibilityLabel="Close">
                             <X size={20} color="rgba(0,0,0,0.5)" />
@@ -53,49 +68,25 @@ export function SiriShortcutSetupSheet({ visible, onClose, initialShortcut = 'ex
                     </View>
 
                     <View style={styles.tabRow}>
-                        <Pressable
-                            onPress={() => setActive('expense')}
-                            style={[styles.tab, active === 'expense' && styles.tabActive]}
-                            accessibilityRole="button"
-                            accessibilityLabel="Quick Expense shortcut"
-                        >
-                            <Text style={[styles.tabText, active === 'expense' && styles.tabTextActive]}>
-                                Quick Expense
-                            </Text>
-                        </Pressable>
-                        <Pressable
-                            onPress={() => setActive('subscription')}
-                            style={[styles.tab, active === 'subscription' && styles.tabActive]}
-                            accessibilityRole="button"
-                            accessibilityLabel="Quick Subscription shortcut"
-                        >
-                            <Text style={[styles.tabText, active === 'subscription' && styles.tabTextActive]}>
-                                Quick Subscription
-                            </Text>
-                        </Pressable>
+                        {(Object.keys(COPY) as Shortcut[]).map(shortcut => (
+                            <Pressable key={shortcut} onPress={() => setActive(shortcut)}
+                                style={[styles.tab, active === shortcut && styles.tabActive]}
+                                accessibilityRole="button" accessibilityState={{ selected: active === shortcut }}>
+                                <Text style={[styles.tabText, active === shortcut && styles.tabTextActive]}>{COPY[shortcut].label}</Text>
+                            </Pressable>
+                        ))}
                     </View>
 
                     <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 16 }}>
-                        <Step n={1} text={'Open the iPhone "Shortcuts" app.'} />
-                        <Step n={2} text={'Tap the + button to create a new shortcut.'} />
-                        <Step n={3} text={`Search for "Stash AI" and tap "${copy.intentName}".`} />
-                        <Step
-                            n={4}
-                            text={`Tap the shortcut name at the top and rename it to something like "${copy.suggestedName}".`}
-                        />
-                        <Step
-                            n={5}
-                            text={`Done. Now say "${copy.phrase}" any time — even when the app is closed.`}
-                        />
-
+                        <Text style={styles.phrase}>{copy.phrase}</Text>
+                        <Text style={styles.detail}>{copy.detail}</Text>
+                        <Text style={styles.detail}>Stash opens to handle your request. Sign in and unlock it if asked. A connection is needed to save or refresh your figures.</Text>
                         <View style={styles.tipBox}>
-                            <Text style={styles.tipTitle}>Power-user tip</Text>
-                            <Text style={styles.tipBody}>
-                                You can also trigger this from any deep link:{' '}
-                                <Text style={styles.code}>
-                                    stashai://{active === 'expense' ? 'quick-expense' : 'quick-subscription'}
-                                </Text>
-                            </Text>
+                            <Text style={styles.tipTitle}>Use your own phrase</Text>
+                            <Step n={1} text={'Open Shortcuts, tap +, and search for Stash AI.'} />
+                            <Step n={2} text={`Add “${copy.intentName}”${active === 'expense' ? ' and set Expense to Ask Each Time' : ''}.`} />
+                            <Step n={3} text={`Name the shortcut “${copy.suggestedName}”. Then say “Hey Siri, ${copy.suggestedName.toLowerCase()}”.`} />
+                            <Text style={styles.tipBody}>Siri recognises phrases differently across iOS versions and languages. A named shortcut gives you a short phrase without saying the app name.</Text>
                         </View>
                     </ScrollView>
 
@@ -163,15 +154,19 @@ const styles = StyleSheet.create({
         marginTop: 2,
         fontFamily: 'Inter_400Regular',
     },
+    phrase: { fontSize: 18, fontWeight: '600', color: '#0F172A', lineHeight: 26, marginBottom: 12 },
+    detail: { fontSize: 14, color: '#475569', lineHeight: 21, marginBottom: 12 },
     tabRow: {
         flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 4,
         backgroundColor: '#F1F5F9',
         borderRadius: 10,
         padding: 4,
         marginBottom: 16,
     },
     tab: {
-        flex: 1,
+        paddingHorizontal: 10,
         paddingVertical: 8,
         borderRadius: 7,
         alignItems: 'center',

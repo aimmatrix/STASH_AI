@@ -131,6 +131,9 @@ function useProtectedRoute(
         if ((segments as string[])[0] === 'student-support') {
             return;
         }
+        // This route answers a pending native Siri request with a sign-in /
+        // onboarding message before leaving. It gates every action itself.
+        if ((segments as string[])[0] === 'siri-action') return;
 
         // An anonymous session (created by the plan flow's statement scan) is
         // NOT a logged-in user: it has no profile and must stay on the

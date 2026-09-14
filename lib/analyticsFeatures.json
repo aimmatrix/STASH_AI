@@ -564,6 +564,10 @@
       "budgets"
     ],
     [
+      "/siri-action",
+      "transactions"
+    ],
+    [
       "/solon-",
       "solon_voice"
     ],

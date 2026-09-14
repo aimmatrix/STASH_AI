@@ -1,3 +1,4 @@
+/* global __dirname */
 const fs = require('fs');
 const path = require('path');
 const {
@@ -11,72 +12,7 @@ const APP_DELEGATE_MARKER = 'StashAIAppShortcuts.updateAppShortcutParameters()';
 const APP_DELEGATE_RETURN =
   'return super.application(application, didFinishLaunchingWithOptions: launchOptions)';
 
-const SWIFT_SOURCE = `import AppIntents
-import UIKit
-
-@available(iOS 16.0, *)
-struct QuickExpenseAppIntent: AppIntent {
-  static var title: LocalizedStringResource = "Quick Expense"
-  static var description = IntentDescription("Open Stash AI's quick expense form.")
-  static var openAppWhenRun: Bool = true
-
-  @MainActor
-  func perform() async throws -> some IntentResult {
-    if let url = URL(string: "stashai://quick-expense") {
-      await UIApplication.shared.open(url)
-    }
-
-    return .result(dialog: "Opening Quick Expense")
-  }
-}
-
-@available(iOS 16.0, *)
-struct QuickSubscriptionAppIntent: AppIntent {
-  static var title: LocalizedStringResource = "Quick Subscription"
-  static var description = IntentDescription("Open Stash AI's quick subscription form to track a new recurring charge or free trial.")
-  static var openAppWhenRun: Bool = true
-
-  @MainActor
-  func perform() async throws -> some IntentResult {
-    if let url = URL(string: "stashai://quick-subscription") {
-      await UIApplication.shared.open(url)
-    }
-
-    return .result(dialog: "Opening Quick Subscription")
-  }
-}
-
-@available(iOS 16.0, *)
-struct StashAIAppShortcuts: AppShortcutsProvider {
-  static var shortcutTileColor: ShortcutTileColor = .teal
-
-  static var appShortcuts: [AppShortcut] {
-    AppShortcut(
-      intent: QuickExpenseAppIntent(),
-      phrases: [
-        "Quick expense in \\(.applicationName)",
-        "Log expense in \\(.applicationName)",
-        "Add expense in \\(.applicationName)",
-        "Open quick expense in \\(.applicationName)",
-      ],
-      shortTitle: "Quick Expense",
-      systemImageName: "bolt.fill"
-    )
-    AppShortcut(
-      intent: QuickSubscriptionAppIntent(),
-      phrases: [
-        "Quick subscription in \\(.applicationName)",
-        "Track subscription in \\(.applicationName)",
-        "Add subscription in \\(.applicationName)",
-        "New free trial in \\(.applicationName)",
-        "Track free trial in \\(.applicationName)",
-      ],
-      shortTitle: "Quick Subscription",
-      systemImageName: "creditcard.fill"
-    )
-  }
-}
-`;
+const SWIFT_SOURCE = fs.readFileSync(path.join(__dirname, 'siri/StashAppIntents.swift'), 'utf8');
 
 function withQuickExpenseSwiftFile(config) {
   return withDangerousMod(config, [
