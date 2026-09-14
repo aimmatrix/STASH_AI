@@ -109,16 +109,16 @@ describe('buildForecastCardModel — payday income', () => {
         pay_day: 28,
     };
 
-    it('manual-wallet paydays are confirmed — single track', () => {
+    it('manual-wallet paydays are predictions too — receipt of income is not guaranteed', () => {
         const model = build({
             profile: salariedProfile,
             liquidCash: 100,
             includePaydayIncome: true,
             hasLinkedAccounts: false,
         });
-        expect(model?.guaranteedSeries).toBeNull();
+        expect(model?.guaranteedSeries).not.toBeNull();
         // Payday on the 28th rescues the balance before ~19.7/day drains it.
-        expect(model?.status).toBe('ok');
+        expect(model?.status).toBe('zone');
     });
 
     it('linked-account paydays are expected — tracks split into a zone', () => {
@@ -305,4 +305,32 @@ describe('buildForecastCardModel — upcoming hits', () => {
         expect(model?.upcoming[0].date).toEqual(new Date(2026, 7, 26));
         expect(model?.upcoming.map((u) => u.amount < 0).every(Boolean)).toBe(true);
     });
+});
+
+it('does not count a manually planned wage and the profile payday twice', () => {
+    const model = build({
+        profile: { monthly_income: 1200, pay_frequency: 'monthly', pay_day: 28 },
+        includePaydayIncome: true,
+        plannedCashflows: [{ id: 'wages', label: 'August pay', direction: 'income', source: 'wages', amount: 1100, currency_code: 'GBP', due_date: '2026-08-28', status: 'planned' }],
+    });
+    expect(model!.expectedSeries[4] - model!.expectedSeries[3]).toBe(1100);
+    expect(model!.guaranteedSeries![4]).toBe(500);
+});
+it('keeps unrelated income alongside a profile payday on the same date', () => {
+    const model = build({
+        profile: { monthly_income: 1200, pay_frequency: 'monthly', pay_day: 28 },
+        includePaydayIncome: true,
+        plannedCashflows: [{ id: 'gift', label: 'Family', direction: 'income', source: 'family', amount: 100, currency_code: 'GBP', due_date: '2026-08-28', status: 'planned' }],
+    });
+    expect(model!.expectedSeries[4] - model!.expectedSeries[3]).toBe(1300);
+});
+it('does not lower projected spending for a subscription with an unusable billing date', () => {
+    const model = build({ profile: { monthly_budget: 300 }, subscriptions: [{ amount: 100, next_billing_date: 'invalid' }] });
+    expect(model!.expectedSeries[1]).toBeCloseTo(500 - 300 / 30.437);
+});
+
+it('does not charge budgeted recurring obligations twice', () => {
+    const model = build({ profile: { monthly_budget: 300 }, obligations: [{ name: 'Rent', total_amount: 150, frequency: 'monthly', next_due_date: '2026-09-01' }] });
+    expect(model!.expectedSeries[1]).toBeCloseTo(500 - 150 / 30.437);
+    expect(model!.upcoming.find(hit => hit.label === 'Rent')?.amount).toBe(-150);
 });

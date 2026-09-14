@@ -1,5 +1,5 @@
 import { reserveBills } from './billReserves';
-import { nextFundingDate, plannedIncomeEvents, plannedObligations, type PlannedCashflow } from './plannedCashflows';
+import { pendingCashflows, nextFundingDate, plannedIncomeEvents, plannedObligations, type PlannedCashflow } from './plannedCashflows';
 // lib/forecastCard.ts
 //
 // Pure view-model builder for the calendar's cash-forecast card — no
@@ -73,6 +73,7 @@ export interface StudentFraming {
 }
 
 export interface ForecastCardModel {
+    spendingBasis?: 'budget' | 'student_allowance' | 'scheduled_only';
     /** Daily end-of-day balances, day 0 = today. */
     expectedSeries: number[];
     /** Present only when some income is unconfirmed (tracks differ). */
@@ -128,7 +129,7 @@ function monthlySubscriptionTotal(
 ): number {
     let total = 0;
     for (const sub of subs ?? []) {
-        if (sub.is_active === false || sub.is_sample === true) continue;
+        if (sub.is_active === false || sub.is_sample === true || !parseForecastDate(sub.next_billing_date)) continue;
         if (sub.currency_code && (!homeCurrency || sub.currency_code.toUpperCase() !== homeCurrency.toUpperCase())) continue;
         const amount = toNumber(sub.amount);
         if (amount <= 0) continue;
@@ -153,6 +154,18 @@ function monthlySubscriptionTotal(
     return total;
 }
 
+/** Recurring obligations already funded inside the monthly budget. One-off
+ * payments remain additional dated outflows, not recurring spending. */
+function monthlyObligationTotal(rows: ForecastObligation[] | null | undefined, homeCurrency: string | null | undefined): number {
+    const factors: Record<string, number> = { weekly: 52 / 12, biweekly: 26 / 12, monthly: 1, quarterly: 1 / 3, semi_annual: 1 / 6, yearly: 1 / 12 };
+    return (rows ?? []).reduce((sum, row) => {
+        if (row.is_active === false || !parseForecastDate(row.next_due_date)) return sum;
+        if (row.currency_code && row.currency_code.toUpperCase() !== homeCurrency?.toUpperCase()) return sum;
+        const factor = factors[row.frequency ?? 'monthly'] ?? 0;
+        return sum + Math.max(0, toNumber(row.total_amount)) * factor;
+    }, 0);
+}
+
 /** Paydays inside the horizon, built from the profile's declared schedule. */
 function paydayIncomeEvents(opts: {
     profile: ForecastCardProfile;
@@ -161,10 +174,9 @@ function paydayIncomeEvents(opts: {
     hasLinkedAccounts: boolean;
     now: Date;
 }): ForecastIncomeEvent[] {
-    // Manual-wallet paydays are auto-credited by lib/paydayTrigger on schedule,
-    // so they're deterministic in-app; linked-account income actually has to
-    // arrive at a bank, which is exactly the uncertainty the zone exists for.
-    const confidence: ForecastIncomeEvent['confidence'] = opts.hasLinkedAccounts ? 'expected' : 'confirmed';
+    // A declared payday is a prediction even for manual accounts; recording
+    // an automatic wallet credit is not evidence that real income will arrive.
+    const confidence: ForecastIncomeEvent['confidence'] = 'expected';
 
     const monthlyNormalized = toNumber(opts.profile.monthly_income);
     const declaredPerPeriod = amountPerPeriod({
@@ -237,7 +249,7 @@ export function buildForecastCardModel(inputs: ForecastCardInputs): ForecastCard
     // spreading), and the forecast lands each bill on its own date — so the
     // steady daily rate is the DISCRETIONARY remainder, never the full budget.
     const monthlyBudget = toNumber(profile.monthly_budget);
-    const discretionaryBudget = Math.max(0, monthlyBudget - monthlySubscriptionTotal(inputs.subscriptions, inputs.homeCurrency));
+    const discretionaryBudget = Math.max(0, monthlyBudget - monthlySubscriptionTotal(inputs.subscriptions, inputs.homeCurrency) - monthlyObligationTotal(inputs.obligations, inputs.homeCurrency));
     const beforeFunding = instalment ? addDays(instalment.date, -1) : null;
     const committedBeforeFunding = beforeFunding ? reserveBills({ subscriptions: inputs.subscriptions ?? [], obligations: inputs.obligations ?? [], planned }, inputs.homeCurrency ?? 'GBP', beforeFunding, now).reserved : 0;
     const dailySpendRate = instalment
@@ -256,6 +268,15 @@ export function buildForecastCardModel(inputs: ForecastCardInputs): ForecastCard
               })
             : [];
 
+    // A dated wage entry replaces the profile payday on that date. Otherwise
+    // adding next month's wages manually would double the forecast's income.
+    const explicitWageDates = new Set(pendingCashflows(planned, inputs.homeCurrency ?? 'GBP')
+        .filter(row => row.direction === 'income' && row.source === 'wages' && Number(row.amount) > 0)
+        .map(row => row.due_date));
+    const dateKey = (value: string | Date) => {
+        const date = parseForecastDate(value);
+        return date ? `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}` : '';
+    };
     const forecast = deriveBalanceForecast({
         startingBalance: inputs.liquidCash,
         dailySpendRate,
@@ -266,7 +287,7 @@ export function buildForecastCardModel(inputs: ForecastCardInputs): ForecastCard
             const due = parseForecastDate(row.next_due_date);
             return due && due <= today ? { ...row, name: `${row.name} (due now)`, next_due_date: addDays(today, 1) } : row;
         })],
-        incomeEvents: [...incomeEvents, ...plannedIncomeEvents(planned, inputs.homeCurrency ?? 'GBP')],
+        incomeEvents: [...incomeEvents.filter(event => !explicitWageDates.has(dateKey(event.date))), ...plannedIncomeEvents(planned, inputs.homeCurrency ?? 'GBP')],
         horizonDays,
         homeCurrency: inputs.homeCurrency,
         now,
@@ -315,6 +336,7 @@ export function buildForecastCardModel(inputs: ForecastCardInputs): ForecastCard
     }
 
     return {
+        spendingBasis: instalment ? 'student_allowance' : monthlyBudget > 0 ? 'budget' : 'scheduled_only',
         expectedSeries,
         guaranteedSeries,
         startBalance: inputs.liquidCash,

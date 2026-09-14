@@ -151,7 +151,6 @@ export function BalanceForecastCard({ model, currencyCode }: Props) {
                     width={chartWidth}
                     height={CHART_HEIGHT}
                     chartConfig={chartConfig}
-                    bezier
                     style={styles.chart}
                     withDots={false}
                     withInnerLines={false}
@@ -172,6 +171,15 @@ export function BalanceForecastCard({ model, currencyCode }: Props) {
                 )}
             </View>
 
+            {model.guaranteedSeries && (
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginBottom: 8 }}>
+                    <Text style={{ color: '#10B981', fontSize: 12 }}>With expected income</Text>
+                    <Text style={{ color: '#94A3B8', fontSize: 12 }}>Without future income</Text>
+                </View>
+            )}
+            {model.spendingBasis === 'scheduled_only' && (
+                <Text style={styles.studentCaption}>Scheduled payments only. Everyday spending is not included.</Text>
+            )}
             <Text style={styles.statusLine} translate={false}>
                 {statusLine(model, code)}
             </Text>

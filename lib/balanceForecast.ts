@@ -146,7 +146,10 @@ export function parseForecastDate(value: string | Date | null | undefined): Date
         return Number.isNaN(value.getTime()) ? null : startOfLocalDay(value);
     }
     const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value).trim());
-    if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    if (m) {
+        const date = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+        return date.getFullYear() === Number(m[1]) && date.getMonth() === Number(m[2]) - 1 && date.getDate() === Number(m[3]) ? date : null;
+    }
     const parsed = new Date(value);
     return Number.isNaN(parsed.getTime()) ? null : startOfLocalDay(parsed);
 }
@@ -247,6 +250,8 @@ function advanceObligation(from: Date, frequency: string | null | undefined, anc
     switch (frequency) {
         case 'weekly':
             return addDays(from, 7);
+        case 'biweekly':
+            return addDays(from, 14);
         case 'quarterly':
             return addMonthsClamped(from, 3, anchorDay);
         case 'semi_annual':
@@ -332,7 +337,7 @@ export function deriveBalanceForecast(inputs: BalanceForecastInputs): BalanceFor
     const today = startOfLocalDay(now);
     const horizonDays = Math.max(
         MIN_HORIZON_DAYS,
-        Math.min(MAX_HORIZON_DAYS, Math.floor(inputs.horizonDays ?? DEFAULT_HORIZON_DAYS)),
+        Math.min(MAX_HORIZON_DAYS, Math.floor(Number.isFinite(inputs.horizonDays) ? inputs.horizonDays! : DEFAULT_HORIZON_DAYS)),
     );
     const horizonEnd = addDays(today, horizonDays);
     const dailySpendRate =

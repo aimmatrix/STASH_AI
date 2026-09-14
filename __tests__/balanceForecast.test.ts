@@ -346,3 +346,20 @@ describe('deriveBalanceForecast — guard rails', () => {
         expect(result.endExpected).toBeCloseTo(100 - 300 + 500);
     });
 });
+
+it('projects biweekly obligations every fourteen days', () => {
+    const forecast = deriveBalanceForecast({ startingBalance: 500, dailySpendRate: 0, horizonDays: 30,
+        now: new Date(2026, 8, 1), obligations: [{ name: 'Repayment', total_amount: 40, frequency: 'biweekly', next_due_date: '2026-09-02' }] });
+    expect(forecast.points.flatMap(point => point.events)).toHaveLength(3);
+    expect(forecast.endExpected).toBe(380);
+});
+it('uses a finite horizon for malformed input', () => {
+    const forecast = deriveBalanceForecast({ startingBalance: 100, dailySpendRate: 1, horizonDays: NaN });
+    expect(forecast.points).toHaveLength(61);
+    expect(forecast.endExpected).toBe(40);
+});
+
+it('rejects impossible calendar dates instead of moving bills into a different month', () => {
+    expect(parseForecastDate('2026-02-31')).toBeNull();
+    expect(parseForecastDate('2026-13-01')).toBeNull();
+});
