@@ -302,8 +302,8 @@ export function ActivityModal({
         : translateUiString('No activity yet');
 
     const emptySubtitle = selectedCategory
-        ? translateUiString('Nothing matched this category in the last 30 days.')
-        : translateUiString('Transactions from the last 30 days will appear here.');
+        ? translateUiString('No recent transactions in this category.')
+        : translateUiString('Your recent transactions will appear here.');
 
     const showFilterBar = !loading && !error && categorySpending.length > 0;
 
@@ -318,7 +318,7 @@ export function ActivityModal({
                 <View style={styles.header}>
                     <View style={styles.headerTitleBlock}>
                         <Text style={styles.headerTitle}>Activity</Text>
-                        <Text style={styles.headerSubtitle}>Last 30 days</Text>
+                        <Text style={styles.headerSubtitle}>Recent transactions</Text>
                     </View>
                     <Pressable
                         onPress={onClose}

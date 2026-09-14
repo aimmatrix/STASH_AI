@@ -2,6 +2,7 @@ import {
     filterActivitiesByCategory,
     categoryOutflowTotal,
     orderByRecordedAt,
+    orderByTransactionDate,
     type FilterableActivity,
 } from '../lib/activityFilter';
 
@@ -146,4 +147,14 @@ describe('orderByRecordedAt', () => {
     it('works with an empty input array', () => {
         expect(orderByRecordedAt([])).toEqual([]);
     });
+});
+
+it('recent purchases outrank old purchases imported today; same dates use recording time', () => {
+    const rows = [
+        { id: 'import', created_at: '2026-08-01', recorded_at: '2026-09-14T15:00:00Z' },
+        { id: 'purchase', created_at: '2026-09-13', recorded_at: '2026-09-13T15:00:00Z' },
+        { id: 'later', created_at: '2026-09-13', recorded_at: '2026-09-13T16:00:00Z' },
+    ];
+    expect(orderByTransactionDate(rows).map(row => row.id)).toEqual(['later', 'purchase', 'import']);
+    expect(rows[0].id).toBe('import');
 });

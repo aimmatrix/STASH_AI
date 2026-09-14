@@ -78,3 +78,17 @@ export function orderByRecordedAt<T extends RecordedActivity>(items: T[]): T[] {
         })
         .map(({ item }) => item);
 }
+
+/** Purchase date first; recording time breaks same-day import/manual ties. */
+export function orderByTransactionDate<T extends RecordedActivity>(items: T[]): T[] {
+    const timestamp = (value: string | null | undefined) => {
+        const time = Date.parse(value ?? '');
+        return Number.isFinite(time) ? time : Number.NEGATIVE_INFINITY;
+    };
+    return [...items].sort((a, b) => {
+        const date = timestamp(b.created_at) - timestamp(a.created_at);
+        if (Number.isFinite(date) && date !== 0) return date;
+        if (timestamp(a.created_at) !== timestamp(b.created_at)) return timestamp(a.created_at) > timestamp(b.created_at) ? -1 : 1;
+        return (timestamp(b.recorded_at) - timestamp(a.recorded_at)) || 0;
+    });
+}
