@@ -7,9 +7,9 @@ import BottomSheet, { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import { useRouter, type Href } from 'expo-router';
-import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Minus, Pencil, Plus, ScanLine, SlidersHorizontal, Target, Timer, TrendingUp, Upload, Wallet, WifiOff, X, Zap } from 'lucide-react-native';
+import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Minus, Pencil, Plus, ScanLine, SlidersHorizontal, Star, Target, Timer, TrendingUp, Upload, Wallet, WifiOff, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Alert, AppState, Dimensions, InteractionManager, Modal, RefreshControl, ScrollView, StyleSheet, type GestureResponderEvent, View } from 'react-native';
+import { AccessibilityInfo, Alert, AppState, Dimensions, InteractionManager, Modal, RefreshControl, ScrollView, StyleSheet, type GestureResponderEvent, View } from 'react-native';
 // Reanimated drives the edit-mode widget layout/exit transitions per the idiom
 // already used in app/solon-call.tsx. (The alias predates the removal of the
 // RN Animated windfall pulse, kept for diff hygiene.)
@@ -118,14 +118,14 @@ import {
   type DashboardModalBlockingState,
 } from '../../components/dashboard/dashboardModalSequence';
 import { CATEGORY_EMOJIS } from '../../constants/Categories';
-import { currencyMinorUnitFactor, formatMoney, getReviewCurrencyCode, SUPPORTED_CURRENCIES } from '../../constants/Currencies';
+import { currencyMinorUnitFactor, formatMoney, getReviewCurrencyCode, SUPPORTED_CURRENCIES, type CurrencyCode } from '../../constants/Currencies';
 import { useAuth } from '../../context/AuthContext';
 import { useCurrency } from '../../context/CurrencyContext';
 import { useActivityFeed } from '../../hooks/useActivityFeed';
 import { useDashboardData, DASHBOARD_FRESHNESS_MS } from '../../hooks/useDashboardData';
 import { useGoals } from '../../hooks/useGoals';
+import { AddSavingsBottomSheet, AddSavingsBottomSheetRef } from '../../components/AddSavingsBottomSheet';
 import { compareGoalsByPriority, pickSpareMoneyGoal, type GoalPriority } from '../../lib/goalPriority';
-import { GoalPriorityChip } from '../../components/GoalPriorityChip';
 import { useUserRegion } from '../../hooks/useUserRegion';
 import { BillingResult, processSubscriptionBilling } from '../../lib/subscriptionBilling';
 import { DetectedSubscription, detectRecurringPayments } from '../../lib/subscriptionDetector';
@@ -677,7 +677,8 @@ export default function DashboardScreen() {
   const { viewerIsPro, proStatusLoading, openPaywall } = useProStatus();
   const firstRunHeroBlocking = !user?.id || firstRunReadyUserId !== user.id;
 
-  const [topUpLoading, setTopUpLoading] = useState<number | null>(null);
+  /** The top-goal card's `+` — same sheet the goals list opens. */
+  const addSavingsRef = useRef<AddSavingsBottomSheetRef>(null);
   const [activityModalVisible, setActivityModalVisible] = useState(false);
   const [budgetModalVisible, setBudgetModalVisible] = useState(false);
   // Phase 3: when set, EditBudgetModal opens seeded with this proposed rebalance
@@ -2060,18 +2061,6 @@ export default function DashboardScreen() {
       ?? [...band].sort((a, b) => b.percentage - a.percentage)[0];
   }, [goals]);
 
-  // Quick top-up handler
-  const handleQuickTopUp = async (amount: number) => {
-    if (!topGoal) return;
-    setTopUpLoading(amount);
-    const success = await addSavings(topGoal.id, amount);
-    if (success) {
-      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      refetchFeed(); // Refresh activity feed after goal top-up
-    }
-    setTopUpLoading(null);
-  };
-
   // Refresh data when screen comes into focus (skip when dashboard data is fresh)
   useFocusEffect(
     useCallback(() => {
@@ -2697,56 +2686,56 @@ export default function DashboardScreen() {
       case 'topGoal':
         return topGoal && topGoal.percentage < 100 ? (
           <Pressable style={styles.topGoalCard} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/goals'); }} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Top goal:')} ${topGoal.name}, ${topGoal.percentage.toFixed(0)}${translateUiString('% complete. Tap to view goals')}`}>
+            {/* Identity: emoji · name · 🔥 · star · % — the goals-tab card's
+                anatomy, on the dashboard's own surface. */}
             <View style={styles.topGoalHeader}>
-              <View style={styles.topGoalInfo}>
-                <Text style={styles.topGoalEmoji}>{topGoal.emoji}</Text>
-                <View>
-                  <Text style={styles.topGoalLabel}>Top Goal</Text>
-                  <View style={styles.topGoalNameRow}>
-                    <Text style={styles.topGoalName}>{topGoal.name}</Text>
-                    <GoalPriorityChip priority={topGoal.priority} compact />
-                  </View>
+              <View style={styles.topGoalEmojiTile}>
+                <Text style={styles.topGoalEmoji} translate={false}>{topGoal.emoji}</Text>
+              </View>
+              <View style={styles.topGoalNameRow}>
+                <Text style={styles.topGoalName} numberOfLines={1} translate={false}>{topGoal.name}</Text>
+                {topGoal.priority === 'high' && (
+                  <Text
+                    style={styles.topGoalFlame}
+                    translate={false}
+                    accessible={true}
+                    accessibilityLabel={translateUiString('High priority')}
+                  >
+                    🔥
+                  </Text>
+                )}
+                {/* Filled star = top goal, the same mark the goals list uses.
+                    Static here: the list is where you change which one it is. */}
+                <View style={styles.topGoalStar} accessible={true} accessibilityLabel={translateUiString('Top goal')}>
+                  <Star color="#34D399" size={17} fill="#34D399" strokeWidth={1.8} />
                 </View>
               </View>
-              <Text style={styles.topGoalPercent}>{topGoal.percentage.toFixed(0)}%</Text>
+              <Text style={styles.topGoalPercent} translate={false}>{topGoal.percentage.toFixed(0)}%</Text>
             </View>
 
-            {/* Mini Progress Bar */}
-            <View style={styles.miniProgressBar}>
-              <View style={[styles.miniProgressFill, { width: `${topGoal.percentage}%` }]} />
+            <View style={styles.topGoalBarTrack}>
+              <View style={[styles.topGoalBarFill, { width: `${topGoal.percentage}%` }]} />
             </View>
 
-            {/* Quick Top-Up Buttons */}
-            <View style={styles.quickTopUpRow}>
-              <Zap color="#10B981" size={16} />
-              <Text style={styles.quickTopUpLabel}>Quick Add:</Text>
+            {/* Money the card never used to show, and one `+` that opens the
+                same add-savings sheet the goals list uses. */}
+            <View style={styles.topGoalAmountsRow}>
+              <Text style={styles.topGoalAmounts} numberOfLines={1} translate={false}>
+                <Text style={styles.topGoalSaved} translate={false}>
+                  {formatMoney(topGoal.current_amount, (topGoal.currency_code ?? currencyCode) as CurrencyCode)}
+                </Text>
+                <Text style={styles.topGoalTarget} translate={false}>
+                  {' '}{translateUiString('of')} {formatMoney(topGoal.target_amount, (topGoal.currency_code ?? currencyCode) as CurrencyCode)}
+                </Text>
+              </Text>
               <Pressable
-                style={[styles.quickTopUpBtn, topUpLoading === 10 && styles.quickTopUpBtnLoading]}
-                onPress={(e) => { e.stopPropagation(); handleQuickTopUp(10); }}
-                disabled={topUpLoading !== null}
+                style={styles.topGoalAddBtn}
+                onPress={(e) => { e.stopPropagation(); addSavingsRef.current?.open(topGoal); }}
                 accessible={true}
                 accessibilityRole="button"
-                accessibilityLabel={`${translateUiString('Quick add')} ${formatMoney(10, currencyCode)} ${translateUiString('to goal')}`}
+                accessibilityLabel={`${translateUiString('Add money to')} ${topGoal.name}`}
               >
-                {topUpLoading === 10 ? (
-                  <ActivityIndicator size="small" color="#000" />
-                ) : (
-                  <Text style={styles.quickTopUpBtnText}>+{formatMoney(10, currencyCode)}</Text>
-                )}
-              </Pressable>
-              <Pressable
-                style={[styles.quickTopUpBtn, topUpLoading === 50 && styles.quickTopUpBtnLoading]}
-                onPress={(e) => { e.stopPropagation(); handleQuickTopUp(50); }}
-                disabled={topUpLoading !== null}
-                accessible={true}
-                accessibilityRole="button"
-                accessibilityLabel={`${translateUiString('Quick add')} ${formatMoney(50, currencyCode)} ${translateUiString('to goal')}`}
-              >
-                {topUpLoading === 50 ? (
-                  <ActivityIndicator size="small" color="#000" />
-                ) : (
-                  <Text style={styles.quickTopUpBtnText}>+{formatMoney(50, currencyCode)}</Text>
-                )}
+                <Plus color="#04140D" size={18} strokeWidth={2.4} />
               </Pressable>
             </View>
           </Pressable>
@@ -3650,6 +3639,20 @@ export default function DashboardScreen() {
             error={feedError}
             onRetry={refetchFeed}
             onTransactionChanged={() => { refetch(); refetchFeed(); }}
+          />
+
+          {/* Add savings sheet — opened by the top-goal card's `+`. Same
+              component (and same £10/£25/£50 chips) as the goals list. */}
+          <AddSavingsBottomSheet
+            ref={addSavingsRef}
+            currencySymbol={currencySymbol}
+            currencyCode={currencyCode}
+            onSavingsAdded={async (goalId, amount) => {
+              const ok = await addSavings(goalId, amount);
+              if (ok) refetchFeed();
+              return ok;
+            }}
+            walletBalance={data.walletBalance ?? undefined}
           />
 
           {/* Add Cash Modal — surfaced from the "Your money" header and transaction sheet */}
@@ -4724,81 +4727,98 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#374151',
   },
+  // ── Top goal card ──
+  // Same anatomy and metrics as components/GoalProgressCard (emoji tile, 8px
+  // bar, mono amounts, 44pt `+`); only the shell above keeps the dashboard's
+  // own surface so the card still matches its neighbours here.
   topGoalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  topGoalInfo: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
   },
-  topGoalEmoji: {
-    fontSize: 28,
+  topGoalEmojiTile: {
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255,255,255,0.05)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.07)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  topGoalLabel: {
-    fontSize: 11,
-    color: '#9CA3AF',
-    fontFamily: 'Inter_400Regular',
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
+  topGoalEmoji: {
+    fontSize: 21,
+    lineHeight: 26,
   },
   topGoalNameRow: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
   },
   topGoalName: {
-    fontSize: 16,
-    fontWeight: '600',
+    flexShrink: 1,
+    fontSize: 16.5,
     color: '#FFFFFF',
-    fontFamily: 'Inter_600SemiBold',
+    fontFamily: 'Inter_700Bold',
+  },
+  topGoalFlame: {
+    fontSize: 12,
+    lineHeight: 16,
+  },
+  topGoalStar: {
+    width: 22,
+    height: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   topGoalPercent: {
     fontSize: 20,
-    fontWeight: '700',
-    color: '#10B981',
-    fontFamily: 'Inter_700Bold',
+    lineHeight: 22,
+    color: '#34D399',
+    fontFamily: 'Inter_800ExtraBold',
+    fontVariant: ['tabular-nums'],
   },
-  miniProgressBar: {
-    height: 4,
-    backgroundColor: '#374151',
-    borderRadius: 2,
+  topGoalBarTrack: {
+    height: 8,
+    borderRadius: 999,
+    backgroundColor: 'rgba(148,163,184,0.12)',
     overflow: 'hidden',
+    marginTop: 14,
     marginBottom: 12,
   },
-  miniProgressFill: {
+  topGoalBarFill: {
     height: '100%',
     backgroundColor: '#10B981',
-    borderRadius: 2,
+    borderRadius: 999,
   },
-  quickTopUpRow: {
+  topGoalAmountsRow: {
     flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
   },
-  quickTopUpLabel: {
-    fontSize: 12,
-    color: '#9CA3AF',
-    fontFamily: 'Inter_400Regular',
-    marginRight: 4,
+  topGoalAmounts: {
+    flexShrink: 1,
   },
-  quickTopUpBtn: {
-    backgroundColor: '#10B981',
-    borderRadius: 8,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
+  topGoalSaved: {
+    fontSize: 15,
+    color: '#D9E3F6',
+    fontFamily: 'JetBrainsMono_700Bold',
   },
-  quickTopUpBtnLoading: {
-    opacity: 0.7,
-  },
-  quickTopUpBtnText: {
+  topGoalTarget: {
     fontSize: 13,
-    fontWeight: '600',
-    color: '#000000',
-    fontFamily: 'Inter_600SemiBold',
+    color: '#64748B',
+    fontFamily: 'JetBrainsMono_500Medium',
+  },
+  topGoalAddBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: '#10B981',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   // Metrics Row Styles
   // Import button + section header
