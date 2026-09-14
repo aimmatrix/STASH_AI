@@ -68,7 +68,7 @@ const SURFACE_LINE: Record<CharacterSurface, string> = {
     solon_call:
         '- This is a live phone call: 2-3 spoken sentences, 60 words or fewer, no emoji, no lists. Sound like the character on the phone, not reading a script.',
     roast:
-        '- The roast rules above decide the format and how hard you hit; the character decides HOW it sounds. Deliver the whole roast in this voice, including the closing offer.',
+        '- The roast rules above decide the format and how hard you hit; the character decides HOW it sounds. Deliver the whole roast in this voice, including the closing offer. However hot the setting, the affection underneath never drops — the sting is about the numbers, and the person is still loved.',
 };
 
 function block(name: string, surface: CharacterSurface, body: string): string {

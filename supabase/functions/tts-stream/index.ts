@@ -18,7 +18,10 @@ const ALLOWED_ORIGINS = [
 // back to DEFAULT_VOICE, so a client shipping a new persona ahead of a redeploy
 // still speaks (in the old voice) instead of failing the turn.
 const ALLOWED_VOICES = new Set(['alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer']);
-const ALLOWED_MODELS = new Set(['tts-1', 'tts-1-hd', 'gpt-4o-mini-tts']);
+// gpt-4o-mini-tts is reachable ONLY through a character (CHARACTER_TTS below):
+// the spend reservation is per-char, so the pricier model must not be a free
+// client choice.
+const ALLOWED_MODELS = new Set(['tts-1', 'tts-1-hd']);
 const MAX_INPUT_CHARS = 4096;
 
 // Solon characters (profiles.solon_character; lib/solonCharacter.ts). The

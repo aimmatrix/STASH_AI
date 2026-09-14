@@ -1289,6 +1289,13 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                 // an afterthought: it punches at the SPENDING, never the person,
                 // and never at anything the user didn't choose.
                 const roastMode = rawRoastMode === true && persona === 'atlas';
+                // Solon character (profiles.solon_character): replaces the
+                // coach-intensity tone on Solon turns and stacks on the roast
+                // rules. Looked up here because the roast heat below depends on
+                // it; ordinary Atlas turns never ask.
+                const solonCharacter: SolonCharacter = (persona === 'solon' || roastMode)
+                    ? await getProfileSolonCharacter()
+                    : 'solon';
                 // Heat slider (4 stops). Old clients never send `roast_level`,
                 // and anything that isn't exactly 1-4 falls back to 3 — the
                 // same REGISTER this block shipped with in v92 (the wording of
@@ -1296,9 +1303,15 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                 // is equivalent in aggression, not byte-identical). Only the
                 // TONE line changes per level; the specificity rules, the
                 // 150-word format and the hard limits are shared by all four.
-                const roastLevel = (rawRoastLevel === 1 || rawRoastLevel === 2 || rawRoastLevel === 3 || rawRoastLevel === 4)
+                const requestedRoastLevel = (rawRoastLevel === 1 || rawRoastLevel === 2 || rawRoastLevel === 3 || rawRoastLevel === 4)
                     ? rawRoastLevel
                     : 3;
+                // "No Mercy" is a flat, affectionless register by definition and
+                // every character is affection-first, so the two cannot coexist
+                // in one reply. A character roast tops out at Savage — as hard
+                // on the numbers, never cold — which also keeps the ethnically
+                // coded characters out of the one setting that forbids warmth.
+                const roastLevel = solonCharacter !== 'solon' && requestedRoastLevel === 4 ? 3 : requestedRoastLevel;
                 const roastToneRule = roastLevel === 1
                     ? `→ TONE — LEVEL 1 of 4, "MILD": affectionate ribbing. You are teasing a mate who is in on the joke and laughing along with you, and the warmth is real enough to show in every line. Stay exactly as specific — the real numbers, merchants and categories still carry the jokes, because a vague tease isn't funny either. Land them soft: wry observation, not verdict ("${cs}214 on coffee — genuinely, I admire the commitment"). Nudge, never wound. No mock-outrage, no "what were you thinking", nothing they'd re-read tonight and feel bad about. You MAY close on one genuinely encouraging note — ONE short earned sentence, not a pep talk.`
                     : roastLevel === 2
@@ -1384,12 +1397,6 @@ If the user describes a problem with a company/charge they want to dispute or co
                 // One lookup for this turn; roast mode deliberately opts out
                 // (roast heat is its own dial and must not be stacked).
                 const coachIntensity = await getProfileCoachIntensity();
-                // A character replaces the coach-intensity tone on Solon turns
-                // (it carries its own intensity) and stacks on the roast rules
-                // for Roast Me. Ordinary Atlas turns never look it up.
-                const solonCharacter: SolonCharacter = (persona === 'solon' || roastMode)
-                    ? await getProfileSolonCharacter()
-                    : 'solon';
                 const solonToneBlock = solonCharacter === 'solon'
                     ? coachIntensityBlock(coachIntensity, 'solon')
                     : solonCharacterBlock(solonCharacter, isSolonVoiceCall ? 'solon_call' : 'solon');

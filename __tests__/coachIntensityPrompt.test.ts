@@ -119,7 +119,11 @@ describe('coach intensity — gemini-proxy wiring', () => {
         expect(proxySource).toContain(
             "${AI_WHISPER_RESPONSE_STYLE}${coachIntensityBlock(chatCoachIntensity, 'whisper')}",
         );
-        expect(proxySource).toContain("${SOLON_RESPONSE_STYLE}${coachIntensityBlock(coachIntensity, 'solon')}");
+        // Solon: the coach block is the default tone and a Solon character
+        // replaces it (solonToneBlock, see solonCharacters.ts) — the pair is
+        // pinned so neither side can silently drop the other.
+        expect(proxySource).toContain("${SOLON_RESPONSE_STYLE}${solonToneBlock}");
+        expect(proxySource).toContain("? coachIntensityBlock(coachIntensity, 'solon')\n                    : solonCharacterBlock(solonCharacter, isSolonVoiceCall ? 'solon_call' : 'solon')");
         expect(proxySource).toContain("${coachIntensityBlock(reportCoachIntensity, 'report')}");
         expect(proxySource).toContain("${coachIntensityBlock(ciCoachIntensity, 'checkin')}");
         for (const surface of SURFACES) {
@@ -146,7 +150,8 @@ describe('coach intensity recency tail', () => {
     });
     it('closes both long chat prompts, roast-gated for Atlas', () => {
         expect(proxySource).toContain("}${roastMode ? '' : coachIntensityTail(coachIntensity)}`;");
-        expect(proxySource).toContain('"action_proposal": null\n}${coachIntensityTail(coachIntensity)}`;');
+        expect(proxySource).toContain('"action_proposal": null\n}${solonToneTail}`;');
+        expect(proxySource).toContain("? coachIntensityTail(coachIntensity)\n                    : solonCharacterTail(solonCharacter)");
     });
     it('forbids the warm-up opener in both blocks', () => {
         for (const level of ['gentle', 'direct'] as const) {
