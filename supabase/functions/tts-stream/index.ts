@@ -18,8 +18,43 @@ const ALLOWED_ORIGINS = [
 // back to DEFAULT_VOICE, so a client shipping a new persona ahead of a redeploy
 // still speaks (in the old voice) instead of failing the turn.
 const ALLOWED_VOICES = new Set(['alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer']);
-const ALLOWED_MODELS = new Set(['tts-1', 'tts-1-hd']);
+const ALLOWED_MODELS = new Set(['tts-1', 'tts-1-hd', 'gpt-4o-mini-tts']);
 const MAX_INPUT_CHARS = 4096;
+
+// Solon characters (profiles.solon_character; lib/solonCharacter.ts). The
+// client sends only the id; the voice, model and steering text live HERE so a
+// client can never inject arbitrary instructions into the speech model.
+// gpt-4o-mini-tts is the only OpenAI model that honours `instructions`
+// (tts-1 silently ignores them) — it costs ~1s more time-to-first-byte, which
+// the character voice is worth and the plain Solon call is not, so 'solon'
+// (and any unknown id) stays on the caller's tts-1 path untouched.
+type CharacterTts = { model: 'gpt-4o-mini-tts'; voice: string; instructions: string };
+const CHARACTER_TTS: Record<string, CharacterTts> = {
+  african_mum: {
+    model: 'gpt-4o-mini-tts',
+    voice: 'shimmer',
+    instructions:
+      'Voice: a warm, commanding West African mother in her fifties — Nigerian or Ghanaian English, clear and deliberate, never a caricature. Tone: exasperated but deeply loving; she is telling her child off because she wants them to prosper. Delivery: rhetorical questions rise sharply, numbers are stated slowly and heavily, the lesson at the end softens. Pace: measured, with short dramatic pauses before the key figure. No shouting.',
+  },
+  desi_aunty: {
+    model: 'gpt-4o-mini-tts',
+    voice: 'coral',
+    instructions:
+      'Voice: a South Asian aunty in her fifties speaking Indian English — sweet, sing-song and slightly gossipy, never a caricature. Tone: affectionate on the surface, sharp underneath; every criticism sounds like concern. Delivery: numbers delivered like juicy gossip, comparisons with a knowing lilt, the reassurance at the end genuinely warm. Pace: brisk, with a little tut before the verdict.',
+  },
+  posh_banker: {
+    model: 'gpt-4o-mini-tts',
+    voice: 'fable',
+    instructions:
+      'Voice: an old-school City of London banker — crisp Received Pronunciation, dry, clipped, impeccably polite. Tone: faintly appalled understatement; disdain delivered as courtesy. Delivery: the verdict said flatly as if reading from a ledger, figures enunciated precisely, one withering observation with a hint of amusement. Pace: unhurried, every consonant landed. Never raises the voice.',
+  },
+  gen_z_bestie: {
+    model: 'gpt-4o-mini-tts',
+    voice: 'sage',
+    instructions:
+      'Voice: a young British twenty-something best friend, chaotic and fiercely loyal. Tone: dramatic gasps at the spending, genuine warmth underneath; roasting because they care. Delivery: the verdict as a mock-horrified gasp, the numbers read out like receipts being slapped on a table, then the actual plan said straight and supportive. Pace: fast and animated with quick breaths, slowing down for the sincere part at the end.',
+  },
+};
 
 // Persona → voice resolution lives CLIENT-side (PERSONA_VOICES in
 // lib/voice/tts.ts: solon → 'onyx', atlas → 'alloy'); the client sends the
@@ -78,12 +113,19 @@ Deno.serve(async (req: Request) => {
     let keepReservation = false;
 
     try {
-    const voice = typeof body.voice === 'string' && ALLOWED_VOICES.has(body.voice)
+    const clientVoice = typeof body.voice === 'string' && ALLOWED_VOICES.has(body.voice)
       ? body.voice
       : DEFAULT_VOICE;
-    const model = typeof body.model === 'string' && ALLOWED_MODELS.has(body.model)
+    const clientModel = typeof body.model === 'string' && ALLOWED_MODELS.has(body.model)
       ? body.model
       : 'tts-1';
+    // Object.hasOwn: a client sending 'constructor' must not walk the prototype.
+    const characterTts = typeof body.character === 'string' && Object.hasOwn(CHARACTER_TTS, body.character)
+      ? CHARACTER_TTS[body.character]
+      : undefined;
+    const character = characterTts ? body.character : 'solon';
+    const model = characterTts?.model ?? clientModel;
+    const voice = characterTts?.voice ?? clientVoice;
 
     const startedAt = Date.now();
     const telemetry = (ok: boolean, errorClass?: string, meta?: Record<string, unknown>) => {
@@ -96,7 +138,7 @@ Deno.serve(async (req: Request) => {
         ok,
         errorClass: ok ? null : (errorClass ?? 'other'),
         promptChars: text.length,
-        meta: { voice, voice_call: body.voice_call === true, ...(meta ?? {}) },
+        meta: { voice, voice_call: body.voice_call === true, character, ...(meta ?? {}) },
       });
     };
 
@@ -133,6 +175,7 @@ Deno.serve(async (req: Request) => {
           input: text,
           response_format: 'mp3',
           stream: true,
+          ...(characterTts ? { instructions: characterTts.instructions } : {}),
         }),
         signal: controller.signal,
       });

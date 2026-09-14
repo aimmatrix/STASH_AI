@@ -80,3 +80,6 @@ google-play-service-account.json
 
 # Office lock files (~$ prefix) — never commit
 ~$*
+
+# voice bake-off keys (scripts/bench/character-voices.mjs) — never commit
+.env.bench

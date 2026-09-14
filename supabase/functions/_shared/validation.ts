@@ -88,6 +88,10 @@ export const ttsStreamBody = z.object({
     voice: z.string().optional(),
     model: z.string().optional(),
     voice_call: z.boolean().optional(),
+    // Solon character id (lib/solonCharacter.ts). Validated against the
+    // server-side allow-list in tts-stream; unknown values fall back to the
+    // plain voice rather than failing a turn mid-call.
+    character: z.string().max(32).optional(),
 });
 
 export const invitePreviewQuery = z.object({

@@ -40,6 +40,7 @@ import { languageDirective, makeProfileLanguageGetter } from '../_shared/languag
 import { withTimeout } from '../_shared/withTimeout.ts';
 import { regionAdviceFor } from '../_shared/regionAdvice.ts';
 import { ACTION_PROPOSAL_RULE, personaCore, personaIdentity } from '../_shared/personaCore.ts';
+import { normalizeSolonCharacter, solonCharacterBlock, solonCharacterTail, type SolonCharacter } from '../_shared/solonCharacters.ts';
 import { resolveGroundedLinks } from '../_shared/grounding.ts';
 
 // The vision actions legitimately carry up to six base64 images, so the HTTP
@@ -776,6 +777,37 @@ Deno.serve(async (req: Request) => {
             return coachIntensityPromise;
         };
 
+        // Lazy one-time fetch of the user's Solon character
+        // (profiles.solon_character). Same contract as coach intensity: NEVER
+        // read from the payload; anything unexpected reads as 'solon', which
+        // produces an empty block and therefore today's exact voice. Only
+        // Solon turns and Roast Me turns ever ask for it.
+        let solonCharacterPromise: Promise<SolonCharacter> | null = null;
+        const getProfileSolonCharacter = () => {
+            if (!solonCharacterPromise) {
+                solonCharacterPromise = (async (): Promise<SolonCharacter> => {
+                    try {
+                        const { data, error } = await authContext.serviceClient
+                            .from('profiles')
+                            .select('solon_character')
+                            .eq('id', authContext.user.id)
+                            .maybeSingle();
+                        if (error) {
+                            console.error('[gemini-proxy] profile solon character lookup failed', {
+                                userId: authContext.user.id,
+                                message: error.message,
+                            });
+                            return 'solon';
+                        }
+                        return normalizeSolonCharacter(data?.solon_character);
+                    } catch {
+                        return 'solon';
+                    }
+                })();
+            }
+            return solonCharacterPromise;
+        };
+
         /** Resolve a payload-supplied currency, falling back to the profile. */
         const resolveCurrency = async (
             payloadSymbol?: unknown,
@@ -1352,6 +1384,19 @@ If the user describes a problem with a company/charge they want to dispute or co
                 // One lookup for this turn; roast mode deliberately opts out
                 // (roast heat is its own dial and must not be stacked).
                 const coachIntensity = await getProfileCoachIntensity();
+                // A character replaces the coach-intensity tone on Solon turns
+                // (it carries its own intensity) and stacks on the roast rules
+                // for Roast Me. Ordinary Atlas turns never look it up.
+                const solonCharacter: SolonCharacter = (persona === 'solon' || roastMode)
+                    ? await getProfileSolonCharacter()
+                    : 'solon';
+                const solonToneBlock = solonCharacter === 'solon'
+                    ? coachIntensityBlock(coachIntensity, 'solon')
+                    : solonCharacterBlock(solonCharacter, isSolonVoiceCall ? 'solon_call' : 'solon');
+                const solonToneTail = solonCharacter === 'solon'
+                    ? coachIntensityTail(coachIntensity)
+                    : solonCharacterTail(solonCharacter);
+                const roastCharacterBlock = roastMode ? solonCharacterBlock(solonCharacter, 'roast') : '';
 
                 const atlasSystemPrompt = `${personaIdentity('atlas')}
 
@@ -1506,7 +1551,7 @@ GOAL COACHING:
 - If a goal deadline is within 30 days, proactively mention it when discussing spending in any category.
 - Overspending framing: one honest line tying it to the goal ("that's ~2 days added to your Trainers"), not a lecture.
 
-${merchantAveragesNote}${affRuleBlock}${complaintRuleBlock}${nearbyRuleBlock}${roastBlock}${roastMode ? '' : ATLAS_RESPONSE_STYLE}${roastMode ? '' : coachIntensityBlock(coachIntensity, 'atlas')}
+${merchantAveragesNote}${affRuleBlock}${complaintRuleBlock}${nearbyRuleBlock}${roastBlock}${roastCharacterBlock}${roastMode ? '' : ATLAS_RESPONSE_STYLE}${roastMode ? '' : coachIntensityBlock(coachIntensity, 'atlas')}
 
 CRITICAL: Respond with ONLY a valid JSON object. No markdown, no code fences, zero extra text outside the JSON.
 
@@ -1606,7 +1651,7 @@ If user_name is present, use it occasionally — roughly once every 4-5 replies,
 CURRENCY EXCHANGE: ${exchangeRateNote
     ? `A live exchange rate is available as LIVE_EXCHANGE_RATE in context. Use only that rate if conversion comes up.`
     : `If asked about exchange rates, say you don't have live rate data and to ask Atlas or check XE.com.`}
-${SOLON_RESPONSE_STYLE}${coachIntensityBlock(coachIntensity, 'solon')}
+${SOLON_RESPONSE_STYLE}${solonToneBlock}
 
 OUTPUT FORMAT: Respond with ONLY a valid JSON object. No markdown, no code fences. Solon never returns simulations or cascades — those are Atlas-only.
 
@@ -1620,7 +1665,7 @@ OUTPUT (always this exact shape):
   "simulation_data": null,
   "cascade_data": null,
   "action_proposal": null
-}${coachIntensityTail(coachIntensity)}`;
+}${solonToneTail}`;
 
                 // The model has no other way to tell a live call from text chat,
                 // and the two need different behaviour (see Solon's SCOPE rules).
