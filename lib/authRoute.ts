@@ -18,7 +18,17 @@
 // A pure function because a redirect loop is not something to discover from a
 // bug report — every case here is enumerable in a test.
 
-/** Auth screens a not-yet-onboarded user is allowed to stand on. */
+/**
+ * Auth screens a not-yet-onboarded person is allowed to stand on — but only
+ * while they are a stranger to us (signed out, or holding the throwaway
+ * anonymous session the statement scanner creates).
+ *
+ * A REAL session on one of these means a sign-in has just landed, and the
+ * login screen navigates nowhere itself: leaving them there would strand them
+ * on a form they have already completed. Those get routed by onboarding status
+ * like anyone else. The way someone reaches login deliberately is by being
+ * signed out first — see handleLogIn in PlanOnboardingFlow.
+ */
 const PRE_ONBOARDING_AUTH_ROUTES = new Set([
     'onboarding',
     'login',
@@ -90,10 +100,12 @@ export function decideAuthRoute({
     }
 
     if (hasCompletedOnboarding === false || isAnonymous) {
-        // Free to move around the auth group they walked into; barred from the
-        // app itself. Note confirm-email is deliberately NOT in that set — it
-        // establishes the session and hands off to onboarding by design.
-        if (inAuthGroup && PRE_ONBOARDING_AUTH_ROUTES.has(route)) return null;
+        // An anonymous scan session is not a login: that person is still a
+        // stranger and is free to move around the auth group they walked into.
+        // confirm-email is deliberately excluded — it establishes the session
+        // and hands off to onboarding by design.
+        if (isAnonymous && inAuthGroup && PRE_ONBOARDING_AUTH_ROUTES.has(route)) return null;
+        if (inOnboarding) return null;
         return '/(auth)/onboarding';
     }
 
