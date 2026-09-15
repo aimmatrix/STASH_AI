@@ -53,7 +53,7 @@ const AUNTY: Tuning = { stability: 0.35, similarity_boost: 0.80, style: 0.62, us
 // Deadpan is his whole joke, so he gets the smallest nudge — expressive from
 // the low stability, never hurried. Rushing him kills the timing.
 const BANKER: Tuning = { stability: 0.38, similarity_boost: 0.80, style: 0.60, use_speaker_boost: true, speed: 1.04 };
-// The fastest of the six by design: chaotic, over-caffeinated, gasping.
+// Chaotic, over-caffeinated, gasping — joint-fastest with Recap by design.
 const BESTIE: Tuning = { stability: 0.30, similarity_boost: 0.78, style: 0.65, use_speaker_boost: true, speed: 1.18 };
 // A deep voice drags at 1.0; 1.12 keeps the elder animated rather than
 // ceremonial. Alternate, more unhinged: stability 0.25 / style 0.70 / speed 1.15
@@ -61,12 +61,12 @@ const BESTIE: Tuning = { stability: 0.30, similarity_boost: 0.78, style: 0.65, u
 const SHIFU: Tuning = { stability: 0.35, similarity_boost: 0.80, style: 0.60, use_speaker_boost: true, speed: 1.12 };
 
 // Harry is animated and charges at a line, so he carries the hype himself and
-// does NOT need the pace pushed with him — 1.20 ran the numbers together, and
-// the recap only lands if the figures are clear. 1.14 keeps him energetic while
-// leaving the repeated amounts intelligible. Was Blackwood (the posh_banker
-// alternate), a calm aristocratic drawl that took twice the audio for one line.
+// the pace only has to keep up — 1.20 ran the repeated figures together, and
+// the recap only lands if they stay clear. Picked at 1.18 off the 1.18/1.14/1.10
+// clips. Was Blackwood (the posh_banker alternate), a calm aristocratic drawl
+// that took twice the audio for one line.
 // Clips: docs/verification/2026-09-15-recap-voice/.
-const RECAP: Tuning = { stability: 0.30, similarity_boost: 0.78, style: 0.65, use_speaker_boost: true, speed: 1.14 };
+const RECAP: Tuning = { stability: 0.30, similarity_boost: 0.78, style: 0.65, use_speaker_boost: true, speed: 1.18 };
 
 export const CHARACTER_TTS: Record<string, CharacterTts> = {
   african_mum: { provider: 'eleven', voiceId: 'reGkImJki7uJOve2F4A0', settings: MUM },

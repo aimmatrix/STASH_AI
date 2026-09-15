@@ -39,7 +39,7 @@ it('keeps every character inside the speed range ElevenLabs accepts', () => {
         expect(speed).toBeGreaterThanOrEqual(0.7);
         expect(speed).toBeLessThanOrEqual(1.2);
     }
-    expect(CHARACTER_TTS.recap.settings.speed).toBe(1.14);
+    expect(CHARACTER_TTS.recap.settings.speed).toBe(1.18);
 });
 
 it.each(['solon', 'solon_call', 'roast'] as const)('keeps Recap’s intentional repetition and honest verdict on %s', surface => {
