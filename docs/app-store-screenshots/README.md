@@ -1,6 +1,6 @@
-# App Store screenshots — 6.9" iPhone (2026-09-11)
+# App Store screenshots — 6.9" iPhone (2026-09-11, +2 on 2026-09-15)
 
-Seven promo frames, ready to upload to App Store Connect as-is: `1320×2868` px,
+Nine promo frames, ready to upload to App Store Connect as-is: `1320×2868` px,
 RGB PNG, no alpha — Apple's exact spec for the 6.9" display set (iPhone 16/17
 Pro Max class). Upload in this order (`6.9-inch/`):
 
@@ -11,36 +11,48 @@ Pro Max class). Upload in this order (`6.9-inch/`):
 5. `05-scan-receipt.png` — No bank link / "Snap it. Stash reads it."
 6. `06-weekly-budgets.png` — Weekly budgets / "Budgets that reset every week"
 7. `07-split-bills.png` — Split bills / "Split it. Get paid back."
+8. `08-meet-recap.png` — New character / "Meet Recap."
+9. `09-character-picker.png` — Six characters / "Same numbers. Different delivery."
 
-Frames 6–7 are optional extras (ASC allows up to 10 per size) — drop either
-if 5 reads tighter in the listing.
+Frames 6–9 are optional extras (ASC allows up to 10 per size) — drop any of
+them if 5–7 reads tighter in the listing.
 
 ## Provenance
 
-Every device screen inside these frames is a real capture from the iOS
-Simulator on the demo/marketing account (Alex Carter), not a mockup — taken
-2026-09-11 against `app.json` version at the time (2.2.4, build 129). The
-frame copy (headline/sub) mirrors `APP_STORE_LISTING_2026-09-05.md`, not
-invented claims.
+Frames 1–7: real captures from the iOS Simulator on the demo/marketing
+account (Alex Carter), not a mockup — taken 2026-09-11 against `app.json` at
+the time (2.2.4, build 129). Frame copy mirrors `APP_STORE_LISTING_2026-09-05.md`.
 
-**If the UI has changed since 2026-09-11, these are stale — reshoot before
-uploading.** Quick way to check: compare the home screen frame above against
-a fresh simulator screenshot of the live build.
+Frames 8–9: added 2026-09-15 for the new Recap character. Real captures too,
+but from the iPhone 17 Pro simulator (1206×2622, 6.3") — the iPhone 17 Pro Max
+sim (native 6.9") was signed out of the demo account and needs its password to
+recapture, which this session doesn't have and won't enter. The frame's device
+image is a ~9.5% upscale of the real capture to fill the 906px slot; the copy
+("Same numbers. Different delivery.") reuses the actual in-app picker text, not
+an invented claim. **Recapture natively on the Pro Max sim before shipping if
+the upscale reads soft in the ASC preview** — sign into the demo account there,
+then ask Claude Code to redo frames 8–9 at native 6.9".
+
+**If the UI has changed since a frame's capture date, it's stale — reshoot
+before uploading.** Quick way to check: compare a frame above against a fresh
+simulator screenshot of the live build.
 
 ## Source / how to regenerate
 
-- Editable canvas (design source, can be re-opened and edited):
+- Editable canvas (design source, can be re-opened and edited; frames 8–9
+  live here too now, titled "8 · Meet Recap" and "9 · Six characters"):
   https://claude.ai/code/artifact/041040e6-56bf-48f1-8f03-d3a2d580f02a
 - The canvas's own working files (`.dc.html` artboards + real screenshots)
   aren't in this repo — they live in the Claude Code session that built this
   (an early-preview "design canvas" tool). To regenerate: open the canvas
   link, use its Export PNG per artboard, or ask Claude Code to rebuild this
   folder from the canvas.
-- These specific PNGs were rasterized headlessly (`Google Chrome --headless
-  --screenshot --window-size=1320,2868 --force-device-scale-factor=1`) from
-  a static HTML rebuild of each artboard, with the same copy/colors/layout
-  as the canvas — not a manual "Export PNG" click, since this was done from
-  an agent session with no interactive browser save dialog.
+- Every PNG in this folder was rasterized headlessly (`Google Chrome
+  --headless --screenshot --window-size=1320,2868 --force-device-scale-factor=1
+  --hide-scrollbars`) from a static HTML rebuild of each artboard, with the
+  same copy/colors/layout as the canvas — not a manual "Export PNG" click,
+  since this was done from an agent session with no interactive browser save
+  dialog.
 
 ## Ship checklist
 
