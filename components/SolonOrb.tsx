@@ -32,6 +32,10 @@ function SolonOrbInner({ energy = 0, state = 'listening', size = 240, reduceMoti
     const time = useSharedValue(0);
     const turn = useSharedValue(-0.35);
     const elapsed = useSharedValue(0);
+    // Frame budget in ms. Starts at 60 fps and backs off to 30 fps if the
+    // device cannot keep up, so older phones stay smooth rather than stuttery.
+    const budget = useSharedValue(1000 / 60);
+    const slowFrames = useSharedValue(0);
 
     useEffect(() => {
         const subscription = AppState.addEventListener('change', value => setForeground(value === 'active'));
@@ -47,21 +51,31 @@ function SolonOrbInner({ energy = 0, state = 'listening', size = 240, reduceMoti
         cancelAnimation(pose);
         pose.value = still
             ? SCULPTURE_POSES[state]
-            : withTiming(SCULPTURE_POSES[state], { duration: 720, easing: Easing.inOut(Easing.cubic) });
+            : withTiming(SCULPTURE_POSES[state], { duration: 560, easing: Easing.inOut(Easing.cubic) });
     }, [state, still, pose]);
 
     useEffect(() => {
         const safeLevel = Number.isFinite(energy) ? Math.max(0, Math.min(1, energy)) : 0;
         // Reduced motion preserves the state silhouette without voice deformation.
-        level.value = still ? 0 : withTiming(safeLevel, { duration: 160 });
+        // Voice rises fast and settles slowly, like a real meter: a syllable
+        // lands immediately, and the fold eases back instead of snapping.
+        const rising = safeLevel > level.value;
+        cancelAnimation(level);
+        level.value = still
+            ? 0
+            : withTiming(safeLevel, { duration: rising ? 70 : 260, easing: rising ? Easing.out(Easing.quad) : Easing.out(Easing.cubic) });
     }, [energy, still, level]);
 
     const frame = useFrameCallback(info => {
         'worklet';
-        // A restrained 30 fps sculpture, independent of the React voice-meter
-        // updates. Cap resume deltas so backgrounding never jumps the rotation.
-        elapsed.value += Math.min(info.timeSincePreviousFrame ?? 0, 64);
-        if (elapsed.value < 1000 / 30) return;
+        // Independent of the React voice-meter updates. Cap resume deltas so
+        // backgrounding never jumps the rotation.
+        const since = Math.min(info.timeSincePreviousFrame ?? 0, 64);
+        // Three consecutive slow frames means the device is dropping frames at
+        // 60 fps; settle at 30 fps for the rest of the mount.
+        if (since > 24) { slowFrames.value += 1; if (slowFrames.value >= 3) budget.value = 1000 / 30; } else slowFrames.value = 0;
+        elapsed.value += since;
+        if (elapsed.value < budget.value) return;
         const dt = elapsed.value / 1000;
         elapsed.value = 0;
         const speed = pose.value.speed;
@@ -79,11 +93,13 @@ function SolonOrbInner({ energy = 0, state = 'listening', size = 240, reduceMoti
     const vertices = useDerivedValue(() => mesh.value.vertices);
     const colors = useDerivedValue(() => mesh.value.colors);
     const indices = useDerivedValue(() => mesh.value.indices);
+    // The halo breathes with the voice in every state, not only while speaking,
+    // so the user's own words visibly reach Solon while it listens.
     const haloOpacity = useDerivedValue(() => (
-        0.08 + pose.value.brightness * 0.08 + level.value * pose.value.response * 0.13
+        0.07 + pose.value.brightness * 0.08 + level.value * (0.05 + pose.value.response * 0.16)
     ));
     const haloRadius = useDerivedValue(() => (
-        size * (0.46 + level.value * pose.value.response * 0.035)
+        size * (0.45 + level.value * (0.01 + pose.value.response * 0.04))
     ));
 
     return (

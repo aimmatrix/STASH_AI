@@ -26,19 +26,20 @@ function SolonOrbWeb({ state = 'listening', energy = 0, size = 240, reduceMotion
         function draw(now: number) {
             frame = requestAnimationFrame(draw);
             if (document.hidden) { last = now; return; }
-            if (now - last < 1000 / 30) return;
+            if (now - last < 1000 / 60) return;
             const dt = Math.min((now - last) / 1000, 0.064);
             last = now;
             const next = input.current;
             const still = next.reduceMotion || media.matches;
             if (next.state !== currentState) { from = { ...pose }; currentState = next.state; progress = 0; }
-            progress = Math.min(1, progress + dt / 0.72);
+            progress = Math.min(1, progress + dt / 0.56);
             const t = still ? 1 : progress < 0.5 ? 4 * progress ** 3 : 1 - (-2 * progress + 2) ** 3 / 2;
             const target = SCULPTURE_POSES[currentState];
             for (const key of Object.keys(target) as (keyof SculpturePose)[]) pose[key] = from[key] + (target[key] - from[key]) * t;
             if (!still && currentState !== 'idle' && currentState !== 'error') { time += dt; turn += dt * pose.speed; }
             const safeEnergy = Number.isFinite(next.energy) ? Math.max(0, Math.min(1, next.energy)) : 0;
-            level = still ? 0 : level + (safeEnergy - level) * Math.min(1, dt / 0.16);
+            // Fast attack, slow release: matches the native orb's voice meter.
+            level = still ? 0 : level + (safeEnergy - level) * Math.min(1, dt / (safeEnergy > level ? 0.07 : 0.26));
             renderer!.draw(buildSculptureMesh(1, time, turn, pose, level));
         }
         frame = requestAnimationFrame(draw);

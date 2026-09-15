@@ -22,9 +22,10 @@ exports.SCULPTURE_POSES = void 0;
 exports.buildSculptureMesh = buildSculptureMesh;
 exports.createSculptureRenderer = createSculptureRenderer;
 exports.SCULPTURE_POSES = {
-    connecting: { openness: 0.84, fold: 0.34, tilt: 0.55, speed: 0.28, brightness: 0.78, warmth: 0, response: 0.04 },
-    listening: { openness: 1.08, fold: 0.22, tilt: 0.22, speed: 0.09, brightness: 1, warmth: 0, response: 0.1 },
-    processing: { openness: 0.86, fold: 0.48, tilt: 0.68, speed: 0.42, brightness: 0.88, warmth: 0, response: 0.02 },
+    connecting: { openness: 0.84, fold: 0.34, tilt: 0.55, speed: 0.28, brightness: 0.78, warmth: 0, response: 0.1 },
+    // Listening answers the user's own voice: a visible nod, never a shout.
+    listening: { openness: 1.08, fold: 0.22, tilt: 0.22, speed: 0.09, brightness: 1, warmth: 0, response: 0.34 },
+    processing: { openness: 0.86, fold: 0.48, tilt: 0.68, speed: 0.42, brightness: 0.88, warmth: 0, response: 0.08 },
     speaking: { openness: 0.98, fold: 0.3, tilt: 0.32, speed: 0.13, brightness: 1.08, warmth: 0, response: 0.62 },
     idle: { openness: 0.94, fold: 0.18, tilt: 0.16, speed: 0, brightness: 0.58, warmth: 0, response: 0 },
     error: { openness: 0.88, fold: 0.12, tilt: -0.16, speed: 0, brightness: 0.76, warmth: 1, response: 0 },
@@ -37,11 +38,14 @@ function surfacePoint(t, v, pose, time, energy) {
     // One continuous, three-lobed band. The centre remains empty in every pose.
     // Ignore the quiet floor of the synthetic speech envelope, then give the
     // remaining range enough travel to be legible on a phone-sized canvas.
-    const voice = Math.max(0, (energy - 0.28) / 0.72) * pose.response;
+    // A slight curve lifts quiet syllables into view without exaggerating loud ones.
+    const voice = Math.pow(Math.max(0, (energy - 0.28) / 0.72), 0.8) * pose.response;
     const lobe = Math.cos(3 * t + time * 0.65);
     // Speaking expands the whole silhouette on a phrase, while this travelling
-    // wave makes individual folds answer at slightly different moments.
-    const phraseExpansion = 1 + voice * 0.11;
+    // wave makes individual folds answer at slightly different moments. A slow
+    // breath underneath keeps the band alive even at a steady voice level.
+    const breath = 1 + 0.012 * Math.sin(time * 1.1);
+    const phraseExpansion = breath + voice * 0.11;
     const speechWave = voice * (0.018 + 0.026 * Math.cos(3 * t - time * 2.8));
     const radius = (0.59 + 0.1 * lobe) * pose.openness * phraseExpansion + speechWave;
     const twist = 3 * t + 0.5 + pose.fold * 1.7;
@@ -69,6 +73,7 @@ function buildSculptureMesh(size, time, turn, pose, energy) {
     const depths = [];
     const faces = [];
     const tilt = pose.tilt + Math.sin(time * 0.45) * 0.045;
+    const voice = Math.pow(Math.max(0, (level - 0.28) / 0.72), 0.8) * pose.response;
     for (let i = 0; i <= SEGMENTS; i++) {
         // Reuse t=0 at the seam to avoid a hairline from floating point drift.
         const t = (i % SEGMENTS) / SEGMENTS * TAU;
@@ -86,10 +91,14 @@ function buildSculptureMesh(size, time, turn, pose, energy) {
             ny = ny / length * side;
             nz = nz / length * side;
             const diffuse = Math.max(0, -nx * 0.36 - ny * 0.58 + nz * 0.73);
+            // Key light top-left, a cool fill from the lower right so the far
+            // folds keep their form, and a fresnel rim that lifts the edges.
+            const fill = Math.max(0, nx * 0.42 + ny * 0.3 + nz * 0.5) * 0.14;
             const specular = Math.pow(Math.max(0, -nx * 0.22 - ny * 0.36 + nz * 0.907), 18);
-            const rim = Math.pow(1 - nz, 3) * 0.16;
-            const light = (0.22 + diffuse * 0.72 + rim) * pose.brightness;
-            const shine = specular * 0.58 * pose.brightness;
+            const rim = Math.pow(1 - nz, 3) * 0.18;
+            // The surface glows a touch brighter and glossier as the voice rises.
+            const light = (0.2 + diffuse * 0.7 + fill + rim + voice * 0.08) * pose.brightness;
+            const shine = specular * (0.56 + voice * 0.3) * pose.brightness;
             const warm = pose.warmth;
             const r = Math.round(Math.min(255, (12 + warm * 153) * light + 174 * shine));
             const g = Math.round(Math.min(255, (192 - warm * 62) * light + 232 * shine));
@@ -192,11 +201,11 @@ document.querySelector('#cycle').onclick=()=>{cycling=!cycling;cycleTime=0;updat
 const renderer=createSculptureRenderer(document.querySelector('canvas'));
 if(!renderer)throw new Error('WebGL is required for this preview');
 let last=0;
-function draw(now){requestAnimationFrame(draw);if(document.hidden){last=now;return}if(now-last<1000/30)return;const dt=Math.min((now-last)/1000,.064);last=now;const stopped=still.checked;
+function draw(now){requestAnimationFrame(draw);if(document.hidden){last=now;return}if(now-last<1000/60)return;const dt=Math.min((now-last)/1000,.064);last=now;const stopped=still.checked;
 if(cycling){cycleTime+=dt;if(cycleTime>4.5)select(keys[(keys.indexOf(state)+1)%keys.length]);}
-transition=Math.min(1,transition+dt/.72);const f=stopped?1:transition<.5?4*transition**3:1-(-2*transition+2)**3/2;for(const key in pose)pose[key]=startPose[key]+(SCULPTURE_POSES[state][key]-startPose[key])*f;
+transition=Math.min(1,transition+dt/.56);const f=stopped?1:transition<.5?4*transition**3:1-(-2*transition+2)**3/2;for(const key in pose)pose[key]=startPose[key]+(SCULPTURE_POSES[state][key]-startPose[key])*f;
 if(!stopped&&state!=='idle'&&state!=='error'){time+=dt;turn+=dt*pose.speed;}
-const cadence=state==='speaking'?.4+.6*Math.pow(Math.sin(now*.005),2):.65+.35*Math.sin(now*.002);level+=(energy*cadence-level)*Math.min(1,dt*9);
+const cadence=state==='speaking'?.4+.6*Math.pow(Math.sin(now*.005),2):.65+.35*Math.sin(now*.002);const target=energy*cadence;level+=(target-level)*Math.min(1,dt/(target>level?.07:.26));
 renderer.draw(buildSculptureMesh(1,time,turn,pose,stopped?0:level));
 }requestAnimationFrame(draw);
 </script></body></html>

@@ -24,7 +24,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useNavigation } from '@react-navigation/native';
 import { ChevronDown, Mic, MicOff, MoreVertical, PhoneOff, Send, Volume2 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Alert, AppState, ScrollView, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, Alert, AppState, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Pressable } from '../components/Pressable';
 import Animated, { FadeIn, FadeInDown, LinearTransition } from 'react-native-reanimated';
 import { Text } from '../components/Text';
@@ -930,10 +930,10 @@ export default function SolonCall() {
             return;
         }
         const id = setInterval(() => {
-            speakingPhaseRef.current += 0.45;
+            speakingPhaseRef.current += 0.33;
             setSpeakingEnergy(speakingEnvelope(speakingPhaseRef.current, chunkPulseRef.current));
-            chunkPulseRef.current *= 0.8; // decay the per-chunk kick
-        }, 90);
+            chunkPulseRef.current *= 0.85; // decay the per-chunk kick
+        }, 66);
         return () => clearInterval(id);
     }, [state, reduceMotion]);
 
@@ -1166,6 +1166,10 @@ export default function SolonCall() {
     //   listening: tracks live dB level (loud speech → high energy)
     //   processing/connecting: high energy while it works
     //   muted (not speaking) / idle / error: dormant
+    // The orb scales with the phone: a little larger on Plus/Max, smaller on
+    // SE-class widths, so it never crowds the controls or floats undersized.
+    const { width: windowWidth } = useWindowDimensions();
+    const orbSize = Math.round(Math.min(280, Math.max(200, windowWidth * 0.64)));
     const orbEnergy = useMemo(() => {
         if (state === 'speaking') return reduceMotion ? 0.5 : speakingEnergy;
         if (muted) return 0;
@@ -1250,14 +1254,14 @@ export default function SolonCall() {
                 </View>
             </View>
 
-            <View style={styles.orbWrapper}>
+            <View style={[styles.orbWrapper, { width: orbSize, height: orbSize }]}>
                 {/* Tap-to-interrupt: while Solon speaks, the orb is a guaranteed
                     cut-in even if VAD barge-in is flaky. Disabled otherwise so it
                     never intercepts touches in other states. */}
                 <Pressable
                     onPress={handleTapInterrupt}
                     disabled={state !== 'speaking' || muted}
-                    style={styles.orbPressable}
+                    style={[styles.orbPressable, { width: orbSize, height: orbSize }]}
                     accessibilityRole="button"
                     accessibilityState={{ disabled: state !== 'speaking' || muted }}
                     accessibilityLabel={translateUiString('Interrupt Solon')}
@@ -1266,6 +1270,7 @@ export default function SolonCall() {
                     <SolonOrb
                         state={muted && state !== 'speaking' ? 'idle' : state}
                         energy={orbEnergy}
+                        size={orbSize}
                         reduceMotion={reduceMotion}
                     />
                 </Pressable>

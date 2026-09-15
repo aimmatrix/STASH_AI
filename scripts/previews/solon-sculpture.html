@@ -29,11 +29,11 @@ document.querySelector('#cycle').onclick=()=>{cycling=!cycling;cycleTime=0;updat
 const renderer=createSculptureRenderer(document.querySelector('canvas'));
 if(!renderer)throw new Error('WebGL is required for this preview');
 let last=0;
-function draw(now){requestAnimationFrame(draw);if(document.hidden){last=now;return}if(now-last<1000/30)return;const dt=Math.min((now-last)/1000,.064);last=now;const stopped=still.checked;
+function draw(now){requestAnimationFrame(draw);if(document.hidden){last=now;return}if(now-last<1000/60)return;const dt=Math.min((now-last)/1000,.064);last=now;const stopped=still.checked;
 if(cycling){cycleTime+=dt;if(cycleTime>4.5)select(keys[(keys.indexOf(state)+1)%keys.length]);}
-transition=Math.min(1,transition+dt/.72);const f=stopped?1:transition<.5?4*transition**3:1-(-2*transition+2)**3/2;for(const key in pose)pose[key]=startPose[key]+(SCULPTURE_POSES[state][key]-startPose[key])*f;
+transition=Math.min(1,transition+dt/.56);const f=stopped?1:transition<.5?4*transition**3:1-(-2*transition+2)**3/2;for(const key in pose)pose[key]=startPose[key]+(SCULPTURE_POSES[state][key]-startPose[key])*f;
 if(!stopped&&state!=='idle'&&state!=='error'){time+=dt;turn+=dt*pose.speed;}
-const cadence=state==='speaking'?.4+.6*Math.pow(Math.sin(now*.005),2):.65+.35*Math.sin(now*.002);level+=(energy*cadence-level)*Math.min(1,dt*9);
+const cadence=state==='speaking'?.4+.6*Math.pow(Math.sin(now*.005),2):.65+.35*Math.sin(now*.002);const target=energy*cadence;level+=(target-level)*Math.min(1,dt/(target>level?.07:.26));
 renderer.draw(buildSculptureMesh(1,time,turn,pose,stopped?0:level));
 }requestAnimationFrame(draw);
 </script></body></html>
