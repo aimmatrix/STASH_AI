@@ -7,9 +7,12 @@
 // 43 of those round-trips across 5 users (13 on 2.2.5 alone) and 55 real
 // accounts were sitting in that state.
 //
-// The first case below is the regression guard: it returned '/(auth)/onboarding'
-// before the fix.
+// Two things had to change. The guard stopped being a nest of ifs (below), and
+// the "Log in" affordance stopped leaving a stale session behind for the guard
+// to trip over (last test in this file).
 
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import { decideAuthRoute, isAlreadyAt, type AuthRouteState } from '../lib/authRoute';
 
 const REAL = { isAnonymous: false };
@@ -24,20 +27,28 @@ const at = (path: string, over: Partial<AuthRouteState> = {}): AuthRouteState =>
 });
 
 describe('a user who has not finished onboarding', () => {
-    it('may stand on the login screen they deliberately opened', () => {
-        expect(decideAuthRoute(at('/(auth)/login'))).toBeNull();
+    // The trap: they tap "Log in", handleLogIn drops the stale session, and
+    // they arrive here as a stranger. Nothing may bounce them off it.
+    it('may stand on the login screen once signed out to reach it', () => {
+        expect(decideAuthRoute(at('/(auth)/login', { user: null }))).toBeNull();
     });
 
     it('may stand on login with only an anonymous statement-scan session', () => {
         expect(decideAuthRoute(at('/(auth)/login', { user: ANON }))).toBeNull();
     });
 
-    it.each(['/(auth)/onboarding', '/(auth)/signup', '/(auth)/verify-email'])(
-        'is left alone on %s',
+    it.each(['/(auth)/login', '/(auth)/signup', '/(auth)/verify-email'])(
+        'is moved on from %s once a real sign-in lands, never stranded there',
         (path) => {
-            expect(decideAuthRoute(at(path))).toBeNull();
+            // The login screen navigates nowhere itself, so leaving a real
+            // session standing on a completed form is its own dead end.
+            expect(decideAuthRoute(at(path))).toBe('/(auth)/onboarding');
         },
     );
+
+    it('is left alone on the onboarding screen itself', () => {
+        expect(decideAuthRoute(at('/(auth)/onboarding'))).toBeNull();
+    });
 
     it('is still kept out of the app itself', () => {
         expect(decideAuthRoute(at('/(tabs)'))).toBe('/(auth)/onboarding');
@@ -125,5 +136,33 @@ describe('isAlreadyAt', () => {
     it('does not match a sibling route', () => {
         expect(isAlreadyAt(['(auth)', 'confirm-email'], '/(auth)/onboarding')).toBe(false);
         expect(isAlreadyAt(['(auth)', 'login'], '/(tabs)')).toBe(false);
+    });
+});
+
+// The fix that actually frees the trapped accounts. handleLogIn used to sign
+// out only an anonymous statement-scan session, so a real half-onboarded
+// session survived into /login and the guard threw it straight back. Reading
+// the source keeps this honest without mounting the whole flow.
+describe('the "Log in" affordance on the onboarding screen', () => {
+    const source = readFileSync(
+        join(__dirname, '../components/onboarding/plan/PlanOnboardingFlow.tsx'),
+        'utf8',
+    );
+    const handleLogIn = source.slice(
+        source.indexOf('const handleLogIn'),
+        source.indexOf('const handleBeforeAuth'),
+    );
+
+    it('exists', () => {
+        expect(handleLogIn).toContain("router.replace('/(auth)/login')");
+    });
+
+    it('drops the session unconditionally, not just an anonymous one', () => {
+        expect(handleLogIn).toContain("signOut({ scope: 'local' })");
+        expect(handleLogIn).not.toMatch(/if\s*\(\s*isAnonymous\s*\)/);
+    });
+
+    it('signs out before navigating, so the guard sees a stranger', () => {
+        expect(handleLogIn.indexOf('signOut')).toBeLessThan(handleLogIn.indexOf('router.replace'));
     });
 });

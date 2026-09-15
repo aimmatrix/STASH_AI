@@ -381,14 +381,18 @@ export function PlanOnboardingFlow({ onComplete }: PlanOnboardingFlowProps) {
     const userId = session?.user.id ?? null;
     const isAnonymous = session?.user.is_anonymous === true;
     const handleLogIn = useCallback(async () => {
-        // Statement scanning may have created a temporary anonymous session.
-        // Remove it before opening login so the auth guard and Supabase both
-        // treat the returning student as signed out.
-        if (isAnonymous) {
-            await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
-        }
+        // Drop whatever session is on this device before opening login, so the
+        // auth guard and Supabase both treat this as a returning stranger.
+        //
+        // This used to fire only for the anonymous session the statement
+        // scanner leaves behind. A REAL session that had never finished
+        // onboarding survived — and the guard sent it straight back here, in
+        // the same tick, so "Log in" looked like a dead button. 55 accounts
+        // were in that state. Signing out is also the honest thing to do: the
+        // person is asking to sign in, so the stale session is over either way.
+        await supabase.auth.signOut({ scope: 'local' }).catch(() => { /* already gone */ });
         router.replace('/(auth)/login');
-    }, [isAnonymous, router]);
+    }, [router]);
 
     useEffect(() => {
         if (!draft || draft.screen !== 'save') return;
