@@ -10,16 +10,16 @@ import type { ShoppingProposal } from '../../lib/shoppingLists';
 export function ShoppingProposalCard({ proposal, proposalRef }: { proposal: ShoppingProposal; proposalRef: string }) {
     const { plan } = proposal;
     return <View style={ss.card}>
-        <Text style={ss.eyebrow}>ATLAS’S SHOPPING PLAN</Text>
+        <Text style={ss.eyebrow}>{proposal.list_id ? 'ATLAS CHANGED YOUR LIST' : 'ATLAS MADE A LIST'}</Text>
         <Text style={ss.heading} translate={false}>{plan.name}</Text>
-        <Text style={ss.body}>{fillTokens(t('{count} items · {store}'), { count: String(plan.items.length), store: plan.store || t('Any shop') })}</Text>
+        <Text style={ss.body}>{plan.store ? fillTokens(t('{count} items · {store}'), { '{count}': String(plan.items.length), '{store}': plan.store }) : fillTokens(t('{count} items'), { '{count}': String(plan.items.length) })}</Text>
         {proposal.list_id
             // A revision's summary would omit bought items, so it shows the plan-level
             // fields Atlas may have changed instead — a budget change is not "pending items".
-            ? <Text style={ss.body}>{fillTokens(t('Budget {budget} · buffer {buffer}%'), { budget: formatMoneyAnyCurrency(plan.budget, plan.currency_code), buffer: String(plan.buffer_percent) })}</Text>
+            ? <Text style={ss.body}>{fillTokens(t('Budget {budget}'), { '{budget}': formatMoneyAnyCurrency(plan.budget, plan.currency_code) })}</Text>
             : <ShoppingSummary plan={plan} compact />}
-        <Text style={ss.body}>{proposal.list_id ? 'Review the full plan. Atlas may have changed the budget, name or buffer as well as the pending items; your bought items and actual totals are kept.' : 'Review the estimates, priorities and buffer before saving. Prices are estimates, not live quotes.'}</Text>
-        <ShoppingButton label="Review shopping list" onPress={() => router.push({ pathname: '/shopping-lists/[id]', params: {
+        <Text style={ss.body}>{proposal.list_id ? 'Your bought items are kept. Check the changes, then save.' : 'Prices are estimates. Check the list, then save it.'}</Text>
+        <ShoppingButton label="Check the list" onPress={() => router.push({ pathname: '/shopping-lists/[id]', params: {
             id: proposal.list_id ?? proposalRef, proposal: JSON.stringify(proposal),
         } } as never)} />
     </View>;

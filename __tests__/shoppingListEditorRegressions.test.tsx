@@ -6,17 +6,18 @@ import ShoppingListEditor from '../app/shopping-lists/[id]';
 const mockSave = jest.fn();
 const mockFetch = jest.fn();
 const mockDelete = jest.fn();
+const mockComplete = jest.fn();
 const mockReplace = jest.fn();
 const mockAuth: { user: { id: string } | null } = { user: { id: 'user-1' } };
 let mockParams: { id: string; proposal?: string } = { id: 'new' };
 let mockCurrency = 'GBP';
 jest.mock('expo-router', () => ({ Stack: { Screen: () => null }, router: { push: jest.fn(), back: jest.fn(), replace: (...a: unknown[]) => mockReplace(...a) }, useLocalSearchParams: () => mockParams }));
-jest.mock('expo-crypto', () => ({ randomUUID: jest.fn(() => 'new-uuid') }));
+jest.mock('expo-crypto', () => { let id = 0; return { randomUUID: jest.fn(() => `new-uuid-${++id}`) }; });
 jest.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: mockAuth.user }) }));
 jest.mock('../context/CurrencyContext', () => ({ useCurrency: () => ({ currencyCode: mockCurrency }) }));
-jest.mock('../lib/shoppingListStore', () => ({ fetchShoppingList: (...a: unknown[]) => mockFetch(...a), saveShoppingList: (...a: unknown[]) => mockSave(...a), deleteShoppingList: (...a: unknown[]) => mockDelete(...a) }));
-jest.mock('../lib/i18n/translationStore', () => ({ translateUiString: (s: string) => s, fillTokens: (tpl: string, vars: Record<string, string>) => tpl.replace(/\{(\w+)\}/g, (_: string, k: string) => vars[k] ?? ''), getActiveTranslationLanguage: () => 'en', subscribeActiveLanguage: () => () => {} }));
-jest.mock('react-native-safe-area-context', () => { const { View } = require('react-native'); return { SafeAreaView: View }; });
+jest.mock('../lib/shoppingListStore', () => ({ fetchShoppingList: (...a: unknown[]) => mockFetch(...a), saveShoppingList: (...a: unknown[]) => mockSave(...a), deleteShoppingList: (...a: unknown[]) => mockDelete(...a), completeShoppingList: (...a: unknown[]) => mockComplete(...a) }));
+jest.mock('../lib/i18n/translationStore', () => ({ translateUiString: (s: string) => s, fillTokens: (tpl: string, vars: Record<string, string>) => Object.entries(vars).reduce((acc, [k, v]) => acc.split(k).join(v), tpl), getActiveTranslationLanguage: () => 'en', subscribeActiveLanguage: () => () => {} }));
+jest.mock('react-native-safe-area-context', () => { const { View } = require('react-native'); return { SafeAreaView: View, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }; });
 
 const aiPlan = (price: number, currency = 'GBP') => ({ name: 'School', store: '', currency_code: currency, budget: 200, buffer_percent: 10,
     items: [{ id: 'books', name: 'Books', category: 'School', quantity: 3, estimated_unit_price: price, priority: 'essential', purchased: false, actual_total: null }] });
@@ -28,7 +29,7 @@ const startDraft = async () => {
     const ui = render(<ShoppingListEditor />);
     await waitFor(() => expect(ui.getByLabelText('List name')).toBeTruthy());
     fireEvent.changeText(ui.getByLabelText('List name'), 'Weekly shop');
-    fireEvent.changeText(ui.getByLabelText('Quick add'), 'Milk, Rice');
+    fireEvent.changeText(ui.getByLabelText('Add an item'), 'Milk, Rice');
     fireEvent.press(ui.getByLabelText('Add to list'));
     expect(ui.getByText('Milk')).toBeTruthy();
     return ui;
@@ -66,9 +67,9 @@ it('05 lets an item Atlas priced at three decimals be re-saved', async () => {
     const ui = render(<ShoppingListEditor />);
     await waitFor(() => expect(ui.getByLabelText('Edit Books')).toBeTruthy());
     fireEvent.press(ui.getByLabelText('Edit Books'));
-    expect(ui.getByLabelText('Estimated price per item (GBP)').props.value).toBe('0.33');
-    fireEvent.press(ui.getByLabelText('Save item changes'));
-    expect(ui.queryByText(/Add a name, category/)).toBeNull();
+    expect(ui.getByLabelText('Price each (GBP)').props.value).toBe('0.33');
+    fireEvent.press(ui.getByLabelText('Save item'));
+    expect(ui.queryByText(/Enter the price/)).toBeNull();
 });
 it('07 names plan-level changes an Atlas revision makes', async () => {
     mockParams = { id: 'list-1', proposal: JSON.stringify({ kind: 'shopping_list', list_id: 'list-1', revision: 1, plan: { ...aiPlan(2), budget: 180, name: 'School (trimmed)' } }) };
@@ -78,28 +79,23 @@ it('07 names plan-level changes an Atlas revision makes', async () => {
     expect(ui.getByText(/budget: £200\.00 → £180\.00/)).toBeTruthy();
     expect(ui.getByText(/name: “School” → “School \(trimmed\)”/)).toBeTruthy();
 });
-it('08 never shows a buffer it would refuse to save', async () => {
+it('08 keeps the buffer Atlas set even though the editor no longer shows a field for it', async () => {
+    mockParams = { id: 'msg-1', proposal: JSON.stringify({ kind: 'shopping_list', list_id: null, revision: null, plan: aiPlan(2) }) };
     const ui = render(<ShoppingListEditor />);
-    await waitFor(() => expect(ui.getByLabelText('List name')).toBeTruthy());
-    fireEvent.changeText(ui.getByLabelText('List name'), 'Groceries');
-    fireEvent.changeText(ui.getByLabelText('Budget (GBP)'), '100');
-    fireEvent.changeText(ui.getByLabelText('Price buffer (%)'), '60');
-    expect(ui.getByLabelText('Price buffer (%)').props.value).toBe('50');
-    fireEvent.changeText(ui.getByLabelText('Price buffer (%)'), '');
+    await waitFor(() => expect(ui.getByText('£20.00 kept aside for price changes')).toBeTruthy());
     fireEvent.press(ui.getByLabelText('Save list'));
     await waitFor(() => expect(mockSave).toHaveBeenCalled());
-    expect(mockSave.mock.calls[0][2].buffer_percent).toBe(0);
-    expect(ui.queryByText(/buffer between 0 and 50/)).toBeNull();
+    expect(mockSave.mock.calls[0][2].buffer_percent).toBe(10);
 });
-it('13 marks an item bought in one tap and keeps the actual total optional', async () => {
+it('13 marks an item bought in one tap and keeps what was paid optional', async () => {
     mockParams = { id: 'list-1' };
     mockFetch.mockResolvedValue(savedRow());
     const ui = render(<ShoppingListEditor />);
     await waitFor(() => expect(ui.getByLabelText('Mark Books bought')).toBeTruthy());
     fireEvent.press(ui.getByLabelText('Mark Books bought'));
     expect(ui.getByLabelText('Mark Books to buy')).toBeTruthy();
-    expect(ui.getByText('Unsaved changes')).toBeTruthy();
-    expect(ui.getByText(/Add actual totals for 1 bought item/)).toBeTruthy();
+    expect(ui.getByText('Not saved yet')).toBeTruthy();
+    expect(ui.getByText(/Add what you paid for 1 bought item/)).toBeTruthy();
 });
 it('14 deletes an archived list only after confirmation', async () => {
     mockParams = { id: 'list-1' };
@@ -113,10 +109,20 @@ it('14 deletes an archived list only after confirmation', async () => {
     expect(mockReplace).toHaveBeenCalledWith('/shopping-lists');
 });
 it('15 keeps the last valid budget while a decimal is being typed', async () => {
-    const ui = render(<ShoppingListEditor />);
-    await waitFor(() => expect(ui.getByLabelText('List name')).toBeTruthy());
+    const ui = await startDraft();
     fireEvent.changeText(ui.getByLabelText('Budget (GBP)'), '200');
     fireEvent.changeText(ui.getByLabelText('Budget (GBP)'), '200.');
     expect(ui.getByText(/of £200.00/)).toBeTruthy();
     expect(ui.queryByText(/of £0.00/)).toBeNull();
+});
+it('16 shows one primary action at a time: Save while editing, Atlas once saved', async () => {
+    mockParams = { id: 'list-1' };
+    mockFetch.mockResolvedValue(savedRow());
+    const ui = render(<ShoppingListEditor />);
+    await waitFor(() => expect(ui.getByLabelText('Plan with Atlas')).toBeTruthy());
+    expect(ui.queryByLabelText('Save list')).toBeNull();
+    fireEvent.changeText(ui.getByLabelText('List name'), 'School run');
+    expect(ui.getByLabelText('Save list')).toBeTruthy();
+    expect(ui.queryByLabelText('Plan with Atlas')).toBeNull();
+    expect(ui.queryByLabelText('Archive list')).toBeNull();   // secondary actions hide while there are unsaved edits
 });

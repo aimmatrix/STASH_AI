@@ -8,11 +8,22 @@ export interface ShoppingList extends ShoppingPlan {
     revision: number;
     archived: boolean;
     updated_at: string;
+    completed_at?: string | null;
+    loyalty_used?: boolean;
+    loyalty_program?: string | null;
+    shared_prices?: boolean;
 }
 const priorityRank = { essential: 0, important: 1, optional: 2 };
 export const priorityLabel = { essential: 'Essential', important: 'Important', optional: 'Could wait' };
 export const sortShoppingItems = (items: ShoppingItem[]) => [...items].sort((a, b) =>
     Number(a.purchased) - Number(b.purchased) || priorityRank[a.priority] - priorityRank[b.priority]);
+
+/** A completed shop becomes a clean new list, using paid prices as its best next estimate. */
+export function reusableShoppingPlan(list: ShoppingPlan): ShoppingPlan {
+    return { ...list, items: list.items.map(item => ({ ...item, purchased: false,
+        estimated_unit_price: item.actual_total === null ? item.estimated_unit_price : item.actual_total / item.quantity,
+        actual_total: null })) };
+}
 
 /** Integer minor units throughout: unknown prices never become zero-cost purchases. */
 export function shoppingSummary(plan: ShoppingPlan) {
@@ -58,7 +69,7 @@ export function shoppingSummary(plan: ShoppingPlan) {
 
 export function mergeShoppingProposal(proposal: ShoppingProposal, current: ShoppingList | null): ShoppingPlan {
     if (!proposal.list_id) return proposal.plan;
-    if (!current || current.id !== proposal.list_id || current.revision !== proposal.revision || current.archived) {
+    if (!current || current.id !== proposal.list_id || current.revision !== proposal.revision || current.archived || current.completed_at) {
         throw new Error('This list has changed. Open it and ask Atlas for a fresh plan.');
     }
     if (current.currency_code !== proposal.plan.currency_code) throw new Error('Keep the original list currency.');
@@ -106,3 +117,26 @@ export function parseAmountText(text: string, currencyCode: string): number | nu
 export function shoppingAtlasPrompt(list: ShoppingList): string {
     return `Help me plan my shopping list “${list.name}” within its ${list.currency_code} ${list.budget} budget. Discuss priorities, estimate missing unit prices, suggest cheaper alternatives and what could wait. Ask about pack sizes or requirements when unclear. Keep the buffer and account for bought items. Offer the complete pending shopping_list plan for review. Use the fresh shopping_list context supplied with this message. Prices are rough estimates, not live shop quotes. This is separate from my monthly budget and savings goals.`;
 }
+
+/**
+ * One typed line of the add box → an item name and quantity. "2 milk", "2x milk",
+ * "milk x2" and "milk (2)" all mean two. A leading number that is really a size
+ * ("6 pack of coke", "2kg rice", "500ml milk") stays in the name with quantity 1.
+ */
+const SIZE_WORDS = /^(?:(?:pack|packs|pk|pcs?|pieces?|kg|kgs|g|gr|grams?|l|ltr|litres?|liters?|ml|cl|oz|lb|lbs|pints?|inch|in|cm|mm|m)(?![a-z])|%|x\d|-)/i;
+export function parseQuickAddLine(line: string): { name: string; quantity: number } | null {
+    const text = line.trim().replace(/\s+/g, ' ');
+    if (!text) return null;
+    const qty = (raw: string) => { const n = Number(raw); return Number.isInteger(n) && n >= 1 && n <= 999 ? n : null; };
+    let m = /^(\d{1,3})\s*[x×](?:\s+(.+)|([^\d\s].*))$/i.exec(text);
+    if (m && qty(m[1]) !== null) return { name: (m[2] ?? m[3]).trim(), quantity: qty(m[1])! };
+    m = /^(.+?)(?:\s+[x×]\s*(\d{1,3})|\s*\(\s*(\d{1,3})\s*\))$/i.exec(text);
+    if (m && qty(m[2] ?? m[3]) !== null) return { name: m[1].trim(), quantity: qty(m[2] ?? m[3])! };
+    m = /^(\d{1,3})\s+(.+)$/.exec(text);
+    if (m && qty(m[1]) !== null && !SIZE_WORDS.test(m[2])) return { name: m[2].trim(), quantity: qty(m[1])! };
+    m = /^(\d{1,3})(?=[a-z])(.+)$/i.exec(text);
+    if (m && qty(m[1]) !== null && !SIZE_WORDS.test(m[2])) return { name: m[2].trim(), quantity: qty(m[1])! };
+    return { name: text, quantity: 1 };
+}
+/** The whole add box: one item per line or comma. Empty lines are skipped. */
+export const parseQuickAdd = (text: string) => text.split(/[\n,]/).map(parseQuickAddLine).filter((v): v is { name: string; quantity: number } => v !== null);

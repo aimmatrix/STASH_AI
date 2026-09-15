@@ -1145,16 +1145,27 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                     const listId = payload.shopping_list_id;
                     if (typeof listId !== 'string' || !/^[0-9a-f-]{36}$/i.test(listId)) return json({ error: 'Invalid shopping list.' }, 400);
                     const { data: list, error: listError } = await authContext.serviceClient.from('shopping_lists')
-                        .select('id, plan, revision, archived').eq('id', listId).eq('user_id', authContext.user.id).maybeSingle();
+                        .select('id, plan, revision, archived, completed_at').eq('id', listId).eq('user_id', authContext.user.id).maybeSingle();
                     const plan = !listError && list ? parseShoppingPlan(list.plan) : null;
+                    let communityPriceEstimates: unknown[] = [];
+                    if (plan && list && !list.archived && !list.completed_at && plan.items.length > 0) {
+                        const { data: estimates, error: estimatesError } = await authContext.serviceClient.rpc('shopping_price_estimates', {
+                            p_item_names: plan.items.map((item) => item.name),
+                            p_currency_code: plan.currency_code,
+                            p_store: plan.store || null,
+                            p_region_code: regionCode || null,
+                        });
+                        if (!estimatesError && Array.isArray(estimates)) communityPriceEstimates = estimates;
+                    }
                     let base: Record<string, unknown> = {};
                     try { const parsed = typeof rawContextJSON === 'string' ? JSON.parse(rawContextJSON) : rawContextJSON;
                         if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) base = parsed;
                     } catch { /* existing context may be unavailable */ }
-                    const shopping = plan && list && !list.archived
+                    const shopping = plan && list && !list.archived && !list.completed_at
                         ? { ...plan, list_id: list.id, revision: list.revision,
-                            pending_item_capacity: SHOPPING_MAX_ITEMS - plan.items.filter((i) => i.purchased).length }
-                        : { unavailable: true, note: 'The shopping list this chat was opened from has been archived or removed. Do not propose a revision to it; offer a new list instead.' };
+                            pending_item_capacity: SHOPPING_MAX_ITEMS - plan.items.filter((i) => i.purchased).length,
+                            community_price_estimates: communityPriceEstimates }
+                        : { unavailable: true, note: 'The shopping list this chat was opened from has been completed, archived or removed. Do not propose a revision to it; offer a new list instead.' };
                     contextJSON = JSON.stringify({ ...base, shopping_list: shopping });
                 }
                 // Symbol for prompt examples, ISO code for the find_nearby_food
@@ -1403,7 +1414,8 @@ If the user describes a problem with a company/charge they want to dispute or co
                 const allowActionProposal = persona === 'atlas' && !roastMode;
                 atlasAllowProposal = allowActionProposal;
                 const actionProposalRuleBlock = allowActionProposal
-                    ? ACTION_PROPOSAL_RULE
+                    ? `${ACTION_PROPOSAL_RULE}
+SHOPPING PRICE LEARNING: shopping_list.community_price_estimates contains anonymous median unit prices contributed by at least three users during the last year. When present, prefer its median_unit_price over a generic guess. A loyalty or regular median is present only when that subgroup independently has at least three users. Keep calling every price an estimate; never mention contributor identities or infer anything about them.`
                     : 'ACTIONS: You cannot change anything in the app yourself, and you must NEVER say "I\'ve created", "I\'ve added", "I\'ve set up" or "done". Set action_proposal to null.';
                 const actionProposalSchemaBlock = `,
   "action_proposal": null | {

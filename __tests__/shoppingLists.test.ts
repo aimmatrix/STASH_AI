@@ -1,4 +1,4 @@
-import { mergeShoppingProposal, parseShoppingPlan, parseShoppingProposal, shoppingSummary, type ShoppingItem, type ShoppingList, type ShoppingPlan } from '../lib/shoppingLists';
+import { mergeShoppingProposal, parseQuickAdd, parseQuickAddLine, parseShoppingPlan, parseShoppingProposal, reusableShoppingPlan, shoppingSummary, type ShoppingItem, type ShoppingList, type ShoppingPlan } from '../lib/shoppingLists';
 import { parseActionProposal, safeParseGeminiResponse, chatHistoryContentFor } from '../lib/api/geminiWrapper';
 const item = (id: string, price: number | null, patch: Partial<ShoppingItem> = {}): ShoppingItem => ({ id, name: id, category: 'School', quantity: 1, estimated_unit_price: price, priority: 'important', purchased: false, actual_total: null, ...patch });
 const plan = (items: ShoppingItem[], patch: Partial<ShoppingPlan> = {}): ShoppingPlan => ({ name: 'Back to school', store: '', currency_code: 'GBP', budget: 200, buffer_percent: 10, items, ...patch });
@@ -59,4 +59,42 @@ describe('shopping proposals and persisted payloads', () => {
         expect(() => mergeShoppingProposal({ ...proposal, plan: { ...proposal.plan, currency_code: 'USD' } }, current)).toThrow('currency');
         expect(() => mergeShoppingProposal(proposal, null)).toThrow('changed');
     });
+});
+
+describe('quick add quantities', () => {
+    it('reads a quantity written before, after, or in brackets', () => {
+        expect(parseQuickAddLine('2 milk')).toEqual({ name: 'milk', quantity: 2 });
+        expect(parseQuickAddLine('2x milk')).toEqual({ name: 'milk', quantity: 2 });
+        expect(parseQuickAddLine('2 x Milk')).toEqual({ name: 'Milk', quantity: 2 });
+        expect(parseQuickAddLine('eggs x12')).toEqual({ name: 'eggs', quantity: 12 });
+        expect(parseQuickAddLine('Coke ×6')).toEqual({ name: 'Coke', quantity: 6 });
+        expect(parseQuickAddLine('bread (3)')).toEqual({ name: 'bread', quantity: 3 });
+        expect(parseQuickAddLine('3eggs')).toEqual({ name: 'eggs', quantity: 3 });
+    });
+    it('keeps sizes and pack counts in the name', () => {
+        expect(parseQuickAddLine('6 pack of coke')).toEqual({ name: '6 pack of coke', quantity: 1 });
+        expect(parseQuickAddLine('2kg rice')).toEqual({ name: '2kg rice', quantity: 1 });
+        expect(parseQuickAddLine('500ml milk')).toEqual({ name: '500ml milk', quantity: 1 });
+        expect(parseQuickAddLine('1 litre milk')).toEqual({ name: '1 litre milk', quantity: 1 });
+        expect(parseQuickAddLine('2 x 500g pasta')).toEqual({ name: '500g pasta', quantity: 2 });
+        expect(parseQuickAddLine('2x4 timber')).toEqual({ name: '2x4 timber', quantity: 1 });
+        expect(parseQuickAddLine('Xbox360')).toEqual({ name: 'Xbox360', quantity: 1 });
+    });
+    it('never returns an out-of-range quantity or an empty name', () => {
+        expect(parseQuickAddLine('0 milk')).toEqual({ name: '0 milk', quantity: 1 });
+        expect(parseQuickAddLine('1000 pens')).toEqual({ name: '1000 pens', quantity: 1 });
+        expect(parseQuickAddLine('   ')).toBeNull();
+        expect(parseQuickAdd('Milk, 2 eggs\n\n3x bread,')).toEqual([{ name: 'Milk', quantity: 1 }, { name: 'eggs', quantity: 2 }, { name: 'bread', quantity: 3 }]);
+    });
+});
+
+it('reuses a completed list with paid unit prices as estimates and every item reset', () => {
+    const reused = reusableShoppingPlan(plan([
+        item('milk', 2, { quantity: 2, purchased: true, actual_total: 5 }),
+        item('bread', 1.5, { purchased: false }),
+    ]));
+    expect(reused.items).toEqual([
+        item('milk', 2.5, { quantity: 2 }),
+        item('bread', 1.5),
+    ]);
 });
