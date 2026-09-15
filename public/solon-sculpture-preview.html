@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Solon · Motion study</title>
+<style>
+:root{color-scheme:dark;font-family:Inter,ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#080f1a;color:#f1f5f9}*{box-sizing:border-box}body{margin:0}main{max-width:1080px;margin:0 auto;padding:40px 36px 28px}header{display:flex;justify-content:space-between;align-items:center;padding-bottom:24px;border-bottom:1px solid #ffffff12}.brand{font-weight:650;letter-spacing:-.5px;font-size:22px}.tag{font-size:11px;letter-spacing:2px;color:#81918d;text-transform:uppercase}.intro{margin:34px 0 0;display:flex;justify-content:space-between;align-items:flex-start;gap:24px}h1{font-weight:450;letter-spacing:-1.2px;font-size:36px;margin:0 0 12px}.intro p{font-size:14px;color:#8e9da9;line-height:1.7;margin:0;max-width:380px}.pill{border:1px solid #294438;border-radius:40px;color:#89c5ae;font-size:11px;padding:8px 12px;white-space:nowrap}.stage{display:grid;grid-template-columns:1fr 300px;gap:70px;align-items:center;padding:28px 32px 28px}.visual{text-align:center;position:relative}canvas{width:360px;height:360px;max-width:100%;display:block;margin:auto;background:radial-gradient(circle,#10b98120,#10b98100 70%)}h2{font-weight:450;font-size:24px;letter-spacing:-.6px;margin:6px 0 8px}.subtitle{font-size:13px;color:#8e9da9;min-height:20px;margin:0}.eyebrow{font-size:10px;color:#6b8f80;letter-spacing:2px;text-transform:uppercase;margin:0 0 18px}.states{display:grid;gap:6px}.state{appearance:none;text-align:left;border:1px solid transparent;color:#9aabb5;background:transparent;padding:12px 14px;border-radius:12px;cursor:pointer;display:flex;align-items:center;gap:12px;font:inherit;font-size:13px}.state:hover{background:#ffffff05}.state[aria-pressed=true]{border-color:#295548;background:#10261f;color:#d8f7e9}.state small{display:block;font-size:11px;margin-top:4px;color:#758d86}.dot{width:6px;height:6px;border:1px solid #6b8f80;border-radius:100%;flex-shrink:0}.state[aria-pressed=true] .dot{background:#6ee7b7;border-color:#6ee7b7;box-shadow:0 0 12px #6ee7b740}.controls{display:flex;gap:22px;align-items:center;padding:22px 0;border-top:1px solid #ffffff12;font-size:12px;color:#9aabb5;flex-wrap:wrap}.control{display:flex;gap:10px;align-items:center}input{accent-color:#6ee7b7}input[type=range]{width:120px}button:focus-visible,input:focus-visible{outline:2px solid #6ee7b7;outline-offset:4px}.play{background:#14271f;border:1px solid #295548;border-radius:30px;color:#d1eadc;font:inherit;padding:9px 15px;cursor:pointer}.note{margin-left:auto;font-size:11px;color:#667c77}footer{font-size:11px;color:#657772;line-height:1.6;padding-top:10px}output{font-variant-numeric:tabular-nums;min-width:28px}@media(max-width:740px){main{padding:24px 20px}.intro{margin-top:26px}.pill{display:none}h1{font-size:29px}.stage{grid-template-columns:1fr;gap:30px;padding:14px 0 26px}canvas{width:300px;height:300px}.states{grid-template-columns:1fr 1fr}.eyebrow{margin-bottom:12px}.note{margin-left:0}.intro p{font-size:13px}.controls{gap:16px}}
+@media(min-width:520px) and (max-width:740px){.stage{grid-template-columns:minmax(0,1fr) 190px;gap:18px;padding:28px 0}.states{grid-template-columns:1fr}.state{padding:10px}.stage canvas{width:100%;height:auto;aspect-ratio:1}.eyebrow{font-size:9px}}
+</style>
+</head>
+<body><main>
+<header><div class="brand">Solon<span style="color:#6ee7b7">.</span></div><div class="tag">Motion study / 01</div></header>
+<section class="intro"><div><h1>A quieter kind of presence.</h1><p>A continuous emerald ribbon. Soft folds, an open centre, and a different rhythm for every moment.</p></div><span class="pill">Satin / emerald</span></section>
+<section class="stage"><div class="visual"><canvas id="sculpture" aria-label="Animated folded emerald ribbon"></canvas><h2 id="label" aria-live="polite">Listening</h2><p class="subtitle" id="subtitle">Take your time. I'm here.</p></div><div><p class="eyebrow">Explore the states</p><div class="states" id="states"></div></div></section>
+<section class="controls"><button class="play" id="cycle" aria-pressed="false">Play all states</button><label class="control">Voice intensity <input id="energy" type="range" min="0" max="100" value="45"><output id="energyValue">45%</output></label><label class="control"><input type="checkbox" id="still"> Reduce motion</label><span class="note">Select a state to feel the transition.</span></section>
+<footer>Motion preview · Voice intensity is simulated here. The call uses its existing microphone level and speech envelope.</footer>
+</main>
+<script id="geometry">const exports = (() => { const exports = {};
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.SCULPTURE_POSES = void 0;
+exports.buildSculptureMesh = buildSculptureMesh;
+exports.createSculptureRenderer = createSculptureRenderer;
+exports.SCULPTURE_POSES = {
+    connecting: { openness: 0.84, fold: 0.34, tilt: 0.55, speed: 0.28, brightness: 0.78, warmth: 0, response: 0.04 },
+    listening: { openness: 1.08, fold: 0.22, tilt: 0.22, speed: 0.09, brightness: 1, warmth: 0, response: 0.1 },
+    processing: { openness: 0.86, fold: 0.48, tilt: 0.68, speed: 0.42, brightness: 0.88, warmth: 0, response: 0.02 },
+    speaking: { openness: 0.98, fold: 0.3, tilt: 0.32, speed: 0.13, brightness: 1.08, warmth: 0, response: 0.62 },
+    idle: { openness: 0.94, fold: 0.18, tilt: 0.16, speed: 0, brightness: 0.58, warmth: 0, response: 0 },
+    error: { openness: 0.88, fold: 0.12, tilt: -0.16, speed: 0, brightness: 0.76, warmth: 1, response: 0 },
+};
+const SEGMENTS = 128;
+const STRIPS = 8;
+const TAU = Math.PI * 2;
+function surfacePoint(t, v, pose, time, energy) {
+    'worklet';
+    // One continuous, three-lobed band. The centre remains empty in every pose.
+    // Ignore the quiet floor of the synthetic speech envelope, then give the
+    // remaining range enough travel to be legible on a phone-sized canvas.
+    const voice = Math.max(0, (energy - 0.28) / 0.72) * pose.response;
+    const lobe = Math.cos(3 * t + time * 0.65);
+    // Speaking expands the whole silhouette on a phrase, while this travelling
+    // wave makes individual folds answer at slightly different moments.
+    const phraseExpansion = 1 + voice * 0.11;
+    const speechWave = voice * (0.018 + 0.026 * Math.cos(3 * t - time * 2.8));
+    const radius = (0.59 + 0.1 * lobe) * pose.openness * phraseExpansion + speechWave;
+    const twist = 3 * t + 0.5 + pose.fold * 1.7;
+    const width = 0.145 + pose.fold * 0.08 + voice * (0.018 + 0.04 * Math.sin(3 * t - time * 2.8));
+    // A shallow convex cross-section catches a narrow satin highlight at the lip.
+    const bevel = 0.038 * (1 - v * v);
+    const radial = radius + v * width * Math.cos(twist) + bevel * Math.sin(twist);
+    return {
+        x: radial * Math.cos(t),
+        y: radial * Math.sin(t),
+        z: pose.fold * Math.sin(3 * t) + voice * 0.045 * Math.sin(3 * t - time * 2.8) + v * width * Math.sin(twist) - bevel * Math.cos(twist),
+    };
+}
+function rotate(p, tilt, turn) {
+    'worklet';
+    const y = p.y * Math.cos(tilt) - p.z * Math.sin(tilt);
+    const z = p.y * Math.sin(tilt) + p.z * Math.cos(tilt);
+    return { x: p.x * Math.cos(turn) - y * Math.sin(turn), y: p.x * Math.sin(turn) + y * Math.cos(turn), z };
+}
+function buildSculptureMesh(size, time, turn, pose, energy) {
+    'worklet';
+    const level = Number.isFinite(energy) ? Math.max(0, Math.min(1, energy)) : 0;
+    const vertices = [];
+    const colors = [];
+    const depths = [];
+    const faces = [];
+    const tilt = pose.tilt + Math.sin(time * 0.45) * 0.045;
+    for (let i = 0; i <= SEGMENTS; i++) {
+        // Reuse t=0 at the seam to avoid a hairline from floating point drift.
+        const t = (i % SEGMENTS) / SEGMENTS * TAU;
+        for (let j = 0; j <= STRIPS; j++) {
+            const v = j / STRIPS * 2 - 1;
+            const p = rotate(surfacePoint(t, v, pose, time, level), tilt, turn);
+            const along = rotate(surfacePoint(t + 0.001, v, pose, time, level), tilt, turn);
+            const across = rotate(surfacePoint(t, v + 0.001, pose, time, level), tilt, turn);
+            const ax = along.x - p.x, ay = along.y - p.y, az = along.z - p.z;
+            const bx = across.x - p.x, by = across.y - p.y, bz = across.z - p.z;
+            let nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+            const length = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+            const side = nz < 0 ? -1 : 1;
+            nx = nx / length * side;
+            ny = ny / length * side;
+            nz = nz / length * side;
+            const diffuse = Math.max(0, -nx * 0.36 - ny * 0.58 + nz * 0.73);
+            const specular = Math.pow(Math.max(0, -nx * 0.22 - ny * 0.36 + nz * 0.907), 18);
+            const rim = Math.pow(1 - nz, 3) * 0.16;
+            const light = (0.22 + diffuse * 0.72 + rim) * pose.brightness;
+            const shine = specular * 0.58 * pose.brightness;
+            const warm = pose.warmth;
+            const r = Math.round(Math.min(255, (12 + warm * 153) * light + 174 * shine));
+            const g = Math.round(Math.min(255, (192 - warm * 62) * light + 232 * shine));
+            const b = Math.round(Math.min(255, (142 - warm * 70) * light + 218 * shine));
+            const perspective = 3.8 / (3.8 - p.z);
+            // Leave a slim safety margin for the full speaking expansion at
+            // every rotation angle; highlights should never clip at the canvas.
+            vertices.push({ x: size * (0.5 + p.x * perspective * 0.44), y: size * (0.49 + p.y * perspective * 0.44) });
+            colors.push(`rgb(${r},${g},${b})`);
+            depths.push(p.z);
+        }
+    }
+    for (let i = 0; i < SEGMENTS; i++) {
+        for (let j = 0; j < STRIPS; j++) {
+            const a = i * (STRIPS + 1) + j, b = a + STRIPS + 1, c = b + 1, d = a + 1;
+            faces.push({ depth: (depths[a] + depths[b] + depths[c] + depths[d]) / 4, a, b, c, d });
+        }
+    }
+    // Painter's order gives the folded band real front/back occlusion in one draw.
+    faces.sort((a, b) => a.depth - b.depth);
+    const indices = [];
+    for (const face of faces)
+        indices.push(face.a, face.b, face.c, face.a, face.c, face.d);
+    return { vertices, colors, indices };
+}
+/** Browser renderer for the same lit, depth-sorted mesh used by native Skia. */
+function createSculptureRenderer(canvas) {
+    const gl = canvas.getContext('webgl', { alpha: true, antialias: true, premultipliedAlpha: false });
+    if (!gl)
+        return null;
+    const vertexSource = 'attribute vec2 position; attribute vec3 color; varying vec3 shade; void main(){gl_Position=vec4(position.x*2.0-1.0,1.0-position.y*2.0,0.0,1.0);shade=color;}';
+    const fragmentSource = 'precision mediump float;varying vec3 shade;void main(){gl_FragColor=vec4(shade,1.0);}';
+    const program = gl.createProgram();
+    if (!program)
+        return null;
+    for (const [type, source] of [[gl.VERTEX_SHADER, vertexSource], [gl.FRAGMENT_SHADER, fragmentSource]]) {
+        const shader = gl.createShader(type);
+        if (!shader) {
+            gl.deleteProgram(program);
+            return null;
+        }
+        gl.shaderSource(shader, source);
+        gl.compileShader(shader);
+        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+            gl.deleteShader(shader);
+            gl.deleteProgram(program);
+            return null;
+        }
+        gl.attachShader(program, shader);
+        gl.deleteShader(shader);
+    }
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+        gl.deleteProgram(program);
+        return null;
+    }
+    gl.useProgram(program);
+    const vertexBuffer = gl.createBuffer(), indexBuffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuffer);
+    const position = gl.getAttribLocation(program, 'position'), color = gl.getAttribLocation(program, 'color');
+    gl.enableVertexAttribArray(position);
+    gl.enableVertexAttribArray(color);
+    gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 20, 0);
+    gl.vertexAttribPointer(color, 3, gl.FLOAT, false, 20, 8);
+    return {
+        draw(mesh) {
+            const data = new Float32Array(mesh.vertices.length * 5);
+            for (let i = 0; i < mesh.vertices.length; i++) {
+                const rgb = mesh.colors[i].slice(4, -1).split(',').map(Number);
+                data.set([mesh.vertices[i].x, mesh.vertices[i].y, rgb[0] / 255, rgb[1] / 255, rgb[2] / 255], i * 5);
+            }
+            const width = Math.round(canvas.clientWidth * Math.min(window.devicePixelRatio || 1, 2));
+            if (canvas.width !== width) {
+                canvas.width = width;
+                canvas.height = width;
+                gl.viewport(0, 0, width, width);
+            }
+            gl.clearColor(0, 0, 0, 0);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+            gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+            gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(mesh.indices), gl.DYNAMIC_DRAW);
+            gl.drawElements(gl.TRIANGLES, mesh.indices.length, gl.UNSIGNED_SHORT, 0);
+        },
+        dispose() { gl.deleteBuffer(vertexBuffer); gl.deleteBuffer(indexBuffer); gl.deleteProgram(program); },
+    };
+}
+
+return exports; })();</script>
+<script>
+const { SCULPTURE_POSES, buildSculptureMesh, createSculptureRenderer } = exports;
+const descriptions={connecting:['Connecting','Gathering into focus','Getting ready to talk.'],listening:['Listening','Open, slow, attentive',"Take your time. I'm here."],processing:['Thinking','Folding inward, turning','A moment to think it through.'],speaking:['Speaking','Soft folds follow the voice',"Let's work through it together."],idle:['At rest','Quiet and still','Whenever you’re ready.'],error:['Paused','Still, with a warm tint','A moment to reconnect.']};
+const keys=Object.keys(descriptions), buttons={};
+let state='listening', pose={...SCULPTURE_POSES[state]}, startPose={...pose}, transition=1, energy=.45, level=0, time=0, turn=-.35, cycling=false, cycleTime=0;
+const still=document.querySelector('#still'), media=matchMedia('(prefers-reduced-motion: reduce)');still.checked=media.matches;media.addEventListener('change',()=>still.checked=media.matches);
+function select(next){state=next;startPose={...pose};transition=0;cycleTime=0;document.querySelector('#label').textContent=descriptions[next][0];document.querySelector('#subtitle').textContent=descriptions[next][2];for(const key of keys)buttons[key].setAttribute('aria-pressed',String(key===next));}
+for(const key of keys){const b=document.createElement('button');b.className='state';b.innerHTML='<span class="dot"></span><span>'+descriptions[key][0]+'<small>'+descriptions[key][1]+'</small></span>';b.onclick=()=>{cycling=false;updateCycle();select(key)};document.querySelector('#states').append(b);buttons[key]=b;}select(state);
+function updateCycle(){document.querySelector('#cycle').textContent=cycling?'Pause sequence':'Play all states';document.querySelector('#cycle').setAttribute('aria-pressed',String(cycling));}
+document.querySelector('#cycle').onclick=()=>{cycling=!cycling;cycleTime=0;updateCycle()};document.querySelector('#energy').oninput=e=>{energy=Number(e.target.value)/100;document.querySelector('#energyValue').value=e.target.value+'%'};
+const renderer=createSculptureRenderer(document.querySelector('canvas'));
+if(!renderer)throw new Error('WebGL is required for this preview');
+let last=0;
+function draw(now){requestAnimationFrame(draw);if(document.hidden){last=now;return}if(now-last<1000/30)return;const dt=Math.min((now-last)/1000,.064);last=now;const stopped=still.checked;
+if(cycling){cycleTime+=dt;if(cycleTime>4.5)select(keys[(keys.indexOf(state)+1)%keys.length]);}
+transition=Math.min(1,transition+dt/.72);const f=stopped?1:transition<.5?4*transition**3:1-(-2*transition+2)**3/2;for(const key in pose)pose[key]=startPose[key]+(SCULPTURE_POSES[state][key]-startPose[key])*f;
+if(!stopped&&state!=='idle'&&state!=='error'){time+=dt;turn+=dt*pose.speed;}
+const cadence=state==='speaking'?.4+.6*Math.pow(Math.sin(now*.005),2):.65+.35*Math.sin(now*.002);level+=(energy*cadence-level)*Math.min(1,dt*9);
+renderer.draw(buildSculptureMesh(1,time,turn,pose,stopped?0:level));
+}requestAnimationFrame(draw);
+</script></body></html>

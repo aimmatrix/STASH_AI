@@ -382,10 +382,13 @@ export function appendRevealedChunk(prev: string, sentence: string): string {
  * @param chunkPulse 0..1 decaying impulse set to 1 on each onChunkStart
  */
 export function speakingEnvelope(phase: number, chunkPulse = 0): number {
-    const base = 0.5;
-    const swing = 0.12 * Math.sin(phase);              // ~0.38..0.62 idle speech hum
-    const kick = 0.3 * Math.max(0, Math.min(1, chunkPulse)); // up to +0.30 on a new sentence
-    return Math.max(0, Math.min(1, base + swing + kick));
+    const base = 0.48;
+    // The primary wave gives the phrase its rise and fall. A smaller, faster
+    // wave creates syllable-like accents without looking jittery.
+    const phrase = 0.16 * Math.sin(phase);
+    const syllables = 0.055 * Math.sin(phase * 2.4 + 0.35);
+    const kick = 0.3 * Math.max(0, Math.min(1, chunkPulse));
+    return Math.max(0, Math.min(1, base + phrase + syllables + kick));
 }
 
 /** Consecutive no-speech cycles before the "Still there?" prompt / hang-up. */

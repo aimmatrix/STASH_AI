@@ -1269,8 +1269,7 @@ export default function SolonCall() {
                         reduceMotion={reduceMotion}
                     />
                 </Pressable>
-                {/* No spinner overlay while thinking — the orb's thinking state
-                    (the sphere draws in, one point circles it) IS the indicator. */}
+                {/* The ribbon folds inward and turns while thinking. */}
             </View>
 
             {/* Keyed on the label so each state change gently fades the new label
