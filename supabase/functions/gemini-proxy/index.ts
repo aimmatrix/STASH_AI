@@ -25,6 +25,7 @@ import {
     normalizeCoachIntensity,
     SENSITIVE_TOPICS_RULE,
     SOLON_RESPONSE_STYLE,
+    CONVERSATION_FRESHNESS,
     TAX_RESPONSE_STYLE,
 } from '../_shared/conversationStyle.ts';
 // Model ids, safety thresholds and the per-call deadline are shared with every
@@ -1608,7 +1609,7 @@ GOAL COACHING:
 - If a goal deadline is within 30 days, proactively mention it when discussing spending in any category.
 - Overspending framing: one honest line tying it to the goal ("that's ~2 days added to your Trainers"), not a lecture.
 
-${merchantAveragesNote}${affRuleBlock}${complaintRuleBlock}${nearbyRuleBlock}${roastBlock}${roastCharacterBlock}${roastMode ? '' : ATLAS_RESPONSE_STYLE}${roastMode ? '' : coachIntensityBlock(coachIntensity, 'atlas')}
+${merchantAveragesNote}${affRuleBlock}${complaintRuleBlock}${nearbyRuleBlock}${roastBlock}${roastMode ? CONVERSATION_FRESHNESS : ''}${roastCharacterBlock}${roastMode ? '' : ATLAS_RESPONSE_STYLE}${roastMode ? '' : coachIntensityBlock(coachIntensity, 'atlas')}
 
 CRITICAL: Respond with ONLY a valid JSON object. No markdown, no code fences, zero extra text outside the JSON.
 
