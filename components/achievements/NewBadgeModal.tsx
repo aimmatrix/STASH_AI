@@ -1,7 +1,8 @@
 import * as Haptics from 'expo-haptics';
 import LottieView from 'lottie-react-native';
 import React, { useEffect, useRef, useState } from 'react';
-import { Dimensions, Modal, StyleSheet, View } from 'react-native';
+import { Dimensions, StyleSheet, View } from 'react-native';
+import { ScreenOverlay } from '../ScreenOverlay';
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
 import Animated, {
@@ -124,12 +125,7 @@ export const NewBadgeModal = () => {
     if (!visible || !newBadge) return null;
 
     return (
-        <Modal
-            transparent
-            visible={visible}
-            animationType="none"
-            onRequestClose={handleClose}
-        >
+        <ScreenOverlay visible={visible} animationType="none" onRequestClose={handleClose}>
             <View style={styles.overlay}>
 
                 {/* Confetti Background */}
@@ -158,7 +154,7 @@ export const NewBadgeModal = () => {
                 </Animated.View>
 
             </View>
-        </Modal>
+        </ScreenOverlay>
     );
 };
 

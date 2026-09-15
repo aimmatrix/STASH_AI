@@ -1,5 +1,6 @@
 import { Gift, X } from 'lucide-react-native';
-import { Modal, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { ScreenOverlay } from '../ScreenOverlay';
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
 import { translateUiString } from '../../lib/i18n/translationStore';
@@ -32,7 +33,7 @@ export function ReferralGrantedModal({ visible, payload, onDismiss }: Props) {
         .replace('{date}', dateLabel);
 
     return (
-        <Modal visible={visible} transparent animationType="fade" onRequestClose={onDismiss}>
+        <ScreenOverlay visible={visible} animationType="fade" onRequestClose={onDismiss}>
             <View style={styles.backdrop}>
                 <View style={styles.card}>
                     <Pressable
@@ -64,7 +65,7 @@ export function ReferralGrantedModal({ visible, payload, onDismiss }: Props) {
                     </Pressable>
                 </View>
             </View>
-        </Modal>
+        </ScreenOverlay>
     );
 }
 

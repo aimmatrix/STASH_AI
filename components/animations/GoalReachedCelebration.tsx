@@ -8,7 +8,8 @@
 // (all-2/Goal Reached.dc.html). Transform + opacity only, one clamped clock.
 
 import React from 'react';
-import { Modal, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { ScreenOverlay } from '../ScreenOverlay';
 import Animated, {
     Easing,
     runOnJS,
@@ -129,7 +130,7 @@ export function GoalReachedCelebration({
     if (!visible) return null;
 
     return (
-        <Modal visible transparent statusBarTranslucent animationType="fade" onRequestClose={() => onDone?.()}>
+        <ScreenOverlay visible animationType="fade" onRequestClose={() => onDone?.()}>
             <View style={styles.dim} pointerEvents="none">
                 <View style={styles.stage}>
                     <Animated.View style={[styles.bloom, bloomStyle]} />
@@ -159,7 +160,7 @@ export function GoalReachedCelebration({
                     ) : null}
                 </View>
             </View>
-        </Modal>
+        </ScreenOverlay>
     );
 }
 

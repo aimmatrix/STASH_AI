@@ -88,12 +88,17 @@ describe('dashboard auto-presented prompts never use a transparent native Modal'
         'components/SubscriptionBilledModal.tsx',
         'components/RoastMeModal.tsx',
         'components/FeatureTourModal.tsx',
+        // Converted 2026-09-15: the remaining auto-presented transparent Modals.
+        'components/achievements/NewBadgeModal.tsx',
+        'components/animations/GoalReachedCelebration.tsx',
+        'components/PaydaySuccessModal.tsx',
+        'components/referral/ReferralGrantedModal.tsx',
     ];
 
     it.each(AUTO_PRESENTED)('%s renders through ScreenOverlay, not <Modal>', (rel) => {
         const src = fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
         expect(src).not.toMatch(/<Modal\b/);
-        expect(src).toMatch(/from ['"]\.\/ScreenOverlay['"]/);
+        expect(src).toMatch(/from ['"](?:\.\.?\/)+ScreenOverlay['"]/);
     });
 
     // Screens converted 2026-09-15 (the shopping-list sweep). Other transparent

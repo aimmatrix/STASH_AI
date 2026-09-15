@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Dimensions, Modal, StyleSheet, View } from 'react-native';
+import { Animated, Dimensions, StyleSheet, View } from 'react-native';
+import { ScreenOverlay } from './ScreenOverlay';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { PaydayReveal } from './animations/PaydayReveal';
@@ -83,12 +84,7 @@ export function PaydaySuccessModal({
     });
 
     return (
-        <Modal
-            visible={visible}
-            transparent
-            animationType="none"
-            onRequestClose={handleDismiss}
-        >
+        <ScreenOverlay visible={visible} animationType="none" onRequestClose={handleDismiss}>
             <Animated.View style={[styles.overlay, { opacity: fadeAnim }]}>
                 <Pressable style={() => styles.backdrop} /* no press-dim: this is a modal backdrop/scrim, dimming it on tap looks wrong */ onPress={handleDismiss} />
                 <Animated.View
@@ -129,7 +125,7 @@ export function PaydaySuccessModal({
                     </Pressable>
                 </Animated.View>
             </Animated.View>
-        </Modal>
+        </ScreenOverlay>
     );
 }
 
