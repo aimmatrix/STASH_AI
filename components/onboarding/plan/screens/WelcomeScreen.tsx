@@ -25,6 +25,13 @@ import { useReducedMotion } from '../ui/useReducedMotion';
 /** How long the chosen row stays lit before the next screen takes over. */
 const ACK_MS = 180;
 
+// If the next screen has not taken over by now, the tap did not land. Re-arm
+// instead of sitting there swallowing every further press. A first screen you
+// can get permanently stuck on is the one failure this flow cannot afford —
+// users hammer the button and conclude the app is broken, which is exactly
+// what happened to the accounts trapped by the auth guard (lib/authRoute.ts).
+const REARM_MS = 1200;
+
 const GOALS: { goal: PlanGoal; title: string }[] = [
     { goal: 'last', title: 'Make my money last' },
     { goal: 'aside', title: 'Keep some money aside' },
@@ -49,14 +56,21 @@ export function WelcomeScreen({
     const reduceMotion = useReducedMotion();
     const [chosen, setChosen] = React.useState<PlanGoal | null>(null);
     const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+    const rearm = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
-    React.useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+    React.useEffect(() => () => {
+        if (timer.current) clearTimeout(timer.current);
+        if (rearm.current) clearTimeout(rearm.current);
+    }, []);
 
     const choose = React.useCallback((goal: PlanGoal) => {
         if (chosen) return;
         if (reduceMotion) { onStart(goal); return; }
         setChosen(goal);
         timer.current = setTimeout(() => onStart(goal), ACK_MS);
+        // Moving on unmounts this screen and the cleanup above cancels this, so
+        // it only ever fires when the tap failed to take us anywhere.
+        rearm.current = setTimeout(() => setChosen(null), REARM_MS);
     }, [chosen, reduceMotion, onStart]);
 
     return (

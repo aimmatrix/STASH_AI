@@ -18,6 +18,7 @@ import { resetSolonCharacterStore } from '../hooks/useSolonCharacter';
 import { invalidate as invalidateSWRCache } from '../lib/cache/persistentCache';
 import { clearWidgetSnapshot } from '../lib/widgetSnapshot';
 import { hasSignedInBefore, markSignedIn } from '../lib/deviceHistory';
+import { decideAuthRoute, isAlreadyAt, type AnonLanding } from '../lib/authRoute';
 import { clearDraft, claimDraft } from '../lib/onboardingDraft';
 import { clearPlanDraft } from '../lib/plan/planDraft';
 import { clearPlanHome } from '../lib/plan/planHome';
@@ -95,7 +96,7 @@ function withTimeout<T>(promise: PromiseLike<T>, timeoutMs: number): Promise<T |
     });
 }
 
-// Hook to protect routes.
+// Hook to protect routes. The decision itself lives in lib/authRoute.ts.
 // `anonLanding` (deferred-auth onboarding, 2026-08-26): where a session-less
 // launch goes. A device that has NEVER signed in opens into the question flow;
 // one that has goes to login — so sign-out and session-restore timeouts never
@@ -104,7 +105,7 @@ function useProtectedRoute(
     user: User | null,
     isLoading: boolean,
     hasCompletedOnboarding: boolean | null,
-    anonLanding: '/(auth)/login' | '/(auth)/onboarding' | null,
+    anonLanding: AnonLanding | null,
 ) {
     const segments = useSegments();
     const router = useRouter();
@@ -115,67 +116,22 @@ function useProtectedRoute(
         if (!navigationState?.key) return;
         if (isLoading) return;
 
-        // Password-recovery screens manage their own session + navigation. Both
-        // the deep-link screen (reset-password) and the in-app code wizard
-        // (forgot-password's verifyOtp step) establish a real recovery session,
-        // which would otherwise trip the "user && inAuthGroup -> /(tabs)"
-        // redirect below and bounce the user off the screen before they can set
-        // a new password.
-        if ((segments as string[])[0] === '(auth)'
-            && ((segments as string[])[1] === 'reset-password'
-                || (segments as string[])[1] === 'forgot-password')) {
-            return;
-        }
-        // Student money support is reachable from the plan flow's shortfall
-        // state before there is an account: it only links out to advice pages,
-        // so it needs no session and must not bounce a pre-sign-up student.
-        if ((segments as string[])[0] === 'student-support') {
-            return;
-        }
-        // This route answers a pending native Siri request with a sign-in /
-        // onboarding message before leaving. It gates every action itself.
-        if ((segments as string[])[0] === 'siri-action') return;
+        // Every rule about WHERE someone belongs lives in decideAuthRoute, so
+        // the cases are enumerable in a test rather than discovered from a bug
+        // report. What stays here is readiness (above) and the navigation call.
+        const destination = decideAuthRoute({
+            segments: segments as string[],
+            user: user ? { isAnonymous: user.is_anonymous === true } : null,
+            hasCompletedOnboarding,
+            anonLanding,
+        });
 
-        // An anonymous session (created by the plan flow's statement scan) is
-        // NOT a logged-in user: it has no profile and must stay on the
-        // onboarding screen until a real account is created.
-        const isAnonymousUser = user?.is_anonymous === true;
-
-        if (user && !isAnonymousUser && hasCompletedOnboarding === null) return; // Wait until profile loads to route
-
-        const inAuthGroup = segments[0] === '(auth)';
-        const inOnboarding = (segments as string[])[1] === 'onboarding';
-        const inLogin = (segments as string[])[1] === 'login';
-
-        if (!user && !inAuthGroup) {
-            // Not authenticated: fresh devices land on the question flow
-            // (signup now sits at the END of onboarding), known devices on
-            // login. Wait for the flag rather than guessing.
-            if (anonLanding === null) return;
-            router.replace(anonLanding);
-        } else if (user) {
-            if (hasCompletedOnboarding === false || isAnonymousUser) {
-                // The statement scanner can leave a temporary anonymous
-                // session active. An existing user who explicitly chooses
-                // "Log in" must be allowed onto the login screen so that
-                // session can be replaced with their real account.
-                if (isAnonymousUser && inAuthGroup && inLogin) return;
-                // Not completed, force them to onboarding page
-                if (!inAuthGroup || !inOnboarding) {
-                    router.replace('/(auth)/onboarding');
-                }
-            } else if (hasCompletedOnboarding === true) {
-                // Completed, push them to dashboard if they are lost in the
-                // auth group. NEVER while they are standing on the onboarding
-                // screen itself: the flow's own handleFinalSave flips the flag
-                // with two steps still to run (identity, smart_import), and
-                // this redirect used to race the celebration. Exit from
-                // onboarding is owned by onComplete.
-                if (inAuthGroup && !inOnboarding) {
-                    router.replace('/(tabs)');
-                }
-            }
-        }
+        if (!destination) return;
+        // Already there. Replacing a route with itself is how the onboarding
+        // trap stayed invisible: the screen "changed" on every tap and looked
+        // frozen.
+        if (isAlreadyAt(segments as string[], destination)) return;
+        router.replace(destination as never);
     }, [user, segments, isLoading, hasCompletedOnboarding, anonLanding, navigationState?.key, router]);
 }
 
