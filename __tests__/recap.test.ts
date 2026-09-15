@@ -54,6 +54,21 @@ it.each(['solon', 'solon_call', 'roast'] as const)('keeps Recap’s intentional 
     expect(solonCharacterBlock('wise_shifu', surface)).not.toContain('RECAP EXCEPTION');
 });
 
+it.each(['solon', 'solon_call', 'roast'] as const)('teaches the stall-restate-land shape on %s', surface => {
+    const prompt = solonCharacterBlock('recap', surface);
+    expect(prompt).toContain('STALL, RESTATE, LAND');
+    // The shape only overrides answer-first for a purchase decision; an app
+    // question answered with a comedy build-up is just a slow answer.
+    expect(prompt).toContain('EVERY OTHER KIND OF TURN still answers FIRST');
+    // The stacked interjection and "bro" both contradict CHARACTER_INVARIANTS,
+    // so the exception has to say so explicitly or the invariants win.
+    expect(prompt).toContain('counts as ONE interjection');
+    expect(prompt).toContain('"bro"/"man" is his sanctioned term of address');
+    // Delaying the verdict must not soften it, or the character costs a decision.
+    expect(prompt).toContain('never to leave it vague');
+    expect(prompt).toContain('keep verdict null');
+});
+
 it.each(['gentle', 'balanced', 'direct'] as const)('preserves Recap’s warm recap after the %s intensity override', level => {
     const tail = solonCharacterTail('recap', level);
     expect(tail.endsWith(RECAP_REPETITION_RULE)).toBe(true);

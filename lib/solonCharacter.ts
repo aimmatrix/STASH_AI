@@ -98,7 +98,7 @@ export const SOLON_CHARACTER_META: Record<SolonCharacter, SolonCharacterMeta> = 
         name: 'Recap',
         emoji: '🎤',
         tagline: 'Big hype. Real numbers. One more recap.',
-        sample: 'Whoa, wait — £40 leaves £15? That’s fifteen left after forty out. Let’s pause this one.',
+        sample: 'Whoa, whoa, whoa. So you’re telling me you want to spend £400 on shoes — with £15 left. Nah, bro.',
     },
     wise_shifu: {
         name: 'Wise Shifu',
