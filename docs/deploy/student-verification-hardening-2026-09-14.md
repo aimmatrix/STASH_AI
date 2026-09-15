@@ -53,3 +53,39 @@ order by f.created_at desc limit 50;
 - `node scripts/verification/student-hardening-db.mjs node_modules/@electric-sql/pglite/dist/index.js` — 33 checks: subdomain resolution, year bounds, alias collision, single year change, expiry cap, role denials.
 - Jest: `studentVerificationPanel`, `studentGraduationYear`, `paywallLifetime`.
 - Not done: a Deno type-check of the two edge functions (no Deno on this machine) and a device run of the panel. Translations for the new panel strings are owed to the next `/i18n-sweep`; the 13 September strings were never translated either.
+
+## Enabling student pricing — readiness check, 15 September 2026
+
+Asked to enable student pricing "when the store offers are ready". They are not, and the flag would not have done what it looks like it does.
+
+**The flag cannot turn student pricing on by itself.** `getCurrentOffering()` in `lib/subscription.ts` only ever *filters student packages out* of an offering that already contains them. It never adds them. So `student_pricing_settings.enabled = true` is a no-op unless the packages are already in the offering the app selects.
+
+**They are not.** Live RevenueCat configuration, read 15 September:
+
+| Offering | Student packages |
+|---|---|
+| `default` (legacy) | `stash_ai_pro_student_monthly`, `stash_ai_pro_student_annual` |
+| `default_redesign` (the current offering) | none |
+| `lifetime` | none |
+| `default_family` | none |
+
+The app does not read `default`. It takes the `lifetime` offering whenever that has packages, and otherwise the current offering — neither has a student package. The student SKUs are stranded in an offering nothing reads.
+
+**The second problem is the SKU shape.** Both student products are standalone auto-renewing SKUs, not promotional offers on a base product. A standalone cheap SKU renews at its own price indefinitely. The app cannot reprice a live subscription, and removing the product after September does not change an existing subscriber's renewal. A student who verifies once keeps the student price for as long as they let it renew. This is the same handoff item the 13 September note raised; it is still open.
+
+**Gate before enabling:**
+
+```bash
+node scripts/student/check-student-pricing-ready.mjs
+```
+
+Read-only, no secrets. It mirrors the app's offering selection, fails when the selected offering has no student package, and fails when a student package points at a standalone SKU rather than a base product. It prints the enable statement only when both are satisfied. It currently exits 1.
+
+**To make it ready**, in RevenueCat and App Store Connect:
+
+1. Decide the mechanism. A time-limited introductory or promotional offer on `stash_ai_pro_yearly` is the shape that reverts to full price on its own. Keeping separate student SKUs means accepting a permanent discount, or building offer signing plus a renewal-time downgrade path.
+2. Put the resulting student package into the offering the app actually selects, not `default`.
+3. Test both a new subscriber and a repeat subscriber in sandbox across the 1 September boundary; store offer eligibility differs between them.
+4. Re-run the gate, then apply the statement it prints.
+
+**Unrelated observation, worth a device check.** Because a non-empty `lifetime` offering wins, and that offering holds only monthly and lifetime, a current build may be showing a paywall without the annual plan. Whether it does depends on whether `stash_ai_pro_lifetime` resolves from StoreKit on device, which cannot be checked from here. Worth confirming on a real device, since annual is the intended default.
