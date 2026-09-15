@@ -113,9 +113,18 @@ export default function SolonCall() {
     const [level, setLevel] = useState(-160);
     const [muted, setMuted] = useState(false);
     // Speakerphone: routes Solon's voice to the LOUDSPEAKER instead of the
-    // earpiece. iOS routing is category-driven (see setSpeakingAudioSession),
-    // so the toggle takes effect when the next speaking phase sets its session.
-    const [speakerOn, setSpeakerOn] = useState(false);
+    // earpiece. iOS routing is category-driven (see setSpeakingAudioSession).
+    //
+    // Defaults ON. This is a call with an app, not with a person: nobody holds
+    // a phone to their ear to talk to Solon, and off meant PlayAndRecord routed
+    // him to the earpiece — silent on a simulator, and near-silent on a device
+    // held normally. It also made the characters impossible to screen-record,
+    // which is the entire point of them. Safe to default on because the
+    // voice-activated barge-in detector is deliberately dormant for this call
+    // (see onSpeechStart in lib/solonCall.ts — expo-av has no echo
+    // cancellation), so loudspeaker playback cannot trip Solon into barging in
+    // on himself; cutting in is a deliberate tap on the orb.
+    const [speakerOn, setSpeakerOn] = useState(true);
     const [turnCount, setTurnCount] = useState(0);
     // Solon's reply, revealed sentence-by-sentence as each TTS chunk starts
     // (the "karaoke" caption) instead of popping in all at once after the turn.
@@ -135,7 +144,7 @@ export default function SolonCall() {
     const allowExitRef = useRef(false);                   // true once teardown + paywall handled
     const endingRef = useRef(false);                       // prevents double end-call from swipe + button
     const mutedRef = useRef(false);                       // mirror of `muted` for callbacks
-    const speakerRef = useRef(false);                     // mirror of `speakerOn` for callbacks
+    const speakerRef = useRef(true);                      // mirror of `speakerOn` for callbacks
     const stateRef = useRef<CallState>('connecting');
     const bgPausedRef = useRef(false);                    // suppress metering while backgrounded
     const bgAtRef = useRef<number | null>(null);
@@ -1026,16 +1035,22 @@ export default function SolonCall() {
         }
     }, [state, clearRetryTimer]);
 
-    // Speakerphone toggle. iOS routing is category-driven and the session must
-    // stay constant for a whole clip (flipping it mid-playback interrupts the
-    // clip — the old never-re-listened bug), so the toggle only flips the flag:
-    // the route is applied when the next speaking phase sets its session. A
-    // toggle while Solon is mid-reply therefore applies from his NEXT reply.
+    // Speakerphone toggle. The session must stay constant for a whole clip —
+    // flipping it mid-playback interrupts the clip and it never re-listens — so
+    // while Solon is SPEAKING this still only flips the flag and the route
+    // lands on his next reply.
+    //
+    // Any other time (idle, listening, thinking) there is no clip to interrupt,
+    // so the route is applied immediately. Without this the button did nothing
+    // audible until the next reply, which read as broken rather than deferred.
     const handleToggleSpeaker = useCallback(async () => {
         await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
         const next = !speakerRef.current;
         speakerRef.current = next;
         setSpeakerOn(next);
+        if (stateRef.current !== 'speaking') {
+            await setSpeakingAudioSession(next).catch(() => {});
+        }
     }, []);
 
     // Overflow menu — "Open text chat" ends the call exactly like the End call
