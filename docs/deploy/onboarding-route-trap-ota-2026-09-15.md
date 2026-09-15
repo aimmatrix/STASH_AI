@@ -1,6 +1,8 @@
 # OTA: free the accounts trapped on the onboarding screen — 15 September 2026
 
-**Staged, not fired.** Commit `0ca91616` on `main`. This reaches real users the moment it is published, so it is left for you to run.
+**Superseded — do not publish from `main`.** A fix-only branch was staged instead, on 15 September: `ota/fix-only-2026-09-15`, checked out at `../STASH_AI-ota-fixonly`, with its own runbook at `docs/deploy/README-FIX-ONLY-OTA.md`. It carries this fix, the paywall annual fix and the Solon loudspeaker fix on top of `8cedb08b`, and leaves shopping lists and the new Solon voices behind. `eas update` bundles the working tree it runs in, so publish from that directory, not this one.
+
+The rest of this document still describes the bug and the fix accurately; only the *What else rides along* and *Publish* sections below are out of date.
 
 It supersedes `paywall-annual-ota-2026-09-15.md`: one `eas update` now carries both, plus everything else on `main` since the 14 September update. See *What else rides along*.
 
