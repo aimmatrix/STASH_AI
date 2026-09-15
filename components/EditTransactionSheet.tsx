@@ -140,9 +140,9 @@ export function EditTransactionSheet({ visible, transaction, currencySymbol = '�
             {/* The backdrop is a SELF-CLOSING sibling, never a wrapper around the
                 content (the idiom in QuickSubscriptionModal). Wrapping the form in
                 Pressables made the whole sheet one accessibility element — VoiceOver
-                could not reach any field — and the app's Pressable carries
-                unstable_pressDelay, which swallowed taps aimed at the bare RN
-                Switch below. */}
+                could not reach any field — and back when the app's Pressable
+                still carried unstable_pressDelay, wrapping also swallowed taps
+                aimed at the bare RN Switch below. */}
             <View style={styles.root}>
                 <Pressable style={() => styles.backdrop} /* no press-dim: this is a modal backdrop/scrim, dimming it on tap looks wrong */ onPress={onClose} accessibilityLabel="Close edit transaction" />
                 <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.kav}>

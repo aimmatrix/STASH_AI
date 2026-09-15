@@ -55,10 +55,21 @@ export const Pressable = forwardRef<View, PressableProps>(
                     : style;
         const resolvedChildren = typeof children === 'function' ? children(state) : children;
 
+        // Deliberately no `unstable_pressDelay`. It maps to Pressability's
+        // `delayPressIn`, which defers _activate() — and therefore the dim above
+        // — past the end of any tap shorter than the delay. RN then runs
+        // _activate() and _deactivate() back-to-back at RELEASE, and _deactivate
+        // defers onPressOut by minPressDuration (130ms), so the dim only starts
+        // painting once the finger is already up: a fast tap reads as a dead
+        // button. A delay is also NOT what stops a button firing mid-scroll —
+        // the scroll view steals the responder, and RESPONDER_TERMINATED exits
+        // every press-in state without reaching the onPress branch. A brief dim
+        // at drag-start is the intended RN trade-off: RN sets
+        // delaysContentTouches = NO on iOS scroll views precisely so that
+        // children receive touches immediately.
         return (
             <RNPressable
                 ref={ref}
-                unstable_pressDelay={65}
                 {...props}
                 accessibilityLabel={trA11y(accessibilityLabel)}
                 style={resolvedStyle}
