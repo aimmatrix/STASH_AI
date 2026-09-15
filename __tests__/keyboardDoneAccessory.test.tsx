@@ -21,8 +21,8 @@
 import fs from 'fs';
 import path from 'path';
 import React from 'react';
-import { Platform } from 'react-native';
-import { render } from '@testing-library/react-native';
+import { Keyboard, Platform } from 'react-native';
+import { fireEvent, render } from '@testing-library/react-native';
 
 import { TextInput } from '../components/TextInput';
 
@@ -138,6 +138,14 @@ describe('per-input keyboard Done bar', () => {
     it('leaves autoFocus native when no bar is attached', () => {
         const { field } = renderField({ autoFocus: true, doneAccessory: false });
         expect(field.props.autoFocus).toBe(true);
+    });
+
+    it('dismisses the keyboard from a press on Done', () => {
+        const dismiss = jest.spyOn(Keyboard, 'dismiss').mockImplementation(() => {});
+        const { getByLabelText } = renderField({ keyboardType: 'decimal-pad' });
+        fireEvent.press(getByLabelText('Done'));
+        expect(dismiss).toHaveBeenCalled();
+        dismiss.mockRestore();
     });
 });
 

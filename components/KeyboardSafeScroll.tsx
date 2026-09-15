@@ -152,6 +152,7 @@ export const KeyboardSafeScroll = forwardRef<ScrollView, ScrollViewProps>(functi
                     contentContainerStyle={contentContainerStyle}
                     keyboardShouldPersistTaps={keyboardShouldPersistTaps}
                     keyboardDismissMode={keyboardDismissMode ?? (Platform.OS === 'ios' ? 'interactive' : 'on-drag')}
+                    nestedScrollEnabled
                     automaticallyAdjustKeyboardInsets={automaticallyAdjustKeyboardInsets ?? false}
                     onScroll={handleScroll}
                     scrollEventThrottle={scrollEventThrottle ?? 16}

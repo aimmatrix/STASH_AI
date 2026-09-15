@@ -103,4 +103,11 @@ describe('split-bill money forms', () => {
         });
         expect(missing).toEqual([]);
     });
+
+    it('keeps the Quick IOU friend list collapsed so amount + save stay on screen', () => {
+        const src = fs.readFileSync(path.join(ROOT, 'app/split-bill/iou.tsx'), 'utf8');
+        expect(src).toMatch(/collapsible/);
+        expect(src).toMatch(/defaultExpanded=\{false\}/);
+        expect(src).toMatch(/collapseOnSelect/);
+    });
 });

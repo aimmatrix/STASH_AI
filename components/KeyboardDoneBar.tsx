@@ -1,7 +1,24 @@
 import React, { useEffect, useId } from 'react';
-import { InputAccessoryView, Keyboard, Platform, StyleSheet, View } from 'react-native';
-import { Pressable } from './Pressable';
+import {
+    InputAccessoryView,
+    Keyboard,
+    Platform,
+    StyleSheet,
+    TextInput as RNTextInput,
+    TouchableOpacity,
+    View,
+} from 'react-native';
 import { Text } from './Text';
+import { translateUiString } from '../lib/i18n/translationStore';
+
+function dismissKeyboard() {
+    // Blur first: Keyboard.dismiss() alone often no-ops on Fabric when the
+    // accessory lives in a different UIWindow from the focused field.
+    const focused = (RNTextInput.State as { currentlyFocusedInput?: () => { blur?: () => void } | null } | undefined)
+        ?.currentlyFocusedInput?.();
+    focused?.blur?.();
+    Keyboard.dismiss();
+}
 
 interface KeyboardDoneBarProps {
     /** The nativeID to link this accessory to a TextInput via inputAccessoryViewID */
@@ -33,16 +50,22 @@ export function KeyboardDoneBar({ nativeID }: KeyboardDoneBarProps) {
         <InputAccessoryView nativeID={nativeID}>
             <View style={styles.bar}>
                 <View style={styles.spacer} />
-                <Pressable
-                    onPress={() => Keyboard.dismiss()}
-                    style={styles.button}
-                    hitSlop={8}
+                {/* Native TouchableOpacity, not the app Pressable. The app
+                    wrapper stores `pressed` in React state, and that re-render
+                    mid-touch tears down the accessory's gesture on Fabric —
+                    Done looks tappable but never fires, so people mash it. */}
+                <TouchableOpacity
+                    onPress={dismissKeyboard}
+                    delayPressIn={0}
+                    activeOpacity={0.6}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                     accessibilityRole="button"
-                    accessibilityLabel="Done"
-                    accessibilityHint="Hides the keyboard"
+                    accessibilityLabel={translateUiString('Done')}
+                    accessibilityHint={translateUiString('Hides the keyboard')}
+                    style={styles.button}
                 >
                     <Text style={styles.buttonText}>Done</Text>
-                </Pressable>
+                </TouchableOpacity>
             </View>
         </InputAccessoryView>
     );
@@ -126,15 +149,18 @@ const styles = StyleSheet.create({
         backgroundColor: '#1A1A1A',
         borderTopWidth: 1,
         borderTopColor: '#333333',
-        paddingHorizontal: 16,
-        paddingVertical: 8,
+        paddingHorizontal: 8,
+        minHeight: 44,
     },
     spacer: {
         flex: 1,
     },
     button: {
-        paddingVertical: 6,
+        minHeight: 44,
+        minWidth: 64,
         paddingHorizontal: 12,
+        justifyContent: 'center',
+        alignItems: 'flex-end',
     },
     buttonText: {
         fontSize: 16,

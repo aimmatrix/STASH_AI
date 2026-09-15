@@ -23,8 +23,9 @@ const trA11y = (s: string | undefined): string | undefined =>
     typeof s === 'string' ? translateUiString(s) : s;
 
 export const Pressable = forwardRef<View, PressableProps>(
-    ({ style, children, onPressIn, onPressOut, accessibilityLabel, ...props }, ref) => {
+    ({ style, children, onPressIn, onPressOut, onHoverIn, onHoverOut, accessibilityLabel, ...props }, ref) => {
         const [pressed, setPressed] = useState(false);
+        const [hovered, setHovered] = useState(false);
 
         const handlePressIn = useCallback(
             (e: GestureResponderEvent) => {
@@ -41,7 +42,7 @@ export const Pressable = forwardRef<View, PressableProps>(
             [onPressOut],
         );
 
-        const state: PressableStateCallbackType = { pressed };
+        const state: PressableStateCallbackType = { pressed, hovered };
         // When the caller gives a plain (non-function) style, they haven't opted
         // into their own pressed-aware styling — apply a subtle default dim so
         // presses get visual feedback. Callers using the function form of
@@ -63,6 +64,8 @@ export const Pressable = forwardRef<View, PressableProps>(
                 style={resolvedStyle}
                 onPressIn={handlePressIn}
                 onPressOut={handlePressOut}
+                onHoverIn={event => { setHovered(true); onHoverIn?.(event); }}
+                onHoverOut={event => { setHovered(false); onHoverOut?.(event); }}
             >
                 {resolvedChildren}
             </RNPressable>
