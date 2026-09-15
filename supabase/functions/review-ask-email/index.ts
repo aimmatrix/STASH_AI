@@ -34,7 +34,15 @@ const BROADCAST_LOG_ID = 'email_review_ask_app_store_v1';
 // fallback prompt. Keep the two in sync if the App Store ID ever changes.
 const IOS_REVIEW_URL = 'https://apps.apple.com/app/id6760971684?action=write-review';
 
-const BATCH_SIZE = 10; // stay well under Resend's per-second rate limit
+// Resend's hard cap is 10 requests/second. A Promise.all batch of 10 fires
+// all 10 in the same instant — measured 2026-09-14: the first real broadcast
+// (56 recipients) hit 25× 429 rate_limit_exceeded because a burst that size
+// lands right on the boundary of the per-second window, with no margin for
+// jitter or overlap with the tail of the previous batch. Sequential sends
+// with a fixed delay make the request rate a hard ceiling by construction
+// instead of a probabilistic one.
+const SEND_DELAY_MS = 150; // ≈6.7 req/s, comfortably under the 10/s cap
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function buildCopy(firstName: string | null) {
     const greeting = firstName ? `Hey ${firstName},` : 'Hey,';
@@ -134,17 +142,18 @@ Deno.serve(async (req) => {
             .eq('channel', 'email');
     }
 
-    // ── Send, in small concurrent batches ────────────────────────────────────
+    // ── Send, sequentially, paced under Resend's rate limit ─────────────────
     const results: Partial<Record<SendResult, number>> = {};
     const tally = (r: SendResult) => { results[r] = (results[r] ?? 0) + 1; };
 
-    for (let i = 0; i < recipients.length; i += BATCH_SIZE) {
-        const batch = recipients.slice(i, i + BATCH_SIZE);
-        const outcomes = await Promise.all(batch.map((r): Promise<SendResult> => {
-            if (!r.email) return Promise.resolve('unsendable');
+    for (let i = 0; i < recipients.length; i++) {
+        const r = recipients[i];
+        if (!r.email) {
+            tally('unsendable');
+        } else {
             const firstName = (r.nickname || r.full_name || '').trim().split(/\s+/)[0] || null;
             const copy = buildCopy(firstName);
-            return sendRawProductEmail({
+            const outcome = await sendRawProductEmail({
                 supabase: serviceClient,
                 userId: r.user_id,
                 email: r.email,
@@ -157,8 +166,9 @@ Deno.serve(async (req) => {
                 emailClass: 'marketing',
                 once: true,
             });
-        }));
-        for (const outcome of outcomes) tally(outcome);
+            tally(outcome);
+        }
+        if (i < recipients.length - 1) await sleep(SEND_DELAY_MS);
     }
 
     if (!payload.only_user_id) {
