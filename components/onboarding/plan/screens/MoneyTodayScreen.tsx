@@ -5,7 +5,12 @@
 // Two keyboard rules this screen exists to respect:
 //  · the field and the Continue button sit inside a KeyboardAvoidingView so the
 //    button stays above the decimal pad (there is no return key on a number
-//    pad, so the button IS the way forward);
+//    pad, so the button IS the way forward). iOS pads; Android shrinks. It must
+//    never be `undefined` — that is KeyboardAvoidingView's no-op branch, and
+//    app.json's `softwareKeyboardLayoutMode: "pan"` only chases the FOCUSED
+//    view, which up here is already clear of the keyboard, so the footer — both
+//    Continue and PlanFooter's Done — sat under the pad with no way to scroll
+//    to it. Guarded by __tests__/planKeyboardFooter.test.tsx;
 //  · focus changes the field's BORDER COLOUR only. Toggling a shadow* on a View
 //    that contains a TextInput drops the keyboard ~100ms after focus on iOS
 //    Fabric — the "frozen budget editor" regression in 2.1.10 and 2.2.0.
@@ -86,7 +91,7 @@ export function MoneyTodayScreen({
 
             <KeyboardAvoidingView
                 style={p.body}
-                behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
             >
                 <ScrollView
                     style={p.scroll}

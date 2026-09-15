@@ -252,7 +252,7 @@ export function SavePlanScreen({
 
             <KeyboardAvoidingView
                 style={p.body}
-                behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
             >
                 <ScrollView
                     style={p.scroll}

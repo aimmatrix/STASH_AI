@@ -13,7 +13,7 @@
 // `useSafeAreaInsets()` would double-pad the bottom.
 
 import React from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { KeyboardAvoidingView, ScrollView, StyleSheet, View } from 'react-native';
 import { border, surface, text as textToken } from '../../../../constants/designTokens';
 import { Pressable } from '../../../Pressable';
 import {
@@ -60,7 +60,10 @@ function PlanSheetBody({ onClose, title, children }: Omit<PlanSheetProps, 'visib
                 accessibilityLabel="Close"
             />
             <KeyboardAvoidingView
-                behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+                // 'padding' on both platforms: the sheet is bottom-anchored and
+                // auto-height, so bottom padding lifts it clear of the keyboard.
+                // 'height' would shrink the sheet itself instead of moving it.
+                behavior="padding"
                 keyboardVerticalOffset={frame.y}
                 style={styles.avoider}
                 pointerEvents="box-none"

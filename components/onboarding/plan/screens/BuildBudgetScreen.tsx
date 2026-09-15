@@ -53,7 +53,7 @@ export function BuildBudgetScreen({ currencySymbol, balance, budget, bills, befo
         <View style={p.screen}>
             <View style={{ height: Math.max(insets.top, 20) }} />
             <StepHeader onBack={onBack} />
-            <KeyboardAvoidingView style={p.body} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+            <KeyboardAvoidingView style={p.body} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
                 <ScrollView style={p.scroll} contentContainerStyle={p.scrollContent} keyboardShouldPersistTaps="handled">
                     <Rise>
                         <View style={p.stack10}>
