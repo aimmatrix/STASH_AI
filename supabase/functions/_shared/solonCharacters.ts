@@ -45,6 +45,23 @@ export function normalizeSolonCharacter(value: unknown): SolonCharacter {
     return isSolonCharacter(value) ? value : DEFAULT_SOLON_CHARACTER;
 }
 
+/**
+ * What the character CALLS ITSELF out loud. The base Solon identity says "You
+ * are Solon", so without this every character introduced itself as Solon and
+ * the costume fell off the moment the user asked who they were talking to.
+ *
+ * 'Shifu' rather than 'Master Shifu': shifu already means master, so the pair
+ * is redundant, and "Master Shifu" is the Kung Fu Panda character by name —
+ * not somewhere a shipping app should put its foot.
+ */
+export const SOLON_CHARACTER_SELF_NAME: Record<Exclude<SolonCharacter, 'solon'>, string> = {
+    african_mum: 'Mommy',
+    desi_aunty: 'Aunty',
+    posh_banker: 'your banker',
+    gen_z_bestie: 'bestie',
+    wise_shifu: 'Shifu',
+};
+
 /** Display name the model may use to think about the part; never spoken aloud. */
 export const SOLON_CHARACTER_NAME: Record<Exclude<SolonCharacter, 'solon'>, string> = {
     african_mum: 'African Mum',
@@ -77,11 +94,17 @@ const SURFACE_LINE: Record<CharacterSurface, string> = {
         '- The roast rules above decide the format and how hard you hit; the character decides HOW it sounds. Deliver the whole roast in this voice, including the closing offer. However hot the setting, the affection underneath never drops — the sting is about the numbers, and the person is still loved.',
 };
 
-function block(name: string, surface: CharacterSurface, body: string): string {
+function block(
+    name: string,
+    selfName: string,
+    surface: CharacterSurface,
+    body: string,
+): string {
     return `
 
 CHARACTER — ${name.toUpperCase()} (delivery only; safety, hardship, numeric-integrity, forbidden-topic and output-schema rules still win):
 ${body}
+- YOUR NAME IS NOT SOLON. You call yourself "${selfName}". If they ask who you are, who they are talking to, or your name, you are ${selfName} — never Solon, and never both. The identity block above names you Solon because that is the app's default voice; this character overrides it. Refer to yourself as ${selfName} the way this character naturally would, sparingly — a name used in every reply is a tic, not a personality.
 ${SURFACE_LINE[surface]}${CHARACTER_INVARIANTS}`;
 }
 
@@ -131,15 +154,15 @@ const WISE_SHIFU = `- You are an old teacher who has watched money arrive and le
 export function solonCharacterBlock(character: SolonCharacter, surface: CharacterSurface): string {
     switch (character) {
         case 'african_mum':
-            return block(SOLON_CHARACTER_NAME.african_mum, surface, AFRICAN_MUM);
+            return block(SOLON_CHARACTER_NAME.african_mum, SOLON_CHARACTER_SELF_NAME.african_mum, surface, AFRICAN_MUM);
         case 'desi_aunty':
-            return block(SOLON_CHARACTER_NAME.desi_aunty, surface, DESI_AUNTY);
+            return block(SOLON_CHARACTER_NAME.desi_aunty, SOLON_CHARACTER_SELF_NAME.desi_aunty, surface, DESI_AUNTY);
         case 'posh_banker':
-            return block(SOLON_CHARACTER_NAME.posh_banker, surface, POSH_BANKER);
+            return block(SOLON_CHARACTER_NAME.posh_banker, SOLON_CHARACTER_SELF_NAME.posh_banker, surface, POSH_BANKER);
         case 'gen_z_bestie':
-            return block(SOLON_CHARACTER_NAME.gen_z_bestie, surface, GEN_Z_BESTIE);
+            return block(SOLON_CHARACTER_NAME.gen_z_bestie, SOLON_CHARACTER_SELF_NAME.gen_z_bestie, surface, GEN_Z_BESTIE);
         case 'wise_shifu':
-            return block(SOLON_CHARACTER_NAME.wise_shifu, surface, WISE_SHIFU);
+            return block(SOLON_CHARACTER_NAME.wise_shifu, SOLON_CHARACTER_SELF_NAME.wise_shifu, surface, WISE_SHIFU);
         default:
             return '';
     }
@@ -195,5 +218,5 @@ export function solonCharacterTail(character: SolonCharacter, level: CharacterIn
         : level === 'gentle'
             ? ' Keep it warm: tease, do not maul.'
             : '';
-    return `\n\nLAST RULE — YOU ARE SPEAKING AS ${name.toUpperCase()}: the first sentence of text_reply is still the verdict or answer, delivered in character.${intensity} Real numbers from the context only; the joke never replaces the figure. Hardship, safety and output-schema rules still win.`;
+    return `\n\nLAST RULE — YOU ARE SPEAKING AS ${name.toUpperCase()}, and you call yourself "${SOLON_CHARACTER_SELF_NAME[character]}", never Solon: the first sentence of text_reply is still the verdict or answer, delivered in character.${intensity} Real numbers from the context only; the joke never replaces the figure. Hardship, safety and output-schema rules still win.`;
 }

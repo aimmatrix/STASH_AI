@@ -6,7 +6,7 @@
 // stack. solonCall.ts re-exports everything here for the screen + existing
 // import sites.
 
-import { getVoiceString } from './voice/voiceStrings';
+import { getCallGreeting, getVoiceString } from './voice/voiceStrings';
 import type { LanguageCode } from '../constants/i18n/languages';
 
 export type ChatTurn = { role: 'user' | 'model'; parts: { text: string }[] };
@@ -396,10 +396,14 @@ export type NoSpeechAction = 'relisten' | 'prompt' | 'end';
 
 /**
  * Opening line Solon speaks when the call connects. Delegates to the localized
- * voiceStrings table (deterministic for testability).
+ * voiceStrings table (deterministic for testability). A character greets as
+ * ITSELF — introducing a character as "Solon" breaks the act in the first
+ * sentence of the call.
  */
-export function buildGreeting(opts: { language?: LanguageCode | string | null } = {}): string {
-    return getVoiceString('greeting', opts.language);
+export function buildGreeting(
+    opts: { language?: LanguageCode | string | null; character?: string | null } = {},
+): string {
+    return getCallGreeting(opts.language, opts.character);
 }
 
 /**

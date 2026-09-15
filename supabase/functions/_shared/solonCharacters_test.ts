@@ -1,6 +1,7 @@
 import {
     characterIntensityBlock,
     SOLON_CHARACTER_IDS,
+    SOLON_CHARACTER_SELF_NAME,
     normalizeSolonCharacter,
     solonCharacterBlock,
     solonCharacterTail,
@@ -111,4 +112,36 @@ Deno.test('the tail carries the intensity so the last thing read is the register
     assert.equal(solonCharacterTail('solon', 'direct'), '');
     // Default stays balanced so existing callers are unchanged.
     assert.equal(solonCharacterTail('african_mum'), solonCharacterTail('african_mum', 'balanced'));
+});
+
+Deno.test('every character calls itself something other than Solon', () => {
+    // The base identity says "You are Solon", so without an override every
+    // character introduced itself as Solon and the costume fell off the moment
+    // the user asked who they were talking to.
+    for (const character of CHARACTERS) {
+        const self = SOLON_CHARACTER_SELF_NAME[character];
+        assert.ok(!!self, `${character} has no self-name`);
+        assert.ok(self.toLowerCase() !== 'solon', `${character} still calls itself Solon`);
+        for (const surface of SURFACES) {
+            const b = solonCharacterBlock(character, surface);
+            assert.ok(b.includes('YOUR NAME IS NOT SOLON'), `${character}/${surface} lacks the name override`);
+            assert.ok(b.includes(`You call yourself "${self}"`), `${character}/${surface} lacks its own name`);
+        }
+        assert.ok(
+            solonCharacterTail(character).includes(self),
+            `${character} tail should repeat the name for recency`,
+        );
+    }
+});
+
+Deno.test('the Shifu is not named after the Kung Fu Panda character', () => {
+    // "Shifu" already means master; "Master Shifu" is both redundant and a
+    // trademarked character name, which a shipping app should not adopt.
+    assert.equal(SOLON_CHARACTER_SELF_NAME.wise_shifu, 'Shifu');
+    for (const surface of SURFACES) {
+        assert.ok(
+            !solonCharacterBlock('wise_shifu', surface).includes('Master Shifu'),
+            'block must not say Master Shifu',
+        );
+    }
 });

@@ -110,6 +110,16 @@ export const SOLON_CHARACTER_PICKER_SUBTITLE =
 export const SOLON_CHARACTER_PICKER_DONE = 'Done';
 export const SOLON_CHARACTER_PICKER_A11Y_DISMISS = 'Close character picker';
 
+/**
+ * Badge on the selected card. Picking a character ALREADY writes it to
+ * profiles.solon_character and it persists across surfaces and sessions, but
+ * nothing on screen said so — the card just changed colour, which reads as a
+ * preview rather than a saved setting.
+ */
+export const SOLON_CHARACTER_DEFAULT_BADGE = 'Your default';
+export const SOLON_CHARACTER_DEFAULT_HINT =
+    'Saved. Solon and Roast Me will use this until you change it.';
+
 /** Roast sheet strip label (sits above the heat slider). */
 export const SOLON_CHARACTER_ROAST_LABEL = 'Roasted by';
 
@@ -142,6 +152,8 @@ export const SOLON_CHARACTER_UI_STRINGS: readonly string[] = [
     SOLON_CHARACTER_PICKER_DONE,
     SOLON_CHARACTER_PICKER_A11Y_DISMISS,
     SOLON_CHARACTER_ROAST_LABEL,
+    SOLON_CHARACTER_DEFAULT_BADGE,
+    SOLON_CHARACTER_DEFAULT_HINT,
     SOLON_CHARACTER_CHIP_A11Y,
     SOLON_CHARACTER_ROW_TITLE,
     SOLON_CHARACTER_ROW_A11Y_HINT,

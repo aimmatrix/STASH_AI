@@ -175,6 +175,25 @@ describe('buildGreeting', () => {
   it('returns German copy when requested', () => {
     expect(buildGreeting({ language: 'de' })).toBe('Solon hier. Was willst du kaufen?');
   });
+
+  it('a character greets as ITSELF, never as Solon', () => {
+    // The costume used to fall off in the first sentence of the call.
+    expect(buildGreeting({ character: 'african_mum' })).toBe('Mommy is listening. What are you about to buy?');
+    expect(buildGreeting({ character: 'wise_shifu' })).toContain('Shifu');
+    for (const c of ['african_mum', 'desi_aunty', 'posh_banker', 'gen_z_bestie', 'wise_shifu']) {
+      expect(buildGreeting({ character: c })).not.toContain('Solon');
+    }
+  });
+
+  it('plain Solon and unknown characters keep the original greeting', () => {
+    expect(buildGreeting({ character: 'solon' })).toBe('Solon here. What are you thinking of buying?');
+    expect(buildGreeting({ character: 'not_a_character' })).toBe('Solon here. What are you thinking of buying?');
+  });
+
+  it('falls back to the localized plain greeting off English', () => {
+    // Better to speak their language than to speak English in character.
+    expect(buildGreeting({ language: 'de', character: 'african_mum' })).toBe('Solon hier. Was willst du kaufen?');
+  });
 });
 
 describe('nextNoSpeechAction — idle listen cap', () => {

@@ -80,7 +80,7 @@ import {
     subscribeVoicePlaybackEnd,
 } from '../lib/voice/tts';
 import { makeSpeakable } from '../lib/voice/speakableText';
-import { getVoiceString } from '../lib/voice/voiceStrings';
+import { getCallGreeting, getVoiceString } from '../lib/voice/voiceStrings';
 import { saveCallTranscript, type SolonTranscriptTurn } from '../lib/solonTranscript';
 
 /** One rendered row of the call transcript. `you` is null for Solon's greeting. */
@@ -804,7 +804,9 @@ export default function SolonCall() {
             }
             if (!activeRef.current) return;
             await speakTextRef.current(
-                getVoiceString('greeting', languageRef.current),
+                // characterRef, not the hook value: this runs inside a mount
+                // effect whose closure would otherwise hold the default.
+                getCallGreeting(languageRef.current, characterRef.current),
                 { isGreeting: true, resumeListeningOnEnd: true },
             );
         })();

@@ -24,12 +24,14 @@
 // Every visible string comes from lib/solonCharacter.ts and is rendered
 // through components/Text, which source-keys it into the active language.
 
-import React, { useCallback } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import {
     SOLON_CHARACTER_META,
     SOLON_CHARACTER_ORDER,
     SOLON_CHARACTER_PICKER_A11Y_DISMISS,
+    SOLON_CHARACTER_DEFAULT_BADGE,
+    SOLON_CHARACTER_DEFAULT_HINT,
     SOLON_CHARACTER_PICKER_DONE,
     SOLON_CHARACTER_PICKER_SUBTITLE,
     SOLON_CHARACTER_PICKER_TITLE,
@@ -56,13 +58,36 @@ export interface SolonCharacterStripProps {
  * wrapped grid: five cards never fit a 375pt phone at a readable size, and a
  * row that runs off the edge advertises that there are more.
  */
+// Card + gap, mirroring styles.card / styles.cardCompact and stripContent.gap.
+// Used to scroll the selected card into view on open; keep in sync with them.
+const CARD_W = 118;
+const CARD_W_COMPACT = 96;
+const CARD_GAP = 10;
+
 export function SolonCharacterStrip({
     value,
     onChange,
     compact = false,
 }: SolonCharacterStripProps): React.JSX.Element {
+    const scrollRef = useRef<ScrollView | null>(null);
+
+    // Open scrolled to the character you already have. With six of them the
+    // selected card is often off-screen at rest, so the strip looked like
+    // nothing was chosen — which defeats the "Your default" badge entirely.
+    useEffect(() => {
+        const index = SOLON_CHARACTER_ORDER.indexOf(value);
+        if (index <= 0) return;
+        const step = (compact ? CARD_W_COMPACT : CARD_W) + CARD_GAP;
+        // Land it a little in from the edge so the neighbouring card peeks and
+        // the row still advertises that it scrolls.
+        const x = Math.max(0, index * step - step / 2);
+        const id = setTimeout(() => scrollRef.current?.scrollTo({ x, animated: false }), 0);
+        return () => clearTimeout(id);
+    }, [value, compact]);
+
     return (
         <ScrollView
+            ref={scrollRef}
             horizontal
             showsHorizontalScrollIndicator={false}
             // flexGrow, never flex — `flex: 1` on a contentContainer silently
@@ -99,6 +124,11 @@ export function SolonCharacterStrip({
                         >
                             {meta.name}
                         </Text>
+                        {!compact && selected ? (
+                            <View style={styles.defaultBadge}>
+                                <Text style={styles.defaultBadgeText}>{SOLON_CHARACTER_DEFAULT_BADGE}</Text>
+                            </View>
+                        ) : null}
                         {compact ? null : (
                             <Text style={styles.tagline} numberOfLines={3}>
                                 {meta.tagline}
@@ -161,6 +191,8 @@ export function SolonCharacterPickerSheet({
                     {/* The sample is the point of the sheet: you hear the voice
                         before you commit to it. Keyed by value so a pick
                         visibly swaps the quote. */}
+                    <Text style={styles.defaultHint}>{SOLON_CHARACTER_DEFAULT_HINT}</Text>
+
                     <View style={styles.quote}>
                         <Text style={styles.quoteText}>{sample}</Text>
                     </View>
@@ -229,6 +261,25 @@ const styles = StyleSheet.create({
         borderLeftWidth: 3,
         borderLeftColor: ACCENT,
         backgroundColor: 'rgba(255,255,255,0.045)',
+    },
+    defaultBadge: {
+        marginTop: 6,
+        paddingHorizontal: 8,
+        paddingVertical: 3,
+        borderRadius: 999,
+        backgroundColor: 'rgba(249,115,22,0.16)',
+    },
+    defaultBadgeText: {
+        fontSize: 10.5,
+        letterSpacing: 0.3,
+        color: '#F97316',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    defaultHint: {
+        marginTop: 12,
+        fontSize: 12.5,
+        lineHeight: 17,
+        color: '#8A8A8E',
     },
     quoteText: {
         fontSize: 14,

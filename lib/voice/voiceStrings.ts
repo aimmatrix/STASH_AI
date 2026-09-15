@@ -80,3 +80,39 @@ export function getVoiceString(key: VoiceStringKey, language?: string | null): s
     const code = isSupportedLanguage(language) ? language : DEFAULT_LANGUAGE;
     return VOICE_STRINGS[code][key];
 }
+
+/**
+ * The opening line each CHARACTER speaks when the call connects. The plain
+ * greeting introduces itself as "Solon", which is wrong the moment a character
+ * is on — the costume falls off in the very first sentence of the call.
+ *
+ * English only by design: these are spoken in character, and the character
+ * blocks tell the model to translate the ATTITUDE rather than the phrases, so a
+ * machine-translated catchphrase would land worse than the English one. A
+ * non-English caller on a character falls back to the localized plain greeting
+ * below, which at least speaks their language.
+ */
+const CHARACTER_GREETINGS_EN: Record<string, string> = {
+    african_mum: 'Mommy is listening. What are you about to buy?',
+    desi_aunty: 'Aunty is here. Now — what are you buying?',
+    posh_banker: 'Your banker is listening. What is the proposal?',
+    gen_z_bestie: "Bestie's here. Okay, what are we buying?",
+    wise_shifu: 'Shifu is listening. What are you thinking of buying?',
+};
+
+/**
+ * Greeting for a call, character-aware. `character` is the stored
+ * profiles.solon_character; 'solon' (or anything unknown) keeps today's line.
+ */
+export function getCallGreeting(language?: string | null, character?: string | null): string {
+    const code = isSupportedLanguage(language) ? language : DEFAULT_LANGUAGE;
+    if (
+        typeof character === 'string'
+        && character !== 'solon'
+        && Object.hasOwn(CHARACTER_GREETINGS_EN, character)
+        && code === DEFAULT_LANGUAGE
+    ) {
+        return CHARACTER_GREETINGS_EN[character];
+    }
+    return VOICE_STRINGS[code].greeting;
+}
