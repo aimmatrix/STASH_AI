@@ -537,9 +537,15 @@ export async function getCurrentOffering(): Promise<PurchasesOffering | null> {
   try {
     const offerings = await withTimeout(Purchases.getOfferings(), SYNC_NETWORK_TIMEOUT_MS, 'RC offerings');
     // This binary opts in; older versions can keep the global current offering.
-    // A platform without configured Lifetime products keeps its working catalog.
+    // Test for the Lifetime PACKAGE, not the offering's package count. The
+    // `lifetime` offering also carries monthly, which always resolves, so a
+    // count check made this branch unconditional: the current offering was
+    // never read, the annual plan (which lives only there) was never shown,
+    // and the RevenueCat paywall experiment that drives `current` was dead.
+    // Shipped that way in 2.2.5; fixed 2026-09-15.
+    // A platform with no purchasable Lifetime product keeps its working catalog.
     const lifetime = offerings.all?.lifetime;
-    const offering = lifetime?.availablePackages.length ? lifetime : offerings.current;
+    const offering = lifetime?.availablePackages.some(isLifetimePackage) ? lifetime : offerings.current;
     if (!offering) {
       if (__DEV__) console.warn('[RevenueCat] No current offering (handled):', JSON.stringify({
         all: Object.keys(offerings.all),
