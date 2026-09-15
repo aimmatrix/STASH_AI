@@ -1,0 +1,122 @@
+// lib/authRoute.ts
+//
+// Where the app should send someone, given who they are and where they are.
+//
+// This used to live as a nest of ifs inside useProtectedRoute, and that is
+// exactly where the worst bug of the 2.2.5 build hid: a user who had an
+// account but had never finished onboarding was force-replaced back to
+// /(auth)/onboarding on EVERY navigation. Tapping "Log in" on the onboarding
+// welcome screen replaced to /login, and the guard replaced straight back
+// inside the same tick — so the screen never appeared to change and the user
+// tapped, and tapped, and tapped. PostHog recorded 43 of those login→onboarding
+// round-trips; 55 real accounts are sitting in that state right now.
+//
+// The rule that matters: not finishing onboarding keeps you OUT OF THE APP. It
+// must never pin you to one screen. Every auth screen a person can deliberately
+// walk to is still outside the app, so standing there is allowed.
+//
+// A pure function because a redirect loop is not something to discover from a
+// bug report — every case here is enumerable in a test.
+
+/** Auth screens a not-yet-onboarded user is allowed to stand on. */
+const PRE_ONBOARDING_AUTH_ROUTES = new Set([
+    'onboarding',
+    'login',
+    'signup',
+    'verify-email',
+]);
+
+/**
+ * Routes that own their own session handling and navigation. The guard keeps
+ * its hands off them entirely.
+ *
+ * - reset-password / forgot-password establish a real recovery session, which
+ *   would otherwise trip the "signed in + in auth group -> /(tabs)" rule and
+ *   throw the user off before they can set a new password.
+ * - student-support only links out to advice pages, so it needs no session and
+ *   must not bounce a pre-sign-up student.
+ * - siri-action answers a pending native request before leaving, and gates
+ *   every action itself.
+ */
+const SELF_MANAGED_ROUTES = new Set(['student-support', 'siri-action']);
+const SELF_MANAGED_AUTH_ROUTES = new Set(['reset-password', 'forgot-password']);
+
+export type AnonLanding = '/(auth)/login' | '/(auth)/onboarding';
+
+export interface AuthRouteState {
+    /** expo-router segments for the current route. */
+    segments: readonly string[];
+    /** null when signed out. */
+    user: { isAnonymous: boolean } | null;
+    /** null while the profile is still loading. */
+    hasCompletedOnboarding: boolean | null;
+    /**
+     * Where a session-less launch lands, resolved from durable device history.
+     * null = still resolving, so don't guess.
+     */
+    anonLanding: AnonLanding | null;
+}
+
+/**
+ * The route to `replace` to, or null to leave the user where they are.
+ */
+export function decideAuthRoute({
+    segments,
+    user,
+    hasCompletedOnboarding,
+    anonLanding,
+}: AuthRouteState): string | null {
+    const group = segments[0];
+    const route = segments[1];
+
+    const inAuthGroup = group === '(auth)';
+    const inOnboarding = inAuthGroup && route === 'onboarding';
+
+    if (SELF_MANAGED_ROUTES.has(group)) return null;
+    if (inAuthGroup && SELF_MANAGED_AUTH_ROUTES.has(route)) return null;
+
+    // An anonymous session (created by the plan flow's statement scan) is NOT a
+    // logged-in user: it has no profile and must not reach the app.
+    const isAnonymous = user?.isAnonymous === true;
+
+    // Wait until the profile loads before routing a real account anywhere.
+    if (user && !isAnonymous && hasCompletedOnboarding === null) return null;
+
+    if (!user) {
+        if (inAuthGroup) return null;
+        // Fresh devices land on the question flow (signup sits at its end),
+        // known devices on login. Wait for the flag rather than guessing.
+        return anonLanding;
+    }
+
+    if (hasCompletedOnboarding === false || isAnonymous) {
+        // Free to move around the auth group they walked into; barred from the
+        // app itself. Note confirm-email is deliberately NOT in that set — it
+        // establishes the session and hands off to onboarding by design.
+        if (inAuthGroup && PRE_ONBOARDING_AUTH_ROUTES.has(route)) return null;
+        return '/(auth)/onboarding';
+    }
+
+    if (hasCompletedOnboarding === true) {
+        // Lost in the auth group with nothing left to do there. NEVER while
+        // standing on onboarding itself: the flow flips the flag with steps
+        // still to run, and this redirect used to race the celebration. Exit
+        // from onboarding is owned by its own onComplete.
+        if (inAuthGroup && !inOnboarding) return '/(tabs)';
+    }
+
+    return null;
+}
+
+/**
+ * Is the user already standing at `destination`? A `replace` to the route you
+ * are already on is invisible in the navigator but real to everything watching
+ * it — and a redirect that fires on every tap is how a screen comes to look
+ * frozen. Compared segment-wise so '/(tabs)' matches '/(tabs)/index'.
+ */
+export function isAlreadyAt(segments: readonly string[], destination: string): boolean {
+    const target = destination.split('/').filter(Boolean);
+    return target.every((segment, index) => segments[index] === segment);
+}
+
+export { PRE_ONBOARDING_AUTH_ROUTES };
