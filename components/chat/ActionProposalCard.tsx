@@ -1,3 +1,4 @@
+import { ShoppingProposalCard } from '../shopping/ShoppingProposalCard';
 /**
  * components/chat/ActionProposalCard.tsx
  *
@@ -81,7 +82,7 @@ type Status =
 /** Case/whitespace-insensitive exact match — "japan trip" must find "Japan Trip". */
 const normalizeName = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
 
-function ActionProposalCard({
+function MoneyActionProposalCard({
     proposal,
     userId,
     proposalRef,
@@ -89,7 +90,7 @@ function ActionProposalCard({
     goals,
     onCompleted,
     onDismiss,
-}: ActionProposalCardProps) {
+}: Omit<ActionProposalCardProps, 'proposal'> & { proposal: Exclude<ActionProposal, { kind: 'shopping_list' }> }) {
     const [status, setStatus] = useState<Status>({ state: 'idle' });
     const [dismissed, setDismissed] = useState(false);
     /**
@@ -388,6 +389,11 @@ const styles = StyleSheet.create({
     doneText: { color: C.mint, fontSize: 13, fontWeight: '600' },
     errorText: { color: C.danger, fontSize: 12, marginTop: 4 },
 });
+
+function ActionProposalCard(props: ActionProposalCardProps) {
+    if (props.proposal.kind === 'shopping_list') return <ShoppingProposalCard proposal={props.proposal} proposalRef={props.proposalRef} />;
+    return <MoneyActionProposalCard {...props} proposal={props.proposal} />;
+}
 
 export default ActionProposalCard;
 export { ActionProposalCard };

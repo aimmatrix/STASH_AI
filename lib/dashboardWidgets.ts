@@ -39,6 +39,7 @@ export type DashboardWidgetId =
   | 'getMoney'
   | 'creditCard'
   | 'reviewTransactions'
+  | 'shoppingLists'
   | 'topGoal'
   | 'solonFlags'
   | 'atlasCheckins'
@@ -220,6 +221,13 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
     title: 'Review transactions',
     description: 'Uncategorised or suspicious transactions that need your attention.',
     icon: Inbox,
+    defaultHidden: false,
+  },
+  {
+    id: 'shoppingLists',
+    title: 'Shopping lists',
+    description: 'Everyday needs, estimates and priorities with a budget of their own.',
+    icon: ListChecks,
     defaultHidden: false,
   },
   {

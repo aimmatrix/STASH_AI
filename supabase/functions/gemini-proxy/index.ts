@@ -1,3 +1,4 @@
+import { parseShoppingPlan, parseShoppingProposal, SHOPPING_MAX_ITEMS } from '../_shared/shoppingPlan.ts';
 // supabase/functions/gemini-proxy/index.ts
 // Supabase Edge Function — Deno Runtime
 // Single proxy for all Gemini AI calls. Keeps the API key server-side.
@@ -278,6 +279,7 @@ export function sanitizeActionProposal(raw: unknown): Record<string, unknown> | 
     const p = raw as Record<string, unknown>;
 
     switch (p.kind) {
+        case 'shopping_list': { const proposal = parseShoppingProposal(raw); return proposal ? { ...proposal } : null; }
         case 'log_transaction': {
             const amount = proposalAmount(p.amount);
             const description = proposalString(p.description);
@@ -1128,11 +1130,33 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
 
             // ── Atlas Unified Chat (structured JSON — used by chat tab) ──────
             case 'atlas_chat': {
-                const { contextJSON, currencySymbol, exchangeRateNote, persona: rawPersona, affordability: affordabilityEnabled, nearby: rawNearby, nearby_supported: nearbySupported, nearby_enabled: nearbyEnabled, currency_code: rawAtlasCurrencyCode, halal_only: rawAtlasHalalOnly, roast_mode: rawRoastMode, roast_level: rawRoastLevel } = payload;
+                const { contextJSON: rawContextJSON, currencySymbol, exchangeRateNote, persona: rawPersona, affordability: affordabilityEnabled, nearby: rawNearby, nearby_supported: nearbySupported, nearby_enabled: nearbyEnabled, currency_code: rawAtlasCurrencyCode, halal_only: rawAtlasHalalOnly, roast_mode: rawRoastMode, roast_level: rawRoastLevel } = payload;
                 const history = Array.isArray(payload.history) ? payload.history : [];
                 const userMessage = typeof payload.userMessage === 'string' ? payload.userMessage : '';
                 const persona = rawPersona === 'solon' ? 'solon' : 'atlas';
                 atlasPersona = persona;
+                let contextJSON = rawContextJSON;
+                // Read a fresh, owner-scoped list each turn. Large shopping lists
+                // travel as context, not an 8,000-character user-message seed.
+                // A list that has since been archived or removed must not fail the
+                // turn: the id rides every later message in that thread, so a hard
+                // error here would brick the whole conversation. Degrade instead.
+                if (persona === 'atlas' && payload.shopping_list_id != null) {
+                    const listId = payload.shopping_list_id;
+                    if (typeof listId !== 'string' || !/^[0-9a-f-]{36}$/i.test(listId)) return json({ error: 'Invalid shopping list.' }, 400);
+                    const { data: list, error: listError } = await authContext.serviceClient.from('shopping_lists')
+                        .select('id, plan, revision, archived').eq('id', listId).eq('user_id', authContext.user.id).maybeSingle();
+                    const plan = !listError && list ? parseShoppingPlan(list.plan) : null;
+                    let base: Record<string, unknown> = {};
+                    try { const parsed = typeof rawContextJSON === 'string' ? JSON.parse(rawContextJSON) : rawContextJSON;
+                        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) base = parsed;
+                    } catch { /* existing context may be unavailable */ }
+                    const shopping = plan && list && !list.archived
+                        ? { ...plan, list_id: list.id, revision: list.revision,
+                            pending_item_capacity: SHOPPING_MAX_ITEMS - plan.items.filter((i) => i.purchased).length }
+                        : { unavailable: true, note: 'The shopping list this chat was opened from has been archived or removed. Do not propose a revision to it; offer a new list instead.' };
+                    contextJSON = JSON.stringify({ ...base, shopping_list: shopping });
+                }
                 // Symbol for prompt examples, ISO code for the find_nearby_food
                 // destination conversion. Old clients send neither and now
                 // inherit the PROFILE currency rather than a hardcoded '£'.
@@ -1383,7 +1407,10 @@ If the user describes a problem with a company/charge they want to dispute or co
                     : 'ACTIONS: You cannot change anything in the app yourself, and you must NEVER say "I\'ve created", "I\'ve added", "I\'ve set up" or "done". Set action_proposal to null.';
                 const actionProposalSchemaBlock = `,
   "action_proposal": null | {
-    "kind": "log_transaction" | "create_pot" | "create_goal" | "update_budget" | "contribute_to_goal",
+    "kind": "log_transaction" | "create_pot" | "create_goal" | "update_budget" | "contribute_to_goal" | "shopping_list",
+    "list_id": "existing list UUID from user context" | null,
+    "revision": 1 | null,
+    "plan": {"name":"School essentials","store":"","currency_code":"GBP","budget":200,"buffer_percent":10,"items":[{"id":"item-1","name":"Notebooks","category":"School","quantity":2,"estimated_unit_price":3,"priority":"essential"}]},
     "amount": 12.50,
     "type": "income" | "expense",
     "description": "Lunch",

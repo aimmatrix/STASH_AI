@@ -1,3 +1,4 @@
+import { parseShoppingProposal, type ShoppingProposal } from '../../supabase/functions/_shared/shoppingPlan';
 import { parseSolonVerdict, type SolonVerdictSignal } from '../solon/verdictSignal';
 
 /**
@@ -11,6 +12,7 @@ import { parseSolonVerdict, type SolonVerdictSignal } from '../solon/verdictSign
  * write paths.
  */
 export type ActionProposal =
+    | ShoppingProposal
     | { kind: 'update_budget'; monthly_budget: number }
     | { kind: 'create_goal'; name: string; target_amount: number; target_date: string | null }
     | {
@@ -83,6 +85,7 @@ export function parseActionProposal(raw: unknown): ActionProposal | null {
     if (!raw || typeof raw !== 'object') return null;
     const p = raw as Record<string, unknown>;
     switch (p.kind) {
+        case 'shopping_list': return parseShoppingProposal(raw);
         case 'log_transaction': {
             const amount = asPositiveNumber(p.amount);
             const description = asNonEmptyString(p.description);

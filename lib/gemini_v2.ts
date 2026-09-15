@@ -1085,6 +1085,7 @@ export const getAtlasResponse = async (
     // the Atlas daily cap, so a multi-turn call doesn't burn the 5/day quota.
     opts?: {
         voiceCall?: boolean;
+        shoppingListId?: string;
         // Atlas Nearby — device coords for this turn. Only ever sent to the
         // server when persona === 'atlas' and !voiceCall (see below); a
         // caller passing this for solon/voice is a no-op by design, not an
@@ -1629,6 +1630,7 @@ export const getAtlasResponse = async (
         const { result: raw, data: atlasChatData } = await invokeGeminiProxyRaw('atlas_chat', {
             history,
             contextJSON,
+            ...(isAtlasTextTurn && opts?.shoppingListId ? { shopping_list_id: opts.shoppingListId } : {}),
             userMessage,
             currencySymbol: cs,
             exchangeRateNote, // null when not a currency query

@@ -38,6 +38,7 @@
     "audit": "insights",
     "subscriptions": "bills",
     "split_bill": "social",
+    "shopping_lists": "core",
     "friends_challenges": "social",
     "family": "social",
     "referral": "growth",
@@ -574,6 +575,14 @@
     [
       "/solon-",
       "solon_voice"
+    ],
+    [
+      "/shopping-lists",
+      "shopping_lists"
+    ],
+    [
+      "/shopping-lists/[id]",
+      "shopping_lists"
     ],
     [
       "/split-bill",

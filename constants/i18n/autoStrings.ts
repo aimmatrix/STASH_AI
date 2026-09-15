@@ -33,6 +33,7 @@ import { CHECKIN_TRANSLATIONS } from './checkinStrings';
 import { FAMILY_TRANSLATIONS } from './familyStrings';
 import { STATEMENT_TRANSLATIONS } from './statementStrings';
 import { SPLIT_BILL_TRANSLATIONS } from './splitBillStrings';
+import { SHOPPING_TRANSLATIONS } from './shoppingStrings';
 import { WALLET_NAME_TRANSLATIONS } from './walletNameStrings';
 import { HERO_TRANSLATIONS } from './heroStrings';
 import { SOLON_METHOD_TRANSLATIONS } from './solonMethodStrings';
@@ -107,6 +108,11 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // SplitBillCard.tsx) — own module, same reason as the four above.
     const splitBill = SPLIT_BILL_TRANSLATIONS[code];
     if (splitBill) Object.assign(table, splitBill);
+
+    // 9b. Shopping lists copy (app/shopping-lists/*, components/shopping/*,
+    // components/ShoppingListsCard.tsx) — own module, same reason as above.
+    const shopping = SHOPPING_TRANSLATIONS[code];
+    if (shopping) Object.assign(table, shopping);
 
     // 10. Solon contact-method sheet + Profile row copy (components/
     // SolonMethodSheet.tsx) — own module, same reason as the five above.

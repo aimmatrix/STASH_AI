@@ -6,7 +6,7 @@ import BottomSheet from '@gorhom/bottom-sheet';
 import { useFocusEffect } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
-import { ArrowRight, ArrowUp, Check, ChevronDown, ChevronLeft, Flame, Lock, MapPin, Menu, Phone, Plus, RefreshCw, ScanLine, Share2, Sparkles, Target, X } from 'lucide-react-native';
+import { ArrowRight, ArrowUp, Check, ChevronDown, ChevronLeft, Flame, Lock, MapPin, Menu, Phone, Plus, RefreshCw, ScanLine, Share2, ShoppingBasket, Sparkles, Target, X } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -588,6 +588,7 @@ export default function Chat() {
     const params = useLocalSearchParams<{
         id?: string;
         ask?: string;
+        shoppingList?: string;
         findMoney?: string;
         roast?: string;
         /**
@@ -608,6 +609,8 @@ export default function Chat() {
          */
         checkin?: string;
     }>();
+    const shoppingListRef = useRef(params.shoppingList);
+    shoppingListRef.current = params.shoppingList;
     const persona: Persona = useMemo(() => resolvePersona(params.id), [params.id]);
     const personaMeta = PERSONA_META[persona];
     const insets = useSafeAreaInsets();
@@ -2082,11 +2085,15 @@ export default function Chat() {
     }, [createNewConversation, endCheckinInterview]);
 
     const startNewChat = useCallback(async () => {
+        shoppingListRef.current = undefined;
+        router.setParams({ shoppingList: undefined });
         await startNewChatInternal();
     }, [startNewChatInternal]);
 
     // Select a conversation
     const selectConversation = useCallback((conversationId: string) => {
+        shoppingListRef.current = undefined;
+        router.setParams({ shoppingList: undefined });
         // Explicit user pick (drawer) — never auto-override with a fresh chat,
         // even if the picked conversation is old.
         explicitConversationRef.current = true;
@@ -2306,6 +2313,7 @@ export default function Chat() {
                     userMessage,
                     persona,
                     {
+                        shoppingListId: persona === 'atlas' ? shoppingListRef.current : undefined,
                         nearby: nearbyForSend,
                         nearbyEnabled: nearbyEnabledRef.current,
                         halalOnly: halalOnlyRef.current,
@@ -4407,6 +4415,8 @@ export default function Chat() {
                     ) : null}
                 </View>
                 <View style={[styles.headerSide, styles.headerSideRight]}>
+                    {persona === 'atlas' && <Pressable onPress={() => router.push('/shopping-lists' as never)} style={styles.headerButton}
+                        accessibilityRole="button" accessibilityLabel="Open shopping lists"><ShoppingBasket size={20} color={textTok.primary} /></Pressable>}
                     {persona === 'solon' && (
                         <Pressable
                             onPress={startSolonCall}

@@ -1,3 +1,4 @@
+import { ShoppingListsCard } from '../../components/ShoppingListsCard';
 import { restoreLoggingReminder } from '../../lib/loggingReminder';
 import { isGoalPastDue } from '../../lib/goalDeadlines';
 import type { RunwayState } from '../../lib/runway';
@@ -2682,6 +2683,9 @@ export default function DashboardScreen() {
             onPress={handleReviewTransactionsPress}
           />
         );
+
+      case 'shoppingLists':
+        return user ? <ShoppingListsCard /> : null;
 
       case 'topGoal':
         return topGoal && topGoal.percentage < 100 ? (

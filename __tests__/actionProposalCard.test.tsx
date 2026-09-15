@@ -1,3 +1,4 @@
+jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
 /**
  * ActionProposalCard — the card Atlas's proposed action renders as, and the
  * only place a model-suggested money action actually gets written.
