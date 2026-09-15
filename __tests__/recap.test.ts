@@ -1,0 +1,62 @@
+import fs from 'fs';
+import path from 'path';
+import { SOLON_CHARACTER_ORDER } from '../lib/solonCharacter';
+import {
+    SOLON_CHARACTER_IDS, SOLON_CHARACTER_SELF_NAME, normalizeSolonCharacter,
+    solonCharacterBlock, solonCharacterTail, RECAP_REPETITION_RULE,
+} from '../supabase/functions/_shared/solonCharacters';
+import { CHARACTER_TTS } from '../supabase/functions/_shared/characterVoices';
+
+it('keeps client, server, persistence constraint and voice choices in sync', () => {
+    expect(SOLON_CHARACTER_ORDER).toEqual(SOLON_CHARACTER_IDS);
+    expect(normalizeSolonCharacter('recap')).toBe('recap');
+    // The rename migration is the one that now defines the allowed set.
+    const migration = fs.readFileSync(path.join(process.cwd(), 'supabase/migrations/20260915190000_solon_character_hype_man_to_recap.sql'), 'utf8');
+    for (const id of SOLON_CHARACTER_IDS) {
+        expect(migration).toContain(`'${id}'`);
+        if (id !== 'solon') expect(CHARACTER_TTS[id].voiceId).toMatch(/^[A-Za-z0-9]{20}$/);
+    }
+    const voices = Object.values(CHARACTER_TTS).map(v => v.voiceId);
+    expect(new Set(voices).size).toBe(voices.length);
+});
+
+it('drops the retired hype_man id everywhere it would silently linger', () => {
+    expect(normalizeSolonCharacter('hype_man')).toBe('solon');
+    expect(SOLON_CHARACTER_IDS).not.toContain('hype_man');
+    expect(CHARACTER_TTS.hype_man).toBeUndefined();
+    const migration = fs.readFileSync(path.join(process.cwd(), 'supabase/migrations/20260915190000_solon_character_hype_man_to_recap.sql'), 'utf8');
+    // Existing rows must move before the constraint that would reject them.
+    // Comments mention both statements, so compare the SQL with them stripped.
+    const sql = migration.split('\n').filter((l) => !l.trim().startsWith('--')).join('\n');
+    expect(sql.indexOf('UPDATE public.profiles')).toBeLessThan(sql.indexOf('ADD CONSTRAINT'));
+});
+
+it('keeps every character inside the speed range ElevenLabs accepts', () => {
+    // Outside 0.7-1.2 the API rejects the request and the voice silently falls
+    // back to the robotic default — the exact failure this feature exists to fix.
+    for (const v of Object.values(CHARACTER_TTS)) {
+        const speed = v.settings.speed ?? 1;
+        expect(speed).toBeGreaterThanOrEqual(0.7);
+        expect(speed).toBeLessThanOrEqual(1.2);
+    }
+    expect(CHARACTER_TTS.recap.settings.speed).toBe(1.14);
+});
+
+it.each(['solon', 'solon_call', 'roast'] as const)('keeps Recap’s intentional repetition and honest verdict on %s', surface => {
+    const prompt = solonCharacterBlock('recap', surface);
+    expect(SOLON_CHARACTER_SELF_NAME.recap).toBe('Recap');
+    expect(prompt).toContain('You call yourself "Recap"');
+    expect(prompt).toContain('at least twice in different wording');
+    expect(prompt).toContain('keep verdict null');
+    expect(prompt).toContain('TRUTH FIRST');
+    expect(prompt).toContain('HARDSHIP OVERRIDES THE ACT');
+    expect(prompt.endsWith(RECAP_REPETITION_RULE)).toBe(true);
+    expect(solonCharacterBlock('wise_shifu', surface)).not.toContain('RECAP EXCEPTION');
+});
+
+it.each(['gentle', 'balanced', 'direct'] as const)('preserves Recap’s warm recap after the %s intensity override', level => {
+    const tail = solonCharacterTail('recap', level);
+    expect(tail.endsWith(RECAP_REPETITION_RULE)).toBe(true);
+    expect(tail).toContain('never scolding, mockery or shaming');
+    expect(tail).toContain('Keep jokes and analogy subjects fresh across turns');
+});

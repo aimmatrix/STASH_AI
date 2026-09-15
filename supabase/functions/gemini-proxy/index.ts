@@ -42,7 +42,7 @@ import { languageDirective, makeProfileLanguageGetter } from '../_shared/languag
 import { withTimeout } from '../_shared/withTimeout.ts';
 import { regionAdviceFor } from '../_shared/regionAdvice.ts';
 import { ACTION_PROPOSAL_RULE, personaCore, personaIdentity } from '../_shared/personaCore.ts';
-import { HYPE_MAN_RECAP_RULE, characterIntensityBlock, normalizeSolonCharacter, solonCharacterBlock, solonCharacterTail, type SolonCharacter } from '../_shared/solonCharacters.ts';
+import { RECAP_REPETITION_RULE, characterIntensityBlock, normalizeSolonCharacter, solonCharacterBlock, solonCharacterTail, type SolonCharacter } from '../_shared/solonCharacters.ts';
 import { resolveGroundedLinks } from '../_shared/grounding.ts';
 
 // The vision actions legitimately carry up to six base64 images, so the HTTP
@@ -1454,7 +1454,7 @@ SHOPPING PRICE LEARNING: shopping_list.community_price_estimates contains anonym
                     : solonCharacterTail(solonCharacter, coachIntensity);
                 const roastCharacterBlock = roastMode
                     ? solonCharacterBlock(solonCharacter, 'roast') + characterIntensityBlock(coachIntensity)
-                        + (solonCharacter === 'hype_man' ? HYPE_MAN_RECAP_RULE : '')
+                        + (solonCharacter === 'recap' ? RECAP_REPETITION_RULE : '')
                     : '';
 
                 const atlasSystemPrompt = `${personaIdentity('atlas')}

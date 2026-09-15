@@ -40,7 +40,7 @@ describe('lib/solonCharacter', () => {
         expect(normalizeSolonCharacter(undefined)).toBe(DEFAULT_SOLON_CHARACTER);
         expect(normalizeSolonCharacter('AFRICAN_MUM')).toBe('solon');
         expect(normalizeSolonCharacter('posh_banker')).toBe('posh_banker');
-        expect(SOLON_CHARACTER_ORDER).toEqual(['solon', 'african_mum', 'desi_aunty', 'posh_banker', 'gen_z_bestie', 'wise_shifu', 'hype_man']);
+        expect(SOLON_CHARACTER_ORDER).toEqual(['solon', 'african_mum', 'desi_aunty', 'posh_banker', 'gen_z_bestie', 'wise_shifu', 'recap']);
         for (const id of SOLON_CHARACTER_ORDER) expect(isSolonCharacter(id)).toBe(true);
     });
 
@@ -59,13 +59,13 @@ describe('lib/solonCharacter', () => {
 describe('setSolonCharacter', () => {
     it('writes the column, resolves after the write, and tracks the source', async () => {
         mockUpdateEq.mockResolvedValueOnce({ error: null });
-        const ok = await setSolonCharacter('u1', 'hype_man', 'roast');
+        const ok = await setSolonCharacter('u1', 'recap', 'roast');
         expect(ok).toBe(true);
         expect(mockFrom).toHaveBeenCalledWith('profiles');
-        expect(mockUpdate).toHaveBeenCalledWith({ solon_character: 'hype_man' });
+        expect(mockUpdate).toHaveBeenCalledWith({ solon_character: 'recap' });
         expect(mockUpdateEq).toHaveBeenCalledWith('id', 'u1');
-        expect(currentSolonCharacter()).toBe('hype_man');
-        expect(Analytics.solonCharacterSet).toHaveBeenCalledWith({ character: 'hype_man', source: 'roast' });
+        expect(currentSolonCharacter()).toBe('recap');
+        expect(Analytics.solonCharacterSet).toHaveBeenCalledWith({ character: 'recap', source: 'roast' });
     });
 
     it('rolls back to the previous value when the write fails and never throws', async () => {

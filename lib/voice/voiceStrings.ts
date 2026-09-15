@@ -98,7 +98,7 @@ const CHARACTER_GREETINGS_EN: Record<string, string> = {
     posh_banker: 'Your banker is listening. What is the proposal?',
     gen_z_bestie: "Bestie's here. Okay, what are we buying?",
     wise_shifu: 'Shifu is listening. What are you thinking of buying?',
-    hype_man: 'Recap is here! Alright, let’s go — what are we buying, and how much?',
+    recap: 'Recap is here! Alright, let’s go — what are we buying, and how much?',
 };
 
 /**

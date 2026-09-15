@@ -18,10 +18,13 @@ import { SOLON_CHARACTER_IDS, type SolonCharacter } from './solonCharacters.ts';
 //   gen_z_bestie  Isabel          bnvLFzNEmofvmK6cPQtJ
 //   wise_shifu    Wenchang        NxUQ5SgevJvRsX9HsM0O
 //   wise_shifu    Haoran          pU9NaAwkoR3v0Mrg3uKz
+//   recap         Liam            TX3LPaxmHKxFdv7VOQHJ  (energetic, american)
+//   recap         Charlie         IKne3meq5aSn9XLyUdCD  (australian, "hyped")
+//   recap         Adam            pNInz6obpgDQGcFmaJgB  (bright, cuts through)
 // Clips + latency table: docs/verification/2026-09-14-character-voices/.
 //
 // Settings are per character, because the pace is part of the joke and they do
-// not share one. Two rules hold across all five:
+// not share one. Two rules hold across all six:
 //   - LOW stability (0.30-0.38). High stability reads flat and synthetic, which
 //     is the robot problem the ElevenLabs switch exists to fix. Low stability
 //     lets the read vary like a person's does.
@@ -50,23 +53,27 @@ const AUNTY: Tuning = { stability: 0.35, similarity_boost: 0.80, style: 0.62, us
 // Deadpan is his whole joke, so he gets the smallest nudge — expressive from
 // the low stability, never hurried. Rushing him kills the timing.
 const BANKER: Tuning = { stability: 0.38, similarity_boost: 0.80, style: 0.60, use_speaker_boost: true, speed: 1.04 };
-// The fastest of the five by design: chaotic, over-caffeinated, gasping.
+// The fastest of the six by design: chaotic, over-caffeinated, gasping.
 const BESTIE: Tuning = { stability: 0.30, similarity_boost: 0.78, style: 0.65, use_speaker_boost: true, speed: 1.18 };
 // A deep voice drags at 1.0; 1.12 keeps the elder animated rather than
 // ceremonial. Alternate, more unhinged: stability 0.25 / style 0.70 / speed 1.15
 // (clips in docs/verification/2026-09-15-shifu-lively).
 const SHIFU: Tuning = { stability: 0.35, similarity_boost: 0.80, style: 0.60, use_speaker_boost: true, speed: 1.12 };
 
-// Blackwood is an existing account-library voice (see audition list above).
-// This is an original delivery using that stock voice, not a performer clone.
-const HYPE_MAN: Tuning = { stability: 0.30, similarity_boost: 0.78, style: 0.65, use_speaker_boost: true, speed: 1.16 };
+// Harry is animated and charges at a line, so he carries the hype himself and
+// does NOT need the pace pushed with him — 1.20 ran the numbers together, and
+// the recap only lands if the figures are clear. 1.14 keeps him energetic while
+// leaving the repeated amounts intelligible. Was Blackwood (the posh_banker
+// alternate), a calm aristocratic drawl that took twice the audio for one line.
+// Clips: docs/verification/2026-09-15-recap-voice/.
+const RECAP: Tuning = { stability: 0.30, similarity_boost: 0.78, style: 0.65, use_speaker_boost: true, speed: 1.14 };
 
 export const CHARACTER_TTS: Record<string, CharacterTts> = {
   african_mum: { provider: 'eleven', voiceId: 'reGkImJki7uJOve2F4A0', settings: MUM },
   desi_aunty: { provider: 'eleven', voiceId: 'gM97WcXnv5iYPHhVZJN8', settings: AUNTY },
   posh_banker: { provider: 'eleven', voiceId: 'y0SYydk17lMbUIUvSf3N', settings: BANKER },
   gen_z_bestie: { provider: 'eleven', voiceId: '45Ax8wdajmGTaLOJAJwK', settings: BESTIE },
-  hype_man: { provider: 'eleven', voiceId: 'agL69Vji082CshT65Tcy', settings: HYPE_MAN },
+  recap: { provider: 'eleven', voiceId: 'SOYHLrjzK2X1ezoPC6cr', settings: RECAP },
   wise_shifu: { provider: 'eleven', voiceId: 'NIkIuJZ8oQMuKZqwKtnm', settings: SHIFU },
 };
 

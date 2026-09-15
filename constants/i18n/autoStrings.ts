@@ -37,7 +37,7 @@ import { SHOPPING_TRANSLATIONS } from './shoppingStrings';
 import { WALLET_NAME_TRANSLATIONS } from './walletNameStrings';
 import { HERO_TRANSLATIONS } from './heroStrings';
 import { SOLON_METHOD_TRANSLATIONS } from './solonMethodStrings';
-import { HYPE_MAN_TRANSLATIONS } from './hypeManStrings';
+import { RECAP_TRANSLATIONS } from './recapStrings';
 import { FEEDBACK_TRANSLATIONS } from './feedbackStrings';
 import { RETENTION_TRANSLATIONS } from './retentionStrings';
 import { GAPFILL_TRANSLATIONS } from './gapfillStrings';
@@ -119,8 +119,8 @@ function buildLanguageTable(code: LanguageCode): Record<string, string> {
     // SolonMethodSheet.tsx) — own module, same reason as the five above.
     const solonMethod = SOLON_METHOD_TRANSLATIONS[code];
     if (solonMethod) Object.assign(table, solonMethod);
-    const hypeMan = HYPE_MAN_TRANSLATIONS[code];
-    if (hypeMan) Object.assign(table, hypeMan);
+    const recap = RECAP_TRANSLATIONS[code];
+    if (recap) Object.assign(table, recap);
 
     // 11. "Name your bank" sheet copy (components/BankNameSheet.tsx) — own
     // module, same reason as the modules above.

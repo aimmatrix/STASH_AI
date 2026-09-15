@@ -19,8 +19,11 @@ const NON_ENGLISH = SUPPORTED_LANGUAGE_CODES.filter((c) => c !== 'en');
 // e.g. "Meet Solon" / "Solon speaks your language" elsewhere in
 // supplementalStrings.ts). Arabic is the one locale that renders it
 // phonetically ("سولون"), so it does NOT need this exception.
+// "Recap" is likewise a character NAME (and his spoken self-name), so the
+// Latin-script locales keep it; Arabic renders it phonetically ("ريكاب").
 const ALLOWED_SAME_AS_SOURCE: Record<string, readonly string[]> = {
     Solon: ['de', 'fr', 'es', 'it', 'nl', 'tr'],
+    Recap: ['de', 'fr', 'es', 'it', 'nl', 'tr'],
 };
 
 describe.each(NON_ENGLISH)('Solon character copy is translated in %s', (lang) => {
