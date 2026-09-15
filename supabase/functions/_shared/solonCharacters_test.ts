@@ -44,6 +44,9 @@ Deno.test('every character on every surface carries the truth-first and hardship
             assert.ok(b.includes('TRUTH FIRST'), `${character}/${surface} lacks TRUTH FIRST`);
             assert.ok(b.includes('HARDSHIP OVERRIDES THE ACT'), `${character}/${surface} lacks hardship override`);
             assert.ok(b.includes('No accent spelling'), `${character}/${surface} lacks the no-accent rule`);
+            // The voices are TTS: an even narrated cadence is what made the
+            // first pass sound synthetic, so every character is told to vary.
+            assert.ok(b.includes('SOUND LIKE A PERSON TALKING'), `${character}/${surface} lacks the liveliness rule`);
             assert.ok(b.includes('Never name the character'), `${character}/${surface} may break the fourth wall`);
             assert.ok(b.includes('delivery only; safety, hardship'), `${character}/${surface} lacks the precedence header`);
             for (const re of BANNED_PHONETIC) {

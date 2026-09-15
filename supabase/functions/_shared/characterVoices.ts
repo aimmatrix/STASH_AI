@@ -20,9 +20,14 @@ import { SOLON_CHARACTER_IDS, type SolonCharacter } from './solonCharacters.ts';
 //   wise_shifu    Haoran          pU9NaAwkoR3v0Mrg3uKz
 // Clips + latency table: docs/verification/2026-09-14-character-voices/.
 //
-// stability 0.40 keeps the delivery expressive rather than flat (higher reads
-// monotone, which is exactly the robot problem); style 0.55 leans into the
-// character without the artefacts that creep in above ~0.7.
+// Settings are per character, because the pace is part of the joke and they do
+// not share one. Two rules hold across all five:
+//   - LOW stability (0.30-0.38). High stability reads flat and synthetic, which
+//     is the robot problem the ElevenLabs switch exists to fix. Low stability
+//     lets the read vary like a person's does.
+//   - style 0.60-0.65 keeps the character without the artefacts above ~0.7.
+// `speed` is then tuned per character: the chaotic one runs fast, the deadpan
+// one needs room, and a deep voice drags without a nudge.
 export type CharacterTts = {
   provider: 'eleven';
   voiceId: string;
@@ -35,25 +40,29 @@ export type CharacterTts = {
     speed?: number;
   };
 };
-export const CHARACTER_SETTINGS = { stability: 0.40, similarity_boost: 0.80, style: 0.55, use_speaker_boost: true };
-export // The Shifu is the liveliest of the five, not the most solemn: a slow, high-
-// stability read made him sound like a ceremonial statue. Low stability keeps
-// the delivery animated, high style keeps the character, and speed 1.12 stops
-// a deep voice from dragging. Alternate, more unhinged still: stability 0.25 /
-// style 0.70 / speed 1.15 (clips in docs/verification/2026-09-15-shifu-lively).
-const SHIFU_SETTINGS = {
-  stability: 0.35,
-  similarity_boost: 0.80,
-  style: 0.60,
-  use_speaker_boost: true,
-  speed: 1.12,
-};
+
+type Tuning = CharacterTts['settings'];
+
+// Dramatic, but a mother telling you off lands on the pauses ("Eleven!").
+const MUM: Tuning = { stability: 0.35, similarity_boost: 0.80, style: 0.60, use_speaker_boost: true, speed: 1.10 };
+// Brisk, gossipy, barely draws breath between the number and the comparison.
+const AUNTY: Tuning = { stability: 0.35, similarity_boost: 0.80, style: 0.62, use_speaker_boost: true, speed: 1.12 };
+// Deadpan is his whole joke, so he gets the smallest nudge — expressive from
+// the low stability, never hurried. Rushing him kills the timing.
+const BANKER: Tuning = { stability: 0.38, similarity_boost: 0.80, style: 0.60, use_speaker_boost: true, speed: 1.04 };
+// The fastest of the five by design: chaotic, over-caffeinated, gasping.
+const BESTIE: Tuning = { stability: 0.30, similarity_boost: 0.78, style: 0.65, use_speaker_boost: true, speed: 1.18 };
+// A deep voice drags at 1.0; 1.12 keeps the elder animated rather than
+// ceremonial. Alternate, more unhinged: stability 0.25 / style 0.70 / speed 1.15
+// (clips in docs/verification/2026-09-15-shifu-lively).
+const SHIFU: Tuning = { stability: 0.35, similarity_boost: 0.80, style: 0.60, use_speaker_boost: true, speed: 1.12 };
+
 export const CHARACTER_TTS: Record<string, CharacterTts> = {
-  african_mum: { provider: 'eleven', voiceId: 'reGkImJki7uJOve2F4A0', settings: CHARACTER_SETTINGS },
-  desi_aunty: { provider: 'eleven', voiceId: 'gM97WcXnv5iYPHhVZJN8', settings: CHARACTER_SETTINGS },
-  posh_banker: { provider: 'eleven', voiceId: 'y0SYydk17lMbUIUvSf3N', settings: CHARACTER_SETTINGS },
-  gen_z_bestie: { provider: 'eleven', voiceId: '45Ax8wdajmGTaLOJAJwK', settings: CHARACTER_SETTINGS },
-  wise_shifu: { provider: 'eleven', voiceId: 'NIkIuJZ8oQMuKZqwKtnm', settings: SHIFU_SETTINGS },
+  african_mum: { provider: 'eleven', voiceId: 'reGkImJki7uJOve2F4A0', settings: MUM },
+  desi_aunty: { provider: 'eleven', voiceId: 'gM97WcXnv5iYPHhVZJN8', settings: AUNTY },
+  posh_banker: { provider: 'eleven', voiceId: 'y0SYydk17lMbUIUvSf3N', settings: BANKER },
+  gen_z_bestie: { provider: 'eleven', voiceId: '45Ax8wdajmGTaLOJAJwK', settings: BESTIE },
+  wise_shifu: { provider: 'eleven', voiceId: 'NIkIuJZ8oQMuKZqwKtnm', settings: SHIFU },
 };
 
 // Model by surface, not by character. A live call's first chunk is on the
