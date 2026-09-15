@@ -8,7 +8,8 @@
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { ArrowDown, ArrowLeft, ArrowUp, CalendarCheck, CalendarDays, Check, ChevronRight, LifeBuoy, Plus } from 'lucide-react-native';
 import React, { useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { OverlayKeyboardAvoidingView, ScreenOverlay } from '../components/ScreenOverlay';
 import { Stack, useFocusEffect, useRouter, type Href } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Text } from '../components/Text';
@@ -169,16 +170,17 @@ export default function MoneyPlanScreen() {
     );
 
     const sheet = (visible: boolean, onClose: () => void, children: React.ReactNode) => (
-        <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+        // In-tree overlay, not a native Modal — see components/ScreenOverlay.tsx (freeze class).
+        <ScreenOverlay visible={visible} animationType="fade" onRequestClose={onClose}>
             <Pressable style={styles.overlay} onPress={onClose}>
-                <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.kav}>
+                <OverlayKeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.kav}>
                     <Pressable style={styles.sheet} onPress={() => { }}>
                         <View style={styles.grabber} />
                         {children}
                     </Pressable>
-                </KeyboardAvoidingView>
+                </OverlayKeyboardAvoidingView>
             </Pressable>
-        </Modal>
+        </ScreenOverlay>
     );
 
     return <SafeAreaView style={styles.page} edges={['top', 'bottom']}>

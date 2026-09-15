@@ -13,14 +13,13 @@ import {
     ActivityIndicator,
     Alert,
     Image,
-    KeyboardAvoidingView,
-    Modal,
     Platform,
     ScrollView,
     StyleSheet,
     View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { OverlayKeyboardAvoidingView, ScreenOverlay } from '../../../components/ScreenOverlay';
 import { Pressable } from '../../../components/Pressable';
 import { Text } from '../../../components/Text';
 import { TextInput } from '../../../components/TextInput';
@@ -629,10 +628,11 @@ export default function ChoreDetailScreen() {
                 <View style={styles.footerSpacer} />
             </ScrollView>
 
+            {/* In-tree overlays, not native Modals — see components/ScreenOverlay.tsx (freeze class). */}
             {/* Decline reason */}
-            <Modal visible={declineVisible} animationType="slide" transparent statusBarTranslucent onRequestClose={() => setDeclineVisible(false)}>
+            <ScreenOverlay visible={declineVisible} animationType="slide" onRequestClose={() => setDeclineVisible(false)}>
                 <Pressable style={() => styles.backdrop} onPress={() => setDeclineVisible(false)} />
-                <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.sheet}>
+                <OverlayKeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.sheet}>
                     <View style={styles.handle} />
                     <View style={styles.sheetContent}>
                         <Text style={styles.sheetTitle}>Decline this</Text>
@@ -657,13 +657,13 @@ export default function ChoreDetailScreen() {
                             {declining ? <ActivityIndicator size="small" color="#000000" /> : <Text style={styles.submitBtnText}>Decline</Text>}
                         </Pressable>
                     </View>
-                </KeyboardAvoidingView>
-            </Modal>
+                </OverlayKeyboardAvoidingView>
+            </ScreenOverlay>
 
             {/* Set a chore */}
-            <Modal visible={setTaskVisible} animationType="slide" transparent statusBarTranslucent onRequestClose={() => setSetTaskVisible(false)}>
+            <ScreenOverlay visible={setTaskVisible} animationType="slide" onRequestClose={() => setSetTaskVisible(false)}>
                 <Pressable style={() => styles.backdrop} onPress={() => setSetTaskVisible(false)} />
-                <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.sheet}>
+                <OverlayKeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.sheet}>
                     <View style={styles.handle} />
                     <View style={styles.sheetContent}>
                         <Text style={styles.sheetTitle}>Set a chore</Text>
@@ -700,8 +700,8 @@ export default function ChoreDetailScreen() {
                             {settingTask ? <ActivityIndicator size="small" color="#000000" /> : <Text style={styles.submitBtnText}>Save</Text>}
                         </Pressable>
                     </View>
-                </KeyboardAvoidingView>
-            </Modal>
+                </OverlayKeyboardAvoidingView>
+            </ScreenOverlay>
 
             {cameraElement}
         </SafeAreaView>

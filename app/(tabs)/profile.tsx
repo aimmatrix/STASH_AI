@@ -12,7 +12,8 @@ import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
 import { Check, ChevronRight } from 'lucide-react-native';
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Alert, DeviceEventEmitter, FlatList, InteractionManager, Linking, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Alert, DeviceEventEmitter, FlatList, InteractionManager, Linking, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { ScreenOverlay } from '../../components/ScreenOverlay';
 import { useFocusEffect } from '@react-navigation/native';
 import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
@@ -867,104 +868,106 @@ export default function Profile() {
 
                 <ProPaywallModal visible={proPaywallVisible} onClose={() => setProPaywallVisible(false)} />
 
-                {/* Region — picks the country's currency too; saves on selection */}
-                <Modal visible={regionModalVisible} transparent animationType="fade" onRequestClose={() => setRegionModalVisible(false)}>
-                    <Pressable style={styles.modalOverlay} onPress={() => setRegionModalVisible(false)} accessible={true} accessibilityRole="button" accessibilityLabel="Close modal">
-                        <View style={styles.modalContent}>
-                            <Text style={styles.modalTitle}>{t('select_country')}</Text>
-                            <FlatList
-                                data={COUNTRIES}
-                                keyExtractor={(item) => item.value}
-                                renderItem={({ item }) => (
-                                    <Pressable
-                                        style={styles.modalOption}
-                                        onPress={() => {
-                                            setRegionModalVisible(false);
-                                            void persistRegional(item.value, item.currency.code, item.currency.symbol);
-                                        }}
-                                        accessible={true}
-                                        accessibilityRole="button"
-                                        accessibilityLabel={item.label}
-                                    >
-                                        <Text style={styles.modalOptionText} translate={false}>{item.label}</Text>
-                                        {region === item.value && <Check size={20} color={C.accent} />}
-                                    </Pressable>
-                                )}
-                            />
-                        </View>
-                    </Pressable>
-                </Modal>
-
-                {/* Currency — saves on selection; needs a country first */}
-                <Modal visible={currencyModalVisible} transparent animationType="fade" onRequestClose={() => setCurrencyModalVisible(false)}>
-                    <Pressable style={styles.modalOverlay} onPress={() => setCurrencyModalVisible(false)} accessible={true} accessibilityRole="button" accessibilityLabel="Close modal">
-                        <View style={styles.modalContent}>
-                            <Text style={styles.modalTitle}>Select Currency</Text>
-                            <FlatList
-                                data={CURRENCY_LIST}
-                                keyExtractor={(item) => item.code}
-                                renderItem={({ item }) => (
-                                    <Pressable
-                                        style={styles.modalOption}
-                                        onPress={() => {
-                                            setCurrencyModalVisible(false);
-                                            if (!region) {
-                                                Alert.alert(translateUiString('Choose your country first'));
-                                                setRegionModalVisible(true);
-                                                return;
-                                            }
-                                            void persistRegional(region, item.code, item.symbol);
-                                        }}
-                                        accessible={true}
-                                        accessibilityRole="button"
-                                        accessibilityLabel={`${item.name} (${item.symbol})`}
-                                    >
-                                        <Text style={styles.modalOptionText} translate={false}>{item.name} ({item.symbol})</Text>
-                                        {currencyCode === item.code && <Check size={20} color={C.accent} />}
-                                    </Pressable>
-                                )}
-                            />
-                        </View>
-                    </Pressable>
-                </Modal>
-
-                {/* Language */}
-                <Modal visible={languageModalVisible} transparent animationType="fade" onRequestClose={() => setLanguageModalVisible(false)}>
-                    <Pressable style={styles.modalOverlay} onPress={() => setLanguageModalVisible(false)} accessible={true} accessibilityRole="button" accessibilityLabel="Close modal">
-                        <View style={styles.modalContent}>
-                            <Text style={styles.modalTitle}>{t('select_language')}</Text>
-                            <FlatList
-                                data={LANGUAGES}
-                                keyExtractor={(item) => item.code}
-                                renderItem={({ item }) => (
-                                    <Pressable
-                                        style={styles.modalOption}
-                                        onPress={async () => {
-                                            setLanguageModalVisible(false);
-                                            if (item.code !== language) {
-                                                await setLanguage(item.code);
-                                                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => { });
-                                            }
-                                        }}
-                                        accessible={true}
-                                        accessibilityRole="button"
-                                        accessibilityLabel={item.englishName}
-                                    >
-                                        <Text style={styles.modalOptionText} translate={false}>{item.nativeName}  ·  {item.englishName}</Text>
-                                        {language === item.code && <Check size={20} color={C.accent} />}
-                                    </Pressable>
-                                )}
-                            />
-                        </View>
-                    </Pressable>
-                </Modal>
-
                 <ExportModal
                     visible={exportModalVisible}
                     onClose={() => setExportModalVisible(false)}
                     currencySymbol={currencySymbol}
                 />
             </ScrollView>
+
+            {/* In-tree overlays, not native Modals — see components/ScreenOverlay.tsx (freeze class).
+                They sit on the screen root (not inside the ScrollView) as the component requires. */}
+            {/* Region — picks the country's currency too; saves on selection */}
+            <ScreenOverlay visible={regionModalVisible} animationType="fade" onRequestClose={() => setRegionModalVisible(false)}>
+                <Pressable style={styles.modalOverlay} onPress={() => setRegionModalVisible(false)} accessible={true} accessibilityRole="button" accessibilityLabel="Close modal">
+                    <View style={styles.modalContent}>
+                        <Text style={styles.modalTitle}>{t('select_country')}</Text>
+                        <FlatList
+                            data={COUNTRIES}
+                            keyExtractor={(item) => item.value}
+                            renderItem={({ item }) => (
+                                <Pressable
+                                    style={styles.modalOption}
+                                    onPress={() => {
+                                        setRegionModalVisible(false);
+                                        void persistRegional(item.value, item.currency.code, item.currency.symbol);
+                                    }}
+                                    accessible={true}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={item.label}
+                                >
+                                    <Text style={styles.modalOptionText} translate={false}>{item.label}</Text>
+                                    {region === item.value && <Check size={20} color={C.accent} />}
+                                </Pressable>
+                            )}
+                        />
+                    </View>
+                </Pressable>
+            </ScreenOverlay>
+
+            {/* Currency — saves on selection; needs a country first */}
+            <ScreenOverlay visible={currencyModalVisible} animationType="fade" onRequestClose={() => setCurrencyModalVisible(false)}>
+                <Pressable style={styles.modalOverlay} onPress={() => setCurrencyModalVisible(false)} accessible={true} accessibilityRole="button" accessibilityLabel="Close modal">
+                    <View style={styles.modalContent}>
+                        <Text style={styles.modalTitle}>Select Currency</Text>
+                        <FlatList
+                            data={CURRENCY_LIST}
+                            keyExtractor={(item) => item.code}
+                            renderItem={({ item }) => (
+                                <Pressable
+                                    style={styles.modalOption}
+                                    onPress={() => {
+                                        setCurrencyModalVisible(false);
+                                        if (!region) {
+                                            Alert.alert(translateUiString('Choose your country first'));
+                                            setRegionModalVisible(true);
+                                            return;
+                                        }
+                                        void persistRegional(region, item.code, item.symbol);
+                                    }}
+                                    accessible={true}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`${item.name} (${item.symbol})`}
+                                >
+                                    <Text style={styles.modalOptionText} translate={false}>{item.name} ({item.symbol})</Text>
+                                    {currencyCode === item.code && <Check size={20} color={C.accent} />}
+                                </Pressable>
+                            )}
+                        />
+                    </View>
+                </Pressable>
+            </ScreenOverlay>
+
+            {/* Language */}
+            <ScreenOverlay visible={languageModalVisible} animationType="fade" onRequestClose={() => setLanguageModalVisible(false)}>
+                <Pressable style={styles.modalOverlay} onPress={() => setLanguageModalVisible(false)} accessible={true} accessibilityRole="button" accessibilityLabel="Close modal">
+                    <View style={styles.modalContent}>
+                        <Text style={styles.modalTitle}>{t('select_language')}</Text>
+                        <FlatList
+                            data={LANGUAGES}
+                            keyExtractor={(item) => item.code}
+                            renderItem={({ item }) => (
+                                <Pressable
+                                    style={styles.modalOption}
+                                    onPress={async () => {
+                                        setLanguageModalVisible(false);
+                                        if (item.code !== language) {
+                                            await setLanguage(item.code);
+                                            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => { });
+                                        }
+                                    }}
+                                    accessible={true}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={item.englishName}
+                                >
+                                    <Text style={styles.modalOptionText} translate={false}>{item.nativeName}  ·  {item.englishName}</Text>
+                                    {language === item.code && <Check size={20} color={C.accent} />}
+                                </Pressable>
+                            )}
+                        />
+                    </View>
+                </Pressable>
+            </ScreenOverlay>
 
             <SolonCharacterPickerSheet
                 visible={characterPickerVisible}

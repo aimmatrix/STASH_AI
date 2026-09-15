@@ -2,9 +2,9 @@ import fs from 'fs';
 import path from 'path';
 import React from 'react';
 import { act, fireEvent, render } from '@testing-library/react-native';
-import { BackHandler, Modal, Text, Pressable } from 'react-native';
+import { BackHandler, KeyboardAvoidingView, Modal, Text, Pressable } from 'react-native';
 
-import { ScreenOverlay, translateSafeInsetsToFrame } from '../components/ScreenOverlay';
+import { OverlayKeyboardAvoidingView, ScreenOverlay, translateSafeInsetsToFrame } from '../components/ScreenOverlay';
 
 const noop = () => {};
 
@@ -96,14 +96,37 @@ describe('dashboard auto-presented prompts never use a transparent native Modal'
         expect(src).toMatch(/from ['"]\.\/ScreenOverlay['"]/);
     });
 
-    it('the dashboard screen itself declares no transparent <Modal>', () => {
-        const src = fs.readFileSync(path.join(__dirname, '..', 'app/(tabs)/index.tsx'), 'utf8');
+    // Screens converted 2026-09-15 (the shopping-list sweep). Other transparent
+    // Modals still exist app-wide; add a file here as it is converted.
+    const CONVERTED_SCREENS = [
+        'app/(tabs)/index.tsx',
+        'app/(tabs)/profile.tsx',
+        'app/assistant/[id].tsx',
+        'app/money-plan.tsx',
+        'app/family/chore/[id].tsx',
+        'app/shopping-lists/[id].tsx',
+    ];
+
+    it.each(CONVERTED_SCREENS)('%s declares no transparent <Modal>', (rel) => {
+        const src = fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
         // For each <Modal, take its opening tag (up to the first `>` that is not
         // part of an arrow function) and check it never carries `transparent`.
         const blocks = src.split(/<Modal\b/).slice(1);
         const openingTags = blocks.map((b) => b.replace(/=>/g, '=_').split('>')[0]);
         const transparentTags = openingTags.filter((tag) => /\btransparent\b/.test(tag));
         expect(transparentTags).toHaveLength(0);
+    });
+});
+
+describe('OverlayKeyboardAvoidingView', () => {
+    it('adds the overlay window offset to the caller’s own keyboardVerticalOffset', () => {
+        const { UNSAFE_getByType } = render(
+            <ScreenOverlay visible onRequestClose={() => {}}>
+                <OverlayKeyboardAvoidingView keyboardVerticalOffset={8} behavior="padding" />
+            </ScreenOverlay>,
+        );
+        // Unmeasured overlay frame is y=0 — the caller's offset survives untouched.
+        expect(UNSAFE_getByType(KeyboardAvoidingView).props.keyboardVerticalOffset).toBe(8);
     });
 });
 

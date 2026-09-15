@@ -10,8 +10,9 @@ import { ArrowRight, ArrowUp, Check, ChevronDown, ChevronLeft, Flame, Lock, MapP
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ActivityIndicator, Alert, FlatList, Keyboard, KeyboardAvoidingView, Modal, Platform, StyleSheet, View, type View as RNView } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Keyboard, KeyboardAvoidingView, Platform, StyleSheet, View, type View as RNView } from 'react-native';
 import { Pressable } from '../../components/Pressable';
+import { ScreenOverlay } from '../../components/ScreenOverlay';
 import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
 import { fillTokens, translateUiString } from '../../lib/i18n/translationStore';
@@ -4971,7 +4972,8 @@ export default function Chat() {
             />
 
             {/* Coach intro — shown once on first visit for free users */}
-            <Modal visible={atlasIntroVisible} transparent animationType="fade">
+            {/* In-tree overlays, not native Modals — see components/ScreenOverlay.tsx (freeze class). */}
+            <ScreenOverlay visible={atlasIntroVisible} animationType="fade" onRequestClose={() => { void dismissIntro(); }}>
                 <View style={styles.modalOverlay}>
                     <View style={styles.modalCard}>
                         <Text style={styles.modalEmoji}>{personaMeta.introEmoji}</Text>
@@ -5008,10 +5010,10 @@ export default function Chat() {
                         </Pressable>
                     </View>
                 </View>
-            </Modal>
+            </ScreenOverlay>
 
             {/* Last message confirmation */}
-            <Modal visible={lastMessageConfirmVisible} transparent animationType="fade">
+            <ScreenOverlay visible={lastMessageConfirmVisible} animationType="fade" onRequestClose={() => setLastMessageConfirmVisible(false)}>
                 <View style={styles.modalOverlay}>
                     <View style={styles.modalCard}>
                         <Text style={styles.modalEmoji}>⚠️</Text>
@@ -5043,7 +5045,7 @@ export default function Chat() {
                         </Pressable>
                     </View>
                 </View>
-            </Modal>
+            </ScreenOverlay>
 
             {cameraElement}
         </KeyboardAvoidingView>

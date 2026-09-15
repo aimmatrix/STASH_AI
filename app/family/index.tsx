@@ -35,6 +35,7 @@ import {
     View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { OverlayKeyboardAvoidingView, ScreenOverlay } from '../../components/ScreenOverlay';
 import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
 import { CopyButton, ShareButton } from '../../components/ui/ActionButtons';
@@ -1157,9 +1158,10 @@ export default function FamilyScreen() {
             </Modal>
 
             {/* Create chore (parent) */}
-            <Modal visible={createChoreVisible} animationType="slide" transparent statusBarTranslucent onRequestClose={() => setCreateChoreVisible(false)}>
+            {/* In-tree overlay, not a native Modal — see components/ScreenOverlay.tsx (freeze class). */}
+            <ScreenOverlay visible={createChoreVisible} animationType="slide" onRequestClose={() => setCreateChoreVisible(false)}>
                 <Pressable style={() => styles.backdrop} onPress={() => setCreateChoreVisible(false)} />
-                <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.sheet}>
+                <OverlayKeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.sheet}>
                     <View style={styles.handle} />
                     <ScrollView contentContainerStyle={styles.sheetContent} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
                         <View style={styles.sheetHeader}>
@@ -1215,8 +1217,8 @@ export default function FamilyScreen() {
                             {choreSubmitting ? <ActivityIndicator size="small" color="#000000" /> : <Text style={styles.submitBtnText}>Create chore</Text>}
                         </Pressable>
                     </ScrollView>
-                </KeyboardAvoidingView>
-            </Modal>
+                </OverlayKeyboardAvoidingView>
+            </ScreenOverlay>
 
             {/* Send money (parent) */}
             <Modal visible={sendVisible} animationType="slide" transparent statusBarTranslucent onRequestClose={() => setSendVisible(false)}>

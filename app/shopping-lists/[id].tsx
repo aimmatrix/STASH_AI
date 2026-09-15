@@ -269,7 +269,7 @@ export default function ShoppingListEditor() {
                 </>}
             </ScrollView></KeyboardAvoidingView></SafeAreaView>
         </Modal>
-        {/* In-tree overlays, never <Modal transparent>: see components/ScreenOverlay.tsx. */}
+        {/* In-tree overlays, not native Modals — see components/ScreenOverlay.tsx (freeze class). */}
         <ScreenOverlay visible={leaving} onRequestClose={() => setLeaving(false)}>
             <View style={{ flex: 1, backgroundColor: '#000A', justifyContent: 'center', padding: 24 }}><View style={ss.card}><Text style={ss.heading}>Keep your changes?</Text><Text style={ss.body}>Save this list before leaving, or discard your unsaved changes.</Text>
                 <ShoppingButton label="Save & back to lists" disabled={busy} onPress={async () => { if (await save()) { setLeaving(false); router.replace('/shopping-lists' as never); } else setLeaving(false); }} />

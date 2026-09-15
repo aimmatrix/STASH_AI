@@ -42,9 +42,11 @@ import {
     Animated,
     BackHandler,
     Easing,
+    KeyboardAvoidingView,
     StyleSheet,
     useWindowDimensions,
     View,
+    type KeyboardAvoidingViewProps,
     type StyleProp,
     type ViewStyle,
 } from 'react-native';
@@ -221,3 +223,13 @@ const styles = StyleSheet.create({
 });
 
 export default ScreenOverlay;
+
+/**
+ * KeyboardAvoidingView for use INSIDE a ScreenOverlay. RN's KAV measures itself
+ * relative to its parent, and the overlay sits below whatever chrome surrounds
+ * the screen, so the overlay's window offset is added to keyboardVerticalOffset.
+ */
+export function OverlayKeyboardAvoidingView({ keyboardVerticalOffset = 0, ...props }: KeyboardAvoidingViewProps) {
+    const frame = useScreenOverlayFrame();
+    return <KeyboardAvoidingView {...props} keyboardVerticalOffset={keyboardVerticalOffset + frame.y} />;
+}
