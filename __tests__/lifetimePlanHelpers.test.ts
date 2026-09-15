@@ -95,14 +95,39 @@ describe('isLifetimeEntitlement', () => {
 });
 
 describe('version-safe offering selection', () => {
+  const lifetimePkg = pkg({
+    identifier: '$rc_lifetime', packageType: 'LIFETIME',
+    product: { identifier: 'stash_ai_pro_lifetime', price: 149, priceString: '£149' },
+  });
+  const annualPkg = pkg({
+    identifier: '$rc_annual', packageType: 'ANNUAL',
+    product: { identifier: 'stash_ai_pro_yearly', price: 49.99, priceString: '£49.99' },
+  });
+
   test('this binary selects Lifetime without changing the global offering', async () => {
-    const lifetime = { identifier: 'lifetime', availablePackages: [pkg({})] };
-    const current = { identifier: 'default', availablePackages: [pkg({})] };
+    // The real `lifetime` offering carries monthly alongside the one-time product.
+    const lifetime = { identifier: 'lifetime', availablePackages: [pkg({}), lifetimePkg] };
+    const current = { identifier: 'default_redesign', availablePackages: [pkg({}), annualPkg] };
     (Purchases.getOfferings as jest.Mock).mockResolvedValue({ current, all: { lifetime } });
     expect(await getCurrentOffering()).toBe(lifetime);
   });
+
+  // Regression, found 2026-09-15, shipped broken in 2.2.5. The `lifetime`
+  // offering also carries monthly, which always resolves from the store, so a
+  // package-COUNT check made this branch unconditional: the current offering —
+  // the only one holding the annual plan — was never read, and the RevenueCat
+  // paywall experiment that drives `current` was silently dead.
+  test('falls back to the current offering when Lifetime itself is not purchasable', async () => {
+    const lifetime = { identifier: 'lifetime', availablePackages: [pkg({})] };
+    const current = { identifier: 'default_redesign', availablePackages: [pkg({}), annualPkg] };
+    (Purchases.getOfferings as jest.Mock).mockResolvedValue({ current, all: { lifetime } });
+    const selected = await getCurrentOffering();
+    expect(selected).toBe(current);
+    expect(selected?.availablePackages).toContain(annualPkg);
+  });
+
   test('a platform without Lifetime products retains the current offering', async () => {
-    const current = { identifier: 'default', availablePackages: [pkg({})] };
+    const current = { identifier: 'default_redesign', availablePackages: [pkg({})] };
     (Purchases.getOfferings as jest.Mock).mockResolvedValue({ current, all: { lifetime: { availablePackages: [] } } });
     expect(await getCurrentOffering()).toBe(current);
   });
