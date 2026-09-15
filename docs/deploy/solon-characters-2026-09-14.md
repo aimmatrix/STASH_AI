@@ -88,3 +88,53 @@ for everyone) — the prompt and voice return to today's exactly. The column can
 - ElevenLabs branch (pending bake-off).
 - Characters in ordinary Atlas chat / whisper / reports / pushes (deliberately out).
 - Onboarding step and dashboard prompt (out; Roast Me and the chat chip are the entry points).
+
+---
+
+# Wave 2: ElevenLabs voices + Wise Shifu (2026-09-15)
+
+The OpenAI steered voices shipped in wave 1 read as synthetic, which defeats a
+feature whose whole premise is sounding like a person. Wave 2 moves every
+character to ElevenLabs and adds a fifth character.
+
+## Order matters
+
+1. **Secret first.** `ELEVENLABS_API_KEY` already exists but holds a DIFFERENT
+   key from the paid-plan one (digests compared 2026-09-15). The voice ids in
+   `CHARACTER_TTS` resolve only for the account that owns the key, so deploying
+   the function before rotating the secret makes every character fall back to
+   the plain OpenAI voice.
+   ```bash
+   supabase secrets set ELEVENLABS_API_KEY=<paid-plan key> --project-ref inilmwnucqhxdnznlidt
+   ```
+2. **Migration.** `20260915120000_profiles_solon_character_wise_shifu.sql` —
+   extends the CHECK constraint to accept `wise_shifu`. Without it the picker
+   appears to work and every write of the new character fails with a silent
+   23514.
+3. **gemini-proxy** — carries the Wise Shifu prompt block.
+4. **tts-stream** — carries the ElevenLabs provider branch and the voice map.
+5. **OTA** — client enum, picker card, i18n.
+
+## Voices (all library voices already added to the account)
+
+| character | voice | id |
+|---|---|---|
+| african_mum | Ifeoma Odumodu | `reGkImJki7uJOve2F4A0` |
+| desi_aunty | Rashi | `gM97WcXnv5iYPHhVZJN8` |
+| posh_banker | AK | `y0SYydk17lMbUIUvSf3N` |
+| gen_z_bestie | Megan | `45Ax8wdajmGTaLOJAJwK` |
+| wise_shifu | Wenchang | `NxUQ5SgevJvRsX9HsM0O` |
+
+Model is chosen by SURFACE, not character: `eleven_turbo_v2_5` for live calls
+(first chunk is on the critical path) and `eleven_multilingual_v2` for
+read-aloud. Alternates for every character are listed in `characterVoices.ts`.
+
+All 10 combinations (5 voices x 2 models) probed 200 with audio on 2026-09-15
+using the ids parsed from the shipped file.
+
+## Rollback
+
+Revert `CHARACTER_TTS` to the OpenAI shape, or unset `ELEVENLABS_API_KEY` — the
+function falls back to the plain OpenAI voice and logs, rather than failing the
+turn. The `wise_shifu` CHECK value can stay; an unknown character normalises to
+plain Solon everywhere.

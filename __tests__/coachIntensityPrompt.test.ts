@@ -151,7 +151,11 @@ describe('coach intensity recency tail', () => {
     it('closes both long chat prompts, roast-gated for Atlas', () => {
         expect(proxySource).toContain("}${roastMode ? '' : coachIntensityTail(coachIntensity)}`;");
         expect(proxySource).toContain('"action_proposal": null\n}${solonToneTail}`;');
-        expect(proxySource).toContain("? coachIntensityTail(coachIntensity)\n                    : solonCharacterTail(solonCharacter)");
+        // A character now carries the user's dial through into its own register
+        // (characterIntensityBlock) rather than discarding it, so the tail takes
+        // the level too. Pinned so neither half can silently drop the other.
+        expect(proxySource).toContain("? coachIntensityTail(coachIntensity)\n                    : solonCharacterTail(solonCharacter, coachIntensity)");
+        expect(proxySource).toContain('+ characterIntensityBlock(coachIntensity)');
     });
     it('forbids the warm-up opener in both blocks', () => {
         for (const level of ['gentle', 'direct'] as const) {

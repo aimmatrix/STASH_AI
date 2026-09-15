@@ -1,11 +1,20 @@
 // supabase/functions/tts-stream/index.ts
-// Pro-only OpenAI TTS proxy — streams MP3 chunks from OpenAI to the client.
+// Pro-only TTS proxy — streams MP3 chunks to the client. Plain Solon/Atlas
+// speech comes from OpenAI; a Solon CHARACTER comes from ElevenLabs, whose
+// voices are the reason the feature exists (the steered OpenAI voices read as
+// synthetic, which kills a bit built on sounding like a real person).
 
 import { AuthError, authErrorResponse, requireProUser, requireSolonVoiceAccess } from '../_shared/auth.ts';
 import { releaseVoiceUsage, reserveVoiceUsage } from '../_shared/voiceUsage.ts';
 import { parseJsonBody, ttsStreamBody } from '../_shared/validation.ts';
 import { classifyAiError, recordAiCall } from '../_shared/aiTelemetry.ts';
 import { TimeoutError } from '../_shared/withTimeout.ts';
+import {
+  CHARACTER_TTS,
+  ELEVEN_MODEL_CALL,
+  ELEVEN_MODEL_READALOUD,
+  ELEVEN_OUTPUT_FORMAT,
+} from '../_shared/characterVoices.ts';
 
 const ALLOWED_ORIGINS = [
   'https://stashai.co.uk',
@@ -31,34 +40,6 @@ const MAX_INPUT_CHARS = 4096;
 // (tts-1 silently ignores them) — it costs ~1s more time-to-first-byte, which
 // the character voice is worth and the plain Solon call is not, so 'solon'
 // (and any unknown id) stays on the caller's tts-1 path untouched.
-type CharacterTts = { model: 'gpt-4o-mini-tts'; voice: string; instructions: string };
-const CHARACTER_TTS: Record<string, CharacterTts> = {
-  african_mum: {
-    model: 'gpt-4o-mini-tts',
-    voice: 'shimmer',
-    instructions:
-      'Voice: a warm, commanding West African mother in her fifties — Nigerian or Ghanaian English, clear and deliberate, never a caricature. Tone: exasperated but deeply loving; she is telling her child off because she wants them to prosper. Delivery: rhetorical questions rise sharply, numbers are stated slowly and heavily, the lesson at the end softens. Pace: measured, with short dramatic pauses before the key figure. No shouting.',
-  },
-  desi_aunty: {
-    model: 'gpt-4o-mini-tts',
-    voice: 'coral',
-    instructions:
-      'Voice: a South Asian aunty in her fifties speaking Indian English — sweet, sing-song and slightly gossipy, never a caricature. Tone: affectionate on the surface, sharp underneath; every criticism sounds like concern. Delivery: numbers delivered like juicy gossip, comparisons with a knowing lilt, the reassurance at the end genuinely warm. Pace: brisk, with a little tut before the verdict.',
-  },
-  posh_banker: {
-    model: 'gpt-4o-mini-tts',
-    voice: 'fable',
-    instructions:
-      'Voice: an old-school City of London banker — crisp Received Pronunciation, dry, clipped, impeccably polite. Tone: faintly appalled understatement; disdain delivered as courtesy. Delivery: the verdict said flatly as if reading from a ledger, figures enunciated precisely, one withering observation with a hint of amusement. Pace: unhurried, every consonant landed. Never raises the voice.',
-  },
-  gen_z_bestie: {
-    model: 'gpt-4o-mini-tts',
-    voice: 'sage',
-    instructions:
-      'Voice: a young British twenty-something best friend, chaotic and fiercely loyal. Tone: dramatic gasps at the spending, genuine warmth underneath; roasting because they care. Delivery: the verdict as a mock-horrified gasp, the numbers read out like receipts being slapped on a table, then the actual plan said straight and supportive. Pace: fast and animated with quick breaths, slowing down for the sincere part at the end.',
-  },
-};
-
 // Persona → voice resolution lives CLIENT-side (PERSONA_VOICES in
 // lib/voice/tts.ts: solon → 'onyx', atlas → 'alloy'); the client sends the
 // resolved `voice` and this function is the validating gate. Anything not on
@@ -127,8 +108,19 @@ Deno.serve(async (req: Request) => {
       ? CHARACTER_TTS[body.character]
       : undefined;
     const character = characterTts ? body.character : 'solon';
-    const model = characterTts?.model ?? clientModel;
-    const voice = characterTts?.voice ?? clientVoice;
+    // A character needs the ElevenLabs key; without it (secret unset, or a
+    // rotation to an account that lacks these voices) fall back to the plain
+    // OpenAI voice rather than failing the turn — the user still hears words.
+    const elevenKey = Deno.env.get('ELEVENLABS_API_KEY');
+    const useEleven = !!characterTts && !!elevenKey;
+    if (characterTts && !elevenKey) {
+      console.error('[tts-stream] character requested but ELEVENLABS_API_KEY is unset — falling back to OpenAI');
+    }
+    const isCall = body.voice_call === true;
+    const model = useEleven
+      ? (isCall ? ELEVEN_MODEL_CALL : ELEVEN_MODEL_READALOUD)
+      : clientModel;
+    const voice = useEleven ? characterTts!.voiceId : clientVoice;
 
     const startedAt = Date.now();
     const telemetry = (ok: boolean, errorClass?: string, meta?: Record<string, unknown>) => {
@@ -136,7 +128,7 @@ Deno.serve(async (req: Request) => {
         userId: authCtx.user.id,
         action: 'tts',
         model,
-        provider: 'openai',
+        provider: useEleven ? 'elevenlabs' : 'openai',
         latencyMs: Date.now() - startedAt,
         ok,
         errorClass: ok ? null : (errorClass ?? 'other'),
@@ -166,31 +158,50 @@ Deno.serve(async (req: Request) => {
 
     let openAi: Response;
     try {
-      openAi = await fetch('https://api.openai.com/v1/audio/speech', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model,
-          voice,
-          input: text,
-          response_format: 'mp3',
-          stream: true,
-          ...(characterTts ? { instructions: characterTts.instructions } : {}),
-        }),
-        signal: controller.signal,
-      });
+      // Both branches return a streaming audio/mpeg body, so everything below
+      // this point — the watchdogs, the pipe, the silent-failure refund — is
+      // provider-agnostic and untouched.
+      openAi = useEleven
+        ? await fetch(
+          `https://api.elevenlabs.io/v1/text-to-speech/${characterTts!.voiceId}/stream?output_format=${ELEVEN_OUTPUT_FORMAT}`,
+          {
+            method: 'POST',
+            headers: {
+              'xi-api-key': elevenKey!,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              text,
+              model_id: model,
+              voice_settings: characterTts!.settings,
+            }),
+            signal: controller.signal,
+          },
+        )
+        : await fetch('https://api.openai.com/v1/audio/speech', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            model,
+            voice,
+            input: text,
+            response_format: 'mp3',
+            stream: true,
+          }),
+          signal: controller.signal,
+        });
       clearTimeout(headersTimer);
     } catch (e) {
       clearWatchdogs();
       const err = (e as { name?: string })?.name === 'AbortError'
-        ? new TimeoutError('openai tts', OPENAI_TTS_TIMEOUT_MS)
+        ? new TimeoutError(useEleven ? 'elevenlabs tts' : 'openai tts', OPENAI_TTS_TIMEOUT_MS)
         : e;
       // Includes TimeoutError. The reservation is released by the finally block
       // below (keepReservation is still false), so a hung provider never bills.
-      console.error('[tts-stream] OpenAI fetch failed:', err instanceof Error ? err.message : String(err));
+      console.error(`[tts-stream] ${useEleven ? 'ElevenLabs' : 'OpenAI'} fetch failed:`, err instanceof Error ? err.message : String(err));
       telemetry(false, classifyAiError(err));
       return jsonErr('TTS provider unavailable', 502, req);
     }
@@ -198,9 +209,9 @@ Deno.serve(async (req: Request) => {
     if (!openAi.ok || !openAi.body) {
       clearWatchdogs();
       const errBody = await openAi.text();
-      console.error('[tts-stream] OpenAI error:', openAi.status, errBody);
+      console.error(`[tts-stream] ${useEleven ? 'ElevenLabs' : 'OpenAI'} error:`, openAi.status, errBody);
       telemetry(false, openAi.status === 429 ? 'rate_limit' : 'provider', { status: openAi.status });
-      return jsonErr(errBody || `OpenAI error ${openAi.status}`, 502, req);
+      return jsonErr(errBody || `${useEleven ? 'ElevenLabs' : 'OpenAI'} error ${openAi.status}`, 502, req);
     }
 
     // Headers are in; the body streams to the client from here. Record the

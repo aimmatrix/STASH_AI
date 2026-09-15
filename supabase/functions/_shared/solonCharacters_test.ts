@@ -1,4 +1,5 @@
 import {
+    characterIntensityBlock,
     SOLON_CHARACTER_IDS,
     normalizeSolonCharacter,
     solonCharacterBlock,
@@ -68,4 +69,43 @@ Deno.test('the tail names the character and keeps verdict-first', () => {
         assert.ok(t.includes('verdict or answer'), `${character} tail verdict-first`);
         assert.ok(t.includes('Real numbers'), `${character} tail numbers rule`);
     }
+});
+
+Deno.test('intensity is empty at balanced, so a character alone is unchanged', () => {
+    assert.equal(characterIntensityBlock('balanced'), '');
+});
+
+Deno.test('direct takes the gloves off but keeps the three hard limits', () => {
+    const b = characterIntensityBlock('direct');
+    assert.ok(b.includes('Gloves off'), 'direct should actually escalate');
+    assert.ok(b.includes('unhinged'), 'direct should license the unhinged register');
+    // The whole point of the block: savage about the SPENDING, never the person.
+    assert.ok(b.includes('The SPENDING is the target, never the person'), 'missing person/spending line');
+    assert.ok(b.includes('HARDSHIP WINS INSTANTLY'), 'missing hardship override');
+    assert.ok(b.includes('never leave them without a way through'), 'missing way-through line');
+    assert.ok(b.includes('NEVER the number'), 'outrage may escalate, the figure may not');
+    // The block must NAME the off-limits attacks, not just gesture at them —
+    // a vague "be nice" line is the one a model talks itself out of.
+    assert.ok(b.includes('"You are pathetic"'), 'should name a person-attack as forbidden');
+    assert.ok(b.includes('race, class'), 'should name protected characteristics as off-limits');
+});
+
+Deno.test('gentle pulls punches without softening the figure', () => {
+    const b = characterIntensityBlock('gentle');
+    assert.ok(b.includes('Tease; do not maul'), 'gentle should pull punches');
+    assert.ok(b.includes('never softened'), 'gentle must not soften the number');
+});
+
+Deno.test('the tail carries the intensity so the last thing read is the register', () => {
+    assert.ok(
+        solonCharacterTail('african_mum', 'direct').includes('at the spending, never at them'),
+        'direct tail should point the escalation at the spending',
+    );
+    assert.ok(
+        solonCharacterTail('african_mum', 'gentle').includes('tease, do not maul'),
+        'gentle tail should pull the punch',
+    );
+    assert.equal(solonCharacterTail('solon', 'direct'), '');
+    // Default stays balanced so existing callers are unchanged.
+    assert.equal(solonCharacterTail('african_mum'), solonCharacterTail('african_mum', 'balanced'));
 });

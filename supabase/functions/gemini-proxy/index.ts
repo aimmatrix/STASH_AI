@@ -40,7 +40,7 @@ import { languageDirective, makeProfileLanguageGetter } from '../_shared/languag
 import { withTimeout } from '../_shared/withTimeout.ts';
 import { regionAdviceFor } from '../_shared/regionAdvice.ts';
 import { ACTION_PROPOSAL_RULE, personaCore, personaIdentity } from '../_shared/personaCore.ts';
-import { normalizeSolonCharacter, solonCharacterBlock, solonCharacterTail, type SolonCharacter } from '../_shared/solonCharacters.ts';
+import { characterIntensityBlock, normalizeSolonCharacter, solonCharacterBlock, solonCharacterTail, type SolonCharacter } from '../_shared/solonCharacters.ts';
 import { resolveGroundedLinks } from '../_shared/grounding.ts';
 
 // The vision actions legitimately carry up to six base64 images, so the HTTP
@@ -1306,12 +1306,15 @@ FORBIDDEN this turn, because they are all false: "here are some spots", "I found
                 const requestedRoastLevel = (rawRoastLevel === 1 || rawRoastLevel === 2 || rawRoastLevel === 3 || rawRoastLevel === 4)
                     ? rawRoastLevel
                     : 3;
-                // "No Mercy" is a flat, affectionless register by definition and
-                // every character is affection-first, so the two cannot coexist
-                // in one reply. A character roast tops out at Savage — as hard
-                // on the numbers, never cold — which also keeps the ethnically
-                // coded characters out of the one setting that forbids warmth.
-                const roastLevel = solonCharacter !== 'solon' && requestedRoastLevel === 4 ? 3 : requestedRoastLevel;
+                // Wave 1 capped a character roast at Savage on the grounds that
+                // "No Mercy" is affectionless and the characters are
+                // affection-first. That cap was lifted deliberately (2026-09-15):
+                // the heat slider and the coaching dial are both explicit
+                // opt-ins, and the CHARACTER INTENSITY block now carries the
+                // hard limits that actually matter — the spending is the target,
+                // hardship drops the act, and no one is ever told they are
+                // beyond help. Those hold at every heat.
+                const roastLevel = requestedRoastLevel;
                 const roastToneRule = roastLevel === 1
                     ? `→ TONE — LEVEL 1 of 4, "MILD": affectionate ribbing. You are teasing a mate who is in on the joke and laughing along with you, and the warmth is real enough to show in every line. Stay exactly as specific — the real numbers, merchants and categories still carry the jokes, because a vague tease isn't funny either. Land them soft: wry observation, not verdict ("${cs}214 on coffee — genuinely, I admire the commitment"). Nudge, never wound. No mock-outrage, no "what were you thinking", nothing they'd re-read tonight and feel bad about. You MAY close on one genuinely encouraging note — ONE short earned sentence, not a pep talk.`
                     : roastLevel === 2
@@ -1397,13 +1400,21 @@ If the user describes a problem with a company/charge they want to dispute or co
                 // One lookup for this turn; roast mode deliberately opts out
                 // (roast heat is its own dial and must not be stacked).
                 const coachIntensity = await getProfileCoachIntensity();
+                // A character replaces the plain coach-intensity WORDING, but the
+                // user's dial still decides how hard it goes — gentle pulls the
+                // punches, direct takes the gloves off. Dropping the dial here
+                // (the wave-1 behaviour) silently ignored a setting the user
+                // deliberately chose.
                 const solonToneBlock = solonCharacter === 'solon'
                     ? coachIntensityBlock(coachIntensity, 'solon')
-                    : solonCharacterBlock(solonCharacter, isSolonVoiceCall ? 'solon_call' : 'solon');
+                    : solonCharacterBlock(solonCharacter, isSolonVoiceCall ? 'solon_call' : 'solon')
+                        + characterIntensityBlock(coachIntensity);
                 const solonToneTail = solonCharacter === 'solon'
                     ? coachIntensityTail(coachIntensity)
-                    : solonCharacterTail(solonCharacter);
-                const roastCharacterBlock = roastMode ? solonCharacterBlock(solonCharacter, 'roast') : '';
+                    : solonCharacterTail(solonCharacter, coachIntensity);
+                const roastCharacterBlock = roastMode
+                    ? solonCharacterBlock(solonCharacter, 'roast') + characterIntensityBlock(coachIntensity)
+                    : '';
 
                 const atlasSystemPrompt = `${personaIdentity('atlas')}
 

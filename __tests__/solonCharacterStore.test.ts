@@ -40,7 +40,7 @@ describe('lib/solonCharacter', () => {
         expect(normalizeSolonCharacter(undefined)).toBe(DEFAULT_SOLON_CHARACTER);
         expect(normalizeSolonCharacter('AFRICAN_MUM')).toBe('solon');
         expect(normalizeSolonCharacter('posh_banker')).toBe('posh_banker');
-        expect(SOLON_CHARACTER_ORDER).toEqual(['solon', 'african_mum', 'desi_aunty', 'posh_banker', 'gen_z_bestie']);
+        expect(SOLON_CHARACTER_ORDER).toEqual(['solon', 'african_mum', 'desi_aunty', 'posh_banker', 'gen_z_bestie', 'wise_shifu']);
         for (const id of SOLON_CHARACTER_ORDER) expect(isSolonCharacter(id)).toBe(true);
     });
 

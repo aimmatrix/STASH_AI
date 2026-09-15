@@ -123,6 +123,26 @@ const CHARACTERS = {
     ],
     eleven: { search: 'british young', gender: 'female', fallbackSearch: 'london' },
   },
+  wise_shifu: {
+    name: 'Wise Shifu',
+    script:
+      'Sit. Drink your tea. Two hundred and fourteen pounds this month — eleven times a stranger carried food to your door. The bamboo that bends does not break, but the bamboo that orders Deliveroo nightly has no roots. Wait until Friday. What you still want on Friday, you may keep. What you want tonight, you only rent.',
+    openai: [],
+    // Explicit ids: the library has no Chinese-accented voice tagged "old", so
+    // the elder quality comes from a deep, unhurried voice plus higher
+    // stability rather than from an age tag that does not exist.
+    eleven: {
+      voiceIds: [
+        { voice_id: 'NxUQ5SgevJvRsX9HsM0O', name: 'Wenchang - Chinese accent' },
+        { voice_id: 'NIkIuJZ8oQMuKZqwKtnm', name: 'Deep Bass - Malaysian Soul' },
+        { voice_id: 'pU9NaAwkoR3v0Mrg3uKz', name: 'Haoran - Deep Calm Steady' },
+      ],
+      // An elder speaks slowly and evenly; 0.55 stability reads measured rather
+      // than the flatness that higher values give.
+      settings: { stability: 0.55, similarity_boost: 0.80, style: 0.45, use_speaker_boost: true },
+      search: 'chinese', gender: 'male', fallbackSearch: 'mandarin',
+    },
+  },
 };
 
 const results = [];
@@ -190,6 +210,15 @@ async function benchOpenAI(env, id, ch) {
   }
 }
 
+// ElevenLabs models, worst-to-best on realism. The previous run only tried
+// flash (built for latency, and it sounds it). multilingual_v2 is the most
+// natural and the one to judge "does this sound like a person"; turbo_v2_5 is
+// the compromise that can still hold a live call's first-chunk budget.
+const ELEVEN_MODELS = [
+  { id: 'eleven_multilingual_v2', label: 'multilingual-v2', settings: { stability: 0.40, similarity_boost: 0.80, style: 0.55, use_speaker_boost: true } },
+  { id: 'eleven_turbo_v2_5', label: 'turbo-v2_5', settings: { stability: 0.40, similarity_boost: 0.80, style: 0.50, use_speaker_boost: true } },
+];
+
 async function elevenSearch(env, q, gender) {
   const url = new URL('https://api.elevenlabs.io/v1/shared-voices');
   url.searchParams.set('page_size', '4');
@@ -209,17 +238,21 @@ async function elevenOwnVoices(env) {
 }
 
 async function benchEleven(env, id, ch) {
-  let candidates = await elevenSearch(env, ch.eleven.search, ch.eleven.gender);
+  let candidates = ch.eleven.voiceIds ?? await elevenSearch(env, ch.eleven.search, ch.eleven.gender);
   if (candidates.length === 0) candidates = await elevenSearch(env, ch.eleven.fallbackSearch, ch.eleven.gender);
   if (candidates.length === 0) {
     console.log('  elevenlabs: no library candidates found');
     return;
   }
   const own = await elevenOwnVoices(env);
-  for (const v of candidates.slice(0, 2)) {
-    const label = `eleven-flash-v2_5-${v.name.replace(/[^a-z0-9]+/gi, '_').toLowerCase()}`;
-    process.stdout.write(`  ${label} (${v.accent ?? '?'}, ${v.age ?? '?'}, ${v.use_case ?? '?'}) ... `);
+  for (const v of candidates.slice(0, ch.eleven.voiceIds ? 3 : 2)) {
+    const label = v.name.replace(/[^a-z0-9]+/gi, '_').toLowerCase();
+    process.stdout.write(`  ${v.name} (${v.accent ?? '?'}, ${v.age ?? '?'}, ${v.use_case ?? '?'}) `);
     const already = own.find((o) => o.voice_id === v.voice_id);
+    if (!already && !v.public_owner_id) {
+      console.log('not in account and no owner id to add from — skipping');
+      continue;
+    }
     if (!already) {
       if (!ADD_LIBRARY) {
         console.log('candidate only (--no-add)');
@@ -236,26 +269,31 @@ async function benchEleven(env, id, ch) {
         continue;
       }
     }
-    const t0 = performance.now();
-    const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${v.voice_id}/stream?output_format=mp3_44100_64`, {
-      method: 'POST',
-      headers: { 'xi-api-key': env.ELEVENLABS_API_KEY, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        text: ch.script,
-        model_id: 'eleven_flash_v2_5',
-        voice_settings: { stability: 0.45, similarity_boost: 0.75, style: 0.55, use_speaker_boost: true },
-      }),
-    });
-    const headersMs = performance.now() - t0;
-    if (!res.ok) {
-      console.log(`FAILED ${res.status} ${(await res.text()).slice(0, 200)}`);
-      continue;
+    console.log('');
+    for (const model of ELEVEN_MODELS) {
+      const modelLabel = `eleven-${model.label}-${v.name.replace(/[^a-z0-9]+/gi, '_').toLowerCase()}`;
+      process.stdout.write(`    ${modelLabel} ... `);
+      const t0 = performance.now();
+      const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${v.voice_id}/stream?output_format=mp3_44100_128`, {
+        method: 'POST',
+        headers: { 'xi-api-key': env.ELEVENLABS_API_KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: ch.script,
+          model_id: model.id,
+          voice_settings: ch.eleven.settings ?? model.settings,
+        }),
+      });
+      const headersMs = performance.now() - t0;
+      if (!res.ok) {
+        console.log(`FAILED ${res.status} ${(await res.text()).slice(0, 200)}`);
+        continue;
+      }
+      const { bytes, ttfbMs, totalMs } = await timedStream(res);
+      const file = path.join(OUT, id, `${modelLabel}.mp3`);
+      await writeFile(file, bytes);
+      results.push({ id, engine: 'eleven', label: modelLabel, voiceId: v.voice_id, ttfbMs: headersMs + ttfbMs, totalMs: headersMs + totalMs, chars: ch.script.length, file });
+      console.log(`ok  ttfb ${(headersMs + ttfbMs).toFixed(0)}ms  total ${(headersMs + totalMs).toFixed(0)}ms  voice_id ${v.voice_id}`);
     }
-    const { bytes, ttfbMs, totalMs } = await timedStream(res);
-    const file = path.join(OUT, id, `${label}.mp3`);
-    await writeFile(file, bytes);
-    results.push({ id, engine: 'eleven', label, voiceId: v.voice_id, ttfbMs: headersMs + ttfbMs, totalMs: headersMs + totalMs, chars: ch.script.length, file });
-    console.log(`ok  ttfb ${(headersMs + ttfbMs).toFixed(0)}ms  total ${(headersMs + totalMs).toFixed(0)}ms  voice_id ${v.voice_id}`);
   }
 }
 
