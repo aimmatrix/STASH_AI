@@ -25,7 +25,6 @@ const C = {
     tileBg: '#1F2937',
     tileBorder: '#222222',
     tileBorderAccent: 'rgba(16, 185, 129, 0.28)',
-    tileBorderHover: 'rgba(16, 185, 129, 0.45)',
     rowBg: '#111827',
     rowBorder: '#374151',
     emerald: '#10B981',
@@ -86,10 +85,9 @@ function CreditCardDashboardCardBase({ currencyCode }: CreditCardDashboardCardPr
         return (
             <Pressable
                 onPress={() => router.push('/connected-accounts' as Href)}
-                style={({ pressed, hovered }) => [
+                style={({ pressed }) => [
                     WEB_TILE_PRESSABLE,
                     pressed && styles.pressed,
-                    Platform.OS === 'web' && hovered && styles.tileHovered,
                 ]}
                 accessibilityRole="button"
                 accessibilityLabel="Add a card to track"
@@ -132,10 +130,9 @@ function CreditCardDashboardCardBase({ currencyCode }: CreditCardDashboardCardPr
                 <Pressable
                     onPress={() => router.push('/connected-accounts' as Href)}
                     hitSlop={8}
-                    style={({ pressed, hovered }) => [
+                    style={({ pressed }) => [
                         WEB_INTERACTIVE,
                         pressed && styles.pressed,
-                        Platform.OS === 'web' && hovered && styles.addBtnHovered,
                     ]}
                     accessibilityRole="button"
                     accessibilityLabel="Add another card"
@@ -160,12 +157,11 @@ function CreditCardDashboardCardBase({ currencyCode }: CreditCardDashboardCardPr
                         <Pressable
                             key={a.id}
                             onPress={() => router.push(route as Href)}
-                            style={({ pressed, hovered }) => [
+                            style={({ pressed }) => [
                                 WEB_TILE_PRESSABLE,
                                 styles.cardRow,
                                 index > 0 && styles.cardRowSpaced,
                                 pressed && styles.pressed,
-                                Platform.OS === 'web' && hovered && styles.cardRowHovered,
                             ]}
                             accessibilityRole="button"
                             accessibilityLabel={`View ${a.account_name ?? cardKindLabel}`}
@@ -206,9 +202,6 @@ const styles = StyleSheet.create({
     },
     tileEmpty: {
         borderColor: C.tileBorderAccent,
-    },
-    tileHovered: {
-        borderColor: C.tileBorderHover,
     },
     tileConnected: {
         paddingBottom: 14,
@@ -289,9 +282,6 @@ const styles = StyleSheet.create({
         borderStyle: 'solid',
         borderColor: C.tileBorderAccent,
     },
-    addBtnHovered: {
-        borderColor: C.tileBorderHover,
-    },
     addBtnText: {
         color: C.emerald,
         fontSize: 11,
@@ -313,10 +303,6 @@ const styles = StyleSheet.create({
     },
     cardRowSpaced: {
         marginTop: 8,
-    },
-    cardRowHovered: {
-        borderColor: C.tileBorderAccent,
-        backgroundColor: '#151c27',
     },
     cardName: {
         flex: 1,

@@ -41,7 +41,7 @@ export const Pressable = forwardRef<View, PressableProps>(
             [onPressOut],
         );
 
-        const state: PressableStateCallbackType = { pressed, hovered: false };
+        const state: PressableStateCallbackType = { pressed };
         // When the caller gives a plain (non-function) style, they haven't opted
         // into their own pressed-aware styling — apply a subtle default dim so
         // presses get visual feedback. Callers using the function form of
